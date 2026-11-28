@@ -250,7 +250,7 @@ On Ubuntu 24.04 and Linux Mint 22.x, install the system packages Tauri needs:
 sudo apt update
 sudo apt install -y build-essential curl wget file git pkg-config libssl-dev \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-  librsvg2-dev libxdo-dev
+  librsvg2-dev
 ```
 
 Install Zig and add it to your `PATH`:
