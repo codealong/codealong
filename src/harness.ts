@@ -48,6 +48,12 @@ export function draws(harness: Harness): boolean {
   return harness === 'codex' || (harness === 'antigravity' && platform() === 'mac');
 }
 
+/** The harnesses that draw here (`draws`), as words for an account to add: `Codex or Antigravity`
+ *  on macOS, `Codex` elsewhere. */
+export function drawersSaid(): string {
+  return HARNESSES.filter(draws).map((h) => HARNESS_WORD[h]).join(' or ');
+}
+
 /** The harnesses whose sessions fork from before a prompt, your edit of it in its place (harness.rs
  *  `fork_from`): Claude Code and Codex through the copy Codealong runs, OpenCode in its service. */
 export const EDITS: readonly Harness[] = ['claude', 'codex', 'opencode'];

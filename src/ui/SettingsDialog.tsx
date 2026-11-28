@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { askForCalendar, getConfig, hearingStatus, onQuickShortcut, openAtLogin, openTeamFile, pauseQuickShortcut, playSound, quickShortcut, saveConfig, saveConfigText, setOpenAtLogin, setReusable, setTerminalAwake, startOptions, takeTeamSettings, terminalAwake } from '../api';
 import { nudgeKind, nudgeMerges, withMerges } from '../prStatus';
 import { heldSaid, shortcutFromKey, shortcutLabel, takenFor } from '../quick';
-import { draws, HARNESS_WORD, MOVES_ACCOUNTS } from '../harness';
+import { draws, drawersSaid, HARNESS_WORD, MOVES_ACCOUNTS } from '../harness';
 import { worktreeName } from '../lanes';
 import { calendarsByAccount, calendarSays, calendarsOff } from '../meetings';
 import { REUSE_STATE, REUSE_WORDS } from '../reusable';
@@ -587,7 +587,7 @@ export function EmblemsFields({ cfg, drawers: canDraw, disabled, onSave }: { cfg
         <Seg className="ca-settings-theme" label="Session emblems" options={kinds} value={emblems.kind} onPick={(kind) => kind !== emblems.kind && save({ kind })} />
         <small>
           {EMBLEM_KINDS.find((k) => k.id === emblems.kind)?.says}{' '}
-          {drawers.length === 0 && (emblems.kind === 'drawn' ? 'No account here can draw them now: add a Codex or Antigravity account in Settings › Accounts, or turn one on.' : 'A Codex or Antigravity account can draw them instead: add one in Settings › Accounts.')}
+          {drawers.length === 0 && (emblems.kind === 'drawn' ? `No account here can draw them now: add a ${drawersSaid()} account in Settings › Accounts, or turn one on.` : `A ${drawersSaid()} account can draw them instead: add one in Settings › Accounts.`)}
         </small>
       </div>
       {emblems.kind === 'emoji' && (hasKey === false || keyHere) && (
