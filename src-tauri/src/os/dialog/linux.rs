@@ -15,6 +15,9 @@ pub(super) fn open(window: Window, start: Option<PathBuf>, done: impl FnOnce(Vec
         .run_on_main_thread(move || {
             let parent = win.gtk_window().ok();
             let dialog = ::gtk::FileChooserNative::new(Some("Add folder"), parent.as_ref(), ::gtk::FileChooserAction::SelectFolder, Some("Add"), Some("Cancel"));
+            // `show()` doesn't set modality on its own (`run()` does), so mark it modal explicitly
+            // for both the GTK fallback dialog and the desktop portal.
+            dialog.set_modal(true);
             dialog.set_select_multiple(true);
             if let Some(dir) = start {
                 dialog.set_current_folder(&dir);
