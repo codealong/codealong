@@ -349,7 +349,7 @@ goes without; [the development notes](docs/development.md#windows) say what else
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/worktrees-dark.webp" />
-    <img src="docs/images/worktrees-light.webp" alt="Sessions grouped by worktree: each worktree with its repo and how far it is from main, the agents working in it beneath, the ones on a Mac Studio marked, and the most urgent first." width="100%" />
+    <img src="docs/images/worktrees-light.webp" alt="Sessions grouped by worktree: each worktree a group that folds, with its repo and how far it is from main, the agents working in it beneath, and the ones on a Mac Studio marked." width="100%" />
   </picture>
 </p>
 
