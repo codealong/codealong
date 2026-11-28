@@ -1152,13 +1152,13 @@ describe('Clean up worktree', () => {
 });
 
 describe('repoMenu', () => {
-  it('opens the repo on GitHub, pins it and copies its name, with no keys: its heading isn’t a row the keyboard selects', () => {
-    const pin = { label: 'Pin repo', run: noop };
-    const menu = repoMenu({ name: 'web', slug: 'acme/web' }, { report, pin });
-    expect(labels(menu)).toEqual(['Open on GitHub', '-', 'Pin repo', '-', 'Copy repo name']);
+  it('opens the repo on GitHub and copies its name, with no keys: its heading isn’t a row the keyboard selects', () => {
+    const menu = repoMenu({ name: 'web', slug: 'acme/web' }, { report });
+    // No pin: groups have an order of their own (groupPrefs.ts), and a repo's pin did nothing.
+    expect(labels(menu)).toEqual(['Open on GitHub', '-', 'Copy repo name']);
     expect(menu.some((i) => i !== 'separator' && 'accelerator' in i && i.accelerator)).toBe(false);
     // A repo with no remote on GitHub has no page there.
-    expect(labels(repoMenu({ name: 'scratch', slug: null }, { report, pin }))).toEqual(['Pin repo', '-', 'Copy repo name']);
+    expect(labels(repoMenu({ name: 'scratch', slug: null }, { report }))).toEqual(['Copy repo name']);
   });
 });
 

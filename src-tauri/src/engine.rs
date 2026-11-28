@@ -261,8 +261,6 @@ pub enum Msg {
     SetPinnedWorktrees(Vec<String>),
     /// The full list of pinned PRs (`owner/name#number`), in order.
     SetPinnedPrs(Vec<String>),
-    /// The full list of pinned repos (a board's repo keys), in order.
-    SetPinnedRepos(Vec<String>),
     /// Sessions archived (true) or unarchived from Codealong; Codex has already done its part,
     /// but for the ones in the set, which it wouldn't archive just then (`Adapter::archive`).
     /// The reply is the time of the board that shows them, published at once.
@@ -1074,11 +1072,6 @@ impl Engine {
                     self.seen.set_pinned_prs(keys);
                     self.save_state();
                     self.mark_dirty("pinned PRs");
-                }
-                Ok(Msg::SetPinnedRepos(keys)) => {
-                    self.seen.set_pinned_repos(keys);
-                    self.save_state();
-                    self.mark_dirty("pinned repos");
                 }
                 Ok(Msg::SetTheme(theme)) => {
                     // Published now, not on the next tick: the app's appearance follows the board.

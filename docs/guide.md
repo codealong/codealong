@@ -175,7 +175,7 @@ worktrees](#clean-up-worktrees)), ⌘E marks its sessions seen, and ⌘-click or
 worktrees together, for Mark as seen, Pin, Reuse for new work, Clean up worktrees… and copies of
 their paths and branch names. In PRs and Todo it isn't a row to select: a click on it shows the
 worktree's panel in place of the one beside the list, with the way back, as a worktree's chip
-does. A repo's heading has a menu (Open on GitHub, Pin repo, Copy repo name), and a click on it
+does. A repo's heading has a menu (Open on GitHub, Copy repo name), and a click on it
 folds its group, as one on a project's does; neither is a row to select. Under All projects a
 heading leads with its project's organization avatar where it has one.
 

@@ -282,7 +282,8 @@
       });
     })
     .then(function (labels) {
-      check('its menu pins it', labels.indexOf('Pin repo') >= 0 || labels.indexOf('Unpin repo') >= 0, labels.join(' | '));
+      // No pin: groups have an order of their own (groupPrefs.ts), and a repo's pin did nothing.
+      check('its menu opens it on GitHub and copies its name, with no pin', labels.join(' | ') === 'Open on GitHub | Copy repo name' || labels.join(' | ') === 'Copy repo name', labels.join(' | '));
       return choose('Project').then(function () { return until(function () { return projectHeads().length > 0; }, 3000, 'the projects’ headings'); });
     })
     .then(function () {

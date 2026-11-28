@@ -215,9 +215,6 @@ pub struct Board {
     /// Pinned PRs (`owner/name#number`), in order.
     #[serde(default)]
     pub pinned_prs: Vec<String>,
-    /// Pinned repos (a board's repo key: the GitHub slug, else `project/name`), in order.
-    #[serde(default)]
-    pub pinned_repos: Vec<String>,
     /// Every PR in the repos the projects cover, newest activity first.
     pub prs: Vec<PrItem>,
     /// Who `gh` is signed in as.

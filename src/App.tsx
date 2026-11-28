@@ -18,7 +18,7 @@ import { useEditorIcons } from './editors';
 import { findMovedCopy } from './handoff';
 import { movedTargets } from './lineage';
 import { homeOf, runsShownKey, sidesShownKey, type BoardRow, type Filter } from './lanes';
-import { answerLink, onCloseIdle, onCloseStale, onUsageMenu, onWebsiteMenu, onWindowToast, onNewWindow, onSetupMenu, onCheckUpdates, openProjectWindow, openUrl, orderAccounts, refresh, refreshUsage, setPinned, setPinnedPrs, setPinnedRepos, setPinnedWorktrees, setTheme, setupNeeded, showQuick, windowLabel, WEBSITE, type Reveal } from './api';
+import { answerLink, onCloseIdle, onCloseStale, onUsageMenu, onWebsiteMenu, onWindowToast, onNewWindow, onSetupMenu, onCheckUpdates, openProjectWindow, openUrl, orderAccounts, refresh, refreshUsage, setPinned, setPinnedPrs, setPinnedWorktrees, setTheme, setupNeeded, showQuick, windowLabel, WEBSITE, type Reveal } from './api';
 import { count, middleTruncate } from './format';
 import * as menus from './menus';
 import { prRefOf } from './prLinks';
@@ -411,11 +411,10 @@ export function App() {
     [setProject, clearFilters],
   );
 
-  // Pinned sessions head the Sessions view, then grouped, its pinned worktrees or repos, each in
-  // your order.
+  // Pinned sessions head the Sessions view, and pinned worktrees and PRs are kept in your order
+  // too. Groups have an order of their own (groupPrefs.ts), so a repo has no pin.
   const sessionPins = usePins(board?.pinned, setPinned, setToast);
   const lanePins = usePins(board?.pinnedWorktrees, setPinnedWorktrees, setToast);
-  const repoPins = usePins(board?.pinnedRepos, setPinnedRepos, setToast);
   const prPins = usePins(board?.pinnedPrs, setPinnedPrs, setToast);
   // How Sessions orders the sessions that aren't pinned: by status, or the newest start first.
   const [sessionSort, setSessionSort] = useStored<SessionSort>(SESSION_SORT_KEY, SORT_STORED, 'status');
@@ -1627,9 +1626,8 @@ export function App() {
       if (!next.delete(key)) next.add(key);
       return next;
     });
-  /** A repo's menu, on its heading: its page on GitHub, its pin, its name. */
-  const repoMenu = (key: string, repo: RepoName) =>
-    void showContextMenu(menus.repoMenu(repo, { report, pin: { label: repoPins.set.has(key) ? 'Unpin repo' : 'Pin repo', run: () => repoPins.toggle(key) } })).catch((e: unknown) => setToast(String(e)));
+  /** A repo's menu, on its heading: its page on GitHub, its name. */
+  const repoMenu = (_key: string, repo: RepoName) => void showContextMenu(menus.repoMenu(repo, { report })).catch((e: unknown) => setToast(String(e)));
   /** What a group's heading does (Groups.tsx, mainGroups.ts). */
   const groupsHas: GroupsHas = { focusLane, picks, pressRow, setSelectedKey, open, repoMenu, laneMenu, lanePrMenu, showPrOf, openLanePr };
   const groupActs = viewGroupActs(groupsHas, 'sessions', true, sessionGroup, groupedSecs, groupPrefs, toggleIn(setOpenGroups));

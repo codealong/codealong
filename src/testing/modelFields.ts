@@ -541,7 +541,6 @@ export type Board = Holds<Same<
   | "perfLog"
   | "pinned"
   | "pinnedPrs"
-  | "pinnedRepos"
   | "pinnedWorktrees"
   | "prStopped"
   | "projects"
