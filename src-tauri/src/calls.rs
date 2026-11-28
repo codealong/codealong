@@ -276,11 +276,6 @@ calls! {
         Ok(())
     }
 
-    fn set_pinned_repos(c, keys: Vec<String>) -> Result<(), String> {
-        c.engine.set_pinned_repos(keys);
-        Ok(())
-    }
-
     /// Where what's typed in the quick panel should go, from Jev (route.rs).
     fn route_quick(c, project: String, text: String) -> Result<route::Route, String> {
         actions::typed(actions::run_on(&c.engine, &c.peers, api::ROUTE, None, actions::params::Route { project, text })?)

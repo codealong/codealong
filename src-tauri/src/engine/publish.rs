@@ -193,7 +193,6 @@ impl Engine {
 
         board.pinned_worktrees = self.seen.pinned_worktrees.clone();
         board.pinned_prs = self.seen.pinned_prs.clone();
-        board.pinned_repos = self.seen.pinned_repos.clone();
         board.theme = self.cfg.appearance.theme;
         board.zoom = self.cfg.appearance.zoom;
         board.glass = self.cfg.appearance.glass;

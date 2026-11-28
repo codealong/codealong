@@ -682,7 +682,6 @@ pub fn compose(inp: Inputs) -> Board {
         pinned: pinned.to_vec(),
         pinned_worktrees: Vec::new(),
         pinned_prs: Vec::new(),
-        pinned_repos: Vec::new(),
         prs: pr_list,
         github_login: github_login.map(str::to_string),
         load: None,

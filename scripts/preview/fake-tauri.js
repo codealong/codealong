@@ -578,7 +578,7 @@ function listeningPage(at) {
   ] };
 }
 function loadingBoard(board) {
-  return Object.assign(withExperiments(board), { loading: true, generatedAt: 0, projects: [], lanes: [], notices: [], githubAt: null, usage: [], pinned: [], pinnedWorktrees: [], pinnedPrs: [], pinnedRepos: [], prs: [], githubLogin: null, todos: [], labels: [], todoHints: {} });
+  return Object.assign(withExperiments(board), { loading: true, generatedAt: 0, projects: [], lanes: [], notices: [], githubAt: null, usage: [], pinned: [], pinnedWorktrees: [], pinnedPrs: [], prs: [], githubLogin: null, todos: [], labels: [], todoHints: {} });
 }
 function loadingFeed(feed) {
   return Object.assign(feed, { loading: true, generatedAt: 0, projects: [], items: [], recent: [], snoozed: [], reviews: [], due: [], todos: [] });

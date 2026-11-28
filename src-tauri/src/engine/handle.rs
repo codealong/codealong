@@ -382,10 +382,6 @@ impl Handle {
         let _ = self.tx.send(Msg::SetPinnedPrs(keys));
     }
 
-    pub fn set_pinned_repos(&self, keys: Vec<String>) {
-        let _ = self.tx.send(Msg::SetPinnedRepos(keys));
-    }
-
     /// A change to a todo or the labels. Returns once a board that shows it has gone out, with
     /// that board's time, so a window knows when its own copy of the change can go.
     pub fn todo(&self, op: TodoOp) -> std::result::Result<i64, String> {

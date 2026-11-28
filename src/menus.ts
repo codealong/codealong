@@ -1416,23 +1416,21 @@ export function showLinkMenu(url: string, report: Report): void {
     .then((profiles) => showContextMenu(linkMenu(url, profiles, { report })));
 }
 
+/** A repo's heading isn't a row the keyboard selects, so its menu shows no keys. */
 export interface RepoCan {
   report: Report;
-  /** Pins it to the top of Sessions grouped by repo. A repo's heading isn't a row the keyboard
-   *  selects, so its menu shows no keys. */
-  pin?: MenuAction;
 }
 
-/** The order of a repo's menu, where Sessions groups sessions by repo: its page on GitHub, its
- *  pin, and its name copied. */
-const REPO_MENU = [['github'], ['pin'], ['copyName']] as const;
+/** The order of a repo's menu, where Sessions groups sessions by repo: its page on GitHub, and
+ *  its name copied. */
+const REPO_MENU = [['github'], ['copyName']] as const;
 
 /** A repo's menu, on its heading in Sessions grouped by repo. `slug` is its name on GitHub, where
  *  it has one. */
 export function repoMenu(repo: { name: string; slug: string | null }, can: RepoCan): MenuSpec {
   const { slug } = repo;
   const github = slug ? { label: 'Open on GitHub', run: () => void openUrl(`https://github.com/${slug}`).catch((e: unknown) => can.report.error(errorText(e))) } : undefined;
-  return laidOut(REPO_MENU, { github, pin: can.pin, copyName: copyItem('Copy repo name', slug ?? repo.name, 'repo name', can.report) }, {});
+  return laidOut(REPO_MENU, { github, copyName: copyItem('Copy repo name', slug ?? repo.name, 'repo name', can.report) }, {});
 }
 
 /** ⌃` opens a new terminal in the folder of what a window shows, as it opens VS Code's terminal:
