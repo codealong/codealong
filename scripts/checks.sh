@@ -397,7 +397,9 @@ run_here() {
         printf '      %s\n' "$more"
       done
       unanswered="$unanswered$(sed -n 's/^unanswered: //p' "$out" | tr ',' '\n' | sed 's/^ *//')"$'\n'
-    done < <(awk '/^\/\//{print; next} {exit}' "$file")
+    # A here-string, not a process substitution, which macOS's bash keeps open until this
+    # function returns: one a check, and the shell is killed at 256 (run_cdp says more).
+    done <<<"$(awk '/^\/\//{print; next} {exit}' "$file")"
     if [ $runs -eq 0 ]; then
       printf 'FAIL  %-22s %s\n' "$name" "its header has no run line (//   … scripts/preview.sh <view> '' $file)"
       failed=$((failed + 1))
@@ -632,9 +634,27 @@ EOF
     exit 1
   fi
 
-  # Render results in the checks' original order and record every run.
-  while IFS=$'\037' read -r tag name asked label said count why extra_json; do
-    [ -n "$tag" ] || continue
+  # Render results in the checks' original order and record every run. What a run's check noted
+  # comes after it as rows of their own (`MORE`, the note whole in the second field), from the
+  # same node: a process substitution for each run's notes stays open in macOS's bash (3.2)
+  # until this function returns, and the shell is killed at 256 of them, some 250 runs in.
+  local tag=""
+  while IFS=$'\037' read -r kind name asked label said count why; do
+    case "$kind" in
+      "") continue ;;
+      MORE)
+        case "$name" in
+          "") continue ;;
+          unanswered:*)
+            unanswered="$unanswered$(printf '%s' "${name#unanswered: }" | tr ',' '\n' | sed 's/^ *//')"$'\n'
+            [ "$tag" != PASS ] || [ $verbose -eq 1 ] || continue
+            ;;
+        esac
+        printf '      %s\n' "$name"
+        continue
+        ;;
+    esac
+    tag="$kind"
     printf '%s  %-22s %-28s %s%s\n' "$tag" "$name" "$label" "$count" "${why:+ $why}"
     if [ "$tag" = PASS ]; then
       passed=$((passed + 1))
@@ -643,16 +663,6 @@ EOF
       failed=$((failed + 1))
       record "$said" "$name" "$asked" "$label" "$why" "$count"
     fi
-    while IFS= read -r more; do
-      [ -n "$more" ] || continue
-      case "$more" in
-        unanswered:*)
-          unanswered="$unanswered$(printf '%s' "${more#unanswered: }" | tr ',' '\n' | sed 's/^ *//')"$'\n'
-          [ "$tag" != PASS ] || [ $verbose -eq 1 ] || continue
-          ;;
-      esac
-      printf '      %s\n' "$more"
-    done < <(node -e 'for (const s of JSON.parse(process.argv[1])) console.log(s);' "$extra_json")
   done < <(node - "$plan" "$cdp_out" <<'EOF'
 import { readFileSync } from 'node:fs';
 const plan = JSON.parse(readFileSync(process.argv[2], 'utf8'));
@@ -680,7 +690,8 @@ for (const r of plan) {
   const sp2 = rest.indexOf(' ');
   const count = sp2 > 0 ? rest.slice(0, sp2) : rest;
   const why = sp2 > 0 ? rest.slice(sp2 + 1) : '';
-  console.log([tag, r.name, r.asked, r.label, said, count, why, JSON.stringify(extraLines)].join('\x1f'));
+  console.log([tag, r.name, r.asked, r.label, said, count, why].join('\x1f'));
+  for (const s of extraLines) for (const line of String(s).split('\n')) console.log(['MORE', line].join('\x1f'));
 }
 EOF
   )

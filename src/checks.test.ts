@@ -537,6 +537,31 @@ echo "$?: $(count) Light went $(goes 'alpha sessions'), dark $(goes 'alpha sessi
   expect(lines).toEqual(['1: 1 passed, 1 failed. Light went 1, dark 2.']);
 });
 
+// macOS's bash (3.2) keeps a process substitution's descriptor open until the function it was
+// opened in returns, and the shell is killed at 256 of them: a loop that opened one a run
+// printed about 250 of a full gate's runs and stopped there (2026-11-28). So three hundred
+// checks, each run by runner.mjs (as far as checks.sh sees it: a result for each run of its
+// plan, with a note under it) and then one by one.
+test('three hundred runs are all printed and counted, by the runner and one by one', { timeout: WAIT + 20_000 }, async () => {
+  const lines = await said(
+    `${CHECKS}
+says
+for i in $(seq 1 300); do check "many$i" "$(light "many$i")"; done
+cat >scripts/preview/runner.mjs <<'EOF'
+import { readFileSync } from 'node:fs';
+const plan = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--plan') + 1], 'utf8'));
+for (const r of plan) console.log(JSON.stringify({ id: r.id, status: 0, result: 'PASS 2/2', extraLines: ['a note'] }));
+EOF
+scripts/checks.sh >"$tmp/out" 2>&1
+echo "by the runner: $?: $(count) $(grep -c '^      a note$' "$tmp/out") notes."
+CHECKS_LEGACY=1 scripts/checks.sh >"$tmp/out" 2>&1
+echo "one by one: $?: $(count)"
+`,
+    checks,
+  );
+  expect(lines).toEqual(['by the runner: 0: 308 passed, 0 failed. 308 notes.', 'one by one: 0: 308 passed, 0 failed.']);
+});
+
 test('the made-up Mac’s runs get nothing from whoever starts them, and the gate’s list holds only what it can run', { timeout: WAIT + 20_000 }, async () => {
   const lines = await said(
     `${CHECKS}
