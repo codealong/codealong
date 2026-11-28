@@ -790,6 +790,13 @@ export async function finishSetup(): Promise<void> {
   await invoke('finish_setup');
 }
 
+/** Opens a native folder picker attached to this window, starting in your home folder, and
+ *  returns the folders picked as config.toml writes them (`~` for home); empty when cancelled. */
+export async function pickFolders(): Promise<string[]> {
+  if (!inTauri) return [];
+  return (await invoke<string[] | null>('pick_folders')) ?? [];
+}
+
 /** Calls `cb` when the app menu's Set up Codealong… asks the main window for the wizard. */
 export function onSetupMenu(cb: () => void): () => void {
   return onWindowEvent<null>('setup', () => cb());

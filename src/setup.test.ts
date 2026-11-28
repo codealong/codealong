@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountsAfter, configAfter, emblemDrawers, emblemsAfter, firstPicks, folderNote, foldersPicked, typedFolder, type SetupPicks } from './setup';
+import { accountsAfter, addFolders, configAfter, emblemDrawers, emblemsAfter, firstPicks, folderNote, foldersPicked, type SetupPicks } from './setup';
 import type { AccountCfg, Config, EmblemsCfg, SetupAccount, SetupFolder, SetupView } from './types';
 
 const account = (name: string, home: string, more: Partial<SetupAccount> = {}): SetupAccount => ({
@@ -101,8 +101,12 @@ describe('the setup wizard', () => {
     expect(folderNote(folder('~/e', { repos: null }))).toBe('Not looked in yet');
   });
 
-  it('takes a typed folder as config.toml writes it', () => {
-    expect(typedFolder('  ~/src/ ')).toBe('~/src');
-    expect(typedFolder('   ')).toBeNull();
+  it('adds picked folders, ticks them, and re-ticks existing ones without duplicating rows', () => {
+    const offered = [folder('~/code', { scanned: true }), folder('~/projects')];
+    const first = addFolders(offered, [], ['~/code'], ['  ~/src/ ', '~/projects', '~/extra/', '   ']);
+    expect(first).toEqual({ added: ['~/src', '~/extra'], folders: ['~/code', '~/src', '~/projects', '~/extra'] });
+    // Picking one already added earlier re-ticks it without duplicating the row.
+    const second = addFolders(offered, first.added, ['~/code'], ['~/src']);
+    expect(second).toEqual({ added: ['~/src', '~/extra'], folders: ['~/code', '~/src'] });
   });
 });

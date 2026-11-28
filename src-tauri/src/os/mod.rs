@@ -25,6 +25,7 @@ compile_error!("Codealong runs on macOS, Linux and Windows.");
 
 pub mod apps;
 pub mod background;
+pub mod dialog;
 pub mod dirs;
 pub mod exits;
 pub mod files;
