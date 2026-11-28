@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draws, editsHeld, harnessOfKey, nameShown, removesHeld, renames, sendsHeldNow, sessionName, sessionPlace, usageNote } from './harness';
+import { draws, drawersSaid, editsHeld, harnessOfKey, nameShown, removesHeld, renames, sendsHeldNow, sessionName, sessionPlace, usageNote } from './harness';
 import { setPlatform } from './platform';
 import type { Session, Usage } from './types';
 
@@ -87,6 +87,19 @@ describe('draws', () => {
         expect(draws('antigravity')).toBe(false);
       }
       expect(draws('claude')).toBe(false);
+    } finally {
+      setPlatform(null);
+    }
+  });
+
+  it('names only the harnesses that draw here as ones to add, so Linux and Windows aren’t told Antigravity', () => {
+    try {
+      setPlatform('mac');
+      expect(drawersSaid()).toBe('Codex or Antigravity');
+      for (const p of ['linux', 'windows'] as const) {
+        setPlatform(p);
+        expect(drawersSaid()).toBe('Codex');
+      }
     } finally {
       setPlatform(null);
     }
