@@ -96,9 +96,18 @@ export function folderNote(f: SetupFolder): string {
   return `${repos}; your agents worked in ${which} lately`;
 }
 
-/** A folder as config.toml writes it, from what was typed: `~` for your home folder kept, a
- *  trailing slash dropped. Null when there's nothing. */
-export function typedFolder(text: string): string | null {
-  const t = text.trim().replace(/\/+$/, '');
-  return t === '' ? null : t;
+/** Adds `chosen` folders to the wizard's list and ticks them: folders already offered by the
+ *  engine (`offered`) or added earlier (`added`) are ticked without duplicating their row, and
+ *  trailing slashes and blank entries are dropped. */
+export function addFolders(offered: SetupFolder[], added: string[], picked: string[], chosen: string[]): { added: string[]; folders: string[] } {
+  const nextAdded = [...added];
+  const nextPicked = [...picked];
+  for (const raw of chosen) {
+    const trimmed = raw.trim();
+    const f = trimmed.length > 1 && !trimmed.endsWith(':\\') ? trimmed.replace(/[/\\]+$/, '') : trimmed;
+    if (!f) continue;
+    if (!offered.some((x) => x.path === f) && !nextAdded.includes(f)) nextAdded.push(f);
+    if (!nextPicked.includes(f)) nextPicked.push(f);
+  }
+  return { added: nextAdded, folders: nextPicked };
 }

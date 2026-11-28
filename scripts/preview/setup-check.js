@@ -1,6 +1,6 @@
 // Checks Set up Codealong (ui/SetupDialog.tsx) on a new Mac's accounts and folders
 // (setup-sample.json): it starts with the listed accounts ticked and an idle one not, the folders
-// searched or worked in ticked, a typed folder added ticked; Done saves, in one go, the accounts kept and the
+// searched or worked in ticked, a folder picked through the native picker added ticked; Done saves, in one go, the accounts kept and the
 // one added, the folders in order, the apps and the emblems picked, puts Codealong in the
 // accounts, opens at login when ticked and says setup is finished. Session emblems start off;
 // Drawn is offered only while an account that draws (Codex or Antigravity) is kept, and Emoji always, with a box
@@ -37,6 +37,10 @@
       jevKey = args.key.trim();
       return Promise.resolve(null);
     }
+    if (cmd === 'pick_folders') {
+      window.__calls.push([cmd, args]);
+      return Promise.resolve(['~/src/']);
+    }
     return real(cmd, args, options);
   };
   var choice = function (label) { return all('.ca-segctl button', dialog()).filter(function (b) { return b.textContent.trim() === label; })[0]; };
@@ -67,13 +71,11 @@
       await until(function () { return heading() === 'Your repos'; }, 5000, 'Next didn’t go on to the folders');
       check('the folder searched and the one worked in start ticked', ticked('~/code') && ticked('~/work') && !ticked('~/projects'));
       check('a folder says what it holds', /12 repos; your agents worked in 5 lately/.test(row('~/code').textContent), row('~/code').textContent);
-      var input = q('.ca-setup-add input', dialog());
-      input.focus();
-      setValue(input, '~/src/');
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      await until(function () { return row('~/src'); }, 5000, 'Return didn’t add the typed folder');
-      check('a folder typed in is added, ticked, as config.toml writes it', ticked('~/src') && !row('~/src/'));
-      check('and Return there stays on the step', heading() === 'Your repos', heading());
+      check('adding a folder uses a button rather than a text box', !q('.ca-setup-add input', dialog()) && !!button('Add folder…'));
+      button('Add folder…').click();
+      await until(function () { return row('~/src'); }, 5000, 'Add folder… didn’t add the picked folder');
+      check('a picked folder is added, ticked, as config.toml writes it', calls('pick_folders').length === 1 && ticked('~/src') && !row('~/src/'));
+      check('and picking stays on the step', heading() === 'Your repos', heading());
       button('Next').click();
 
       await until(function () { return heading() === 'Terminal and editor'; }, 5000, 'Next didn’t go on to the terminal and editor');

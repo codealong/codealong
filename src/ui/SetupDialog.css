@@ -51,14 +51,9 @@
   font: var(--type-meta);
   color: var(--ink-3);
 }
-/* A folder typed in: the field's look is .ca-field input's (controls.css), in a row with its button. */
+/* Opens the native folder picker below the detected folders list. */
 .ca-setup-add {
   display: flex;
-  gap: var(--space-2);
-}
-.ca-setup-add input {
-  flex: 1;
-  min-width: 0;
 }
 .ca-setup-fields {
   display: grid;

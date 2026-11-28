@@ -11,11 +11,11 @@
 // itself again (`finishSetup`).
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { agentsStatus, finishSetup, getConfig, installAgents, saveConfig, setOpenAtLogin, setupView } from '../api';
+import { agentsStatus, finishSetup, getConfig, installAgents, pickFolders, saveConfig, setOpenAtLogin, setupView } from '../api';
 import { HARNESS_WORD } from '../harness';
 import { shortcutKeys } from '../quick';
 import { errorText } from '../report';
-import { accountsAfter, configAfter, emblemDrawers, firstPicks, folderNote, SETUP_STEPS, typedFolder, type SetupPicks, type SetupStep } from '../setup';
+import { accountsAfter, addFolders, configAfter, emblemDrawers, firstPicks, folderNote, SETUP_STEPS, type SetupPicks, type SetupStep } from '../setup';
 import type { ConfigView, SetupView } from '../types';
 import { foundNote } from './AccountsSection';
 import { Button, CheckBox, cx, Dialog, Icon, Kbd } from './primitives';
@@ -90,9 +90,9 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
   const [cfg, setCfg] = useState<ConfigView | null>(null);
   const [picks, setPicks] = useState<SetupPicks | null>(null);
   const [step, setStep] = useState<SetupStep>('accounts');
-  // Folders typed in, offered under the ones found.
+  // Folders picked through the native folder picker, offered under the ones found.
   const [added, setAdded] = useState<string[]>([]);
-  const [typed, setTyped] = useState('');
+  const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -111,11 +111,12 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
 
   const at = SETUP_STEPS.indexOf(step);
   const last = at === SETUP_STEPS.length - 1;
+  const locked = busy || picking;
   const pick = (change: Partial<SetupPicks>) => setPicks((p) => (p ? { ...p, ...change } : p));
 
   // Skipping keeps what the first run wrote; the wizard is still there in the app menu.
   const skip = () => {
-    if (busy) return;
+    if (locked) return;
     // Not saying it failed: at worst the wizard shows again at the next launch.
     finishSetup().catch(() => {});
     onClose();
@@ -149,16 +150,26 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
   };
 
   const next = () => {
+    if (locked) return;
     if (last) void done();
     else setStep(SETUP_STEPS[at + 1]);
   };
 
-  const addTyped = () => {
-    const f = typedFolder(typed);
-    if (!f || !picks) return;
-    if (!view?.folders.some((x) => x.path === f) && !added.includes(f)) setAdded([...added, f]);
-    pick({ folders: toggled(picks.folders, f, true) });
-    setTyped('');
+  const addPicked = async () => {
+    if (locked || !picks) return;
+    setPicking(true);
+    setError(null);
+    try {
+      const chosen = await pickFolders();
+      if (chosen.length === 0) return;
+      const after = addFolders(view?.folders ?? [], added, picks.folders, chosen);
+      setAdded(after.added);
+      pick({ folders: after.folders });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPicking(false);
+    }
   };
 
   const quickKeys = shortcutKeys(cfg?.config.shortcuts?.quick_panel ?? cfg?.defaultShortcuts?.quick_panel);
@@ -168,7 +179,7 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
     <Dialog
       title={view ? TITLE[step] : 'Set up Codealong'}
       lede={view ? LEDE[step] : undefined}
-      busy={busy}
+      busy={locked}
       onClose={skip}
       onSubmit={next}
       className="ca-setup"
@@ -181,15 +192,15 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
       }
       foot={
         <>
-          <Button variant="ghost" disabled={busy} onClick={skip}>
+          <Button variant="ghost" disabled={locked} onClick={skip}>
             Skip setup
           </Button>
           {at > 0 && (
-            <Button disabled={busy} onClick={() => setStep(SETUP_STEPS[at - 1])}>
+            <Button disabled={locked} onClick={() => setStep(SETUP_STEPS[at - 1])}>
               Back
             </Button>
           )}
-          <Button variant="primary" type="submit" disabled={busy || !picks}>
+          <Button variant="primary" type="submit" disabled={locked || !picks}>
             {last ? 'Done' : 'Next'}
           </Button>
         </>
@@ -234,24 +245,9 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
                 />
               ))}
             </div>
-            <div className="ca-field ca-setup-add">
-              <input
-                value={typed}
-                placeholder="Another folder, such as ~/src"
-                spellCheck={false}
-                autoCapitalize="off"
-                autoCorrect="off"
-                onChange={(e) => setTyped(e.target.value)}
-                onKeyDown={(e) => {
-                  // Return adds the folder here rather than going on to the next step.
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addTyped();
-                  }
-                }}
-              />
-              <Button icon="plus" disabled={typedFolder(typed) === null} onClick={addTyped}>
-                Add folder
+            <div className="ca-setup-add">
+              <Button icon="plus" disabled={locked} onClick={() => void addPicked()}>
+                Add folder…
               </Button>
             </div>
           </>
