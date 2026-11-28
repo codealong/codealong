@@ -2805,7 +2805,8 @@ a wizard over the main window has you confirm it, and offers session emblems, in
 - **Your repos**: the folders to search, three levels deep: the ones config.toml has, the ones your
   agents worked in, and the usual places for code in your home folder (`~/projects`, `~/code`,
   `~/src`, `~/Developer` and the like) that hold repos, each saying how many repos it has and how
-  many your agents worked in lately. Type another to add it.
+  many your agents worked in lately. **Add folder…** opens the native folder picker to add one or
+  more folders, ticked.
 - **Terminal and editor**: the terminal sessions open in and the editor folders open in, from the ones
   installed.
 - **Your sessions**: session emblems (see *Emblems*), with Settings › Appearance's own choices, None

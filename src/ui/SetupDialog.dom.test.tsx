@@ -52,9 +52,10 @@ describe('SetupDialog folder picker', () => {
     act(() => addBtn.click());
     await settle();
 
-    // While the native picker is up, the dialog is locked against a second picker or Escape.
+    // While the native picker is up, the dialog is locked against a second picker, checkbox toggles, or Escape.
     expect(addBtn.disabled).toBe(true);
     expect(btn('Next')?.disabled).toBe(true);
+    expect([...el.querySelectorAll<HTMLInputElement>('.ca-setup-row input')].every((i) => i.disabled)).toBe(true);
     press('Esc');
     expect(closed).toBe(0);
     expect(engine.sent('pick_folders')).toHaveLength(1);
@@ -63,6 +64,7 @@ describe('SetupDialog folder picker', () => {
     await settle();
 
     expect(addBtn.disabled).toBe(false);
+    expect([...el.querySelectorAll<HTMLInputElement>('.ca-setup-row input')].every((i) => !i.disabled)).toBe(true);
     const rows = [...el.querySelectorAll('.ca-setup-row')];
     const labels = rows.map((r) => r.querySelector('.ca-setup-label')?.textContent?.trim());
     expect(labels).toEqual(['~/code', '~/projects', '~/src']);

@@ -68,10 +68,10 @@ const LEDE: Record<SetupStep, string> = {
 
 const TITLE: Record<SetupStep, string> = { accounts: 'Your agents', folders: 'Your repos', apps: 'Terminal and editor', emblems: 'Your sessions', ready: 'Ready' };
 
-function Check({ checked, onChange, label, note }: { checked: boolean; onChange: (on: boolean) => void; label: ReactNode; note?: ReactNode }) {
+function Check({ checked, disabled, onChange, label, note }: { checked: boolean; disabled?: boolean; onChange: (on: boolean) => void; label: ReactNode; note?: ReactNode }) {
   return (
     <label className="ca-setup-row">
-      <CheckBox checked={checked} onChange={onChange} />
+      <CheckBox checked={checked} disabled={disabled} onChange={onChange} />
       <span className="ca-setup-text">
         <span className="ca-setup-label">{label}</span>
         {note && <span className="ca-setup-note">{note}</span>}
@@ -162,9 +162,9 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
     try {
       const chosen = await pickFolders();
       if (chosen.length === 0) return;
-      const after = addFolders(view?.folders ?? [], added, picks.folders, chosen);
-      setAdded(after.added);
-      pick({ folders: after.folders });
+      const offered = view?.folders ?? [];
+      setAdded((prev) => addFolders(offered, prev, [], chosen).added);
+      setPicks((p) => (p ? { ...p, folders: addFolders(offered, [], p.folders, chosen).folders } : p));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -239,6 +239,7 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
                 <Check
                   key={f.path}
                   checked={picks.folders.includes(f.path)}
+                  disabled={locked}
                   onChange={(on) => pick({ folders: toggled(picks.folders, f.path, on) })}
                   label={<span className="ca-code">{f.path}</span>}
                   note={added.includes(f.path) ? 'Added here' : folderNote(f)}
