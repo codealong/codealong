@@ -2586,7 +2586,7 @@ function ExperimentalPane({ cfg, view, disabled, onSave }: PaneProps & { view: C
             <CheckBox checked={experimental.experiments} onChange={(on) => void onSave({ ...cfg, experimental: { ...experimental, experiments: on } })} />
             <span>Experiments</span>
             <small>
-              Run pinned agent combinations side-by-side on the same task and base commit, optionally with a local reviewer, mechanical gate and blind pairwise judge (<code className="ca-ic">codealong exp</code>), and view the leaderboard in the Analytics window.
+              Run pinned agent combinations side-by-side on the same task and base commit, optionally with a local reviewer, a mechanical gate and one blind judge or a panel of them, ranking the results or comparing them in pairs (<code className="ca-ic">codealong exp</code>), and view the leaderboard in the Analytics window.
             </small>
           </label>
         </section>
