@@ -234,6 +234,27 @@ fn reported(last_sent: Option<&LastSent>, s: &Session, parent: &str) -> bool {
     at >= s.last_prompt_at && s.last_activity - at <= SAID_MS
 }
 
+/// Whether helper `s` reported to its parent (by `parent_raw`, current `parent`, recorded starter
+/// in `starts`, or any intermediate leg of a multi-hop handover chain in `starts.chains`), where
+/// chatter records the requested key before forwarding.
+fn reported_to_parent(last_sent: Option<&LastSent>, starts: &Store, s: &Session, parent_raw: &str, parent: &str) -> bool {
+    let Some(f) = last_sent else { return false };
+    let said = |to: &str| reported(Some(f), s, to);
+    if said(parent_raw) || (parent != parent_raw && said(parent)) {
+        return true;
+    }
+    let orig = starts.helper_of(&s.key).map(|(p, _)| p);
+    if orig.is_some_and(|o| o != parent_raw && o != parent && said(o)) {
+        return true;
+    }
+    let chain = starts
+        .chains
+        .iter()
+        .filter(|c| c.legs.iter().any(|l| l.key == parent || l.key == parent_raw || orig.is_some_and(|o| l.key == o)))
+        .max_by_key(|c| c.legs.last().map_or(0, |l| l.at));
+    chain.is_some_and(|c| c.legs.iter().any(|l| l.key != parent_raw && l.key != parent && orig != Some(l.key.as_str()) && said(&l.key)))
+}
+
 impl Reporter {
     /// A reporter that knows which helpers messaged their sessions, from the server's record of
     /// what sessions send each other (chatter.rs), and which stopped sessions can be resumed out
@@ -264,12 +285,30 @@ impl Reporter {
         let pending = &starts.pending[..];
         self.rev = self.rev.max(board.rev);
         self.copies.retain(|_, (_, at)| now - *at < COPY_MS);
-        let copies = &self.copies;
+        // Combine this reporter's own copies with recent external handovers in `starts.chains`
+        // whose active head hasn't appeared on the board yet (e.g. the intermediate `"handover"`
+        // board published right after `actions::hand_over` archives `from`). Newer timestamps win
+        // so an entry already recorded in `self.copies` isn't overwritten by an older chain.
+        let mut pending_copies: HashMap<&str, (&str, i64)> = self.copies.iter().map(|(k, (c, at))| (k.as_str(), (c.as_str(), *at))).collect();
+        for chain in &starts.chains {
+            let Some(head) = chain.legs.last() else { continue };
+            if chain.legs.len() < 2 || now - head.at >= COPY_MS || board.session(&head.key).is_some() {
+                continue;
+            }
+            for leg in &chain.legs[..chain.legs.len() - 1] {
+                if leg.key == head.key {
+                    continue;
+                }
+                if pending_copies.get(leg.key.as_str()).is_none_or(|(_, at)| head.at > *at) {
+                    pending_copies.insert(leg.key.as_str(), (head.key.as_str(), head.at));
+                }
+            }
+        }
         let goes_to = |k: &str| -> String {
             let mut at = k;
             for _ in 0..8 {
-                match copies.get(at) {
-                    Some((next, _)) if next != at => at = next.as_str(),
+                match pending_copies.get(at) {
+                    Some((next, _)) if *next != at => at = next,
                     _ => break,
                 }
             }
@@ -311,7 +350,7 @@ impl Reporter {
                         && reaches_stopped.is_none_or(|f| f(s))
                 })
         };
-        let waited_for = |k: &str| copies.values().any(|(copy, _)| copy == k) && board.session(k).is_none();
+        let waited_for = |k: &str| pending_copies.values().any(|(copy, _)| *copy == k) && board.session(k).is_none();
         let can_owe = |k: &str, news: &News| {
             runs_here(k)
                 || waited_for(k)
@@ -393,7 +432,7 @@ impl Reporter {
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
                 let Some(parent_raw) = s.helper.as_ref().filter(|h| h.report).and_then(|h| h.parent.as_deref()) else { continue };
-                let parent = goes_to(parent_raw);
+                let parent = parent_of(parent_raw);
                 let at = stand(s);
                 seen_now.insert(s.key.clone(), at);
                 let Some(was) = self.seen.get(&s.key).copied() else { continue };
@@ -412,17 +451,9 @@ impl Reporter {
                 };
                 // Its message to its session as it finished was its report: its end is no news.
                 // Check only on `News::Ended` so unchanged helpers don't lock/scan chatter, and
-                // check the recorded starter from `starts` too (a helper may send to the original
-                // key after a handover, which forwards delivery while chatter records that key).
-                let news = news.filter(|n| {
-                    if *n != News::Ended {
-                        return true;
-                    }
-                    let orig = starts.helper_of(&s.key).map(|(p, _)| p);
-                    !(reported(self.last_sent.as_ref(), s, parent_raw)
-                        || (parent != parent_raw && reported(self.last_sent.as_ref(), s, &parent))
-                        || orig.is_some_and(|o| o != parent_raw && o != parent && reported(self.last_sent.as_ref(), s, o)))
-                });
+                // check all legs of the handover chain (a helper may reply to the original or an
+                // intermediate parent key, which forwards delivery while chatter records that key).
+                let news = news.filter(|n| *n != News::Ended || !reported_to_parent(self.last_sent.as_ref(), starts, s, parent_raw, &parent));
                 if let Some(news) = news {
                     if can_owe(&parent, &news) {
                         self.owed.entry(parent).or_default().owe(Note { helper: s.key.clone(), title: s.title.clone(), news }, now);
@@ -455,7 +486,7 @@ impl Reporter {
             board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).any(|s| {
                 !s.archived
                     && s.status == Status::Working
-                    && s.helper.as_ref().is_some_and(|h| h.report && h.parent.as_deref().is_some_and(|p| goes_to(p) == k))
+                    && s.helper.as_ref().is_some_and(|h| h.report && h.parent.as_deref().is_some_and(|p| parent_of(p) == k))
             })
         };
         let seen = &self.seen;
@@ -1477,9 +1508,10 @@ mod tests {
         assert_eq!((jobs[0].session.as_str(), news(&jobs)), (COPY, vec![(COPY.to_string(), News::OnUser(None))]));
     }
 
-    /// Finding 3 (PR #142 review): an external move (e.g. a PR nudge or direct send resuming the
-    /// parent as a copy while helper news is gathering) transfers queued notes to the copy rather
-    /// than dropping them when the old parent is archived.
+    /// Finding 3 (PR #142 review) & PR #143 review: an external move (e.g. a PR nudge or direct
+    /// send resuming the parent as a copy while helper news is gathering) transfers queued notes to
+    /// the copy across the intermediate `"handover"` board before the copy appears on the board,
+    /// and routes incoming helper events and `at_work` to the copy as well.
     #[test]
     fn queued_notes_follow_an_external_move_during_gather() {
         const COPY: &str = "claude:claude:boss-copy";
@@ -1489,19 +1521,37 @@ mod tests {
             helper: Some(Helper { parent: Some(parent.into()), pr: None, report: true, yours: false }),
             ..rev(status, 10, 20)
         };
+        let third = |status: Status, parent: &str| Session {
+            key: "codex:codex:atlas".into(),
+            title: "Check lint".into(),
+            helper: Some(Helper { parent: Some(parent.into()), pr: None, report: true, yours: false }),
+            ..rev(status, 10, 20)
+        };
         let mut r = Reporter::default();
         let stopped = Session { live: false, ..boss(Status::Idle) };
-        r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Working, 10, 20), other(Status::Working, BOSS)]), NOW);
-        // Helper 1 finishes during gather while Helper 2 is still working.
-        assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Idle, 10, 40), other(Status::Working, BOSS)]), NOW).is_empty());
-        // External resume moves BOSS -> COPY and archives BOSS without calling `went_on_as`.
+        r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Working, 10, 20), other(Status::Working, BOSS), third(Status::Working, BOSS)]), NOW);
+        // Helper 1 finishes during gather while Helper 2 and 3 are still working.
+        assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Idle, 10, 40), other(Status::Working, BOSS), third(Status::Working, BOSS)]), NOW).is_empty());
+        // External resume moves BOSS -> COPY and archives BOSS, publishing the intermediate
+        // `"handover"` board before COPY appears on the board. Helper 3 also finishes on that board.
         let mut store = Store::default();
         store.record_move(BOSS, COPY, NOW + 5_000, None);
         let archived_old = Session { archived: true, ..stopped };
+        assert!(
+            r.due(&store, &board(vec![archived_old.clone(), rev(Status::Idle, 10, 40), other(Status::Working, BOSS), third(Status::Idle, BOSS)]), NOW + 6_000).is_empty(),
+            "held across intermediate handover board until copy appears"
+        );
+        // Once COPY appears live while Helper 2 is still working (still pointing to BOSS on a
+        // pre-apply_origins wake board), `at_work` still holds until GATHER_MS.
         let live_copy = Session { key: COPY.into(), ..boss(Status::Idle) };
-        let jobs = r.due(&store, &board(vec![archived_old, live_copy, rev(Status::Idle, 10, 40), other(Status::Working, COPY)]), NOW + GATHER_MS);
+        assert!(
+            r.due(&store, &board(vec![archived_old.clone(), live_copy.clone(), rev(Status::Idle, 10, 40), other(Status::Working, BOSS), third(Status::Idle, BOSS)]), NOW + 10_000).is_empty(),
+            "at_work follows external move to copy"
+        );
+        // At GATHER_MS, COPY receives both Helper 1's and Helper 3's Ended notes in one job.
+        let jobs = r.due(&store, &board(vec![archived_old, live_copy, rev(Status::Idle, 10, 40), other(Status::Working, COPY), third(Status::Idle, COPY)]), NOW + GATHER_MS);
         assert_eq!(jobs.len(), 1);
-        assert_eq!((jobs[0].session.as_str(), jobs[0].stopped, news(&jobs)), (COPY, false, vec![(COPY.to_string(), News::Ended)]));
+        assert_eq!((jobs[0].session.as_str(), jobs[0].stopped, news(&jobs)), (COPY, false, vec![(COPY.to_string(), News::Ended), (COPY.to_string(), News::Ended)]));
     }
 
     /// Finding 4 (PR #142 review): a stopped parent that `tell_waking` cannot reach unattended
@@ -1549,6 +1599,25 @@ mod tests {
         // Helper ends after messaging BOSS (original starter): suppressed.
         assert!(r.due(&store, &board(vec![copy, helper(Status::Idle, 40)]), NOW + 2_000).is_empty());
         assert!(calls.load(Ordering::SeqCst) > 0);
+
+        // Multi-hop handover (BOSS -> COPY1 -> COPY2): helper replied to intermediate leg COPY1.
+        const COPY1: &str = "claude:claude:boss-copy-1";
+        const COPY2: &str = "claude:claude:boss-copy-2";
+        let mut r2 = Reporter {
+            last_sent: Some(Arc::new(|from: &str, to: &str| (from == REV && to == COPY1).then_some(35))),
+            ..Reporter::default()
+        };
+        let mut chain_store = Store::default();
+        chain_store.sessions.insert(REV.into(), Entry { from: BOSS.into(), how: OriginHow::Started, at: NOW - 20_000, helper: true, report: true, known: true });
+        chain_store.record_move(BOSS, COPY1, NOW - 10_000, None);
+        chain_store.record_move(COPY1, COPY2, NOW - 5_000, None);
+        let copy2 = Session { key: COPY2.into(), ..boss(Status::Idle) };
+        let helper2 = |status: Status, activity: i64| Session {
+            helper: Some(Helper { parent: Some(COPY2.into()), pr: None, report: true, yours: false }),
+            ..rev(status, 10, activity)
+        };
+        assert!(r2.due(&chain_store, &board(vec![copy2.clone(), helper2(Status::Working, 20)]), NOW).is_empty());
+        assert!(r2.due(&chain_store, &board(vec![copy2, helper2(Status::Idle, 40)]), NOW + 1_000).is_empty(), "suppressed via intermediate chain leg COPY1");
     }
 
     /// Finding 6 (PR #142 review): when an `Ended` note is gathering for a stopped parent and that
