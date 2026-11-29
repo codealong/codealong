@@ -242,12 +242,19 @@ fn reported_to_parent(last_sent: Option<&LastSent>, starts: &Store, moves: &crat
     let Some(f) = last_sent else { return false };
     let mut checked: HashSet<&str> = HashSet::new();
     let orig = starts.helper_of(&s.key).map(|(p, _)| p);
-    for to in [Some(parent_raw), Some(parent), orig].into_iter().flatten() {
-        if checked.insert(to) && reported(Some(f), s, to) {
-            return true;
+    let mut seeds: Vec<&str> = Vec::with_capacity(3);
+    for to in [Some(parent), Some(parent_raw), orig].into_iter().flatten() {
+        if checked.insert(to) {
+            if reported(Some(f), s, to) {
+                return true;
+            }
+            seeds.push(to);
         }
     }
-    for seed in [Some(parent), Some(parent_raw), orig].into_iter().flatten() {
+    if moves.is_empty() {
+        return false;
+    }
+    for seed in seeds {
         for alias in moves.aliases(seed) {
             if checked.insert(alias) && reported(Some(f), s, alias) {
                 return true;
@@ -288,21 +295,18 @@ fn strip_unauthorized_excerpts(cfg: Option<&crate::config::Config>, board: &Boar
     }
 }
 
-/// Recent unresolved move destination for `key` in `starts.chains` whose active head hasn't
-/// appeared on `board` yet (`now - head.at < COPY_MS`).
+/// Recent unresolved move destination for `key` in `starts.chains`: selects the latest chain
+/// containing `key` first (matching `origins::Store::latest_chain_for`), then checks whether its
+/// head is pending (`now - head.at < COPY_MS`, `head.key != key`, and not yet on `board`).
 fn pending_handover_head(starts: &Store, board: &Board, key: &str, now: i64) -> Option<String> {
-    starts
+    let chain = starts
         .chains
         .iter()
-        .filter_map(|chain| {
-            let head = chain.legs.last()?;
-            if chain.legs.len() < 2 || now - head.at >= COPY_MS || head.key == key || board.session(&head.key).is_some() {
-                return None;
-            }
-            chain.legs[..chain.legs.len() - 1].iter().any(|l| l.key == key).then_some((head.at, head.key.as_str()))
-        })
-        .max_by_key(|(at, _)| *at)
-        .map(|(_, k)| k.to_string())
+        .filter(|c| c.legs.iter().any(|l| l.key == key))
+        .max_by_key(|c| c.legs.last().map_or(0, |l| l.at))?;
+    let head = chain.legs.last()?;
+    (chain.legs.len() >= 2 && now - head.at < COPY_MS && head.key != key && board.session(&head.key).is_none())
+        .then(|| head.key.clone())
 }
 
 impl Reporter {
@@ -777,9 +781,9 @@ enum DeliveryPlan {
 
 fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Config>, job: &Job, now: i64) -> DeliveryPlan {
     let target = origins.follow_move(&job.session, |k| board.session(k).is_some());
-    // If an external handover just archived the source before the copy appeared on the board,
+    // If an external handover just archived the target before its copy appeared on the board,
     // defer rather than skipping and discarding the report.
-    if let Some(copy) = pending_handover_head(origins, board, &target, now).or_else(|| (target != job.session).then(|| pending_handover_head(origins, board, &job.session, now)).flatten()) {
+    if let Some(copy) = pending_handover_head(origins, board, &target, now) {
         return DeliveryPlan::Defer(copy);
     }
     if board.automation_blocked(&target) {
@@ -1791,6 +1795,28 @@ mod tests {
         assert_eq!((delivered[0].session.as_str(), delivered[0].stopped, news(&delivered)), (COPY, false, vec![(COPY.to_string(), News::Ended)]));
         assert!(!r.told(&delivered[0], true, NOW + 4_500));
         assert!(r.due(&store, &copy_board, NOW + 5_000).is_empty(), "delivered once");
+
+        // A superseded unresolved chain [A, B] must not override a newer live chain [A, C] or a
+        // newer move-back [A, D, A].
+        const LIVE_C: &str = "claude:claude:boss-c";
+        const BACK_D: &str = "codex:atlas:boss-d";
+        let mut superseded = Store::default();
+        superseded.record_move(BOSS, COPY, NOW + 1_000, None);
+        superseded.record_move(BOSS, LIVE_C, NOW + 2_000, None);
+        let board_c = board(vec![Session { archived: true, ..boss(Status::Idle) }, Session { key: LIVE_C.into(), ..boss(Status::Idle) }]);
+        assert_eq!(pending_handover_head(&superseded, &board_c, BOSS, NOW + 3_000), None);
+        let job_a = Job { session: BOSS.into(), notes: vec![Note { helper: REV.into(), title: "Review".into(), news: News::Ended }], stopped: false };
+        assert_eq!(
+            plan_delivery(&superseded, &board_c, None, &job_a, NOW + 3_000),
+            DeliveryPlan::Send { target: LIVE_C.into(), live_or_hosted: true, notes: job_a.notes.clone() }
+        );
+
+        let mut move_back = Store::default();
+        move_back.record_move(BOSS, COPY, NOW + 1_000, None);
+        move_back.record_move(BOSS, BACK_D, NOW + 2_000, None);
+        move_back.record_move(BACK_D, BOSS, NOW + 3_000, None);
+        let board_back = board(vec![boss(Status::Idle)]);
+        assert_eq!(pending_handover_head(&move_back, &board_back, BOSS, NOW + 4_000), None);
     }
 
     /// Finding 2 (PR #144 review): a boundary-protected `OnUser` excerpt queued before the parent
