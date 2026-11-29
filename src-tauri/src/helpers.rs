@@ -235,24 +235,74 @@ fn reported(last_sent: Option<&LastSent>, s: &Session, parent: &str) -> bool {
 }
 
 /// Whether helper `s` reported to its parent (by `parent_raw`, current `parent`, recorded starter
-/// in `starts`, or any intermediate leg of a multi-hop handover chain in `starts.chains`), where
-/// chatter records the requested key before forwarding.
-fn reported_to_parent(last_sent: Option<&LastSent>, starts: &Store, s: &Session, parent_raw: &str, parent: &str) -> bool {
+/// in `starts`, or any alias in its move lineage via `origins::MoveIndex`, covering both explicit
+/// `chains` and legacy fork-move entries), where chatter records the requested key before
+/// forwarding.
+fn reported_to_parent(last_sent: Option<&LastSent>, starts: &Store, moves: &crate::origins::MoveIndex<'_>, s: &Session, parent_raw: &str, parent: &str) -> bool {
     let Some(f) = last_sent else { return false };
-    let said = |to: &str| reported(Some(f), s, to);
-    if said(parent_raw) || (parent != parent_raw && said(parent)) {
-        return true;
-    }
+    let mut checked: HashSet<&str> = HashSet::new();
     let orig = starts.helper_of(&s.key).map(|(p, _)| p);
-    if orig.is_some_and(|o| o != parent_raw && o != parent && said(o)) {
-        return true;
+    for to in [Some(parent_raw), Some(parent), orig].into_iter().flatten() {
+        if checked.insert(to) && reported(Some(f), s, to) {
+            return true;
+        }
     }
-    let chain = starts
+    for seed in [Some(parent), Some(parent_raw), orig].into_iter().flatten() {
+        for alias in moves.aliases(seed) {
+            if checked.insert(alias) && reported(Some(f), s, alias) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether `parent` may read text from a helper on `helper_account` (boundary.rs). Never passes
+/// `None` to `boundary::may_read` (which means a human reader): an unresolved parent (such as a
+/// resumed copy not yet on the board) is treated as an agent with unverified access.
+fn parent_may_read_account(cfg: Option<&crate::config::Config>, board: &Board, parent: &str, helper_account: &str, now: i64) -> bool {
+    let Some(cfg) = cfg else { return false };
+    let reader = match board.session(parent) {
+        Some((_, p)) => {
+            let qualifies = cfg.accounts.iter().find(|a| a.name == p.account).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
+            crate::boundary::Reader { account: p.account.clone(), qualifies }
+        }
+        None => crate::boundary::Reader { account: String::new(), qualifies: false },
+    };
+    crate::boundary::may_read(cfg, Some(&reader), helper_account)
+}
+
+/// Strips `News::OnUser` excerpts that `parent` is not authorized to read under `cfg`'s boundary
+/// groups (for example when a parent moves to an outside account while an excerpt is queued).
+fn strip_unauthorized_excerpts(cfg: Option<&crate::config::Config>, board: &Board, parent: &str, notes: &mut [Note], now: i64) {
+    for n in notes {
+        if let News::OnUser(excerpt @ Some(_)) = &mut n.news {
+            let account = board
+                .session(&n.helper)
+                .map(|(_, s)| s.account.as_str())
+                .or_else(|| crate::boundary::account_of_key(&n.helper));
+            if account.is_none_or(|a| !parent_may_read_account(cfg, board, parent, a, now)) {
+                *excerpt = None;
+            }
+        }
+    }
+}
+
+/// Recent unresolved move destination for `key` in `starts.chains` whose active head hasn't
+/// appeared on `board` yet (`now - head.at < COPY_MS`).
+fn pending_handover_head(starts: &Store, board: &Board, key: &str, now: i64) -> Option<String> {
+    starts
         .chains
         .iter()
-        .filter(|c| c.legs.iter().any(|l| l.key == parent || l.key == parent_raw || orig.is_some_and(|o| l.key == o)))
-        .max_by_key(|c| c.legs.last().map_or(0, |l| l.at));
-    chain.is_some_and(|c| c.legs.iter().any(|l| l.key != parent_raw && l.key != parent && orig != Some(l.key.as_str()) && said(&l.key)))
+        .filter_map(|chain| {
+            let head = chain.legs.last()?;
+            if chain.legs.len() < 2 || now - head.at >= COPY_MS || head.key == key || board.session(&head.key).is_some() {
+                return None;
+            }
+            chain.legs[..chain.legs.len() - 1].iter().any(|l| l.key == key).then_some((head.at, head.key.as_str()))
+        })
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, k)| k.to_string())
 }
 
 impl Reporter {
@@ -414,21 +464,8 @@ impl Reporter {
         }
         let mut seen_now = HashMap::new();
         // What a helper in a boundary group says isn't told to a parent outside it (boundary.rs):
-        // only that it waits on its user. Never pass `None` to `boundary::may_read` (which means
-        // a human reader): an unresolved parent (such as a resumed copy not yet on the board) is
-        // treated as an agent with unverified access.
+        // only that it waits on its user.
         let cfg = self.load_cfg.as_ref().map_or_else(|| crate::config::current().ok(), |f| f());
-        let parent_reads = |parent: &str, helper: &Session| {
-            let Some(cfg) = cfg.as_ref() else { return false };
-            let reader = match board.session(parent) {
-                Some((_, p)) => {
-                    let qualifies = cfg.accounts.iter().find(|a| a.name == p.account).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
-                    crate::boundary::Reader { account: p.account.clone(), qualifies }
-                }
-                None => crate::boundary::Reader { account: String::new(), qualifies: false },
-            };
-            crate::boundary::may_read(cfg, Some(&reader), &helper.account)
-        };
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
                 let Some(parent_raw) = s.helper.as_ref().filter(|h| h.report).and_then(|h| h.parent.as_deref()) else { continue };
@@ -445,15 +482,14 @@ impl Reporter {
                             limit: crate::exhausted::limit_noun(lim.meter.as_deref()),
                             resets_in: lim.resets_at.filter(|&r| r > now).map(|r| crate::exhausted::in_words(r - now)),
                         }),
-                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| parent_reads(&parent, s)))),
+                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| parent_may_read_account(cfg.as_ref(), board, &parent, &s.account, now)))),
                     },
                     _ => None,
                 };
                 // Its message to its session as it finished was its report: its end is no news.
                 // Check only on `News::Ended` so unchanged helpers don't lock/scan chatter, and
-                // check all legs of the handover chain (a helper may reply to the original or an
-                // intermediate parent key, which forwards delivery while chatter records that key).
-                let news = news.filter(|n| *n != News::Ended || !reported_to_parent(self.last_sent.as_ref(), starts, s, parent_raw, &parent));
+                // check all aliases in the handover lineage (explicit chains and legacy fork moves).
+                let news = news.filter(|n| *n != News::Ended || !reported_to_parent(self.last_sent.as_ref(), starts, &moves, s, parent_raw, &parent));
                 if let Some(news) = news {
                     if can_owe(&parent, &news) {
                         self.owed.entry(parent).or_default().owe(Note { helper: s.key.clone(), title: s.title.clone(), news }, now);
@@ -468,16 +504,27 @@ impl Reporter {
         self.seen = seen_now;
         // A session that stopped is told only what's worth resuming it for (when allowed), or
         // nothing once both resume settings are off; a copy one went on as is waited for until the
-        // board lists it.
+        // board lists it. Clear `settled_starts` for any undelivered `News::Unseen` note pruned
+        // here so reopening the session later within the reporting window still delivers it.
+        let settled = &mut self.settled_starts;
         self.owed.retain(|k, o| {
             if o.sending.is_some() || runs_here(k) || waited_for(k) {
                 return true;
             }
             if resumes_here(k) {
                 if let Some((_, s)) = board.session(k) {
-                    o.notes.retain(|_, n| wakes_stopped(&n.news, s));
+                    o.notes.retain(|_, n| {
+                        let keep = wakes_stopped(&n.news, s);
+                        if !keep && matches!(n.news, News::Unseen { .. }) {
+                            settled.remove(&n.helper);
+                        }
+                        keep
+                    });
                     return !o.notes.is_empty();
                 }
+            }
+            for n in o.notes.values().filter(|n| matches!(n.news, News::Unseen { .. })) {
+                settled.remove(&n.helper);
             }
             false
         });
@@ -506,7 +553,10 @@ impl Reporter {
                 gathering = Some(gathering.map_or(o.since + GATHER_MS, |g: i64| g.min(o.since + GATHER_MS)));
                 continue;
             }
-            let notes: Vec<Note> = std::mem::take(&mut o.notes).into_values().collect();
+            let mut notes: Vec<Note> = std::mem::take(&mut o.notes).into_values().collect();
+            // Recheck excerpt boundary access for the destination parent (e.g. if the parent
+            // moved to an outside account while `OnUser` was queued).
+            strip_unauthorized_excerpts(cfg.as_ref(), board, k, &mut notes, now);
             o.sending = Some(notes.clone());
             out.push(Job { session: k.clone(), notes, stopped: !runs_here(k) });
         }
@@ -581,6 +631,21 @@ impl Reporter {
         for n in job.notes.iter().filter(|n| matches!(n.news, News::Unseen { .. })) {
             self.settled_starts.remove(&n.helper);
         }
+    }
+
+    /// A job's parent moved externally to `copy`, which isn't on the board yet: re-queue the
+    /// job's notes onto `copy` without counting a failure or raising a notice.
+    fn defer(&mut self, job: &Job, copy: &str, now: i64) {
+        let key = self.copies.get(&job.session).filter(|_| !self.owed.contains_key(&job.session)).map_or(job.session.as_str(), |(c, _)| c.as_str()).to_string();
+        if let Some(o) = self.owed.get_mut(&key) {
+            let sent = o.sending.take().unwrap_or_default();
+            for n in sent {
+                o.notes.entry(n.helper.clone()).or_insert(n);
+            }
+            o.failures = 0;
+            o.next_at = 0;
+        }
+        self.went_on_as(&key, copy, now);
     }
 }
 
@@ -694,45 +759,74 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
 enum Delivered {
     /// Sent to the session, or resumed it (with `(from, copy)` when resuming made a copy).
     Sent(Option<(String, String)>),
+    /// The parent moved externally to a copy not yet on the board: re-queue onto that copy without
+    /// counting a failure or raising a notice.
+    Deferred(String),
     /// Nothing to send: the session is now blocked, archived, can't be resumed out of sight,
     /// or the resume settings were turned off meanwhile.
     Skipped,
 }
 
+/// What `deliver` should do for `job` given the current origins, board, and config.
+#[derive(Debug, PartialEq)]
+enum DeliveryPlan {
+    Send { target: String, live_or_hosted: bool, notes: Vec<Note> },
+    Defer(String),
+    Skip,
+}
+
+fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Config>, job: &Job, now: i64) -> DeliveryPlan {
+    let target = origins.follow_move(&job.session, |k| board.session(k).is_some());
+    // If an external handover just archived the source before the copy appeared on the board,
+    // defer rather than skipping and discarding the report.
+    if let Some(copy) = pending_handover_head(origins, board, &target, now).or_else(|| (target != job.session).then(|| pending_handover_head(origins, board, &job.session, now)).flatten()) {
+        return DeliveryPlan::Defer(copy);
+    }
+    if board.automation_blocked(&target) {
+        return DeliveryPlan::Skip;
+    }
+    let Some((lane, s)) = board.session(&target) else {
+        return DeliveryPlan::Skip;
+    };
+    if lane.device.is_some() || s.archived {
+        return DeliveryPlan::Skip;
+    }
+    let (live_or_hosted, mut kept_notes) = if s.live || s.hosted {
+        (true, job.notes.clone())
+    } else {
+        let may_resume = board.sessions.resume_for_sessions_it_started || board.sessions.resume_for_any_session;
+        if !may_resume {
+            return DeliveryPlan::Skip;
+        }
+        (false, job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect())
+    };
+    if kept_notes.is_empty() {
+        return DeliveryPlan::Skip;
+    }
+    strip_unauthorized_excerpts(cfg, board, &target, &mut kept_notes, now);
+    DeliveryPlan::Send { target, live_or_hosted, notes: kept_notes }
+}
+
 /// Sends a job's message to its session as a window's send does (`send::tell`), or resumes a
 /// stopped parent out of sight (`send::tell_waking`) when the current board still allows it.
 fn deliver(engine: &Handle, job: &Job) -> Result<Delivered, String> {
-    let target = crate::origins::current().follow_move(&job.session, |k| engine.read(|b| b.session(k).is_some()));
-    let (live_or_hosted, kept_notes) = engine.read(|b| {
-        if b.automation_blocked(&target) {
-            return (false, Vec::new());
-        }
-        let Some((lane, s)) = b.session(&target) else {
-            return (false, Vec::new());
-        };
-        if lane.device.is_some() || s.archived {
-            return (false, Vec::new());
-        }
-        if s.live || s.hosted {
-            return (true, job.notes.clone());
-        }
-        let may_resume = b.sessions.resume_for_sessions_it_started || b.sessions.resume_for_any_session;
-        if !may_resume {
-            return (false, Vec::new());
-        }
-        let kept: Vec<Note> = job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect();
-        (false, kept)
-    });
-    if kept_notes.is_empty() {
-        return Ok(Delivered::Skipped);
-    }
-    let text = words(&kept_notes);
-    if live_or_hosted {
-        crate::send::tell(engine, &target, &text).map(|_| Delivered::Sent(None)).map_err(|e| format!("{e:#}"))
-    } else {
-        match crate::send::tell_waking(engine, &target, &text).map_err(|e| format!("{e:#}"))? {
-            Some(resumed) => Ok(Delivered::Sent(resumed.key.filter(|k| *k != target).map(|copy| (target, copy)))),
-            None => Ok(Delivered::Skipped),
+    let origins = crate::origins::current();
+    let cfg = crate::config::current().ok();
+    let now = crate::util::now_ms();
+    let plan = engine.read(|b| plan_delivery(&origins, b, cfg.as_ref(), job, now));
+    match plan {
+        DeliveryPlan::Skip => Ok(Delivered::Skipped),
+        DeliveryPlan::Defer(copy) => Ok(Delivered::Deferred(copy)),
+        DeliveryPlan::Send { target, live_or_hosted, notes } => {
+            let text = words(&notes);
+            if live_or_hosted {
+                crate::send::tell(engine, &target, &text).map(|_| Delivered::Sent(None)).map_err(|e| format!("{e:#}"))
+            } else {
+                match crate::send::tell_waking(engine, &target, &text).map_err(|e| format!("{e:#}"))? {
+                    Some(resumed) => Ok(Delivered::Sent(resumed.key.filter(|k| *k != target).map(|copy| (target, copy)))),
+                    None => Ok(Delivered::Skipped),
+                }
+            }
         }
     }
 }
@@ -765,14 +859,19 @@ fn send_all_with(
         let again = {
             let mut r = reporter.lock().unwrap_or_else(|e| e.into_inner());
             let at = now();
-            let again = r.told(&job, went.is_ok(), at);
-            if matches!(went, Ok(Delivered::Skipped)) {
-                r.skipped(&job);
+            if let Ok(Delivered::Deferred(dest)) = &went {
+                r.defer(&job, dest, at);
+                false
+            } else {
+                let again = r.told(&job, went.is_ok(), at);
+                if matches!(went, Ok(Delivered::Skipped)) {
+                    r.skipped(&job);
+                }
+                if let Some((_, copy)) = &copy {
+                    r.went_on_as(&job.session, copy, at);
+                }
+                again
             }
-            if let Some((_, copy)) = &copy {
-                r.went_on_as(&job.session, copy, at);
-            }
-            again
         };
         if let Some((from, copy)) = copy {
             crate::actions::hand_over(engine, &from, &copy);
@@ -1618,6 +1717,175 @@ mod tests {
         };
         assert!(r2.due(&chain_store, &board(vec![copy2.clone(), helper2(Status::Working, 20)]), NOW).is_empty());
         assert!(r2.due(&chain_store, &board(vec![copy2, helper2(Status::Idle, 40)]), NOW + 1_000).is_empty(), "suppressed via intermediate chain leg COPY1");
+
+        // Legacy 2-hop fork-move chain (A -> B -> C in `starts.sessions`, empty `starts.chains`):
+        // helper started by A replied to intermediate leg B, which forwards to C.
+        const LEG_A: &str = "claude:northwind:leg-a";
+        const LEG_B: &str = "codex:atlas:leg-b";
+        const LEG_C: &str = "claude:kestrel:leg-c";
+        let mut r3 = Reporter {
+            last_sent: Some(Arc::new(|from: &str, to: &str| (from == REV && to == LEG_B).then_some(35))),
+            ..Reporter::default()
+        };
+        let mut legacy = Store::default();
+        legacy.sessions.insert(REV.into(), Entry { from: LEG_A.into(), how: OriginHow::Started, at: NOW - 30_000, helper: true, report: true, known: true });
+        legacy.sessions.insert(LEG_B.into(), Entry { from: LEG_A.into(), how: OriginHow::Fork, at: NOW - 20_000, helper: false, report: false, known: true });
+        legacy.sessions.insert(LEG_C.into(), Entry { from: LEG_B.into(), how: OriginHow::Fork, at: NOW - 10_000, helper: false, report: false, known: true });
+        let leg_c = Session { key: LEG_C.into(), account: "kestrel".into(), ..boss(Status::Idle) };
+        let helper3 = |status: Status, activity: i64| Session {
+            helper: Some(Helper { parent: Some(LEG_C.into()), pr: None, report: true, yours: false }),
+            ..rev(status, 10, activity)
+        };
+        assert!(r3.due(&legacy, &board(vec![leg_c.clone(), helper3(Status::Working, 20)]), NOW).is_empty());
+        assert!(r3.due(&legacy, &board(vec![leg_c, helper3(Status::Idle, 40)]), NOW + 1_000).is_empty(), "suppressed via legacy intermediate leg LEG_B");
+    }
+
+    /// Finding 1 (PR #144 review): an in-flight job whose parent is archived by an external
+    /// handover before `deliver` runs is deferred onto the pending copy (not skipped and lost),
+    /// and delivered once when the copy appears on the board.
+    #[test]
+    fn in_flight_job_deferred_across_intermediate_handover_board_delivers_once_to_copy() {
+        const COPY: &str = "claude:claude:boss-copy";
+        let mut r = Reporter::default();
+        let stopped = Session { live: false, ..boss(Status::Idle) };
+        r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Working, 10, 20)]), NOW);
+        let jobs = r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Idle, 10, 40)]), NOW);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].session, BOSS);
+
+        // External handover archives BOSS and publishes the intermediate board before `deliver`
+        // runs and before COPY appears on the board.
+        let mut store = Store::default();
+        store.record_move(BOSS, COPY, NOW + 1_000, None);
+        let archived_old = Session { archived: true, ..stopped };
+        let mid_board = board(vec![archived_old.clone(), rev(Status::Idle, 10, 40)]);
+        assert!(r.due(&store, &mid_board, NOW + 1_500).is_empty());
+
+        let plan = plan_delivery(&store, &mid_board, None, &jobs[0], NOW + 2_000);
+        assert_eq!(plan, DeliveryPlan::Defer(COPY.to_string()));
+
+        let (engine, archived) = Handle::for_tests_archiving(mid_board.clone());
+        let reporter = Mutex::new(r);
+        let mut marked = Vec::new();
+        send_all_with(
+            &engine,
+            &reporter,
+            jobs,
+            |j| match plan_delivery(&store, &mid_board, None, j, NOW + 2_000) {
+                DeliveryPlan::Defer(dest) => Ok(Delivered::Deferred(dest)),
+                _ => panic!("expected deferral"),
+            },
+            |k| marked.push(k.to_string()),
+            || NOW + 2_000,
+        );
+        assert!(archived.lock().unwrap().is_empty(), "external handover already happened");
+        assert!(marked.is_empty());
+
+        // Still held while COPY hasn't appeared; delivered once as soon as COPY is live.
+        let mut r = reporter.into_inner().unwrap();
+        assert!(r.due(&store, &mid_board, NOW + 3_000).is_empty());
+        let live_copy = Session { key: COPY.into(), ..boss(Status::Idle) };
+        let copy_board = board(vec![archived_old, live_copy, rev(Status::Idle, 10, 40)]);
+        let delivered = r.due(&store, &copy_board, NOW + 4_000);
+        assert_eq!(delivered.len(), 1);
+        assert_eq!((delivered[0].session.as_str(), delivered[0].stopped, news(&delivered)), (COPY, false, vec![(COPY.to_string(), News::Ended)]));
+        assert!(!r.told(&delivered[0], true, NOW + 4_500));
+        assert!(r.due(&store, &copy_board, NOW + 5_000).is_empty(), "delivered once");
+    }
+
+    /// Finding 2 (PR #144 review): a boundary-protected `OnUser` excerpt queued before the parent
+    /// moves to an outside account is stripped before dispatch in `due` and before send in
+    /// `plan_delivery`.
+    #[test]
+    fn queued_boundary_excerpt_is_stripped_when_parent_moves_to_outside_account() {
+        const ORIG: &str = "codex:atlas:boss";
+        const OUTSIDE: &str = "claude:claude:boss-outside";
+        let mut protected_cfg = crate::config::Config::default();
+        protected_cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "northwind".into(),
+            boundary: true,
+            members: vec![crate::config::GroupMemberCfg { account: "atlas".into(), ..Default::default() }],
+            ..Default::default()
+        });
+        let cfg_slot: Arc<Mutex<crate::config::Config>> = Arc::new(Mutex::new(crate::config::Config::default()));
+        let cfg_ref = cfg_slot.clone();
+        let mut r = Reporter { load_cfg: Some(Arc::new(move || Some(cfg_ref.lock().unwrap().clone()))), ..Reporter::default() };
+
+        let parent = |key: &str, account: &str, archived: bool| Session { key: key.into(), account: account.into(), archived, ..boss(Status::Idle) };
+        let helper = |status: Status, activity: i64| Session {
+            key: "codex:atlas:secret".into(),
+            account: "atlas".into(),
+            helper: Some(Helper { parent: Some(ORIG.into()), pr: None, report: true, yours: false }),
+            excerpt: Some("Run secret deploy?".into()),
+            ..rev(status, 10, activity)
+        };
+        let other = |status: Status| Session {
+            key: "codex:atlas:kestrel".into(),
+            account: "atlas".into(),
+            helper: Some(Helper { parent: Some(ORIG.into()), pr: None, report: true, yours: false }),
+            ..rev(status, 10, 20)
+        };
+        // Helper enters `OnUser` while `ORIG` is authorized, queuing `OnUser(Some(excerpt))` during gather.
+        r.due(&starts(&[]), &board(vec![parent(ORIG, "atlas", false), helper(Status::Working, 20), other(Status::Working)]), NOW);
+        assert!(r.due(&starts(&[]), &board(vec![parent(ORIG, "atlas", false), helper(Status::Needs, 30), other(Status::Working)]), NOW).is_empty());
+        assert!(matches!(r.owed.get(ORIG).and_then(|o| o.notes.get("codex:atlas:secret")), Some(Note { news: News::OnUser(Some(_)), .. })));
+
+        // Enable the boundary group and move parent to an outside account across an intermediate board.
+        *cfg_slot.lock().unwrap() = protected_cfg.clone();
+        let mut store = Store::default();
+        store.record_move(ORIG, OUTSIDE, NOW + 5_000, None);
+        assert!(r.due(&store, &board(vec![parent(ORIG, "atlas", true), helper(Status::Needs, 30), other(Status::Working)]), NOW + 6_000).is_empty());
+
+        // When OUTSIDE appears and GATHER_MS elapses, `due` strips the unauthorized excerpt.
+        let jobs = r.due(&store, &board(vec![parent(ORIG, "atlas", true), parent(OUTSIDE, "claude", false), helper(Status::Needs, 30), other(Status::Working)]), NOW + GATHER_MS);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!((jobs[0].session.as_str(), news(&jobs)), (OUTSIDE, vec![(OUTSIDE.to_string(), News::OnUser(None))]));
+
+        // `plan_delivery` also strips an unauthorized excerpt if a job was already dispatched before the move.
+        let stale_job = Job {
+            session: ORIG.into(),
+            notes: vec![Note { helper: "codex:atlas:secret".into(), title: "Review".into(), news: News::OnUser(Some("Run secret deploy?".into())) }],
+            stopped: false,
+        };
+        let after_move = board(vec![parent(ORIG, "atlas", true), parent(OUTSIDE, "claude", false), helper(Status::Needs, 30)]);
+        assert_eq!(
+            plan_delivery(&store, &after_move, Some(&protected_cfg), &stale_job, NOW + GATHER_MS),
+            DeliveryPlan::Send {
+                target: OUTSIDE.into(),
+                live_or_hosted: true,
+                notes: vec![Note { helper: "codex:atlas:secret".into(), title: "Review".into(), news: News::OnUser(None) }],
+            }
+        );
+    }
+
+    /// Finding 3 (PR #144 review): if an unseen start is queued on an intermediate handover board
+    /// and the copy then appears stopped with resumes disabled, pruning the undelivered note
+    /// clears `settled_starts` so reopening the copy later still delivers the unseen report.
+    #[test]
+    fn pruned_undelivered_unseen_note_stays_eligible_when_copy_reopens() {
+        const COPY: &str = "claude:claude:boss-copy";
+        let mut store = Store::default();
+        store.sessions.insert("claude:northwind:gone".into(), Entry { from: BOSS.into(), how: OriginHow::Started, at: NOW, helper: true, report: true, known: true });
+        store.record_move(BOSS, COPY, NOW + UNSEEN_MS - 1_000, None);
+        let archived_old = Session { live: false, archived: true, ..boss(Status::Idle) };
+        let mut r = Reporter::default();
+        // Start crosses UNSEEN_MS on the intermediate board (COPY not yet on the board): queued
+        // under COPY via `waited_for`.
+        assert!(r.due(&store, &board(vec![archived_old.clone()]), NOW + UNSEEN_MS).is_empty());
+        assert!(r.settled_starts.contains("claude:northwind:gone"));
+
+        // COPY appears stopped with resumes disabled: `owed.retain` prunes the undelivered note
+        // and clears `settled_starts`.
+        let mut no_resume = board(vec![archived_old.clone(), Session { key: COPY.into(), live: false, ..boss(Status::Idle) }]);
+        no_resume.sessions.resume_for_sessions_it_started = false;
+        no_resume.sessions.resume_for_any_session = false;
+        assert!(r.due(&store, &no_resume, NOW + UNSEEN_MS + 10_000).is_empty());
+        assert!(!r.settled_starts.contains("claude:northwind:gone"));
+
+        // User reopens COPY within the reporting window: the unseen report is delivered.
+        let reopened = board(vec![archived_old, Session { key: COPY.into(), ..boss(Status::Idle) }]);
+        let jobs = r.due(&store, &reopened, NOW + UNSEEN_MS + 60_000);
+        assert_eq!(news(&jobs), [(COPY.to_string(), News::Unseen { account: "northwind".into(), minutes: 11 })]);
     }
 
     /// Finding 6 (PR #142 review): when an `Ended` note is gathering for a stopped parent and that

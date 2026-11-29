@@ -496,6 +496,42 @@ impl<'a> MoveIndex<'a> {
     pub fn follow(&self, key: &str, exists: impl Fn(&str) -> bool) -> String {
         self.moved_to(key, exists).unwrap_or_else(|| key.to_string())
     }
+
+    /// Every other session key linked to `key` through its move lineage: all legs of the latest
+    /// explicit chain containing any discovered key, plus any legacy fork-move hops (`by_from`)
+    /// connected forward or backward. Used so helper report suppression (`helpers.rs`) recognizes
+    /// messages sent to any alias that `moved_to` forwards from.
+    pub fn aliases(&self, key: &str) -> Vec<&'a str> {
+        let mut seen: HashSet<&str> = HashSet::from([key]);
+        let mut out: Vec<&'a str> = Vec::new();
+        let mut queue: Vec<&str> = vec![key];
+        while let Some(cur) = queue.pop() {
+            if let Some(&(ci, _)) = self.chain_by_key.get(cur) {
+                for leg in &self.chains[ci].legs {
+                    let k = leg.key.as_str();
+                    if seen.insert(k) {
+                        out.push(k);
+                        queue.push(k);
+                    }
+                }
+            }
+            if let Some(nexts) = self.by_from.get(cur) {
+                for &(next, _) in nexts {
+                    if seen.insert(next) {
+                        out.push(next);
+                        queue.push(next);
+                    }
+                }
+            }
+            for (&from, nexts) in &self.by_from {
+                if nexts.iter().any(|&(to, _)| to == cur) && seen.insert(from) {
+                    out.push(from);
+                    queue.push(from);
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Whether a fork from session `from` to `to` is a move: into another account (same harness or
