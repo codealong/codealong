@@ -98,6 +98,7 @@ import { useLatest } from './latest';
 import { reorderKey, useMainKeys } from './mainKeys';
 import { accountActsOf } from './accountActs';
 import { cardActsOf } from './canvas/cardActs';
+import type { SelectionBatch, SelectionControl } from './canvas/selection';
 import { laneCanOf, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
 import { helperActsOf } from './mainHelpers';
 import { panelKindOf, selectedRow, shownSessionOf } from './mainSelection';
@@ -120,7 +121,7 @@ import { useShownTerminal } from './useShownTerminal';
 import { useZoomReload } from './useZoomReload';
 import { useTodoView } from './useTodoView';
 import { MainBar } from './ui/MainBar';
-import { canvasPicked, MainPanel, type Drill } from './ui/MainPanel';
+import { canvasBatchKeys, canvasPanelKind, canvasPicked, MainPanel, type Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { Toasts, useToasts } from './ui/Toasts';
 import { NewSessionPanel } from './ui/NewSession';
@@ -623,8 +624,10 @@ export function App() {
   useEffect(() => {
     if (!canvasShown) canvasKeys.current = () => false;
   }, [canvasShown]);
-  // The one card selected on the canvas: its panel shows on the right, and ⌘N starts in its worktree.
-  const [canvasSel, setCanvasSel] = useState<RefItem | null>(null);
+  // The card(s) selected on the canvas or map: panel shows on the right, and ⌘N starts in its worktree.
+  const [canvasSelection, setCanvasSelection] = useState<SelectionBatch>(null);
+  const canvasSel = canvasSelection?.kind === 'one' ? canvasSelection.item : null;
+  const canvasSelCtrl = useRef<SelectionControl | null>(null);
   // Picking a status, or pressing Return in the filter, brings what matches into view.
   const [canvasFit, setCanvasFit] = useState(0);
   const canvasLane = view === 'canvas' && canvasSel ? homeLane(canvasEntities, canvasSel.ref, canvasSel.key) : null;
@@ -720,7 +723,7 @@ export function App() {
     projectsForTodos,
     todoMenu,
     todoMenuSpec,
-    pickMenu,
+    pickMenu, pickMenuSpec,
     todoMoreMenu,
     todoLinkMenu,
     labelMenu,
@@ -1253,7 +1256,7 @@ export function App() {
     loading,
     selected,
     setSelectedKey,
-    sessionRows,
+    sessionRows, kanbanRows: kanbanVisible,
     prVisible,
     showArchived,
     report,
@@ -1498,6 +1501,9 @@ export function App() {
   // and whenever the app says there's one (`takeLink`).
   const takeLink = useRevealAsks({ board, devices, deviceLanes, reveal, setToast, todoStore });
 
+  // The canvas/map's selected card or multi-selection batch, which the right panel and batch keys use.
+  const canvasPick = view === 'canvas' ? canvasPicked(canvasSelection, canvasEntities, todoItems, prRowOf) : null;
+
   useMainKeys({
     view,
     views,
@@ -1511,7 +1517,7 @@ export function App() {
     visible,
     pickedRows,
     // The Todo view's keys act on its picks themselves (useTodoView.ts): ⌘A and Esc are the lists' own.
-    listPicks: picks.keys ?? (view === 'todo' || view === 'kanban' ? { count: pickedRows.length, step: () => {}, all: pickAllTodos, clear: clearTodoPick, actions: () => null } : null),
+    listPicks: picks.keys ?? (view === 'canvas' ? canvasBatchKeys(canvasPick, picks.batch, canvasSelCtrl) : view === 'todo' || view === 'kanban' ? { count: pickedRows.length, step: () => {}, all: pickAllTodos, clear: clearTodoPick, actions: () => null } : null),
     selectedLane: view === 'schedules' ? (scheduleRow?.lane ?? null) : selectedLane,
     startLaneId,
     terminalAt,
@@ -1582,7 +1588,7 @@ export function App() {
 
   // What a card on the canvas does (canvas/cardActs.ts): opened where it lives, as a double-click on
   // its row would, and its right-click menu, the one its row has in the other views.
-  const { openCard, cardMenu } = cardActsOf({ canvasEntities, todoItems, open, openRow, setToast, laneMenuSpec, sessionMenuSpec, todoMenuSpec, prMenuSpec, prRowOf, showTodo });
+  const { openCard, cardMenu, multiCardMenu } = cardActsOf({ canvasEntities, todoItems, open, openRow, setToast, laneMenuSpec, sessionMenuSpec, todoMenuSpec, prMenuSpec, prRowOf, sessionsMenuSpec: picks.batch.sessionsMenuSpec, lanesMenuSpec: picks.batch.lanesMenuSpec, prsMenuSpec: picks.batch.prsMenuSpec, todosMenuSpec: pickMenuSpec, showTodo });
 
   /** Whether a card matches the list's find, the status filter and any labels picked, as its row would in its own view. */
   const canvasMatchesBase = useCallback(
@@ -1616,9 +1622,6 @@ export function App() {
     }
   };
 
-  // The canvas's selected card, which the panel on the right shows on the canvas.
-  const canvasPick = view === 'canvas' ? canvasPicked(canvasSel, canvasEntities, todoItems) : null;
-
   /** Opens a folded group, or folds it again. */
   const toggleIn = (set: Dispatch<SetStateAction<ReadonlySet<string>>>) => (key: string) =>
     set((o) => {
@@ -1638,7 +1641,7 @@ export function App() {
   // The Board view with no board to show: nothing can be selected, so it has no panel.
   const boardless = (view === 'kanban' || view === 'canvas') && !shownBoard;
   // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
-  const panelKind = panelKindOf(view, { boardless, scheduleSession: !!scheduleSessionShown, canvasKind: canvasPick?.kind ?? null, selectedKind: selected?.kind });
+  const panelKind = panelKindOf(view, { boardless, scheduleSession: !!scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
   const panelWidth = { pr: prPanelWidth, todo: todoPanelWidth, session: sessionPanelWidth, schedule: schedulePanelWidth, lane: inspectorWidth };
   const setPanelWidth = { pr: setPrPanelWidth, todo: setTodoPanelWidth, session: setSessionPanelWidth, schedule: setSchedulePanelWidth, lane: setInspectorWidth };
   // The panel takes the whole window: one session's in Sessions, one PR's in PRs (⇧⌘F).
@@ -1928,8 +1931,8 @@ export function App() {
               onSettings={() => setBoardEdit({ board: shownBoard })}
               labels={labelById} todos={todoStore.todos} now={now} terminal={board.apps.terminal} theme={theme} project={current}
               focus={canvasFocus} onOpen={openCard} onShowPr={showPrOf} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })}
-              menuFor={cardMenu} onToast={setToast} onUndo={(message, undo, icon) => setTodoUndo({ message, undo, icon })}
-              keys={canvasKeys} onSelectItem={setCanvasSel} query={query}
+              menuFor={cardMenu} multiMenuFor={multiCardMenu} onToast={setToast} onUndo={(message, undo, icon) => setTodoUndo({ message, undo, icon })}
+              keys={canvasKeys} onSelect={setCanvasSelection} selectionControl={canvasSelCtrl} query={query}
               filtering={!!query.trim() || bayFilter.length > 0 || facetsOn(facets, 'canvas').length > 0}
               matches={canvasMatches} fitMatches={canvasFit}
             />
@@ -1996,7 +1999,7 @@ export function App() {
                 todos={todoStore.todos}
                 now={now}
                 selectedKey={selected?.key ?? null}
-                picked={pickedKeys}
+                picked={picks.sessions.keys.size > 0 ? picks.sessions.keys : pickedKeys}
                 domId={domId}
                 open={columnOpen}
                 onFold={toggleColumn}
@@ -2004,19 +2007,18 @@ export function App() {
                 onAddColumn={() => setColumnEdit({ column: null })}
                 onSelect={(c, how) => {
                   pressRow(c.key, how);
-                  // Only todos are picked together; a session's card is selected alone.
-                  if (c.kind === 'todo') return selectTodoRow(c, how);
+                  if (c.kind === 'todo') { picks.sessions.clear(); return selectTodoRow(c, how); }
                   clearTodoPick();
-                  setSelectedKey(c.key);
+                  picks.sessions.select(c, how);
                 }}
                 onOpen={(c) => {
                   if (c.kind === 'todo') selectTodoRow(c, 'one');
-                  else setSelectedKey(c.key);
+                  else picks.sessions.select(c, 'one');
                   openRow(c);
                 }}
                 onContextMenu={(c) => {
-                  // On one of the todos picked, the menu is for all of them.
                   if (c.kind === 'todo' && pickedKeys.has(c.key)) pickMenu(pickedRows);
+                  else if (c.kind === 'agent' && picks.sessions.keys.has(c.key)) picks.sessions.menu();
                   else if (c.kind === 'todo') todoMenu(c);
                   else sessionMenu(c.lane, c.session, 'session');
                 }}
@@ -2195,7 +2197,7 @@ export function App() {
             selected={selected}
             findIn={findIn}
             selectedLane={selectedLane}
-            canvasPicked={canvasPick}
+            canvasPicked={canvasPick} canvasSelectionControl={canvasSelCtrl}
             board={board}
             now={now}
             loading={loading}

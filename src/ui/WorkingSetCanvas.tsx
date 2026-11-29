@@ -12,25 +12,35 @@ import {
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { takesAll, type BoardDoc } from '../boards/model';
+import type { BoardDoc } from '../boards/model';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
-import { ago, duration } from '../format';
 import { arrowhead, connector, pathOf } from '../lineage';
 import { chordMod, keysIn, pinch, zoomWheel } from '../platform';
-import { useStored, type Codec } from '../stored';
-import type { Label, PrItem, ScheduleItem, Todo } from '../types';
-import { cleanMapState, refId, type Camera, type CanvasDoc, type Entities, type MapLayoutState, type OnBoard, type RefItem } from '../canvas/model';
+import { useStored } from '../stored';
+import type { Label, Pr, PrItem, ScheduleItem, Todo } from '../types';
+import type { Camera, CanvasDoc, Entities, OnBoard, Rect, RefItem } from '../canvas/model';
+import {
+  finishSelectionClick,
+  isAdditiveSelect,
+  marqueeHitIds,
+  marqueeRect,
+  pressSelection,
+  resolveSelectionBatch,
+  selectionBatchKey,
+  type SelectionBatch,
+  type SelectionControl,
+} from '../canvas/selection';
 import {
   buildWorkingSet,
   detachNode,
   emptyPrefs,
+  groupManyNodes,
   groupNodes,
   pinClusterMoved,
   pinNodeAt,
-  pullInNode,
   relaxLayout,
   renameCluster,
-  shelveNode,
+  shelveNodes,
   type NodeBox,
   type WorkingCluster,
   type WorkingEdge,
@@ -38,58 +48,19 @@ import {
   type WorkingSetPrefs,
 } from '../canvas/workingSet';
 import { edgeLabelPos } from '../canvas/workingSetLayout';
-import { cx, Icon, PrChip, SessionEmblem, SessionGlyph } from './primitives';
+import { CardFace } from './card/CardFace';
+import { cx, Icon } from './primitives';
 import { WorkingSetClusterPanel } from './WorkingSetClusterPanel';
+import { EMPTY_MAP, mapToPrefs, nodeMenuSpec, PREFS_BY_PROJECT, prefsToMap, pullInMenuSpec } from './workingSetMenus';
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.2;
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 
-const PREFS_BY_PROJECT: Codec<Record<string, WorkingSetPrefs>> = {
-  parse: (raw) => {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
-    const out: Record<string, WorkingSetPrefs> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (!v || typeof v !== 'object') continue;
-      const p = v as Partial<WorkingSetPrefs>;
-      out[k] = {
-        pinnedPos: p.pinnedPos && typeof p.pinnedPos === 'object' ? p.pinnedPos : {},
-        shelved: Array.isArray(p.shelved) ? p.shelved.filter((x): x is string => typeof x === 'string') : [],
-        pinnedIn: Array.isArray(p.pinnedIn) ? p.pinnedIn.filter((x): x is string => typeof x === 'string') : [],
-        groups: p.groups && typeof p.groups === 'object' ? p.groups : {},
-        groupNames: p.groupNames && typeof p.groupNames === 'object' ? p.groupNames : {},
-      };
-    }
-    return out;
-  },
-  format: (value) => JSON.stringify(value),
-};
-
-const EMPTY_MAP: Record<string, WorkingSetPrefs> = {};
-
-function mapToPrefs(map: MapLayoutState | undefined): WorkingSetPrefs {
-  return {
-    pinnedPos: map?.pinnedPos ?? {},
-    groups: map?.groups ?? {},
-    groupNames: map?.groupNames ?? {},
-    shelved: map?.shelvedHubs ?? [],
-    pinnedIn: [],
-  };
-}
-
-function prefsToMap(p: WorkingSetPrefs): MapLayoutState | undefined {
-  return cleanMapState({
-    pinnedPos: p.pinnedPos,
-    groups: p.groups,
-    groupNames: p.groupNames,
-    shelvedHubs: p.shelved.filter((id) => id.startsWith('schedule:')),
-  });
-}
-
 type DragState =
   | { kind: 'pan'; sx: number; sy: number; cam: Camera }
-  | { kind: 'node'; id: string; sx: number; sy: number; ox: number; oy: number; clusterId: string | null; moved: boolean }
+  | { kind: 'marquee'; sx: number; sy: number; add: Set<string> }
+  | { kind: 'node'; id: string; ids: string[]; sx: number; sy: number; ox: number; oy: number; clusterId: string | null; moved: boolean; onClickNoDrag: 'toggle' | 'collapse' | null }
   | { kind: 'cluster'; id: string; sx: number; sy: number; nodeIds: string[]; moved: boolean };
 
 export interface WorkingSetCanvasProps {
@@ -111,10 +82,13 @@ export interface WorkingSetCanvasProps {
   query: string;
   filtering?: boolean;
   matches?: (it: RefItem) => boolean;
-  onSelectItem: (it: RefItem | null) => void;
+  onSelect: (batch: SelectionBatch) => void;
+  selectionControl?: MutableRefObject<SelectionControl | null>;
   onOpen: (it: RefItem) => void;
+  onShowPr?: (pr: Pr) => void;
   onShowSchedule?: (id: string) => void;
   menuFor: (it: RefItem) => MenuSpec;
+  multiMenuFor?: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
   onToast: (message: string) => void;
   onUndo: (message: string, undo: () => void, icon?: string) => void;
   keys: MutableRefObject<(e: KeyboardEvent) => boolean>;
@@ -146,10 +120,13 @@ export function WorkingSetCanvas({
   query,
   filtering = false,
   matches,
-  onSelectItem,
+  onSelect,
+  selectionControl,
   onOpen,
+  onShowPr,
   onShowSchedule,
   menuFor,
+  multiMenuFor,
   onToast,
   onUndo,
   keys,
@@ -195,9 +172,10 @@ export function WorkingSetCanvas({
     [entities, schedules, prs, todos, labels, now, prefs, boardScope],
   );
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<Set<string>>(() => new Set());
   const [selectedClusterId, setSelectedClusterId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
   const [actionOnly, setActionOnly] = useState(false);
   const [editingCluster, setEditingCluster] = useState<string | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
@@ -282,6 +260,14 @@ export function WorkingSetCanvas({
     fitBounds(rects, 1.0);
   }, [graph.clusters, graph.boxes, fitBounds]);
 
+  const fitSelection = useCallback(() => {
+    const rects: NodeBox[] = [...selection].flatMap((id) => {
+      const b = graph.boxes.get(id);
+      return b ? [b] : [];
+    });
+    if (rects.length > 0) fitBounds(rects, 1.15);
+  }, [selection, graph.boxes, fitBounds]);
+
   const zoomAt = useCallback(
     (sx: number, sy: number, nextZ: number) => {
       const c = cam.current;
@@ -325,27 +311,57 @@ export function WorkingSetCanvas({
 
   // Clear selection when switching to another board.
   useEffect(() => {
-    setSelectedId(null);
+    setSelection(new Set());
     setSelectedClusterId(null);
   }, [board?.id]);
 
-  // Keep MainPanel synchronized with the selected session node.
-  useEffect(() => {
-    const node = selectedId ? nodeById.get(selectedId) : undefined;
-    if (node?.kind === 'session') {
-      onSelectItem({ kind: 'ref', ref: 'session', key: node.key, x: 0, y: 0, title: node.session.title });
-    } else {
-      onSelectItem(null);
-    }
-  }, [selectedId, nodeById, onSelectItem]);
+  const refOf = useCallback(
+    (id: string): RefItem | null => {
+      const node = nodeById.get(id);
+      return node?.kind === 'session' ? { kind: 'ref', ref: 'session', key: node.key, x: 0, y: 0, title: node.session.title } : null;
+    },
+    [nodeById],
+  );
 
-  useEffect(() => () => onSelectItem(null), [onSelectItem]);
-
-  // Clear stale selection if a node leaves the working set.
+  // Keep MainPanel synchronized with the selected card or homogeneous multi-selection batch.
+  const selectionBatch = useMemo(() => resolveSelectionBatch(selection, refOf), [selection, refOf]);
+  const batchKey = selectionBatchKey(selectionBatch);
   useEffect(() => {
-    if (selectedId && !nodeById.has(selectedId)) setSelectedId(null);
+    onSelect(selectionBatch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- batchKey changes only when selected ids change
+  }, [batchKey, onSelect]);
+
+  useEffect(() => () => onSelect(null), [onSelect]);
+
+  if (selectionControl) {
+    selectionControl.current = {
+      selectOnly: (id) => {
+        setSelectedClusterId(null);
+        setSelection(new Set([id]));
+        centerOn(id);
+      },
+      deselect: (id) =>
+        setSelection((cur) => {
+          const next = new Set(cur);
+          next.delete(id);
+          return next;
+        }),
+      clear: () => setSelection(new Set()),
+    };
+  }
+
+  // Drop stale ids if nodes leave the working set.
+  useEffect(() => {
+    setSelection((cur) => {
+      let stale = false;
+      for (const id of cur) if (!nodeById.has(id)) { stale = true; break; }
+      if (!stale) return cur;
+      const next = new Set<string>();
+      for (const id of cur) if (nodeById.has(id)) next.add(id);
+      return next;
+    });
     if (selectedClusterId && !clusterById.has(selectedClusterId)) setSelectedClusterId(null);
-  }, [selectedId, selectedClusterId, nodeById, clusterById]);
+  }, [selectedClusterId, nodeById, clusterById]);
 
   // Wheel pan & pinch zoom (matching CanvasView).
   useEffect(() => {
@@ -376,35 +392,51 @@ export function WorkingSetCanvas({
     return { x: (sx - c.x) / c.zoom, y: (sy - c.y) / c.zoom };
   }, []);
 
-  const handleShelve = useCallback(
-    (id: string) => {
-      const node = nodeById.get(id);
-      const label = node ? (node.kind === 'session' ? node.session.title : node.schedule.name) : 'Item';
-      if (selectedId === id) setSelectedId(null);
-      if (board && onTakeOff && onPutOn && id.startsWith('session:')) {
-        onTakeOff([id]);
-        onUndo(`Shelved “${label}” from ${board.name}`, () => onPutOn([id]), 'archive');
-        return;
-      }
+  const handleShelveMany = useCallback(
+    (ids: string[]) => {
+      const unique = [...new Set(ids)];
+      if (unique.length === 0) return;
+      const drop = new Set(unique);
+      setSelection((cur) => {
+        const next = new Set(cur);
+        for (const id of drop) next.delete(id);
+        return next;
+      });
+      const boardSessions = board && onTakeOff && onPutOn ? unique.filter((id) => id.startsWith('session:')) : [];
+      const prefIds = board && onTakeOff && onPutOn ? unique.filter((id) => !id.startsWith('session:')) : unique;
       const before = prefs;
-      updatePrefs((p) => shelveNode(p, id));
-      onUndo(`Shelved “${label}” from ${board ? board.name : 'working set'}`, () => updatePrefs(() => before), 'archive');
+      if (boardSessions.length > 0) onTakeOff?.(boardSessions);
+      if (prefIds.length > 0) updatePrefs((p) => shelveNodes(p, prefIds));
+      const one = unique.length === 1 ? nodeById.get(unique[0]) : undefined;
+      const label = one ? (one.kind === 'session' ? one.session.title : one.schedule.name) : `${unique.length} items`;
+      const where = board ? board.name : 'working set';
+      onUndo(
+        unique.length === 1 ? `Shelved “${label}” from ${where}` : `Shelved ${label} from ${where}`,
+        () => {
+          if (boardSessions.length > 0) onPutOn?.(boardSessions);
+          if (prefIds.length > 0) updatePrefs(() => before);
+        },
+        'archive',
+      );
     },
-    [nodeById, board, onTakeOff, onPutOn, prefs, updatePrefs, selectedId, onUndo],
+    [nodeById, board, onTakeOff, onPutOn, prefs, updatePrefs, onUndo],
   );
+
+  const handleShelve = useCallback((id: string) => handleShelveMany([id]), [handleShelveMany]);
 
   const hopNextAction = useCallback(() => {
     if (graph.actionOrder.length === 0) return;
-    const curPos = selectedId ? graph.actionOrder.indexOf(selectedId) : -1;
+    const only = selection.size === 1 ? [...selection][0] : null;
+    const curPos = only ? graph.actionOrder.indexOf(only) : -1;
     const nextIdx = curPos >= 0 ? (curPos + 1) % graph.actionOrder.length : actionIdx % graph.actionOrder.length;
     const targetId = graph.actionOrder[nextIdx];
     setActionIdx(nextIdx + 1);
     setSelectedClusterId(null);
-    setSelectedId(targetId);
+    setSelection(new Set([targetId]));
     centerOn(targetId);
-  }, [graph.actionOrder, selectedId, actionIdx, centerOn]);
+  }, [graph.actionOrder, selection, actionIdx, centerOn]);
 
-  // Keyboard shortcuts while Working Set mode is active.
+  // Keyboard shortcuts while Working Set mode is active (shared with CanvasView).
   keys.current = (e: KeyboardEvent) => {
     if (editingCluster) return false;
     const key = e.key.toLowerCase();
@@ -420,14 +452,20 @@ export function WorkingSetCanvas({
       return true;
     }
     if (e.key === 'Escape') {
-      setSelectedId(null);
+      setSelection(new Set());
       setSelectedClusterId(null);
       return true;
     }
-    if (e.shiftKey && !mod && (e.code === 'Digit1' || e.code === 'Digit0')) {
+    if (e.shiftKey && !mod && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit0')) {
       e.preventDefault();
       if (e.code === 'Digit1') fitAll();
+      else if (e.code === 'Digit2') fitSelection();
       else zoomAt((rootRef.current?.clientWidth ?? 0) / 2, (rootRef.current?.clientHeight ?? 0) / 2, 1);
+      return true;
+    }
+    if (mod && key === '0') {
+      e.preventDefault();
+      zoomAt((rootRef.current?.clientWidth ?? 0) / 2, (rootRef.current?.clientHeight ?? 0) / 2, 1);
       return true;
     }
     if ((mod && (key === '=' || key === '+')) || (!mod && (e.key === '=' || e.key === '+'))) {
@@ -440,23 +478,42 @@ export function WorkingSetCanvas({
       zoomBy(0.83);
       return true;
     }
+    if (mod && key === 'a') {
+      e.preventDefault();
+      setSelectedClusterId(null);
+      setSelection(new Set(graph.nodes.map((n) => n.id)));
+      return true;
+    }
     if (mod || e.altKey) return false;
     if (key === 'a') {
       setActionOnly((on) => !on);
       return true;
     }
-    if ((e.key === 'Backspace' || e.key === 'Delete') && selectedId) {
+    if ((e.key === 'Backspace' || e.key === 'Delete') && selection.size > 0) {
       e.preventDefault();
-      handleShelve(selectedId);
+      handleShelveMany([...selection]);
       return true;
     }
-    if (e.key === 'Enter' && selectedId) {
-      const node = nodeById.get(selectedId);
+    if (e.key === 'Enter' && selection.size === 1) {
+      const node = nodeById.get([...selection][0]);
       if (node?.kind === 'session') {
         e.preventDefault();
         onOpen({ kind: 'ref', ref: 'session', key: node.key, x: 0, y: 0, title: node.session.title });
         return true;
       }
+    }
+    if (e.key.startsWith('Arrow')) {
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+      if (selection.size === 0) {
+        cam.current = { ...cam.current, x: cam.current.x - dx * 20, y: cam.current.y - dy * 20 };
+        applyCamera();
+        return true;
+      }
+      updatePrefs((p) => pinClusterMoved(p, [...selection], graph.boxes, dx, dy));
+      return true;
     }
     return false;
   };
@@ -474,37 +531,66 @@ export function WorkingSetCanvas({
     };
   }, []);
 
-  /* ---- Pointer dragging (pan, node drag-to-group/pin/detach, cluster drag) ---- */
+  /* ---- Pointer dragging (marquee select, Space/middle pan, node drag-to-group/pin/detach, cluster drag) ---- */
 
   const onCanvasPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as HTMLElement).closest('button, input, .ca-ws-panel, .ca-ws-hud, .ca-ws-toolbar')) return;
+    rootRef.current?.focus({ preventScroll: true });
+    // Synthetic pointer events in tests have no active pointer id, so capture ignores NotFoundError.
+    const capture = () => {
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Not an active pointer (e.g. synthetic PointerEvent in checks).
+      }
+    };
+
+    if (e.button === 1 || spaceHeld) {
+      drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam: { ...cam.current } };
+      capture();
+      e.preventDefault();
+      return;
+    }
 
     const cardEl = (e.target as HTMLElement).closest<HTMLElement>('[data-ws-node]');
     const clusterHeadEl = (e.target as HTMLElement).closest<HTMLElement>('[data-ws-cluster-head]');
 
-    if (!spaceHeld && e.button === 0 && cardEl) {
+    if (cardEl) {
       const id = cardEl.dataset.wsNode!;
       const b = graph.boxes.get(id);
       if (!b) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
+      const { next, onClickNoDrag } = pressSelection(selection, id, isAdditiveSelect(e));
+      setSelection(next);
+      setSelectedClusterId(null);
       const cl = clusterOfNode.get(id);
-      drag.current = { kind: 'node', id, sx: e.clientX, sy: e.clientY, ox: b.x, oy: b.y, clusterId: cl?.id ?? null, moved: false };
+      drag.current = { kind: 'node', id, ids: [...next], sx: e.clientX, sy: e.clientY, ox: b.x, oy: b.y, clusterId: cl?.id ?? null, moved: false, onClickNoDrag };
+      capture();
       return;
     }
 
-    if (!spaceHeld && e.button === 0 && clusterHeadEl) {
+    if (clusterHeadEl) {
       const cid = clusterHeadEl.dataset.wsClusterHead!;
       const cl = clusterById.get(cid);
       if (!cl) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
+      if (isAdditiveSelect(e)) {
+        setSelectedClusterId(null);
+        setSelection((cur) => new Set([...cur, ...cl.nodeIds]));
+        return;
+      }
       drag.current = { kind: 'cluster', id: cid, sx: e.clientX, sy: e.clientY, nodeIds: cl.nodeIds, moved: false };
+      capture();
       return;
     }
 
-    // Background click / drag pans
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam: { ...cam.current } };
+    // Empty-space left-drag draws a selection marquee (matching CanvasView).
+    const p = toWorld(e.clientX, e.clientY);
+    const additive = isAdditiveSelect(e);
+    setSelectedClusterId(null);
+    if (!additive) setSelection(new Set());
+    drag.current = { kind: 'marquee', sx: p.x, sy: p.y, add: additive ? new Set(selection) : new Set() };
+    setMarquee({ x: p.x, y: p.y, w: 0, h: 0 });
+    capture();
   };
 
   const onCanvasPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -515,27 +601,41 @@ export function WorkingSetCanvas({
       applyCamera();
       return;
     }
+    if (d.kind === 'marquee') {
+      const p = toWorld(e.clientX, e.clientY);
+      const r = marqueeRect(d.sx, d.sy, p.x, p.y);
+      setMarquee(r);
+      const hits = graph.nodes.flatMap((n) => {
+        const b = graph.boxes.get(n.id);
+        return b ? [{ id: n.id, rect: b }] : [];
+      });
+      setSelection(marqueeHitIds(d.add, hits, r));
+      return;
+    }
     const dx = (e.clientX - d.sx) / cam.current.zoom;
     const dy = (e.clientY - d.sy) / cam.current.zoom;
     if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return;
     d.moved = true;
 
     if (d.kind === 'node') {
-      setDragDelta({ ids: new Set([d.id]), dx, dy });
-      // Detect drop target (another node or another cluster) under pointer
+      const movingSet = new Set(d.ids);
+      setDragDelta({ ids: movingSet, dx, dy });
+      // Detect drop target (another node when dragging one, or another cluster) under pointer
       const pt = toWorld(e.clientX, e.clientY);
       let hit: { kind: 'node' | 'cluster'; id: string } | null = null;
-      for (const n of graph.nodes) {
-        if (n.id === d.id) continue;
-        const b = graph.boxes.get(n.id);
-        if (b && hitsBox(pt, b, 6)) {
-          hit = { kind: 'node', id: n.id };
-          break;
+      if (d.ids.length === 1) {
+        for (const n of graph.nodes) {
+          if (n.id === d.id) continue;
+          const b = graph.boxes.get(n.id);
+          if (b && hitsBox(pt, b, 6)) {
+            hit = { kind: 'node', id: n.id };
+            break;
+          }
         }
       }
       if (!hit) {
         for (const cl of graph.clusters) {
-          if (cl.id === d.clusterId) continue;
+          if (d.ids.every((id) => clusterOfNode.get(id)?.id === cl.id)) continue;
           if (hitsBox(pt, cl, 8)) {
             hit = { kind: 'cluster', id: cl.id };
             break;
@@ -553,11 +653,9 @@ export function WorkingSetCanvas({
     drag.current = null;
     if (!d) return;
 
-    if (d.kind === 'pan') {
-      if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4) {
-        setSelectedId(null);
-        setSelectedClusterId(null);
-      }
+    if (d.kind === 'pan') return;
+    if (d.kind === 'marquee') {
+      setMarquee(null);
       return;
     }
 
@@ -569,12 +667,14 @@ export function WorkingSetCanvas({
 
     if (!d.moved) {
       if (d.kind === 'node') {
+        if (d.onClickNoDrag) {
+          setSelection((cur) => finishSelectionClick(cur, d.id, d.onClickNoDrag));
+          return;
+        }
         const node = nodeById.get(d.id);
-        setSelectedClusterId(null);
-        setSelectedId(d.id);
-        if (node?.kind === 'schedule' && onShowSchedule) onShowSchedule(node.schedule.id);
+        if (node?.kind === 'schedule' && d.ids.length <= 1 && onShowSchedule) onShowSchedule(node.schedule.id);
       } else if (d.kind === 'cluster') {
-        setSelectedId(null);
+        setSelection(new Set());
         setSelectedClusterId((cur) => (cur === d.id ? null : d.id));
       }
       return;
@@ -582,6 +682,18 @@ export function WorkingSetCanvas({
 
     if (d.kind === 'node') {
       const before = prefs;
+      if (d.ids.length > 1) {
+        if (target?.kind === 'cluster') {
+          const anchor = clusterById.get(target.id)?.nodeIds[0];
+          if (anchor) {
+            updatePrefs((p) => groupManyNodes(p, d.ids, anchor, target.id));
+            onUndo(`Moved ${d.ids.length} cards into ${clusterById.get(target.id)?.title ?? 'cluster'}`, () => updatePrefs(() => before), 'subtask');
+            return;
+          }
+        }
+        updatePrefs((p) => pinClusterMoved(p, d.ids, graph.boxes, dx, dy));
+        return;
+      }
       if (target?.kind === 'node') {
         const targetCluster = clusterOfNode.get(target.id);
         updatePrefs((p) => groupNodes(p, d.id, target.id, targetCluster?.id));
@@ -614,85 +726,13 @@ export function WorkingSetCanvas({
   const openNodeMenu = (e: React.MouseEvent, node: WorkingNode) => {
     e.preventDefault();
     e.stopPropagation();
-    const extra: MenuSpec = [
-      { label: 'Shelve from working set', run: () => handleShelve(node.id) },
-      ...(clusterOfNode.has(node.id)
-        ? [
-            {
-              label: 'Detach from cluster',
-              run: () => {
-                const b = graph.boxes.get(node.id);
-                if (b) updatePrefs((p) => detachNode(p, node.id, { x: b.x + 60, y: b.y + 40 }));
-              },
-            },
-          ]
-        : []),
-      ...(prefs.pinnedPos[node.id]
-        ? [
-            {
-              label: 'Unpin position',
-              run: () =>
-                updatePrefs((p) => {
-                  const pinnedPos = { ...p.pinnedPos };
-                  delete pinnedPos[node.id];
-                  return { ...p, pinnedPos };
-                }),
-            },
-          ]
-        : []),
-    ];
-    if (node.kind === 'session') {
-      const base = menuFor({ kind: 'ref', ref: 'session', key: node.key, x: 0, y: 0, title: node.session.title });
-      void showContextMenu([...extra, 'separator', ...base], { x: e.clientX, y: e.clientY }).catch((err: unknown) => onToast(String(err)));
-    } else {
-      const spec: MenuSpec = [
-        ...(onShowSchedule ? [{ label: 'Open in Schedules', run: () => onShowSchedule(node.schedule.id) }] : []),
-        ...extra,
-      ];
-      void showContextMenu(spec, { x: e.clientX, y: e.clientY }).catch((err: unknown) => onToast(String(err)));
-    }
+    const spec = nodeMenuSpec({ node, selection, graph, prefs, clusterOfNode, refOf, menuFor, multiMenuFor, onShowSchedule, updatePrefs, onShelveMany: handleShelveMany, onUndo });
+    void showContextMenu(spec, { x: e.clientX, y: e.clientY }).catch((err: unknown) => onToast(String(err)));
   };
 
   const openPullInMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const items: MenuSpec = [];
-    const noop = () => {};
-    const addSession = (id: string) => {
-      if (board && onPutOn) onPutOn([id]);
-      else updatePrefs((cur) => pullInNode(cur, id));
-    };
-    const shelvedHubs = prefs.shelved.filter((id) => id.startsWith('schedule:'));
-    if (graph.folded.shelvedSessions.length > 0) {
-      items.push({ label: `Shelved (${graph.folded.shelvedSessions.length})`, run: noop, enabled: false });
-      for (const p of graph.folded.shelvedSessions.slice(0, 10)) {
-        const id = refId('session', p.session.key);
-        items.push({ label: p.session.title, run: () => addSession(id) });
-      }
-      items.push({
-        label: 'Restore all shelved',
-        run: () => {
-          if (board && onPutOn) onPutOn(graph.folded.shelvedSessions.map((p) => refId('session', p.session.key)));
-          else updatePrefs((cur) => ({ ...cur, shelved: cur.shelved.filter((id) => id.startsWith('schedule:')) }));
-        },
-      });
-    }
-    if (shelvedHubs.length > 0) {
-      if (items.length > 0) items.push('separator');
-      items.push({
-        label: `Restore hidden schedules (${shelvedHubs.length})`,
-        run: () => updatePrefs((cur) => ({ ...cur, shelved: cur.shelved.filter((id) => !id.startsWith('schedule:')) })),
-      });
-    }
-    if (graph.folded.quietSessions.length > 0) {
-      if (items.length > 0) items.push('separator');
-      const heading = board && !takesAll(board.rule) ? `Other sessions (${graph.folded.quietSessions.length})` : `Recent quiet sessions (${graph.folded.quietSessions.length})`;
-      items.push({ label: heading, run: noop, enabled: false });
-      for (const p of graph.folded.quietSessions.slice(0, 14)) {
-        const id = refId('session', p.session.key);
-        items.push({ label: p.session.title, run: () => addSession(id) });
-      }
-    }
-    if (items.length === 0) items.push({ label: 'All sessions are already on this map', run: noop, enabled: false });
+    const items = pullInMenuSpec({ board, graph, prefs, onPutOn, updatePrefs });
     void showContextMenu(items, { x: r.left, y: r.top - 120 }).catch((err: unknown) => onToast(String(err)));
   };
 
@@ -716,16 +756,36 @@ export function WorkingSetCanvas({
 
   /* ---- Filtering / highlight computation ---- */
 
-  const focusNodeId = hoveredId ?? selectedId;
-  const connectedIds = useMemo(() => {
-    if (!focusNodeId) return null;
-    const set = new Set<string>([focusNodeId]);
+  const focusIds = useMemo(() => {
+    const out = new Set(selection);
+    if (hoveredId) out.add(hoveredId);
+    return out;
+  }, [selection, hoveredId]);
+
+  const relatedIds = useMemo(() => {
+    const out = new Set<string>();
+    if (focusIds.size === 0) return out;
     for (const e of graph.edges) {
-      if (e.from === focusNodeId) set.add(e.to);
-      if (e.to === focusNodeId) set.add(e.from);
+      if (focusIds.has(e.from)) out.add(e.to);
+      if (focusIds.has(e.to)) out.add(e.from);
+    }
+    for (const id of focusIds) out.delete(id);
+    return out;
+  }, [focusIds, graph.edges]);
+
+  // Spotlight dimming only kicks in for a single focused card (hover or single select), never
+  // while marquee-selecting or building a multi-selection so other cards stay readable to pick.
+  const spotlightIds = useMemo(() => {
+    if (marquee) return null;
+    const lone = hoveredId ?? (selection.size === 1 ? [...selection][0] : null);
+    if (!lone) return null;
+    const set = new Set<string>([lone]);
+    for (const e of graph.edges) {
+      if (e.from === lone) set.add(e.to);
+      if (e.to === lone) set.add(e.from);
     }
     return set;
-  }, [focusNodeId, graph.edges]);
+  }, [marquee, hoveredId, selection, graph.edges]);
 
   const qNorm = query.trim().toLowerCase();
   const matchesFilter = useCallback(
@@ -761,19 +821,20 @@ export function WorkingSetCanvas({
     const placedLabelBoxes: NodeBox[] = [];
     const labelScale = Math.min(1.5, Math.max(1, 1 / (cam.current.zoom || 1)));
 
+    const labelFocusId = hoveredId ?? (selection.size === 1 ? [...selection][0] : null);
     for (const e of graph.edges) {
       const fromBox = liveBoxes.get(e.from);
       const toBox = liveBoxes.get(e.to);
       if (!fromBox || !toBox) continue;
       const curve = connector(fromBox, toBox);
-      const isAct = !!focusNodeId && (e.from === focusNodeId || e.to === focusNodeId);
+      const isAct = focusIds.size > 0 && (focusIds.has(e.from) || focusIds.has(e.to));
       const directed = e.kind === 'helper' || e.kind === 'origin' || e.kind === 'schedule';
       const [b1, b2] = directed ? arrowhead(curve, 7, 0.45) : [null, null];
       const arrow = directed && b1 && b2 ? `M ${b1.x.toFixed(1)} ${b1.y.toFixed(1)} L ${curve.b.x.toFixed(1)} ${curve.b.y.toFixed(1)} L ${b2.x.toFixed(1)} ${b2.y.toFixed(1)}` : null;
       const item = { e, d: pathOf(curve), arrow };
       if (isAct) {
         active.push(item);
-        if (e.label) {
+        if (e.label && labelFocusId && (e.from === labelFocusId || e.to === labelFocusId)) {
           const text = e.label.slice(0, 24);
           const pos = edgeLabelPos(curve, text, allCardBoxes, placedLabelBoxes, labelScale);
           placedLabelBoxes.push(pos.box);
@@ -784,7 +845,7 @@ export function WorkingSetCanvas({
       }
     }
     return { inactiveEdges: inactive, activeEdges: active, activeLabels: labelsOut };
-  }, [graph.edges, liveBoxes, focusNodeId]);
+  }, [graph.edges, liveBoxes, focusIds, hoveredId, selection]);
 
   return (
     <div
@@ -894,24 +955,26 @@ export function WorkingSetCanvas({
           ))}
         </svg>
 
-        {/* Session Cards & Schedule Hubs */}
+        {/* Session Cards (unified CardFace detail="rich") & Schedule Hubs */}
         {graph.nodes.map((node) => {
           const box = liveBoxes.get(node.id);
           if (!box) return null;
-          const isSelected = selectedId === node.id;
+          const isSelected = selection.has(node.id);
+          const isRelated = relatedIds.has(node.id);
+          const isHovered = hoveredId === node.id;
           const isDrop = dropTarget?.kind === 'node' && dropTarget.id === node.id;
           const isDraggingThis = !!dragDelta?.ids.has(node.id);
           const dimmed =
             (actionOnly && node.action.rank > 2) ||
             !matchesFilter(node) ||
-            (connectedIds !== null && !connectedIds.has(node.id) && !isSelected);
+            (spotlightIds !== null && !spotlightIds.has(node.id) && !isSelected);
 
           if (node.kind === 'schedule') {
             return (
               <div
                 key={node.id}
                 data-ws-node={node.id}
-                className={cx('ca-ws-hub', `tier-${node.action.tier}`, isSelected && 'is-selected', isDrop && 'is-drop', dimmed && 'is-dimmed', isDraggingThis && 'is-moving')}
+                className={cx('ca-ws-hub', `tier-${node.action.tier}`, isSelected && 'is-selected', isRelated && 'is-related', isDrop && 'is-drop', dimmed && 'is-dimmed', isDraggingThis && 'is-moving')}
                 style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h }}
                 onPointerEnter={() => setHoveredId(node.id)}
                 onPointerLeave={() => setHoveredId((h) => (h === node.id ? null : h))}
@@ -933,69 +996,36 @@ export function WorkingSetCanvas({
 
           const s = node.session;
           return (
-            <div
+            <CardFace
               key={node.id}
-              data-ws-node={node.id}
-              className={cx('ca-ws-card', `tier-${node.action.tier}`, isSelected && 'is-selected', isDrop && 'is-drop', dimmed && 'is-dimmed', isDraggingThis && 'is-moving')}
-              style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h }}
-              onPointerEnter={() => setHoveredId(node.id)}
-              onPointerLeave={() => setHoveredId((h) => (h === node.id ? null : h))}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                onOpen({ kind: 'ref', ref: 'session', key: s.key, x: 0, y: 0, title: s.title });
+              detail="rich"
+              item={{ ref: 'session', key: s.key, title: s.title }}
+              data={{ ref: 'session', lane: node.lane, session: s }}
+              now={now}
+              meta={{
+                action: node.action,
+                summary: node.summary,
+                scheduleName: node.scheduleName,
+                pinned: node.pinned,
+                prs: node.prs,
+                timers: node.timers,
+                helpers: node.helpers,
+                onShelve: () => handleShelve(node.id),
               }}
-              onContextMenu={(e) => openNodeMenu(e, node)}
-            >
-              <div className="ca-ws-card-top">
-                <span className={cx('ca-ws-beacon', `tier-${node.action.tier}`)}>{node.action.label}</span>
-                {node.action.deadline && <span className="ca-ws-deadline">{node.action.deadline}</span>}
-                {node.scheduleName && <span className="ca-ws-sched-tag" title={`From schedule: ${node.scheduleName}`}><Icon name="clock" size={10} /></span>}
-                <span className="ca-ws-age">
-                  {s.status === 'working' && s.statusSince ? duration(s.statusSince, now) : ago(s.lastActivity, now)}
-                </span>
-                {node.pinned && <Icon name="pin" size={11} className="ca-ws-pin-mark" />}
-                <button
-                  type="button"
-                  className="ca-ws-shelve-btn"
-                  title="Shelve from working set (⌫)"
-                  aria-label={`Shelve ${s.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleShelve(node.id);
-                  }}
-                >
-                  <Icon name="x" size={12} />
-                </button>
-              </div>
-
-              <div className="ca-ws-card-head">
-                <SessionGlyph s={s} size={13} />
-                <SessionEmblem emblem={s.emblem} of={s.key} size={15} />
-                <span className="ca-ws-card-title">{s.title}</span>
-              </div>
-
-              <div className="ca-ws-card-summary">{node.summary}</div>
-
-              <div className="ca-ws-card-foot">
-                <span className="ca-ws-chip">{node.lane.repo || node.lane.callsign}</span>
-                {node.prs.slice(0, 1).map((pr) => (
-                  <PrChip key={pr.url} pr={pr} compact />
-                ))}
-                {node.timers.slice(0, 1).map((t) => (
-                  <span key={t.scheduleId} className="ca-ws-timer" title={`${t.name}${node.timers.length > 1 ? ` (+${node.timers.length - 1} more)` : ''}`}>
-                    <Icon name="alarm" size={11} />
-                    {t.words}
-                    {node.timers.length > 1 ? ` +${node.timers.length - 1}` : ''}
-                  </span>
-                ))}
-                {node.helpers.length > 0 && (
-                  <span className="ca-ws-chip is-muted" title={node.helpers.map((h) => h.session.title).join(', ')}>
-                    +{node.helpers.length}
-                  </span>
-                )}
-                <span className="ca-ws-account">{s.account}</span>
-              </div>
-            </div>
+              style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h }}
+              className={cx('ca-ws-card', isSelected && 'is-selected', isRelated && 'is-related', isHovered && 'is-hovered', isDrop && 'is-drop', dimmed && 'is-faded', isDraggingThis && 'is-moving')}
+              domProps={{
+                'data-ws-node': node.id,
+                onPointerEnter: () => setHoveredId(node.id),
+                onPointerLeave: () => setHoveredId((h) => (h === node.id ? null : h)),
+                onDoubleClick: (e) => {
+                  e.stopPropagation();
+                  onOpen({ kind: 'ref', ref: 'session', key: s.key, x: 0, y: 0, title: s.title });
+                },
+                onContextMenu: (e) => openNodeMenu(e, node),
+              }}
+              onPrShow={onShowPr}
+            />
           );
         })}
 
@@ -1023,6 +1053,7 @@ export function WorkingSetCanvas({
             ))}
           </div>
         )}
+        {marquee && <div className="ca-cv-marquee" style={{ transform: `translate(${marquee.x}px, ${marquee.y}px)`, width: marquee.w, height: marquee.h }} />}
       </div>
 
       {graph.nodes.length === 0 && (
@@ -1043,7 +1074,7 @@ export function WorkingSetCanvas({
           now={now}
           onSelectSession={(key) => {
             setSelectedClusterId(null);
-            setSelectedId(`session:${key}`);
+            setSelection(new Set([`session:${key}`]));
             centerOn(`session:${key}`);
           }}
           onOpenSession={(key) => onOpen({ kind: 'ref', ref: 'session', key, x: 0, y: 0 })}
@@ -1096,7 +1127,7 @@ export function WorkingSetCanvas({
         <button type="button" className="ca-ws-tool" title="Zoom out (−)" aria-label="Zoom out" onClick={() => zoomBy(0.83)}>
           <Icon name="zoom-out" size={15} />
         </button>
-        <button ref={zoomLabelRef} type="button" className="ca-ws-zoom" title={keysIn('Zoom to fit (⇧1). ⇧0 for 100%.')} onClick={fitAll}>
+        <button ref={zoomLabelRef} type="button" className="ca-ws-zoom" title={keysIn('Zoom to fit (⇧1). ⇧2 zooms to the selection, ⇧0 to 100%.')} onClick={fitAll}>
           100%
         </button>
         <button type="button" className="ca-ws-tool" title="Zoom in (+)" aria-label="Zoom in" onClick={() => zoomBy(1.2)}>

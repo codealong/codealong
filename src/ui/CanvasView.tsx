@@ -44,6 +44,17 @@ import {
   type TidyMode,
   type TidyPlan,
 } from '../canvas/model';
+import {
+  finishSelectionClick,
+  isAdditiveSelect,
+  marqueeHitIds,
+  marqueeRect,
+  pressSelection,
+  resolveSelectionBatch,
+  selectionBatchKey,
+  type SelectionBatch,
+  type SelectionControl,
+} from '../canvas/selection';
 import { arrowhead, connector, polyline } from '../lineage';
 import { COLOR_WORD, newId } from '../todos';
 import { LABEL_COLORS, type Label, type LabelColor, type Pr, type Theme, type Todo } from '../types';
@@ -67,7 +78,7 @@ type Tool = 'select' | 'note' | 'frame';
 
 type Drag =
   | { mode: 'pan'; sx: number; sy: number; cam: Camera }
-  | { mode: 'move'; sx: number; sy: number; moved: boolean; start: Map<string, { x: number; y: number }>; toggle: string | null }
+  | { mode: 'move'; sx: number; sy: number; moved: boolean; start: Map<string, { x: number; y: number }>; hitId: string; onClickNoDrag: 'toggle' | 'collapse' | null }
   | { mode: 'marquee'; sx: number; sy: number; add: Set<string> }
   | { mode: 'frame'; sx: number; sy: number }
   | { mode: 'resize'; id: string; sx: number; sy: number; w: number; h: number };
@@ -99,6 +110,8 @@ export interface CanvasViewProps {
   onShowPr: (pr: Pr) => void;
   /** The item's own right-click menu, as the other views show it. */
   menuFor: (it: RefItem) => MenuSpec;
+  /** Batch right-click menu when several items of the same kind are selected. */
+  multiMenuFor?: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
   onToast: (message: string) => void;
   /** A toast with Undo. */
   onUndo: (message: string, undo: () => void, icon?: string) => void;
@@ -112,8 +125,10 @@ export interface CanvasViewProps {
   matches: (it: RefItem) => boolean;
   /** Zooms to fit what matches each time it changes. */
   fitMatches: number;
-  /** The one card selected, for the panel beside the canvas and ⌘N; null for none, several, or a note or frame. */
-  onSelectItem: (it: RefItem | null) => void;
+  /** Selected card or homogeneous batch, for the right-hand panel and ⌘N. */
+  onSelect: (batch: SelectionBatch) => void;
+  /** Imperative hooks for PickPanel rows to narrow or trim the canvas selection. */
+  selectionControl?: MutableRefObject<SelectionControl | null>;
 }
 
 function readColors() {
@@ -158,7 +173,7 @@ function tidySummary(plan: TidyPlan): string {
 }
 
 export function CanvasView(props: CanvasViewProps) {
-  const { doc, update, entities, holds, onTakeOff, onPutOn, onSettings, labels, todos, now, terminal, theme, project, focus, onOpen, onShowPr, menuFor, onToast, onUndo, keys, onSelectItem, query, filtering, matches, fitMatches } = props;
+  const { doc, update, entities, holds, onTakeOff, onPutOn, onSettings, labels, todos, now, terminal, theme, project, focus, onOpen, onShowPr, menuFor, multiMenuFor, onToast, onUndo, keys, onSelect, selectionControl, query, filtering, matches, fitMatches } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const glCanvas = useRef<HTMLCanvasElement>(null);
@@ -606,7 +621,7 @@ export function CanvasView(props: CanvasViewProps) {
     window.clearTimeout(hoverTimer.current);
     setPopover(null);
     if (editing) setEditing(null);
-    const capture = () => rootRef.current?.setPointerCapture(e.pointerId);
+    const capture = () => { try { rootRef.current?.setPointerCapture?.(e.pointerId); } catch { /* synthetic event */ } };
 
     if (e.button === 1 || spaceHeld) {
       drag.current = { mode: 'pan', sx: e.clientX, sy: e.clientY, cam: { ...cam.current } };
@@ -639,24 +654,20 @@ export function CanvasView(props: CanvasViewProps) {
     const hit = frameTitle ? (byId.get(frameTitle.dataset.frame ?? '') ?? null) : pick(p.x, p.y);
     if (hit) {
       const id = itemId(hit);
-      let next = selection;
-      let toggle: string | null = null;
-      if (e.shiftKey) {
-        if (selection.has(id)) toggle = id;
-        else next = new Set([...selection, id]);
-      } else if (!selection.has(id)) next = new Set([id]);
-      if (next !== selection) setSelection(next);
+      const { next, onClickNoDrag } = pressSelection(selection, id, isAdditiveSelect(e));
+      setSelection(next);
       const start = new Map<string, { x: number; y: number }>();
       for (const mid of carried(next)) {
         const it = byId.get(mid);
         if (it) start.set(mid, { x: it.x, y: it.y });
       }
-      drag.current = { mode: 'move', sx: p.x, sy: p.y, moved: false, start, toggle };
+      drag.current = { mode: 'move', sx: p.x, sy: p.y, moved: false, start, hitId: id, onClickNoDrag };
       capture();
       return;
     }
-    drag.current = { mode: 'marquee', sx: p.x, sy: p.y, add: e.shiftKey ? new Set(selection) : new Set() };
-    if (!e.shiftKey) setSelection(new Set());
+    const additive = isAdditiveSelect(e);
+    drag.current = { mode: 'marquee', sx: p.x, sy: p.y, add: additive ? new Set(selection) : new Set() };
+    if (!additive) setSelection(new Set());
     setMarquee({ x: p.x, y: p.y, w: 0, h: 0 });
     capture();
   };
@@ -721,11 +732,10 @@ export function CanvasView(props: CanvasViewProps) {
       }
       case 'marquee':
       case 'frame': {
-        const r = { x: Math.min(d.sx, p.x), y: Math.min(d.sy, p.y), w: Math.abs(p.x - d.sx), h: Math.abs(p.y - d.sy) };
+        const r = marqueeRect(d.sx, d.sy, p.x, p.y);
         setMarquee(r);
         if (d.mode === 'marquee') {
-          const hitIds = items.filter((it) => (it.kind === 'frame' ? contains(r, it) && r.w >= it.w * 0.9 : overlaps(r, rectOf(it)))).map(itemId);
-          setSelection(new Set([...d.add, ...hitIds]));
+          setSelection(marqueeHitIds(d.add, items.map((it) => ({ id: itemId(it), rect: rectOf(it), frame: it.kind === 'frame' })), r));
         }
         return;
       }
@@ -741,11 +751,7 @@ export function CanvasView(props: CanvasViewProps) {
     rootRef.current?.releasePointerCapture?.(e.pointerId);
     if (!d) return;
     if (d.mode === 'move') {
-      if (!d.moved && d.toggle) {
-        const next = new Set(selection);
-        next.delete(d.toggle);
-        setSelection(next);
-      }
+      if (!d.moved && d.onClickNoDrag) setSelection((cur) => finishSelectionClick(cur, d.hitId, d.onClickNoDrag));
       // A card dropped hanging over a frame's edge makes the frame grow to hold it.
       if (d.moved) update((doc) => settleDrop(doc, new Set(d.start.keys())));
     }
@@ -787,8 +793,11 @@ export function CanvasView(props: CanvasViewProps) {
       if (!selection.has(id)) setSelection(new Set([id]));
       const many = selection.has(id) && selection.size > 1;
       const remove = { label: many ? `Remove ${selection.size} from the board` : hit.kind === 'ref' ? 'Remove from board' : hit.kind === 'note' ? 'Delete note' : 'Delete frame', run: () => (many ? removeSelected() : removeOne(id)) };
-      if (hit.kind === 'ref') show([...(many ? [] : menuFor(hit)), 'separator', remove]);
-      else if (hit.kind === 'note') show([{ label: 'Edit', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
+      if (hit.kind === 'ref') {
+        const batch = many ? resolveSelectionBatch(selection, (cid) => { const x = byId.get(cid); return x?.kind === 'ref' ? x : null; }) : null;
+        const spec = many ? (batch && batch.kind !== 'one' && multiMenuFor ? multiMenuFor(batch) : []) : menuFor(hit);
+        show([...(spec.length > 0 ? [...spec, 'separator' as const] : []), remove]);
+      } else if (hit.kind === 'note') show([{ label: 'Edit', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
       else show([{ label: 'Rename…', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
       return;
     }
@@ -978,14 +987,21 @@ export function CanvasView(props: CanvasViewProps) {
     };
   }, []);
 
-  // The window shows the selected card's panel. Only a change of card counts, not its moving.
-  const selectedRef = selection.size === 1 ? byId.get([...selection][0]) : undefined;
-  const selectedId = selectedRef?.kind === 'ref' ? itemId(selectedRef) : null;
+  // The window shows the selected card's panel, or PickPanel for a homogeneous multi-selection.
+  const selectionBatch = useMemo(() => resolveSelectionBatch(selection, (cid) => { const x = byId.get(cid); return x?.kind === 'ref' ? x : null; }), [selection, byId]);
+  const batchKey = selectionBatchKey(selectionBatch);
   useEffect(() => {
-    onSelectItem(selectedRef?.kind === 'ref' ? selectedRef : null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedRef changes as the card moves; the id is what matters
-  }, [selectedId, onSelectItem]);
-  useEffect(() => () => onSelectItem(null), [onSelectItem]);
+    onSelect(selectionBatch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- batchKey changes only when selected ids change, not as cards move
+  }, [batchKey, onSelect]);
+  useEffect(() => () => onSelect(null), [onSelect]);
+  if (selectionControl) {
+    selectionControl.current = {
+      selectOnly: (id) => { if (!showItem(id)) setSelection(new Set([id])); },
+      deselect: (id) => setSelection((cur) => { const next = new Set(cur); next.delete(id); return next; }),
+      clear: () => setSelection(new Set()),
+    };
+  }
 
   /* ---- Drawing ---- */
 

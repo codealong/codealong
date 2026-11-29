@@ -3,12 +3,15 @@
 // its right-click menu, which is the one its row has in the other views.
 
 import { openUrl } from '../api';
-import type { ListRow } from '../boardLists';
+import { sessionItemOf, type ListRow } from '../boardLists';
 import type { MenuSpec } from '../contextMenu';
+import type { LaneItem } from '../lanes';
 import type { TodoItem } from '../todos';
 import type { Lane, PrItem, Session, Todo } from '../types';
 import type { PrRowItem } from '../ui/PrsView';
+import type { SessionItem } from '../ui/SessionsView';
 import type { Entities, RefItem } from './model';
+import type { SelectionBatch } from './selection';
 
 /** What the window has for them, as one render has it. */
 export interface CardsHas {
@@ -25,11 +28,20 @@ export interface CardsHas {
   todoMenuSpec: (r: TodoItem) => MenuSpec;
   prMenuSpec: (r: PrRowItem) => MenuSpec;
   prRowOf: (pr: PrItem) => PrRowItem;
+  /** Batch right-click menu builders shared with the list views. */
+  sessionsMenuSpec?: (rows: SessionItem[]) => MenuSpec;
+  lanesMenuSpec?: (rows: LaneItem[]) => MenuSpec;
+  prsMenuSpec?: (rows: PrRowItem[]) => MenuSpec;
+  todosMenuSpec?: (rows: TodoItem[]) => MenuSpec;
   /** Shows a todo in the Todo view. */
   showTodo: (t: Todo) => void;
 }
 
-export function cardActsOf(has: CardsHas): { openCard: (it: RefItem) => void; cardMenu: (it: RefItem) => MenuSpec } {
+export function cardActsOf(has: CardsHas): {
+  openCard: (it: RefItem) => void;
+  cardMenu: (it: RefItem) => MenuSpec;
+  multiCardMenu: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
+} {
   /** Opens a card on the canvas where it lives, as a double-click on its row would. */
   const openCard = (it: RefItem) => {
     const e = has.canvasEntities;
@@ -65,5 +77,40 @@ export function cardActsOf(has: CardsHas): { openCard: (it: RefItem) => void; ca
     const pr = e.prs.get(it.key);
     return pr ? has.prMenuSpec(has.prRowOf(pr)) : [];
   };
-  return { openCard, cardMenu };
+
+  /** Batch right-click menu for several selected cards of the same kind on Map or Canvas. */
+  const multiCardMenu = (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>): MenuSpec => {
+    const e = has.canvasEntities;
+    switch (batch.kind) {
+      case 'sessions': {
+        const rows = batch.keys.flatMap((k) => {
+          const p = e.sessions.get(k);
+          return p ? [sessionItemOf(p)] : [];
+        });
+        return rows.length > 1 && has.sessionsMenuSpec ? has.sessionsMenuSpec(rows) : [];
+      }
+      case 'todos': {
+        const rows = batch.keys.flatMap((k) => {
+          const t = has.todoItems.find((r) => r.todo.id === k);
+          return t ? [t] : [];
+        });
+        return rows.length > 1 && has.todosMenuSpec ? has.todosMenuSpec(rows) : [];
+      }
+      case 'worktrees': {
+        const rows: LaneItem[] = batch.keys.flatMap((k) => {
+          const lane = e.lanes.get(k);
+          return lane ? [{ kind: 'lane' as const, key: lane.id, lane }] : [];
+        });
+        return rows.length > 1 && has.lanesMenuSpec ? has.lanesMenuSpec(rows) : [];
+      }
+      case 'prs': {
+        const rows = batch.keys.flatMap((k) => {
+          const pr = e.prs.get(k);
+          return pr ? [has.prRowOf(pr)] : [];
+        });
+        return rows.length > 1 && has.prsMenuSpec ? has.prsMenuSpec(rows) : [];
+      }
+    }
+  };
+  return { openCard, cardMenu, multiCardMenu };
 }

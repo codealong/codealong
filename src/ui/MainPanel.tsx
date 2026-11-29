@@ -15,31 +15,33 @@
 // PRs' reviews, Todo's and Kanban's todos, and once those have run out, the view where the next
 // kind waits. On the canvas and in Schedules it stays dimmed: there's no order there.
 
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { accountLimitFor } from '../accountLimit';
 import { renameAhead } from '../ahead';
 import { dismissTodoHint, openUrl, peekBeside, peekHide } from '../api';
-import type { Entities } from '../canvas/model';
+import { refId, type Entities } from '../canvas/model';
+import type { SelectionBatch, SelectionControl } from '../canvas/selection';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
 import { deviceOf } from '../devices';
 import { middleTruncate } from '../format';
-import { sessionPrs, type Placed } from '../lanes';
+import { sessionPrs, type LaneItem, type Placed } from '../lanes';
 import { lineageOf } from '../lineage';
 import { repoReviews } from '../repoSettings';
 import { errorText, type Report } from '../report';
 import { scheduleBySession } from '../schedules';
 import type * as menus from '../menus';
-import { unarchived, type ListRow } from '../boardLists';
+import { sessionItemOf, unarchived, type ListRow } from '../boardLists';
 import type { TodoItem, useTodoStore } from '../todos';
 import type { Board, DevicesView, Lane, Pr, PrItem, Session, Starting, TerminalGlance, Todo } from '../types';
 import type { WaitingQueue } from '../useWaitingQueue';
-import type { useListPicks } from '../useListPicks';
+import type { ListPicksKeys, useListPicks } from '../useListPicks';
 import type { useTodoView } from '../useTodoView';
 import { Inspector } from './Inspector';
 import { PeekOnHover, type PeekSession, type ShowSession } from './PanelSession';
 import { PrInspector } from './PrInspector';
 import type { PanelBackTo } from './primitives';
 import type { PrRowItem } from './PrsView';
+import type { SessionItem } from './SessionsView';
 import { SessionPanel, type SessionPanelProps } from './SessionPanel';
 import { StartingPanel, startingMenu } from './StartingPanel';
 import type { FindAsk } from './ThreadFind';
@@ -66,30 +68,88 @@ export interface Drill {
   kind: 'pr' | 'lane' | 'starting';
 }
 
-/** What the canvas's selected card is, as its panel shows it; null when nothing is selected or
- *  the card's thing is gone. */
-export type CanvasPicked = { kind: 'lane'; lane: Lane } | { kind: 'session'; lane: Lane; session: Session } | { kind: 'todo'; item: TodoItem } | { kind: 'pr'; pr: PrItem } | null;
+/** What the canvas or map currently has selected for its panel: one card, a homogeneous multi-selection, or null. */
+export type CanvasPicked =
+  | { kind: 'lane'; lane: Lane }
+  | { kind: 'session'; lane: Lane; session: Session }
+  | { kind: 'todo'; item: TodoItem }
+  | { kind: 'pr'; pr: PrItem }
+  | { kind: 'sessions'; items: SessionItem[] }
+  | { kind: 'todos'; items: TodoItem[] }
+  | { kind: 'worktrees'; items: LaneItem[] }
+  | { kind: 'prs'; items: PrRowItem[] }
+  | null;
 
-export function canvasPicked(selected: { ref: 'worktree' | 'session' | 'todo' | 'pr'; key: string } | null, entities: Entities, todoItems: TodoItem[]): CanvasPicked {
-  if (!selected) return null;
-  switch (selected.ref) {
-    case 'worktree': {
-      const lane = entities.lanes.get(selected.key);
-      return lane ? { kind: 'lane', lane } : null;
-    }
-    case 'session': {
-      const p = entities.sessions.get(selected.key);
-      return p ? { kind: 'session', lane: p.lane, session: p.session } : null;
-    }
-    case 'todo': {
-      const item = todoItems.find((r) => r.todo.id === selected.key);
-      return item ? { kind: 'todo', item } : null;
-    }
-    case 'pr': {
-      const pr = entities.prs.get(selected.key);
-      return pr ? { kind: 'pr', pr } : null;
+export function canvasPicked(
+  batch: SelectionBatch,
+  entities: Entities,
+  todoItems: readonly TodoItem[],
+  prRowOf: (pr: PrItem) => PrRowItem,
+): CanvasPicked {
+  if (!batch) return null;
+  if (batch.kind === 'one') {
+    const selected = batch.item;
+    switch (selected.ref) {
+      case 'worktree': {
+        const lane = entities.lanes.get(selected.key);
+        return lane ? { kind: 'lane', lane } : null;
+      }
+      case 'session': {
+        const p = entities.sessions.get(selected.key);
+        return p ? { kind: 'session', lane: p.lane, session: p.session } : null;
+      }
+      case 'todo': {
+        const item = todoItems.find((r) => r.todo.id === selected.key);
+        return item ? { kind: 'todo', item } : null;
+      }
+      case 'pr': {
+        const pr = entities.prs.get(selected.key);
+        return pr ? { kind: 'pr', pr } : null;
+      }
     }
   }
+  switch (batch.kind) {
+    case 'sessions': {
+      const items = batch.keys.flatMap((k) => { const p = entities.sessions.get(k); return p ? [sessionItemOf(p)] : []; });
+      return items.length > 1 ? { kind: 'sessions', items } : items.length === 1 ? { kind: 'session', lane: items[0].lane, session: items[0].session } : null;
+    }
+    case 'todos': {
+      const items = batch.keys.flatMap((k) => { const r = todoItems.find((t) => t.todo.id === k); return r ? [r] : []; });
+      return items.length > 1 ? { kind: 'todos', items } : items.length === 1 ? { kind: 'todo', item: items[0] } : null;
+    }
+    case 'worktrees': {
+      const items: LaneItem[] = batch.keys.flatMap((k) => { const lane = entities.lanes.get(k); return lane ? [{ kind: 'lane' as const, key: lane.id, lane }] : []; });
+      return items.length > 1 ? { kind: 'worktrees', items } : items.length === 1 ? { kind: 'lane', lane: items[0].lane } : null;
+    }
+    case 'prs': {
+      const items = batch.keys.flatMap((k) => { const pr = entities.prs.get(k); return pr ? [prRowOf(pr)] : []; });
+      return items.length > 1 ? { kind: 'prs', items } : items.length === 1 ? { kind: 'pr', pr: items[0].pr } : null;
+    }
+  }
+}
+
+/** Which panel width kind a `CanvasPicked` uses in `panelKindOf`. */
+export function canvasPanelKind(picked: CanvasPicked): 'lane' | 'session' | 'todo' | 'pr' | null {
+  if (!picked) return null;
+  if (picked.kind === 'sessions') return 'session';
+  if (picked.kind === 'todos') return 'todo';
+  if (picked.kind === 'worktrees') return 'lane';
+  if (picked.kind === 'prs') return 'pr';
+  return picked.kind;
+}
+
+/** Keyboard pick-batch bridge so session/worktree/PR chords act on multi-selected Map/Canvas cards. */
+export function canvasBatchKeys(
+  picked: CanvasPicked,
+  batch: ReturnType<typeof useListPicks>['batch'],
+  ctrl: MutableRefObject<SelectionControl | null>,
+): ListPicksKeys | null {
+  if (!picked) return null;
+  const clear = () => ctrl.current?.clear();
+  if (picked.kind === 'sessions') return { count: picked.items.length, step: () => {}, all: () => {}, clear, actions: () => batch.sessionsActions(picked.items) };
+  if (picked.kind === 'worktrees') return { count: picked.items.length, step: () => {}, all: () => {}, clear, actions: () => batch.lanesActions(picked.items) };
+  if (picked.kind === 'prs') return { count: picked.items.length, step: () => {}, all: () => {}, clear, actions: () => batch.prsActions(picked.items) };
+  return null;
 }
 
 type TodoView = ReturnType<typeof useTodoView>;
@@ -98,8 +158,10 @@ export interface MainPanelProps {
   view: string;
   selected: ListRow | null;
   selectedLane: Lane | null;
-  /** The canvas's selected card, on the canvas. */
+  /** The canvas's selected card or multi-selection batch. */
   canvasPicked: CanvasPicked;
+  /** Imperative controls to narrow or trim a Map/Canvas selection from PickPanel rows. */
+  canvasSelectionControl?: MutableRefObject<SelectionControl | null>;
   board: Board | null;
   now: number;
   loading: boolean;
@@ -172,7 +234,7 @@ export interface MainPanelProps {
 }
 
 export function MainPanel(props: MainPanelProps) {
-  const { view, selected, selectedLane, canvasPicked, board, now, loading, laneById, homes, devices, projectTodos, todoStore, todoLinks, todosFor, prRowOf, pickedRows, picks, drill, setDrill, queue, views, boxFocus, panelMax, togglePanelMax, prPanelMax, togglePrPanelMax, actionsRef, open, newSession, newSessionPanel, showLaneFromPanel, showSessionFromPanel, showSchedule, schedulePanel, scheduleSession, scheduleFrom, showTodoFromPanel, laneMenu, sessionMenu, sessionMenuSpec, lanePrMenu, showPr, prMenu, prChipMenu, reviewMenuFrom, reviewedPr, setPreviewFor, setToast, report, findIn } = props;
+  const { view, selected, selectedLane, canvasPicked, canvasSelectionControl, board, now, loading, laneById, homes, devices, projectTodos, todoStore, todoLinks, todosFor, prRowOf, pickedRows, picks, drill, setDrill, queue, views, boxFocus, panelMax, togglePanelMax, prPanelMax, togglePrPanelMax, actionsRef, open, newSession, newSessionPanel, showLaneFromPanel, showSessionFromPanel, showSchedule, schedulePanel, scheduleSession, scheduleFrom, showTodoFromPanel, laneMenu, sessionMenu, sessionMenuSpec, lanePrMenu, showPr, prMenu, prChipMenu, reviewMenuFrom, reviewedPr, setPreviewFor, setToast, report, findIn } = props;
   const { startForTodo, startForTodos, todoMenu, todoLinkMenu, todoMoreMenu, labelMenu, projectsForTodos, duePick, duePicked, selectTodoRow, pickMenu, todoEdit, pickDueHere } = props.todo;
   // What the strip's Next goes by in this view, or why it goes nowhere.
   const viewQueue = views.strip(view);
@@ -458,7 +520,7 @@ export function MainPanel(props: MainPanelProps) {
     return pr ? prPanel(prRowOf(pr), max, back) : null;
   };
 
-  /** The canvas's selected card as its view's panel shows it. */
+  /** The canvas/map's selected card or multi-selection batch as its view's panel shows it. */
   const canvasPanel = (() => {
     switch (canvasPicked?.kind) {
       case 'lane':
@@ -469,6 +531,47 @@ export function MainPanel(props: MainPanelProps) {
         return todoPanel(canvasPicked.item);
       case 'pr':
         return prPanel(prRowOf(canvasPicked.pr));
+      case 'sessions':
+        return (
+          <SessionPickPanel
+            items={canvasPicked.items}
+            actions={picks.batch.sessionsActions(canvasPicked.items)}
+            onShow={(r) => canvasSelectionControl?.current?.selectOnly(refId('session', r.session.key))}
+            onLeaveOut={(r) => canvasSelectionControl?.current?.deselect(refId('session', r.session.key))}
+            onMoreMenu={(at) => picks.batch.sessionsMenu(canvasPicked.items, at)}
+          />
+        );
+      case 'todos':
+        return (
+          <TodoPickPanel
+            items={canvasPicked.items}
+            todos={todoStore.todos}
+            onStart={() => startForTodos(canvasPicked.items)}
+            onShow={(r) => canvasSelectionControl?.current?.selectOnly(refId('todo', r.todo.id))}
+            onLeaveOut={(r) => canvasSelectionControl?.current?.deselect(refId('todo', r.todo.id))}
+            onMoreMenu={(at) => pickMenu(canvasPicked.items, at)}
+          />
+        );
+      case 'worktrees':
+        return (
+          <WorktreePickPanel
+            items={canvasPicked.items}
+            actions={picks.batch.lanesActions(canvasPicked.items)}
+            onShow={(r) => canvasSelectionControl?.current?.selectOnly(refId('worktree', r.lane.id))}
+            onLeaveOut={(r) => canvasSelectionControl?.current?.deselect(refId('worktree', r.lane.id))}
+            onMoreMenu={(at) => picks.batch.lanesMenu(canvasPicked.items, at)}
+          />
+        );
+      case 'prs':
+        return (
+          <PrPickPanel
+            items={canvasPicked.items}
+            actions={picks.batch.prsActions(canvasPicked.items)}
+            onShow={(r) => canvasSelectionControl?.current?.selectOnly(refId('pr', r.pr.key))}
+            onLeaveOut={(r) => canvasSelectionControl?.current?.deselect(refId('pr', r.pr.key))}
+            onMoreMenu={(at) => picks.batch.prsMenu(canvasPicked.items, at)}
+          />
+        );
       default:
         return null;
     }
@@ -489,9 +592,17 @@ export function MainPanel(props: MainPanelProps) {
       </aside>
     )
   ) : view === 'kanban' ? (
-    // A card's own panel: a todo's, or a session's with its conversation.
+    // A card's own panel: picked todos, picked sessions, a todo's, or a session's with its conversation.
     pickedRows.length > 0 ? (
       todoPickPanel(pickedRows)
+    ) : picks.sessions.rows.length > 0 ? (
+      <SessionPickPanel
+        items={picks.sessions.rows}
+        actions={picks.sessions.actions()}
+        onShow={(r) => picks.sessions.select(r, 'one')}
+        onLeaveOut={(r) => picks.sessions.select(r, 'toggle')}
+        onMoreMenu={picks.sessions.menu}
+      />
     ) : selected?.kind === 'todo' ? (
       todoPanel(selected)
     ) : selected?.kind === 'agent' ? (

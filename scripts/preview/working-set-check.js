@@ -1,9 +1,10 @@
-// Checks the unified Board Map layout (Map | Kanban | Canvas in BoardBar): clicking Board from
-// Sessions opens Map by default, switching to Map renders clustered session cards with action
-// beacons and zero overlaps, hovering/selecting a connected card renders edge labels above cards,
-// the action hopper selects an actionable card, Action only dims quiet cards, clicking a cluster
-// opens the overview drawer, shelving removes a card through `board_op: remove`, switching between
-// multiple boards updates the map, and switching back to Canvas restores CanvasView cleanly.
+// Checks the unified Board Map layout (Map | Kanban | Canvas in BoardBar) and unified CardFace
+// rendering + multi-select parity: clicking Board from Sessions opens Map by default, Map cards
+// render via CardFace detail="rich" with zero overlaps, edge labels render above cards, ⌘-click
+// and empty-space marquee drag multi-select cards and open SessionPickPanel (also on Kanban and
+// Canvas), the action hopper selects an actionable card, Action only fades quiet cards, clicking a
+// cluster opens the overview drawer, shelving removes a card through `board_op: remove`, switching
+// between multiple boards updates the map, and switching back to Canvas restores CanvasView cleanly.
 //   PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh sessions '' scripts/preview/working-set-check.js
 //   PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/working-set-check.js
 //   PREVIEW_BOARDS=scripts/preview/boards-sample.json scripts/preview.sh canvas '' scripts/preview/working-set-check.js
@@ -21,6 +22,12 @@
     var e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: k, code: code || k });
     (document.activeElement || document.body).dispatchEvent(e);
     return wait(150);
+  };
+  var clickCard = function (el, opts) {
+    var r = el.getBoundingClientRect();
+    var init = Object.assign({ bubbles: true, button: 0, pointerId: 1, clientX: r.left + 20, clientY: r.top + 20 }, opts || {});
+    el.dispatchEvent(new PointerEvent('pointerdown', init));
+    el.dispatchEvent(new PointerEvent('pointerup', init));
   };
 
   var fromSessions = localStorage.getItem('codealong.view') === 'sessions';
@@ -43,10 +50,10 @@
 
   enterMap
     .then(function () {
-      var cards = all('.ca-ws-card');
+      var cards = all('.ca-ws-card.ca-cv-card.is-rich');
       var hubs = all('.ca-ws-hub');
       var clusters = all('.ca-ws-cluster');
-      check('renders working-set session cards for the board', cards.length > 0, cards.length + ' cards, ' + hubs.length + ' hubs, ' + clusters.length + ' clusters');
+      check('renders unified CardFace (detail=rich) session cards for the board', cards.length > 0, cards.length + ' cards, ' + hubs.length + ' hubs, ' + clusters.length + ' clusters');
       note('board: ' + (q('.ca-boardbar-name span') ? q('.ca-boardbar-name span').textContent : '?') + ' · ' + cards.length + ' sessions, ' + hubs.length + ' hubs, ' + clusters.length + ' clusters');
       note('clusters: ' + all('.ca-ws-cluster-title').map(function (t) { return t.textContent; }).join(' | '));
 
@@ -103,6 +110,41 @@
       });
     })
     .then(function () {
+      // ⌘-clicking a second card multi-selects and opens SessionPickPanel; removing one trims back to one
+      var cards = all('.ca-ws-card');
+      if (cards.length < 2) return wait(50);
+      clickCard(cards[0]);
+      return wait(50)
+        .then(function () {
+          clickCard(cards[1], { metaKey: true });
+          return until(function () { return q('aside[aria-label="Selected sessions"]'); }, 3000, 'SessionPickPanel on Map multi-select');
+        })
+        .then(function () {
+          check('⌘-click multi-selects cards on Map and opens SessionPickPanel', all('.ca-ws-card.is-selected').length === 2 && all('.ca-pick-row').length === 2, all('.ca-ws-card.is-selected').length + ' selected');
+          var leave = q('.ca-pick-out');
+          if (leave) leave.click();
+          return until(function () { return all('.ca-ws-card.is-selected').length === 1; }, 3000, 'PickPanel trimmed Map selection');
+        })
+        .then(function () {
+          check('PickPanel leave-out trims Map selection cleanly', all('.ca-ws-card.is-selected').length === 1 && !q('aside[aria-label="Selected sessions"]'));
+          return key('Escape', 'Escape');
+        });
+    })
+    .then(function () {
+      // Dragging empty space draws the selection marquee and box-selects cards
+      var ws = q('.ca-ws');
+      var r = ws.getBoundingClientRect();
+      ws.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 2, clientX: r.left + 8, clientY: r.top + 8 }));
+      ws.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, button: 0, pointerId: 2, clientX: r.right - 8, clientY: r.bottom - 8 }));
+      return until(function () { return q('.ca-cv-marquee'); }, 2000, 'marquee on Map')
+        .then(function () {
+          var selectedDuring = all('.ca-ws-card.is-selected').length;
+          ws.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 2, clientX: r.right - 8, clientY: r.bottom - 8 }));
+          check('empty-space drag draws selection marquee and selects cards', selectedDuring >= 2, selectedDuring + ' hit');
+          return key('Escape', 'Escape');
+        });
+    })
+    .then(function () {
       // Spotlight toggles cleanly
       var spot = all('.ca-ws-pill').filter(function (b) { return /Action only/.test(b.textContent); })[0];
       check('Action only spotlight button exists', !!spot);
@@ -129,7 +171,7 @@
       // Shelving removes the card from the board via board_op: remove
       var before = all('.ca-ws-card').length;
       var removesBefore = sent('board_op').filter(function (a) { return a.op.op === 'remove'; }).length;
-      var shelve = q('.ca-ws-card .ca-ws-shelve-btn');
+      var shelve = q('.ca-ws-card .ca-cv-shelve');
       if (shelve) {
         shelve.click();
         return until(function () { return all('.ca-ws-card').length === before - 1; }, 3000, 'shelved card removed').then(function () {
@@ -151,11 +193,61 @@
       });
     })
     .then(function () {
-      // Switching back to Canvas in BoardBar restores CanvasView cleanly
-      layoutBtn('Canvas').click();
-      return until(function () { return q('.ca-cv'); }, 5000, 'board canvas view').then(function () {
-        check('switching back to Canvas restores CanvasView', !!q('.ca-cv') && !q('.ca-ws'));
+      // Switching to Kanban lets standalone session cards multi-select into SessionPickPanel
+      layoutBtn('Kanban').click();
+      return until(function () { return q('.ca-kb-col'); }, 5000, 'board kanban view').then(function () {
+        var sessRows = all('.ca-kb-cardrow').filter(function (row) {
+          var f = row.querySelector('.ca-cv-card');
+          return f && f.dataset.id && f.dataset.id.indexOf('session:') === 0;
+        });
+        if (sessRows.length < 2) return wait(50);
+        sessRows[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        return wait(50).then(function () {
+          sessRows[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, metaKey: true }));
+          return until(function () { return q('aside[aria-label="Selected sessions"]'); }, 3000, 'SessionPickPanel on Kanban').then(function () {
+            check('⌘-click multi-selects session cards on Kanban into SessionPickPanel', all('.ca-kb-cardrow.is-selected').length === 2);
+          });
+        });
       });
+    })
+    .then(function () {
+      // Switching back to Canvas restores CanvasView and supports ⌘-click multi-select into SessionPickPanel
+      layoutBtn('Canvas').click();
+      return until(function () { return q('.ca-cv'); }, 5000, 'board canvas view')
+        .then(function () { return wait(120); })
+        .then(function () {
+          var cv = q('.ca-cv');
+          var cr = cv.getBoundingClientRect();
+          var visibleSessions = function () {
+            return all('.ca-cv-card.is-session').filter(function (el) {
+              var r = el.getBoundingClientRect();
+              return r.width > 20 && r.left >= cr.left + 4 && r.right <= cr.right - 4 && r.top >= cr.top + 4 && r.bottom <= cr.bottom - 72;
+            });
+          };
+          var sessCards = visibleSessions();
+          if (sessCards.length < 2) {
+            check('switching back to Canvas restores CanvasView', !!q('.ca-cv') && !q('.ca-ws'));
+            return;
+          }
+          var pickAt = function (el, opts) {
+            var r = el.getBoundingClientRect();
+            var init = Object.assign({ bubbles: true, button: 0, pointerId: 3, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }, opts || {});
+            cv.dispatchEvent(new PointerEvent('pointerdown', init));
+            cv.dispatchEvent(new PointerEvent('pointerup', init));
+          };
+          pickAt(sessCards[0]);
+          return wait(80)
+            .then(function () {
+              // Selecting card 0 opens the right panel, which narrows Canvas slightly, so re-read card 1's live rect.
+              var second = visibleSessions().filter(function (el) { return el.dataset.id !== sessCards[0].dataset.id; })[0];
+              if (!second) return;
+              pickAt(second, { metaKey: true });
+              return until(function () { return q('aside[aria-label="Selected sessions"]'); }, 3000, 'SessionPickPanel on Canvas');
+            })
+            .then(function () {
+              check('Canvas shares ⌘-click multi-select into SessionPickPanel', all('.ca-cv-card.is-selected').length === 2 && !q('.ca-ws'));
+            });
+        });
     })
     .then(done)
     .catch(stopped);

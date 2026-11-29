@@ -1,5 +1,5 @@
-/* A card's face (card/CardFace.tsx), one design wherever it is: on the canvas, pinned to the
-   desktop and in the Kanban view's columns. Its lines, states and what's shown away. */
+/* A card's face (card/CardFace.tsx), one design wherever it is: compact on the Canvas and desktop
+   pins, standard in Kanban columns, and rich on the Map. Its lines, states and what's shown away. */
 
 .ca-cv-card.is-desk {
   position: relative;
@@ -27,6 +27,169 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+/* Rich detail preset (Map): action beacon top bar, 2-line summary, repo/PR/timer/helper footer. */
+.ca-cv-card.is-rich {
+  justify-content: flex-start;
+  gap: var(--space-1);
+  padding: 9px 11px;
+  box-shadow: var(--shadow-card);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.ca-cv-card.is-rich.tier-urgent {
+  border-color: color-mix(in srgb, var(--attn-solid) 72%, var(--line));
+  background: color-mix(in srgb, var(--attn-tint) 42%, var(--surface));
+  box-shadow: inset 0 3px 0 var(--attn-solid), 0 0 0 1px color-mix(in srgb, var(--attn-solid) 25%, transparent), var(--shadow-card);
+}
+.ca-cv-card.is-rich.tier-handoff {
+  border-color: color-mix(in srgb, var(--brand) 62%, var(--line));
+  background: color-mix(in srgb, var(--attn-tint) 18%, var(--surface));
+  box-shadow: inset 0 2.5px 0 var(--brand), var(--shadow-card);
+}
+.ca-cv-card.is-rich.tier-decision {
+  border-color: color-mix(in srgb, var(--unread-solid) 55%, var(--line));
+  box-shadow: inset 0 2.5px 0 var(--unread-solid), var(--shadow-card);
+}
+.ca-cv-card.is-rich.tier-working {
+  box-shadow: inset 0 2px 0 var(--logo-working), var(--shadow-lift);
+}
+.ca-cv-card.is-rich.tier-quiet {
+  opacity: 0.72;
+  box-shadow: var(--shadow-lift);
+}
+.ca-cv-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.ca-cv-beacon {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  font: var(--type-caption-heading);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.ca-cv-beacon.tier-urgent {
+  background: var(--attn-solid);
+  color: var(--on-fill-strong);
+}
+.ca-cv-beacon.tier-handoff {
+  background: var(--attn-tint);
+  color: var(--attn);
+}
+.ca-cv-beacon.tier-decision {
+  background: var(--unread-tint);
+  color: var(--unread);
+}
+.ca-cv-beacon.tier-working {
+  background: var(--pr-open-tint);
+  color: var(--pr-open);
+}
+.ca-cv-beacon.tier-quiet {
+  background: var(--neutral-tint);
+  color: var(--ink-3);
+}
+.ca-cv-deadline {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--alert-tint) 75%, transparent);
+  color: var(--alert);
+  font: var(--type-code-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-cv-sched {
+  display: inline-flex;
+  align-items: center;
+  color: var(--label-teal);
+}
+.ca-cv-pin {
+  flex: none;
+  color: var(--ink-3);
+}
+.ca-cv-shelve {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-3);
+  opacity: 0;
+  cursor: pointer;
+}
+.ca-cv-card:hover .ca-cv-shelve,
+.ca-cv-shelve:focus-visible {
+  opacity: 1;
+}
+.ca-cv-shelve:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.ca-cv-summary {
+  flex: none;
+  max-height: var(--space-8);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink-2);
+  font: var(--type-meta);
+}
+.ca-cv-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ca-cv-foot .ca-cv-account {
+  margin-left: auto;
+  color: var(--ink-3);
+}
+.ca-cv-foot .ca-pr,
+.ca-cv-foot .ca-insight {
+  height: 16px;
+}
+.ca-cv-chip {
+  flex: 0 1 auto;
+  min-width: 36px;
+  max-width: 112px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--neutral-tint);
+  color: var(--ink-2);
+  font: var(--type-code-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-cv-chip.is-muted {
+  color: var(--ink-3);
+}
+.ca-cv-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--label-teal) 14%, transparent);
+  color: var(--label-teal);
+  font: var(--type-code-sm);
+  white-space: nowrap;
 }
 /* Nothing to see through to on the desktop. */
 .ca-cv-card.is-desk.is-gone {
@@ -187,13 +350,19 @@
   outline: 1.5px solid color-mix(in srgb, var(--unread-solid) 45%, transparent);
   outline-offset: 1px;
 }
-/* Hover and selection color the card's own border rather than drawing a ring around it;
-   hover in a softer tint, so a hovered card reads apart from the selected one. */
-.ca-cv-card.is-hovered {
+/* Hover and selection color the card's border and add a non-layout-shifting outline ring
+   (keeping border-width fixed so cards never jump and inset status stripes stay intact). */
+.ca-cv-card.is-hovered,
+.ca-cv-card.is-rich.is-hovered,
+.ca-cv-card.is-rich:hover {
   border-color: color-mix(in srgb, var(--unread-solid) 55%, var(--line));
 }
-.ca-cv-card.is-selected {
+.ca-cv-card.is-selected,
+.ca-cv-card.is-rich.is-selected {
   border-color: var(--unread-solid);
+  outline: 2px solid color-mix(in srgb, var(--unread-solid) 32%, transparent);
+  outline-offset: 0;
+  opacity: 1;
 }
 
 .ca-cv-sep {
@@ -203,11 +372,12 @@
   background: var(--line);
 }
 
-/* Cards and notes that don't match the list's find (ListBar.tsx) fade back. */
+/* Cards and notes that don't match the list's find (ListBar.tsx) or spotlight fade back. */
 .ca-cv-card.is-faded,
+.ca-cv-card.is-rich.is-faded,
 .ca-cv-note.is-faded,
 .ca-cv-farlabel.is-faded {
-  opacity: 0.2;
+  opacity: 0.22;
 }
 
 .ca-cv-l1 .ca-devbadge,

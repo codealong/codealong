@@ -24,7 +24,7 @@ interface CardProps {
 
 function Card({ item, data, now, selected, related, faded, hovered }: CardProps) {
   const style = { transform: `translate(${item.x}px, ${item.y}px)`, width: CARD_W, height: CARD_H[item.ref] };
-  return <CardFace item={item} data={data} now={now} style={style} className={cx(selected && 'is-selected', related && 'is-related', hovered && 'is-hovered', faded && 'is-faded')} />;
+  return <CardFace item={item} data={data} now={now} detail="compact" style={style} className={cx(selected && 'is-selected', related && 'is-related', hovered && 'is-hovered', faded && 'is-faded')} />;
 }
 
 export const CanvasCard = memo(

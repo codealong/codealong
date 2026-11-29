@@ -30,6 +30,8 @@ export interface ListPicksInput {
   setSelectedKey: (key: string) => void;
   /** Sessions' rows, top to bottom: sessions, and grouped by worktree, the worktrees' headings. */
   sessionRows: ListRow[];
+  /** Kanban's visible cards, so standalone session cards on Kanban share the same multi-select. */
+  kanbanRows?: ListRow[];
   prVisible: ListRow[];
   /** Sessions' Archived fold is open, so archived sessions stay listed. */
   showArchived: boolean;
@@ -80,8 +82,16 @@ export interface ListPicksKeys {
 }
 
 export function useListPicks(input: ListPicksInput) {
-  const { view, loading, selected, setSelectedKey, sessionRows, prVisible, showArchived, report, setToast, sessionPins, lanePins, prPins, archive, undoArchive, approve, cleanUp, boardItems, labels, doneHelpers } = input;
-  const sessionItems = useMemo(() => (view === 'sessions' && !loading ? sessionRows.filter((r): r is SessionItem => r.kind === 'agent') : null), [view, loading, sessionRows]);
+  const { view, loading, selected, setSelectedKey, sessionRows, kanbanRows, prVisible, showArchived, report, setToast, sessionPins, lanePins, prPins, archive, undoArchive, approve, cleanUp, boardItems, labels, doneHelpers } = input;
+  const sessionItems = useMemo(
+    () =>
+      view === 'sessions' && !loading
+        ? sessionRows.filter((r): r is SessionItem => r.kind === 'agent')
+        : view === 'kanban' && !loading
+          ? (kanbanRows ?? []).filter((r): r is SessionItem => r.kind === 'agent')
+          : null,
+    [view, loading, sessionRows, kanbanRows],
+  );
   const laneItems = useMemo(() => (view === 'sessions' && !loading ? sessionRows.filter((r): r is LaneItem => r.kind === 'lane') : null), [view, loading, sessionRows]);
   const prItems = useMemo(() => (view === 'prs' && !loading ? prVisible.filter((r): r is PrRowItem => r.kind === 'pr') : null), [view, loading, prVisible]);
   // Sessions and worktrees aren't picked together: a ⌘-click on a heading with a session selected
@@ -151,6 +161,18 @@ export function useListPicks(input: ListPicksInput) {
     menu: (at) => showMenu(menus.prsMenu(pickedPrs, prsOf(prs.picked)), at),
   };
 
+  const batch = {
+    sessionsActions: (rows: SessionItem[]) => menus.sessionsActions(rows, sessionsOf(rows)),
+    sessionsMenuSpec: (rows: SessionItem[]) => menus.sessionsMenu(rows, sessionsOf(rows)),
+    sessionsMenu: (rows: SessionItem[], at?: { x: number; y: number }) => showMenu(menus.sessionsMenu(rows, sessionsOf(rows)), at),
+    lanesActions: (rows: LaneItem[]) => menus.lanesActions(rows.map((r) => r.lane), lanesOf(rows)),
+    lanesMenuSpec: (rows: LaneItem[]) => menus.lanesMenu(rows.map((r) => r.lane), lanesOf(rows)),
+    lanesMenu: (rows: LaneItem[], at?: { x: number; y: number }) => showMenu(menus.lanesMenu(rows.map((r) => r.lane), lanesOf(rows)), at),
+    prsActions: (rows: PrRowItem[]) => menus.prsActions(rows.map((r) => r.pr), prsOf(rows)),
+    prsMenuSpec: (rows: PrRowItem[]) => menus.prsMenu(rows.map((r) => r.pr), prsOf(rows)),
+    prsMenu: (rows: PrRowItem[], at?: { x: number; y: number }) => showMenu(menus.prsMenu(rows.map((r) => r.pr), prsOf(rows)), at),
+  };
+
   /** ⇧↑ ⇧↓ in a list of `rows`, from the one selected, `at`. */
   const stepIn = <R extends { key: string }>(rows: R[] | null, at: string | null, select: (row: R, how: SelectHow) => void, dir: 1 | -1) => {
     if (!rows || at === null) return;
@@ -160,13 +182,15 @@ export function useListPicks(input: ListPicksInput) {
   };
   // The view's picks, as the keys go by them.
   // In Sessions, the worktrees' while a heading is selected or they're picked, else the sessions'.
+  // In Kanban, the sessions' while standalone session cards are selected or picked; todos stay
+  // handled by useTodoView.ts.
   const keys: ListPicksKeys | null =
     view === 'sessions' && (worktrees.picked.length > 0 || selectedLane !== null)
       ? { count: worktrees.picked.length, step: (dir) => stepIn(laneItems, selectedLane, worktrees.select, dir), all: worktrees.all, clear: worktrees.clear, actions: worktreePick.actions }
-      : view === 'sessions'
+      : view === 'sessions' || (view === 'kanban' && (sessions.picked.length > 0 || selected?.kind === 'agent'))
         ? { count: sessions.picked.length, step: (dir) => stepIn(sessionItems, selected?.key ?? null, sessions.select, dir), all: sessions.all, clear: sessions.clear, actions: sessionPick.actions }
         : view === 'prs'
           ? { count: prs.picked.length, step: (dir) => stepIn(prItems, selected?.key ?? null, prs.select, dir), all: prs.all, clear: prs.clear, actions: prPick.actions }
           : null;
-  return { sessions: sessionPick, worktrees: worktreePick, prs: prPick, keys };
+  return { sessions: sessionPick, worktrees: worktreePick, prs: prPick, batch, keys };
 }
