@@ -497,29 +497,24 @@ impl<'a> MoveIndex<'a> {
         self.moved_to(key, exists).unwrap_or_else(|| key.to_string())
     }
 
-    /// Every other session key linked to `key` through its move lineage: all legs of the latest
-    /// explicit chain containing any discovered key, plus any legacy fork-move hops (`by_from`)
-    /// connected forward or backward. Used so helper report suppression (`helpers.rs`) recognizes
-    /// messages sent to any alias that `moved_to` forwards from.
+    /// Every predecessor session key that `moved_to` could forward into `key`: legs before `key`
+    /// in the latest explicit chain containing it, plus incoming legacy fork-move hops (`by_from`).
+    /// Used so helper report suppression (`helpers.rs`) recognizes messages sent to any alias that
+    /// `moved_to` forwards from without matching sibling forks or dead forward legs.
     pub fn aliases(&self, key: &str) -> Vec<&'a str> {
         let mut seen: HashSet<&str> = HashSet::from([key]);
         let mut out: Vec<&'a str> = Vec::new();
         let mut queue: Vec<&str> = vec![key];
         while let Some(cur) = queue.pop() {
             if let Some(&(ci, _)) = self.chain_by_key.get(cur) {
-                for leg in &self.chains[ci].legs {
-                    let k = leg.key.as_str();
-                    if seen.insert(k) {
-                        out.push(k);
-                        queue.push(k);
-                    }
-                }
-            }
-            if let Some(nexts) = self.by_from.get(cur) {
-                for &(next, _) in nexts {
-                    if seen.insert(next) {
-                        out.push(next);
-                        queue.push(next);
+                let legs = &self.chains[ci].legs;
+                if let Some(idx) = legs.iter().rposition(|l| l.key == cur) {
+                    for leg in &legs[..idx] {
+                        let k = leg.key.as_str();
+                        if seen.insert(k) {
+                            out.push(k);
+                            queue.push(k);
+                        }
                     }
                 }
             }
@@ -1479,5 +1474,45 @@ mod tests {
         let json = serde_json::to_string(&store).unwrap();
         let back: Store = serde_json::from_str(&json).unwrap();
         assert_eq!(back.chains, store.chains);
+    }
+
+    #[test]
+    fn move_index_aliases_follows_only_incoming_predecessors() {
+        let fork = |from: &str, at: i64| Entry { from: from.into(), how: OriginHow::Fork, at, helper: false, report: false, known: true };
+        fn sorted(mut v: Vec<&str>) -> Vec<&str> {
+            v.sort_unstable();
+            v
+        }
+
+        // Legacy sibling forks (A -> B and A -> C): C's aliases include A, NOT sibling B.
+        let mut store = Store::default();
+        store.sessions.insert("codex:atlas:b".into(), fork("claude:northwind:a", 10));
+        store.sessions.insert("claude:kestrel:c".into(), fork("claude:northwind:a", 20));
+        // Multi-hop legacy (A -> C -> D): D's aliases include C and A, NOT sibling B.
+        store.sessions.insert("codex:spruce:d".into(), fork("claude:kestrel:c", 30));
+        // Mixed legacy + explicit chain (D -> E): E's aliases include D, C, A, NOT sibling B.
+        store.record_move("codex:spruce:d", "claude:cedar:e", 40, None);
+        let idx = store.move_index();
+        assert_eq!(sorted(idx.aliases("claude:kestrel:c")), vec!["claude:northwind:a"]);
+        assert_eq!(sorted(idx.aliases("codex:spruce:d")), vec!["claude:kestrel:c", "claude:northwind:a"]);
+        assert_eq!(sorted(idx.aliases("claude:cedar:e")), vec!["claude:kestrel:c", "claude:northwind:a", "codex:spruce:d"]);
+
+        // Dead forward chain leg ([X, Y, Z] with Y active): aliases(Y) includes X, NOT forward Z.
+        let mut chain = Store::default();
+        chain.record_move("claude:one:x", "claude:two:y", 100, None);
+        chain.record_move("claude:two:y", "claude:three:z", 200, None);
+        assert_eq!(sorted(chain.move_index().aliases("claude:two:y")), vec!["claude:one:x"]);
+
+        // Move-back ([M, N, M]): M's latest occurrence is at index 2, so N is a predecessor.
+        let mut back = Store::default();
+        back.record_move("claude:one:m", "codex:two:n", 100, None);
+        back.record_move("codex:two:n", "claude:one:m", 200, None);
+        assert_eq!(sorted(back.move_index().aliases("claude:one:m")), vec!["codex:two:n"]);
+
+        // Legacy cycle terminates cleanly.
+        let mut cyc = Store::default();
+        cyc.sessions.insert("codex:two:b".into(), fork("claude:one:a", 10));
+        cyc.sessions.insert("claude:one:a".into(), fork("codex:two:b", 20));
+        assert_eq!(sorted(cyc.move_index().aliases("claude:one:a")), vec!["codex:two:b"]);
     }
 }
