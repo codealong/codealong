@@ -4692,8 +4692,12 @@ Options:
           when it waits on your user, saying so and how to read its reply (`session wait
           <key>`), so you can end your turn meanwhile, and once if its session hasn't
           shown up ten minutes after it started (its start likely failed). It's sent
-          while this session runs and isn't itself waiting on your user. Without it,
-          wait for the helper with `session wait`
+          while this session runs and isn't itself waiting on your user; if this session
+          has stopped meanwhile (Claude Code retires an idle background job after an
+          hour), Codealong resumes it out of sight for an ended turn, a start that never
+          showed up, or a usage limit on another account (`[sessions]
+          resume_for_sessions_it_started` or `resume_for_any_session`). Without it, wait
+          for the helper with `session wait`
 
       --dry-run
           Print what the start would do (the command and environment, or the link)

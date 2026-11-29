@@ -4966,9 +4966,9 @@ their chips say so too (*The session panel*), and so does `codealong changes`.
 
 `[sessions] resume_for_any_session = false` (Settings › Automation) keeps it to sessions linked by
 `codealong start`: the session that started another, and the ones it started, when the start said
-which session it made (as for helpers, below). `resume_for_sessions_it_started = false` as well
-turns it off, and nothing is sent to a session that isn't running, as for any other agent's
-message.
+which session it made (as for helpers, below), as well as `--report` news from a session's helpers.
+`resume_for_sessions_it_started = false` as well turns it off, and nothing is sent to a session
+that isn't running, as for any other agent's message.
 
 Messages held for a session that waits on you: an agent's message (or a side conversation's) for a
 session waiting on you to answer a prompt, a call to allow or a question it asks through its
@@ -5038,7 +5038,16 @@ the message names the helper and the command that prints its reply, not the repl
 nothing the helper wrote is typed in as if you'd written it. It's sent while the session runs on
 this Mac, or is one Codealong runs whose process a server restart ended (the message takes it up
 again), and isn't waiting on you to answer a prompt, several helpers' news in one message, and a
-send that doesn't go is tried again a few times, then said in a notice. A turn that ended with the
+send that doesn't go is tried again a few times, then said in a notice. When the parent has stopped
+on this Mac (Claude Code's background service ends an idle job after an hour) and isn't archived or
+marked done, Codealong resumes it out of sight with the news when `[sessions]
+resume_for_sessions_it_started` or `resume_for_any_session` is on (both on by default), telling it
+it had stopped, for a helper whose turn ended, whose start never showed up, or that stopped at
+another account's usage limit — gathered news goes in one resume, and where Claude Code copies a
+background job into a new one, the copy takes the parent's place and keeps its helpers. A helper
+waiting on you or stuck on a terminal screen already shows in Needs you and doesn't wake a stopped
+parent, nor does a limit on the parent's own account, and with both settings off a stopped parent
+is told nothing. A turn that ended with the
 helper messaging its session (`codealong session send`, within two minutes of its end) isn't told
 of: that message was its report. A message that only tells of turns that ended ends by having the
 session mark its turn seen with `codealong session seen me` when the news changes nothing for it,
