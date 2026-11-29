@@ -3,6 +3,7 @@
 // user-pinned anchors; Stage 2 packs cluster bounding boxes and standalone nodes cleanly with
 // soft cross-cluster edge attraction and a widescreen-friendly aspect bias.
 
+import { pointAt, type Curve } from '../lineage';
 import type { NodeBox, WorkingCluster, WorkingEdge, WorkingNode } from './workingSet';
 
 export const WS_CARD_W = 296;
@@ -265,4 +266,86 @@ export function layoutWorkingSet(
   }
 
   return boxes;
+}
+
+const LABEL_H = 20;
+const LABEL_PAD_X = 16;
+const LABEL_CHAR_W = 6.6;
+
+function rectOverlapArea(a: NodeBox, b: NodeBox, pad = 0): number {
+  const ox = Math.min(a.x + a.w + pad, b.x + b.w + pad) - Math.max(a.x - pad, b.x - pad);
+  const oy = Math.min(a.y + a.h + pad, b.y + b.h + pad) - Math.max(a.y - pad, b.y - pad);
+  return ox > 0 && oy > 0 ? ox * oy : 0;
+}
+
+/** Picks a readable point along `curve` for an active edge label that stays clear of card boxes
+ *  and previously placed sibling edge labels whenever open space along the curve exists. */
+export function edgeLabelPos(
+  curve: Curve,
+  label: string,
+  boxes: readonly NodeBox[],
+  placedLabels: readonly NodeBox[],
+  scale = 1,
+): { x: number; y: number; box: NodeBox } {
+  const s = Math.max(1, scale);
+  const w = Math.max(40, Math.min(176, label.length * LABEL_CHAR_W + LABEL_PAD_X)) * s;
+  const h = LABEL_H * s;
+  const boxAt = (x: number, y: number): NodeBox => ({ x: x - w / 2, y: y - h / 2, w, h });
+
+  const mid = pointAt(curve, 0.5);
+  const nudgeY = h + 8;
+  const nudgeX = w * 0.55 + 8;
+  const at = (t: number, bias: number) => {
+    const p = pointAt(curve, t);
+    return { x: p.x, y: p.y, bias };
+  };
+  // Ordered strictly by ascending bias so the first zero-overlap candidate wins cleanly.
+  const candidates: { x: number; y: number; bias: number }[] = [
+    { x: mid.x, y: mid.y, bias: 0 },
+    at(0.38, 10),
+    at(0.62, 12),
+    { x: mid.x, y: mid.y - nudgeY, bias: 18 },
+    { x: mid.x, y: mid.y + nudgeY, bias: 20 },
+    at(0.26, 26),
+    at(0.74, 28),
+    at(0.16, 34),
+    at(0.84, 36),
+    at(0.09, 42),
+    at(0.91, 44),
+    { x: mid.x - nudgeX, y: mid.y, bias: 50 },
+    { x: mid.x + nudgeX, y: mid.y, bias: 52 },
+  ];
+  // When the midpoint sits across cards in a tight horizontal gap, allow stepping just above or
+  // below the cards so the pill clears card badges without drifting far from the connector.
+  const midBox = boxAt(mid.x, mid.y);
+  let topClear = Infinity;
+  let botClear = -Infinity;
+  for (const card of boxes) {
+    if (rectOverlapArea(midBox, card, 3) > 0) {
+      topClear = Math.min(topClear, card.y - h / 2 - 5);
+      botClear = Math.max(botClear, card.y + card.h + h / 2 + 5);
+    }
+  }
+  if (Number.isFinite(topClear) && Math.abs(mid.y - topClear) <= 92) {
+    candidates.push({ x: mid.x, y: topClear, bias: 58 });
+  }
+  if (Number.isFinite(botClear) && Math.abs(botClear - mid.y) <= 92) {
+    candidates.push({ x: mid.x, y: botClear, bias: 60 });
+  }
+
+  let best = { x: mid.x, y: mid.y, box: boxAt(mid.x, mid.y) };
+  let bestScore = Infinity;
+
+  for (const c of candidates) {
+    const b = boxAt(c.x, c.y);
+    let penalty = c.bias;
+    for (const card of boxes) penalty += rectOverlapArea(b, card, 3) * 4;
+    for (const prev of placedLabels) penalty += rectOverlapArea(b, prev, 4) * 6;
+    if (penalty < bestScore) {
+      bestScore = penalty;
+      best = { x: c.x, y: c.y, box: b };
+      if (penalty === c.bias) break;
+    }
+  }
+  return best;
 }

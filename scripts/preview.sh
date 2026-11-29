@@ -4,7 +4,7 @@
 #
 #   scripts/preview.sh [view] [project] [check.js]
 #
-#   view     sessions | prs | todo | schedules | kanban | canvas, bar for the floating bar, notch for the
+#   view     sessions | prs | todo | schedules | kanban | map | canvas, bar for the floating bar, notch for the
 #            bar docked in the notch, peek for the bar's peek, kept for a session kept on the
 #            desktop (the peek's session, in a window of its size), side for the peek's
 #            session's side conversation popped out into a window of its own, terminal for a
@@ -371,8 +371,15 @@ cp "${PREVIEW_FOUND:-$dir/found-here.json}" "$dir/found.json"
 cp "${PREVIEW_SETUP:-$dir/setup-here.json}" "$dir/setup.json"
 
 # The sidebar opens, though it starts folded in the app: the checks find the views and filters
-# by their labels there (sidebar-check.js folds it).
-setup="localStorage.setItem('codealong.view','$view');localStorage.setItem('codealong.age','all');localStorage.setItem('codealong.sidebarCollapsed','0');"
+# by their labels there (sidebar-check.js folds it). `canvas` opens the manual Canvas layout and
+# `map` opens the dynamic Working Set Map (the app's own default for new Board views).
+if [ "$view" = map ]; then
+  setup="localStorage.setItem('codealong.view','canvas');localStorage.setItem('codealong:canvas-mode','working-set');localStorage.setItem('codealong.age','all');localStorage.setItem('codealong.sidebarCollapsed','0');"
+elif [ "$view" = canvas ]; then
+  setup="localStorage.setItem('codealong.view','canvas');localStorage.setItem('codealong:canvas-mode','board');localStorage.setItem('codealong.age','all');localStorage.setItem('codealong.sidebarCollapsed','0');"
+else
+  setup="localStorage.setItem('codealong.view','$view');localStorage.setItem('codealong.age','all');localStorage.setItem('codealong.sidebarCollapsed','0');"
+fi
 [ -n "$project" ] && setup="$setup localStorage.setItem('codealong.project','$project');"
 [ -n "${PREVIEW_GROUP:-}" ] && setup="$setup localStorage.setItem('codealong.sessionGroup','$PREVIEW_GROUP'); localStorage.setItem('codealong.prGroup','$PREVIEW_GROUP'); localStorage.setItem('codealong.todoGroup','$PREVIEW_GROUP'); localStorage.setItem('codealong.scheduleGroup','$PREVIEW_GROUP');"
 [ -n "${PREVIEW_LOADING:-}" ] && setup="$setup window.__PREVIEW_LOADING__=true;"

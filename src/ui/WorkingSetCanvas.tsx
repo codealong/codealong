@@ -37,6 +37,7 @@ import {
   type WorkingNode,
   type WorkingSetPrefs,
 } from '../canvas/workingSet';
+import { edgeLabelPos } from '../canvas/workingSetLayout';
 import { cx, Icon, PrChip, SessionEmblem, SessionGlyph } from './primitives';
 import { WorkingSetClusterPanel } from './WorkingSetClusterPanel';
 
@@ -121,10 +122,6 @@ export interface WorkingSetCanvasProps {
 
 function edgeStrokeClass(e: WorkingEdge, active: boolean): string {
   return cx('ca-ws-edge', `is-${e.kind}`, e.crossCluster && 'is-cross', active && 'is-active');
-}
-
-function boxCenter(b: NodeBox) {
-  return { x: b.x + b.w / 2, y: b.y + b.h / 2 };
 }
 
 function hitsBox(pt: { x: number; y: number }, b: NodeBox, pad = 0): boolean {
@@ -239,6 +236,7 @@ export function WorkingSetCanvas({
     if (worldRef.current) {
       worldRef.current.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.zoom})`;
       worldRef.current.style.setProperty('--z', String(c.zoom));
+      worldRef.current.style.setProperty('--label-scale', Math.min(1.5, Math.max(1, 1 / c.zoom)).toFixed(3));
     }
     if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(c.zoom * 100)}%`;
   }, []);
@@ -755,6 +753,39 @@ export function WorkingSetCanvas({
   const urgentTotal = graph.nodes.filter((n) => n.action.tier === 'urgent').length;
   const actionTotal = graph.actionOrder.length;
 
+  const { inactiveEdges, activeEdges, activeLabels } = useMemo(() => {
+    const inactive: { e: WorkingEdge; d: string; arrow: string | null }[] = [];
+    const active: { e: WorkingEdge; d: string; arrow: string | null }[] = [];
+    const labelsOut: { id: string; text: string; x: number; y: number }[] = [];
+    const allCardBoxes = [...liveBoxes.values()];
+    const placedLabelBoxes: NodeBox[] = [];
+    const labelScale = Math.min(1.5, Math.max(1, 1 / (cam.current.zoom || 1)));
+
+    for (const e of graph.edges) {
+      const fromBox = liveBoxes.get(e.from);
+      const toBox = liveBoxes.get(e.to);
+      if (!fromBox || !toBox) continue;
+      const curve = connector(fromBox, toBox);
+      const isAct = !!focusNodeId && (e.from === focusNodeId || e.to === focusNodeId);
+      const directed = e.kind === 'helper' || e.kind === 'origin' || e.kind === 'schedule';
+      const [b1, b2] = directed ? arrowhead(curve, 7, 0.45) : [null, null];
+      const arrow = directed && b1 && b2 ? `M ${b1.x.toFixed(1)} ${b1.y.toFixed(1)} L ${curve.b.x.toFixed(1)} ${curve.b.y.toFixed(1)} L ${b2.x.toFixed(1)} ${b2.y.toFixed(1)}` : null;
+      const item = { e, d: pathOf(curve), arrow };
+      if (isAct) {
+        active.push(item);
+        if (e.label) {
+          const text = e.label.slice(0, 24);
+          const pos = edgeLabelPos(curve, text, allCardBoxes, placedLabelBoxes, labelScale);
+          placedLabelBoxes.push(pos.box);
+          labelsOut.push({ id: e.id, text, x: pos.x, y: pos.y });
+        }
+      } else {
+        inactive.push(item);
+      }
+    }
+    return { inactiveEdges: inactive, activeEdges: active, activeLabels: labelsOut };
+  }, [graph.edges, liveBoxes, focusNodeId]);
+
   return (
     <div
       ref={rootRef}
@@ -853,32 +884,14 @@ export function WorkingSetCanvas({
           );
         })}
 
-        {/* Relationship edges (SVG inside world space) */}
+        {/* Inactive relationship edges (behind cards) */}
         <svg className="ca-ws-edges" aria-hidden="true">
-          {graph.edges.map((e) => {
-            const fromBox = liveBoxes.get(e.from);
-            const toBox = liveBoxes.get(e.to);
-            if (!fromBox || !toBox) return null;
-            const curve = connector(fromBox, toBox);
-            const active = !!focusNodeId && (e.from === focusNodeId || e.to === focusNodeId);
-            const directed = e.kind === 'helper' || e.kind === 'origin' || e.kind === 'schedule';
-            const [b1, b2] = directed ? arrowhead(curve, 7, 0.45) : [null, null];
-            const mid = { x: (boxCenter(fromBox).x + boxCenter(toBox).x) / 2, y: (boxCenter(fromBox).y + boxCenter(toBox).y) / 2 };
-            return (
-              <g key={e.id} className={edgeStrokeClass(e, active)}>
-                <path d={pathOf(curve)} />
-                {directed && b1 && b2 && <path className="ca-ws-arrow" d={`M ${b1.x.toFixed(1)} ${b1.y.toFixed(1)} L ${curve.b.x.toFixed(1)} ${curve.b.y.toFixed(1)} L ${b2.x.toFixed(1)} ${b2.y.toFixed(1)}`} />}
-                {active && e.label && (
-                  <g transform={`translate(${mid.x.toFixed(1)}, ${mid.y.toFixed(1)})`}>
-                    <rect className="ca-ws-edge-pill" x={-Math.min(54, e.label.length * 3.8 + 8)} y={-9} width={Math.min(108, e.label.length * 7.6 + 16)} height={18} rx={9} />
-                    <text className="ca-ws-edge-text" textAnchor="middle" dominantBaseline="central">
-                      {e.label.slice(0, 16)}
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
+          {inactiveEdges.map(({ e, d, arrow }) => (
+            <g key={e.id} className={edgeStrokeClass(e, false)}>
+              <path d={d} />
+              {arrow && <path className="ca-ws-arrow" d={arrow} />}
+            </g>
+          ))}
         </svg>
 
         {/* Session Cards & Schedule Hubs */}
@@ -985,6 +998,31 @@ export function WorkingSetCanvas({
             </div>
           );
         })}
+
+        {/* Active relationship edges & labels (rendered above cards so labels are never covered) */}
+        {activeEdges.length > 0 && (
+          <svg className="ca-ws-edges is-top" aria-hidden="true">
+            {activeEdges.map(({ e, d, arrow }) => (
+              <g key={e.id} className={edgeStrokeClass(e, true)}>
+                <path d={d} />
+                {arrow && <path className="ca-ws-arrow" d={arrow} />}
+              </g>
+            ))}
+          </svg>
+        )}
+        {activeLabels.length > 0 && (
+          <div className="ca-ws-labels" aria-hidden="true">
+            {activeLabels.map((l) => (
+              <div
+                key={l.id}
+                className="ca-ws-edge-label"
+                style={{ transform: `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px) translate(-50%, -50%) scale(var(--label-scale, 1))` }}
+              >
+                {l.text}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {graph.nodes.length === 0 && (

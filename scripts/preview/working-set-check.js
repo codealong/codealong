@@ -1,8 +1,10 @@
-// Checks the unified Board Map layout (Kanban | Map | Canvas in BoardBar): switching to Map renders
-// clustered session cards with action beacons and zero overlaps, the action hopper selects an
-// actionable card, Action only dims quiet cards, clicking a cluster opens the overview drawer,
-// shelving removes a card through `board_op: remove`, switching between multiple boards updates the
-// map, and switching back to Canvas restores CanvasView cleanly.
+// Checks the unified Board Map layout (Map | Kanban | Canvas in BoardBar): clicking Board from
+// Sessions opens Map by default, switching to Map renders clustered session cards with action
+// beacons and zero overlaps, hovering/selecting a connected card renders edge labels above cards,
+// the action hopper selects an actionable card, Action only dims quiet cards, clicking a cluster
+// opens the overview drawer, shelving removes a card through `board_op: remove`, switching between
+// multiple boards updates the map, and switching back to Canvas restores CanvasView cleanly.
+//   PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh sessions '' scripts/preview/working-set-check.js
 //   PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/working-set-check.js
 //   PREVIEW_BOARDS=scripts/preview/boards-sample.json scripts/preview.sh canvas '' scripts/preview/working-set-check.js
 (function () {
@@ -12,19 +14,34 @@
   var subboards = function () {
     return all('.ca-side .ca-side-subboard:not(.ca-side-newboard)');
   };
+  var boardNav = function () {
+    return all('.ca-side .ca-nav').filter(function (b) { var l = b.querySelector('.ca-nav-label'); return l && l.textContent === 'Board'; })[0];
+  };
   var key = function (k, code) {
     var e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: k, code: code || k });
     (document.activeElement || document.body).dispatchEvent(e);
     return wait(150);
   };
 
-  until(function () { return q('.ca-boardbar-layout'); }, 10000, 'board bar layout switcher')
-    .then(function () {
-      var mapBtn = layoutBtn('Map');
-      check('BoardBar offers Kanban | Map | Canvas switcher', !!layoutBtn('Kanban') && !!mapBtn && !!layoutBtn('Canvas'));
-      mapBtn.click();
-      return until(function () { return q('.ca-ws'); }, 5000, 'working set map');
-    })
+  var fromSessions = localStorage.getItem('codealong.view') === 'sessions';
+  var enterMap = fromSessions
+    ? until(function () { return boardNav(); }, 10000, 'Board nav in sidebar')
+        .then(function (nav) {
+          nav.click();
+          return until(function () { return q('.ca-ws'); }, 5000, 'Map opened as default Board view');
+        })
+        .then(function () {
+          check('Board opens Map by default instead of Kanban', !!q('.ca-ws') && !q('.ca-kb-col') && !q('.ca-cv'));
+        })
+    : until(function () { return q('.ca-boardbar-layout'); }, 10000, 'board bar layout switcher')
+        .then(function () {
+          var mapBtn = layoutBtn('Map');
+          check('BoardBar offers Map | Kanban | Canvas switcher', !!mapBtn && !!layoutBtn('Kanban') && !!layoutBtn('Canvas'));
+          mapBtn.click();
+          return until(function () { return q('.ca-ws'); }, 5000, 'working set map');
+        });
+
+  enterMap
     .then(function () {
       var cards = all('.ca-ws-card');
       var hubs = all('.ca-ws-hub');
@@ -44,15 +61,46 @@
       }
       check('zero overlapping cards on map', overlapCount === 0, overlapCount + ' overlaps');
 
-      // Action hopper selects an actionable session
-      var hop = q('.ca-ws-hop');
-      if (hop) {
-        hop.click();
-        return until(function () { return q('.ca-ws-card.is-selected'); }, 3000, 'selected actionable card').then(function () {
-          check('action hopper selects an actionable card', !!q('.ca-ws-card.is-selected'));
+      // Hovering a connected card renders readable edge labels in the top layer above all cards
+      var findLabeled = function (idx) {
+        if (idx >= cards.length) return Promise.resolve(null);
+        var card = cards[idx];
+        card.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        return wait(40).then(function () {
+          if (q('.ca-ws-edge-label')) return card;
+          card.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+          card.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+          return findLabeled(idx + 1);
         });
-      }
-      return wait(100);
+      };
+      return findLabeled(0).then(function (hovered) {
+        var labels = all('.ca-ws-edge-label');
+        var labelLayer = q('.ca-ws-labels');
+        var lastCard = cards[cards.length - 1];
+        if (labels.length > 0 && labelLayer && lastCard) {
+          var z = parseInt(getComputedStyle(labelLayer).zIndex, 10) || 0;
+          var afterCards = !!(lastCard.compareDocumentPosition(labelLayer) & Node.DOCUMENT_POSITION_FOLLOWING);
+          var lr = labels[0].getBoundingClientRect();
+          check('edge labels render above cards with readable dimensions', z >= 4 && afterCards && lr.width > 16 && lr.height >= 12, 'z=' + z + ' rect=' + Math.round(lr.width) + 'x' + Math.round(lr.height));
+        } else {
+          check('edge labels render above cards when a connected node is hovered', false, 'no edge label rendered');
+        }
+        if (hovered) {
+          hovered.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }));
+          hovered.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+        }
+
+        // Action hopper selects an actionable session
+        var hop = q('.ca-ws-hop');
+        if (hop) {
+          hop.click();
+          return until(function () { return q('.ca-ws-card.is-selected'); }, 3000, 'selected actionable card').then(function () {
+            check('action hopper selects an actionable card', !!q('.ca-ws-card.is-selected'));
+          });
+        }
+        return wait(100);
+      });
     })
     .then(function () {
       // Spotlight toggles cleanly

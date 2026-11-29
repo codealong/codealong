@@ -295,19 +295,37 @@
   stroke: var(--unread-solid);
 }
 
+.ca-ws-edges.is-top {
+  z-index: 3;
+}
+
 .ca-ws-arrow {
   fill: none;
 }
 
-.ca-ws-edge-pill {
-  fill: var(--surface-raised);
-  stroke: var(--line);
-  stroke-width: 1;
+.ca-ws-labels {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  z-index: 4;
+  pointer-events: none;
 }
 
-.ca-ws-edge-text {
-  fill: var(--ink-2);
+.ca-ws-edge-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--unread-solid) 65%, var(--line-strong));
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-hud);
+  color: var(--ink);
   font: var(--type-caption-strong);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* Action-first Session Cards */

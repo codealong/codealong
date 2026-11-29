@@ -6,6 +6,8 @@ import * as fx from '../testing/fixtures';
 import { NOW } from '../testing/fixtures';
 import type { Lane, ScheduleItem, Session } from '../types';
 import { entitiesOf, overlaps, refId } from './model';
+import { connector } from '../lineage';
+import { edgeLabelPos } from './workingSetLayout';
 import {
   actionOf,
   buildWorkingSet,
@@ -348,5 +350,37 @@ describe('buildWorkingSet', () => {
     const handIds = [...gHand.nodes.map((n) => n.id)].sort();
     expect(handIds).toEqual([refId('session', atlasIdle.key), refId('session', kestrelOld.key)].sort());
     expect(gHand.folded.quietSessions.map((p) => p.session.key)).toContain(kestrelNeeds.key);
+  });
+});
+
+describe('edgeLabelPos', () => {
+  it('places labels along the bowed curve clear of vertically stacked cards and avoids intervening cards and sibling labels', () => {
+    // Vertically stacked cards: connector bows left, so label sits on the curve outside both cards.
+    const top = { x: 200, y: 0, w: 296, h: 120 };
+    const bottom = { x: 200, y: 140, w: 296, h: 120 };
+    const vertCurve = connector(top, bottom);
+    const vertPos = edgeLabelPos(vertCurve, 'helper', [top, bottom], []);
+    expect(vertPos.x).toBeLessThan(top.x);
+    expect(overlaps(vertPos.box, top)).toBe(false);
+    expect(overlaps(vertPos.box, bottom)).toBe(false);
+
+    // Long horizontal connector spanning across an intervening card at its midpoint shifts into open space.
+    const left = { x: 0, y: 0, w: 296, h: 120 };
+    const blocker = { x: 420, y: 0, w: 296, h: 120 };
+    const right = { x: 840, y: 0, w: 296, h: 120 };
+    const spanCurve = connector(left, right);
+    const spanPos = edgeLabelPos(spanCurve, 'refs', [left, blocker, right], []);
+    expect(overlaps(spanPos.box, blocker)).toBe(false);
+
+    // Second label on the same span steps clear of the first label.
+    const secondPos = edgeLabelPos(spanCurve, 'same issue', [left, blocker, right], [spanPos.box]);
+    expect(overlaps(secondPos.box, spanPos.box)).toBe(false);
+
+    // Side-by-side cards with a narrow gap step the label clear of both cards.
+    const pairL = { x: 0, y: 100, w: 296, h: 120 };
+    const pairR = { x: 326, y: 100, w: 296, h: 120 };
+    const tightPos = edgeLabelPos(connector(pairL, pairR), 'same worktree', [pairL, pairR], []);
+    expect(overlaps(tightPos.box, pairL)).toBe(false);
+    expect(overlaps(tightPos.box, pairR)).toBe(false);
   });
 });
