@@ -1064,6 +1064,26 @@ fn prompt_of(text: &str) -> (String, Option<i64>) {
     (asked, inner("timestamp").and_then(prompt_time))
 }
 
+/// Whether a line written as a prompt of yours is Cursor's own, which nobody typed. In this Mac's
+/// transcripts (2026-11-29, some 1,000 such lines in 355 chats) every prompt typed or sent had its
+/// words in `<user_query>`, and the 28 without were Cursor's: its list of subagents and tools
+/// (`<available_subagent_types>`…`</dynamic_tools>`), written just before a prompt, and a
+/// `<timestamp>` alone, written just before it tells its agent a background task ended
+/// (`TASK_ENDED`). Read as yours, they showed in the conversation as prompts of yours made of tags
+/// and counted as yours in the analytics. Neither has a time the prompt after it lacks. A line
+/// with no text (a prompt of only an image, say) is read as before.
+fn cursors_own(text: &str) -> bool {
+    if text.is_empty() || text.contains("<user_query>") {
+        return false;
+    }
+    let rest = match text.split_once("<timestamp>").and_then(|(before, rest)| Some((before, rest.split_once("</timestamp>")?.1))) {
+        Some((before, after)) => format!("{before}{after}"),
+        None => text.to_string(),
+    };
+    let rest = rest.trim();
+    rest.is_empty() || rest.starts_with('<')
+}
+
 /// "Wednesday, Sep 2, 2026, 4:21 PM (UTC-7)" as epoch milliseconds.
 fn prompt_time(s: &str) -> Option<i64> {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1109,6 +1129,7 @@ fn line(v: &Value) -> Option<Line> {
     let text: Vec<&str> = parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("text")).filter_map(|p| p.get("text").and_then(Value::as_str)).collect();
     let text = text.join("\n").trim().to_string();
     match v.get("role").and_then(Value::as_str)? {
+        "user" if cursors_own(&text) => None,
         "user" => {
             let (asked, at) = prompt_of(&text);
             Some(Line::You { text: asked, at })
@@ -2881,6 +2902,51 @@ mod tests {
         assert!(page.items[2].shell);
         assert_eq!(Cursor.prose(lines[0].to_string().as_bytes()).map(|(_, you, t)| (you, t)), Some((true, "Fix the build".to_string())));
         assert_eq!(Cursor.prose(lines[2].to_string().as_bytes()), None);
+    }
+
+    /// Cursor writes lines of its own as prompts of yours: its list of subagents and tools before a
+    /// prompt, and a time alone before it tells its agent a background task ended. They aren't
+    /// shown as yours, counted as yours, or taken for a prompt that opens a turn.
+    #[test]
+    fn leaves_out_the_lines_cursor_writes_as_yours() {
+        let dir = crate::fixtures::scratch("cursor-own-lines");
+        let path = dir.join("c.jsonl");
+        let user = |text: &str| json!({ "role": "user", "message": { "content": [{ "type": "text", "text": text }] } });
+        let said = |text: &str| json!({ "role": "assistant", "message": { "content": [{ "type": "text", "text": text }] } });
+        let tools = user("<available_subagent_types>\nAvailable subagent_types and a quick description of what they do:\n- generalPurpose: General-purpose agent\n</available_subagent_types>\n\n<dynamic_tools>\n</dynamic_tools>");
+        let time = user("<timestamp>Saturday, Nov 28, 2026, 3:07 PM (UTC-8)</timestamp>");
+        let lines = [
+            user("<timestamp>Saturday, Nov 28, 2026, 2:57 PM (UTC-8)</timestamp>\n<user_query>\nReview pull request #7 in kestrel/atlas\n</user_query>"),
+            said("Reading the diff."),
+            tools.clone(),
+            user("<timestamp>Saturday, Nov 28, 2026, 3:01 PM (UTC-8)</timestamp>\n<user_query>\nAnd the tests\n</user_query>"),
+            said("Nothing worth raising."),
+            time.clone(),
+            time.clone(),
+            user("<timestamp>Saturday, Nov 28, 2026, 3:07 PM (UTC-8)</timestamp>\n\n<user_query>Briefly inform the user about the task result and perform any follow-up actions (if needed).</user_query>"),
+            said("Verdict: approve"),
+            json!({ "type": "turn_ended", "status": "success" }),
+        ];
+        std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        let page = crate::transcript::file_page(&path, transcript_items, None, 50).unwrap();
+        let shown: Vec<(&str, &str)> = page.items.iter().map(|i| (i.kind, i.text.as_str())).collect();
+        assert_eq!(shown, [
+            ("you", "Review pull request #7 in kestrel/atlas"),
+            ("agent", "Reading the diff."),
+            ("you", "And the tests"),
+            ("agent", "Nothing worth raising."),
+            ("you", "Briefly inform the user about the task result and perform any follow-up actions (if needed)."),
+            ("agent", "Verdict: approve"),
+        ]);
+        for own in [&tools, &time] {
+            assert_eq!(Cursor.prose(own.to_string().as_bytes()), None, "{own}");
+        }
+        // Written after its turn ended, a line of Cursor's own opens no turn.
+        std::fs::write(&path, [&lines[0], &lines[1], &lines[9], &tools, &time].iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        assert!(!transcript_tail(&path, None).turn_open);
+        // A prompt without a time, and one of only an image, are still yours.
+        assert_eq!(Cursor.prose(user("<user_query>\nAnd the docs\n</user_query>").to_string().as_bytes()).map(|(_, you, t)| (you, t)), Some((true, "And the docs".to_string())));
+        assert!(!cursors_own(""));
     }
 
     /// The command line's transcript keeps a time only for each prompt, the minute it was written

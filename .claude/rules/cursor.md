@@ -304,3 +304,9 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   any follow-up actions (if needed)." (seen 2026-11-11): nobody typed it, so the analytics count
   it as the session's own doing: `cursor.rs` (`TASK_ENDED`, `Cursor::turn_step`). Whether the
   app's own chats in `state.vscdb` have the same wasn't looked into.
+- Two more kinds of line are written as prompts of yours with no `<user_query>` (seen 2026-11-29 in
+  this Mac's transcripts: 28 of some 1,000 such lines in 355 chats, every typed or sent prompt
+  having one): a `<timestamp>` alone, just before the task-ended prompt above, and Cursor's list
+  of subagents and tools (`<available_subagent_types>`…`</dynamic_tools>`), just before a prompt.
+  Neither is read as a line (`cursor.rs` `cursors_own`). Which versions write them, and why the
+  list comes before some prompts and not others, wasn't looked into.
