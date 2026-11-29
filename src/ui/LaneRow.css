@@ -163,6 +163,9 @@
 .ca-lane.is-agent.is-fold {
   min-height: 28px;
 }
+body.is-resizing .ca-lane.is-agent.is-fold {
+  contain-intrinsic-block-size: auto 28px;
+}
 .ca-lane.is-agent.is-fold:hover {
   background: transparent;
 }
@@ -213,6 +216,9 @@
   grid-template-columns: 32px minmax(0, 1fr);
   min-height: 32px;
   background: var(--surface);
+}
+body.is-resizing .ca-lane.ca-grouphead {
+  contain-intrinsic-block-size: auto 32px;
 }
 .ca-lane.ca-grouphead.is-selected {
   background: var(--surface-selected);

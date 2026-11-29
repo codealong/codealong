@@ -21,6 +21,19 @@
 .ca-search > span:not(.ca-kbds) { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .ca-search:hover { color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .ca-search:focus-visible { outline: none; box-shadow: var(--shadow-focus); }
+/* Registered as non-inherited so dragging a resizer (Resizer.tsx) updates only the body grid's
+   columns instead of invalidating inherited styles across every row in the window. */
+@property --sidebar-w {
+  syntax: '<length-percentage>';
+  inherits: false;
+  initial-value: 264px;
+}
+@property --panel-w {
+  syntax: '<length-percentage>';
+  inherits: false;
+  initial-value: 340px;
+}
+
 .ca-win-body { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--inspector-w); min-height: 0; }
 
 .ca-board { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: clip; background: var(--ground); }

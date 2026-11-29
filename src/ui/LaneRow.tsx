@@ -8,7 +8,7 @@
 
 import { REUSE_WORDS } from '../reusable';
 import { DeviceBadge } from './DeviceBadge';
-import { memoRow } from './memoRow';
+import { looseEqual, memoRow } from './memoRow';
 import { useContext, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
 import { branchLabel, foldWords, helperLine, listedStatus, raisedBy, sideTitle, startedOf, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
@@ -791,7 +791,28 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
   );
 }
 
-export const AgentRow = memoRow(AgentRowView);
+/** Whether two copies of a lane show the same things on an `AgentRow`: everything it reads, without
+ *  `lane.sessions` or session-derived fields (`headline`, `lastActivity`…), so one session changing
+ *  in a busy worktree skips re-rendering its siblings. */
+export function sameAgentLane(a: Lane, b: Lane): boolean {
+  if (a === b) return true;
+  return (
+    a.id === b.id &&
+    a.path === b.path &&
+    a.project === b.project &&
+    a.repo === b.repo &&
+    a.callsign === b.callsign &&
+    a.branch === b.branch &&
+    a.detached === b.detached &&
+    a.origin === b.origin &&
+    a.reuse === b.reuse &&
+    looseEqual(a.device, b.device, 2) &&
+    looseEqual(a.pr, b.pr, 3) &&
+    looseEqual(a.git, b.git, 2)
+  );
+}
+
+export const AgentRow = memoRow(AgentRowView, [], 4, { lane: sameAgentLane });
 
 interface SideRowProps {
   /** The session it's about. */

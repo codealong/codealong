@@ -98,7 +98,7 @@ import { Reading } from './Tip';
 import { Waiting, Working } from './Working';
 import { held, keysIn } from '../platform';
 import { asCue, saysNothing, toldIn } from '../listening';
-import { foldQuietRuns } from '../orchestrators';
+import { foldQuietRuns, isScheduleStart } from '../orchestrators';
 import { Told } from './Listening';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { useToolDisplay } from '../toolDisplay';
@@ -868,6 +868,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const [landed, setLanded] = useState(0);
   const current = landed === asked;
   const title = useLatest(s.title);
+  const orchestratingNow = useLatest(!!s.orchestrator);
   useEffect(() => {
     const read = ++reading.current;
     const at = Date.now();
@@ -881,6 +882,9 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     sessionPage(s.key, null)
       .then((p) => {
         if (read !== reading.current) return;
+        // Cleared before setItems so useLayoutEffect(place) can immediately load an earlier page
+        // when the first page folds shorter than the viewport, instead of waiting on .finally().
+        loading.current = false;
         failed.current = null;
         clearNotice(notice);
         anchor.current = { kind: 'end' };
@@ -895,25 +899,28 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
       })
       .catch((e: unknown) => {
         if (read !== reading.current) return;
+        loading.current = false;
         failed.current = { at, away: false, tried: failed.current?.tried ?? false };
         setFailures((n) => n + 1);
         setError(errorText(e));
         setLoaded(true);
         if (shown.current) reportNotice(failedNotice(notice, 'A conversation isn’t updating', `Couldn’t read “${title.current}” again; what was read before stays`, e));
-      })
-      .finally(() => read === reading.current && (loading.current = false));
+      });
     // The prompt before the first page, read back a page at a time.
     const lookBack = async (read: number, at: number | null) => {
       for (let i = 0; i < LOOK_BACK && at != null; i++) {
         // Only a heading for the prompt before the first page; without it there's none.
         const p = await pageAt(s.key, at).catch(() => null);
         if (!p || read !== reading.current) return;
-        const you = [...p.items].reverse().find((it) => it.kind === 'you');
+        // Skip an orchestrator's opening schedule prompt: Codealong sent it and foldQuietRuns
+        // folds it away when its run found nothing, so pinning it from an earlier page would leave
+        // a banner over a folded thread that clicking cannot reach.
+        const you = [...p.items].reverse().find((it, rev) => it.kind === 'you' && !(orchestratingNow.current && p.before == null && rev === p.items.length - 1 && isScheduleStart(it)));
         if (you) return setEarlier(you);
         at = p.before;
       }
     };
-  }, [s.key, s.continues, again, pageAt, placeBefore, shown, title]);
+  }, [s.key, s.continues, again, pageAt, placeBefore, shown, title, orchestratingNow]);
 
   // Where its machine stands, not its tag, which is another object with each board; and after
   // each failure, where it stood then.
@@ -941,13 +948,16 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     pageAt(s.key, at)
       .then((p) => {
         if (read !== reading.current) return;
+        loading.current = false;
         readAhead.current.delete(at);
         anchor.current = { kind: 'keep', fromEnd: el ? el.scrollHeight - el.scrollTop : 0 };
         setItems((old) => [...p.items, ...old]);
         placeBefore(p.before);
       })
-      .catch(() => (seeking.current = null))
-      .finally(() => read === reading.current && (loading.current = false));
+      .catch(() => {
+        if (read === reading.current) loading.current = false;
+        seeking.current = null;
+      });
   }, [s.key, before, current, pageAt, placeBefore]);
 
   /** Lays out pages read back from where the ones shown begin, nearest first, in one go: the way
@@ -1095,8 +1105,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     if (!el) return;
     const prompts = promptsIn(el);
     const behind = prompts.filter((p) => p.at < el.scrollTop + padOf(el) + 2).pop();
-    const back = earlier && keyOf(earlier);
-    const off = behind ? (behind.end < el.scrollTop + 8 ? behind.key : null) : back && !prompts.some((p) => p.key === back) ? back : null;
+    const back = before != null && earlier ? keyOf(earlier) : null;
+    const off = behind ? (behind.end < el.scrollTop + 8 ? behind.key : null) : back && !items.some((it) => keyOf(it) === back) && !prompts.some((p) => p.key === back) ? back : null;
     const text = off && promptText.get(off);
     const next = off && text != null ? { key: off, text } : null;
     setPinned((was) => (was?.key === next?.key && was?.text === next?.text ? was : next));
@@ -1256,13 +1266,13 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     const words = new Map<string, string>();
     // A prompt that was only an image has no words of its own.
     const of = (text: string) => snippet(text, 1200) || 'Image';
-    if (earlier) words.set(keyOf(earlier), of(earlier.text));
-    for (const it of items) if (it.kind === 'you') words.set(keyOf(it), of(it.text));
+    if (before != null && earlier) words.set(keyOf(earlier), of(earlier.text));
+    for (const it of folded) if (it.kind === 'you') words.set(keyOf(it), of(it.text));
     for (const a of showing) if (a.change.kind === 'send') words.set(`ahead:${a.id}`, of(a.change.text));
     for (const m of queued) words.set(queuedKey(m), of(m.text));
     return words;
-  }, [items, earlier, showing, queued]);
-  useLayoutEffect(pin, [items, loaded, promptText, earlier]);
+  }, [folded, before, earlier, showing, queued]);
+  useLayoutEffect(pin, [items, loaded, promptText, earlier, before]);
   useEffect(() => {
     for (const id of found) delivered(id);
   }, [found]);
