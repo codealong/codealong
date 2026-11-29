@@ -68,6 +68,14 @@ describe('WorkingSetCanvas', () => {
     });
     expect(onSelectItem).toHaveBeenLastCalledWith(expect.objectContaining({ ref: 'session', key: s1.key }));
 
+    // Active edge labels render in the top overlay layer AFTER all cards so cards never cover them
+    const labelLayer = el.querySelector('.ca-ws-labels');
+    const edgeLabels = el.querySelectorAll('.ca-ws-edge-label');
+    const lastCard = el.querySelectorAll('.ca-ws-card')[1];
+    expect(edgeLabels.length).toBeGreaterThan(0);
+    expect(edgeLabels[0]?.textContent).toBe('refs');
+    expect(labelLayer && lastCard && !!(lastCard.compareDocumentPosition(labelLayer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
     // Action-only spotlight dims the non-actionable working card
     const spotlight = el.querySelector<HTMLButtonElement>('.ca-ws-pill');
     act(() => spotlight?.click());

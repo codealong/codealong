@@ -16,7 +16,7 @@
   navigator.clipboard.writeText = function (text) { copied.push(text); return Promise.resolve(); };
 
   var VIEWS = ['Sessions', 'PRs', 'Todo', 'Schedules', 'Board'];
-  var LETTERS = ['S', 'P', 'T', 'L', 'K'];
+  var LETTERS = ['S', 'P', 'T', 'L', 'B'];
   var shown = function () { var m = document.querySelector('main.ca-board'); return m ? m.getAttribute('aria-label') : null; };
   var navs = function () { return all('.ca-side .ca-nav.has-kbd'); };
   var key = function (el, init) { (el || document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true }, init))); };
@@ -116,6 +116,8 @@
     })
     .then(function () {
       check('⇧⌘K goes to Kanban', shown() === 'Kanban', shown());
+      var boardK = navs().filter(function (r) { return r.querySelector('.ca-nav-label').textContent === 'Board'; })[0];
+      check('the sidebar’s Board switches its keys to ⇧⌘K on Kanban', !!boardK && boardK.querySelector('.ca-kbds').textContent === '⇧⌘K', boardK && boardK.querySelector('.ca-kbds').textContent);
       go(document.body, 'B');
       return on('Canvas');
     })

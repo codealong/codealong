@@ -255,8 +255,8 @@ export function App() {
   const boardsOn = boardsSaid ?? boardsSeen;
   const views = boardsOn ? VIEWS : VIEWS_SANS_BOARDS;
   const view: View = views.some((v) => v.id === storedView) ? storedView : 'sessions';
-  // The Board view's layout the sidebar's Board goes back to: the last one shown.
-  const [lastLayout, setLastLayout] = useStored<BoardLayout>(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'kanban');
+  // The Board view's layout the sidebar's Board goes back to: the last one shown, defaulting to Map.
+  const [lastLayout, setLastLayout] = useStored<BoardLayout>(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'canvas');
   useEffect(() => {
     if (view === 'kanban' || view === 'canvas') setLastLayout(view);
   }, [view, setLastLayout]);
@@ -618,7 +618,7 @@ export function App() {
   const canvasKeys = useRef<(e: KeyboardEvent) => boolean>(() => false);
   // Whether the canvas is drawn. CanvasView gives the window its keys while it is, and they go with
   // it: a board deleted, or a project with none, leaves no keys behind to act on a canvas that's gone.
-  const [canvasMode, setCanvasMode] = useStored<CanvasMode>('codealong:canvas-mode', CANVAS_MODE_STORED, 'board');
+  const [canvasMode, setCanvasMode] = useStored<CanvasMode>('codealong:canvas-mode', CANVAS_MODE_STORED, 'working-set');
   const canvasShown = view === 'canvas' && !!board && !loading && !!shownBoard && (canvasMode === 'working-set' || !!canvas.doc);
   useEffect(() => {
     if (!canvasShown) canvasKeys.current = () => false;

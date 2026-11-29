@@ -114,7 +114,12 @@ export function buildPreviewPage(indexHtml, run) {
   const project = run.project || '';
   const vars = run.vars || {};
   const parts = [
-    `localStorage.setItem('codealong.view',${JSON.stringify(view)});`,
+    `localStorage.setItem('codealong.view',${JSON.stringify(view === 'map' ? 'canvas' : view)});`,
+    ...(view === 'map'
+      ? ["localStorage.setItem('codealong:canvas-mode','working-set');"]
+      : view === 'canvas'
+        ? ["localStorage.setItem('codealong:canvas-mode','board');"]
+        : []),
     `localStorage.setItem('codealong.age','all');`,
     `localStorage.setItem('codealong.sidebarCollapsed','0');`,
   ];
