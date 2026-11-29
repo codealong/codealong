@@ -436,6 +436,7 @@ export function useTodoView(input: TodoViewInput) {
     todoMenu,
     todoMenuSpec,
     pickMenu,
+    pickMenuSpec,
     todoMoreMenu,
     todoLinkMenu,
     labelMenu,

@@ -5,6 +5,7 @@ import type { BoardDoc } from '../boards/model';
 import { act } from '../testing/dom';
 import * as fx from '../testing/fixtures';
 import { emptyDoc, entitiesOf, refId, type CanvasDoc } from '../canvas/model';
+import type { SelectionControl } from '../canvas/selection';
 import { WorkingSetCanvas } from './WorkingSetCanvas';
 
 describe('WorkingSetCanvas', () => {
@@ -32,9 +33,10 @@ describe('WorkingSetCanvas', () => {
     });
     const entities = entitiesOf(null, [fx.lane({ id: 'l1', repo: 'atlas', sessions: [s1, s2] })], [], () => true);
 
-    const onSelectItem = vi.fn();
+    const onSelect = vi.fn();
     const onUndo = vi.fn();
     const keys = { current: (_e: KeyboardEvent) => false };
+    const selectionControl = { current: null as SelectionControl | null };
 
     act(() =>
       root.render(
@@ -47,7 +49,8 @@ describe('WorkingSetCanvas', () => {
           now={fx.NOW}
           project="Demo"
           query=""
-          onSelectItem={onSelectItem}
+          onSelect={onSelect}
+          selectionControl={selectionControl}
           onOpen={vi.fn()}
           menuFor={() => []}
           onToast={vi.fn()}
@@ -57,16 +60,30 @@ describe('WorkingSetCanvas', () => {
       ),
     );
 
-    // Both sessions rendered inside one auto-clustered halo, with urgent beacon on s1
-    expect(el.querySelectorAll('.ca-ws-card').length).toBe(2);
+    // Both sessions render via unified CardFace (detail="rich") inside one auto-clustered halo
+    expect(el.querySelectorAll('.ca-ws-card.ca-cv-card.is-rich').length).toBe(2);
     expect(el.querySelectorAll('.ca-ws-cluster').length).toBe(1);
-    expect(el.querySelector('.ca-ws-beacon.tier-urgent')?.textContent).toBe('Approve');
+    expect(el.querySelector('.ca-cv-beacon.tier-urgent')?.textContent).toBe('Approve');
 
-    // Tab jumps straight to the actionable session and notifies MainPanel via onSelectItem
+    // Tab jumps straight to the actionable session and notifies MainPanel via onSelect
     act(() => {
       keys.current(new KeyboardEvent('keydown', { key: 'Tab' }));
     });
-    expect(onSelectItem).toHaveBeenLastCalledWith(expect.objectContaining({ ref: 'session', key: s1.key }));
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s1.key }) });
+
+    // Cmd/Shift-clicking a second card builds a multi-selection batch for SessionPickPanel, and
+    // PickPanel's deselect/selectOnly controls update the map selection directly.
+    const card2 = el.querySelector<HTMLElement>(`[data-ws-node="${refId('session', s2.key)}"]`);
+    act(() => {
+      card2?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, shiftKey: true }));
+      card2?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1, shiftKey: true }));
+    });
+    expect(el.querySelectorAll('.ca-ws-card.is-selected').length).toBe(2);
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'sessions', keys: [s1.key, s2.key] });
+
+    act(() => selectionControl.current?.deselect(refId('session', s2.key)));
+    expect(el.querySelectorAll('.ca-ws-card.is-selected').length).toBe(1);
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s1.key }) });
 
     // Active edge labels render in the top overlay layer AFTER all cards so cards never cover them
     const labelLayer = el.querySelector('.ca-ws-labels');
@@ -76,14 +93,14 @@ describe('WorkingSetCanvas', () => {
     expect(edgeLabels[0]?.textContent).toBe('refs');
     expect(labelLayer && lastCard && !!(lastCard.compareDocumentPosition(labelLayer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
 
-    // Action-only spotlight dims the non-actionable working card
+    // Action-only spotlight fades the non-actionable working card
     const spotlight = el.querySelector<HTMLButtonElement>('.ca-ws-pill');
     act(() => spotlight?.click());
     const workingCard = el.querySelector<HTMLElement>(`[data-ws-node="${refId('session', s2.key)}"]`);
-    expect(workingCard?.classList.contains('is-dimmed')).toBe(true);
+    expect(workingCard?.classList.contains('is-faded')).toBe(true);
 
     // Shelving a card removes it and offers undo
-    const shelveBtn = el.querySelector<HTMLButtonElement>(`[data-ws-node="${refId('session', s1.key)}"] .ca-ws-shelve-btn`);
+    const shelveBtn = el.querySelector<HTMLButtonElement>(`[data-ws-node="${refId('session', s1.key)}"] .ca-cv-shelve`);
     act(() => shelveBtn?.click());
     expect(el.querySelectorAll('.ca-ws-card').length).toBe(1);
     expect(onUndo).toHaveBeenCalledTimes(1);
@@ -136,7 +153,7 @@ describe('WorkingSetCanvas', () => {
             now={fx.NOW}
             project="Demo"
             query=""
-            onSelectItem={vi.fn()}
+            onSelect={vi.fn()}
             onOpen={vi.fn()}
             menuFor={() => []}
             onToast={vi.fn()}
@@ -150,12 +167,22 @@ describe('WorkingSetCanvas', () => {
     expect(el.querySelectorAll('.ca-ws-card').length).toBe(2);
 
     // Shelving delegates to onTakeOff (board_op: remove), and Undo delegates to onPutOn (board_op: add)
-    const shelveBtn = el.querySelector<HTMLButtonElement>(`[data-ws-node="${refId('session', s1.key)}"] .ca-ws-shelve-btn`);
+    const shelveBtn = el.querySelector<HTMLButtonElement>(`[data-ws-node="${refId('session', s1.key)}"] .ca-cv-shelve`);
     act(() => shelveBtn?.click());
     expect(onTakeOff).toHaveBeenCalledWith([refId('session', s1.key)]);
     const undoFn = onUndo.mock.calls[0][1] as () => void;
     act(() => undoFn());
     expect(onPutOn).toHaveBeenCalledWith([refId('session', s1.key)]);
+
+    // Select all (Cmd+A) + Backspace shelves both sessions in one batch op with one undo
+    act(() => {
+      keys.current(new KeyboardEvent('keydown', { key: 'a', metaKey: true }));
+    });
+    expect(el.querySelectorAll('.ca-ws-card.is-selected').length).toBe(2);
+    act(() => {
+      keys.current(new KeyboardEvent('keydown', { key: 'Backspace' }));
+    });
+    expect(onTakeOff).toHaveBeenLastCalledWith([refId('session', s1.key), refId('session', s2.key)]);
 
     // Double-clicking a cluster header renames it into doc.map (not localStorage)
     const head = el.querySelector<HTMLElement>('.ca-ws-cluster-head');

@@ -63,8 +63,8 @@ interface KanbanViewProps {
   todos: Todo[];
   now: number;
   selectedKey: string | null;
-  /** The todos picked together with the selected card. */
-  picked: Set<string>;
+  /** The todos or sessions picked together with the selected card. */
+  picked: ReadonlySet<string>;
   domId: (card: KanbanCard) => string;
   /** Whether a column is open: one that starts folded is a rail until it's opened. */
   open: (c: KanbanColumn) => boolean;
@@ -272,7 +272,7 @@ function Card({ card, section, divider, domId, now, selected, onto, dropBefore, 
         }}
         onMenu={onMenu}
       >
-        <CardFace item={faceItem(card)} data={faceData(card, section)} now={now} className={cx('is-kanban', stripe)} onPrShow={onShowPr} onPrOpen={onOpenPr}>
+        <CardFace item={faceItem(card)} data={faceData(card, section)} now={now} detail="standard" className={cx(stripe)} onPrShow={onShowPr} onPrOpen={onOpenPr}>
           {card.kind === 'todo' && <TodoCardMore item={card} blocked={blocked} hint={hint} now={now} />}
         </CardFace>
       </Row>

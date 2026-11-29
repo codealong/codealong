@@ -6,6 +6,7 @@ import type { MutableRefObject } from 'react';
 import type { BoardDoc } from '../boards/model';
 import type { MenuSpec } from '../contextMenu';
 import type { CanvasDoc, Entities, OnBoard, RefItem } from '../canvas/model';
+import type { SelectionBatch, SelectionControl } from '../canvas/selection';
 import type { Label, Pr, PrItem, ScheduleItem, Theme, Todo } from '../types';
 import { CanvasView } from './CanvasView';
 import { WorkingSetCanvas } from './WorkingSetCanvas';
@@ -35,6 +36,7 @@ export interface CanvasHostProps {
   onShowPr: (pr: Pr) => void;
   onShowSchedule?: (id: string) => void;
   menuFor: (it: RefItem) => MenuSpec;
+  multiMenuFor?: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
   onToast: (message: string) => void;
   onUndo: (message: string, undo: () => void, icon?: string) => void;
   keys: MutableRefObject<(e: KeyboardEvent) => boolean>;
@@ -42,7 +44,8 @@ export interface CanvasHostProps {
   filtering: boolean;
   matches: (it: RefItem) => boolean;
   fitMatches: number;
-  onSelectItem: (it: RefItem | null) => void;
+  onSelect: (batch: SelectionBatch) => void;
+  selectionControl?: MutableRefObject<SelectionControl | null>;
 }
 
 export function CanvasHost(props: CanvasHostProps) {
@@ -66,10 +69,13 @@ export function CanvasHost(props: CanvasHostProps) {
         onTakeOff={props.onTakeOff}
         onPutOn={props.onPutOn}
         onSettings={props.onSettings}
-        onSelectItem={props.onSelectItem}
+        onSelect={props.onSelect}
+        selectionControl={props.selectionControl}
         onOpen={props.onOpen}
+        onShowPr={props.onShowPr}
         onShowSchedule={props.onShowSchedule}
         menuFor={props.menuFor}
+        multiMenuFor={props.multiMenuFor}
         onToast={props.onToast}
         onUndo={props.onUndo}
         keys={props.keys}
@@ -97,6 +103,7 @@ export function CanvasHost(props: CanvasHostProps) {
       onOpen={props.onOpen}
       onShowPr={props.onShowPr}
       menuFor={props.menuFor}
+      multiMenuFor={props.multiMenuFor}
       onToast={props.onToast}
       onUndo={props.onUndo}
       keys={props.keys}
@@ -104,7 +111,8 @@ export function CanvasHost(props: CanvasHostProps) {
       filtering={props.filtering}
       matches={props.matches}
       fitMatches={props.fitMatches}
-      onSelectItem={props.onSelectItem}
+      onSelect={props.onSelect}
+      selectionControl={props.selectionControl}
     />
   );
 }

@@ -1025,12 +1025,20 @@ function inferClusterColor(memberIds: string[], nodeById: Map<string, WorkingNod
 
 /** Groups `sourceId` with `targetId` (joining target's cluster, or creating a new manual cluster). */
 export function groupNodes(prefs: WorkingSetPrefs, sourceId: string, targetId: string, existingClusterId?: string): WorkingSetPrefs {
-  if (sourceId === targetId) return prefs;
+  return groupManyNodes(prefs, [sourceId], targetId, existingClusterId);
+}
+
+/** Groups all `sourceIds` with `targetId` (joining target's cluster, or creating a new manual cluster). */
+export function groupManyNodes(prefs: WorkingSetPrefs, sourceIds: readonly string[], targetId: string, existingClusterId?: string): WorkingSetPrefs {
+  const moving = sourceIds.filter((id) => id !== targetId);
+  if (moving.length === 0) return prefs;
   const gid = prefs.groups[targetId] ?? existingClusterId ?? `grp:${Date.now().toString(36)}`;
-  const groups = { ...prefs.groups, [sourceId]: gid, [targetId]: gid };
-  // Unpin the dropped node so it settles cleanly inside its new cluster.
+  const groups = { ...prefs.groups, [targetId]: gid };
   const pinnedPos = { ...prefs.pinnedPos };
-  delete pinnedPos[sourceId];
+  for (const id of moving) {
+    groups[id] = gid;
+    delete pinnedPos[id];
+  }
   return { ...prefs, groups, pinnedPos };
 }
 
@@ -1064,11 +1072,18 @@ export function pinClusterMoved(prefs: WorkingSetPrefs, nodeIds: string[], boxes
 
 /** Shelves a session or schedule hub off the working set (reversible). */
 export function shelveNode(prefs: WorkingSetPrefs, id: string): WorkingSetPrefs {
-  if (prefs.shelved.includes(id)) return prefs;
+  return shelveNodes(prefs, [id]);
+}
+
+/** Shelves multiple nodes off the working set at once (reversible). */
+export function shelveNodes(prefs: WorkingSetPrefs, ids: readonly string[]): WorkingSetPrefs {
+  const add = ids.filter((id) => !prefs.shelved.includes(id));
+  if (add.length === 0) return prefs;
+  const drop = new Set(add);
   return {
     ...prefs,
-    shelved: [...prefs.shelved, id],
-    pinnedIn: prefs.pinnedIn.filter((x) => x !== id),
+    shelved: [...prefs.shelved, ...add],
+    pinnedIn: prefs.pinnedIn.filter((x) => !drop.has(x)),
   };
 }
 

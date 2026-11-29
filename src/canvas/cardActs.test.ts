@@ -99,4 +99,26 @@ describe('a card’s right-click menu', () => {
   it('is empty for a card whose thing the board no longer has', () => {
     expect([cardMenu('worktree', '/r/gone'), cardMenu('session', 'gone'), cardMenu('todo', 'gone'), cardMenu('pr', 'gone')]).toEqual([[], [], [], []]);
   });
+
+  it('builds a batch menu when several cards of the same kind are selected', () => {
+    const atlas = fx.session({ key: 'claude:northwind:atlas', title: 'Atlas' });
+    const lane2 = fx.lane({ id: '/r/northwind/api', callsign: 'api', sessions: [atlas] });
+    const pr2 = fx.prItem({ number: 8 });
+    const todo2 = fx.todo({ id: 't2', title: 'Ship the exporter' });
+    const multiEntities = entitiesOf(fx.board({ prs: [pr, pr2] }), [app, lane2], [todo, todo2], () => true);
+    const multiTodos = [todo, todo2].map((t) => todoItem(t, new Map(), sessionHomes([app, lane2]), new Map()));
+    const { multiCardMenu } = cardActsOf({
+      ...has(),
+      canvasEntities: multiEntities,
+      todoItems: multiTodos,
+      sessionsMenuSpec: (rows) => menu(`batch sessions (${rows.length})`),
+      lanesMenuSpec: (rows) => menu(`batch worktrees (${rows.length})`),
+      prsMenuSpec: (rows) => menu(`batch PRs (${rows.length})`),
+      todosMenuSpec: (rows) => menu(`batch todos (${rows.length})`),
+    });
+    expect(labels(multiCardMenu({ kind: 'sessions', keys: [kestrel.key, atlas.key] }))).toEqual(['batch sessions (2)']);
+    expect(labels(multiCardMenu({ kind: 'worktrees', keys: [app.id, lane2.id] }))).toEqual(['batch worktrees (2)']);
+    expect(labels(multiCardMenu({ kind: 'prs', keys: [pr.key, pr2.key] }))).toEqual(['batch PRs (2)']);
+    expect(labels(multiCardMenu({ kind: 'todos', keys: [todo.id, todo2.id] }))).toEqual(['batch todos (2)']);
+  });
 });

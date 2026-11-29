@@ -1,30 +1,55 @@
-// A card's face: a worktree, session, todo or PR in two lines, small enough that a few dozen fit
-// on screen and the shape of the work reads at a glance. The same face is placed on the canvas
-// (CanvasCard.tsx) and pinned to the desktop (DesktopPin.tsx), each adding only where it goes and
-// what a click does.
+// A card's face: a worktree, session, todo or PR, rendered at varying levels of detail across
+// Canvas (`compact`, two lines), Kanban (`standard`, wrapped title + slot for todo sessions),
+// Map (`rich`, action beacon, 2-line summary and repo/PR/timer/helper footer), and desktop pins
+// (`compact` + `is-desk`). Each host adds only where the card goes and what interaction does.
 
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
 import { dueWords } from '../../due';
 import { ago, duration } from '../../format';
 import type { RefItem } from '../../canvas/model';
-import type { Pr } from '../../types';
+import type { Pr, Session } from '../../types';
 import { BranchLabel, cx, Drift, Icon, LaneGlyph, PR_ICON, PR_WORD, PrChip, Rich, SessionEmblem, SessionGlyph } from '../primitives';
 import { DUE_ICON, LabelDot, TodoGlyph } from '../TodoBits';
 import { DeviceBadge } from '../DeviceBadge';
 import { ProviderFlagChip } from '../InsightBits';
 import { sessionLine, type CardData } from './data';
 
+/** Visual density preset shared across Board views and desktop pins. */
+export type CardDetail = 'compact' | 'standard' | 'rich';
+
+/** Extra live context rendered on a session card at `detail="rich"` (Map). */
+export interface SessionCardMeta {
+  action: {
+    tier: 'urgent' | 'handoff' | 'decision' | 'working' | 'quiet';
+    label: string;
+    deadline?: string;
+  };
+  summary: string;
+  scheduleName?: string;
+  pinned?: boolean;
+  prs?: Pr[];
+  timers?: { scheduleId: string; name: string; words: string }[];
+  helpers?: { session: Session }[];
+  onShelve?: () => void;
+}
+
 interface CardFaceProps {
   item: Pick<RefItem, 'ref' | 'key' | 'title'>;
   data: CardData | null;
   now: number;
+  /** How much detail the card draws: `compact` (Canvas/desktop), `standard` (Kanban), `rich` (Map). */
+  detail?: CardDetail;
+  /** Rich session metadata shown when `detail="rich"`. */
+  meta?: SessionCardMeta;
   style?: CSSProperties;
   /** More of the card's classes. */
   className?: string;
-  /** Drawn under the card's two lines: a desktop card's sessions. */
+  /** Extra host attributes / pointer handlers placed directly on the card root. */
+  domProps?: Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style' | 'children'> & Record<`data-${string}`, string | undefined>;
+  /** Drawn under the card's lines: a Kanban todo's or desktop card's sessions. */
   children?: ReactNode;
   /** A click on the worktree's PR chip shows the PR in Codealong, and a double-click opens it on
-   *  GitHub: on the desktop, where a card takes clicks. */
+   *  GitHub: on the desktop, Kanban or Map, where a card takes clicks. */
   onPrShow?: (pr: Pr) => void;
   onPrOpen?: (pr: Pr) => void;
 }
@@ -38,14 +63,15 @@ export function CardWaiting({ className }: { className?: string }) {
   );
 }
 
-/** A card's face: placed on the canvas, or pinned to the desktop (DesktopPin.tsx). */
-export function CardFace({ item, data, now, style, className, children, onPrShow, onPrOpen }: CardFaceProps) {
-  const cls = (kind: string, extra?: string | false) => cx('ca-cv-card', `is-${kind}`, className, extra);
+/** A card's face: shared across Canvas, Kanban, Map and desktop pins. */
+export function CardFace({ item, data, now, detail = 'compact', meta, style, className, domProps, children, onPrShow, onPrOpen }: CardFaceProps) {
+  const detailClass = detail === 'standard' ? 'is-kanban' : detail === 'rich' ? 'is-rich' : false;
+  const cls = (kind: string, extra?: string | false) => cx('ca-cv-card', `is-${kind}`, detailClass, className, extra);
   const id = `${item.ref}:${item.key}`;
   const prChip = (pr: Pr | null | undefined) => pr && <PrChip pr={pr} compact onShow={onPrShow && (() => onPrShow(pr))} onOpen={onPrOpen && (() => onPrOpen(pr))} />;
   if (!data) {
     return (
-      <div className={cls(item.ref, 'is-gone')} style={style} data-id={id}>
+      <div {...domProps} className={cls(item.ref, 'is-gone')} style={style} data-id={id}>
         <div className="ca-cv-l1">
           <Icon name={item.ref === 'worktree' ? 'folder' : item.ref === 'pr' ? 'pr' : item.ref === 'todo' ? 'list-check' : 'terminal'} size={12} />
           <span className="ca-cv-title">{item.title ?? item.key}</span>
@@ -60,7 +86,7 @@ export function CardFace({ item, data, now, style, className, children, onPrShow
       const l = data.lane;
       return (
         // A worktree heads its column: a folder, not a status, which its sessions below show.
-        <div className={cls('worktree', l.device && !l.device.online && 'is-away')} style={style} data-id={id}>
+        <div {...domProps} className={cls('worktree', l.device && !l.device.online && 'is-away')} style={style} data-id={id}>
           <div className="ca-cv-l1">
             {(l.bay === 'review' || l.bay === 'merged') && l.pr ? <LaneGlyph lane={l} /> : <Icon name="folder" size={14} />}
             <span className="ca-cv-title ca-cv-callsign">{l.callsign}</span>
@@ -84,13 +110,78 @@ export function CardFace({ item, data, now, style, className, children, onPrShow
     }
     case 'session': {
       const s = data.session;
+      const age = s.status === 'working' && s.statusSince ? duration(s.statusSince, now) : ago(s.lastActivity, now);
+      if (detail === 'rich') {
+        const tier = meta?.action.tier;
+        const prs = meta?.prs ?? (data.lane.pr ? [data.lane.pr] : []);
+        const timers = meta?.timers ?? [];
+        const helpers = meta?.helpers ?? [];
+        return (
+          <div {...domProps} className={cls('session', cx(`st-${s.status}`, tier && `tier-${tier}`, data.lane.device && !data.lane.device.online && 'is-away'))} style={style} data-id={id}>
+            <div className="ca-cv-top">
+              {meta && <span className={cx('ca-cv-beacon', `tier-${meta.action.tier}`)}>{meta.action.label}</span>}
+              {meta?.action.deadline && <span className="ca-cv-deadline">{meta.action.deadline}</span>}
+              {meta?.scheduleName && (
+                <span className="ca-cv-sched" title={`From schedule: ${meta.scheduleName}`}>
+                  <Icon name="clock" size={10} />
+                </span>
+              )}
+              <span className="ca-cv-age">{age}</span>
+              {meta?.pinned && <Icon name="pin" size={11} className="ca-cv-pin" />}
+              {meta?.onShelve && (
+                <button
+                  type="button"
+                  className="ca-cv-shelve"
+                  title="Remove from board (⌫)"
+                  aria-label={`Shelve ${s.title}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    meta.onShelve?.();
+                  }}
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              )}
+            </div>
+            <div className="ca-cv-l1">
+              <SessionGlyph s={s} size={13} />
+              <SessionEmblem emblem={s.emblem} of={s.key} size={15} />
+              <span className="ca-cv-title">{s.title}</span>
+              {data.lane.device && <DeviceBadge device={data.lane.device} now={now} />}
+            </div>
+            <div className="ca-cv-summary">{meta ? meta.summary : <Rich text={sessionLine(s)} now={now} />}</div>
+            <div className="ca-cv-foot">
+              <span className="ca-cv-chip">{data.lane.repo || data.lane.callsign}</span>
+              {prs.slice(0, 1).map((pr) => (
+                <PrChip key={pr.url} pr={pr} compact onShow={onPrShow && (() => onPrShow(pr))} onOpen={onPrOpen && (() => onPrOpen(pr))} />
+              ))}
+              <ProviderFlagChip session={s} />
+              {timers.slice(0, 1).map((t) => (
+                <span key={t.scheduleId} className="ca-cv-timer" title={`${t.name}${timers.length > 1 ? ` (+${timers.length - 1} more)` : ''}`}>
+                  <Icon name="alarm" size={11} />
+                  {t.words}
+                  {timers.length > 1 ? ` +${timers.length - 1}` : ''}
+                </span>
+              ))}
+              {helpers.length > 0 && (
+                <span className="ca-cv-chip is-muted" title={helpers.map((h) => h.session.title).join(', ')}>
+                  +{helpers.length}
+                </span>
+              )}
+              <span className="ca-cv-account">{s.account}</span>
+            </div>
+            {children}
+          </div>
+        );
+      }
       return (
-        <div className={cls('session', cx(`st-${s.status}`, data.lane.device && !data.lane.device.online && 'is-away'))} style={style} data-id={id}>
+        <div {...domProps} className={cls('session', cx(`st-${s.status}`, data.lane.device && !data.lane.device.online && 'is-away'))} style={style} data-id={id}>
           <div className="ca-cv-l1">
             <SessionGlyph s={s} />
             <SessionEmblem emblem={s.emblem} of={s.key} size={16} />
             <span className="ca-cv-title">{s.title}</span>
-            <span className="ca-cv-age">{s.status === 'working' && s.statusSince ? duration(s.statusSince, now) : ago(s.lastActivity, now)}</span>
+            <span className="ca-cv-age">{age}</span>
           </div>
           <div className="ca-cv-l2">
             {data.lane.device && <DeviceBadge device={data.lane.device} now={now} />}
@@ -112,7 +203,7 @@ export function CardFace({ item, data, now, style, className, children, onPrShow
       const t = data.todo;
       const due = t.due && t.status !== 'done' ? dueWords(t.due, now) : null;
       return (
-        <div className={cls('todo', `td-${t.status}`)} style={style} data-id={id}>
+        <div {...domProps} className={cls('todo', `td-${t.status}`)} style={style} data-id={id}>
           <div className="ca-cv-l1">
             <TodoGlyph status={t.status} waiting={data.section ? data.section === 'waiting' : !!t.waiting} review={data.section ? data.section === 'review' : !!t.review && t.status === 'in-progress'} />
             <span className="ca-cv-title">{t.title || 'Untitled'}</span>
@@ -147,7 +238,7 @@ export function CardFace({ item, data, now, style, className, children, onPrShow
     case 'pr': {
       const p = data.pr;
       return (
-        <div className={cls('pr', `pr-${p.state}`)} style={style} data-id={id}>
+        <div {...domProps} className={cls('pr', `pr-${p.state}`)} style={style} data-id={id}>
           <div className="ca-cv-l1">
             <span className={cx('ca-lane-pricon', `ca-pr--${p.state}`)}>
               <Icon name={PR_ICON[p.state]} size={13} stroke={1.75} />
