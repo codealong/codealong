@@ -11,7 +11,13 @@
 //! doesn't tell a turn that ended before it; after that, a turn that ends or a wait on you that
 //! begins is owed to its session while that session runs on this Mac, or is one Codealong runs
 //! itself and hasn't been archived (`Session::hosted`: a server restart ends its adapter process,
-//! and sending to it picks it up again in a new one, acp.rs `send`). A session waiting on you to
+//! and sending to it picks it up again in a new one, acp.rs `send`). A stopped unarchived parent
+//! on this Mac is also resumed out of sight (`send::tell_waking`) when
+//! `[sessions] resume_for_sessions_it_started` or `resume_for_any_session` is on, for news that
+//! warrants waking it (`wakes_stopped`: a turn ending, a start that never showed up, or a helper
+//! stopped at another account's usage limit), handing over to any copy Claude Code makes
+//! (`actions::hand_over`, `went_on_as`); a helper waiting on its user (`OnUser`, `Unstarted`)
+//! already shows in Needs you and doesn't wake a stopped parent. A session waiting on you to
 //! answer a prompt isn't sent anything (what's typed would answer it) and is told once it isn't;
 //! what's owed to one session goes in one message, gathered for up to `GATHER_MS` while another of
 //! its reporting helpers is at work (serve.rs wakes it then, though no board comes); a wait on its
@@ -69,6 +75,9 @@ const UNSEEN_LOOK_MS: i64 = 60 * 60_000;
 /// its report (`reported`): long enough for a closing reply that says it again, short of a further
 /// step's work, whose end its session is still told of.
 const SAID_MS: i64 = 2 * 60_000;
+/// How long news for a stopped parent resumed as a copy goes to the copy (`went_on_as`): long
+/// past the copy's showing on the board and `origins::record_move` taking effect.
+const COPY_MS: i64 = 10 * 60_000;
 
 /// When one session last messaged another (chatter.rs `last_sent`).
 type LastSent = Arc<dyn Fn(&str, &str) -> Option<i64> + Send + Sync>;
@@ -147,6 +156,25 @@ impl Owed {
 pub struct Job {
     pub session: String,
     pub notes: Vec<Note>,
+    /// Its session isn't running (and isn't hosted by Codealong), so it's resumed out of sight to
+    /// be told (`send::tell_waking`).
+    pub stopped: bool,
+}
+
+/// Whether `news` is worth resuming a stopped parent `parent` out of sight for:
+/// - its turn ended (`Ended`): the parent is waiting to read the reply and carry on;
+/// - its start never showed up (`Unseen`): nothing else tells anyone, and the parent can retry or
+///   tell its user;
+/// - its helper stopped at another account's usage limit (`Limited`): the parent can switch
+///   accounts or tell its user, whereas one on the same account would hit that limit too.
+/// A helper waiting on its user (`OnUser`, `Unstarted`) already shows in Needs you for them to
+/// answer, and the parent can't answer for them.
+fn wakes_stopped(news: &News, parent: &Session) -> bool {
+    match news {
+        News::Ended | News::Unseen { .. } => true,
+        News::Limited { account, .. } => parent.account != *account,
+        News::OnUser(_) | News::Unstarted { .. } => false,
+    }
 }
 
 /// Where each reporting helper stood on the last board, so each change is noticed once, and what
@@ -156,6 +184,8 @@ pub struct Reporter {
     seen: HashMap<String, Stand>,
     /// By the session told.
     owed: HashMap<String, Owed>,
+    /// Sessions resumed as a copy, each with its copy and when (`went_on_as`).
+    copies: HashMap<String, (String, i64)>,
     /// The stuck starts told of, by the session that asked and when it did.
     told_stuck: HashSet<(String, i64)>,
     /// When each stuck start was first found stuck here, by the session that asked and when it
@@ -200,16 +230,42 @@ impl Reporter {
     /// read, or once `SCREEN_WAIT_MS` has gone without it. One started with its session's key
     /// known whose session still isn't on the board `UNSEEN_MS` on is told of once too. Each is
     /// owed to the helper's session while that runs on this Mac, or is hosted by Codealong and
-    /// unarchived (`Session::hosted`). `starts` is origins.json.
+    /// unarchived (`Session::hosted`); when `[sessions] resume_for_sessions_it_started` or
+    /// `resume_for_any_session` is on, a stopped unarchived parent on this Mac is also owed news
+    /// worth resuming it for (`wakes_stopped`). `starts` is origins.json.
     pub fn due(&mut self, starts: &Store, board: &Board, now: i64) -> Vec<Job> {
         let pending = &starts.pending[..];
         self.rev = self.rev.max(board.rev);
+        self.copies.retain(|_, (_, at)| now - *at < COPY_MS);
+        let copies = &self.copies;
+        let goes_to = |k: &str| -> String {
+            let mut at = k;
+            for _ in 0..8 {
+                match copies.get(at) {
+                    Some((next, _)) if next != at => at = next.as_str(),
+                    _ => break,
+                }
+            }
+            at.to_string()
+        };
         let moves = starts.move_index();
         let on_board = |k: &str| board.session(k).is_some();
-        let parent_of = |from: &str| moves.follow(from, on_board);
+        let moved_of = |from: &str| moves.follow(from, on_board);
+        let parent_of = |from: &str| goes_to(&moved_of(from));
         // A session Codealong runs stays open here when a server restart ends its adapter process:
         // sending to it picks it up again in a new one (acp.rs `send`, reconnect.rs `open_where_it_stopped`).
         let runs_here = |k: &str| board.session(k).is_some_and(|(lane, s)| lane.device.is_none() && (s.live || s.hosted) && !s.archived);
+        let may_resume = board.sessions.resume_for_sessions_it_started || board.sessions.resume_for_any_session;
+        let resumes_here = |k: &str| {
+            may_resume
+                && board.session(k).is_some_and(|(lane, s)| lane.device.is_none() && !s.live && !s.hosted && !s.archived && !board.sessions.blocks(s))
+        };
+        let waited_for = |k: &str| copies.values().any(|(copy, _)| copy == k) && board.session(k).is_none();
+        let can_owe = |k: &str, news: &News| {
+            runs_here(k)
+                || waited_for(k)
+                || (resumes_here(k) && board.session(k).is_some_and(|(_, s)| wakes_stopped(news, s)))
+        };
         let screen_of = |from: &str, at: i64| board.starting.get(from).and_then(|starts| starts.iter().find(|s| s.at == at)).and_then(|s| s.screen.clone());
         self.told_stuck.retain(|(from, at)| pending.iter().any(|p| parent_of(&p.from) == *from && p.at == *at));
         self.stuck_seen.retain(|(from, at), _| pending.iter().any(|p| parent_of(&p.from) == *from && p.at == *at));
@@ -220,17 +276,18 @@ impl Reporter {
             o.notes.retain(|_, n| !matches!(n.news, News::Unstarted { .. }) || pending.iter().any(|p| parent_of(&p.from) == *from && n.helper == format!("start@{}", p.at) && p.stuck(now)));
             for n in o.notes.values_mut() {
                 let Some(p) = pending.iter().find(|p| parent_of(&p.from) == *from && n.helper == format!("start@{}", p.at)) else { continue };
-                if let (News::Unstarted { screen, .. }, Some(read)) = (&mut n.news, screen_of(from, p.at)) {
+                if let (News::Unstarted { screen, .. }, Some(read)) = (&mut n.news, screen_of(&moved_of(&p.from), p.at)) {
                     *screen = Some(read);
                 }
             }
         }
         for p in pending.iter().filter(|p| p.report && p.stuck(now)) {
-            let from = parent_of(&p.from);
-            if !runs_here(&from) {
+            let board_from = moved_of(&p.from);
+            let from = goes_to(&board_from);
+            if !(runs_here(&from) || waited_for(&from)) {
                 continue;
             }
-            let screen = screen_of(&from, p.at);
+            let screen = screen_of(&board_from, p.at);
             // Without its screen yet, it waits a little for one from when it was first found stuck.
             let seen = *self.stuck_seen.entry((from.clone(), p.at)).or_insert(now);
             if (screen.is_none() && now - seen < SCREEN_WAIT_MS) || !self.told_stuck.insert((from.clone(), p.at)) {
@@ -241,7 +298,7 @@ impl Reporter {
             self.owed.entry(from).or_default().owe(Note { helper: format!("start@{}", p.at), title: String::new(), news }, now);
         }
         // A start that knew its session's key, whose session hasn't shown up: one this Mac's
-        // board would have by now, the helper of a session that runs here.
+        // board would have by now, the helper of a session that runs or can be resumed here.
         let mut unseen_due = None;
         let looked_for = |e: &Entry| e.helper && e.report && e.known && e.how == OriginHow::Started && now - e.at <= UNSEEN_MS + UNSEEN_LOOK_MS;
         self.settled_starts.retain(|k| starts.sessions.get(k).is_some_and(|e| looked_for(e)));
@@ -257,7 +314,7 @@ impl Reporter {
                 continue;
             }
             let from = parent_of(&e.from);
-            if !runs_here(&from) {
+            if !(runs_here(&from) || resumes_here(&from) || waited_for(&from)) {
                 continue;
             }
             self.settled_starts.insert(key.clone());
@@ -279,7 +336,8 @@ impl Reporter {
         };
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
-                let Some(parent) = s.helper.as_ref().filter(|h| h.report).and_then(|h| h.parent.as_deref()) else { continue };
+                let Some(parent_raw) = s.helper.as_ref().filter(|h| h.report).and_then(|h| h.parent.as_deref()) else { continue };
+                let parent = goes_to(parent_raw);
                 let at = stand(s);
                 seen_now.insert(s.key.clone(), at);
                 let Some(was) = self.seen.get(&s.key).copied() else { continue };
@@ -292,23 +350,42 @@ impl Reporter {
                             limit: crate::exhausted::limit_noun(lim.meter.as_deref()),
                             resets_in: lim.resets_at.filter(|&r| r > now).map(|r| crate::exhausted::in_words(r - now)),
                         }),
-                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| parent_reads(parent, s)))),
+                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| parent_reads(&parent, s)))),
                     },
                     _ => None,
                 };
                 // Its message to its session as it finished was its report: its end is no news.
-                let news = news.filter(|n| !(*n == News::Ended && reported(self.last_sent.as_ref(), s, parent)));
-                if let Some(news) = news.filter(|_| runs_here(parent)) {
-                    self.owed.entry(parent.to_string()).or_default().owe(Note { helper: s.key.clone(), title: s.title.clone(), news }, now);
+                let already_reported = reported(self.last_sent.as_ref(), s, parent_raw)
+                    || (parent != parent_raw && reported(self.last_sent.as_ref(), s, &parent));
+                let news = news.filter(|n| !(*n == News::Ended && already_reported));
+                if let Some(news) = news.filter(|n| can_owe(&parent, n)) {
+                    self.owed.entry(parent).or_default().owe(Note { helper: s.key.clone(), title: s.title.clone(), news }, now);
                 }
             }
         }
         self.seen = seen_now;
-        // A session that stopped is told nothing more.
-        self.owed.retain(|k, o| o.sending.is_some() || runs_here(k));
+        // A session that stopped is told only what's worth resuming it for (when allowed), or
+        // nothing once both resume settings are off; a copy one went on as is waited for until the
+        // board lists it.
+        self.owed.retain(|k, o| {
+            if o.sending.is_some() || runs_here(k) || waited_for(k) {
+                return true;
+            }
+            if resumes_here(k) {
+                if let Some((_, s)) = board.session(k) {
+                    o.notes.retain(|_, n| wakes_stopped(&n.news, s));
+                    return !o.notes.is_empty();
+                }
+            }
+            false
+        });
         let waits = |k: &str| board.automation_blocked(k) || board.session(k).is_some_and(|(_, s)| crate::send::waits_on_you(s));
         let at_work = |k: &str| {
-            board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).any(|s| !s.archived && s.status == Status::Working && s.helper.as_ref().is_some_and(|h| h.report && h.parent.as_deref() == Some(k)))
+            board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).any(|s| {
+                !s.archived
+                    && s.status == Status::Working
+                    && s.helper.as_ref().is_some_and(|h| h.report && h.parent.as_deref().is_some_and(|p| goes_to(p) == k))
+            })
         };
         let seen = &self.seen;
         let mut gathering = None;
@@ -320,7 +397,7 @@ impl Reporter {
             o.notes.retain(|_, n| !matches!(n.news, News::OnUser(_) | News::Limited { .. }) || matches!(seen.get(&n.helper), Some(Stand::OnUser(_))));
             // Nor is a session that hadn't shown once it has.
             o.notes.retain(|_, n| !matches!(n.news, News::Unseen { .. }) || board.session(&n.helper).is_none());
-            if o.sending.is_some() || o.notes.is_empty() || now < o.next_at || waits(k) {
+            if o.sending.is_some() || o.notes.is_empty() || now < o.next_at || waits(k) || board.session(k).is_none() {
                 continue;
             }
             if now - o.since < GATHER_MS && at_work(k) {
@@ -329,7 +406,7 @@ impl Reporter {
             }
             let notes: Vec<Note> = std::mem::take(&mut o.notes).into_values().collect();
             o.sending = Some(notes.clone());
-            out.push(Job { session: k.clone(), notes });
+            out.push(Job { session: k.clone(), notes, stopped: !runs_here(k) });
         }
         self.look_again = [gathering, unseen_due].into_iter().flatten().min();
         out.sort_by(|a, b| a.session.cmp(&b.session));
@@ -362,7 +439,8 @@ impl Reporter {
     /// How a job went, at `now` (ms). What was told is owed no longer; what wasn't is owed again,
     /// less what's newer about the same helper, and tried again later. Whether it will be.
     pub fn told(&mut self, job: &Job, ok: bool, now: i64) -> bool {
-        let Some(o) = self.owed.get_mut(&job.session) else { return false };
+        let key = self.copies.get(&job.session).filter(|_| !self.owed.contains_key(&job.session)).map_or(job.session.as_str(), |(c, _)| c.as_str()).to_string();
+        let Some(o) = self.owed.get_mut(&key) else { return false };
         let sent = o.sending.take().unwrap_or_default();
         let again = !ok && o.failures + 1 < TRIES;
         if again {
@@ -376,10 +454,30 @@ impl Reporter {
             o.failures = 0;
             o.next_at = 0;
             if o.notes.is_empty() {
-                self.owed.remove(&job.session);
+                self.owed.remove(&key);
             }
         }
         again
+    }
+
+    /// The session `from` went on as `copy` as it was resumed (Claude Code copies a session a
+    /// background job had into a new job): what it's owed, and what comes for its helpers while
+    /// the board catches up, is the copy's, which is waited for until the board has it.
+    pub fn went_on_as(&mut self, from: &str, copy: &str, now: i64) {
+        if from == copy {
+            return;
+        }
+        self.copies.insert(from.to_string(), (copy.to_string(), now));
+        if let Some(o) = self.owed.remove(from) {
+            let to = self.owed.entry(copy.to_string()).or_default();
+            for (k, n) in o.notes {
+                to.notes.entry(k).or_insert(n);
+            }
+            if o.since > 0 && (to.since == 0 || o.since < to.since) {
+                to.since = o.since;
+            }
+            to.sending = to.sending.take().or(o.sending);
+        }
     }
 }
 
@@ -488,22 +586,95 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
     (!parts.is_empty()).then_some(Glance { about: About::Helper, pr: None, parts })
 }
 
-/// Sends each job's message to its session as a window's send does, and tells `reporter` how each
-/// went, and the engine, which says so in a notice when one didn't.
+/// How delivering one job went.
+#[derive(Debug, PartialEq)]
+enum Delivered {
+    /// Sent to the session, or resumed it (with `(from, copy)` when resuming made a copy).
+    Sent(Option<(String, String)>),
+    /// Nothing to send: the session is now blocked, archived, can't be resumed out of sight,
+    /// or the resume settings were turned off meanwhile.
+    Skipped,
+}
+
+/// Sends a job's message to its session as a window's send does (`send::tell`), or resumes a
+/// stopped parent out of sight (`send::tell_waking`) when the current board still allows it.
+fn deliver(engine: &Handle, job: &Job) -> Result<Delivered, String> {
+    let target = crate::origins::current().follow_move(&job.session, |k| engine.read(|b| b.session(k).is_some()));
+    let (live_or_hosted, kept_notes) = engine.read(|b| {
+        if b.automation_blocked(&target) {
+            return (false, Vec::new());
+        }
+        let Some((lane, s)) = b.session(&target) else {
+            return (false, Vec::new());
+        };
+        if lane.device.is_some() || s.archived {
+            return (false, Vec::new());
+        }
+        if s.live || s.hosted {
+            return (true, job.notes.clone());
+        }
+        let may_resume = b.sessions.resume_for_sessions_it_started || b.sessions.resume_for_any_session;
+        if !may_resume {
+            return (false, Vec::new());
+        }
+        let kept: Vec<Note> = job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect();
+        (false, kept)
+    });
+    if kept_notes.is_empty() {
+        return Ok(Delivered::Skipped);
+    }
+    let text = words(&kept_notes);
+    if live_or_hosted {
+        crate::send::tell(engine, &target, &text).map(|_| Delivered::Sent(None)).map_err(|e| format!("{e:#}"))
+    } else {
+        match crate::send::tell_waking(engine, &target, &text).map_err(|e| format!("{e:#}"))? {
+            Some(resumed) => Ok(Delivered::Sent(resumed.key.filter(|k| *k != target).map(|copy| (target, copy)))),
+            None => Ok(Delivered::Skipped),
+        }
+    }
+}
+
+/// Sends each job's message to its session as a window's send does (resuming a stopped parent out
+/// of sight when allowed), hands over to any copy that resume made, tells `reporter` how each
+/// went, and tells the engine, which says so in a notice when one didn't.
 pub fn send_now(engine: &Handle, reporter: &Mutex<Reporter>, jobs: Vec<Job>) {
+    send_all_with(engine, reporter, jobs, |job| deliver(engine, job), crate::origins::told_unseen, crate::util::now_ms);
+}
+
+fn send_all_with(
+    engine: &Handle,
+    reporter: &Mutex<Reporter>,
+    jobs: Vec<Job>,
+    mut send_one: impl FnMut(&Job) -> Result<Delivered, String>,
+    mut mark_unseen: impl FnMut(&str),
+    now: impl Fn() -> i64,
+) {
     let mut failed = Vec::new();
     for job in jobs {
         // One that falls over is told as failed, so its session isn't left waiting on a send
         // that never says how it went.
-        let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::send::tell(engine, &job.session, &words(&job.notes)).map(|_| ()).map_err(|e| format!("{e:#}"))
-        }))
-        .unwrap_or_else(|_| Err("telling it stopped partway".to_string()));
-        let again = reporter.lock().unwrap_or_else(|e| e.into_inner()).told(&job, went.is_ok(), crate::util::now_ms());
+        let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| send_one(&job)))
+            .unwrap_or_else(|_| Err("telling it stopped partway".to_string()));
+        let copy = match &went {
+            Ok(Delivered::Sent(Some((from, copy)))) if copy != from => Some((from.clone(), copy.clone())),
+            _ => None,
+        };
+        let again = {
+            let mut r = reporter.lock().unwrap_or_else(|e| e.into_inner());
+            let at = now();
+            let again = r.told(&job, went.is_ok(), at);
+            if let Some((_, copy)) = &copy {
+                r.went_on_as(&job.session, copy, at);
+            }
+            again
+        };
+        if let Some((from, copy)) = copy {
+            crate::actions::hand_over(engine, &from, &copy);
+        }
         // Told that a helper hadn't shown up, for good: a server started since doesn't again.
-        if went.is_ok() {
+        if matches!(went, Ok(Delivered::Sent(_))) {
             for n in job.notes.iter().filter(|n| matches!(n.news, News::Unseen { .. })) {
-                crate::origins::told_unseen(&n.helper);
+                mark_unseen(&n.helper);
             }
         }
         if let Err(e) = went {
@@ -751,11 +922,17 @@ mod tests {
         let mut r = Reporter::default();
         r.due(&starts(&[]), &board(vec![boss(Status::Idle), quiet(rev(Status::Working, 10, 20))]), NOW);
         assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), quiet(rev(Status::Idle, 10, 40))]), NOW).is_empty(), "started without --report");
-        // Its session stopped: nobody to tell.
+        // Its session stopped with resuming turned off: nobody to tell.
         let mut r = Reporter::default();
+        let no_resume = |sessions: Vec<Session>| {
+            let mut b = board(sessions);
+            b.sessions.resume_for_sessions_it_started = false;
+            b.sessions.resume_for_any_session = false;
+            b
+        };
         let stopped = Session { live: false, ..boss(Status::Idle) };
-        r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Working, 10, 20)]), NOW);
-        assert!(r.due(&starts(&[]), &board(vec![stopped, rev(Status::Idle, 10, 40)]), NOW).is_empty());
+        r.due(&starts(&[]), &no_resume(vec![stopped.clone(), rev(Status::Working, 10, 20)]), NOW);
+        assert!(r.due(&starts(&[]), &no_resume(vec![stopped, rev(Status::Idle, 10, 40)]), NOW).is_empty());
         // Its session waits on you to answer a prompt: told once it doesn't.
         let mut r = Reporter::default();
         r.due(&starts(&[]), &board(vec![boss(Status::Needs), rev(Status::Working, 10, 20)]), NOW);
@@ -932,8 +1109,10 @@ mod tests {
         others.sessions.insert("claude:claude:old".into(), entry(NOW - UNSEEN_LOOK_MS - 60_000, true));
         let shown = board(vec![boss(Status::Idle), rev(Status::Working, 10, 20)]);
         assert!(looked().due(&others, &shown, NOW + UNSEEN_MS).is_empty());
-        // Nor while the session that started it isn't running.
-        let stopped = board(vec![Session { live: false, ..boss(Status::Idle) }]);
+        // Nor while the session that started it isn't running and resuming is off.
+        let mut stopped = board(vec![Session { live: false, ..boss(Status::Idle) }]);
+        stopped.sessions.resume_for_sessions_it_started = false;
+        stopped.sessions.resume_for_any_session = false;
         assert!(looked().due(&store, &stopped, NOW + UNSEEN_MS).is_empty());
 
         // One that showed and left the board since was never unseen.
@@ -1013,5 +1192,177 @@ mod tests {
         let mut r2 = Reporter::default();
         let unseen = r2.due(&store, &b, NOW + UNSEEN_MS);
         assert!(unseen.iter().any(|j| j.session == moved && j.notes.iter().any(|n| n.helper == "claude:claude2:gone" && matches!(n.news, News::Unseen { .. }))), "{unseen:?}");
+    }
+
+    /// As it was found (2026-11-28): a parent in Claude Code's background service started a
+    /// `--report` helper and ended its turn to wait; the background service retired the parent
+    /// after an hour idle, then the helper finished its turn without `codealong session send`.
+    /// When `resume_for_sessions_it_started` or `resume_for_any_session` is on, a stopped
+    /// unarchived parent on this Mac is resumed out of sight for news worth waking it for
+    /// (`Ended`, `Unseen`, `Limited` on another account), never for `OnUser`, `Unstarted`, or a
+    /// limit on its own account, and never when archived, flagged, remote, or both settings off.
+    #[test]
+    fn a_stopped_parent_is_resumed_for_actionable_helper_news_when_allowed() {
+        let stopped = Session { live: false, ..boss(Status::Idle) };
+        let with_cfg = |started: bool, any: bool, sessions: Vec<Session>| {
+            let mut b = board(sessions);
+            b.sessions.resume_for_sessions_it_started = started;
+            b.sessions.resume_for_any_session = any;
+            b
+        };
+
+        // Works when either resume setting is on (default both, started-only, or any-only).
+        for (started, any) in [(true, true), (true, false), (false, true)] {
+            let mut r = Reporter::default();
+            assert!(r.due(&starts(&[]), &with_cfg(started, any, vec![stopped.clone(), rev(Status::Working, 10, 20)]), NOW).is_empty());
+            let jobs = r.due(&starts(&[]), &with_cfg(started, any, vec![stopped.clone(), rev(Status::Idle, 10, 40)]), NOW);
+            assert_eq!(jobs.len(), 1, "started={started} any={any}");
+            assert_eq!((jobs[0].session.as_str(), jobs[0].stopped, news(&jobs)), (BOSS, true, vec![(BOSS.to_string(), News::Ended)]));
+        }
+
+        // Unseen helper wakes a stopped parent too.
+        let mut store = Store::default();
+        store.sessions.insert("claude:northwind:gone".into(), Entry { from: BOSS.into(), how: OriginHow::Started, at: NOW, helper: true, report: true, known: true });
+        let jobs = Reporter::default().due(&store, &board(vec![stopped.clone()]), NOW + UNSEEN_MS);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!((jobs[0].stopped, news(&jobs)), (true, vec![(BOSS.to_string(), News::Unseen { account: "northwind".into(), minutes: 10 })]));
+
+        // Usage limit on another account wakes the stopped parent; on its own account doesn't.
+        let lim = crate::model::SessionLimit { meter: Some("session".into()), at: NOW, resets_at: Some(NOW + 60 * 60_000), ..Default::default() };
+        let mut r = Reporter::default();
+        let other_acc = |status: Status, limit: Option<crate::model::SessionLimit>| Session { key: "codex:atlas:h1".into(), account: "atlas".into(), limit, ..rev(status, 10, 30) };
+        r.due(&starts(&[]), &board(vec![stopped.clone(), other_acc(Status::Working, None)]), NOW);
+        let jobs = r.due(&starts(&[]), &board(vec![stopped.clone(), other_acc(Status::Error, Some(lim.clone()))]), NOW);
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].stopped && matches!(jobs[0].notes[0].news, News::Limited { ref account, .. } if account == "atlas"));
+
+        let mut r = Reporter::default();
+        let same_acc = |status: Status, limit: Option<crate::model::SessionLimit>| Session { key: "claude:claude:h2".into(), account: stopped.account.clone(), limit, ..rev(status, 10, 30) };
+        r.due(&starts(&[]), &board(vec![stopped.clone(), same_acc(Status::Working, None)]), NOW);
+        assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), same_acc(Status::Error, Some(lim))]), NOW).is_empty(), "same account is exhausted");
+
+        // Waiting on user (`OnUser`) and stuck start (`Unstarted`) don't wake a stopped parent:
+        // they already show in Needs you for the user to answer.
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Working, 10, 20)]), NOW);
+        assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Needs, 10, 30)]), NOW).is_empty());
+
+        let stuck = Pending { from: BOSS.into(), how: OriginHow::Started, lane: "/r/app".into(), account: "codex".into(), at: NOW - 4 * 60_000, helper: true, report: true, opens: Some("Check tests".into()), terminal: true };
+        let mut r = Reporter::default();
+        assert!(r.due(&starts(&[stuck.clone()]), &board(vec![stopped.clone()]), NOW - SCREEN_WAIT_MS).is_empty());
+        assert!(r.due(&starts(&[stuck]), &board(vec![stopped.clone()]), NOW).is_empty());
+
+        // Held `OnUser` drops if the parent stops during gather, while held `Ended` stays and wakes it.
+        let other = |status: Status| Session { key: "codex:codex:kestrel".into(), title: "Check docs".into(), ..rev(status, 10, 20) };
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 10, 20), other(Status::Working)]), NOW);
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Needs, 10, 30), other(Status::Working)]), NOW).is_empty());
+        assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Needs, 10, 30), other(Status::Working)]), NOW + GATHER_MS).is_empty());
+
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 10, 20), other(Status::Working)]), NOW);
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Idle, 10, 40), other(Status::Working)]), NOW).is_empty());
+        let jobs = r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Idle, 10, 40), other(Status::Working)]), NOW + GATHER_MS);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!((jobs[0].stopped, news(&jobs)), (true, vec![(BOSS.to_string(), News::Ended)]));
+
+        // Archived (or marked done), flagged, and remote parents are never woken.
+        for blocked in [
+            Session { archived: true, ..stopped.clone() },
+            Session { flagged: true, ..stopped.clone() },
+        ] {
+            let mut r = Reporter::default();
+            r.due(&starts(&[]), &board(vec![blocked.clone(), rev(Status::Working, 10, 20)]), NOW);
+            assert!(r.due(&starts(&[]), &board(vec![blocked, rev(Status::Idle, 10, 40)]), NOW).is_empty());
+        }
+        let mut remote_lane = crate::fixtures::lane("/r/other", vec![stopped]);
+        remote_lane.device = Some(crate::model::DeviceTag { name: "Studio".into(), short: "st".into(), color: "blue".into(), online: true, last_seen: None });
+        let mut remote = Board { lanes: vec![remote_lane, crate::fixtures::lane("/r/app", vec![rev(Status::Working, 10, 20)])], ..Board::default() };
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &remote, NOW);
+        remote.lanes[1].sessions[0] = rev(Status::Idle, 10, 40);
+        assert!(r.due(&starts(&[]), &remote, NOW).is_empty());
+    }
+
+    /// Two reporting helpers ending close together wake a stopped parent once, in one message,
+    /// rather than resuming it once per helper.
+    #[test]
+    fn a_stopped_parent_is_woken_once_for_gathered_helper_news() {
+        let stopped = Session { live: false, ..boss(Status::Idle) };
+        let other = |status: Status| Session { key: "codex:codex:kestrel".into(), title: "Fix the docs".into(), ..rev(status, 10, 20) };
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Working, 10, 20), other(Status::Working)]), NOW);
+        // First ends while the second works: held for gathering.
+        assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Idle, 10, 40), other(Status::Working)]), NOW).is_empty());
+        assert_eq!(r.wake(), Some(NOW + GATHER_MS));
+        // Second ends within GATHER_MS: one job, one resume, both notes.
+        let jobs = r.due(&starts(&[]), &board(vec![stopped, rev(Status::Idle, 10, 40), other(Status::Idle)]), NOW + 15_000);
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].stopped);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Ended), (BOSS.to_string(), News::Ended)]);
+    }
+
+    /// Resuming a stopped parent as a copy (Claude Code background jobs) archives the old parent
+    /// (`hand_over`), moves owed news and incoming helper events to the copy, waits until the copy
+    /// appears on the board, and then delivers to the copy without resuming again. A skipped send
+    /// (unreachable or archived meanwhile) raises no notice and doesn't mark unseen starts told.
+    #[test]
+    fn resuming_a_stopped_parent_as_a_copy_hands_over_and_routes_later_news_to_the_copy() {
+        const COPY: &str = "claude:claude:boss-copy";
+        let stopped = Session { live: false, ..boss(Status::Idle) };
+        let other = |status: Status, parent: &str| Session {
+            key: "codex:codex:kestrel".into(),
+            title: "Check docs".into(),
+            helper: Some(Helper { parent: Some(parent.into()), pr: None, report: true, yours: false }),
+            ..rev(status, 10, 20)
+        };
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Working, 10, 20), other(Status::Working, BOSS)]), NOW);
+        assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Idle, 10, 40), other(Status::Working, BOSS)]), NOW).is_empty());
+        let jobs = r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Idle, 10, 40), other(Status::Working, BOSS)]), NOW + GATHER_MS);
+        assert_eq!(jobs.len(), 1);
+        assert!(jobs[0].stopped);
+
+        // Second helper finishes while the resume is in flight.
+        assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Idle, 10, 40), other(Status::Idle, BOSS)]), NOW + GATHER_MS + 1_000).is_empty());
+
+        let (engine, archived) = Handle::for_tests_archiving(board(vec![stopped.clone()]));
+        let reporter = Mutex::new(r);
+        let mut marked = Vec::new();
+        send_all_with(
+            &engine,
+            &reporter,
+            jobs,
+            |_| Ok(Delivered::Sent(Some((BOSS.into(), COPY.into())))),
+            |k| marked.push(k.to_string()),
+            || NOW + GATHER_MS + 2_000,
+        );
+        assert_eq!(*archived.lock().unwrap(), vec![(BOSS.to_string(), true)]);
+        assert!(marked.is_empty());
+
+        // Before the copy shows on the board (and with old parent archived), the second helper's
+        // news is held for the copy, not dropped or sent prematurely.
+        let archived_old = Session { archived: true, ..stopped };
+        let mut r = reporter.into_inner().unwrap();
+        assert!(r.due(&starts(&[]), &board(vec![archived_old.clone(), rev(Status::Idle, 10, 40), other(Status::Idle, BOSS)]), NOW + GATHER_MS + 3_000).is_empty());
+
+        // Once the copy appears live on the board, it gets the held news directly (`stopped: false`).
+        let live_copy = Session { key: COPY.into(), ..boss(Status::Idle) };
+        let jobs = r.due(&starts(&[]), &board(vec![archived_old, live_copy, rev(Status::Idle, 10, 40), other(Status::Idle, COPY)]), NOW + GATHER_MS + 4_000);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!((jobs[0].session.as_str(), jobs[0].stopped), (COPY, false));
+        assert_eq!(jobs[0].notes.len(), 1);
+        assert_eq!(jobs[0].notes[0].helper, "codex:codex:kestrel");
+
+        // A skipped send (e.g. parent can't be resumed out of sight) doesn't mark unseen told.
+        let mut store = Store::default();
+        store.sessions.insert("claude:northwind:gone".into(), Entry { from: BOSS.into(), how: OriginHow::Started, at: NOW, helper: true, report: true, known: true });
+        let skipped_parent = Session { live: false, ..boss(Status::Idle) };
+        let reporter = Mutex::new(Reporter::default());
+        let jobs = reporter.lock().unwrap().due(&store, &board(vec![skipped_parent.clone()]), NOW + UNSEEN_MS);
+        let (engine, _) = Handle::for_tests_archiving(board(vec![skipped_parent]));
+        let mut marked = Vec::new();
+        send_all_with(&engine, &reporter, jobs, |_| Ok(Delivered::Skipped), |k| marked.push(k.to_string()), || NOW + UNSEEN_MS);
+        assert!(marked.is_empty());
     }
 }

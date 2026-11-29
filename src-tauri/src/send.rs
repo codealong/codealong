@@ -159,7 +159,9 @@ pub const RESUMED_TO_TELL: &str = "You had stopped, and Codealong resumed you to
 /// sight with it (`start::resume_out_of_sight`, `resume_once`), led by the line that says it had
 /// stopped (`RESUMED_TO_TELL`), as `wake` resumes one for an agent's message; one whose own way
 /// in takes it while it isn't running (the Codex app, OpenCode's service) is sent it that way. For
-/// a PR's news to its primary session (nudges.rs), as `[sessions] resume_for_pr_news` has it. How
+/// a PR's news to its primary session (nudges.rs, `[sessions] resume_for_pr_news`) and a reporting
+/// helper's news to its stopped parent (helpers.rs, `resume_for_sessions_it_started` /
+/// `resume_for_any_session`). How
 /// it went, with the key it goes on under (a copy's, where its harness copied it); None where it
 /// can't go on without someone at this Mac (a Claude app session goes on in its app), you archived
 /// it or turned its account off: nothing is sent, as nothing was before it could be resumed.
