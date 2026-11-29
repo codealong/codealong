@@ -23,6 +23,16 @@
 .ca-bay-action { margin-left: auto; font: var(--type-meta-strong); letter-spacing: 0; text-transform: none; color: var(--ink-3); }
 
 .ca-lane { display: grid; grid-template-columns: 32px 176px minmax(0, 1fr) 52px; min-height: var(--lane-h); background: var(--surface); border-bottom: 1px solid var(--line); color: var(--ink); cursor: default; outline: none; transition: background var(--dur-fast) ease-out; }
+/* While dragging a panel resizer (Resizer.tsx), skip laying out and painting offscreen list rows.
+   Scoped to is-resizing so ⌘F (WindowFind.tsx) still finds offscreen rows and nested helper
+   connectors and drop lines are never clipped by paint containment at rest. */
+body.is-resizing .ca-lane {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--lane-h);
+}
+body.is-resizing .ca-lane.is-slim {
+  contain-intrinsic-block-size: auto 32px;
+}
 .ca-lane:hover { background: var(--surface-hover); }
 .ca-lane.is-selected { background: var(--surface-selected); }
 .ca-lane:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }

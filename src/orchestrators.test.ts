@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compassTitle, foldQuietRuns, freeScopes, orchestrates, orchestratorFor, orchestratorOn, orchestratorsIn } from './orchestrators';
+import { compassTitle, foldQuietRuns, freeScopes, isScheduleStart, orchestrates, orchestratorFor, orchestratorOn, orchestratorsIn } from './orchestrators';
 import { ALL_PROJECTS } from './quick';
 import { lane, session } from './testing/fixtures';
 import type { ScheduleItem, TranscriptItem } from './types';
@@ -79,6 +79,9 @@ describe('orchestrators', () => {
     // A fresh session's first run, its prompt recorded as yours, folds as the others do, whatever
     // words its schedule tells it first; only where the page begins with it.
     const first = item('you', 'Keep an eye on the release.\n\nThis comes from the schedule “Orchestrator”: run for a PR. Its notes are in /n.md: read them first.');
+    expect(isScheduleStart(first)).toBe(true);
+    expect(isScheduleStart(tick())).toBe(false);
+    expect(isScheduleStart(item('you', 'Keep watch'))).toBe(false);
     expect(foldQuietRuns([first, item('agent', '—')], true).map((x) => x.text)).toEqual(['Looked: nothing new']);
     expect(foldQuietRuns([first, item('agent', '—')], false)).toHaveLength(2);
     // A prompt that is yours doesn't, even one that ends quoting Codealong's line.

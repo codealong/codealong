@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { lane, session } from '../testing/fixtures';
+import { sameAgentLane } from './LaneRow';
 import { looseEqual, stoodIn } from './memoRow';
 
 describe('looseEqual', () => {
@@ -70,5 +72,24 @@ describe('stoodIn', () => {
     const b = render();
     expect(looseEqual(a, b, 4)).toBe(true);
     expect((a.drag as { onPointerDown: unknown }).onPointerDown).toBe((b.drag as { onPointerDown: unknown }).onPointerDown);
+  });
+});
+
+describe('sameAgentLane', () => {
+  it('ignores sessions and session-derived lane fields so sibling rows skip rendering', () => {
+    const a = lane({ id: '/repo', callsign: 'repo', sessions: [session({ key: 's1' })], headline: 'Working', lastActivity: 100 });
+    const b = { ...a, sessions: [session({ key: 's1', lastActivity: 200 }), session({ key: 's2' })], headline: 'Idle', lastActivity: 200 };
+    expect(sameAgentLane(a, b)).toBe(true);
+  });
+
+  it('notices any worktree metadata that AgentRow renders', () => {
+    const git = { upstream: null, ahead: 0, behind: 0, dirty: 0, lastCommit: null, lastCommitAt: null, added: 1, removed: 0 };
+    const a = lane({ id: '/repo', callsign: 'repo', branch: 'main', git });
+    expect(sameAgentLane(a, { ...a, callsign: 'other' })).toBe(false);
+    expect(sameAgentLane(a, { ...a, branch: 'feat' })).toBe(false);
+    expect(sameAgentLane(a, { ...a, detached: 'abc1234' })).toBe(false);
+    expect(sameAgentLane(a, { ...a, reuse: 'free' })).toBe(false);
+    expect(sameAgentLane(a, { ...a, git: { ...git, added: 2 } })).toBe(false);
+    expect(sameAgentLane(a, { ...a, device: { name: 'Mini', short: 'm', color: 'blue', online: false, lastSeen: 1 } })).toBe(false);
   });
 });

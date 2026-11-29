@@ -99,6 +99,12 @@ export function orchestratorActions(s: Session, report: Report): { look?: MenuAc
  *  resumed with it comes as Codealong's (`send::by_codealong`), as do the rest. */
 const FROM_SCHEDULE = /\n\nThis comes from the schedule “[^\n]*$/;
 
+/** Whether an item is the opening prompt of a scheduled session, recorded as yours though
+ *  Codealong sent it (`FROM_SCHEDULE`). */
+export function isScheduleStart(it: TranscriptItem): boolean {
+  return it.kind === 'you' && FROM_SCHEDULE.test(it.text);
+}
+
 /** An orchestrator's conversation with each run that found nothing to tell you folded into a
  *  line: Codealong's message that woke it, what it did, and its reply, a dash (listening.ts
  *  `saysNothing`), as skills/codealong/references/orchestrate.md asks it to answer then, which the
@@ -108,7 +114,7 @@ const FROM_SCHEDULE = /\n\nThis comes from the schedule “[^\n]*$/;
 export function foldQuietRuns(items: TranscriptItem[], fromStart: boolean): TranscriptItem[] {
   // Codealong's messages, and the session's very first prompt where the page begins with it, the
   // run that started it.
-  const startsRun = (it: TranscriptItem, i: number) => it.kind === 'codealong' || (fromStart && i === 0 && it.kind === 'you' && FROM_SCHEDULE.test(it.text));
+  const startsRun = (it: TranscriptItem, i: number) => it.kind === 'codealong' || (fromStart && i === 0 && isScheduleStart(it));
   const out: TranscriptItem[] = [];
   // The line the last run folded into, while nothing has come after it.
   let fold: { line: TranscriptItem; runs: number } | null = null;

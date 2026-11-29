@@ -60,6 +60,11 @@ export function Resizer({ panel, cssVar, onResize }: ResizerProps) {
     const spare = board.getBoundingClientRect().width - minWidth(board);
     const startX = e.clientX;
     let width: number | null = null;
+    let raf = 0;
+    const flush = () => {
+      raf = 0;
+      if (width != null) grid.style.setProperty(cssVar, `${width}px`);
+    };
     const move = (ev: PointerEvent) => {
       const delta = (ev.clientX - startX) * (panel === 'before' ? 1 : -1);
       if (width == null) {
@@ -69,13 +74,17 @@ export function Resizer({ panel, cssVar, onResize }: ResizerProps) {
         setActive(true);
       }
       width = dragWidth(start, delta, min, spare);
-      grid.style.setProperty(cssVar, `${width}px`);
+      if (!raf) raf = window.requestAnimationFrame(flush);
     };
     const end = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
       window.removeEventListener('blur', end);
+      if (raf) {
+        window.cancelAnimationFrame(raf);
+        flush();
+      }
       if (width == null) return;
       document.body.classList.remove('is-resizing');
       setActive(false);
