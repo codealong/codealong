@@ -1174,7 +1174,7 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
             <div className="ca-composer-tools ca-composer-who">
               {/* The mode it runs in now; a side conversation's copy has a mode of its own. */}
               {switchesMode && !aside ? <ModeMenu mode={mode} modes={modes} disabled={switching} onPick={switchMode} onDone={() => box.current?.focus()} /> : s.live && s.mode && !aside && <ModeLabel mode={s.mode} small />}
-              {!aside && <BoxPlace {...place} pick={resuming && { places: resuming.places, value: resuming.placeNow, onPick: (p) => setResumePicks((picks) => withResumePlace(picks, p)) }} onDone={() => box.current?.focus()} />}
+              {!aside && <BoxPlace {...place} pick={resuming && { places: resuming.places, value: resuming.placeNow, onPick: (p) => setResumePicks((picks) => withResumePlace(picks, p)), resuming: true }} onDone={() => box.current?.focus()} />}
             </div>
           )}
           {/* A line of keys shows where keys do (keysShown.ts). */}

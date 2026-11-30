@@ -2,7 +2,8 @@
 // NewSession.tsx): the
 // quick panel's start with nothing typed, in the background, asks the main window for one, and
 // Sessions shows it in place of the selected row's panel with the cursor in its box, saying what
-// sending does, with Send off while the box is empty. What's written is kept for the worktree: a
+// sending does, with Send off while the box is empty. Its place chip switches it to another place
+// before it's sent, saying what sending does there, through another view and back. What's written is kept for the worktree: a
 // row picked puts the panel away, and opening another there brings it back. A start that fails says
 // why in the box, keeping what was written; one that goes says it's starting, through another view
 // and back without a second start, until the board lists the session, which then takes the panel's
@@ -30,12 +31,19 @@
 
   var PROMPT = 'Tidy the login page';
   var KEY = 'claude:' + account.name + ':0f5e1a2b-new-session-check';
+  var spec = { laneId: lane.id, account: account.name, place: 'background', prompt: '', model: null, effort: null, worktree: false, todos: [] };
   var draft = {
-    spec: { laneId: lane.id, account: account.name, place: 'background', prompt: '', model: null, effort: null, worktree: false, todos: [] },
+    spec: spec,
     does: 'Starts ' + account.name + ' in ' + lane.callsign + ' in the background.',
     placeLabel: 'Background',
     harness: account.harness,
   };
+  // The places its chip switches it to (start.ts `newSessionPlaces`).
+  var inCodealong = 'Codealong runs ' + account.name + ' in ' + lane.callsign + '.';
+  draft.places = [
+    { place: 'background', label: 'Background', spec: spec, does: draft.does },
+    { place: 'codealong', label: 'Codealong', spec: Object.assign({}, spec, { place: 'codealong' }), does: inCodealong },
+  ];
   // The first start fails; the rest wait until the check answers them (`answer`).
   var starts = 0;
   var pending = null;
@@ -73,6 +81,18 @@
     return until(function () { return !!box(); }, 3000, 'no new session in the panel');
   };
   var rows = function () { return all('[role="listbox"] [role="option"]'); };
+  // Its place chip, and the place picked from its menu.
+  var placeChip = function () { return q('.ca-newsess .ca-composer-who .ca-modemenu-chip'); };
+  var placeSaid = function () { var c = placeChip() || q('.ca-newsess .ca-boxplace'); return c ? c.textContent.trim() : ''; };
+  var pickPlace = function (label) {
+    placeChip().click();
+    return until(function () { return all('.ca-newsess .ca-composer-who .ca-picker-opt').length > 0; }, 3000, 'the place chip opens nothing').then(function () {
+      var line = all('.ca-newsess .ca-composer-who .ca-picker-opt').filter(function (o) { return q('.ca-picker-title', o).textContent.trim() === label; })[0];
+      if (!line) throw new Error('no ' + label + ' among its places');
+      line.click();
+      return wait(100);
+    });
+  };
 
   say('new session check: waiting for Sessions');
   until(function () { return rows().length > 1; }, 20000, 'Sessions lists fewer than two rows')
@@ -84,8 +104,20 @@
     .then(function () {
       check('the cursor is in its box', document.activeElement === box(), document.activeElement && document.activeElement.className);
       check('it says what sending does', panel().textContent.indexOf(draft.does + ' Nothing starts until you send its first prompt.') >= 0, panel().textContent.slice(0, 300));
-      check('its box says where it runs', /Background/.test(q('.ca-newsess .ca-boxplace').textContent), q('.ca-newsess .ca-boxplace').textContent);
+      check('its box says where it runs, as a chip that switches it', !!placeChip() && placeSaid() === 'Background', placeSaid());
       check('Send is off while the box is empty', send().disabled, String(send().disabled));
+      return pickPlace('Codealong');
+    })
+    .then(function () {
+      check('a place picked there is where it starts now, and says so', placeSaid() === 'Codealong' && panel().textContent.indexOf(inCodealong + ' Nothing starts until you send its first prompt.') >= 0, placeSaid() + ' / ' + panel().textContent.slice(0, 200));
+      return showView('prs').then(function () { return showView('sessions'); }).then(function () { return until(function () { return !!box(); }, 3000, 'no new session after Sessions again'); });
+    })
+    .then(function () {
+      check('and still is after another view', placeSaid() === 'Codealong', placeSaid());
+      return pickPlace('Background');
+    })
+    .then(function () {
+      check('switched back, it starts in the background again', placeSaid() === 'Background' && panel().textContent.indexOf(draft.does) >= 0, placeSaid());
       return write(PROMPT);
     })
     .then(function () {
@@ -121,6 +153,7 @@
     .then(function () {
       check('back from another view mid-start, it still says it’s starting', /Starting/.test(note()) && box().readOnly && box().value === PROMPT, note() + ' / ' + box().value);
       check('with Send off', send().disabled, String(send().disabled));
+      check('and its place said, not switched, while it starts', !placeChip() && placeSaid() === 'Background', placeSaid());
       var before = calls('start_from_quick').length;
       key(box(), { key: 'Enter' });
       return wait(200).then(function () { check('and ⏎ starts nothing more', calls('start_from_quick').length === before, String(calls('start_from_quick').length - before)); });

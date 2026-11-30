@@ -1178,7 +1178,7 @@ export function App() {
   // A start the quick panel left for its first prompt (useNewSession.ts, newSession.ts): Sessions'
   // panel shows it in place of the selected row's until another row is picked, and once sent, until
   // the board lists the session it started, which then takes its place with the cursor in its box.
-  const { newShown, setNewShown, sendNew, openNew } = useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, setToast });
+  const { newShown, setNewShown, sendNew, placeNew, openNew } = useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, setToast });
   // A session you click in Sessions is one you mean to answer: the cursor goes to its panel's box,
   // once the click has given the list the keyboard, as a press does. The list's chords work from
   // the box too (`listChord`), and Escape in the box gives the list the keyboard back.
@@ -2234,6 +2234,7 @@ export function App() {
                   error={newShown.error}
                   started={!!newShown.started}
                   onSend={sendNew(newShown)}
+                  onPlace={placeNew(newShown)}
                   onClose={() => setNewShown(null)}
                 />
               )

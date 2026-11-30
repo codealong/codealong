@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forOpen, listedIn, newSessionAfter, newSessionDraft, showsStart, type NewSessionShown } from './newSession';
+import { forOpen, listedIn, newSessionAfter, newSessionDraft, showsStart, withNewPlace, type NewSessionShown } from './newSession';
 import * as fx from './testing/fixtures';
 
 const shown = (over: string | null): NewSessionShown => ({
@@ -42,6 +42,16 @@ describe('a new session waiting for its first prompt', () => {
     expect(forOpen(newer, 1, (x) => ({ ...x, error: 'late' }))).toBe(newer);
     expect(forOpen(null, 1, () => n)).toBeNull();
     expect(forOpen(n, 1, () => null)).toBeNull();
+  });
+
+  it('switches to another of its places with the start it would be there, and to no other', () => {
+    const { draft } = shown(null);
+    const there = { ...draft.spec, place: 'codealong' as const, model: 'opus' };
+    const switchable = { ...draft, places: [{ place: 'background' as const, label: 'Background', spec: draft.spec, does: draft.does }, { place: 'codealong' as const, label: 'Codealong', spec: there, does: 'Codealong runs work in feature.' }] };
+    expect(withNewPlace(switchable, 'codealong')).toEqual({ ...switchable, spec: there, does: 'Codealong runs work in feature.', placeLabel: 'Codealong' });
+    expect(withNewPlace(withNewPlace(switchable, 'codealong'), 'background')).toEqual(switchable);
+    expect(withNewPlace(switchable, 'terminal')).toBe(switchable);
+    expect(withNewPlace(draft, 'codealong')).toBe(draft);
   });
 
   it('finds the worktree that lists the session a send started', () => {

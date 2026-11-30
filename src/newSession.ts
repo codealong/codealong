@@ -22,9 +22,28 @@ export interface NewSession {
   does: string;
   placeLabel: string;
   harness: Harness | null;
+  /** The places its box's place chip switches it to before it's sent, this one among them
+   *  (start.ts `newSessionPlaces`); none where it can't be switched. */
+  places?: NewSessionPlace[];
   /** What it was started on, as written, when the quick panel started it on a prompt
    *  (`showsStart`): it's on its way as it opens, on `spec.prompt`. */
   sent?: string;
+}
+
+/** A place a new session can be switched to in its box, as its account offers it, with the start
+ *  it would be there and what sending does then. */
+export interface NewSessionPlace {
+  place: StartPlace;
+  label: string;
+  behind?: boolean;
+  spec: StartSpec;
+  does: string;
+}
+
+/** The new session switched to `place`, one of its places; as it was where that isn't one. */
+export function withNewPlace(draft: NewSession, place: StartPlace): NewSession {
+  const p = draft.places?.find((x) => x.place === place);
+  return p ? { ...draft, spec: p.spec, does: p.does, placeLabel: p.label } : draft;
 }
 
 /** Whether nothing of a session's own opens where it starts: in the background or in Codealong,
