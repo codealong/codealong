@@ -331,10 +331,12 @@ export function WorkingSetCanvas({
 
   // Keep MainPanel synchronized with the selected card, schedule hub, or multi-selection batch.
   const skipEmptySelect = useRef(false);
+  const lastFocusN = useRef<number | null>(null);
+  const focusPending = !!focus?.ids.length && focus.n !== lastFocusN.current;
   const selectionBatch = useMemo(() => resolveSelectionBatch(selection, refOf, scheduleOf), [selection, refOf, scheduleOf]);
   const batchKey = selectionBatchKey(selectionBatch);
   useEffect(() => {
-    if (!selectionBatch && skipEmptySelect.current) {
+    if (!selectionBatch && (skipEmptySelect.current || focusPending)) {
       skipEmptySelect.current = false;
       return;
     }
@@ -353,13 +355,14 @@ export function WorkingSetCanvas({
     lastBoardId.current = board?.id;
     setSelection(new Set());
     setSelectedClusterId(null);
-    if (!batchKey && !focus?.ids.length) onSelect(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to board switches; batchKey/focus are read for the transition
+    if (!batchKey && !focusPending) onSelect(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to board switches; batchKey/focusPending are read for the transition
   }, [board?.id, onSelect]);
 
   // Honor explicit focus requests (history navigation, schedule run clicks, Show on board).
   useEffect(() => {
     if (!focus || focus.ids.length === 0) return;
+    lastFocusN.current = focus.n;
     onFocused?.(focus.n);
     const present = focus.ids.filter((id) => nodeById.has(id));
     if (present.length === 0) return;
