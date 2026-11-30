@@ -303,6 +303,12 @@ pub struct Nudger {
     /// first, and each was told as news: a session was told the same approval twice a minute
     /// apart (2026-11-23). Kept while the PR is approved, or nothing has happened on it since.
     approvals: HashMap<(String, String), i64>,
+    /// How far each session has read the reviews and comments on each PR (`read_through`), by PR
+    /// and session: a job reads from no earlier. The board's `updatedAt` lags what a job reads
+    /// from GitHub, so a comment that came while a job for an earlier update waited its quiet
+    /// window was told by that job, then again by the job for the update it made itself: a session
+    /// was told the same comment twice a minute apart (2026-11-30). Kept while the PR is listed.
+    read: HashMap<(String, String), i64>,
     /// When to look again for a merge nudge settling after a turn, or a coalescing burst, though
     /// no board comes, and the wake already asked for (`wake`), as `helpers::Reporter` does.
     look_again: Option<i64>,
@@ -419,6 +425,7 @@ impl Nudger {
         // hasn't caught up with yet still stands.
         let listed: HashMap<String, &PrItem> = board.prs.iter().map(|p| (crate::prlinks::pr_key(&p.key), p)).collect();
         self.approvals.retain(|(pr, _), at| listed.get(pr).is_some_and(|p| p.state == PrState::Approved || p.updated_at <= *at));
+        self.read.retain(|(pr, _), _| listed.contains_key(pr));
         self.more(board, now)
     }
 
@@ -489,7 +496,10 @@ impl Nudger {
                 }
             }
             busy.insert(s.clone());
-            let why = std::mem::take(&mut o.why);
+            let mut why = std::mem::take(&mut o.why);
+            if let (Some(since), Some(read)) = (why.since, self.read.get(&(pr_key.clone(), s.clone()))) {
+                why.since = Some(since.max(*read));
+            }
             o.first_owed_at = 0;
             o.last_owed_at = 0;
             o.sending = Some(why.clone());
@@ -591,17 +601,26 @@ impl Nudger {
             to.merge_waited |= o.merge_waited;
             to.merge_settled_at = to.merge_settled_at.or(o.merge_settled_at);
         }
-        // The copy has the conversation it was told an approval in.
-        let told: Vec<(String, i64)> = self.approvals.iter().filter(|((_, s), _)| s == from).map(|((pr, _), at)| (pr.clone(), *at)).collect();
-        for (pr, at) in told {
-            self.approvals.remove(&(pr.clone(), from.to_string()));
-            self.approvals.insert((pr, copy.to_string()), at);
+        // The copy has the conversation it was told an approval, and what it read, in.
+        for map in [&mut self.approvals, &mut self.read] {
+            let told: Vec<(String, i64)> = map.iter().filter(|((_, s), _)| s == from).map(|((pr, _), at)| (pr.clone(), *at)).collect();
+            for (pr, at) in told {
+                map.remove(&(pr.clone(), from.to_string()));
+                map.insert((pr, copy.to_string()), at);
+            }
         }
     }
 
     /// `job`'s message told its session the PR was approved, at `now` (ms).
     pub fn told_approval(&mut self, job: &Job, now: i64) {
         self.approvals.insert((crate::prlinks::pr_key(&job.pr.key), job.session.clone()), now);
+    }
+
+    /// `job` went, having read its PR's reviews and comments up to `at` (ms, the newest of them):
+    /// what it told, and what it left out, isn't news to its session again (`read`).
+    pub fn read_through(&mut self, job: &Job, at: i64) {
+        let read = self.read.entry((crate::prlinks::pr_key(&job.pr.key), job.session.clone())).or_default();
+        *read = (*read).max(at);
     }
 }
 
@@ -1018,6 +1037,7 @@ fn send_all_with(
             // One that falls over is told as failed, so its session isn't left waiting on a send
             // that never says how it went.
             let mut told_approval = false;
+            let mut read_to = None;
             let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if job.why.ended == Some(PrState::Merged) && !job.user_merged && knows_merged(&job) {
                     job.why.ended = None;
@@ -1026,6 +1046,7 @@ fn send_all_with(
                     return Ok(None);
                 }
                 let detail = job.why.since.map(|since| details.entry((job.pr.key.clone(), since)).or_insert_with(|| read(&job.pr)).as_ref().map_err(String::as_str));
+                read_to = detail.and_then(|r| r.ok()).and_then(|d| d.reviews.iter().filter_map(|r| r.at).chain(d.comments.iter().filter_map(|c| c.at)).max());
                 let (allowed_bots, ignored_comments) = filter_for(&job, detail.and_then(|r| r.ok()));
                 message_news_filtered(&job, detail, login.as_deref(), &allowed_bots, &ignored_comments).and_then(|news| match news {
                     Some((text, approval)) => match triage(&job, text) {
@@ -1046,6 +1067,9 @@ fn send_all_with(
                 let again = nudger.told(&job, went.is_ok(), at);
                 if told_approval && went.is_ok() {
                     nudger.told_approval(&job, at);
+                }
+                if let Some(read_to) = read_to.filter(|_| went.is_ok()) {
+                    nudger.read_through(&job, read_to);
                 }
                 if let Some(copy) = &copy {
                     nudger.went_on_as(&job.session, copy, at);
@@ -1748,6 +1772,34 @@ mod tests {
         assert!(went.len() == 1 && went[0].contains("- ken approved it.\n"), "{went:?}");
         assert_eq!(sent_through(&nudger, at(PrState::Open, NOW - 5_000), &none, NOW + 30_000), Vec::<String>::new());
         assert_eq!(sent_through(&nudger, at(PrState::Approved, NOW - 5_000), &none, NOW + 60_000), Vec::<String>::new());
+    }
+
+    /// The board's `updatedAt` lags what a job reads from GitHub: a comment that came while the
+    /// job for an earlier update (a review you asked for) waited is told by that job, and not again
+    /// by the job for the update the comment made, a board later (told twice a minute apart,
+    /// 2026-11-30). What a send that failed read is told when it's tried again.
+    #[test]
+    fn a_comment_read_ahead_of_the_board_is_told_once() {
+        let open = pr("o/r#1", PrState::Open, &[A]);
+        let at = |updated_at: i64| board(vec![PrItem { updated_at, ..open.clone() }], vec![live(A)]);
+        let ken = comment("c1", "ken", "The finding is fixed.", UPDATED + 20, None, false);
+        let read = detail(vec![], vec![ken.clone()]);
+        let nudger = Mutex::new(Nudger::default());
+        sent_through(&nudger, at(UPDATED), &read, NOW);
+        let went = sent_through(&nudger, at(UPDATED + 10), &read, NOW);
+        assert!(went.len() == 1 && went[0].contains("- ken commented: “The finding is fixed.”\n"), "{went:?}");
+        assert_eq!(sent_through(&nudger, at(UPDATED + 20), &read, NOW + 60_000), Vec::<String>::new());
+        // What comes after is news, and only it.
+        let ana = comment("c2", "ana", "One more thing.", UPDATED + 30, None, false);
+        let went = sent_through(&nudger, at(UPDATED + 30), &detail(vec![], vec![ana, ken]), NOW + 120_000);
+        assert!(went.len() == 1 && went[0].contains("- ana commented: “One more thing.”\n") && !went[0].contains("ken"), "{went:?}");
+
+        let nudger = Mutex::new(Nudger::default());
+        sent_through(&nudger, at(UPDATED), &read, NOW);
+        let jobs = nudger.lock().unwrap().due(&at(UPDATED + 10), NOW);
+        assert!(send_all(&Handle::over(at(UPDATED + 10)), &nudger, jobs, |_| Ok(read.clone()), |_| false, |_, _| Err("busy".into()), |_, _, _| Ok(()), || NOW).is_err());
+        let went = sent_through(&nudger, at(UPDATED + 20), &read, NOW + 60_000);
+        assert!(went.len() == 1 && went[0].contains("- ken commented: “The finding is fixed.”\n"), "{went:?}");
     }
 
     /// An approval on a PR that has merged is no news: the session merged it itself on
