@@ -156,7 +156,10 @@ export function RunButton({ text, block, place, onFailed }: { text: string; bloc
       onClick={(e) => {
         e.stopPropagation();
         const fresh = !!place.forceFresh || (!!place.reusing && e.altKey);
-        const at = fresh ? (place.freshFolder ?? place.folder) : place.folder;
+        // Send the session's worktree (or tool call's explicit folder) rather than the idle
+        // runner's last cwd: `dispatch_run` runs in the live runner shell's cwd regardless, and a
+        // deleted temp dir won't make `start_with` bail before reaching `dispatch_run` or fallback.
+        const at = place.freshFolder ?? place.folder;
         setState('going');
         onFailed(null);
         place.run(text, at, block, fresh).then(

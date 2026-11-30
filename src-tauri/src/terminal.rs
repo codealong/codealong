@@ -591,13 +591,22 @@ pub fn start_with(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title:
         // shell per session so `cd` and shell variables carry across steps.
         crate::terminal_runner::write_header(&d, &header_line(&run)).with_context(|| format!("writing {}", d.display()))?;
         if !fresh {
-            if let Some((term_id, started_at, folder)) = crate::terminals::dispatch_run(&run.session, &run.id, &d, &run.command) {
+            let d_rec = d.clone();
+            let base_run = run.clone();
+            if let Some((term_id, started_at, folder)) = crate::terminals::dispatch_run(&run.session, &run.id, &d, &run.command, move |tid, st, fld| {
+                let mut updated = base_run;
+                updated.own_terminal = Some(tid.to_string());
+                updated.shell_started_at = Some(st);
+                if !fld.is_empty() {
+                    updated.cwd = PathBuf::from(fld);
+                }
+                write_record(&d_rec, &updated).map_err(|e| e.to_string())
+            }) {
                 run.own_terminal = Some(term_id);
                 run.shell_started_at = Some(started_at);
                 if !folder.is_empty() {
                     run.cwd = PathBuf::from(folder);
                 }
-                std::fs::write(d.join(RECORD), serde_json::to_string_pretty(&run)?)?;
                 return Ok(run);
             }
         }
@@ -615,6 +624,7 @@ pub fn start_with(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title:
             control: control.clone(),
             token: token.clone(),
             active: Some(crate::terminal_runner::ActiveRun { id: run.id.clone(), dir: d.clone(), capturing: false }),
+            pending: Vec::new(),
         };
         let env = vec![
             (crate::terminal_runner::ENV_FIFO.into(), fifo.to_string_lossy().into_owned()),
@@ -622,13 +632,15 @@ pub fn start_with(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title:
             (crate::terminal_runner::ENV_SCRIPT.into(), script.to_string_lossy().into_owned()),
             (crate::terminal_runner::ENV_FIRST.into(), d.to_string_lossy().into_owned()),
         ];
+        // Leave the drawer tab open if the runner shell exits explicitly (`exit N` / `set -e`) so
+        // the user can still read its output and `exit N` badge before closing it.
         let opened = crate::terminals::open(crate::terminals::Open {
             session: run.session.clone(),
             folder: cwd.clone(),
             command: Some(crate::terminal_runner::START_CMD.to_string()),
             shown: Some(run.command.clone()),
             env,
-            close_on_exit: true,
+            close_on_exit: false,
             shell: Some(crate::terminal_runner::runner_shell()),
             runner: Some(state),
             ..Default::default()
@@ -637,7 +649,7 @@ pub fn start_with(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title:
             Ok(g) => {
                 run.own_terminal = Some(g.id);
                 run.shell_started_at = Some(g.started_at);
-                std::fs::write(d.join(RECORD), serde_json::to_string_pretty(&run)?)?;
+                write_record(&d, &run)?;
             }
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&control);
@@ -656,7 +668,7 @@ pub fn start_with(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title:
         match opened {
             Ok(g) => {
                 run.own_terminal = Some(g.id);
-                std::fs::write(d.join(RECORD), serde_json::to_string_pretty(&run)?)?;
+                write_record(&d, &run)?;
             }
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&d);
@@ -693,6 +705,19 @@ const TYPED: &str = " exec sh \"$CODEALONG_RUN/run.sh\"\n";
 const OWN_LINE: &str = "exec sh \"$CODEALONG_RUN/run.sh\"";
 /// A run's `terminal` when it runs in a terminal of Codealong's own.
 pub const OWN: &str = "Codealong";
+
+/// Writes `run.json` atomically via a temporary file and rename so concurrent `status()`/`list()`
+/// readers never observe a truncated file or a stale `shell_started_at`.
+fn write_record(d: &Path, run: &Run) -> Result<()> {
+    let tmp = d.join(format!("{RECORD}.new"));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    let mut f = os::files::create_mode(&mut opts, 0o600).open(&tmp)?;
+    f.write_all(serde_json::to_string_pretty(run)?.as_bytes())?;
+    drop(f);
+    std::fs::rename(&tmp, d.join(RECORD))?;
+    Ok(())
+}
 
 /// A run's folder, its wrapper closing the tab `closes_after` the command ends (zero: never).
 fn write_folder(d: &Path, run: &Run, closes_after: Duration) -> Result<()> {
@@ -1400,6 +1425,19 @@ pub fn close(id: &str) -> Result<String> {
     let s = status(id)?;
     if s.state == State::Starting {
         bail!("It hasn't started in its tab yet, so its tab stays.");
+    }
+    // A persistent runner tab is shared across runs: never hang up the live shell for a run that
+    // has already ended or while a different run is executing in it.
+    if let Some(own) = s.run.own_terminal.as_deref() {
+        match crate::terminals::runner_tab(own) {
+            crate::terminals::RunnerTab::Idle => bail!("That command already ended in your session's runner terminal, which stays open for later commands."),
+            crate::terminals::RunnerTab::Busy(active) if active != id => bail!("Another command is running in that terminal now, so it stays open."),
+            crate::terminals::RunnerTab::Busy(_) | crate::terminals::RunnerTab::Exited => {
+                crate::terminals::close(own).map_err(|e| anyhow!("{e}"))?;
+                return Ok("Closed its terminal in Codealong.".to_string());
+            }
+            crate::terminals::RunnerTab::NotRunner => {}
+        }
     }
     let d = run_folder(id)?;
     if taken(&d) {
@@ -2247,7 +2285,9 @@ mod tests {
             assert_eq!(crate::terminals::asking(&own), None, "the wrapper's offer");
             std::thread::sleep(Duration::from_millis(100));
         }
-        close(&run.id).expect("closed");
+        // Closing an already-ended run must not kill the shared idle persistent runner tab.
+        assert!(close(&run.id).unwrap_err().to_string().contains("runner terminal"));
+        crate::terminals::close(&own).expect("closed");
         TEST_RUNS.with(|r| *r.borrow_mut() = None);
     }
 
@@ -2322,14 +2362,30 @@ mod tests {
             status(id).unwrap()
         };
 
-        // Run 1: cd into `sub` and set a shell variable `D`.
+        // Run 1: cd into `sub`, set a shell variable `D`, enable `set -eu`, and verify runner
+        // control env vars are not leaked to child processes.
         let (id1, at1) = new_id();
-        let ask1 = Asked { id: id1, ask: Ask { session: session.into(), command: format!("cd {}\nD=kept-value\necho first-done", sh_quote(&sub.to_string_lossy())), cwd: scratch.to_path_buf(), token: None }, at: at1 };
+        let ask1 = Asked {
+            id: id1,
+            ask: Ask {
+                session: session.into(),
+                command: format!(
+                    "set -eu\ncd {}\nD=kept-value\nenv | grep '^CODEALONG_RUNNER_' || echo no-leaked-env\necho first-done",
+                    sh_quote(&sub.to_string_lossy())
+                ),
+                cwd: scratch.to_path_buf(),
+                token: None,
+            },
+            at: at1,
+        };
         let run1 = start(&ask1, &AppNames::default(), &[], "Walkthrough", true).expect("run 1");
         let term1 = run1.own_terminal.clone().expect("runner terminal");
         let s1 = wait_exited(&run1.id);
         assert_eq!((s1.state, s1.exit_code), (State::Exited, Some(0)));
-        assert!(output(&run1.id, 20, 0, None).unwrap().lines.iter().any(|(_, l)| l.contains("first-done")));
+        let out1 = output(&run1.id, 20, 0, None).unwrap();
+        assert!(out1.lines.iter().any(|(_, l)| l.contains("first-done")), "{out1:?}");
+        assert!(out1.lines.iter().any(|(_, l)| l.contains("no-leaked-env")), "runner env vars must be unset: {out1:?}");
+        assert!(!out1.lines.iter().any(|(_, l)| l.contains("CODEALONG_RUNNER_")), "{out1:?}");
 
         // Wait briefly for Glance to reflect idle + updated folder after `ca-end`.
         let waited = Instant::now();
@@ -2340,9 +2396,16 @@ mod tests {
         assert!(g1.runner && !g1.busy && g1.running);
         assert_eq!(g1.folder, sub_real.to_string_lossy());
 
-        // Run 2: no `cd`, reads `$D` and `pwd` — must reuse the same terminal and see both!
+        // Pasting into an idle runner tab returns `true` (silently ignored, never tripping
+        // TerminalController's unsafe-paste dialog loop) and doesn't feed stale text to Run 2.
+        assert_eq!(crate::terminals::paste(&term1, "line1\nline2\n".into(), false).unwrap(), true);
+        // Closing Run 1 must not kill the shared runner tab.
+        assert!(close(&run1.id).is_err());
+
+        // Run 2: runs a non-zero command first (`false`) proving `set -eu` from Run 1 was reset,
+        // then reads `$D` and `pwd` — must reuse the same terminal and see both!
         let (id2, at2) = new_id();
-        let ask2 = Asked { id: id2, ask: Ask { session: session.into(), command: "printf 'D=%s PWD=%s\\n' \"$D\" \"$(pwd -P)\"".into(), cwd: scratch.to_path_buf(), token: None }, at: at2 };
+        let ask2 = Asked { id: id2, ask: Ask { session: session.into(), command: "false\nprintf 'D=%s PWD=%s\\n' \"$D\" \"$(pwd -P)\"".into(), cwd: scratch.to_path_buf(), token: None }, at: at2 };
         let run2 = start(&ask2, &AppNames::default(), &[], "Walkthrough", true).expect("run 2");
         assert_eq!(run2.own_terminal.as_deref(), Some(term1.as_str()), "second run reuses the idle runner");
         let s2 = wait_exited(&run2.id);
@@ -2365,6 +2428,13 @@ mod tests {
         assert_eq!((s3.state, s3.exit_code), (State::Exited, Some(5)), "explicit exit inside runner captures exit status");
         let out3 = output(&run3.id, 20, 0, None).unwrap();
         assert!(out3.lines.iter().any(|(_, l)| l.contains("D=empty")), "{out3:?}");
+        // Runner tab stays open with `exit 5` so the user can read why it exited.
+        let waited = Instant::now();
+        while !crate::terminals::glances().get(session).is_some_and(|l| l.iter().any(|t| t.id == term3 && !t.running && t.exit == Some(5))) && waited.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let g3 = crate::terminals::glances().remove(session).and_then(|l| l.into_iter().find(|t| t.id == term3)).expect("ended runner tab stays visible");
+        assert!(!g3.running && g3.exit == Some(5));
 
         crate::terminals::close_session(session);
         TEST_RUNS.with(|r| *r.borrow_mut() = None);
