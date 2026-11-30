@@ -904,7 +904,7 @@ fn read_meta(store: &Path) -> Option<Meta> {
 /// (`{schemaVersion, createdAtMs, updatedAtMs, hasConversation, title, cwd, isSubagent}`,
 /// 2026.08.11 on): the folder it works in, which the database doesn't say, and whether it's a
 /// subagent's, which its own list of chats leaves out.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Sidecar {
     pub cwd: Option<String>,
     pub subagent: bool,
@@ -982,18 +982,65 @@ fn store_written(dir: &Path) -> Option<i64> {
     store.is_file().then(|| [&store, &wal].into_iter().filter_map(|p| crate::util::mtime_ms(p)).max()).flatten()
 }
 
-/// What each command line chat's database said (`read_meta`), by the chat's folder, with when
-/// the database was last written (`store_written`) when it was read. Opening a chat's database
-/// takes a millisecond or more, and every read of the chats opened each one the window holds:
-/// 124 of them took 135 to 550 ms on the engine's thread (2026-11-14), every couple of seconds
-/// while the app or a chat was writing.
-pub type Metas = HashMap<PathBuf, (i64, Meta)>;
+/// What reading the command line's chats keeps for the next read, by the chat's folder.
+///
+/// `read`: what each database said (`read_meta`), with when the database was last written
+/// (`store_written`) when it was read. Opening a chat's database takes a millisecond or more, and
+/// every read of the chats opened each one the window holds: 124 of them took 135 to 550 ms on
+/// the engine's thread (2026-11-14), every couple of seconds while the app or a chat was writing.
+///
+/// `located`: where each chat's records are (`Located`), for every chat, in the window or not.
+#[derive(Default)]
+pub struct Metas {
+    read: HashMap<PathBuf, (i64, Meta)>,
+    located: HashMap<PathBuf, Located>,
+}
+
+impl Metas {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// What a chat's `meta.json` says and where its transcript is, as of when its database and its
+/// `meta.json` were last written: looked for again only once either was written since. A chat
+/// without a folder in its `meta.json` (one from before 2026.08.11, or a subagent's, which has no
+/// `meta.json`) has its transcript searched for under every project's folder (`find_transcript`),
+/// and every read of the chats did that for each, though they're read again whenever the app
+/// writes its database, about once a minute while it's open: 34 such chats among 466 project
+/// folders took 40 ms of a 60 ms read, on the engine's thread, none written in ten days or more
+/// (2026-11-30).
+struct Located {
+    written: (i64, Option<i64>),
+    side: Sidecar,
+    /// The transcript the search found, for a chat without a folder.
+    found: Option<PathBuf>,
+}
+
+/// Where a chat's records are (`Located`): what was found before while nothing was written since,
+/// else looked for again. One with a folder has its transcript's path from it, there or not yet.
+fn locate(home: &Path, id: &str, dir: &Path, at: i64, was: Option<Located>) -> (Sidecar, Option<PathBuf>, Located) {
+    let written = (at, crate::util::mtime_ms(&dir.join("meta.json")));
+    let located = match was {
+        Some(l) if l.written == written => l,
+        _ => {
+            let side = read_sidecar(dir);
+            let found = if side.cwd.is_none() { find_transcript(home, id) } else { None };
+            Located { written, side, found }
+        }
+    };
+    let transcript = match located.side.cwd {
+        Some(_) => cli_transcript(home, id, &located.side),
+        None => located.found.clone(),
+    };
+    (located.side.clone(), transcript, located)
+}
 
 /// The command line's chats under `home`, written to since `since_ms` or in `keep`, newest
 /// first, but not subagents': each in the folder its `meta.json` says, which an older one has
 /// none of (`cli_cwd`). One a chat, however many folders have a copy (`cli_chat_dir`). A
-/// database not written since `metas` read it isn't opened again, and `metas` is left with the
-/// chats read this time.
+/// database not written since `metas` read it isn't opened again, nor its records looked for,
+/// and `metas` is left with the chats read this time.
 pub fn read_cli_chats(home: &Path, since_ms: i64, keep: &HashSet<String>, metas: &mut Metas) -> Vec<Chat> {
     let Ok(folders) = std::fs::read_dir(home.join("chats")) else { return Vec::new() };
     let mut latest: HashMap<String, (i64, PathBuf)> = HashMap::new();
@@ -1009,8 +1056,8 @@ pub fn read_cli_chats(home: &Path, since_ms: i64, keep: &HashSet<String>, metas:
     let mut read = Metas::new();
     for (id, (at, dir)) in latest {
         let store = dir.join(STORE_DB);
-        let side = read_sidecar(&dir);
-        let transcript = cli_transcript(home, &id, &side);
+        let (side, transcript, located) = locate(home, &id, &dir, at, metas.located.remove(&dir));
+        read.located.insert(dir.clone(), located);
         let files = [Some(store.clone()), Some(PathBuf::from(format!("{}-wal", store.display()))), transcript.clone()];
         let written = files.into_iter().flatten().filter_map(|p| crate::util::mtime_ms(&p)).max().unwrap_or(0);
         if written < since_ms && !keep.contains(&id) {
@@ -1019,13 +1066,13 @@ pub fn read_cli_chats(home: &Path, since_ms: i64, keep: &HashSet<String>, metas:
         if side.subagent {
             continue;
         }
-        let meta = match metas.remove(&dir) {
+        let meta = match metas.read.remove(&dir) {
             Some((was, meta)) if was == at => Some(meta),
             _ => read_meta(&store),
         };
         // A read that failed is tried again next time, written since or not.
         if let Some(meta) = &meta {
-            read.insert(dir.clone(), (at, meta.clone()));
+            read.read.insert(dir.clone(), (at, meta.clone()));
         }
         let meta = meta.unwrap_or_default();
         if meta.subagent {
@@ -3084,7 +3131,7 @@ mod tests {
         Connection::open(&store).unwrap().execute_batch("CREATE TABLE blobs (id TEXT, data BLOB);").unwrap();
         aged(100);
         assert_eq!(titles(&mut metas), [""]);
-        assert!(metas.is_empty());
+        assert!(metas.read.is_empty());
         named("First", 100);
         assert_eq!(titles(&mut metas), ["First"]);
         // Its time as before: what was read stands, unopened.
@@ -3094,7 +3141,42 @@ mod tests {
         assert_eq!(titles(&mut metas), ["Second"]);
         std::fs::remove_dir_all(&chat).unwrap();
         assert_eq!(titles(&mut metas), Vec::<String>::new());
-        assert!(metas.is_empty());
+        assert!(metas.read.is_empty() && metas.located.is_empty());
+    }
+
+    /// Where a chat's records are is looked for again only once its database or its `meta.json`
+    /// was written since (`Located`): a chat without a folder in a `meta.json` isn't searched for
+    /// under every project's folder at each read. One with a folder has its transcript from it,
+    /// as soon as it's there.
+    #[test]
+    fn a_command_line_chats_records_are_looked_for_again_only_once_written() {
+        let dir = crate::fixtures::scratch("cursor-located");
+        let home = dir.join(".cursor");
+        let aged = |p: &Path, secs: u64| std::fs::File::options().write(true).open(p).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_790_000_000 + secs)).unwrap();
+        let old = home.join("chats/d16e/old");
+        std::fs::create_dir_all(&old).unwrap();
+        Connection::open(old.join(STORE_DB)).unwrap().execute_batch(r#"CREATE TABLE meta (key TEXT, value TEXT); INSERT INTO meta VALUES ('0', '{"name":"Old"}');"#).unwrap();
+        aged(&old.join(STORE_DB), 100);
+        let transcript = |project: &str| {
+            let path = home.join("projects").join(project).join("agent-transcripts/old/old.jsonl");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "").unwrap();
+            aged(&path, 100);
+            path
+        };
+        let mut metas = Metas::new();
+        let mut read = || read_cli_chats(&home, 0, &HashSet::new(), &mut metas).into_iter().find(|c| c.id == "old").and_then(|c| c.transcript);
+        // From before 2026.08.11: no meta.json, so its transcript is searched for.
+        assert_eq!(read(), None);
+        let found = transcript("Users-me-projects-atlas");
+        assert_eq!(read(), None, "searched for again with nothing written");
+        aged(&old.join(STORE_DB), 200);
+        assert_eq!(read(), Some(found));
+        // A meta.json written since is read, and its folder's transcript is the one, once it's there.
+        std::fs::write(old.join("meta.json"), json!({ "cwd": "/Users/me/projects/kestrel" }).to_string()).unwrap();
+        assert_eq!(read(), None);
+        let own = transcript(&slug("/Users/me/projects/kestrel"));
+        assert_eq!(read(), Some(own));
     }
 
     /// `--resume <id>` in another folder than the chat's makes a new chat there under the same id,
@@ -3544,4 +3626,5 @@ mod tests {
         assert_eq!(asked_on("──────────────────\n $ ls\n Run this command?\n  → Skip (esc or n)\n"), None);
         assert_eq!(asked_on(""), None);
     }
+
 }
