@@ -314,16 +314,6 @@ export function WorkingSetCanvas({
     fitAll();
   }, [fitKey, graph.nodes.length, fitAll]);
 
-  // Clear selection (and any external schedule panel) when switching to another board.
-  const lastBoardId = useRef(board?.id);
-  useEffect(() => {
-    if (lastBoardId.current === board?.id) return;
-    lastBoardId.current = board?.id;
-    setSelection(new Set());
-    setSelectedClusterId(null);
-    onSelect(null);
-  }, [board?.id, onSelect]);
-
   const refOf = useCallback(
     (id: string): RefItem | null => {
       const node = nodeById.get(id);
@@ -354,6 +344,18 @@ export function WorkingSetCanvas({
   }, [batchKey, onSelect]);
 
   useEffect(() => () => onSelect(null), [onSelect]);
+
+  // Clear selection when switching boards; only call onSelect(null) directly when batchKey is
+  // already empty (e.g. after clear(true)) and no simultaneous focus request is selecting a card.
+  const lastBoardId = useRef(board?.id);
+  useEffect(() => {
+    if (lastBoardId.current === board?.id) return;
+    lastBoardId.current = board?.id;
+    setSelection(new Set());
+    setSelectedClusterId(null);
+    if (!batchKey && !focus?.ids.length) onSelect(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to board switches; batchKey/focus are read for the transition
+  }, [board?.id, onSelect]);
 
   // Honor explicit focus requests (history navigation, schedule run clicks, Show on board).
   useEffect(() => {
