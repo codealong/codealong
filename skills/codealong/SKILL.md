@@ -655,8 +655,11 @@ fine: those stay in your Bash tool.
 
 When it can wait for your user, write it instead as a code block whose first line starts with
 `!` (`! gcloud auth login`) and end your turn: in Codealong they run it with one click, or with
-`!` in your session's box, in a tab of theirs, and you get a message from them with what it
-printed once it ends.
+`!` in your session's box, and you get a message from them with the folder it ran in and what it
+printed once it ends. One-click Run starts in your session's worktree; in Codealong's own terminal
+it reuses one login shell per session so `cd` and shell variables carry across blocks, while
+external terminal apps open a fresh shell per block — include `cd <path>` when targeting another
+repo or checkout, and keep blocks self-contained when possible.
 
 ## Experiments
 

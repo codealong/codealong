@@ -956,11 +956,14 @@ and Copy for what you'd selected in it; in the peek, the notch, the waiting wind
 session, the session's own menu follows. Code blocks have Copy on hover, and a shell block in a
 reply (`bash`, `sh`, `zsh`…) or a command the agent ran has Run beside it: that runs the commands
 without their comments in a terminal under the session, or a new tab of your terminal app, where
-the session works or where the command ran, as `!` in the session's box does (*Replying*), and once they end the session is told what they
+the session works or where the command ran, as `!` in the session's box does (*Replying*), and once they end the session is told the folder they ran in and what they
 printed, whatever its harness: an agent that writes a command for you to run wants what it prints
-(a sign-in, a script it can't run itself). They run as a command in your terminal does (*Commands
-in your terminal*): in your login shell, the tab closing by itself a while after they end unless
-you press Return there for a shell. A block with no language counts as shell when each of its lines
+(a sign-in, a script it can't run itself). In Codealong's own terminal, consecutive Run clicks and
+`!` commands reuse one persistent login shell per session so `cd` and shell variables carry across
+steps (⌥-click Run to open a fresh tab in the session's worktree instead). In an external terminal
+app they run as a command in your terminal does (*Commands in your terminal*): in a fresh login
+shell, the tab closing by itself a while after they end unless you press Return there for a shell.
+A block with no language counts as shell when each of its lines
 starts with a command on your PATH (`git`, `npm`, `cd`…) or a script by its path from where it runs
 with arguments after it (`../scripts/deploy.mjs plan`, or `scripts/deploy.mjs plan` when the name
 is a script's or a program's in a `bin` folder), or when it's led by `!` as Claude Code's

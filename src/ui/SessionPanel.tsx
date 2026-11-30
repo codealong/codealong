@@ -42,7 +42,7 @@ import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { SNOOZE_CHORDS } from '../snooze';
 import type { Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
-import { besideOf, homeTerminalOf, setDrawer, useSessionView } from '../terminals';
+import { besideOf, homeTerminalOf, idleRunnerOf, setDrawer, useSessionView } from '../terminals';
 import { useSideAnswering } from '../side';
 import { SessionTerminal, SessionViewSwitch, showView } from './terminal/SessionTerminal';
 import { cardZoom, scaleOf } from '../zoom';
@@ -475,13 +475,30 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const openIt = () => onOpen(s.openTarget);
   // Sending and marking seen go on to the next only from a session that waits on you itself.
   const goesOn = queue?.waiting !== false && queue?.next;
-  // Its shell blocks run in a tab of yours here, as `!` in its box does, so not for a session on
-  // another device, and the session is told what they printed.
+  // Its shell blocks run in a terminal of yours here, as `!` in its box does, so not for a session
+  // on another device, and the session is told what they printed. In Codealong's own terminal an
+  // idle runner tab is reused so `cd` and shell variables carry across steps.
   const folder = shortOf(s.key) ? null : runFolder(lane, s);
+  const runsOwn = apps.runIn !== 'terminal';
+  const idleRunner = runsOwn ? idleRunnerOf(terminals) : null;
+  const runFolderNow = folder === null ? null : (idleRunner?.folder || folder);
   // The box goes under the conversation unless the session's device can't be reached from here.
   const replies = !device || (device.online && device.remoteControl);
   const key = s.key;
-  const run = useMemo(() => (folder === null ? undefined : { folder, terminal, run: (command: string, at: string, block: boolean) => runCommand(key, at, command, block) }), [folder, terminal, key]);
+  const run = useMemo(
+    () =>
+      folder === null || runFolderNow === null
+        ? undefined
+        : {
+            folder: runFolderNow,
+            freshFolder: folder,
+            own: runsOwn,
+            reusing: !!idleRunner,
+            terminal,
+            run: (command: string, at: string, block: boolean, fresh = false) => runCommand(key, at, command, block, fresh),
+          },
+    [folder, runFolderNow, runsOwn, idleRunner, terminal, key],
+  );
   // Moving or handing off to another account asks first in a quick confirmation modal
   // (MoveAccount.tsx), from the account/model selector or from Move… on a header banner.
   const moves = header.actions?.moveAccounts;
@@ -561,8 +578,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               session={copy?.session ?? s}
               terminal={terminal}
               deviceName={device?.name}
-              runIn={folder ?? undefined}
-              runsUnder={apps.runIn !== 'terminal'}
+              runIn={runFolderNow ?? undefined}
+              runsUnder={runsOwn}
               onOpen={openIt}
               autoFocus={autoFocus && !renaming}
               keys={keys}

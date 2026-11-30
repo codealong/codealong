@@ -174,6 +174,11 @@ pub struct Run {
     /// runs in Codealong.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_terminal: Option<String>,
+    /// When the runner shell process started, for a run executed inside a persistent runner
+    /// terminal (terminal_runner.rs), so `noted` verifies its pid against the shell's start time
+    /// rather than this run's `allowed_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_started_at: Option<i64>,
     pub asked_at: i64,
     pub allowed_at: i64,
     /// You ran it yourself for this session, with `!` in its box or Run on a block in its
@@ -544,13 +549,16 @@ fn base36(mut n: u64) -> String {
 
 // Starting a run.
 
-/// Opens a tab for an allowed request or a command you ran for a session (`reports`), and has it
-/// run the command there: its folder written, then a line typed into the new tab's shell that runs
-/// the wrapper. The tab goes beside the terminals in its folder's lanes
-/// (`board::terminal_neighbours`), named like a session's, and closes as
-/// `[apps] close_command_tabs_after` says once the command ends. A command you ran is told to its
+/// Opens a tab (or reuses the session's persistent runner terminal in Codealong) for an allowed
+/// request or a command you ran for a session (`reports`). A command you ran is told to its
 /// session once its caller hands the run to `report`.
 pub fn start(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title: &str, reports: bool) -> Result<Run> {
+    start_with(asked, apps, lanes, session_title, reports, false)
+}
+
+/// Like `start`, with `fresh` forcing a brand-new runner tab in `asked.ask.cwd` instead of
+/// reusing an idle persistent runner for the session.
+pub fn start_with(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title: &str, reports: bool, fresh: bool) -> Result<Run> {
     let cwd = &asked.ask.cwd;
     if !cwd.is_absolute() || !cwd.is_dir() {
         bail!("It would run in {}, which isn't there any more.", tilde(cwd));
@@ -568,6 +576,7 @@ pub fn start(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title: &str
         cwd: cwd.clone(),
         terminal: if own { OWN.to_string() } else { crate::launch::terminal_name(&apps.terminal_id) },
         own_terminal: None,
+        shell_started_at: None,
         asked_at: asked.at,
         allowed_at: now_ms(),
         reports,
@@ -577,6 +586,67 @@ pub fn start(asked: &Asked, apps: &AppNames, lanes: &[Lane], session_title: &str
     let minutes = cfg.as_ref().map_or(crate::config::CLOSE_COMMAND_TABS_AFTER, |c| c.apps.close_command_tabs_after);
     let use_tmux = cfg.as_ref().map_or(crate::config::TmuxUse::default(), |c| c.apps.tmux);
     write_folder(&d, &run, Duration::from_secs(u64::from(minutes) * 60)).with_context(|| format!("writing {}", d.display()))?;
+    if own && reports {
+        // User-initiated runs (Play on a code block, `!` in the box) share one persistent login
+        // shell per session so `cd` and shell variables carry across steps.
+        crate::terminal_runner::write_header(&d, &header_line(&run)).with_context(|| format!("writing {}", d.display()))?;
+        if !fresh {
+            if let Some((term_id, started_at, folder)) = crate::terminals::dispatch_run(&run.session, &run.id, &d, &run.command) {
+                run.own_terminal = Some(term_id);
+                run.shell_started_at = Some(started_at);
+                if !folder.is_empty() {
+                    run.cwd = PathBuf::from(folder);
+                }
+                std::fs::write(d.join(RECORD), serde_json::to_string_pretty(&run)?)?;
+                return Ok(run);
+            }
+        }
+        let control = runs_dir().join(crate::terminal_runner::RUNNERS_DIR).join(&run.id);
+        let (fifo, script) = match crate::terminal_runner::setup(&control) {
+            Ok(pair) => pair,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&control);
+                let _ = std::fs::remove_dir_all(&d);
+                return Err(e);
+            }
+        };
+        let token = crate::terminal_runner::new_token();
+        let state = crate::terminal_runner::RunnerState {
+            control: control.clone(),
+            token: token.clone(),
+            active: Some(crate::terminal_runner::ActiveRun { id: run.id.clone(), dir: d.clone(), capturing: false }),
+        };
+        let env = vec![
+            (crate::terminal_runner::ENV_FIFO.into(), fifo.to_string_lossy().into_owned()),
+            (crate::terminal_runner::ENV_TOKEN.into(), token),
+            (crate::terminal_runner::ENV_SCRIPT.into(), script.to_string_lossy().into_owned()),
+            (crate::terminal_runner::ENV_FIRST.into(), d.to_string_lossy().into_owned()),
+        ];
+        let opened = crate::terminals::open(crate::terminals::Open {
+            session: run.session.clone(),
+            folder: cwd.clone(),
+            command: Some(crate::terminal_runner::START_CMD.to_string()),
+            shown: Some(run.command.clone()),
+            env,
+            close_on_exit: true,
+            shell: Some(crate::terminal_runner::runner_shell()),
+            runner: Some(state),
+            ..Default::default()
+        });
+        match opened {
+            Ok(g) => {
+                run.own_terminal = Some(g.id);
+                run.shell_started_at = Some(g.started_at);
+                std::fs::write(d.join(RECORD), serde_json::to_string_pretty(&run)?)?;
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&control);
+                let _ = std::fs::remove_dir_all(&d);
+                bail!("{e}");
+            }
+        }
+        return Ok(run);
+    }
     if own {
         // The wrapper is the terminal's process, as it's a tab's shell in your terminal app: the
         // run's folder, what it printed and how it ended are kept the same way, and the terminal
@@ -656,16 +726,20 @@ fn write_folder(d: &Path, run: &Run, closes_after: Duration) -> Result<()> {
 /// from its file, so nothing in it is quoted twice, and runs a command at a time as typed lines
 /// do: zsh parses all of an `eval`'s text first, so an alias one line defines wouldn't work on the
 /// next.
-pub fn wrapper(d: &Path, run: &Run, closes_after: Duration) -> String {
-    let d = sh_quote(&d.to_string_lossy());
+fn header_line(run: &Run) -> String {
     let title = run.session_title.trim();
-    let says = sh_quote(&match (run.session.is_empty(), run.reports, title.is_empty()) {
+    match (run.session.is_empty(), run.reports, title.is_empty()) {
         (true, _, _) => "Codealong runs this as you asked:".to_string(),
         (false, true, true) => "Codealong runs this as you asked; what it prints goes to the session when it ends:".to_string(),
         (false, true, false) => format!("Codealong runs this for {title}, as you asked; what it prints goes to it when it ends:"),
         (false, false, true) => "Codealong runs this for an agent, as you allowed:".to_string(),
         (false, false, false) => format!("Codealong runs this for {title}, as you allowed:"),
-    });
+    }
+}
+
+pub fn wrapper(d: &Path, run: &Run, closes_after: Duration) -> String {
+    let d = sh_quote(&d.to_string_lossy());
+    let says = sh_quote(&header_line(run));
     let secs = closes_after.as_secs();
     let (ended, closer, kept) = if secs == 0 {
         (sh_quote("Press Return for a shell in this tab."), String::new(), String::new())
@@ -727,6 +801,7 @@ fn in_words(secs: u64) -> String {
 
 /// Removes the folders of runs that ended more than a week ago.
 pub fn prune(now: i64) {
+    crate::terminal_runner::prune_stale(&runs_dir(), &crate::terminals::runner_controls());
     let Ok(entries) = std::fs::read_dir(runs_dir()) else { return };
     for e in entries.flatten() {
         let d = e.path();
@@ -734,7 +809,7 @@ pub fn prune(now: i64) {
         let old = match status(id) {
             // Its wrapper may wait for Return still, in a tab left open: it hands the tab over
             // through this folder.
-            Ok(s) => s.state != State::Running && s.ended_at.unwrap_or(s.run.allowed_at) < now - KEEP_MS && noted(&d, PIDS, 0, s.run.allowed_at) == Noted::Gone,
+            Ok(s) => s.state != State::Running && s.ended_at.unwrap_or(s.run.allowed_at) < now - KEEP_MS && noted(&d, PIDS, 0, s.run.shell_started_at.unwrap_or(s.run.allowed_at)) == Noted::Gone,
             // A folder its record never made it into.
             Err(_) => modified(&d).is_some_and(|m| m < now - KEEP_MS),
         };
@@ -805,13 +880,17 @@ fn noted(d: &Path, file: &str, field: usize, since: i64) -> Noted {
 }
 
 pub fn status(id: &str) -> Result<RunStatus> {
-    let run = record(id)?;
+    let mut run = record(id)?;
     let d = run_folder(id)?;
+    if let Some(actual) = crate::terminal_runner::recorded_cwd(&d) {
+        run.cwd = actual;
+    }
+    let since = run.shell_started_at.unwrap_or(run.allowed_at);
     let exit = std::fs::read_to_string(d.join(EXIT)).ok().and_then(|t| t.trim().parse::<i32>().ok());
     let (state, ended_at) = match exit {
         Some(_) => (State::Exited, modified(&d.join(EXIT))),
         None if !d.join(PIDS).exists() => (State::Starting, None),
-        None if noted(&d, PIDS, 0, run.allowed_at) != Noted::Gone => (State::Running, None),
+        None if noted(&d, PIDS, 0, since) != Noted::Gone => (State::Running, None),
         // It may have ended between the two looks.
         None => match std::fs::read_to_string(d.join(EXIT)).ok().and_then(|t| t.trim().parse::<i32>().ok()) {
             Some(code) => return Ok(RunStatus { run, state: State::Exited, exit_code: Some(code), ended_at: modified(&d.join(EXIT)) }),
@@ -1205,6 +1284,11 @@ const REPORT_LINE_CHARS: usize = 400;
 /// your name: a prompt that opens so is no reply of yours to the agent (stance.rs `by_rule`).
 pub const RAN_IT: &str = "I ran this in my terminal:";
 
+/// Whether a prompt was written by `report_text`, with or without the folder it ran in.
+pub fn is_ran_it(text: &str) -> bool {
+    text.starts_with(RAN_IT) || text.starts_with("I ran this in my terminal (in ")
+}
+
 /// Tells each run's session what it printed once it ends, for as long as the app runs: the runs
 /// started since (`report`), and those that ended, or were still running, while the app was closed
 /// or relaunching. `tell` sends the words to the session, as yours, once `ready` says the board has
@@ -1258,7 +1342,8 @@ pub fn report_text(s: &RunStatus, printed: &Output) -> String {
         _ => format!(". What it printed:\n\n{}", fenced(&lines.join("\n"))),
     };
     let more = if lines.len() < printed.total || printed.cut || clipped { format!("\n\nAll of it: `codealong terminal read {} --lines 2000`.", s.run.id) } else { String::new() };
-    format!("{RAN_IT}\n\n{}\n\n{ended}{what}{more}", fenced(&s.run.command))
+    let head = if s.run.cwd.as_os_str().is_empty() { RAN_IT.to_string() } else { format!("I ran this in my terminal (in {}):", tilde(&s.run.cwd)) };
+    format!("{head}\n\n{}\n\n{ended}{what}{more}", fenced(&s.run.command))
 }
 
 /// Text in a code block whose fence no run of backticks in it closes.
@@ -1280,7 +1365,8 @@ pub fn stop(id: &str) -> Result<String> {
         State::Running => {}
     }
     let d = run_folder(id)?;
-    let shell = noted_pid(&d, SHELL, 0, s.run.allowed_at).ok_or_else(|| anyhow!("It's still starting in its tab; try again in a moment."))?;
+    let since = s.run.shell_started_at.unwrap_or(s.run.allowed_at);
+    let shell = noted_pid(&d, SHELL, 0, since).ok_or_else(|| anyhow!("It's still starting in its tab; try again in a moment."))?;
     let group = procs::foreground_group(shell).unwrap_or(shell);
     if let Err(e) = crate::os::procs::signal_group(group, crate::os::procs::Signal::Interrupt) {
         bail!("Couldn't interrupt it: {e}");
@@ -1319,7 +1405,8 @@ pub fn close(id: &str) -> Result<String> {
     if taken(&d) {
         bail!("{TAKEN}");
     }
-    let wrapper = noted_pid(&d, PIDS, 0, s.run.allowed_at).ok_or_else(|| anyhow!("Its tab is closed already."))?;
+    let since = s.run.shell_started_at.unwrap_or(s.run.allowed_at);
+    let wrapper = noted_pid(&d, PIDS, 0, since).ok_or_else(|| anyhow!("Its tab is closed already."))?;
     let tty = procs::tty(wrapper).ok_or_else(|| anyhow!("Its tab is closed already."))?;
     let tty_name = tty.to_string_lossy().trim_start_matches("/dev/").to_string();
     let listed = procs::run("ps", &["-t", &tty_name, "-o", "pid="], None, Duration::from_secs(10))?;
@@ -2188,8 +2275,9 @@ mod tests {
         assert!(tabs.iter().map(String::len).sum::<usize>() <= RENDERED_MOST + WIDEST + TOO_MUCH.len(), "{}", tabs.iter().map(String::len).sum::<usize>());
     }
 
-    /// What a session is told of a command you ran for it: the command, how it ended, the end of
-    /// what it printed in a block no backticks in it close, and where the rest is.
+    /// What a session is told of a command you ran for it: the command, the folder it ran in, how
+    /// it ended, the end of what it printed in a block no backticks in it close, and where the
+    /// rest is.
     #[test]
     fn a_session_is_told_what_a_run_of_yours_printed() {
         let run = Run { id: "run-abc".into(), command: "gcloud auth login".into(), reports: true, ..Default::default() };
@@ -2199,6 +2287,11 @@ mod tests {
             report_text(&status(State::Exited, Some(0)), &printed(&["You are now logged in as sam@example.com."], 1)),
             "I ran this in my terminal:\n\n```\ngcloud auth login\n```\n\nIt exited with status 0. What it printed:\n\n```\nYou are now logged in as sam@example.com.\n```"
         );
+        let in_dir = RunStatus { run: Run { cwd: crate::util::home().join("projects/app"), ..run.clone() }, state: State::Exited, exit_code: Some(0), ended_at: Some(1) };
+        assert!(report_text(&in_dir, &printed(&["ok"], 1)).starts_with("I ran this in my terminal (in ~/projects/app):\n\n```\ngcloud auth login\n```"));
+        assert!(is_ran_it(&report_text(&in_dir, &printed(&["ok"], 1))));
+        assert!(is_ran_it("I ran this in my terminal:\n\n```\nls\n```"));
+        assert!(!is_ran_it("I ran this in my terminal and it failed"));
         let text = report_text(&status(State::Exited, Some(1)), &printed(&["see ```this```", "error: denied"], 90));
         assert!(text.contains("It exited with status 1. The last 2 lines it printed:\n\n````\nsee ```this```\nerror: denied\n````"), "{text}");
         assert!(text.ends_with("All of it: `codealong terminal read run-abc --lines 2000`."), "{text}");
@@ -2207,6 +2300,74 @@ mod tests {
         assert!(text.contains(". What it printed:") && text.ends_with("All of it: `codealong terminal read run-abc --lines 2000`."), "a line cut short is read whole there: {text}");
         let text = report_text(&status(State::Ended, None), &Output::default());
         assert!(text.ends_with("It ended without an exit status (its tab was closed, or it was killed), printing nothing."), "{text}");
+    }
+
+    /// Consecutive user-initiated runs (`reports: true`) in Codealong's own terminal reuse one
+    /// persistent shell per session, preserving `cd` and shell variables across blocks, reporting
+    /// the updated cwd on the second run, and honoring `fresh: true` to open a new runner tab.
+    #[test]
+    #[cfg_attr(windows, ignore = "Codealong's own terminals aren't on Windows yet")]
+    fn persistent_runner_keeps_cwd_and_variables_across_runs() {
+        let scratch = crate::fixtures::scratch("terminal-persistent-runner");
+        let sub = scratch.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let sub_real = dunce::canonicalize(&sub).unwrap();
+        TEST_RUNS.with(|r| *r.borrow_mut() = Some(scratch.join("runs")));
+        let session = "test:own:persistent";
+        let wait_exited = |id: &str| {
+            let waited = Instant::now();
+            while !status(id).is_ok_and(|s| s.state == State::Exited) && waited.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            status(id).unwrap()
+        };
+
+        // Run 1: cd into `sub` and set a shell variable `D`.
+        let (id1, at1) = new_id();
+        let ask1 = Asked { id: id1, ask: Ask { session: session.into(), command: format!("cd {}\nD=kept-value\necho first-done", sh_quote(&sub.to_string_lossy())), cwd: scratch.to_path_buf(), token: None }, at: at1 };
+        let run1 = start(&ask1, &AppNames::default(), &[], "Walkthrough", true).expect("run 1");
+        let term1 = run1.own_terminal.clone().expect("runner terminal");
+        let s1 = wait_exited(&run1.id);
+        assert_eq!((s1.state, s1.exit_code), (State::Exited, Some(0)));
+        assert!(output(&run1.id, 20, 0, None).unwrap().lines.iter().any(|(_, l)| l.contains("first-done")));
+
+        // Wait briefly for Glance to reflect idle + updated folder after `ca-end`.
+        let waited = Instant::now();
+        while !crate::terminals::glances().get(session).is_some_and(|l| l.iter().any(|t| t.id == term1 && t.runner && !t.busy && t.folder == sub_real.to_string_lossy())) && waited.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let g1 = crate::terminals::glances().remove(session).and_then(|l| l.into_iter().find(|t| t.id == term1)).expect("runner glance");
+        assert!(g1.runner && !g1.busy && g1.running);
+        assert_eq!(g1.folder, sub_real.to_string_lossy());
+
+        // Run 2: no `cd`, reads `$D` and `pwd` — must reuse the same terminal and see both!
+        let (id2, at2) = new_id();
+        let ask2 = Asked { id: id2, ask: Ask { session: session.into(), command: "printf 'D=%s PWD=%s\\n' \"$D\" \"$(pwd -P)\"".into(), cwd: scratch.to_path_buf(), token: None }, at: at2 };
+        let run2 = start(&ask2, &AppNames::default(), &[], "Walkthrough", true).expect("run 2");
+        assert_eq!(run2.own_terminal.as_deref(), Some(term1.as_str()), "second run reuses the idle runner");
+        let s2 = wait_exited(&run2.id);
+        assert_eq!((s2.state, s2.exit_code), (State::Exited, Some(0)));
+        assert_eq!(s2.run.cwd, sub_real, "status and report_text see the runner's actual cwd");
+        let out2 = output(&run2.id, 20, 0, None).unwrap();
+        assert!(out2.lines.iter().any(|(_, l)| l.contains(&format!("D=kept-value PWD={}", sub_real.display()))), "{out2:?}");
+
+        // Wait until runner is idle again, then `fresh: true` must open a separate runner tab in `scratch`.
+        let waited = Instant::now();
+        while !crate::terminals::glances().get(session).is_some_and(|l| l.iter().any(|t| t.id == term1 && !t.busy)) && waited.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let (id3, at3) = new_id();
+        let ask3 = Asked { id: id3, ask: Ask { session: session.into(), command: "printf 'D=%s\\n' \"${D:-empty}\"; exit 5".into(), cwd: scratch.to_path_buf(), token: None }, at: at3 };
+        let run3 = start_with(&ask3, &AppNames::default(), &[], "Walkthrough", true, true).expect("run 3");
+        let term3 = run3.own_terminal.clone().expect("fresh runner");
+        assert_ne!(term3, term1, "fresh: true opens a new runner tab");
+        let s3 = wait_exited(&run3.id);
+        assert_eq!((s3.state, s3.exit_code), (State::Exited, Some(5)), "explicit exit inside runner captures exit status");
+        let out3 = output(&run3.id, 20, 0, None).unwrap();
+        assert!(out3.lines.iter().any(|(_, l)| l.contains("D=empty")), "{out3:?}");
+
+        crate::terminals::close_session(session);
+        TEST_RUNS.with(|r| *r.borrow_mut() = None);
     }
 
     #[test]

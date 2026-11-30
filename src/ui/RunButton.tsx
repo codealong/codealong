@@ -12,6 +12,7 @@
 import { createContext, useEffect, useState } from 'react';
 import { shellCommands } from '../api';
 import { tildePath } from '../format';
+import { keysIn } from '../platform';
 import type { Lane, Session } from '../types';
 import { cx, Icon } from './primitives';
 import { errorText } from '../report';
@@ -20,11 +21,21 @@ import { errorText } from '../report';
  *  session's thread gives it to its code blocks; a session on another device has none, and its
  *  blocks no Run. `run` runs a command for the session in `folder`, the session told what it
  *  printed once it ends (api.ts `runCommand`): a `block`'s commands without their comments, or
- *  else one led by `!` as the session's box runs it. */
+ *  else one led by `!` as the session's box runs it. With `reusing`, an idle persistent runner
+ *  shell in Codealong's drawer takes the command (keeping `cd` and shell variables from earlier
+ *  steps), and ⌥-click starts a fresh tab in `freshFolder` instead. */
 export interface RunPlace {
   folder: string;
+  /** The session's worktree folder (or a tool call's own cwd), used when opening a fresh tab. */
+  freshFolder?: string;
+  /** True when `[apps] run_in` keeps runs in Codealong's own drawer. */
+  own?: boolean;
+  /** True when an idle persistent runner tab is ready to take the next click. */
+  reusing?: boolean;
+  /** Always start in a fresh tab (e.g. re-running a tool call recorded in a different folder). */
+  forceFresh?: boolean;
   terminal: string;
-  run: (command: string, folder: string, block: boolean) => Promise<string>;
+  run: (command: string, folder: string, block: boolean, fresh?: boolean) => Promise<string>;
 }
 
 export const RunContext = createContext<RunPlace | null>(null);
@@ -112,6 +123,18 @@ export function useShellCommands(wanted: boolean): ReadonlySet<string> | null {
   return known;
 }
 
+export function runButtonTitle(place: Pick<RunPlace, 'folder' | 'freshFolder' | 'own' | 'reusing' | 'terminal'>): string {
+  const here = tildePath(place.folder);
+  if (place.own) {
+    if (place.reusing) {
+      const fresh = tildePath(place.freshFolder ?? place.folder);
+      return keysIn(`Run in Codealong’s terminal in ${here} (⌥-click for a new tab in ${fresh}), as you: the session is told what it prints once it ends`);
+    }
+    return `Run in Codealong’s terminal in ${here}, as you: the session is told what it prints once it ends`;
+  }
+  return `Run in a new ${place.terminal} tab in ${here}, as you: the session is told what it prints once it ends`;
+}
+
 /** Run for a block, in `place`'s folder: the session's, or the one its command ran in. `block`
  *  as `RunPlace.run` takes it. */
 export function RunButton({ text, block, place, onFailed }: { text: string; block: boolean; place: RunPlace; onFailed: (why: string | null) => void }) {
@@ -121,8 +144,8 @@ export function RunButton({ text, block, place, onFailed }: { text: string; bloc
     const id = window.setTimeout(() => setState(null), 1500);
     return () => window.clearTimeout(id);
   }, [state]);
-  const title = `Run in a new ${place.terminal} tab in ${tildePath(place.folder)}, as you: the session is told what it prints once it ends`;
-  const doneTitle = `Running in ${place.terminal}: the session is told what it prints once it ends`;
+  const title = runButtonTitle(place);
+  const doneTitle = place.own ? 'Running in Codealong’s terminal: the session is told what it prints once it ends' : `Running in ${place.terminal}: the session is told what it prints once it ends`;
   return (
     <button
       type="button"
@@ -132,9 +155,11 @@ export function RunButton({ text, block, place, onFailed }: { text: string; bloc
       disabled={state === 'going'}
       onClick={(e) => {
         e.stopPropagation();
+        const fresh = !!place.forceFresh || (!!place.reusing && e.altKey);
+        const at = fresh ? (place.freshFolder ?? place.folder) : place.folder;
         setState('going');
         onFailed(null);
-        place.run(text, place.folder, block).then(
+        place.run(text, at, block, fresh).then(
           () => setState('done'),
           (err: unknown) => {
             setState(null);

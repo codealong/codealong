@@ -380,13 +380,14 @@ export async function openPrFile(ask: PrFileAsk): Promise<void> {
   await invoke('open_pr_file', { ask });
 }
 
-/** Runs a command for a session in a new tab of your terminal in `folder`, as you, and has the
- *  session told what it printed once it ends (actions.rs `run_command`): one led by `!` as its box
- *  takes one, run as typed, or with `block` a shell block from its conversation, run without its
- *  comments (runcode.rs). Resolves with how it went, in a sentence. */
-export async function runCommand(key: string, folder: string, text: string, block = false): Promise<string> {
+/** Runs a command for a session in Codealong's terminal (reusing its idle runner unless `fresh`)
+ *  or a new tab of your terminal in `folder`, as you, and has the session told what it printed
+ *  once it ends (actions.rs `run_command`): one led by `!` as its box takes one, run as typed, or
+ *  with `block` a shell block from its conversation, run without its comments (runcode.rs).
+ *  Resolves with how it went, in a sentence. */
+export async function runCommand(key: string, folder: string, text: string, block = false, fresh = false): Promise<string> {
   if (!inTauri) throw new Error('Running a command needs the app.');
-  return invoke<string>('run_command', { key, folder, text, block });
+  return invoke<string>('run_command', { key, folder, text, block, fresh });
 }
 
 /** What a new terminal's shell takes as a command's first word: the programs on its PATH and a

@@ -38,6 +38,10 @@ function stateOf(t: TerminalGlance): { word: string; tone: 'quiet' | 'busy' | 'a
   if (!t.running) return { word: t.exit === 0 ? 'done' : `exit ${t.exit ?? '?'}`, tone: t.exit === 0 ? 'ended' : 'failed' };
   if (t.asks) return { word: 'needs input', tone: 'asks' };
   if (t.program) return { word: t.program, tone: 'busy' };
+  if (t.runner) {
+    if (t.busy) return { word: 'running', tone: 'busy' };
+    if (t.exit !== undefined) return { word: t.exit === 0 ? 'done' : `exit ${t.exit}`, tone: t.exit === 0 ? 'ended' : 'failed' };
+  }
   return null;
 }
 
@@ -56,17 +60,21 @@ export function TerminalDrawer({ session, folder, terminals, onLeave }: Terminal
     if (drawer.active && !terminals.some((t) => t.id === drawer.active)) setDrawer(sessionKey, { active: terminals[terminals.length - 1]?.id ?? null });
   }, [drawer.active, terminals, sessionKey]);
 
-  // One that opens while the session is shown (Run on a command, an agent's you allowed) shows
-  // itself, leaving the keyboard where it was (no `focusAt`: a terminal mounted with one takes the
-  // keyboard, and the drawer's last one would stand); those it had when it was shown stay as they
-  // were.
-  const seen = useRef<Set<string> | null>(null);
+  // One that opens while the session is shown (Run on a command, an agent's you allowed) or a
+  // reused runner that starts a new command shows itself, leaving the keyboard where it was (no
+  // `focusAt`: a terminal mounted with one takes the keyboard, and the drawer's last one would
+  // stand); those it had when it was shown stay as they were.
+  const seen = useRef<Map<string, number> | null>(null);
   useEffect(() => {
-    const now = new Set(terminals.map((t) => t.id));
+    const now = new Map(terminals.map((t) => [t.id, t.runAt ?? 0]));
     if (seen.current) {
-      const fresh = terminals.filter((t) => !seen.current?.has(t.id) && Date.now() - t.startedAt < 15_000);
+      const fresh = terminals.filter((t) => {
+        const prev = seen.current?.get(t.id);
+        if (prev === undefined) return Date.now() - t.startedAt < 15_000;
+        return !!t.runAt && t.runAt > prev && Date.now() - t.runAt < 15_000;
+      });
       const last = fresh[fresh.length - 1];
-      if (last && drawerOf(sessionKey).active !== last.id) setDrawer(sessionKey, { open: true, active: last.id, focusAt: 0 });
+      if (last && (drawerOf(sessionKey).active !== last.id || !drawerOf(sessionKey).open)) setDrawer(sessionKey, { open: true, active: last.id, focusAt: 0 });
     }
     seen.current = now;
   }, [terminals, sessionKey]);

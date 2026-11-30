@@ -304,6 +304,7 @@ pub mod params {
     /// `session-run-command`: the command, led by `!` as the session's box takes one, or with
     /// `block` a shell block from its conversation, whose own `!` is the shell's and whose
     /// comments are left out. It runs in `folder`, or with none the folder the session works in.
+    /// With `fresh`, opens a new runner tab in `folder` instead of reusing an idle runner shell.
     #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
     #[serde(default)]
     pub struct RunCommand {
@@ -313,6 +314,8 @@ pub mod params {
         #[serde(skip_serializing_if = "String::is_empty")]
         pub folder: String,
         pub block: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        pub fresh: bool,
     }
 
     /// `session-model`: the model, as its account's list names it (`opus`, `haiku[1m]`).

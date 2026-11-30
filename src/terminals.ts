@@ -95,6 +95,17 @@ export function besideOf(terminals: readonly TerminalGlance[]): TerminalGlance[]
   return terminals.filter((t) => !t.hosts);
 }
 
+/** The idle persistent runner terminal that the next Run click or `!` command will reuse for this
+ *  session (newest first, matching `terminals::dispatch_run`), or null when a new tab will open. */
+export function idleRunnerOf(terminals: readonly TerminalGlance[] | undefined): TerminalGlance | null {
+  if (!terminals) return null;
+  for (let i = terminals.length - 1; i >= 0; i--) {
+    const t = terminals[i];
+    if (t.runner && t.running && !t.busy && !t.hosts) return t;
+  }
+  return null;
+}
+
 /** Every terminal the board lists, whoever's it is. */
 export function allTerminals(byKey: Record<string, TerminalGlance[]> | undefined): TerminalGlance[] {
   return Object.values(byKey ?? {}).flat();

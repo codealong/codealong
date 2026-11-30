@@ -904,7 +904,7 @@ fn run_command(engine: &Handle, c: &Call) -> Result<Value, String> {
     let cwd = if p.folder.is_empty() { folder } else { p.folder };
     let (id, at) = crate::terminal::new_id();
     let asked = crate::terminal::Asked { id, ask: crate::terminal::Ask { session: key.to_string(), command, cwd: cwd.into(), ..Default::default() }, at };
-    let run = crate::terminal::start(&asked, &apps, &lanes, &title, true).map_err(words)?;
+    let run = crate::terminal::start_with(&asked, &apps, &lanes, &title, true, p.fresh).map_err(words)?;
     // The session waits on it meanwhile, unless what it prints can't be sent to it.
     let told = cfg().is_ok_and(|cfg| crate::send::takes_unattended(&engine.board(), &cfg, key));
     crate::terminal::report(&run, told);

@@ -58,7 +58,11 @@ export function CodeBlock({ text, className, run, children }: { text: string; cl
   const place = useContext(RunContext);
   const commands = useShellCommands(!!run?.ifCommands && !!place);
   const runs = !!run && (!run.ifCommands || (!!commands && isCommandBlock(text, commands)));
-  const target: RunPlace | null = !runs || !place ? null : { ...place, folder: run.folder ?? place.folder };
+  const target: RunPlace | null = !runs || !place
+    ? null
+    : run.folder && run.folder !== place.folder
+      ? { ...place, folder: run.folder, freshFolder: run.folder, reusing: false, forceFresh: true }
+      : place;
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <div className="ca-codeblock">

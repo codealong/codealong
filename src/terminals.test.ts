@@ -160,3 +160,12 @@ describe('a terminal that asks something', () => {
     expect(t.startedAsking([glance('a', 'Password:'), glance('b', 'operator:')], before).map((g) => g.id)).toEqual(['a', 'b']);
   });
 });
+
+describe('idleRunnerOf', () => {
+  const g = (id: string, extra: Record<string, unknown> = {}) => ({ id, session: 's', title: '', shell: 'zsh', folder: '/p/wt', startedAt: 0, running: true, ...extra });
+  it('picks the newest idle running runner tab and skips busy, ended, host or plain shells', async () => {
+    const t = await fresh();
+    expect(t.idleRunnerOf([g('plain'), g('busy', { runner: true, busy: true }), g('ended', { runner: true, running: false }), g('host', { runner: true, hosts: true })])).toBeNull();
+    expect(t.idleRunnerOf([g('r1', { runner: true, folder: '/p/a' }), g('r2', { runner: true, folder: '/p/b' }), g('r3', { runner: true, busy: true })])?.id).toBe('r2');
+  });
+});
