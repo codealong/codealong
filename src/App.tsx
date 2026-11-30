@@ -86,7 +86,7 @@ import { useNow } from './ui/useNow';
 import { errorText } from './report';
 import { askWords, type SnoozeAsk } from './snooze';
 import { useSessionHistory } from './history';
-import { currentHistoryStop, historyStopOk, historyStopTitle, travelToStop } from './boardHistory';
+import { currentHistoryStop, historyStopOk, historyStopTitle, resolveKanbanNonAgent, travelToStop } from './boardHistory';
 import { inOrder, queueKinds } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
@@ -102,7 +102,7 @@ import { cardActsOf } from './canvas/cardActs';
 import type { SelectionBatch, SelectionControl } from './canvas/selection';
 import { laneCanOf, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
 import { helperActsOf } from './mainHelpers';
-import { panelKindOf, selectedRow, shownSessionOf } from './mainSelection';
+import { panelKindOf, panelMaxed, selectedRow, shownSessionOf } from './mainSelection';
 import { viewGroupActs, type GroupsHas } from './mainGroups';
 import { AGES, FIND_IN, READING, VIEWS, VIEWS_SANS_BOARDS, type Age, type View } from './mainViews';
 import { ageAppliesIn, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideFiltersOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn } from './sideLists';
@@ -617,7 +617,11 @@ export function App() {
   const canvas = useCanvas(shownBoard?.id ?? null, view === 'canvas', !loading && boardsOn, canvasEntities, now, holds);
   /** A change to a board, here at once; what the engine turns down is said in a toast. */
   const applyBoard = useCallback((op: Parameters<typeof boards.apply>[0]) => boards.apply(op).catch((e: unknown) => setToast(errorText(e))), [boards, setToast]);
+  const focusSeq = useRef(0);
   const [canvasFocus, setCanvasFocus] = useState<{ ids: string[]; n: number } | null>(null);
+  const focusCanvasIds = useCallback((ids: string[]) => setCanvasFocus({ ids, n: ++focusSeq.current }), []);
+  const consumeCanvasFocus = useCallback((n: number) => setCanvasFocus((cur) => (cur?.n === n ? null : cur)), []);
+  useEffect(() => { if (view !== 'canvas') setCanvasFocus(null); }, [view]);
   const canvasKeys = useRef<(e: KeyboardEvent) => boolean>(() => false);
   // Whether the canvas is drawn. CanvasView gives the window its keys while it is, and they go with
   // it: a board deleted, or a project with none, leaves no keys behind to act on a canvas that's gone.
@@ -637,7 +641,7 @@ export function App() {
   const showOnCanvas = (ref: RefKind, key: string) => {
     const id = canvas.place(ref, key);
     setView('canvas');
-    setCanvasFocus((f) => ({ ids: [id], n: (f?.n ?? 0) + 1 }));
+    focusCanvasIds([id]);
   };
   // Making and changing the boards (boards/useBoardEdits.ts): the board or the column its dialog
   // makes or changes, what its menus and the dialogs' Save do, and Add to board › in the other
@@ -934,7 +938,7 @@ export function App() {
       setView(r.layout);
       if (r.focus?.length) {
         setCanvasMode('board');
-        setCanvasFocus((f) => ({ ids: r.focus ?? [], n: (f?.n ?? 0) + 1 }));
+        focusCanvasIds(r.focus);
       }
       return;
     }
@@ -1206,21 +1210,24 @@ export function App() {
     return lane ? { lane, session: null } : null;
   }, [shownSession, homes, allHomes, selected, startLaneId, laneById]);
   // Back/forward history across sessions and Boards (boardHistory.ts, history.ts).
+  const lastKanbanTodo = useRef<Map<string, string>>(new Map());
+  if (view === 'kanban' && shownBoard && selected?.kind === 'todo') lastKanbanTodo.current.set(shownBoard.id, selected.key);
   const historyStop = currentHistoryStop(view, shownBoard, boardBarLayout, shownSession);
   const homeOfKey = (key: string) => homes.get(key) ?? allHomes.get(key);
-  const sessionHistory = useSessionHistory(historyStop, (raw) => historyStopOk(raw, { boardsOn, boards: boards.boards, current, cutoff, pinnedKeys: sessionPins.set, homeOf: homeOfKey }), HISTORY_KEY);
+  const sessionHistory = useSessionHistory(historyStop, (raw) => historyStopOk(raw, { boardsOn, boards: boards.all, current, cutoff, pinnedKeys: sessionPins.set, homeOf: homeOfKey }), HISTORY_KEY);
   const travel = useLatest((dir: 'back' | 'forward', box: boolean) => {
     const raw = dir === 'back' ? sessionHistory.goBack() : sessionHistory.goForward();
     travelToStop(raw, box, {
-      boards: boards.boards, current, showArchived, activeSessions, archivedItems,
+      boards: boards.all, current, showArchived, activeSessions, archivedItems,
       homeOf: homeOfKey, pickProject, pickBoard: boards.pick, setView, setCanvasMode, setSelectedKey,
-      setCanvasSelection, focusCanvas: (id) => setCanvasFocus((f) => ({ ids: [id], n: (f?.n ?? 0) + 1 })),
-      clearCanvasSelection: () => canvasSelCtrl.current?.clear(), unfoldSessionRow,
+      kanbanNonAgentKey: (id) => resolveKanbanNonAgent(id, shownBoard?.id, lastKanbanTodo.current, kanbanVisible),
+      clearDrill: () => setDrill(null), setCanvasSelection, focusCanvas: (id) => focusCanvasIds([id]),
+      clearCanvasSelection: () => { setCanvasFocus(null); canvasSelCtrl.current?.clear(); }, unfoldSessionRow,
       revealSession: (laneId, key) => reveal.current({ kind: 'session', laneId, key }), sayQueue, setBoxFocus,
     });
   });
   const historyTitle = (to: string | null, word: string, none: string, keys: string) =>
-    historyStopTitle(to, word, none, keys, { boards: boards.boards, sessionTitle: (k) => homeOfKey(k)?.session.title ?? null });
+    historyStopTitle(to, word, none, keys, { boards: boards.all, sessionTitle: (k) => homeOfKey(k)?.session.title ?? null });
 
   /** Archives sessions (Codex threads in Codex itself), or unarchives them; archived, they can
    *  be put back from the toast. `title` is what it says of one. */
@@ -1593,16 +1600,17 @@ export function App() {
 
   // In the canvas's panel, a worktree or todo it links to is shown on the canvas when it's there.
   const showLaneFromPanel = (lane: Lane) => {
-    if (view === 'canvas' && canvas.has('worktree', lane.id)) setCanvasFocus((f) => ({ ids: [refId('worktree', lane.id)], n: (f?.n ?? 0) + 1 }));
+    if (view === 'canvas' && canvas.has('worktree', lane.id)) focusCanvasIds([refId('worktree', lane.id)]);
     else focusLane(lane);
   };
   const showSessionFromPanel = (lane: Lane, session: Session) => {
     const id = refId('session', session.key);
-    if (view === 'canvas' && (canvasMode === 'working-set' ? holds.shows.has(id) : canvas.has('session', session.key))) setCanvasFocus((f) => ({ ids: [id], n: (f?.n ?? 0) + 1 }));
+    const onSpatial = canvasMode === 'working-set' ? !!canvasSelCtrl.current?.has(id) : canvas.has('session', session.key);
+    if (view === 'canvas' && onSpatial) focusCanvasIds([id]);
     else reveal.current({ kind: 'session', laneId: lane.id, key: session.key });
   };
   const showTodoFromPanel = (t: Todo) => {
-    if (view === 'canvas' && canvas.has('todo', t.id)) setCanvasFocus((f) => ({ ids: [refId('todo', t.id)], n: (f?.n ?? 0) + 1 }));
+    if (view === 'canvas' && canvas.has('todo', t.id)) focusCanvasIds([refId('todo', t.id)]);
     else {
       // From a session shown in this todo's own panel: back to the todo.
       setDrill(null);
@@ -1634,7 +1642,7 @@ export function App() {
   const panelWidth = { pr: prPanelWidth, todo: todoPanelWidth, session: sessionPanelWidth, schedule: schedulePanelWidth, lane: inspectorWidth };
   const setPanelWidth = { pr: setPrPanelWidth, todo: setTodoPanelWidth, session: setSessionPanelWidth, schedule: setSchedulePanelWidth, lane: setInspectorWidth };
   // The panel takes the whole window: one session's in Sessions, one PR's in PRs (⇧⌘F).
-  const maxed = (panelKind === 'session' && view !== 'kanban' && view !== 'schedules' && panelMax && picks.sessions.rows.length === 0) || (view === 'prs' && selected?.kind === 'pr' && prPanelMax && picks.prs.rows.length === 0);
+  const maxed = panelMaxed(view, panelKind, { panelMax, prPanelMax, pickedSessions: picks.sessions.rows.length, pickedPrs: picks.prs.rows.length, selectedKind: selected?.kind });
   // The worktree the preview URL sheet is for, as the latest board has it.
   const previewLane = previewFor ? board?.lanes.find((l) => l.id === previewFor) : undefined;
   // The session the rename sheet is for, in its own worktree.
@@ -1717,16 +1725,7 @@ export function App() {
   }, board, deviceLanes);
 
   const renderSchedulePanel = (item: ScheduleItem | null) => (
-    <SchedulePanel
-      item={item}
-      now={now}
-      sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null}
-      onShowSession={showSessionFromPanel}
-      onRun={() => item && runSchedule(item)}
-      onPause={(paused) => item && pauseSchedule(item, paused)}
-      onEdit={() => item && setScheduleEdit(scheduleOf(item))}
-      onMenu={(at) => item && scheduleMenu(item, at)}
-    />
+    <SchedulePanel item={item} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={showSessionFromPanel} onRun={() => item && runSchedule(item)} onPause={(paused) => item && pauseSchedule(item, paused)} onEdit={() => item && setScheduleEdit(scheduleOf(item))} onMenu={(at) => item && scheduleMenu(item, at)} />
   );
 
   // Everything in it says a worktree's or a PR's project where it isn't the one shown
@@ -1933,7 +1932,7 @@ export function App() {
               onPutOn={(cards) => void applyBoard({ op: 'add', id: shownBoard.id, cards })}
               onSettings={() => setBoardEdit({ board: shownBoard })}
               labels={labelById} todos={todoStore.todos} now={now} terminal={board.apps.terminal} theme={theme} project={current}
-              focus={canvasFocus} onOpen={openCard} onShowPr={showPrOf} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })}
+              focus={canvasFocus} onFocused={consumeCanvasFocus} onOpen={openCard} onShowPr={showPrOf} onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })}
               menuFor={cardMenu} multiMenuFor={multiCardMenu} onToast={setToast} onUndo={(message, undo, icon) => setTodoUndo({ message, undo, icon })}
               keys={canvasKeys} onSelect={setCanvasSelection} selectionControl={canvasSelCtrl} query={query}
               filtering={!!query.trim() || bayFilter.length > 0 || facetsOn(facets, 'canvas').length > 0}
@@ -2261,8 +2260,10 @@ export function App() {
             boardSchedulePanel={renderSchedulePanel}
             onShowBoardSchedule={(id) => {
               setBoardPanelHidden(false);
+              const hubId = `schedule:${id}`;
+              if (canvasMode === 'working-set' && canvasSelCtrl.current?.has(hubId)) focusCanvasIds([hubId]);
+              else { setCanvasFocus(null); canvasSelCtrl.current?.clear(true); }
               setCanvasSelection({ kind: 'schedule', id });
-              setCanvasFocus((f) => ({ ids: [`schedule:${id}`], n: (f?.n ?? 0) + 1 }));
             }}
             scheduleSession={scheduleSessionShown && (selectedSchedule || selectedHarness) ? { ...scheduleSessionShown, back: { label: selectedHarness?.name ?? selectedSchedule?.name ?? '', onBack: () => setScheduleSession(null) } } : null}
             scheduleFrom={view === 'schedules' && panelFrom ? { key: panelFrom, label: scheduleSessionShown?.session.title ?? selectedHarness?.name ?? selectedSchedule?.name ?? '' } : null}

@@ -44,18 +44,7 @@ import {
   type TidyMode,
   type TidyPlan,
 } from '../canvas/model';
-import {
-  finishSelectionClick,
-  isAdditiveSelect,
-  marqueeHitIds,
-  marqueeRect,
-  pressSelection,
-  resolveSelectionBatch,
-  selectionBatchKey,
-  type SelectionBatch,
-  type SelectionControl,
-  type SelectionMultiBatch,
-} from '../canvas/selection';
+import { finishSelectionClick, isAdditiveSelect, marqueeHitIds, marqueeRect, pressSelection, resolveSelectionBatch, selectionBatchKey, type SelectionBatch, type SelectionControl, type SelectionMultiBatch } from '../canvas/selection';
 import { arrowhead, connector, polyline } from '../lineage';
 import { COLOR_WORD, newId } from '../todos';
 import { LABEL_COLORS, type Label, type LabelColor, type Pr, type Theme, type Todo } from '../types';
@@ -105,6 +94,7 @@ export interface CanvasViewProps {
   /** Bring these items into view, selecting one when it's one (the frames an arrange made are
    *  several); `n` changes each time it's asked. */
   focus: { ids: string[]; n: number } | null;
+  onFocused?: (n: number) => void;
   onOpen: (it: RefItem) => void;
   /** A click on a PR's chip in a card's popover, for a PR the canvas has no card of: the PR in
    *  PRs. */
@@ -174,7 +164,7 @@ function tidySummary(plan: TidyPlan): string {
 }
 
 export function CanvasView(props: CanvasViewProps) {
-  const { doc, update, entities, holds, onTakeOff, onPutOn, onSettings, labels, todos, now, terminal, theme, project, focus, onOpen, onShowPr, menuFor, multiMenuFor, onToast, onUndo, keys, onSelect, selectionControl, query, filtering, matches, fitMatches } = props;
+  const { doc, update, entities, holds, onTakeOff, onPutOn, onSettings, labels, todos, now, terminal, theme, project, focus, onFocused, onOpen, onShowPr, menuFor, multiMenuFor, onToast, onUndo, keys, onSelect, selectionControl, query, filtering, matches, fitMatches } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const glCanvas = useRef<HTMLCanvasElement>(null);
@@ -382,8 +372,10 @@ export function CanvasView(props: CanvasViewProps) {
   };
 
   useEffect(() => {
-    if (focus?.ids.length === 1) showItem(focus.ids[0]);
-    else if (focus) fit(bounds(focus.ids.flatMap((id) => (byId.get(id) ? [rectOf(byId.get(id) as CanvasItem)] : []))));
+    if (!focus) return;
+    onFocused?.(focus.n);
+    if (focus.ids.length === 1) showItem(focus.ids[0]);
+    else fit(bounds(focus.ids.flatMap((id) => (byId.get(id) ? [rectOf(byId.get(id) as CanvasItem)] : []))));
     // Only when asked again, not as the canvas changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- n counts the asks; fitting the card again as the canvas changes would take the view from where you moved it
   }, [focus?.n]);
@@ -989,18 +981,22 @@ export function CanvasView(props: CanvasViewProps) {
   }, []);
 
   // The window shows the selected card's panel, or PickPanel for a homogeneous multi-selection.
+  const skipEmptySelect = useRef(false);
   const selectionBatch = useMemo(() => resolveSelectionBatch(selection, (cid) => { const x = byId.get(cid); return x?.kind === 'ref' ? x : null; }), [selection, byId]);
   const batchKey = selectionBatchKey(selectionBatch);
   useEffect(() => {
+    if (!selectionBatch && skipEmptySelect.current) { skipEmptySelect.current = false; return; }
+    skipEmptySelect.current = false;
     onSelect(selectionBatch);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- batchKey changes only when selected ids change, not as cards move
   }, [batchKey, onSelect]);
   useEffect(() => () => onSelect(null), [onSelect]);
   if (selectionControl) {
     selectionControl.current = {
+      has: (id) => byId.has(id),
       selectOnly: (id) => { if (!showItem(id)) setSelection(new Set([id])); },
       deselect: (id) => setSelection((cur) => { const next = new Set(cur); next.delete(id); return next; }),
-      clear: () => setSelection(new Set()),
+      clear: (silent) => { if (silent && batchKey) skipEmptySelect.current = true; setSelection(new Set()); },
     };
   }
 

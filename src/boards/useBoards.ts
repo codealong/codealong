@@ -18,6 +18,8 @@ const BOARD_KEY = 'codealong.board';
 export interface BoardsHandle {
   /** The project's boards, as they were made. */
   boards: BoardDoc[];
+  /** Every project's boards (plus any `$project`-scoped board in the active project), for cross-project history. */
+  all: BoardDoc[];
   /** The one the Board view shows: the one picked last, else the first; none while the project
    *  has none. */
   board: BoardDoc | null;
@@ -40,6 +42,7 @@ interface Held {
 
 export function useBoards(project: string): BoardsHandle {
   const [held, setHeld] = useState<Held | null>(null);
+  const [every, setEvery] = useState<BoardDoc[]>([]);
   const [picked, setPicked] = useStored(BOARD_KEY, textByName, {} as Record<string, string>);
   // Changes still on their way to the engine: what it has is read again once none are, so a read
   // between two changes doesn't put back what the second one changed.
@@ -57,36 +60,56 @@ export function useBoards(project: string): BoardsHandle {
       (e: unknown) => setHeld((h) => (h && h.project !== p ? h : { project: p, boards: h?.boards ?? [], read: true, error: errorText(e) })),
     );
   }, []);
+  const readAll = useCallback(() => {
+    if (pending.current > 0) return;
+    boardsList(ALL_PROJECTS).then(
+      (list) => { if (pending.current === 0) setEvery(list.map(readBoard)); },
+      () => {},
+    );
+  }, []);
 
   useEffect(() => {
     setHeld((h) => (h?.project === project ? h : { project, boards: [], read: false, error: null }));
     read(project);
   }, [project, read]);
-  // All projects lists every project's boards, so a change to any of them is its.
-  useEffect(() => onBoardsChanged((c) => (c.project === project || project === ALL_PROJECTS) && read(project)), [project, read]);
+  useEffect(() => { readAll(); }, [readAll]);
+  // All projects lists every project's boards, so a change to any of them refreshes the full set.
+  useEffect(() => onBoardsChanged((c) => {
+    if (c.project === project || project === ALL_PROJECTS) read(project);
+    readAll();
+  }), [project, read, readAll]);
 
   const here = held?.project === project ? held : null;
   const boards = useMemo(() => boardsIn(here?.boards ?? [], project), [here, project]);
+  const all = useMemo(() => {
+    const byId = new Map<string, BoardDoc>();
+    for (const b of every) byId.set(b.id, b);
+    for (const b of boards) byId.set(b.id, b);
+    return [...byId.values()];
+  }, [every, boards]);
   const board = boards.find((b) => b.id === picked[project]) ?? boards[0] ?? null;
 
   const pick = useCallback((id: string, inProject?: string) => setPicked((p) => ({ ...p, [inProject ?? project]: id })), [project, setPicked]);
 
   const apply = useCallback(
     async (op: BoardOp) => {
+      const now = Date.now();
       setHeld((h) => {
         const mine = h?.project === project ? h : null;
-        return { project, boards: applyOp(mine?.boards ?? [], op, Date.now()), read: mine?.read ?? false, error: mine?.error ?? null };
+        return { project, boards: applyOp(mine?.boards ?? [], op, now), read: mine?.read ?? false, error: mine?.error ?? null };
       });
+      setEvery((prev) => applyOp(prev, op, now));
       pending.current += 1;
       try {
         return await boardOp(op);
       } finally {
         pending.current -= 1;
         read(projectNow.current);
+        readAll();
       }
     },
-    [project, projectNow, read],
+    [project, projectNow, read, readAll],
   );
 
-  return { boards, board, read: !!here?.read, error: here?.error ?? null, pick, apply };
+  return { boards, all, board, read: !!here?.read, error: here?.error ?? null, pick, apply };
 }

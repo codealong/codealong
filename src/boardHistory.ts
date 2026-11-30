@@ -78,10 +78,12 @@ export interface TravelContext {
   archivedItems: readonly SessionItem[];
   homeOf: (key: string) => Placed | undefined;
   pickProject: (project: string) => void;
-  pickBoard: (id: string) => void;
+  pickBoard: (id: string, inProject?: string) => void;
   setView: (view: View) => void;
   setCanvasMode: (mode: CanvasMode) => void;
-  setSelectedKey: (key: string) => void;
+  setSelectedKey: (key: string | null) => void;
+  kanbanNonAgentKey: (boardId: string) => string | null;
+  clearDrill: () => void;
   setCanvasSelection: (batch: SelectionBatch) => void;
   focusCanvas: (id: string) => void;
   clearCanvasSelection: () => void;
@@ -91,6 +93,21 @@ export interface TravelContext {
   setBoxFocus: (key: string) => void;
 }
 
+/** Picks the non-agent Kanban row key to restore when navigating back to a board stop without a session. */
+export function resolveKanbanNonAgent(
+  boardId: string,
+  shownBoardId: string | undefined,
+  savedByBoard: ReadonlyMap<string, string>,
+  kanbanVisible: readonly { kind: string; key: string }[],
+): string | null {
+  const saved = savedByBoard.get(boardId);
+  if (boardId === shownBoardId) {
+    if (saved && kanbanVisible.some((r) => r.key === saved)) return saved;
+    return kanbanVisible.find((r) => r.kind !== 'agent')?.key ?? null;
+  }
+  return saved ?? null;
+}
+
 /** Navigates the main window to a Back/Forward history stop (either a session or a Board). */
 export function travelToStop(raw: string | null, box: boolean, ctx: TravelContext): void {
   if (!raw) return;
@@ -98,14 +115,18 @@ export function travelToStop(raw: string | null, box: boolean, ctx: TravelContex
   if (stop.kind === 'board') {
     const b = ctx.boards.find((x) => x.id === stop.boardId);
     if (!b) return;
-    if (b.project && ctx.current !== ALL_PROJECTS && ctx.current !== b.project) ctx.pickProject(b.project);
-    ctx.pickBoard(b.id);
+    const switching = !!b.project && ctx.current !== ALL_PROJECTS && ctx.current !== b.project;
+    if (switching) ctx.pickProject(b.project);
+    ctx.pickBoard(b.id, switching ? b.project : undefined);
+    ctx.clearDrill();
     const home = stop.sessionKey ? ctx.homeOf(stop.sessionKey) : undefined;
     if (stop.layout === 'kanban') {
       ctx.setView('kanban');
       if (home && stop.sessionKey) {
         ctx.setSelectedKey(`${home.lane.id}::${stop.sessionKey}`);
         if (box) ctx.setBoxFocus(`${home.lane.id}::${stop.sessionKey}`);
+      } else {
+        ctx.setSelectedKey(ctx.kanbanNonAgentKey(b.id));
       }
     } else {
       ctx.setCanvasMode(stop.layout === 'map' ? 'working-set' : 'board');

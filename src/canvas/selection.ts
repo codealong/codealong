@@ -19,14 +19,18 @@ export type SelectionBatch =
 /** A homogeneous multi-card selection for PickPanel and batch right-click menus. */
 export type SelectionMultiBatch = Extract<SelectionBatch, { kind: 'sessions' | 'todos' | 'worktrees' | 'prs' }>;
 
-/** Imperative hooks a spatial Board view exposes so PickPanel rows can narrow or trim its selection. */
+/** Imperative hooks a spatial Board view exposes so PickPanel rows and panels can query, narrow,
+ *  or clear its selection. */
 export interface SelectionControl {
+  /** Whether the spatial view currently renders a node with this id (`ref:key` or `schedule:id`). */
+  has: (id: string) => boolean;
   /** Selects only this card id (`ref:key`), clearing any other selected items. */
   selectOnly: (id: string) => void;
   /** Removes this card id from the current selection. */
   deselect: (id: string) => void;
-  /** Clears the entire selection. */
-  clear: () => void;
+  /** Clears the entire selection; pass `silent = true` when replacing it with an external panel
+   *  selection so the view does not emit `onSelect(null)` over it. */
+  clear: (silent?: boolean) => void;
 }
 
 /** Whether a pointer event modifies the existing selection instead of replacing it (⌘ or ⇧). */

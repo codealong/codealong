@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BoardDoc } from './boards/model';
-import { currentHistoryStop, historyStopOk, historyStopTitle, travelToStop } from './boardHistory';
+import { currentHistoryStop, historyStopOk, historyStopTitle, resolveKanbanNonAgent, travelToStop } from './boardHistory';
 import { boardHistoryStop } from './history';
 import * as fx from './testing/fixtures';
 
@@ -46,6 +46,8 @@ describe('boardHistory', () => {
     const setCanvasSelection = vi.fn();
     const focusCanvas = vi.fn();
     const clearCanvasSelection = vi.fn();
+    const setSelectedKey = vi.fn();
+    const clearDrill = vi.fn();
     const ctx = {
       boards: [securityBoard, opsBoard],
       current: 'Northwind',
@@ -57,7 +59,9 @@ describe('boardHistory', () => {
       pickBoard,
       setView,
       setCanvasMode,
-      setSelectedKey: vi.fn(),
+      setSelectedKey,
+      kanbanNonAgentKey: (id: string) => (id === 'b-sec' ? 'todo:t1' : null),
+      clearDrill,
       setCanvasSelection,
       focusCanvas,
       clearCanvasSelection,
@@ -67,21 +71,40 @@ describe('boardHistory', () => {
       setBoxFocus: vi.fn(),
     };
 
-    // Board in another project (Atlas) switches project, picks board, sets Map mode, clears selection
+    // Board in another project (Atlas) switches project, picks board under Atlas, sets Map mode, clears selection
     travelToStop(boardHistoryStop('b-ops', 'map'), false, ctx);
     expect(pickProject).toHaveBeenCalledWith('Atlas');
-    expect(pickBoard).toHaveBeenCalledWith('b-ops');
+    expect(pickBoard).toHaveBeenCalledWith('b-ops', 'Atlas');
     expect(setCanvasMode).toHaveBeenCalledWith('working-set');
     expect(setView).toHaveBeenCalledWith('canvas');
+    expect(clearDrill).toHaveBeenCalledTimes(1);
     expect(clearCanvasSelection).toHaveBeenCalledTimes(1);
 
-    // Board with selected session restores Canvas/Map mode and focuses that session card
+    // Board with selected session restores Canvas/Map mode and focuses that session card (same project -> no inProject override)
     travelToStop(boardHistoryStop('b-sec', 'canvas', kestrel.key), false, ctx);
-    expect(pickBoard).toHaveBeenLastCalledWith('b-sec');
+    expect(pickBoard).toHaveBeenLastCalledWith('b-sec', undefined);
     expect(setCanvasMode).toHaveBeenLastCalledWith('board');
     expect(focusCanvas).toHaveBeenCalledWith(`session:${kestrel.key}`);
     expect(setCanvasSelection).toHaveBeenLastCalledWith(
       expect.objectContaining({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: kestrel.key }) }),
     );
+
+    // Returning to a non-session Kanban stop restores a non-agent row rather than leaving the old session selected
+    travelToStop(boardHistoryStop('b-sec', 'kanban'), false, ctx);
+    expect(setView).toHaveBeenLastCalledWith('kanban');
+    expect(setSelectedKey).toHaveBeenLastCalledWith('todo:t1');
+  });
+
+  it('resolves non-agent Kanban keys from saved per-board state or current visible rows', () => {
+    const saved = new Map([['b-sec', 'todo:t2'], ['b-ops', 'todo:t9']]);
+    const rows = [
+      { kind: 'agent', key: 'l1::s1' },
+      { kind: 'todo', key: 'todo:t1' },
+      { kind: 'todo', key: 'todo:t2' },
+    ];
+    expect(resolveKanbanNonAgent('b-sec', 'b-sec', saved, rows)).toBe('todo:t2');
+    expect(resolveKanbanNonAgent('b-sec', 'b-sec', new Map([['b-sec', 'todo:gone']]), rows)).toBe('todo:t1');
+    expect(resolveKanbanNonAgent('b-ops', 'b-sec', saved, rows)).toBe('todo:t9');
+    expect(resolveKanbanNonAgent('b-none', 'b-sec', saved, rows)).toBeNull();
   });
 });

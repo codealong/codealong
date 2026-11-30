@@ -86,6 +86,7 @@ export interface WorkingSetCanvasProps {
   onSelect: (batch: SelectionBatch) => void;
   selectionControl?: MutableRefObject<SelectionControl | null>;
   focus?: { ids: string[]; n: number } | null;
+  onFocused?: (n: number) => void;
   onOpen: (it: RefItem) => void;
   onShowPr?: (pr: Pr) => void;
   onShowSchedule?: (id: string) => void;
@@ -125,6 +126,7 @@ export function WorkingSetCanvas({
   onSelect,
   selectionControl,
   focus = null,
+  onFocused,
   onOpen,
   onShowPr,
   onShowSchedule,
@@ -334,9 +336,15 @@ export function WorkingSetCanvas({
   );
 
   // Keep MainPanel synchronized with the selected card, schedule hub, or multi-selection batch.
+  const skipEmptySelect = useRef(false);
   const selectionBatch = useMemo(() => resolveSelectionBatch(selection, refOf, scheduleOf), [selection, refOf, scheduleOf]);
   const batchKey = selectionBatchKey(selectionBatch);
   useEffect(() => {
+    if (!selectionBatch && skipEmptySelect.current) {
+      skipEmptySelect.current = false;
+      return;
+    }
+    skipEmptySelect.current = false;
     onSelect(selectionBatch);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- batchKey changes only when selected ids change
   }, [batchKey, onSelect]);
@@ -346,6 +354,7 @@ export function WorkingSetCanvas({
   // Honor explicit focus requests (history navigation, schedule run clicks, Show on board).
   useEffect(() => {
     if (!focus || focus.ids.length === 0) return;
+    onFocused?.(focus.n);
     const present = focus.ids.filter((id) => nodeById.has(id));
     if (present.length === 0) return;
     setSelectedClusterId(null);
@@ -357,6 +366,7 @@ export function WorkingSetCanvas({
 
   if (selectionControl) {
     selectionControl.current = {
+      has: (id) => nodeById.has(id),
       selectOnly: (id) => {
         setSelectedClusterId(null);
         setSelection(new Set([id]));
@@ -368,7 +378,10 @@ export function WorkingSetCanvas({
           next.delete(id);
           return next;
         }),
-      clear: () => setSelection(new Set()),
+      clear: (silent) => {
+        if (silent && batchKey) skipEmptySelect.current = true;
+        setSelection(new Set());
+      },
     };
   }
 

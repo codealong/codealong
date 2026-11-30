@@ -41,6 +41,7 @@ beforeEach(() => {
 /** The window's boards (useBoards.ts), showing `shown`. */
 const handle = (shown: BoardDoc | null, list: BoardDoc[] = [launch, site]): BoardsHandle => ({
   boards: list,
+  all: list,
   board: shown,
   read: true,
   error: null,
