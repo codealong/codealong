@@ -974,6 +974,12 @@ export function resumeChoice(account: StartAccount, models: ModelOption[], picks
   return startChoice([a], listed, a.efforts ?? [], [], null, agentOptions([a], listed, null), a.name, { ...picks, newWorktree: false, resuming: true }, () => last ?? fallback);
 }
 
+/** The picks with `place` picked, from the box's place chip or its agent menu's Runs in row: a
+ *  model picked stays only where the place takes one. */
+export function withResumePlace(picks: ResumePicks, place: StartPlace): ResumePicks {
+  return { ...picks, place, agent: placeTakesModel(place, true) ? picks.agent : null };
+}
+
 /** What the engine is asked for, from what the picks came to. */
 export function resumeIn(c: Pick<ChosenStart, 'placeNow' | 'modelNow' | 'effortNow'>): ResumeIn | null {
   return c.placeNow ? { place: c.placeNow, model: c.modelNow, effort: c.effortNow } : null;

@@ -20,9 +20,9 @@
 
 import { HARNESS_WORD } from '../harness';
 import type { AccountMoves } from '../menus';
-import { agentId, agentOptions, agentOptionWords, effortStep, modelName, parseAgent, placeTakesModel, resumeAccount, takesModel, type ChosenStart, type ResumePicks } from '../start';
+import { agentId, agentOptions, agentOptionWords, effortStep, modelName, parseAgent, placeNote, placeTakesModel, resumeAccount, takesModel, withResumePlace, type ChosenStart, type ResumePicks } from '../start';
 import type { Session, StartAccount, StartPlace } from '../types';
-import { AgentFoot } from './AgentMenu';
+import { AgentFoot, type PlaceRow } from './AgentMenu';
 import { BoxMenu } from './ModelMenu';
 import type { PickerOption, PickerSection } from './Picker';
 import { Icon } from './primitives';
@@ -158,7 +158,7 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
 
   // The rows under the lines: a running one's level, its own not among them, a pick switching it
   // and done with the menu; one that isn't running, the effort and where it goes on.
-  const pickPlace = (place: StartPlace) => resume?.onPicks({ ...resume.picks, place, agent: placeTakesModel(place, true) ? resume.picks.agent : null });
+  const pickPlace = (place: StartPlace) => resume?.onPicks(withResumePlace(resume.picks, place));
   const foot = resume ? (
     <AgentFoot
       // The levels as the chip says them (`xhigh`).
@@ -226,8 +226,30 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
   );
 }
 
-/** Where a session runs, or goes on, at the left of its box's foot. */
-export function BoxPlace({ icon, label, title }: { icon: string; label: string; title: string }) {
+/** Where a session runs, or goes on, at the left of its box's foot. One that isn't running, whose
+ *  account offers more than one place to go on in (`pick`), opens them from there, as a running
+ *  one's mode does (ModeLabel.tsx `ModeMenu`): the same pick as its agent menu's Runs in row. */
+export function BoxPlace({ icon, label, title, pick, onDone }: { icon: string; label: string; title: string; pick?: Pick<PlaceRow, 'places' | 'value' | 'onPick'> | null; onDone?: () => void }) {
+  if (pick && pick.places.length > 1) {
+    const options: PickerOption[] = pick.places.map((p) => {
+      const note = placeNote(p.place, p.behind, true);
+      return { id: p.place, text: `${p.label} ${note}`, label: p.label, detail: note, lead: <span className="ca-picker-check">{p.place === pick.value ? <Icon name="check" size={14} /> : null}</span> };
+    });
+    return (
+      <BoxMenu
+        kind="place"
+        sections={[{ key: 'places', options }]}
+        value={pick.value}
+        icon={icon}
+        iconSize={12}
+        label={label}
+        title={`${title}. Pick where it goes on`}
+        placeholder="Runs in"
+        onPick={(id) => pick.onPick(id as StartPlace)}
+        onDone={() => onDone?.()}
+      />
+    );
+  }
   return (
     <span className="ca-boxplace" title={title}>
       <Icon name={icon} size={12} />

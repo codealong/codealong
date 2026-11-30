@@ -53,6 +53,7 @@ import {
   withGroupRenamed,
   withLists,
   withChosen,
+  withResumePlace,
   type AutoPick,
   type StartPicks,
   type StartPlan,
@@ -691,6 +692,14 @@ describe('resuming a session that isn’t running', () => {
     expect(resumeIn(resumeChoice(claude, [], { agent: agentId('claude', 'opus'), effort: 'high', place: 'codealong' }, undefined))).toEqual({ place: 'codealong', model: 'opus', effort: 'high' });
     // The app picks its own.
     expect(resumeIn(resumeChoice(claude, [], { ...none, place: 'claude-app' }, undefined))).toEqual({ place: 'claude-app', model: null, effort: null });
+  });
+
+  it('takes a place picked from Rex to Codealong, keeping a model only where the place takes one', () => {
+    const haiku = { agent: agentId('claude', 'haiku'), effort: 'high', place: 'terminal' as const };
+    expect(withResumePlace(haiku, 'codealong')).toEqual({ ...haiku, place: 'codealong' });
+    expect(resumeIn(resumeChoice(claude, [], withResumePlace(none, 'codealong'), 'terminal'))).toEqual({ place: 'codealong', model: null, effort: null });
+    // The app picks its own model, so the one picked goes.
+    expect(withResumePlace(haiku, 'claude-app')).toEqual({ ...haiku, agent: null, place: 'claude-app' });
   });
 
   it('goes on in the Codex app on the thread’s own model, which a start there takes', () => {

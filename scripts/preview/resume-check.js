@@ -2,7 +2,8 @@
 // `resumeChoice`): the chip beside Send, its account, model and effort, has the account's models
 // in its menu and under them a Runs in row of the places its account's sessions go on in, each
 // saying what it is on hover; the foot's left says where it goes on, and the placeholder what
-// sending does; a model leaves only the places that take one, and a place whose app picks the model
+// sending does, and is a chip of its own that opens the same places (Rex to Codealong, say), a pick
+// there saying where it goes on now; a model leaves only the places that take one, and a place whose app picks the model
 // leaves no models to pick; a send asks the engine to resume it there, on that model, and the
 // place is kept for the account's next one; and its menu has Resume in, with the same places.
 //   scripts/preview.sh peek '' scripts/preview/resume-check.js
@@ -59,8 +60,13 @@
   var options = function () { return placeRow() ? all('button', placeRow()) : []; };
   var titleOf = function (o) { return o.textContent.trim(); };
   var places = function () { return options().map(titleOf); };
-  // Where the foot's left says it goes on.
-  var on = function () { var p = q('.ca-peek .ca-boxplace'); return p ? p.textContent.trim() : ''; };
+  // Where the foot's left says it goes on, in its chip once there's a choice.
+  var on = function () { var p = q('.ca-peek .ca-composer-who .ca-modemenu-chip') || q('.ca-peek .ca-boxplace'); return p ? p.textContent.trim() : ''; };
+  // The foot's left as a chip, and the menu of places it opens.
+  var placeChip = function () { return q('.ca-peek .ca-composer-who .ca-modemenu-chip'); };
+  var placeMenu = function () { return q('.ca-peek .ca-composer-who .ca-picker'); };
+  var placeLines = function () { return placeMenu() ? all('.ca-picker-opt', placeMenu()) : []; };
+  var lineTitle = function (o) { return q('.ca-picker-title', o).textContent.trim(); };
   // The models under its account in the menu.
   var models = function () { var own = menu() && all('.ca-picker-section', menu()).filter(function (x) { var n = q('.ca-quick-acct-name', x); return n && n.textContent === picked.account; })[0]; return own ? all('.ca-picker-opt', own) : []; };
   // Opens the chip's menu; the chip closes it again.
@@ -85,18 +91,36 @@
   };
   var enter = function (el) { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); };
   var other = acct.models.filter(function (m) { return m.id !== acct.defaultModel; })[0];
+  var defPlace = labelOf('codealong') ? 'codealong' : 'terminal';
+  // The place the chip moves it to: Codealong from a terminal, or a terminal from Codealong.
+  var moveTo = defPlace === 'codealong' ? 'terminal' : 'codealong';
 
   say('resume check: ' + picked.key + ' on ' + acct.name);
   until(function () { return optionsReady && !!chip() && !!on(); }, 20000, 'no resume chip and place in the box')
     .then(function () {
-      var defPlace = labelOf('codealong') ? 'codealong' : 'terminal';
       check('it goes on in Codealong (else a terminal) unless picked otherwise, as the foot’s left says', on() === labelOf(defPlace), on());
       var expected = defPlace === 'codealong' ? 'Codealong runs it from now on' : 'resumes it in ' + board.apps.terminal;
       check('the placeholder says where it resumes', box().getAttribute('aria-placeholder').indexOf(expected) >= 0, box().getAttribute('aria-placeholder'));
       check('the chip says its account, then the model it goes on with', chip().textContent.indexOf(picked.account) === 0 && !!q('.ca-modelmenu-detail', chip()), chip().textContent);
       check('the chip sits beside Send', !!q('.ca-composer-send', chip().closest('.ca-composer-buttons')), 'apart');
-      return openMenu();
+      check('the foot’s left is a chip that picks where it goes on', !!placeChip(), 'a plain label');
+      placeChip().click();
+      return until(function () { return placeLines().length > 0; }, 3000, 'the place chip opens nothing');
     })
+    .then(function () {
+      check('the place chip offers the places its account’s sessions go on in', placeLines().map(lineTitle).join(', ') === offered.map(function (p) { return p.label; }).join(', '), placeLines().map(lineTitle).join(', '));
+      check('the one it goes on in is checked', placeLines().filter(function (o) { return !!q('.ca-picker-check svg', o); }).map(lineTitle).join(', ') === labelOf(defPlace), placeLines().map(function (o) { return lineTitle(o) + (q('.ca-picker-check svg', o) ? ' ✓' : ''); }).join(', '));
+      check('each line says what the place is', placeLines().every(function (o) { return !!q('.ca-picker-detail', o); }), 'no detail');
+      check('its menu opens upward, over the conversation', placeMenu().getBoundingClientRect().bottom <= placeChip().getBoundingClientRect().top + 1, placeMenu().getBoundingClientRect().bottom + ' / ' + placeChip().getBoundingClientRect().top);
+      if (!labelOf(moveTo)) return;
+      placeLines().filter(function (o) { return lineTitle(o) === labelOf(moveTo); })[0].click();
+      return wait(50).then(function () {
+        check('a place picked there closes its menu, and the chip says it', !placeMenu() && on() === labelOf(moveTo), on());
+        var says = moveTo === 'codealong' ? 'Codealong runs it from now on' : 'resumes it in ' + board.apps.terminal;
+        check('the placeholder says it goes on there now', box().getAttribute('aria-placeholder').indexOf(says) >= 0, box().getAttribute('aria-placeholder'));
+      });
+    })
+    .then(openMenu)
     .then(function () {
       check('its menu’s Runs in row offers the places its account’s sessions go on in', places().join(', ') === offered.map(function (p) { return p.label; }).join(', '), places().join(', '));
       check('each says what it is on hover', options().every(function (o) { return !!o.title; }), options().map(function (o) { return o.textContent + ': ' + o.title; }).join(' | '));

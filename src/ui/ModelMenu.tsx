@@ -1,8 +1,9 @@
 // A quiet chip in a box's foot that opens a menu above the box (`BoxMenu`): a session's account,
 // model and effort (SessionAgent.tsx), an account with its model and effort wherever one is picked
 // (AgentMenu.tsx), an automation's agent (AgentPromptBox.tsx), and the mode of a session Codealong
-// runs, at the foot's other end (ModeLabel.tsx `ModeMenu`). What picking a line does is the
-// caller's.
+// runs, at the foot's other end (ModeLabel.tsx `ModeMenu`), or where one that isn't running goes
+// on, there and styled as the mode is (SessionAgent.tsx `BoxPlace`). What picking a line does is
+// the caller's.
 
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { scaleOf } from '../zoom';
@@ -18,7 +19,7 @@ const MENU_MARGIN = 12;
 export type MenuFoot = ReactNode | ((close: () => void) => ReactNode);
 
 /** A box menu's classes, and its chip's, by what it picks. */
-const BOX_MENU = { model: ['ca-modelmenu', 'ca-modelmenu-chip'], mode: ['ca-modemenu', 'ca-modemenu-chip'] } as const;
+const BOX_MENU = { model: ['ca-modelmenu', 'ca-modelmenu-chip'], mode: ['ca-modemenu', 'ca-modemenu-chip'], place: ['ca-modemenu', 'ca-modemenu-chip'] } as const;
 
 interface BoxMenuProps {
   kind: keyof typeof BOX_MENU;
