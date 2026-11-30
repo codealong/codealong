@@ -314,11 +314,15 @@ export function WorkingSetCanvas({
     fitAll();
   }, [fitKey, graph.nodes.length, fitAll]);
 
-  // Clear selection when switching to another board.
+  // Clear selection (and any external schedule panel) when switching to another board.
+  const lastBoardId = useRef(board?.id);
   useEffect(() => {
+    if (lastBoardId.current === board?.id) return;
+    lastBoardId.current = board?.id;
     setSelection(new Set());
     setSelectedClusterId(null);
-  }, [board?.id]);
+    onSelect(null);
+  }, [board?.id, onSelect]);
 
   const refOf = useCallback(
     (id: string): RefItem | null => {
@@ -489,6 +493,7 @@ export function WorkingSetCanvas({
     if (e.key === 'Escape') {
       setSelection(new Set());
       setSelectedClusterId(null);
+      onSelect(null);
       return true;
     }
     if (e.shiftKey && !mod && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit0')) {
@@ -622,7 +627,10 @@ export function WorkingSetCanvas({
     const p = toWorld(e.clientX, e.clientY);
     const additive = isAdditiveSelect(e);
     setSelectedClusterId(null);
-    if (!additive) setSelection(new Set());
+    if (!additive) {
+      setSelection(new Set());
+      onSelect(null);
+    }
     drag.current = { kind: 'marquee', sx: p.x, sy: p.y, add: additive ? new Set(selection) : new Set() };
     setMarquee({ x: p.x, y: p.y, w: 0, h: 0 });
     capture();

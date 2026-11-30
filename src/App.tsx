@@ -85,8 +85,7 @@ import { newSavedId, sameView, savedViewMenu, type SavedView, type ViewState } f
 import { useNow } from './ui/useNow';
 import { errorText } from './report';
 import { askWords, type SnoozeAsk } from './snooze';
-import { useSessionHistory } from './history';
-import { currentHistoryStop, historyStopOk, historyStopTitle, resolveKanbanNonAgent, travelToStop } from './boardHistory';
+import { useBoardHistory } from './useBoardHistory';
 import { inOrder, queueKinds } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
@@ -687,8 +686,12 @@ export function App() {
     const lane = view === 'sessions' && selectedKey && !selectedKey.includes('::') ? laneById.get(selectedKey) : undefined;
     return lane ? headItem(lane) : undefined;
   }, [view, selectedKey, laneById]);
+  const [pendingKanbanNonAgent, setPendingKanbanNonAgent] = useState<string | null>(null);
   const activeSessions = useMemo(() => activeSessionRows(sessionParts), [sessionParts]);
-  const selected = selectedRow(view, selectedKey, visible, { todoItems, prRows, held, activeSessions, chosenLane });
+  const selected = selectedRow(view, selectedKey, visible, {
+    todoItems, prRows, held, activeSessions, chosenLane,
+    preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id,
+  });
   // With nothing picked yet (the window just opened, or you changed projects) the panel shows
   // the top session (grouped, not its worktree's heading), and it holds there: a session that
   // comes to the top later doesn't take it.
@@ -1209,25 +1212,16 @@ export function App() {
     const lane = startLaneId ? laneById.get(startLaneId) : undefined;
     return lane ? { lane, session: null } : null;
   }, [shownSession, homes, allHomes, selected, startLaneId, laneById]);
-  // Back/forward history across sessions and Boards (boardHistory.ts, history.ts).
-  const lastKanbanTodo = useRef<Map<string, string>>(new Map());
-  if (view === 'kanban' && shownBoard && selected?.kind === 'todo') lastKanbanTodo.current.set(shownBoard.id, selected.key);
-  const historyStop = currentHistoryStop(view, shownBoard, boardBarLayout, shownSession);
-  const homeOfKey = (key: string) => homes.get(key) ?? allHomes.get(key);
-  const sessionHistory = useSessionHistory(historyStop, (raw) => historyStopOk(raw, { boardsOn, boards: boards.all, current, cutoff, pinnedKeys: sessionPins.set, homeOf: homeOfKey }), HISTORY_KEY);
-  const travel = useLatest((dir: 'back' | 'forward', box: boolean) => {
-    const raw = dir === 'back' ? sessionHistory.goBack() : sessionHistory.goForward();
-    travelToStop(raw, box, {
-      boards: boards.all, current, showArchived, activeSessions, archivedItems,
-      homeOf: homeOfKey, pickProject, pickBoard: boards.pick, setView, setCanvasMode, setSelectedKey,
-      kanbanNonAgentKey: (id) => resolveKanbanNonAgent(id, shownBoard?.id, lastKanbanTodo.current, kanbanVisible),
-      clearDrill: () => setDrill(null), setCanvasSelection, focusCanvas: (id) => focusCanvasIds([id]),
-      clearCanvasSelection: () => { setCanvasFocus(null); canvasSelCtrl.current?.clear(); }, unfoldSessionRow,
-      revealSession: (laneId, key) => reveal.current({ kind: 'session', laneId, key }), sayQueue, setBoxFocus,
-    });
+  // Back/forward history across sessions and Boards (useBoardHistory.ts, boardHistory.ts, history.ts).
+  const { history: sessionHistory, travel, historyTitle } = useBoardHistory({
+    storageKey: HISTORY_KEY, view, shownBoard, boardBarLayout, shownSession, selected, selectedKey,
+    pendingKanbanNonAgent, setPendingKanbanNonAgent, kanbanVisible, boardsOn, allBoards: boards.all,
+    current, cutoff, pinnedKeys: sessionPins.set, showArchived, activeSessions, archivedItems,
+    homeOf: (key) => homes.get(key) ?? allHomes.get(key), pickProject, pickBoard: boards.pick,
+    setView, setCanvasMode, setSelectedKey, clearDrill: () => setDrill(null), setCanvasSelection,
+    focusCanvas: (id) => focusCanvasIds([id]), clearCanvasSelection: () => { setCanvasFocus(null); canvasSelCtrl.current?.clear(); },
+    unfoldSessionRow, revealSession: (laneId, key) => reveal.current({ kind: 'session', laneId, key }), sayQueue, setBoxFocus,
   });
-  const historyTitle = (to: string | null, word: string, none: string, keys: string) =>
-    historyStopTitle(to, word, none, keys, { boards: boards.all, sessionTitle: (k) => homeOfKey(k)?.session.title ?? null });
 
   /** Archives sessions (Codex threads in Codex itself), or unarchives them; archived, they can
    *  be put back from the toast. `title` is what it says of one. */
@@ -1598,19 +1592,19 @@ export function App() {
     return { ...facetOptions, labels: canvasLabelOptions(cards, todoStore.labels, facets, subjects, canvasMatchesBase) };
   }, [canvas.doc?.items, facetOptions, todoStore.labels, facets, subjects, canvasMatchesBase]);
 
-  // In the canvas's panel, a worktree or todo it links to is shown on the canvas when it's there.
+  // In the canvas/map's panel, a linked worktree, session or todo focuses in place when the active spatial view renders it.
+  const hasSpatial = (ref: RefKind, key: string) =>
+    view === 'canvas' && (canvasMode === 'working-set' ? !!canvasSelCtrl.current?.has(refId(ref, key)) : canvas.has(ref, key));
   const showLaneFromPanel = (lane: Lane) => {
-    if (view === 'canvas' && canvas.has('worktree', lane.id)) focusCanvasIds([refId('worktree', lane.id)]);
+    if (hasSpatial('worktree', lane.id)) focusCanvasIds([refId('worktree', lane.id)]);
     else focusLane(lane);
   };
   const showSessionFromPanel = (lane: Lane, session: Session) => {
-    const id = refId('session', session.key);
-    const onSpatial = canvasMode === 'working-set' ? !!canvasSelCtrl.current?.has(id) : canvas.has('session', session.key);
-    if (view === 'canvas' && onSpatial) focusCanvasIds([id]);
+    if (hasSpatial('session', session.key)) focusCanvasIds([refId('session', session.key)]);
     else reveal.current({ kind: 'session', laneId: lane.id, key: session.key });
   };
   const showTodoFromPanel = (t: Todo) => {
-    if (view === 'canvas' && canvas.has('todo', t.id)) focusCanvasIds([refId('todo', t.id)]);
+    if (hasSpatial('todo', t.id)) focusCanvasIds([refId('todo', t.id)]);
     else {
       // From a session shown in this todo's own panel: back to the todo.
       setDrill(null);
@@ -1725,7 +1719,16 @@ export function App() {
   }, board, deviceLanes);
 
   const renderSchedulePanel = (item: ScheduleItem | null) => (
-    <SchedulePanel item={item} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={showSessionFromPanel} onRun={() => item && runSchedule(item)} onPause={(paused) => item && pauseSchedule(item, paused)} onEdit={() => item && setScheduleEdit(scheduleOf(item))} onMenu={(at) => item && scheduleMenu(item, at)} />
+    <SchedulePanel
+      item={item}
+      now={now}
+      sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null}
+      onShowSession={showSessionFromPanel}
+      onRun={() => item && runSchedule(item)}
+      onPause={(paused) => item && pauseSchedule(item, paused)}
+      onEdit={() => item && setScheduleEdit(scheduleOf(item))}
+      onMenu={(at) => item && scheduleMenu(item, at)}
+    />
   );
 
   // Everything in it says a worktree's or a PR's project where it isn't the one shown

@@ -649,6 +649,7 @@ export function CanvasView(props: CanvasViewProps) {
       const id = itemId(hit);
       const { next, onClickNoDrag } = pressSelection(selection, id, isAdditiveSelect(e));
       setSelection(next);
+      if (hit.kind !== 'ref' && !batchKey) onSelect(null);
       const start = new Map<string, { x: number; y: number }>();
       for (const mid of carried(next)) {
         const it = byId.get(mid);
@@ -660,7 +661,7 @@ export function CanvasView(props: CanvasViewProps) {
     }
     const additive = isAdditiveSelect(e);
     drag.current = { mode: 'marquee', sx: p.x, sy: p.y, add: additive ? new Set(selection) : new Set() };
-    if (!additive) setSelection(new Set());
+    if (!additive) { setSelection(new Set()); onSelect(null); }
     setMarquee({ x: p.x, y: p.y, w: 0, h: 0 });
     capture();
   };
@@ -899,7 +900,7 @@ export function CanvasView(props: CanvasViewProps) {
     }
     if (e.key === 'Escape') {
       if (tool !== 'select') setTool('select');
-      else setSelection(new Set());
+      else { setSelection(new Set()); onSelect(null); }
       return true;
     }
     if (e.shiftKey && !mod && (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit0')) {

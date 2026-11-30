@@ -22,6 +22,9 @@ export interface SelectionHas {
   activeSessions?: readonly SessionItem[];
   /** In Sessions, the worktree selected by its id, whether the list has its heading or not. */
   chosenLane: LaneItem | undefined;
+  /** When landing on a non-session Kanban history stop with nothing saved yet, prefer a non-agent
+   *  row over falling back to an agent card. */
+  preferNonAgent?: boolean;
 }
 
 /**
@@ -47,6 +50,7 @@ export function selectedRow(view: View, selectedKey: string | null, visible: rea
           has.held ??
           has.chosenLane ??
           visible.find((r) => r.kind !== 'pr' && r.kind !== 'todo' && r.lane.id === selectedLaneId))) ??
+    (has.preferNonAgent ? visible.find((r) => r.kind !== 'agent') : undefined) ??
     visible.find((r) => r.kind === 'agent') ??
     visible[0] ??
     null

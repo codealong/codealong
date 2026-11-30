@@ -47,6 +47,7 @@ describe('boardHistory', () => {
     const focusCanvas = vi.fn();
     const clearCanvasSelection = vi.fn();
     const setSelectedKey = vi.fn();
+    const setPendingKanbanNonAgent = vi.fn();
     const clearDrill = vi.fn();
     const ctx = {
       boards: [securityBoard, opsBoard],
@@ -61,6 +62,7 @@ describe('boardHistory', () => {
       setCanvasMode,
       setSelectedKey,
       kanbanNonAgentKey: (id: string) => (id === 'b-sec' ? 'todo:t1' : null),
+      setPendingKanbanNonAgent,
       clearDrill,
       setCanvasSelection,
       focusCanvas,
@@ -77,6 +79,7 @@ describe('boardHistory', () => {
     expect(pickBoard).toHaveBeenCalledWith('b-ops', 'Atlas');
     expect(setCanvasMode).toHaveBeenCalledWith('working-set');
     expect(setView).toHaveBeenCalledWith('canvas');
+    expect(setPendingKanbanNonAgent).toHaveBeenLastCalledWith(null);
     expect(clearDrill).toHaveBeenCalledTimes(1);
     expect(clearCanvasSelection).toHaveBeenCalledTimes(1);
 
@@ -93,6 +96,12 @@ describe('boardHistory', () => {
     travelToStop(boardHistoryStop('b-sec', 'kanban'), false, ctx);
     expect(setView).toHaveBeenLastCalledWith('kanban');
     expect(setSelectedKey).toHaveBeenLastCalledWith('todo:t1');
+    expect(setPendingKanbanNonAgent).toHaveBeenLastCalledWith(null);
+
+    // Returning to a cross-board / post-reload Kanban stop with no saved todo marks pending non-agent restoration
+    travelToStop(boardHistoryStop('b-ops', 'kanban'), false, ctx);
+    expect(setSelectedKey).toHaveBeenLastCalledWith(null);
+    expect(setPendingKanbanNonAgent).toHaveBeenLastCalledWith('b-ops');
   });
 
   it('resolves non-agent Kanban keys from saved per-board state or current visible rows', () => {
