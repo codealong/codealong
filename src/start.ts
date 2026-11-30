@@ -832,12 +832,13 @@ export function startDoes(s: { lane: Pick<Lane, 'repo' | 'callsign' | 'startsCha
  *  places its choice offered (`offered`), on no model or effort where the place takes none (an
  *  app's own). Left out are those that would change more than where it runs: one where nobody
  *  makes the new worktree asked for (`maker`), and, in a checkout the start's place leaves before
- *  it changes anything (`isolatesIn`, `path` being where it starts), one that doesn't. */
+ *  it changes anything (`isolatesIn`, `path` being where it starts), one that doesn't, unless a
+ *  new worktree is asked for, when it never works in that checkout. */
 export function newSessionPlaces(spec: StartSpec, offered: StartAccount['places'], path: string | null, maker: (place: StartPlace) => unknown, does: (place: StartPlace) => string): NewSessionPlace[] {
   const leaves = (p: { isolatesIn?: string[] }) => !!path && !!p.isolatesIn?.includes(path);
   const left = offered.some((p) => p.place === spec.place && leaves(p));
   return offered
-    .filter((p) => (!spec.worktree || !!maker(p.place)) && (!left || leaves(p)))
+    .filter((p) => (!spec.worktree || !!maker(p.place)) && (!left || spec.worktree || leaves(p)))
     .map((p) => {
       const tuned = placeTakesModel(p.place);
       return { place: p.place, label: p.label, behind: p.behind, spec: { ...spec, place: p.place, model: tuned ? spec.model : null, effort: tuned ? spec.effort : null }, does: does(p.place) };

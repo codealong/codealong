@@ -688,6 +688,8 @@ describe('a new session switched to another place before it’s sent', () => {
     expect(places.map((p) => p.place)).toEqual(['background']);
     // Elsewhere, every place is offered.
     expect(newSessionPlaces({ ...spec, place: 'background' }, [codealong, ghostty, leaving], '/Users/me/projects/atlas', everyone, does).map((p) => p.place)).toEqual(['codealong', 'terminal', 'background']);
+    // In a new worktree it never works in that checkout, so every place that makes one is offered.
+    expect(newSessionPlaces({ ...spec, place: 'background', worktree: true }, [codealong, ghostty, leaving, claudeApp], main, (p) => p !== 'claude-app', does).map((p) => p.place)).toEqual(['codealong', 'terminal', 'background']);
   });
 
   it('knows who makes a new worktree where', () => {

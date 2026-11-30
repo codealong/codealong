@@ -128,8 +128,8 @@ export function NewSessionPanel({ draft, lane, sending, error, started, onSend, 
           ref={field}
           className="ca-composer-field"
           onMouseDown={(e) => {
-            // A press anywhere in the box but its buttons puts the cursor in it.
-            if ((e.target as Element).closest('button, textarea')) return;
+            // A press anywhere in the box but its buttons and its place menu puts the cursor in it.
+            if ((e.target as Element).closest('button, textarea, .ca-picker')) return;
             e.preventDefault();
             box.current?.focus();
           }}
