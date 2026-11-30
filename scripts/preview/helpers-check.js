@@ -1,7 +1,7 @@
 // Checks helpers in Sessions (SessionsView.tsx `sessionSections`, boardLists.ts `placeHelpers`),
 // on the board helpers-init.js makes: the helpers that work or wait on you are listed under the
 // session that started them, set in, each on one line with no divider above it and a thread from
-// the session's status into its own (LaneRow.css), and the finished one isn't; the session's chip
+// the session's status into its own (LaneRow.tsx `TreeLines`), and the finished one isn't; the session's chip
 // has each helper's status glyph, the one waiting on you first, in the attention color (LaneRow.tsx
 // `HelpersChip`); a double-click on it lists the finished one too and remembers that, and another
 // takes it away; resting on it brings up its card (HelpersCard.tsx), a row for each helper saying
@@ -40,23 +40,27 @@
       // One block: no divider between the session and its helpers, only after the last.
       var clear = function (r) { return getComputedStyle(r).borderBottomColor === 'rgba(0, 0, 0, 0)'; };
       check('no divider between the session and its helpers, only after the last', clear(listed[at]) && clear(listed[at + 1]) && !clear(listed[at + 2]));
-      // The thread: down from under the session's glyph, and into each helper's at its middle.
-      var line = function (r, which) {
-        var seg = q('.ca-seg-glyph', r);
-        var st = getComputedStyle(seg, which);
-        return st.content === 'none' ? null : { x: seg.getBoundingClientRect().left + parseFloat(st.left) + parseFloat(st.borderLeftWidth) / 2, style: st };
+      // The thread (LaneRow.tsx `TreeLines`): down from under the session's glyph, and into each
+      // helper's at its middle. `kind` is down, turn, or past for one going on past the row.
+      var line = function (r, kind) {
+        var el = all('.ca-seg-glyph .ca-treeline', r).filter(function (t) {
+          return kind === 'past' ? !t.classList.contains('is-down') && !t.classList.contains('is-turn') : t.classList.contains('is-' + kind);
+        })[0];
+        if (!el) return null;
+        var box = el.getBoundingClientRect();
+        var st = getComputedStyle(el);
+        return { x: box.left + parseFloat(st.borderLeftWidth) / 2, box: box, style: st };
       };
-      var down = line(boss, '::after');
+      var down = line(boss, 'down');
       var bossMid = bossGlyph.left + bossGlyph.width / 2;
       check('a thread runs down from under the session’s status', !!down && Math.abs(down.x - bossMid) < 1, down && (down.x - bossMid).toFixed(2) + 'px off');
       check('and turns into each helper’s', shown.every(function (r) {
-        var hook = line(r, '::before');
+        var hook = line(r, 'turn');
         var g = q('.ca-seg-glyph .ca-glyph', r).getBoundingClientRect();
-        var seg = q('.ca-seg-glyph', r).getBoundingClientRect();
-        var end = hook && seg.top + parseFloat(hook.style.top) + parseFloat(hook.style.height) + parseFloat(hook.style.borderBottomWidth) / 2;
+        var end = hook && hook.box.bottom - parseFloat(hook.style.borderBottomWidth) / 2;
         return !!hook && Math.abs(hook.x - bossMid) < 1 && Math.abs(end - (g.top + g.height / 2)) < 1;
       }));
-      check('past the first helper to the last', !!line(listed[at + 1], '::after') && !line(listed[at + 2], '::after'));
+      check('past the first helper to the last', !!line(listed[at + 1], 'past') && !line(listed[at + 2], 'past'));
       check('the finished one isn’t listed', !kidRows[2]);
       var chip = q('.ca-helperschip', boss);
       var glyphs = chip ? all('.ca-helperschip-glyphs .ca-glyph', chip) : [];

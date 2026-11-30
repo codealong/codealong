@@ -80,31 +80,33 @@
 }
 
 /* A helper under the session it works for (SessionsView.tsx): on one line (it's .is-slim on two
-   too), set in so its status sits under the session's title, its title quieter than a session's,
-   and joined to the session by a thread that runs down from under the session's status and turns
-   into its own. The session and its helpers read as one block: no divider between them, only
-   after the last. */
+   too), set in so its status sits under the session's title, a step further for each session
+   it's under (--tree-depth), its title quieter than a session's, and joined to the session by a
+   thread that runs down from under the session's status and turns into its own. The session and
+   its helpers read as one block: no divider between them, only after the last. */
 .ca-lane.is-agent.is-nested {
-  grid-template-columns: 48px minmax(0, 1fr) 44px;
+  grid-template-columns: calc(32px + var(--tree-depth, 1) * var(--space-4)) minmax(0, 1fr) 44px;
 }
 .ca-lane.is-agent:has(+ .ca-lane.is-nested) {
   border-bottom-color: transparent;
 }
 .ca-lane.is-agent.is-nested .ca-seg-glyph {
-  padding-left: var(--space-4);
+  padding-left: calc(var(--tree-depth, 1) * var(--space-4));
 }
 .ca-lane.is-agent.is-nested .ca-agentline-title {
   font: var(--type-body);
 }
 /* The thread, down the middle of the session's status column (32px), and across the divider its
    row keeps the room of: from under the session's glyph, through each helper but the last, and
-   into each helper's glyph at its middle. */
+   into each helper's glyph at its middle. A family in Sessions, which nests as deep as it goes,
+   draws its own (.ca-treeline). */
 .ca-lane.is-agent:has(+ .ca-lane.is-nested) .ca-seg-glyph,
-.ca-lane.is-agent.is-nested .ca-seg-glyph {
+.ca-lane.is-agent.is-nested .ca-seg-glyph,
+.ca-lane.is-agent.is-tree .ca-seg-glyph {
   position: relative;
 }
-.ca-lane.is-agent:has(+ .ca-lane.is-nested) .ca-seg-glyph::after,
-.ca-lane.is-agent.is-nested .ca-seg-glyph::before {
+.ca-lane.is-agent:not(.is-tree):has(+ .ca-lane.is-nested) .ca-seg-glyph::after,
+.ca-lane.is-agent.is-nested:not(.is-tree) .ca-seg-glyph::before {
   content: '';
   position: absolute;
   left: 15.25px;
@@ -128,6 +130,31 @@
   height: calc(50% - 0.75px);
   border-bottom: 1.5px solid var(--line-strong);
   border-bottom-left-radius: 5px;
+}
+/* A family's thread in Sessions (LaneRow.tsx `TreeLines`, treeLines.ts), level by level, each
+   down the middle of the status column of the rows that deep, a step in from the last: through
+   a row where it goes on past it, turning into the row's glyph from the level above, and from
+   under the glyph of one that has rows of its own after it. */
+.ca-treeline {
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  left: calc(var(--tree-level) * var(--space-4) + 15.25px);
+  border-left: 1.5px solid var(--line-strong);
+  pointer-events: none;
+}
+.ca-treeline.is-turn {
+  bottom: auto;
+  width: 6px;
+  height: calc(50% - 0.75px);
+  border-bottom: 1.5px solid var(--line-strong);
+  border-bottom-left-radius: 5px;
+}
+.ca-treeline.is-down {
+  top: 27px;
+}
+.ca-lane.is-agent.is-slim .ca-treeline.is-down {
+  top: calc(50% + 10px);
 }
 /* A side conversation under its session (LaneRow.tsx `SideRow`): a helper's row, its icon in the
    quiet ink, and how far it went quieter after what it was asked, giving way to it last. */
@@ -346,14 +373,17 @@ body.is-resizing .ca-lane.ca-grouphead {
   padding-left: var(--space-4);
 }
 .ca-group-body > .ca-lane.is-agent.is-nested {
-  grid-template-columns: 64px minmax(0, 1fr) 44px;
+  grid-template-columns: calc(48px + var(--tree-depth, 1) * var(--space-4)) minmax(0, 1fr) 44px;
 }
 .ca-group-body > .ca-lane.is-agent.is-nested .ca-seg-glyph {
-  padding-left: calc(var(--space-4) * 2);
+  padding-left: calc((var(--tree-depth, 1) + 1) * var(--space-4));
 }
 .ca-group-body > .ca-lane.is-agent:has(+ .ca-lane.is-nested) .ca-seg-glyph::after,
 .ca-group-body > .ca-lane.is-agent.is-nested .ca-seg-glyph::before {
   left: 31.25px;
+}
+.ca-group-body > .ca-lane .ca-treeline {
+  left: calc((var(--tree-level) + 1) * var(--space-4) + 15.25px);
 }
 
 /* Whether a reusable worktree can take new work (LaneRow.tsx `ReuseChip`): green while it's free,

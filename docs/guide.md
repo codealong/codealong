@@ -4999,10 +4999,11 @@ mark. Started without `--in`, it runs out of sight, as automatic reviews do.
 
 In Sessions a helper is listed under the session it works for while it works or waits on you: on
 one line, set in, joined to the session by a thread from the session's status, and naming its
-worktree only when it isn't the session's. What's listed under a session (its helpers, and the
-sessions it started when they go under it) is in the order the headings list sessions: what needs
-you, then your turns, then what's working, each the longest first, then snoozed ones, then the
-rest. Each goes by when its status began, so a row moves when its status changes rather than with
+worktree only when it isn't the session's. A helper's own helpers are listed under it in turn, a
+step further in, and so on as deep as they go, each level with its own thread. What's listed under
+a session (its helpers, and the sessions it started when they go under it) is in the order the
+headings list sessions: what needs you, then your turns, then what's working, each the longest
+first, then snoozed ones, then the rest, each followed by what's under it. Each goes by when its status began, so a row moves when its status changes rather than with
 each step its agent takes. While one of its helpers works, waits on you or has a turn you haven't
 seen, the session's row has a chip with each of its
 helpers' status glyphs, the most urgent first (three, then +N); once they've all finished the chip
