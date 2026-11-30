@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { back, forward, NO_HISTORY, parseHistory, visit, type History } from './history';
+import { back, boardHistoryStop, forward, NO_HISTORY, parseHistory, parseHistoryStop, visit, type History } from './history';
 
 const all = () => true;
 const seen = (...keys: string[]): History => keys.reduce(visit, NO_HISTORY);
@@ -95,5 +95,34 @@ describe('parseHistory', () => {
   it('puts a place that’s out of range back in it', () => {
     expect(parseHistory('{"keys":["a","b"],"at":7}')).toEqual({ keys: ['a', 'b'], at: 1 });
     expect(parseHistory('{"keys":["a","b"]}')).toEqual({ keys: ['a', 'b'], at: 1 });
+  });
+});
+
+describe('board history stops', () => {
+  it('encodes and decodes plain sessions, boards, and sessions on boards', () => {
+    expect(parseHistoryStop('claude:northwind:s1')).toEqual({ kind: 'session', key: 'claude:northwind:s1' });
+    const bare = boardHistoryStop('b-1', 'map');
+    expect(bare).toBe('board:b-1:map');
+    expect(parseHistoryStop(bare)).toEqual({ kind: 'board', boardId: 'b-1', layout: 'map', sessionKey: null });
+
+    const withSession = boardHistoryStop('b-1', 'kanban', 'claude:northwind:s1');
+    expect(withSession).toBe('board:b-1:kanban|claude:northwind:s1');
+    expect(parseHistoryStop(withSession)).toEqual({
+      kind: 'board',
+      boardId: 'b-1',
+      layout: 'kanban',
+      sessionKey: 'claude:northwind:s1',
+    });
+  });
+
+  it('travels back and forward seamlessly across sessions and boards', () => {
+    const b1 = boardHistoryStop('b-1', 'map');
+    const b2 = boardHistoryStop('b-2', 'map');
+    const h = seen('claude:northwind:s1', b1, b2);
+    const step1 = back(h, b2, all)!;
+    expect(on(step1)).toBe(b1);
+    const step2 = back(step1, b1, all)!;
+    expect(on(step2)).toBe('claude:northwind:s1');
+    expect(on(forward(step2, 'claude:northwind:s1', all))).toBe(b1);
   });
 });

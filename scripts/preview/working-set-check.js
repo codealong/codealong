@@ -128,6 +128,33 @@
         .then(function () {
           check('PickPanel leave-out trims Map selection cleanly', all('.ca-ws-card.is-selected').length === 1 && !q('aside[aria-label="Selected sessions"]'));
           return key('Escape', 'Escape');
+        })
+        .then(function () {
+          // Right inspector panel stays open after clearing selection and toggles via ListBar's hide/show button
+          var toggle = q('.ca-boardbar-panel');
+          check('inspector panel stays open after deselecting on Map', !!q('.ca-insp.ca-insp--empty') && !!toggle && toggle.getAttribute('aria-pressed') === 'true');
+          if (!toggle) return wait(20);
+          toggle.click();
+          return until(function () { return !q('.ca-insp'); }, 2000, 'inspector panel hidden')
+            .then(function () {
+              check('hide button collapses the Board inspector panel', !q('.ca-insp') && toggle.getAttribute('aria-pressed') === 'false');
+              toggle.click();
+              return until(function () { return !!q('.ca-insp'); }, 2000, 'inspector panel restored');
+            })
+            .then(function () {
+              check('show button restores the Board inspector panel', !!q('.ca-insp') && toggle.getAttribute('aria-pressed') === 'true');
+            });
+        })
+        .then(function () {
+          // Clicking a schedule hub opens SchedulePanel inside the Board page instead of leaving Map
+          var hub = q('.ca-ws-hub');
+          if (!hub) return wait(20);
+          clickCard(hub);
+          return until(function () { return !!q('.ca-schedinsp'); }, 3000, 'schedule panel inside Board')
+            .then(function () {
+              check('clicking a schedule hub opens SchedulePanel inside Board without leaving Map', !!q('.ca-ws') && !!q('.ca-schedinsp'));
+              return key('Escape', 'Escape');
+            });
         });
     })
     .then(function () {
@@ -182,14 +209,33 @@
       return wait(50);
     })
     .then(function () {
-      // When multiple boards exist, switching to another board updates the Map cleanly
+      // When multiple boards exist, switching to another board updates the Map cleanly and Back/Forward includes Boards
       var subs = subboards();
       if (subs.length < 2) return wait(50);
       var firstName = q('.ca-boardbar-name span').textContent;
-      subs[1].click();
-      return until(function () { return q('.ca-boardbar-name span') && q('.ca-boardbar-name span').textContent !== firstName; }, 3000, 'second board shown').then(function () {
-        var secondName = q('.ca-boardbar-name span').textContent;
-        check('switching to another board keeps Map view on the new board', !!q('.ca-ws') && secondName !== firstName, firstName + ' -> ' + secondName);
+      return wait(320).then(function () {
+        subs[1].click();
+        return until(function () { return q('.ca-boardbar-name span') && q('.ca-boardbar-name span').textContent !== firstName; }, 3000, 'second board shown')
+          .then(function () {
+            var secondName = q('.ca-boardbar-name span').textContent;
+            check('switching to another board keeps Map view on the new board', !!q('.ca-ws') && secondName !== firstName, firstName + ' -> ' + secondName);
+            return wait(320).then(function () {
+              var back = all('.ca-histnav button')[0];
+              var fwd = all('.ca-histnav button')[1];
+              check('Back button enables after switching boards', !!back && back.getAttribute('aria-disabled') !== 'true', back ? back.title : 'missing');
+              if (!back || back.getAttribute('aria-disabled') === 'true') return;
+              back.click();
+              return until(function () { return q('.ca-boardbar-name span') && q('.ca-boardbar-name span').textContent === firstName; }, 3000, 'Back returned to first board')
+                .then(function () {
+                  check('Back button returns to the previous board', q('.ca-boardbar-name span').textContent === firstName && !!q('.ca-ws'));
+                  fwd.click();
+                  return until(function () { return q('.ca-boardbar-name span') && q('.ca-boardbar-name span').textContent === secondName; }, 3000, 'Forward returned to second board');
+                })
+                .then(function () {
+                  check('Forward button returns to the next board', q('.ca-boardbar-name span').textContent === secondName && !!q('.ca-ws'));
+                });
+            });
+          });
       });
     })
     .then(function () {

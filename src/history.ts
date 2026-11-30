@@ -19,6 +19,34 @@ const LIMIT = 100;
 /** A session counts as looked at once its conversation has shown this long, so the ones passed
  *  over on the way down a list aren't stops on the way back. */
 export const DWELL_MS = 1000;
+/** Explicit board switches settle quickly (still past a mount frame, fast enough for quick clicks). */
+export const BOARD_DWELL_MS = 250;
+
+export type HistoryBoardLayout = 'map' | 'kanban' | 'canvas';
+
+export type HistoryStop =
+  | { kind: 'session'; key: string }
+  | { kind: 'board'; boardId: string; layout: HistoryBoardLayout; sessionKey: string | null };
+
+/** Encodes a Board view stop for the history stack (optionally with a selected session on it). */
+export function boardHistoryStop(boardId: string, layout: HistoryBoardLayout, sessionKey?: string | null): string {
+  return sessionKey ? `board:${boardId}:${layout}|${sessionKey}` : `board:${boardId}:${layout}`;
+}
+
+/** Decodes a stored history entry into either a plain session key or a Board stop. */
+export function parseHistoryStop(raw: string): HistoryStop {
+  if (!raw.startsWith('board:')) return { kind: 'session', key: raw };
+  const body = raw.slice('board:'.length);
+  const pipe = body.indexOf('|');
+  const head = pipe >= 0 ? body.slice(0, pipe) : body;
+  const sessionKey = pipe >= 0 ? body.slice(pipe + 1) || null : null;
+  const colon = head.lastIndexOf(':');
+  const layout = colon >= 0 ? head.slice(colon + 1) : '';
+  if (colon > 0 && (layout === 'map' || layout === 'kanban' || layout === 'canvas')) {
+    return { kind: 'board', boardId: head.slice(0, colon), layout, sessionKey };
+  }
+  return { kind: 'board', boardId: head, layout: 'map', sessionKey };
+}
 
 /** `h` after looking at `key`: it follows the one you're on, in place of what was ahead. */
 export function visit(h: History, key: string): History {
@@ -98,10 +126,12 @@ export function useSessionHistory(shown: string | null, ok: (key: string) => boo
   now.current = history;
   useEffect(() => {
     if (shown === null) return;
+    const parsed = parseHistoryStop(shown);
+    const delay = parsed.kind === 'board' && !parsed.sessionKey ? BOARD_DWELL_MS : DWELL_MS;
     const t = window.setTimeout(() => {
       const next = visit(now.current, shown);
       if (next !== now.current) keep(next);
-    }, DWELL_MS);
+    }, delay);
     return () => window.clearTimeout(t);
   }, [shown, keep]);
   const go = (to: History | null) => {

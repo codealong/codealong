@@ -3,7 +3,7 @@
 import { takesAll, type BoardDoc } from '../boards/model';
 import type { MenuSpec } from '../contextMenu';
 import { cleanMapState, refId, type MapLayoutState, type RefItem } from '../canvas/model';
-import { resolveSelectionBatch, type SelectionBatch } from '../canvas/selection';
+import { resolveSelectionBatch, type SelectionMultiBatch } from '../canvas/selection';
 import {
   detachNode,
   groupManyNodes,
@@ -65,7 +65,7 @@ export interface NodeMenuInput {
   clusterOfNode: Map<string, WorkingCluster>;
   refOf: (id: string) => RefItem | null;
   menuFor: (it: RefItem) => MenuSpec;
-  multiMenuFor?: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
+  multiMenuFor?: (batch: SelectionMultiBatch) => MenuSpec;
   onShowSchedule?: (id: string) => void;
   updatePrefs: (fn: (cur: WorkingSetPrefs) => WorkingSetPrefs) => void;
   onShelveMany: (ids: string[]) => void;
@@ -78,7 +78,7 @@ export function nodeMenuSpec(input: NodeMenuInput): MenuSpec {
   if (selection.has(node.id) && selection.size > 1) {
     const ids = [...selection];
     const batch = resolveSelectionBatch(selection, refOf);
-    const batchItems = batch && batch.kind !== 'one' && multiMenuFor ? multiMenuFor(batch) : [];
+    const batchItems = batch && batch.kind !== 'one' && batch.kind !== 'schedule' && multiMenuFor ? multiMenuFor(batch) : [];
     const clustersHit = new Set(ids.map((id) => clusterOfNode.get(id)?.id ?? id));
     const mapItems: MenuSpec = [
       ...(clustersHit.size > 1

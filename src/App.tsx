@@ -19,14 +19,14 @@ import { findMovedCopy } from './handoff';
 import { movedTargets } from './lineage';
 import { homeOf, runsShownKey, sidesShownKey, type BoardRow, type Filter } from './lanes';
 import { answerLink, onCloseIdle, onCloseStale, onUsageMenu, onWebsiteMenu, onWindowToast, onNewWindow, onSetupMenu, onCheckUpdates, openProjectWindow, openUrl, orderAccounts, refresh, refreshUsage, setPinned, setPinnedPrs, setPinnedWorktrees, setTheme, setupNeeded, showQuick, windowLabel, WEBSITE, type Reveal } from './api';
-import { count, middleTruncate } from './format';
+import { count } from './format';
 import * as menus from './menus';
 import { prRefOf } from './prLinks';
 import { archiveAhead, reviewAhead, seenAhead } from './ahead';
 import { usePins } from './pins';
 import { tryAgain } from './review';
 import { itemPrimaryHolds, statusSection, todoAgent, todoPrompt, useTodoStore, type TodoItem, type TodoSort } from './todos';
-import type { Lane, Pr, PrItem, Session, TeamFile, Theme, Todo } from './types';
+import type { Lane, Pr, PrItem, ScheduleItem, Session, TeamFile, Theme, Todo } from './types';
 import { useKeptSessions } from './kept';
 import { shortOf, type DeviceFilter } from './devices';
 import { NEW_PROJECT, SettingsDialog } from './ui/SettingsDialog';
@@ -71,7 +71,7 @@ import { columnOf } from './boards/rules';
 import { useBoardAsks } from './boards/useBoardAsks';
 import { useBoardEdits } from './boards/useBoardEdits';
 import { useBoards } from './boards/useBoards';
-import { BoardBar, type BoardBarLayout, type BoardLayout } from './ui/BoardBar';
+import { BoardBar, BoardPanelToggle, type BoardBarLayout, type BoardLayout } from './ui/BoardBar';
 import { BoardDialog, ColumnDialog } from './ui/BoardDialog';
 import { BoardEmpty } from './ui/BoardEmpty';
 import { ThemeSwitch, useTheme } from './ui/ThemeSwitch';
@@ -86,6 +86,7 @@ import { useNow } from './ui/useNow';
 import { errorText } from './report';
 import { askWords, type SnoozeAsk } from './snooze';
 import { useSessionHistory } from './history';
+import { currentHistoryStop, historyStopOk, historyStopTitle, travelToStop } from './boardHistory';
 import { inOrder, queueKinds } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
@@ -130,7 +131,6 @@ import { MeetingOffered } from './ui/Meeting';
 import { MeetingsDialog } from './ui/Meetings';
 import { ageListingChain, ageListingPr, canvasLabelOptions, cardMatches, chainOf, columnShown, currentProject, facetsIn, facetsOn, labelPick, onlyPick, prInDone, revealing, unarchived, scheduleSessions, sessionItemOf, sessionItemsOf, togglePick, toggleShown, useBoardLists, projectsOf, type FacetId, type Facets, type KanbanColumn } from './boardLists';
 import { activeSessionRows, groupOfRow, sectionOfRow, useSectionFolds } from './sectionFolds';
-import { inProject } from './quick';
 import { CODEALONG_REPO } from './improve';
 import { bare, keysIn } from './platform';
 import { useKeysShown } from './keysShown';
@@ -171,6 +171,7 @@ const SCHEDULE_GROUP_KEY = 'codealong.scheduleGroup';
 const SCHEDULE_ROWS_KEY = 'codealong.scheduleRows';
 const SIDEBAR_WIDTH_KEY = 'codealong.sidebarWidth';
 const SIDEBAR_COLLAPSED_KEY = 'codealong.sidebarCollapsed';
+const BOARD_PANEL_HIDDEN_KEY = 'codealong.boardPanelHidden';
 const INSPECTOR_WIDTH_KEY = 'codealong.inspectorWidth';
 const PR_PANEL_WIDTH_KEY = 'codealong.prPanelWidth';
 const TODO_PANEL_WIDTH_KEY = 'codealong.todoPanelWidth';
@@ -268,6 +269,7 @@ export function App() {
   // starts folded: the list gets the room, and the filters are a click away.
   const [sideCollapsed, setSideCollapsed] = useStored(SIDEBAR_COLLAPSED_KEY, flag, true);
   const toggleSidebar = useCallback(() => setSideCollapsed((c) => !c), [setSideCollapsed]);
+  const [boardPanelHidden, setBoardPanelHidden] = useStored(BOARD_PANEL_HIDDEN_KEY, flag, false);
   // A session's panel in Sessions can take the whole window (⇧⌘F), for working through sessions one
   // after another with the list out of the way; it stays as you left it.
   const [panelMax, setPanelMax] = useStored(SESSION_PANEL_MAX_KEY, flag, false);
@@ -1203,37 +1205,22 @@ export function App() {
     const lane = startLaneId ? laneById.get(startLaneId) : undefined;
     return lane ? { lane, session: null } : null;
   }, [shownSession, homes, allHomes, selected, startLaneId, laneById]);
-  // One that's gone, older than the sidebar's age filter shows or in a worktree no project lists
-  // is passed over: the list wouldn't have it. An archived one isn't, whatever its age: Sessions'
-  // Archived fold has it, and Mark as done archives the one you've just left for the next.
-  const sessionHistory = useSessionHistory(shownSession, (key) => {
-    const home = homes.get(key) ?? allHomes.get(key);
-    if (!home || (home.lane.hidden && !inProject(home.lane, current))) return false;
-    return home.session.archived || home.session.lastActivity >= cutoff || sessionPins.set.has(key);
-  }, HISTORY_KEY);
-  /** Goes back or forward a session. It shows in Sessions: where it's listed, when the list has it
-   *  as it's filtered now, else as a session the bar asks for is shown (an archived one in the
-   *  Archived fold). From a session's box, the cursor goes to the box of the one gone to. */
+  // Back/forward history across sessions and Boards (boardHistory.ts, history.ts).
+  const historyStop = currentHistoryStop(view, shownBoard, boardBarLayout, shownSession);
+  const homeOfKey = (key: string) => homes.get(key) ?? allHomes.get(key);
+  const sessionHistory = useSessionHistory(historyStop, (raw) => historyStopOk(raw, { boardsOn, boards: boards.boards, current, cutoff, pinnedKeys: sessionPins.set, homeOf: homeOfKey }), HISTORY_KEY);
   const travel = useLatest((dir: 'back' | 'forward', box: boolean) => {
-    const key = dir === 'back' ? sessionHistory.goBack() : sessionHistory.goForward();
-    const home = key ? (homes.get(key) ?? allHomes.get(key)) : undefined;
-    if (!key || !home) return;
-    const row = activeSessions.find((r) => r.session.key === key) ?? (showArchived ? archivedItems.find((r) => r.session.key === key) : undefined);
-    if (row) {
-      unfoldSessionRow(row.key);
-      setView('sessions');
-      setSelectedKey(row.key);
-    } else {
-      reveal.current({ kind: 'session', laneId: home.lane.id, key });
-    }
-    sayQueue(null);
-    if (box) setBoxFocus(`${home.lane.id}::${key}`);
+    const raw = dir === 'back' ? sessionHistory.goBack() : sessionHistory.goForward();
+    travelToStop(raw, box, {
+      boards: boards.boards, current, showArchived, activeSessions, archivedItems,
+      homeOf: homeOfKey, pickProject, pickBoard: boards.pick, setView, setCanvasMode, setSelectedKey,
+      setCanvasSelection, focusCanvas: (id) => setCanvasFocus((f) => ({ ids: [id], n: (f?.n ?? 0) + 1 })),
+      clearCanvasSelection: () => canvasSelCtrl.current?.clear(), unfoldSessionRow,
+      revealSession: (laneId, key) => reveal.current({ kind: 'session', laneId, key }), sayQueue, setBoxFocus,
+    });
   });
-  /** What a history button says: where it goes, and its key. */
-  const historyTitle = (to: string | null, word: string, none: string, keys: string) => {
-    const title = to ? (homes.get(to) ?? allHomes.get(to))?.session.title : null;
-    return `${title ? `${word} to ${middleTruncate(title, 60)}` : none} (${keys})`;
-  };
+  const historyTitle = (to: string | null, word: string, none: string, keys: string) =>
+    historyStopTitle(to, word, none, keys, { boards: boards.boards, sessionTitle: (k) => homeOfKey(k)?.session.title ?? null });
 
   /** Archives sessions (Codex threads in Codex itself), or unarchives them; archived, they can
    *  be put back from the toast. `title` is what it says of one. */
@@ -1501,8 +1488,8 @@ export function App() {
   // and whenever the app says there's one (`takeLink`).
   const takeLink = useRevealAsks({ board, devices, deviceLanes, reveal, setToast, todoStore });
 
-  // The canvas/map's selected card or multi-selection batch, which the right panel and batch keys use.
-  const canvasPick = view === 'canvas' ? canvasPicked(canvasSelection, canvasEntities, todoItems, prRowOf) : null;
+  // The canvas/map's selected card, schedule or multi-selection batch, which the right panel and batch keys use.
+  const canvasPick = view === 'canvas' ? canvasPicked(canvasSelection, canvasEntities, todoItems, prRowOf, board?.schedules ?? []) : null;
 
   useMainKeys({
     view,
@@ -1610,7 +1597,8 @@ export function App() {
     else focusLane(lane);
   };
   const showSessionFromPanel = (lane: Lane, session: Session) => {
-    if (view === 'canvas' && canvas.has('session', session.key)) setCanvasFocus((f) => ({ ids: [refId('session', session.key)], n: (f?.n ?? 0) + 1 }));
+    const id = refId('session', session.key);
+    if (view === 'canvas' && (canvasMode === 'working-set' ? holds.shows.has(id) : canvas.has('session', session.key))) setCanvasFocus((f) => ({ ids: [id], n: (f?.n ?? 0) + 1 }));
     else reveal.current({ kind: 'session', laneId: lane.id, key: session.key });
   };
   const showTodoFromPanel = (t: Todo) => {
@@ -1640,8 +1628,9 @@ export function App() {
 
   // The Board view with no board to show: nothing can be selected, so it has no panel.
   const boardless = (view === 'kanban' || view === 'canvas') && !shownBoard;
+  const boardHidden = (view === 'kanban' || view === 'canvas') && boardPanelHidden;
   // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
-  const panelKind = panelKindOf(view, { boardless, scheduleSession: !!scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
+  const panelKind = panelKindOf(view, { boardless, boardPanelHidden, scheduleSession: !!scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
   const panelWidth = { pr: prPanelWidth, todo: todoPanelWidth, session: sessionPanelWidth, schedule: schedulePanelWidth, lane: inspectorWidth };
   const setPanelWidth = { pr: setPrPanelWidth, todo: setTodoPanelWidth, session: setSessionPanelWidth, schedule: setSchedulePanelWidth, lane: setInspectorWidth };
   // The panel takes the whole window: one session's in Sessions, one PR's in PRs (⇧⌘F).
@@ -1727,6 +1716,19 @@ export function App() {
     },
   }, board, deviceLanes);
 
+  const renderSchedulePanel = (item: ScheduleItem | null) => (
+    <SchedulePanel
+      item={item}
+      now={now}
+      sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null}
+      onShowSession={showSessionFromPanel}
+      onRun={() => item && runSchedule(item)}
+      onPause={(paused) => item && pauseSchedule(item, paused)}
+      onEdit={() => item && setScheduleEdit(scheduleOf(item))}
+      onMenu={(at) => item && scheduleMenu(item, at)}
+    />
+  );
+
   // Everything in it says a worktree's or a PR's project where it isn't the one shown
   // (ProjectSaid.tsx): under All projects, everywhere.
   const page = (
@@ -1752,7 +1754,7 @@ export function App() {
         onImprove={() => void showQuick({ improve: true, project: projectNow.current, opener: windowLabel() })}
       />
       <div
-        className={cx('ca-win-body', sideCollapsed && 'is-railed', panelKind === 'pr' && 'is-prs', panelKind === 'todo' && 'is-todo', panelKind === 'schedule' && 'is-schedule', panelKind === 'session' && 'is-session', maxed && 'is-panel-max', view === 'canvas' && 'is-canvas', view === 'canvas' && canvasPick && 'has-panel', boardless && 'is-boardless', reading && 'is-loading')}
+        className={cx('ca-win-body', sideCollapsed && 'is-railed', panelKind === 'pr' && 'is-prs', panelKind === 'todo' && 'is-todo', panelKind === 'schedule' && 'is-schedule', panelKind === 'session' && 'is-session', maxed && 'is-panel-max', view === 'canvas' && 'is-canvas', boardHidden && 'is-panel-hidden', boardless && 'is-boardless', reading && 'is-loading')}
         style={{ '--sidebar-w': widthVar(sidebarWidth), '--panel-w': widthVar(panelKind ? panelWidth[panelKind] : null) } as CSSProperties}
       >
         <Sidebar
@@ -1880,6 +1882,7 @@ export function App() {
               {/* Offered while the view's project, or All projects, has none running: once one runs,
                   its session leads the list and its menu turns it off. */}
               {view === 'sessions' && freeOrchestrators.length > 0 && <OrchestratorButton title={compassTitle(freeOrchestrators)} run={() => setOrchestratorAsk({ scopes: freeOrchestrators })} />}
+              {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
             </ListBar>
           )}
           <div className="ca-board-body">
@@ -2191,7 +2194,7 @@ export function App() {
         </main>
         {/* Until the board is read, or the PRs view's PRs, the panel has nothing to show either: the board takes its room. */}
         {panelKind && !reading && <Resizer panel="after" cssVar="--panel-w" onResize={setPanelWidth[panelKind]} />}
-        {!reading && !boardless && (
+        {!reading && !boardless && !boardHidden && (
           <MainPanel
             view={view}
             selected={selected}
@@ -2254,23 +2257,18 @@ export function App() {
             setToast={setToast}
             report={report}
             showSchedule={(id) => reveal.current({ kind: 'schedule', id })}
+            boardSchedulePanel={renderSchedulePanel}
+            onShowBoardSchedule={(id) => {
+              setBoardPanelHidden(false);
+              setCanvasSelection({ kind: 'schedule', id });
+              setCanvasFocus((f) => ({ ids: [`schedule:${id}`], n: (f?.n ?? 0) + 1 }));
+            }}
             scheduleSession={scheduleSessionShown && (selectedSchedule || selectedHarness) ? { ...scheduleSessionShown, back: { label: selectedHarness?.name ?? selectedSchedule?.name ?? '', onBack: () => setScheduleSession(null) } } : null}
             scheduleFrom={view === 'schedules' && panelFrom ? { key: panelFrom, label: scheduleSessionShown?.session.title ?? selectedHarness?.name ?? selectedSchedule?.name ?? '' } : null}
             schedulePanel={
               selectedHarness ? (
                 <HarnessSchedulePanel item={selectedHarness} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={showSessionFromPanel} onOpen={() => openHarness(selectedHarness)} />
-              ) : (
-              <SchedulePanel
-                item={selectedSchedule}
-                now={now}
-                sessionOf={(key) => homes.get(key) ?? null}
-                onShowSession={showSessionFromPanel}
-                onRun={() => selectedSchedule && runSchedule(selectedSchedule)}
-                onPause={(paused) => selectedSchedule && pauseSchedule(selectedSchedule, paused)}
-                onEdit={() => selectedSchedule && setScheduleEdit(scheduleOf(selectedSchedule))}
-                onMenu={(at) => selectedSchedule && scheduleMenu(selectedSchedule, at)}
-              />
-              )
+              ) : renderSchedulePanel(selectedSchedule)
             }
           />
         )}

@@ -124,7 +124,7 @@ describe('the panel on the right', () => {
       ['todo', 'todo'],
       ['schedules', 'schedule'],
       ['kanban', 'todo'],
-      ['canvas', null],
+      ['canvas', 'session'],
     ]);
   });
 
@@ -139,8 +139,9 @@ describe('the panel on the right', () => {
     expect(panelKindOf('schedules', on({ scheduleSession: true }))).toBe('session');
   });
 
-  it('is the selected card’s on the canvas', () => {
-    expect((['lane', 'session', 'todo', 'pr'] as const).map((canvasKind) => panelKindOf('canvas', on({ canvasKind })))).toEqual(['lane', 'session', 'todo', 'pr']);
+  it('is the selected card’s on the canvas, including schedules, and hides when explicitly collapsed', () => {
+    expect((['lane', 'session', 'todo', 'pr', 'schedule'] as const).map((canvasKind) => panelKindOf('canvas', on({ canvasKind })))).toEqual(['lane', 'session', 'todo', 'pr', 'schedule']);
+    expect([panelKindOf('canvas', on({ boardPanelHidden: true, canvasKind: 'session' })), panelKindOf('kanban', on({ boardPanelHidden: true, selectedKind: 'agent' }))]).toEqual([null, null]);
   });
 
   it('is none in the Board view with no board to show', () => {

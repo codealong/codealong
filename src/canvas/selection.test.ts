@@ -90,9 +90,12 @@ describe('spatial selection mechanics', () => {
     expect(resolveSelectionBatch(new Set(['worktree:w1', 'worktree:w2']), refOf)).toEqual({ kind: 'worktrees', keys: ['w1', 'w2'] });
     expect(resolveSelectionBatch(new Set(['pr:p1', 'pr:p2']), refOf)).toEqual({ kind: 'prs', keys: ['p1', 'p2'] });
 
-    // Mixed ref kinds or non-ref items (notes, frames, schedule hubs) yield null batch
+    // Mixed ref kinds or non-ref items (notes, frames, schedule hubs) yield null batch, while a lone schedule resolves
     expect(resolveSelectionBatch(new Set(['session:s1', 'todo:t1']), refOf)).toBeNull();
-    expect(resolveSelectionBatch(new Set(['session:s1', 'schedule:sc1']), refOf)).toBeNull();
+    expect(resolveSelectionBatch(new Set(['session:s1', 'schedule:sc1']), refOf, (id) => (id === 'schedule:sc1' ? 'sc1' : null))).toBeNull();
+    const sched = resolveSelectionBatch(new Set(['schedule:sc1']), refOf, (id) => (id === 'schedule:sc1' ? 'sc1' : null));
+    expect(sched).toEqual({ kind: 'schedule', id: 'sc1' });
+    expect(selectionBatchKey(sched)).toBe('schedule:sc1');
     expect(resolveSelectionBatch(new Set(['note:n1']), refOf)).toBeNull();
   });
 });

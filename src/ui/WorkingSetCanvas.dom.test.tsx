@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import type { BoardDoc } from '../boards/model';
+import type { ScheduleItem } from '../types';
 import { act } from '../testing/dom';
 import * as fx from '../testing/fixtures';
 import { emptyDoc, entitiesOf, refId, type CanvasDoc } from '../canvas/model';
@@ -202,6 +203,93 @@ describe('WorkingSetCanvas', () => {
     expect(Object.values(doc.map?.groupNames ?? {})).toContain('Northwind Rollout');
     renderWith(doc);
     expect(el.querySelector('.ca-ws-cluster-title')?.textContent).toBe('Northwind Rollout');
+
+    act(() => root.unmount());
+    el.remove();
+  });
+
+  it('selects schedule hubs in-board on single click, opens Schedules on double click, and honors focus', () => {
+    window.localStorage.clear();
+    const el = document.body.appendChild(document.createElement('div'));
+    Object.defineProperty(el, 'clientWidth', { value: 1200, configurable: true });
+    Object.defineProperty(el, 'clientHeight', { value: 800, configurable: true });
+    const root = createRoot(el);
+
+    const s1 = fx.session({ key: 'claude:a:3333cccc', id: '3333cccc', title: 'Security check run', status: 'working' });
+    const s2 = fx.session({ key: 'claude:a:4444dddd', id: '4444dddd', title: 'Audit follow-up', status: 'unread' });
+    const entities = entitiesOf(null, [fx.lane({ id: 'l1', repo: 'atlas', sessions: [s1, s2] })], [], () => true);
+    const schedule: ScheduleItem = {
+      id: 'sched-sec',
+      name: 'Nightly security scan',
+      paused: false,
+      when: { kind: 'time', rule: '0 9 * * *' },
+      onlyIf: '',
+      whenWords: 'Every day at 9am',
+      nextAt: fx.NOW + 3600,
+      run: { to: 'new', session: '', folder: '/repo', worktree: false, account: 'a', prompt: 'Run audit', freshAfter: '' },
+      quiet: false,
+      notes: false,
+      overlap: 'skip',
+      catchUp: 'skip',
+      createdAt: fx.NOW - 3600,
+      updatedAt: fx.NOW - 60,
+      asked: 0,
+      runs: [
+        { at: fx.NOW - 60, why: 'schedule', outcome: 'started', said: '', session: s1.key },
+        { at: fx.NOW - 120, why: 'schedule', outcome: 'started', said: '', session: s2.key },
+      ],
+    };
+
+    const onSelect = vi.fn();
+    const onShowSchedule = vi.fn();
+    const keys = { current: (_e: KeyboardEvent) => false };
+
+    const renderWith = (focus: { ids: string[]; n: number } | null) =>
+      act(() =>
+        root.render(
+          <WorkingSetCanvas
+            entities={entities}
+            schedules={[schedule]}
+            prs={[]}
+            todos={[]}
+            labels={new Map()}
+            now={fx.NOW}
+            project="Demo"
+            query=""
+            focus={focus}
+            onSelect={onSelect}
+            onOpen={vi.fn()}
+            onShowSchedule={onShowSchedule}
+            menuFor={() => []}
+            onToast={vi.fn()}
+            onUndo={vi.fn()}
+            keys={keys}
+          />,
+        ),
+      );
+
+    renderWith(null);
+
+    // Single-clicking a schedule hub selects it in-board instead of leaving for Schedules
+    const hub = el.querySelector<HTMLElement>('[data-ws-node="schedule:sched-sec"]');
+    expect(hub).toBeTruthy();
+    act(() => {
+      hub?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+      hub?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+    });
+    expect(hub?.classList.contains('is-selected')).toBe(true);
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'schedule', id: 'sched-sec' });
+    expect(onShowSchedule).not.toHaveBeenCalled();
+
+    // Double-clicking a schedule hub still jumps to the full Schedules view
+    act(() => {
+      hub?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(onShowSchedule).toHaveBeenCalledWith('sched-sec');
+
+    // Explicit focus (from Back/Forward history or clicking a run in SchedulePanel) selects the target card
+    renderWith({ ids: [refId('session', s2.key)], n: 1 });
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s2.key }) });
 
     act(() => root.unmount());
     el.remove();

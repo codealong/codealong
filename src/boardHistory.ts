@@ -1,0 +1,138 @@
+// Back/forward history stops across both sessions and Boards (history.ts, App.tsx): computes the
+// current stop, checks whether a stored stop is still reachable, formats the title-bar tooltips,
+// and navigates back or forward to either a session or a board (restoring its project, layout and
+// selected session).
+
+import type { BoardDoc } from './boards/model';
+import { refId } from './canvas/model';
+import type { SelectionBatch } from './canvas/selection';
+import { middleTruncate } from './format';
+import { boardHistoryStop, parseHistoryStop, type HistoryBoardLayout } from './history';
+import type { Placed } from './lanes';
+import type { View } from './mainViews';
+import { ALL_PROJECTS, inProject } from './quick';
+import type { CanvasMode } from './ui/CanvasHost';
+import type { SessionItem } from './ui/SessionsView';
+
+/** The current navigation stop for Back/Forward history. */
+export function currentHistoryStop(
+  view: View,
+  shownBoard: BoardDoc | null,
+  boardBarLayout: HistoryBoardLayout,
+  shownSession: string | null,
+): string | null {
+  if ((view === 'canvas' || view === 'kanban') && shownBoard) {
+    return boardHistoryStop(shownBoard.id, view === 'kanban' ? 'kanban' : boardBarLayout, shownSession);
+  }
+  return shownSession;
+}
+
+export interface HistoryOkContext {
+  boardsOn: boolean;
+  boards: readonly BoardDoc[];
+  current: string;
+  cutoff: number;
+  pinnedKeys: ReadonlySet<string>;
+  homeOf: (key: string) => Placed | undefined;
+}
+
+/** Whether a stored stop can still be visited (deleted boards and hidden/expired sessions are skipped). */
+export function historyStopOk(raw: string, ctx: HistoryOkContext): boolean {
+  const stop = parseHistoryStop(raw);
+  if (stop.kind === 'board') {
+    return ctx.boardsOn && ctx.boards.some((b) => b.id === stop.boardId);
+  }
+  const home = ctx.homeOf(stop.key);
+  if (!home || (home.lane.hidden && !inProject(home.lane, ctx.current))) return false;
+  return home.session.archived || home.session.lastActivity >= ctx.cutoff || ctx.pinnedKeys.has(stop.key);
+}
+
+/** Tooltip text for the Back / Forward title-bar buttons. */
+export function historyStopTitle(
+  raw: string | null,
+  word: string,
+  none: string,
+  keys: string,
+  ctx: { boards: readonly BoardDoc[]; sessionTitle: (key: string) => string | null },
+): string {
+  if (!raw) return `${none} (${keys})`;
+  const stop = parseHistoryStop(raw);
+  if (stop.kind === 'board') {
+    const board = ctx.boards.find((b) => b.id === stop.boardId);
+    const name = board ? middleTruncate(board.name, 40) : 'board';
+    if (stop.sessionKey) {
+      const sTitle = ctx.sessionTitle(stop.sessionKey);
+      if (sTitle) return `${word} to ${middleTruncate(sTitle, 44)} · ${name} (${keys})`;
+    }
+    return `${word} to ${name} board (${keys})`;
+  }
+  const title = ctx.sessionTitle(stop.key);
+  return `${title ? `${word} to ${middleTruncate(title, 60)}` : none} (${keys})`;
+}
+
+export interface TravelContext {
+  boards: readonly BoardDoc[];
+  current: string;
+  showArchived: boolean;
+  activeSessions: readonly SessionItem[];
+  archivedItems: readonly SessionItem[];
+  homeOf: (key: string) => Placed | undefined;
+  pickProject: (project: string) => void;
+  pickBoard: (id: string) => void;
+  setView: (view: View) => void;
+  setCanvasMode: (mode: CanvasMode) => void;
+  setSelectedKey: (key: string) => void;
+  setCanvasSelection: (batch: SelectionBatch) => void;
+  focusCanvas: (id: string) => void;
+  clearCanvasSelection: () => void;
+  unfoldSessionRow: (rowKey: string) => void;
+  revealSession: (laneId: string, key: string) => void;
+  sayQueue: (msg: null) => void;
+  setBoxFocus: (key: string) => void;
+}
+
+/** Navigates the main window to a Back/Forward history stop (either a session or a Board). */
+export function travelToStop(raw: string | null, box: boolean, ctx: TravelContext): void {
+  if (!raw) return;
+  const stop = parseHistoryStop(raw);
+  if (stop.kind === 'board') {
+    const b = ctx.boards.find((x) => x.id === stop.boardId);
+    if (!b) return;
+    if (b.project && ctx.current !== ALL_PROJECTS && ctx.current !== b.project) ctx.pickProject(b.project);
+    ctx.pickBoard(b.id);
+    const home = stop.sessionKey ? ctx.homeOf(stop.sessionKey) : undefined;
+    if (stop.layout === 'kanban') {
+      ctx.setView('kanban');
+      if (home && stop.sessionKey) {
+        ctx.setSelectedKey(`${home.lane.id}::${stop.sessionKey}`);
+        if (box) ctx.setBoxFocus(`${home.lane.id}::${stop.sessionKey}`);
+      }
+    } else {
+      ctx.setCanvasMode(stop.layout === 'map' ? 'working-set' : 'board');
+      ctx.setView('canvas');
+      if (stop.sessionKey && home) {
+        ctx.setCanvasSelection({ kind: 'one', item: { kind: 'ref', ref: 'session', key: stop.sessionKey, x: 0, y: 0, title: home.session.title } });
+        ctx.focusCanvas(refId('session', stop.sessionKey));
+        if (box) ctx.setBoxFocus(`${home.lane.id}::${stop.sessionKey}`);
+      } else {
+        ctx.setCanvasSelection(null);
+        ctx.clearCanvasSelection();
+      }
+    }
+    ctx.sayQueue(null);
+    return;
+  }
+
+  const home = ctx.homeOf(stop.key);
+  if (!home) return;
+  const row = ctx.activeSessions.find((r) => r.session.key === stop.key) ?? (ctx.showArchived ? ctx.archivedItems.find((r) => r.session.key === stop.key) : undefined);
+  if (row) {
+    ctx.unfoldSessionRow(row.key);
+    ctx.setView('sessions');
+    ctx.setSelectedKey(row.key);
+  } else {
+    ctx.revealSession(home.lane.id, stop.key);
+  }
+  ctx.sayQueue(null);
+  if (box) ctx.setBoxFocus(`${home.lane.id}::${stop.key}`);
+}

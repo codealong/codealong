@@ -54,6 +54,7 @@ import {
   selectionBatchKey,
   type SelectionBatch,
   type SelectionControl,
+  type SelectionMultiBatch,
 } from '../canvas/selection';
 import { arrowhead, connector, polyline } from '../lineage';
 import { COLOR_WORD, newId } from '../todos';
@@ -111,7 +112,7 @@ export interface CanvasViewProps {
   /** The item's own right-click menu, as the other views show it. */
   menuFor: (it: RefItem) => MenuSpec;
   /** Batch right-click menu when several items of the same kind are selected. */
-  multiMenuFor?: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
+  multiMenuFor?: (batch: SelectionMultiBatch) => MenuSpec;
   onToast: (message: string) => void;
   /** A toast with Undo. */
   onUndo: (message: string, undo: () => void, icon?: string) => void;
@@ -795,7 +796,7 @@ export function CanvasView(props: CanvasViewProps) {
       const remove = { label: many ? `Remove ${selection.size} from the board` : hit.kind === 'ref' ? 'Remove from board' : hit.kind === 'note' ? 'Delete note' : 'Delete frame', run: () => (many ? removeSelected() : removeOne(id)) };
       if (hit.kind === 'ref') {
         const batch = many ? resolveSelectionBatch(selection, (cid) => { const x = byId.get(cid); return x?.kind === 'ref' ? x : null; }) : null;
-        const spec = many ? (batch && batch.kind !== 'one' && multiMenuFor ? multiMenuFor(batch) : []) : menuFor(hit);
+        const spec = many ? (batch && batch.kind !== 'one' && batch.kind !== 'schedule' && multiMenuFor ? multiMenuFor(batch) : []) : menuFor(hit);
         show([...(spec.length > 0 ? [...spec, 'separator' as const] : []), remove]);
       } else if (hit.kind === 'note') show([{ label: 'Edit', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
       else show([{ label: 'Rename…', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
