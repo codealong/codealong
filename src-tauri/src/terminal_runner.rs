@@ -6,22 +6,20 @@
 //! variables (`D=$(mktemp -d)`), exports and aliases carry across consecutive commands in a
 //! walkthrough.
 //!
-//! Runs arrive over a per-terminal named pipe (`next`), keeping stdin attached to the PTY so
-//! interactive prompts (`terraform`, `sudo`, `read`) work as usual. Output capture and exit codes
-//! are delimited by private OSC 7777 markers carrying a per-runner token, stripped in terminals.rs
-//! before reaching Ghostty's screen; terminals.rs flushes `output` before writing `exit`, so
-//! `terminal::report_ended` never reads a half-flushed file.
+//! Runs arrive over a per-terminal named pipe (`next`) on fd 9, keeping stdin attached to the PTY
+//! so interactive prompts (`terraform`, `sudo`, `read`) work as usual. Output capture and exit
+//! codes are delimited by private OSC 7777 markers carrying a per-runner random token, stripped in
+//! terminals.rs before reaching Ghostty's screen; terminals.rs flushes `output` before writing
+//! `exit`, so `terminal::report_ended` never reads a half-flushed file.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::os;
-use crate::util::now_ms;
 
 /// Private OSC sequence prefix emitted by the runner script around each sourced command.
 const PREFIX: &[u8] = b"\x1b]7777;";
@@ -38,7 +36,8 @@ pub const HEADER: &str = "header";
 pub const CWD_FILE: &str = "cwd";
 pub const AFTER_CWD_FILE: &str = "after_cwd";
 
-/// Environment variables handed to the runner shell at startup.
+/// Environment variables handed to the runner shell at startup (unset inside `runner.sh` right
+/// after copying into non-exported shell variables so child processes never inherit them).
 pub const ENV_FIFO: &str = "CODEALONG_RUNNER_FIFO";
 pub const ENV_TOKEN: &str = "CODEALONG_RUNNER_TOKEN";
 pub const ENV_SCRIPT: &str = "CODEALONG_RUNNER_SCRIPT";
@@ -48,17 +47,22 @@ pub const ENV_FIRST: &str = "CODEALONG_FIRST_RUN";
 pub const START_CMD: &str = ". \"$CODEALONG_RUNNER_SCRIPT\"";
 
 /// A runner terminal's state, kept across a server hand-over (`terminals::Handed`) so a relaunch
-/// leaves the live shell reusable and preserves capture for any run in flight.
+/// leaves the live shell reusable and preserves capture (including any partial OSC marker bytes)
+/// for any run in flight.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerState {
     /// Control folder holding `next` (FIFO) and `runner.sh`. Removed when the terminal closes.
     pub control: PathBuf,
-    /// Per-runner token in the OSC 7777 markers so command output can't spoof start or end.
+    /// Per-runner random token in the OSC 7777 markers so command output can't spoof start or end.
     pub token: String,
     /// The run currently executing in this runner, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<ActiveRun>,
+    /// Any incomplete OSC 7777 prefix buffered by `MarkerScan` at hand-over time so a marker split
+    /// across the hand-over boundary is still matched by the next server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<u8>,
 }
 
 /// A run dispatched to a runner terminal.
@@ -73,11 +77,13 @@ pub struct ActiveRun {
     pub capturing: bool,
 }
 
-/// What ended when the runner finished a command.
+/// What ended when the runner finished or skipped a command.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EndedRun {
     pub id: String,
-    pub exit_code: i32,
+    /// Exit status of the command, or `None` if the runner skipped a duplicate/already-started run
+    /// without running it.
+    pub exit_code: Option<i32>,
     pub after_cwd: Option<String>,
 }
 
@@ -85,7 +91,7 @@ pub struct EndedRun {
 pub struct Fed {
     /// Bytes to feed to the terminal emulator and attached taps (with runner markers stripped).
     pub screen: Vec<u8>,
-    /// Runs that completed in this chunk (normally at most one).
+    /// Runs that completed or were skipped in this chunk (normally at most one).
     pub ended: Vec<EndedRun>,
 }
 
@@ -97,9 +103,10 @@ pub struct Runner {
 }
 
 impl Runner {
-    pub fn new(state: RunnerState) -> Self {
+    pub fn new(mut state: RunnerState) -> Self {
         let output = state.active.as_ref().filter(|a| a.capturing).and_then(|a| open_output(&a.dir).ok());
-        let scan = MarkerScan::new(state.token.clone());
+        let pending = std::mem::take(&mut state.pending);
+        let scan = MarkerScan::with_pending(state.token.clone(), pending);
         Self { state, scan, output }
     }
 
@@ -107,8 +114,12 @@ impl Runner {
         self.state.active.is_some()
     }
 
+    pub fn active_id(&self) -> Option<&str> {
+        self.state.active.as_ref().map(|a| a.id.as_str())
+    }
+
     pub fn snapshot(&self) -> RunnerState {
-        self.state.clone()
+        RunnerState { pending: self.scan.pending.clone(), ..self.state.clone() }
     }
 
     /// Sends a new run to an idle runner shell through its FIFO. Fails without blocking if the
@@ -154,8 +165,15 @@ impl Runner {
                         if let Some(a) = self.state.active.take() {
                             let after_cwd = read_valid_dir(&a.dir.join(AFTER_CWD_FILE));
                             write_exit(&a.dir, code);
-                            ended.push(EndedRun { id, exit_code: code, after_cwd });
+                            ended.push(EndedRun { id, exit_code: Some(code), after_cwd });
                         }
+                    }
+                }
+                Event::Skipped(id) => {
+                    if self.state.active.as_ref().is_some_and(|a| a.id == id) {
+                        self.output = None;
+                        self.state.active = None;
+                        ended.push(EndedRun { id, exit_code: None, after_cwd: None });
                     }
                 }
             }
@@ -164,7 +182,7 @@ impl Runner {
     }
 
     /// Finalizes any in-flight run if the runner shell itself exited (e.g. the command ran `exit`
-    /// or `set -e` triggered), so `output` is flushed and `exit` is written before the tab closes.
+    /// or `set -e` triggered), so `output` is flushed and `exit` is written before the tab ends.
     pub fn finish_on_exit(&mut self, code: i32) {
         if let Some(mut f) = self.output.take() {
             let _ = f.flush();
@@ -205,7 +223,7 @@ fn read_valid_dir(path: &Path) -> Option<String> {
 }
 
 /// Creates a runner's control folder with its FIFO (`next`) and `runner.sh`, returning the path to
-/// `runner.sh` and the FIFO.
+/// the FIFO and `runner.sh`.
 pub fn setup(control: &Path) -> Result<(PathBuf, PathBuf)> {
     std::fs::create_dir_all(control).with_context(|| format!("creating {}", control.display()))?;
     let _ = os::files::set_mode(control, 0o700);
@@ -245,11 +263,17 @@ pub fn runner_shell() -> PathBuf {
     }
 }
 
-/// Unique token per runner instance, mixed into its OSC 7777 markers.
+/// Cryptographically random token per runner instance, mixed into its OSC 7777 markers so
+/// untrusted command output cannot predict or spoof start/end markers.
 pub fn new_token() -> String {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!("{:x}-{:x}-{}", std::process::id(), now_ms() as u64, n)
+    let mut bytes = [0u8; 16];
+    os::system::random_bytes(&mut bytes);
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
 }
 
 /// Removes stale runner control folders left behind by a crashed server.
@@ -273,22 +297,31 @@ pub fn prune_stale(runs_dir: &Path, live_controls: &[PathBuf]) {
 ///
 /// Runs at top-level (not inside a shell function) so `cd`, shell variables (`D=...`), `export`,
 /// `declare`/`typeset`, `alias`, and `fnm`/`nvm` switches persist identically to an interactive
-/// shell. Uses `__ca_*` variable names, `command` builtins, and `>|` clobber redirects so user
-/// variables, aliases or `noclobber` cannot break the loop.
+/// shell. Copies startup env vars into non-exported `__ca_*` vars and unsets the exported ones so
+/// child processes cannot read the token or FIFO path. Uses fd 9, `command` builtins, and `>|`
+/// clobber redirects so user scripts, aliases, or `noclobber` cannot break the loop, and resets
+/// `set +e +u` after each block so strict options from one block do not poison later ones.
 pub fn runner_script() -> &'static str {
     r#"# Persistent command runner for a Codealong session (terminal_runner.rs).
 __ca_fifo="$CODEALONG_RUNNER_FIFO"
 __ca_tok="$CODEALONG_RUNNER_TOKEN"
 __ca_d="${CODEALONG_FIRST_RUN:-}"
-unset CODEALONG_FIRST_RUN
-exec 3<>"$__ca_fifo"
+unset CODEALONG_RUNNER_FIFO CODEALONG_RUNNER_TOKEN CODEALONG_RUNNER_SCRIPT CODEALONG_FIRST_RUN
+exec 9<>"$__ca_fifo"
 while true; do
   if [ -z "$__ca_d" ]; then
     trap ':' INT
-    IFS= read -r __ca_d <&3 || break
+    IFS= read -r __ca_d <&9
+    __ca_rs=$?
+    if [ "$__ca_rs" -ne 0 ]; then
+      [ "$__ca_rs" -gt 128 ] && { __ca_d=""; continue; }
+      break
+    fi
     [ -n "$__ca_d" ] || continue
   fi
+  __ca_id="${__ca_d##*/}"
   if ! command mkdir "$__ca_d/started" 2>/dev/null; then
+    command printf '\033]7777;ca-skip;%s;%s\007' "$__ca_tok" "$__ca_id"
     __ca_d=""
     continue
   fi
@@ -300,11 +333,11 @@ while true; do
   command printf '\n\033[2m%s\033[0m\n' "$__ca_says"
   command sed 's/^/  /' "$__ca_d/command"
   command printf '\n'
-  __ca_id="${__ca_d##*/}"
   command printf '\033]7777;ca-start;%s;%s\007' "$__ca_tok" "$__ca_id"
   trap 'return 130 2>/dev/null || :' INT
   . "$__ca_d/command"
   __ca_s=$?
+  set +e +u 2>/dev/null || true
   trap ':' INT
   __ca_after=$(command pwd -P 2>/dev/null || command pwd)
   command printf '%s' "$__ca_after" >| "$__ca_d/after_cwd"
@@ -326,18 +359,21 @@ enum Event {
     Chunk(Vec<u8>),
     Started(String),
     Ended(String, i32),
+    Skipped(String),
 }
 
-/// Streaming scanner that strips `\x1b]7777;ca-start;<tok>;<id>\x07` and
-/// `\x1b]7777;ca-end;<tok>;<id>;<code>\x07` across arbitrary chunk boundaries.
+/// Streaming scanner that strips `\x1b]7777;ca-start;<tok>;<id>\x07`,
+/// `\x1b]7777;ca-end;<tok>;<id>;<code>\x07`, and `\x1b]7777;ca-skip;<tok>;<id>\x07` across
+/// arbitrary chunk boundaries without letting malformed or ST-terminated OSC sequences swallow a
+/// real marker after them.
 struct MarkerScan {
     token: String,
     pending: Vec<u8>,
 }
 
 impl MarkerScan {
-    fn new(token: String) -> Self {
-        Self { token, pending: Vec::new() }
+    fn with_pending(token: String, pending: Vec<u8>) -> Self {
+        Self { token, pending }
     }
 
     fn feed(&mut self, bytes: &[u8]) -> Vec<Event> {
@@ -381,21 +417,32 @@ impl MarkerScan {
                 continue;
             }
             let after_prefix = &rem[PREFIX.len()..];
-            if let Some(bel) = after_prefix.iter().position(|&b| b == b'\x07') {
-                let body = &after_prefix[..bel];
-                if let Some(ev) = self.parse(body) {
-                    flush_plain(&mut plain, &mut events);
-                    events.push(ev);
-                } else {
-                    plain.extend_from_slice(&rem[..PREFIX.len() + bel + 1]);
+            // A real marker never contains ESC between PREFIX and BEL. If an ESC appears before
+            // BEL (e.g. an unterminated or ST-terminated `\x1b]7777;...` ahead of a real `ca-end`)
+            // or if parsing fails, emit only `rem[0]` and advance by 1 so the loop re-scans and
+            // matches any subsequent real marker.
+            let next_esc = after_prefix.iter().position(|&b| b == b'\x1b');
+            let next_bel = after_prefix.iter().position(|&b| b == b'\x07');
+            match (next_bel, next_esc) {
+                (Some(bel), esc) if esc.is_none_or(|e| bel < e) => {
+                    let body = &after_prefix[..bel];
+                    if let Some(ev) = self.parse(body) {
+                        flush_plain(&mut plain, &mut events);
+                        events.push(ev);
+                        pos += PREFIX.len() + bel + 1;
+                    } else {
+                        plain.push(rem[0]);
+                        pos += 1;
+                    }
                 }
-                pos += PREFIX.len() + bel + 1;
-            } else if rem.len() <= MAX_MARKER {
-                self.pending = rem.to_vec();
-                break;
-            } else {
-                plain.push(rem[0]);
-                pos += 1;
+                (None, None) if rem.len() <= MAX_MARKER => {
+                    self.pending = rem.to_vec();
+                    break;
+                }
+                _ => {
+                    plain.push(rem[0]);
+                    pos += 1;
+                }
             }
         }
         buf.clear();
@@ -418,6 +465,11 @@ impl MarkerScan {
                 let code = parts.next()?.parse::<i32>().ok()?;
                 (tok == self.token && parts.next().is_none() && !id.is_empty()).then(|| Event::Ended(id.to_string(), code))
             }
+            "ca-skip" => {
+                let tok = parts.next()?;
+                let id = parts.next()?;
+                (tok == self.token && parts.next().is_none() && !id.is_empty()).then(|| Event::Skipped(id.to_string()))
+            }
             _ => None,
         }
     }
@@ -431,7 +483,7 @@ mod tests {
     fn marker_scan_strips_markers_and_handles_byte_by_byte_splits() {
         let input = b"header\n\x1b]7777;ca-start;tok1;run-a\x07\x1b[32mhello\x1b[0m\n\x1b]7777;ca-end;tok1;run-a;42\x07footer\n";
         // Whole chunk at once
-        let mut whole = MarkerScan::new("tok1".into());
+        let mut whole = MarkerScan::with_pending("tok1".into(), Vec::new());
         assert_eq!(
             whole.feed(input),
             vec![
@@ -443,7 +495,7 @@ mod tests {
             ]
         );
         // One byte at a time
-        let mut split = MarkerScan::new("tok1".into());
+        let mut split = MarkerScan::with_pending("tok1".into(), Vec::new());
         let mut events = Vec::new();
         for b in input {
             for ev in split.feed(&[*b]) {
@@ -467,9 +519,37 @@ mod tests {
 
     #[test]
     fn marker_scan_ignores_spoofed_tokens_and_other_osc_sequences() {
-        let mut scan = MarkerScan::new("real".into());
+        let mut scan = MarkerScan::with_pending("real".into(), Vec::new());
         let spoof = b"before\x1b]7777;ca-end;fake;run-1;0\x07\x1b]0;title\x07after";
         assert_eq!(scan.feed(spoof), vec![Event::Chunk(spoof.to_vec())]);
+    }
+
+    #[test]
+    fn marker_scan_unterminated_or_st_osc_does_not_swallow_real_end_marker() {
+        // Unterminated `\x1b]7777;...` right before the real `ca-end`.
+        let mut scan = MarkerScan::with_pending("tok1".into(), Vec::new());
+        let input = b"out\x1b]7777;unterminated\x1b]7777;ca-end;tok1;run-1;0\x07after";
+        assert_eq!(
+            scan.feed(input),
+            vec![
+                Event::Chunk(b"out\x1b]7777;unterminated".to_vec()),
+                Event::Ended("run-1".into(), 0),
+                Event::Chunk(b"after".to_vec()),
+            ]
+        );
+        // ST-terminated (`\x1b\\`) `\x1b]7777;...` right before the real `ca-end`, split across chunks.
+        let mut split = MarkerScan::with_pending("tok1".into(), Vec::new());
+        let ev1 = split.feed(b"a\x1b]7777;foo");
+        assert_eq!(ev1, vec![Event::Chunk(b"a".to_vec())]);
+        let ev2 = split.feed(b"\x1b\\\x1b]7777;ca-end;tok1;run-2;9\x07b");
+        assert_eq!(
+            ev2,
+            vec![
+                Event::Chunk(b"\x1b]7777;foo\x1b\\".to_vec()),
+                Event::Ended("run-2".into(), 9),
+                Event::Chunk(b"b".to_vec()),
+            ]
+        );
     }
 
     #[test]
@@ -484,14 +564,59 @@ mod tests {
             control: scratch.join("ctrl"),
             token: "t1".into(),
             active: Some(ActiveRun { id: "run-1".into(), dir: run_dir.clone(), capturing: false }),
+            pending: Vec::new(),
         };
         let mut runner = Runner::new(state);
         let fed = runner.feed(b"header\n\x1b]7777;ca-start;t1;run-1\x07line 1\nline 2\n\x1b]7777;ca-end;t1;run-1;7\x07Ready.\n");
         assert_eq!(fed.screen, b"header\nline 1\nline 2\nReady.\n");
-        assert_eq!(fed.ended, vec![EndedRun { id: "run-1".into(), exit_code: 7, after_cwd: Some(after.to_string_lossy().into_owned()) }]);
+        assert_eq!(fed.ended, vec![EndedRun { id: "run-1".into(), exit_code: Some(7), after_cwd: Some(after.to_string_lossy().into_owned()) }]);
         assert!(!runner.is_busy());
         assert_eq!(std::fs::read_to_string(run_dir.join("output")).unwrap(), "line 1\nline 2\n");
         assert_eq!(std::fs::read_to_string(run_dir.join("exit")).unwrap().trim(), "7");
+    }
+
+    #[test]
+    fn runner_clears_busy_on_skip_without_writing_exit() {
+        let scratch = crate::fixtures::scratch("runner-skip");
+        let run_dir = scratch.join("run-dup");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let state = RunnerState {
+            control: scratch.join("ctrl"),
+            token: "t3".into(),
+            active: Some(ActiveRun { id: "run-dup".into(), dir: run_dir.clone(), capturing: false }),
+            pending: Vec::new(),
+        };
+        let mut runner = Runner::new(state);
+        let fed = runner.feed(b"\x1b]7777;ca-skip;t3;run-dup\x07");
+        assert_eq!(fed.ended, vec![EndedRun { id: "run-dup".into(), exit_code: None, after_cwd: None }]);
+        assert!(!runner.is_busy());
+        assert!(!run_dir.join("exit").exists());
+    }
+
+    #[test]
+    fn runner_snapshot_preserves_split_marker_across_hand_over() {
+        let scratch = crate::fixtures::scratch("runner-handover-marker");
+        let run_dir = scratch.join("run-split");
+        std::fs::create_dir_all(&run_dir).unwrap();
+        let state = RunnerState {
+            control: scratch.join("ctrl"),
+            token: "tok-h".into(),
+            active: Some(ActiveRun { id: "run-split".into(), dir: run_dir.clone(), capturing: false }),
+            pending: Vec::new(),
+        };
+        let mut before = Runner::new(state);
+        let fed1 = before.feed(b"\x1b]7777;ca-start;tok-h;run-split\x07hello\n\x1b]7777;ca-end;tok-h;");
+        assert!(fed1.ended.is_empty());
+        assert!(before.is_busy());
+        let snap = before.snapshot();
+        assert!(!snap.pending.is_empty(), "partial marker kept in snapshot");
+
+        let mut after = Runner::new(snap);
+        let fed2 = after.feed(b"run-split;0\x07Ready.\n");
+        assert_eq!(fed2.ended, vec![EndedRun { id: "run-split".into(), exit_code: Some(0), after_cwd: None }]);
+        assert!(!after.is_busy());
+        assert_eq!(std::fs::read_to_string(run_dir.join("output")).unwrap(), "hello\n");
+        assert_eq!(std::fs::read_to_string(run_dir.join("exit")).unwrap().trim(), "0");
     }
 
     #[test]
@@ -503,6 +628,7 @@ mod tests {
             control: scratch.join("ctrl"),
             token: "t2".into(),
             active: Some(ActiveRun { id: "run-2".into(), dir: run_dir.clone(), capturing: false }),
+            pending: Vec::new(),
         };
         let mut runner = Runner::new(state);
         let _ = runner.feed(b"\x1b]7777;ca-start;t2;run-2\x07boom\n");
@@ -510,5 +636,13 @@ mod tests {
         assert!(!runner.is_busy());
         assert_eq!(std::fs::read_to_string(run_dir.join("output")).unwrap(), "boom\n");
         assert_eq!(std::fs::read_to_string(run_dir.join("exit")).unwrap().trim(), "3");
+    }
+
+    #[test]
+    fn new_token_is_32_random_hex_chars() {
+        let (a, b) = (new_token(), new_token());
+        assert_eq!(a.len(), 32);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
     }
 }

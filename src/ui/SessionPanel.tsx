@@ -481,6 +481,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const folder = shortOf(s.key) ? null : runFolder(lane, s);
   const runsOwn = apps.runIn !== 'terminal';
   const idleRunner = runsOwn ? idleRunnerOf(terminals) : null;
+  const reusing = !!idleRunner;
   const runFolderNow = folder === null ? null : (idleRunner?.folder || folder);
   // The box goes under the conversation unless the session's device can't be reached from here.
   const replies = !device || (device.online && device.remoteControl);
@@ -493,11 +494,11 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
             folder: runFolderNow,
             freshFolder: folder,
             own: runsOwn,
-            reusing: !!idleRunner,
+            reusing,
             terminal,
             run: (command: string, at: string, block: boolean, fresh = false) => runCommand(key, at, command, block, fresh),
           },
-    [folder, runFolderNow, runsOwn, idleRunner, terminal, key],
+    [folder, runFolderNow, runsOwn, reusing, terminal, key],
   );
   // Moving or handing off to another account asks first in a quick confirmation modal
   // (MoveAccount.tsx), from the account/model selector or from Move… on a header banner.
@@ -578,7 +579,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               session={copy?.session ?? s}
               terminal={terminal}
               deviceName={device?.name}
-              runIn={runFolderNow ?? undefined}
+              runIn={folder ?? undefined}
               runsUnder={runsOwn}
               onOpen={openIt}
               autoFocus={autoFocus && !renaming}
