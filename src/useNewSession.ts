@@ -7,9 +7,9 @@ import { useEffect, useState } from 'react';
 import { startFromQuick, type Reveal } from './api';
 import { readDraft, writeDraft } from './drafts';
 import { useLatest } from './latest';
-import { forOpen, listedIn, NEW_SESSION_WAIT_MS, newSessionAfter, newSessionDraft, type NewSession, type NewSessionShown } from './newSession';
+import { forOpen, listedIn, NEW_SESSION_WAIT_MS, newSessionAfter, newSessionDraft, withNewPlace, type NewSession, type NewSessionShown } from './newSession';
 import { errorText } from './report';
-import type { Board, Lane, Started } from './types';
+import type { Board, Lane, StartPlace, Started } from './types';
 
 /** What the window has for it. */
 export interface NewSessionInput {
@@ -66,6 +66,9 @@ export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxF
     mine((n) => ({ ...n, started: { key, at: Date.now(), message } }));
     window.setTimeout(() => showStarted.current(), NEW_SESSION_WAIT_MS + 100);
   };
+  /** Switches the new session `shown` to another of its places before it's sent: kept here, so
+   *  another view and back finds it where it was put. */
+  const placeNew = (shown: NewSessionShown) => (place: StartPlace) => setNewShown((n) => forOpen(n, shown.opened, (m) => ({ ...m, draft: withNewPlace(m.draft, place) })));
   /** Shows the new session `draft` over the row `over`: waiting for its first prompt, or, sent on
    *  one in the quick panel already (`sent`), starting on it there and then. */
   const openNew = (draft: NewSession, over: string | null) => {
@@ -79,5 +82,5 @@ export function useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxF
       if (!readDraft(newSessionDraft(draft.spec))) writeDraft(newSessionDraft(draft.spec), sent);
     });
   };
-  return { newShown, setNewShown, sendNew, openNew };
+  return { newShown, setNewShown, sendNew, placeNew, openNew };
 }

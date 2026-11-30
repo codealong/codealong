@@ -7,11 +7,11 @@
 import { resetsPhrase } from './format';
 import { HARNESS_WORD } from './harness';
 import { GENERAL_CHAT } from './quick';
-import { opensNothing } from './newSession';
+import { opensNothing, type NewSessionPlace } from './newSession';
 import { failedNotice } from './notices';
 import { errorText } from './report';
 import { readStored, writeStored, type Codec } from './stored';
-import type { Harness, Lane, Meter, Notice, ProjectCfg, ResumeIn, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from './types';
+import type { Harness, Lane, Meter, Notice, ProjectCfg, ResumeIn, RoutingGroup, StartAccount, StartOptions, StartPlace, StartSpec, Usage } from './types';
 
 /** The notice while where each account can start a session can't be read (the main window's
  *  Review with and the quick panel ask), which ends once it's read. */
@@ -670,11 +670,9 @@ export function startChoice(
   const tuned = (!!chosenModel || !!activePick?.model || (!!wanted && takesEffort)) && allPlaces.some((p) => placeTakesModel(p.place, resuming));
   const places = tuned ? allPlaces.filter((p) => placeTakesModel(p.place, resuming)) : allPlaces;
   const placeNow = [place, choice ? (settledPlace(choice, accounts, pick, groups, usage, now, lanes) ?? lastPlace(choice)) : undefined].map((p) => places.find((x) => x.place === p)?.place).find(Boolean) ?? places[0]?.place ?? null;
-  // The harness's own CLI flag (`claude --worktree`, Cursor `--worktree`), else Codealong itself
-  // (on Macs that support `codealongWorktree`, for any non-app place).
-  const harnessOwnWorktree = !!placeNow && onCommandLine(placeNow) && !!accountInfo?.worktree;
-  const codealongMakesWorktree = !harnessOwnWorktree && !!placeNow && placeMakesWorktree(placeNow) && !!accountInfo?.codealongWorktree;
-  const makesWorktree = harnessOwnWorktree || codealongMakesWorktree;
+  const maker = worktreeMaker(accountInfo, placeNow);
+  const codealongMakesWorktree = maker === 'codealong';
+  const makesWorktree = !!maker;
   // A harness whose command line takes a model; Codealong hands it to an adapter the same way.
   const placeTakes = !!placeNow && placeTakesModel(placeNow, resuming);
   const takesAModel = placeTakes && ((accountInfo?.models?.length ?? 0) > 0 || (!!chosenModel && !!accountInfo && offersModel(accountInfo, chosenModel)));
@@ -829,6 +827,23 @@ export function startDoes(s: { lane: Pick<Lane, 'repo' | 'callsign' | 'startsCha
   return s.newWorktree && !s.lane.startsChats ? `Claude Code makes a new worktree of ${s.lane.repo} and starts ${s.who} there${how}.` : `Starts ${s.who} in ${there}${how}.`;
 }
 
+/** The places a start left for its first prompt (newSession.ts) can be switched to in its box
+ *  before it's sent, each with the start it would be there and what sending does (`does`): the
+ *  places its choice offered (`offered`), on no model or effort where the place takes none (an
+ *  app's own). Left out are those that would change more than where it runs: one where nobody
+ *  makes the new worktree asked for (`maker`), and, in a checkout the start's place leaves before
+ *  it changes anything (`isolatesIn`, `path` being where it starts), one that doesn't. */
+export function newSessionPlaces(spec: StartSpec, offered: StartAccount['places'], path: string | null, maker: (place: StartPlace) => unknown, does: (place: StartPlace) => string): NewSessionPlace[] {
+  const leaves = (p: { isolatesIn?: string[] }) => !!path && !!p.isolatesIn?.includes(path);
+  const left = offered.some((p) => p.place === spec.place && leaves(p));
+  return offered
+    .filter((p) => (!spec.worktree || !!maker(p.place)) && (!left || leaves(p)))
+    .map((p) => {
+      const tuned = placeTakesModel(p.place);
+      return { place: p.place, label: p.label, behind: p.behind, spec: { ...spec, place: p.place, model: tuned ? spec.model : null, effort: tuned ? spec.effort : null }, does: does(p.place) };
+    });
+}
+
 /** What the window that opened the panel says while a start is under way. `mac` is the other
  *  Mac's name, when it starts on one Codealong has heard from. */
 export function startingLabel(place: StartPlace, account: string, onModel: string, lane: Pick<Lane, 'repo' | 'callsign' | 'startsChats'>, newWorktree: boolean, mac: string | null): string {
@@ -919,6 +934,15 @@ export function effortDefaultTitle(harness: Harness | null): string {
  *  have their own worktree UI). */
 export function placeMakesWorktree(place: StartPlace): boolean {
   return place === 'terminal' || place === 'background' || place === 'codealong';
+}
+
+/** Who makes a new worktree for a start of `account`'s at `place`: the harness's own CLI flag
+ *  (`claude --worktree`, Cursor `--worktree`), else Codealong itself (on Macs that support
+ *  `codealongWorktree`, for any non-app place), else nobody. */
+export function worktreeMaker(account: Pick<StartAccount, 'worktree' | 'codealongWorktree'> | undefined, place: StartPlace | null): 'harness' | 'codealong' | null {
+  if (!account || !place) return null;
+  if (onCommandLine(place) && account.worktree) return 'harness';
+  return placeMakesWorktree(place) && account.codealongWorktree ? 'codealong' : null;
 }
 
 /** What the worktree menu's New worktree says of itself, on hover. */

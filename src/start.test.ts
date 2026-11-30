@@ -25,6 +25,7 @@ import {
   modelMeter,
   modelName,
   modelWords,
+  newSessionPlaces,
   newWorktreeTitle,
   onCommandLine,
   onModelWords,
@@ -54,6 +55,7 @@ import {
   withLists,
   withChosen,
   withResumePlace,
+  worktreeMaker,
   type AutoPick,
   type StartPicks,
   type StartPlan,
@@ -651,6 +653,48 @@ describe('startChoice', () => {
     const fable = [fx.usage({ account: 'claude', meters: [fx.meter({ key: 'week', percent: 10 }), fx.meter({ key: 'model:opus', model: 'Opus', percent: 95 })] }), fx.usage({ account: 'claude2', meters: [fx.meter({ key: 'week', percent: 97 })] }), fx.usage({ account: 'codex', meters: [fx.meter({ key: 'week', percent: 99 })] })];
     const c = choose({}, fable);
     expect([c.account, c.modelNow, c.startsOn, c.effortModel]).toEqual(['claude', 'sonnet', 'sonnet', 'sonnet']);
+  });
+});
+
+describe('a new session switched to another place before it’s sent', () => {
+  const background = { place: 'background' as const, label: 'Background' };
+  const codealong = { place: 'codealong' as const, label: 'Codealong' };
+  const spec = { laneId: 'l1', account: 'claude', place: 'codealong' as const, prompt: '', model: 'haiku', effort: 'high', worktree: false, todos: [] };
+  const does = (place: string) => `does ${place}`;
+  const everyone = () => 'harness';
+
+  it('offers its account’s places, each the same start there, on no model or effort in an app', () => {
+    const places = newSessionPlaces(spec, [codealong, ghostty, background, claudeApp], '/Users/me/projects/northwind', everyone, does);
+    expect(places.map((p) => [p.place, p.label, p.spec.place, p.spec.model, p.spec.effort, p.does])).toEqual([
+      ['codealong', 'Codealong', 'codealong', 'haiku', 'high', 'does codealong'],
+      ['terminal', 'Ghostty', 'terminal', 'haiku', 'high', 'does terminal'],
+      ['background', 'Background', 'background', 'haiku', 'high', 'does background'],
+      ['claude-app', 'Claude app', 'claude-app', null, null, 'does claude-app'],
+    ]);
+    expect(places.every((p) => p.spec.laneId === 'l1' && p.spec.account === 'claude')).toBe(true);
+  });
+
+  it('leaves out a place where nobody makes the new worktree asked for', () => {
+    const account = fx.startAccount({ name: 'claude', worktree: true, codealongWorktree: false });
+    const places = newSessionPlaces({ ...spec, worktree: true }, [codealong, ghostty, background, claudeApp], null, (p) => worktreeMaker(account, p), does);
+    expect(places.map((p) => p.place)).toEqual(['terminal', 'background']);
+    expect(newSessionPlaces(spec, [codealong, claudeApp], null, () => null, does).map((p) => p.place)).toEqual(['codealong', 'claude-app']);
+  });
+
+  it('in a checkout its place leaves before changing anything, offers only places that leave it too', () => {
+    const main = '/Users/me/projects/northwind';
+    const leaving = { ...background, isolatesIn: [main] };
+    const places = newSessionPlaces({ ...spec, place: 'background' }, [codealong, ghostty, leaving], main, everyone, does);
+    expect(places.map((p) => p.place)).toEqual(['background']);
+    // Elsewhere, every place is offered.
+    expect(newSessionPlaces({ ...spec, place: 'background' }, [codealong, ghostty, leaving], '/Users/me/projects/atlas', everyone, does).map((p) => p.place)).toEqual(['codealong', 'terminal', 'background']);
+  });
+
+  it('knows who makes a new worktree where', () => {
+    const both = fx.startAccount({ name: 'claude', worktree: true, codealongWorktree: true });
+    expect([worktreeMaker(both, 'terminal'), worktreeMaker(both, 'background'), worktreeMaker(both, 'codealong'), worktreeMaker(both, 'claude-app'), worktreeMaker(both, null), worktreeMaker(undefined, 'terminal')]).toEqual(['harness', 'harness', 'codealong', null, null, null]);
+    const codealongOnly = fx.startAccount({ name: 'codex', worktree: false, codealongWorktree: true });
+    expect([worktreeMaker(codealongOnly, 'terminal'), worktreeMaker(codealongOnly, 'codex-app')]).toEqual(['codealong', null]);
   });
 });
 

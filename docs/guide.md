@@ -3360,8 +3360,10 @@ A start with nothing typed opens where you write its first prompt: a terminal's 
 app's new-session page, the Codex app's new-thread page. In the background and In Codealong nothing
 of the session's own opens, so nothing starts yet: the main window comes forward on Sessions with a
 **New session** in its panel, in place of the selected row's, saying where it goes and on what,
-with the cursor in its box. ⏎ sends (⇧⏎ starts a new line), which starts it there on what you
-wrote, as the quick panel would have; the panel says it's starting until the session shows on the
+with the cursor in its box. Until you send, the place at the left of its box's foot is a chip
+that switches where it starts, among the places its account offers: those that would change more
+than that (one that can't make the new worktree asked for, say) aren't offered. ⏎ sends (⇧⏎
+starts a new line), which starts it there on what you wrote, as the quick panel would have; the panel says it's starting until the session shows on the
 board, which then takes its place, selected, with the cursor in its box. A start that fails says why
 in the box, with what you wrote still there. Picking another row or × puts it away; what you wrote
 is kept for the worktree, so the next new session started there with nothing typed brings it back.

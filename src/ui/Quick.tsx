@@ -104,6 +104,7 @@ import {
   isGroup,
   keepPlaceFailed,
   keepPlaceFor,
+  newSessionPlaces,
   newWorktreeDetail,
   newWorktreeTitle,
   onModelWords,
@@ -120,6 +121,7 @@ import {
   startTitleWords,
   startWhereWords,
   withChosen,
+  worktreeMaker,
 } from '../start';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { completed, mentionAt, mentionsIn, namedBy, repoLanes, skillLeftOutWords, skillOffers, skillRows, skillStart, writtenFor, type Mention, type SkillRow } from '../skills';
@@ -1500,7 +1502,11 @@ export function Quick() {
     // prompt, already on its way, when the switch says to show it as it starts.
     const shown = !!prompt.trim() && showsStart(targetPlace, showOn, flip);
     if (startsOnFirstSend(targetPlace, !!prompt.trim()) || shown) {
-      const does = startDoes({ lane: where, who: `${targetAccount}${targetOnModel}`, onModel: targetOnModel, place: targetPlace, newWorktree: newTree, prompted: true, terminal: terminalName, behind });
+      const doesIn = (place: StartPlace) => startDoes({ lane: where, who: `${targetAccount}${targetOnModel}`, onModel: targetOnModel, place, newWorktree: newTree, prompted: true, terminal: terminalName, behind });
+      const does = doesIn(targetPlace);
+      // The places its box switches it to before it's sent, as this start's choice offers them.
+      const targetInfo = sgChoice ? sgChoice.accountInfo : accountInfo;
+      const switchable = shown ? undefined : newSessionPlaces(spec, sgChoice ? sgChoice.places : places, where.path, (p) => worktreeMaker(targetInfo, p), doesIn);
       if (shown) keepPrompt(fullPrompt);
       clearPrompt();
       setTodoIds([]);
@@ -1509,7 +1515,7 @@ export function Quick() {
       setError(null);
       setActiveKey(null);
       void hideQuick();
-      void showMain({ kind: 'new', draft: { spec, does, placeLabel: places.find((p) => p.place === targetPlace)?.label ?? targetPlace, harness: harness ?? null, ...(shown && { sent: over?.prompt ?? fullPrompt }) } });
+      void showMain({ kind: 'new', draft: { spec, does, placeLabel: places.find((p) => p.place === targetPlace)?.label ?? targetPlace, harness: harness ?? null, places: switchable, ...(shown && { sent: over?.prompt ?? fullPrompt }) } });
       return;
     }
     const label = startingLabel(targetPlace, targetAccount, targetOnModel, where, newTree, deviceInfo?.name ?? null);

@@ -227,12 +227,13 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
 }
 
 /** Where a session runs, or goes on, at the left of its box's foot. One that isn't running, whose
- *  account offers more than one place to go on in (`pick`), opens them from there, as a running
- *  one's mode does (ModeLabel.tsx `ModeMenu`): the same pick as its agent menu's Runs in row. */
-export function BoxPlace({ icon, label, title, pick, onDone }: { icon: string; label: string; title: string; pick?: Pick<PlaceRow, 'places' | 'value' | 'onPick'> | null; onDone?: () => void }) {
+ *  account offers more than one place to go on in (`pick`, `resuming`), opens them from there, as
+ *  a running one's mode does (ModeLabel.tsx `ModeMenu`): the same pick as its agent menu's Runs in
+ *  row. So does a new session's, before it's sent (NewSession.tsx). */
+export function BoxPlace({ icon, label, title, pick, onDone }: { icon: string; label: string; title: string; pick?: Pick<PlaceRow, 'places' | 'value' | 'onPick' | 'resuming'> | null; onDone?: () => void }) {
   if (pick && pick.places.length > 1) {
     const options: PickerOption[] = pick.places.map((p) => {
-      const note = placeNote(p.place, p.behind, true);
+      const note = placeNote(p.place, p.behind, pick.resuming);
       return { id: p.place, text: `${p.label} ${note}`, label: p.label, detail: note, lead: <span className="ca-picker-check">{p.place === pick.value ? <Icon name="check" size={14} /> : null}</span> };
     });
     return (
@@ -243,7 +244,7 @@ export function BoxPlace({ icon, label, title, pick, onDone }: { icon: string; l
         icon={icon}
         iconSize={12}
         label={label}
-        title={`${title}. Pick where it goes on`}
+        title={`${title}. Pick where it ${pick.resuming ? 'goes on' : 'starts'}`}
         placeholder="Runs in"
         onPick={(id) => pick.onPick(id as StartPlace)}
         onDone={() => onDone?.()}

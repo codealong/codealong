@@ -17,7 +17,7 @@ import { useSkills } from '../useSkills';
 import { keysIn } from '../platform';
 import { errorText } from '../report';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
-import type { Attachment, Lane } from '../types';
+import type { Attachment, Lane, StartPlace } from '../types';
 import { AttachmentStrip } from './DescriptionEditor';
 import { BoxText, Button, cx, Icon, OneLine } from './primitives';
 import { ProjectPrefix } from './ProjectSaid';
@@ -39,10 +39,12 @@ export interface NewSessionPanelProps {
   started: boolean;
   /** Starts it on `prompt`, `written` being what was typed; a failure rejects. */
   onSend: (prompt: string, written: string) => Promise<void>;
+  /** Switches it to another of its places (`NewSession.places`) before it's sent. */
+  onPlace: (place: StartPlace) => void;
   onClose: () => void;
 }
 
-export function NewSessionPanel({ draft, lane, sending, error, started, onSend, onClose }: NewSessionPanelProps) {
+export function NewSessionPanel({ draft, lane, sending, error, started, onSend, onPlace, onClose }: NewSessionPanelProps) {
   const { spec } = draft;
   const kept = newSessionDraft(spec);
   // Shown again while it's on its way, from another view, as it was sent.
@@ -94,7 +96,7 @@ export function NewSessionPanel({ draft, lane, sending, error, started, onSend, 
 
   const said = error ?? trouble;
   const note = said ?? (busy ? `Starting ${spec.account}…` : null);
-  const where = spec.place === 'codealong' ? 'Codealong' : 'the background';
+  const where = spec.place === 'background' ? 'the background' : draft.placeLabel;
   return (
     <aside className="ca-insp ca-sessinsp ca-newsess" aria-label="New session">
       <header className="ca-sessinsp-head">
@@ -167,7 +169,7 @@ export function NewSessionPanel({ draft, lane, sending, error, started, onSend, 
           />
           <div className="ca-composer-footrow">
             <div className="ca-composer-tools ca-composer-who">
-              <BoxPlace icon={placeIcon(spec.place)} label={draft.placeLabel} title={`Not started: sending starts it in ${where}`} />
+              <BoxPlace icon={placeIcon(spec.place)} label={draft.placeLabel} title={`Not started: sending starts it in ${where}`} pick={!busy && draft.places ? { places: draft.places, value: spec.place, onPick: onPlace } : null} onDone={() => box.current?.focus()} />
             </div>
             {note && <OneLine className={cx('ca-composer-note', !!said && 'is-error')} role="status" text={note} />}
             <div className="ca-composer-buttons">
