@@ -1370,6 +1370,7 @@ impl Reader {
     /// from the moment it's noted, whatever becomes of the copy's terminal.
     fn closed_copies(&self, a: &AccountCfg, known: &HashSet<&str>, origins: &crate::origins::Store, look: &Look) -> Vec<Session> {
         let prefix = format!("{}:{}:", Harness::Claude.config(), a.name);
+        let pinned = look.seen.pinned_ids("claude", &a.name);
         let mut out = Vec::new();
         for key in origins.sessions.keys() {
             let Some(id) = key.strip_prefix(&prefix).filter(|id| !known.contains(id)) else { continue };
@@ -1377,6 +1378,9 @@ impl Reader {
             let info = TranscriptInfo { session_id: id.to_string(), limit: None, connection_lost: None, api_error: None, signed_out: None, ..from.transcript.1.clone() };
             let seen_at = look.seen.seen_at(&from.key).max(look.seen.seen_at(key));
             let Some(mut s) = crate::board::claude_session(a, None, Some(&info), seen_at, look.now, &crate::board::Quiet::default()) else { continue };
+            if s.last_activity < look.since && !pinned.contains(id) {
+                continue;
+            }
             s.archived = look.archived_here(key, s.last_activity);
             s.resume_command = Some(format!("{} --resume {}", a.command(), fork_args(&crate::util::sh_quote(&from.transcript.0.to_string_lossy()), id, move_name(&s))));
             s.continues = Some(from.id);
@@ -1449,11 +1453,19 @@ impl crate::harness::Reader for Reader {
             let entries = read_registry(&home);
             applog::saw(&entries);
             exiting::saw(&a.name, &entries);
+            let mut keep = look.seen.pinned_ids("claude", &a.name);
+            keep.extend(entries.iter().map(|e| e.session_id.clone()));
+            keep.extend(entries.iter().filter_map(|e| e.resumes.clone()));
             self.registry.insert(a.name.clone(), entries);
             self.forks.entry(a.name.clone()).or_default().refresh(&home, look.now);
-            let files = transcript_files(&home, look.since, &look.seen.pinned_ids("claude", &a.name));
+            let files = transcript_files(&home, look.since, &keep);
             for (path, parsed) in parallel_map(files, |(p, m)| parse_transcript(&p, m, None).map(|r| (p, r))) {
-                self.transcripts.insert(path, (a.name.clone(), parsed));
+                // File mtime is only a pre-filter: migrations or backups can touch old transcripts
+                // without new conversation activity, so drop ones whose last activity is older than
+                // the window unless they're live or pinned.
+                if parsed.1.active_at() >= look.since || keep.contains(&parsed.1.session_id) {
+                    self.transcripts.insert(path, (a.name.clone(), parsed));
+                }
             }
         }
         crate::providerflags::flush();
@@ -1477,12 +1489,18 @@ impl crate::harness::Reader for Reader {
             out.dirty = true;
             out.added = true;
         }
+        let pinned = look.seen.pinned_ids("claude", &account.name);
         for p in paths.iter().filter(|p| p.starts_with(&projects) && p.extension().and_then(|x| x.to_str()) == Some("jsonl")) {
             if p.parent().and_then(Path::parent) == Some(projects.as_path()) {
                 let prev = self.transcripts.remove(p).map(|(_, parsed)| parsed);
                 let is_new = prev.is_none();
                 let from = prev.as_ref().map(|(_, _, st)| st.offset);
-                if let Some(parsed) = mtime_ms(p).and_then(|m| parse_transcript(p, m, prev)) {
+                let parsed = mtime_ms(p).and_then(|m| parse_transcript(p, m, prev)).filter(|(_, info, _)| {
+                    info.active_at() >= look.since
+                        || pinned.contains(&info.session_id)
+                        || self.registry.get(&account.name).is_some_and(|es| es.iter().any(|e| e.session_id == info.session_id || e.resumes.as_deref() == Some(info.session_id.as_str())))
+                });
+                if let Some(parsed) = parsed {
                     let key = Session::key_for(Harness::Claude, &account.name, &parsed.1.session_id);
                     match from {
                         Some(from) => out.lines.push(NewLines { path: p.clone(), from, to: parsed.2.offset, key }),
@@ -1500,9 +1518,11 @@ impl crate::harness::Reader for Reader {
                         }
                     }
                     self.transcripts.insert(p.clone(), (account.name.clone(), parsed));
+                    out.added |= is_new;
+                    out.dirty = true;
+                } else if !is_new {
+                    out.dirty = true;
                 }
-                out.added |= is_new;
-                out.dirty = true;
             } else if p.parent().map(file_name).as_deref() == Some("subagents") {
                 // `<session>/subagents/agent-*.jsonl`: a subagent's lines count for its session.
                 let Some(id) = p.parent().and_then(Path::parent).map(file_name) else { continue };
@@ -1556,6 +1576,7 @@ impl crate::harness::Reader for Reader {
                 }
             }
         }
+        let pinned = look.seen.pinned_ids("claude", &a.name);
         let live: HashSet<&str> = by_id.iter().filter(|(_, (r, _))| r.is_some()).map(|(id, _)| *id).collect();
         let said: HashMap<&str, &TranscriptInfo> = by_id.iter().filter_map(|(id, (_, t))| t.map(|(_, t)| (*id, t))).collect();
         let moves = board::claude_moves(&live, &said);
@@ -1612,6 +1633,9 @@ impl crate::harness::Reader for Reader {
             let app_ask = reg.and_then(applog::up_for);
             let quiet = board::Quiet { app_ask: app_ask.as_ref(), subagent_at, running: running.as_deref(), background_active_at, background_orphaned };
             if let Some(mut s) = board::claude_session(a, reg, info, seen_at, now, &quiet) {
+                if !s.live && s.last_activity < look.since && !pinned.contains(id) {
+                    continue;
+                }
                 // Archived here until it's active again, or archived in the Claude app.
                 s.archived = look.archived_here(&key, s.last_activity) || app_archived.contains(id);
                 // The app keeps the mode you pick for a session it runs (`permission_mode`).
@@ -2887,5 +2911,65 @@ mod tests {
         late.sort();
         assert_eq!(late, [(old, key("s3")), (old_sub.clone(), key("s3"))]);
         assert!(reader.apply(&account, std::slice::from_ref(&old_sub), &look).lines.iter().all(|l| l.from == l.to));
+    }
+
+    /// Touching old transcript files (backups, migrations) bumps file mtime into the 14-day scan
+    /// window without adding conversation activity. Only transcripts whose last activity is within
+    /// `look.since` stay, besides live and pinned ones; sessions also age out once `look.since`
+    /// passes their last activity.
+    #[test]
+    fn old_transcripts_with_recent_mtime_are_filtered_by_last_activity() {
+        use crate::harness::Reader as _;
+
+        let home = crate::fixtures::scratch("claude-last-activity-window");
+        let project = home.join("projects").join("-Users-me-app");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+
+        let now = parse_rfc3339_ms("2026-11-30T12:00:00.000Z").unwrap();
+        let mtime = std::time::UNIX_EPOCH + std::time::Duration::from_millis(now as u64);
+        let write_tr = |id: &str, ts: &str, cwd: &str| {
+            let path = project.join(format!("{id}.jsonl"));
+            std::fs::write(&path, format!("{{\"type\":\"user\",\"sessionId\":\"{id}\",\"cwd\":\"{cwd}\",\"timestamp\":\"{ts}\",\"message\":{{\"role\":\"user\",\"content\":\"Work on {id}\"}}}}\n")).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(mtime).unwrap();
+            path
+        };
+        let recent = write_tr("recent", "2026-11-28T12:00:00.000Z", "/Users/me/recent");
+        let _old = write_tr("old", "2026-09-25T12:00:00.000Z", "/Users/me/old");
+        let _old_pinned = write_tr("old-pinned", "2026-09-25T12:00:00.000Z", "/Users/me/pinned");
+        let _old_live = write_tr("old-live", "2026-09-25T12:00:00.000Z", "/Users/me/live");
+        let pid = std::process::id();
+        std::fs::write(
+            home.join(format!("sessions/{pid}.json")),
+            serde_json::json!({ "pid": pid, "sessionId": "old-live", "cwd": "/Users/me/live", "status": "idle" }).to_string(),
+        )
+        .unwrap();
+
+        let since = now - 14 * crate::util::DAY_MS;
+        let mut seen = crate::state::SeenState::default();
+        seen.set_pinned(vec!["claude:claude9:old-pinned".into()]);
+        let look = Look { seen: &seen, since, now, ps: Default::default() };
+
+        let mut reader = Reader::default();
+        reader.scan(std::slice::from_ref(&account), &look);
+        let mut ids: Vec<String> = reader.sessions(&account, &look).into_iter().map(|s| s.id).collect();
+        ids.sort();
+        assert_eq!(ids, ["old-live", "old-pinned", "recent"], "old touched transcript is filtered out; pinned and live stay");
+        assert!(!reader.cwds().iter().any(|c| c == "/Users/me/old"), "filtered transcript adds no worktree cwd");
+
+        // Touching another old transcript while running doesn't bring it onto the board.
+        let touched = write_tr("old-touched", "2026-09-20T12:00:00.000Z", "/Users/me/touched");
+        let applied = reader.apply(&account, std::slice::from_ref(&touched), &look);
+        assert!(!applied.dirty && !applied.added && applied.found.is_empty());
+        assert!(reader.sessions(&account, &look).iter().all(|s| s.id != "old-touched"));
+
+        // Once the 14-day window advances past `recent`'s last activity, it ages out too.
+        let later = parse_rfc3339_ms("2026-12-20T12:00:00.000Z").unwrap();
+        let later_look = Look { seen: &seen, since: later - 14 * crate::util::DAY_MS, now: later, ps: Default::default() };
+        let mut later_ids: Vec<String> = reader.sessions(&account, &later_look).into_iter().map(|s| s.id).collect();
+        later_ids.sort();
+        assert_eq!(later_ids, ["old-live", "old-pinned"]);
+        let _ = recent;
     }
 }

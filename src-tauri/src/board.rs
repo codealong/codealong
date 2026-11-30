@@ -61,22 +61,10 @@ pub use worktrees::*;
 // (a name that a `*` brings in gives way to one that's named).
 pub use overlays::ASKS_YOU;
 
-/// How many of each kind of session a lane lists (`cap_kind`), besides the archived, running and
-/// pinned ones. A session its lane cuts is gone from the board: no window, search or command
-/// finds it.
-const MAX_SESSIONS_PER_LANE: usize = 30;
-
-/// Which part of a lane's room a session takes: your own, which a helper or a headless run that
-/// needs you is too, a helper that doesn't, or a headless run that doesn't
-/// (`Session::unattended`). An eval's runs come by the hundred, and a busy repo's reviews by the
-/// dozen, so neither crowds out the other or your own.
-fn cap_kind(s: &Session) -> usize {
-    match (s.unattended(), s.headless) {
-        (false, _) => 0,
-        (true, false) => 1,
-        (true, true) => 2,
-    }
-}
+/// How many unattended headless runs (`Session::headless && Session::unattended`) a lane lists,
+/// besides archived, running, pinned and active review ones: an eval's runs can come by the
+/// hundred in one folder. Your own sessions and helpers aren't capped here.
+const MAX_HEADLESS_PER_LANE: usize = 30;
 
 /// How a session from another lane is labeled in the worktree it made. One that only worked
 /// there is labeled "worked here".
@@ -624,17 +612,18 @@ pub fn compose(inp: Inputs) -> Board {
         }
         // Stable: each part keeps its order.
         sessions.sort_by_key(|s| (s.earlier, s.unattended()));
-        // Each kind of session has room of its own (`cap_kind`). In one room, helpers came last
-        // and were cut first: a helper from yesterday left the board while ten-day-old sessions
-        // stayed. A running session is never cut: it holds its worktree (`cleanup`), and
-        // Codealong's removal looks for one on its lane's list.
-        let mut kept = [0; 3];
+        // Unattended headless runs are capped per lane so evals or scripts can't flood a worktree,
+        // while your own sessions and helpers are kept in full. Running, pinned and active review
+        // runs are never cut: a running session holds its worktree (`cleanup`).
+        let mut headless_kept = 0;
         sessions.retain(|s| {
-            let kind = cap_kind(s);
+            if !(s.headless && s.unattended()) {
+                return true;
+            }
             let exempt = rescued.contains(&s.key);
-            let keep = kept[kind] < MAX_SESSIONS_PER_LANE || pinned.contains(&s.key) || s.live || active_reviews.contains(&s.key);
+            let keep = headless_kept < MAX_HEADLESS_PER_LANE || pinned.contains(&s.key) || s.live || active_reviews.contains(&s.key);
             if !exempt {
-                kept[kind] += keep as usize;
+                headless_kept += keep as usize;
             }
             keep
         });
@@ -1429,22 +1418,23 @@ mod tests {
     }
 
     #[test]
-    fn pinned_and_running_sessions_are_never_cut_from_a_lane() {
+    fn pinned_and_running_headless_runs_are_never_cut_from_a_lane() {
         let apps = AppNames::default();
         let seeds = vec![seed("/r/spark-portal", "portal")];
         let a = acct("claude2");
-        let sessions: Vec<Session> = (0..MAX_SESSIONS_PER_LANE + 5)
+        let sessions: Vec<Session> = (0..MAX_HEADLESS_PER_LANE + 5)
             .map(|i| {
                 let mut s = claude_session(&a, None, Some(&tr()), 0, NOW, &Quiet::default()).unwrap();
                 s.key = Session::key_for(Harness::Claude, "claude2", &format!("s{i}"));
                 s.last_activity = NOW - i as i64 * 60_000;
+                s.headless = true;
                 // An old one still running, behind thirty newer ones.
-                s.live = i == MAX_SESSIONS_PER_LANE + 3;
+                s.live = i == MAX_HEADLESS_PER_LANE + 3;
                 s
             })
             .collect();
-        let running = format!("claude:claude2:s{}", MAX_SESSIONS_PER_LANE + 3);
-        let oldest = format!("claude:claude2:s{}", MAX_SESSIONS_PER_LANE + 4);
+        let running = format!("claude:claude2:s{}", MAX_HEADLESS_PER_LANE + 3);
+        let oldest = format!("claude:claude2:s{}", MAX_HEADLESS_PER_LANE + 4);
         let pinned = vec![oldest.clone()];
         let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
         let order = vec!["Spruce".to_string()];
@@ -1471,19 +1461,17 @@ mod tests {
             session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(),
         });
         let lane = &board.lanes[0];
-        assert_eq!(lane.sessions.len(), MAX_SESSIONS_PER_LANE + 2);
+        assert_eq!(lane.sessions.len(), MAX_HEADLESS_PER_LANE + 2);
         assert!(lane.sessions.iter().any(|s| s.key == oldest));
         assert!(lane.sessions.iter().any(|s| s.key == running));
         assert_eq!(board.pinned, pinned);
     }
 
-    /// A main checkout takes in the sessions of every worktree removed from under it, so it fills
-    /// up. Its helpers went after your own sessions and were cut first: a helper whose turn ended
-    /// yesterday left the board, where no window, search or command found it, while thirty of your
-    /// sessions from ten days ago stayed. Each kind has room of its own, and the newest of each
-    /// kind stay.
+    /// Own sessions and helpers aren't capped per lane: archiving a batch must never backfill hidden
+    /// older ones, and helpers aren't crowded out. Unattended headless runs are still capped at
+    /// `MAX_HEADLESS_PER_LANE`, keeping the newest, while a headless run that needs you isn't cut.
     #[test]
-    fn a_full_lane_keeps_room_for_its_helpers_and_runs() {
+    fn a_lane_caps_only_unattended_headless_runs() {
         let apps = AppNames::default();
         let seeds = vec![seed("/r/spark-portal", "portal")];
         let a = acct("claude");
@@ -1500,25 +1488,18 @@ mod tests {
         let listed = |b: &Board| b.lanes[0].sessions.iter().map(|s| s.key.clone()).collect::<HashSet<_>>();
         let key = |name: &str| Session::key_for(Harness::Claude, "claude", name);
 
-        // Thirty-one of yours from ten days ago, and a helper from yesterday.
-        let mut sessions: Vec<Session> = (0..=MAX_SESSIONS_PER_LANE).map(|i| session(&format!("own{i}"), 10 * DAY_MS + i as i64 * 60_000)).collect();
-        sessions.push(helping(session("yesterday", DAY_MS)));
+        let extra = MAX_HEADLESS_PER_LANE + 10;
+        let mut sessions: Vec<Session> = (0..extra).map(|i| session(&format!("own{i}"), 10 * DAY_MS + i as i64 * 60_000)).collect();
+        sessions.extend((0..extra).map(|i| helping(session(&format!("review{i}"), 2 * DAY_MS + i as i64 * 60_000))));
+        sessions.extend((0..extra).map(|i| Session { headless: true, ..session(&format!("run{i}"), i as i64 * 60_000) }));
+        sessions.push(Session { headless: true, status: Status::Needs, ..session("run-needs", 5 * DAY_MS) });
         let kept = listed(&board(sessions));
-        assert!(kept.contains(&key("yesterday")), "the helper is cut");
-        assert!((0..MAX_SESSIONS_PER_LANE).all(|i| kept.contains(&key(&format!("own{i}")))));
-        assert!(!kept.contains(&key(&format!("own{MAX_SESSIONS_PER_LANE}"))), "the oldest of yours goes");
-
-        // Forty newer helpers and forty newer headless runs push none of yours out, nor the
-        // runs the helpers, and each keeps its newest.
-        let mut sessions: Vec<Session> = (0..MAX_SESSIONS_PER_LANE).map(|i| session(&format!("own{i}"), 10 * DAY_MS + i as i64 * 60_000)).collect();
-        sessions.extend((0..40).map(|i| helping(session(&format!("review{i}"), 2 * DAY_MS + i as i64 * 60_000))));
-        sessions.extend((0..40).map(|i| Session { headless: true, ..session(&format!("run{i}"), i as i64 * 60_000) }));
-        let kept = listed(&board(sessions));
-        assert!((0..MAX_SESSIONS_PER_LANE).all(|i| kept.contains(&key(&format!("own{i}")))));
         let count = |prefix: &str| kept.iter().filter(|k| k.starts_with(&key(prefix))).count();
-        assert_eq!((count("review"), count("run")), (MAX_SESSIONS_PER_LANE, MAX_SESSIONS_PER_LANE));
-        assert!(kept.contains(&key("review0")) && !kept.contains(&key("review39")));
-        assert!(kept.contains(&key("run0")) && !kept.contains(&key("run39")));
+        assert_eq!(count("own"), extra, "all own sessions stay");
+        assert_eq!(count("review"), extra, "all helpers stay");
+        assert_eq!(count("run") - 1, MAX_HEADLESS_PER_LANE, "unattended headless runs stay capped");
+        assert!(kept.contains(&key("run0")) && !kept.contains(&key(&format!("run{}", extra - 1))));
+        assert!(kept.contains(&key("run-needs")), "a headless run waiting on you isn't cut");
     }
 
     /// The readers hand sessions over in their maps' order, which differs every time. A lane's
@@ -2030,12 +2011,14 @@ mod tests {
         let b_dead = run(&seeds, vec![make(review_key, gone_dir, false, Status::Idle)], &done_store);
         assert!(b_dead.session(review_key).is_none(), "non-live finished review leaves board once its round is over");
 
-        // 3. Lane cap: a full main checkout keeps all MAX_SESSIONS_PER_LANE of its own helpers AND
-        //    the rescued active review session, without either crowding out the other.
-        let mut full: Vec<Session> = (0..MAX_SESSIONS_PER_LANE)
+        // 3. Lane cap: a main checkout full of unattended headless runs keeps all
+        //    MAX_HEADLESS_PER_LANE of them AND a rescued headless active review without either
+        //    crowding out the other, and helpers aren't capped at all.
+        let mut full: Vec<Session> = (0..MAX_HEADLESS_PER_LANE)
             .map(|i| Session {
                 cwd: "/Users/me/projects/northwind-app".into(),
                 live: false,
+                headless: true,
                 status: Status::Unread,
                 last_activity: NOW - i as i64 * 1_000,
                 last_prompt_at: NOW - i as i64 * 1_000,
@@ -2043,12 +2026,12 @@ mod tests {
                 ..crate::fixtures::session(&format!("claude:claude:own-helper-{i}"))
             })
             .collect();
-        // Even an Idle, non-live active review sorting behind all 30 Unread helpers stays kept.
-        full.push(make(review_key, gone_dir, false, Status::Idle));
+        // Even an Idle, non-live headless active review sorting behind all 30 Unread ones stays kept.
+        full.push(Session { headless: true, ..make(review_key, gone_dir, false, Status::Idle) });
         let b_full = run(&seeds, full, &active_store);
-        assert!(b_full.session(review_key).is_some(), "active review isn't cut by MAX_SESSIONS_PER_LANE");
-        for i in 0..MAX_SESSIONS_PER_LANE {
-            assert!(b_full.session(&format!("claude:claude:own-helper-{i}")).is_some(), "rescued review must not crowd out main checkout's helper {i}");
+        assert!(b_full.session(review_key).is_some(), "active review isn't cut by MAX_HEADLESS_PER_LANE");
+        for i in 0..MAX_HEADLESS_PER_LANE {
+            assert!(b_full.session(&format!("claude:claude:own-helper-{i}")).is_some(), "rescued review must not crowd out main checkout's run {i}");
         }
 
         // 4. Pending start (harness didn't return a session key) whose worktree was removed before
