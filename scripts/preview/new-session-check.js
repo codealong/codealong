@@ -121,6 +121,28 @@
       return write(PROMPT);
     })
     .then(function () {
+      // A press in its place menu's filter keeps the cursor there: what's typed and ⏎ go to the
+      // menu, never to the box, which would start it where it was.
+      placeChip().click();
+      return until(function () { return !!q('.ca-newsess .ca-composer-who .ca-picker-filter'); }, 3000, 'the place chip opens nothing');
+    })
+    .then(function () {
+      var filter = q('.ca-newsess .ca-composer-who .ca-picker-filter');
+      var before = calls('start_from_quick').length;
+      var pressed = filter.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      if (pressed) filter.focus();
+      return wait(100).then(function () {
+        check('a press in its place menu’s filter keeps the cursor there', document.activeElement === filter, document.activeElement && (document.activeElement.className || document.activeElement.tagName));
+        key(document.activeElement, { key: 'Enter' });
+        return wait(200).then(function () {
+          check('and ⏎ there starts nothing', calls('start_from_quick').length === before, String(calls('start_from_quick').length - before));
+          check('nor takes it from the background', placeSaid() === 'Background', placeSaid());
+          if (placeChip() && q('.ca-newsess .ca-composer-who .ca-picker')) placeChip().click();
+          return wait(100);
+        });
+      });
+    })
+    .then(function () {
       check('Send is on once something is written', !send().disabled, String(send().disabled));
       check('what’s written is kept for the worktree', (localStorage.getItem(kept) || '').indexOf(PROMPT) >= 0, localStorage.getItem(kept));
       // Another row picked: the session's panel shows in its place.
