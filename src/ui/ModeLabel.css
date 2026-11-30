@@ -6,7 +6,8 @@
 /* A mode Codealong expects after pressing Shift+Tab, which its harness hasn't written yet. */
 .ca-mode.is-expected .ca-mode-name,
 .ca-mode-expected { font-style: italic; }
-/* The mode of a session that can be switched here, as a chip that switches it (`ModeMenu`): said as
+/* The mode of a session that can be switched here, as a chip that switches it (`ModeMenu`), and
+   where one that isn't running goes on, as a chip that picks it (SessionAgent.tsx `BoxPlace`): said as
    quietly as the place beside it, and as its harness names it ("Bypass", "Background"), until it's
    hovered. Its menu opens above the box at its
    left edge, under the chip, the way the model's opens at its right by Send. */

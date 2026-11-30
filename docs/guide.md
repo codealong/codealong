@@ -3197,8 +3197,9 @@ message, it shows open.
 
 #### Sessions that aren't running
 
-A session that isn't running is resumed with the prompt where the foot's left says, picked in the
-chip beside Send: its menu has the account's models and effort, as the start menu has them, and
+A session that isn't running is resumed with the prompt where the foot's left says. Where its
+account offers more than one place, that's a chip of its own: click it to pick another (Codealong
+rather than your terminal, say). The chip beside Send picks it too: its menu has the account's models and effort, as the start menu has them, and
 under them a *Runs in* row of the places its account starts sessions in that its harness can go on
 in (each saying what it is on hover): a terminal, the background (Claude Code's background
 service, else tmux with no window), its app, or Codealong, which runs it from then on.

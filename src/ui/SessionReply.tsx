@@ -29,7 +29,7 @@
 // The box is laid out as chat apps' are: the placeholder says how a message gets there (typed
 // into its Ghostty tab, a message from Codealong, its app: send.rs `way_in`), and a row at its
 // foot has, at the left, the mode it runs in (ModeLabel.tsx) and where it runs, or goes on
-// (`boxPlace`), and at the right how full its context is (ContextMeter.tsx), its account, model and
+// (`boxPlace`; a menu of the places to go on in, for one that isn't running), and at the right how full its context is (ContextMeter.tsx), its account, model and
 // effort as one chip (SessionAgent.tsx), and the send button (asked 2026-10-19). The chip is a menu
 // of its account's models and levels where they can be switched, what it goes on with when it isn't
 // running, and the accounts it can move to, picking one of which asks whether to move it there
@@ -107,7 +107,7 @@ import { asideable, needOf, seenable, stoppable, stuckMidTurn, waitsInBackground
 import { beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer } from '../side';
 import { COMMANDS, commandWords, slashCommand, slashMatches } from '../slash';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
-import { rememberResumed, resumeChoice, resumedIn, resumeIn, resumeWords, type ResumePicks } from '../start';
+import { rememberResumed, resumeChoice, resumedIn, resumeIn, resumeWords, withResumePlace, type ResumePicks } from '../start';
 import { accountOf, useDeviceStartAccounts } from '../startAccounts';
 import { useSessionSkills } from '../useSkills';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
@@ -1174,7 +1174,7 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
             <div className="ca-composer-tools ca-composer-who">
               {/* The mode it runs in now; a side conversation's copy has a mode of its own. */}
               {switchesMode && !aside ? <ModeMenu mode={mode} modes={modes} disabled={switching} onPick={switchMode} onDone={() => box.current?.focus()} /> : s.live && s.mode && !aside && <ModeLabel mode={s.mode} small />}
-              {!aside && <BoxPlace {...place} />}
+              {!aside && <BoxPlace {...place} pick={resuming && { places: resuming.places, value: resuming.placeNow, onPick: (p) => setResumePicks((picks) => withResumePlace(picks, p)) }} onDone={() => box.current?.focus()} />}
             </div>
           )}
           {/* A line of keys shows where keys do (keysShown.ts). */}
