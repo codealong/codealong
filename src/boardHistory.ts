@@ -83,6 +83,7 @@ export interface TravelContext {
   setCanvasMode: (mode: CanvasMode) => void;
   setSelectedKey: (key: string | null) => void;
   kanbanNonAgentKey: (boardId: string) => string | null;
+  setPendingKanbanNonAgent: (boardId: string | null) => void;
   clearDrill: () => void;
   setCanvasSelection: (batch: SelectionBatch) => void;
   focusCanvas: (id: string) => void;
@@ -123,12 +124,16 @@ export function travelToStop(raw: string | null, box: boolean, ctx: TravelContex
     if (stop.layout === 'kanban') {
       ctx.setView('kanban');
       if (home && stop.sessionKey) {
+        ctx.setPendingKanbanNonAgent(null);
         ctx.setSelectedKey(`${home.lane.id}::${stop.sessionKey}`);
         if (box) ctx.setBoxFocus(`${home.lane.id}::${stop.sessionKey}`);
       } else {
-        ctx.setSelectedKey(ctx.kanbanNonAgentKey(b.id));
+        const key = ctx.kanbanNonAgentKey(b.id);
+        ctx.setPendingKanbanNonAgent(key ? null : b.id);
+        ctx.setSelectedKey(key);
       }
     } else {
+      ctx.setPendingKanbanNonAgent(null);
       ctx.setCanvasMode(stop.layout === 'map' ? 'working-set' : 'board');
       ctx.setView('canvas');
       if (stop.sessionKey && home) {
@@ -144,6 +149,7 @@ export function travelToStop(raw: string | null, box: boolean, ctx: TravelContex
     return;
   }
 
+  ctx.setPendingKanbanNonAgent(null);
   const home = ctx.homeOf(stop.key);
   if (!home) return;
   const row = ctx.activeSessions.find((r) => r.session.key === stop.key) ?? (ctx.showArchived ? ctx.archivedItems.find((r) => r.session.key === stop.key) : undefined);

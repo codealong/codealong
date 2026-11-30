@@ -305,17 +305,31 @@ describe('WorkingSetCanvas', () => {
     expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s2.key }) });
 
     // Silent clear (when opening a schedule that has no hub) clears .is-selected without clobbering the panel,
-    // and clicking that same session card again re-emits onSelect cleanly.
+    // and Escape, empty-space click, and re-clicking the same session card all notify onSelect cleanly.
     const callsBeforeClear = onSelect.mock.calls.length;
     act(() => selectionControl.current?.clear(true));
     expect(el.querySelectorAll('.ca-ws-card.is-selected').length).toBe(0);
     expect(onSelect.mock.calls.length).toBe(callsBeforeClear);
+    act(() => {
+      keys.current(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+
     const card2 = el.querySelector<HTMLElement>(`[data-ws-node="${refId('session', s2.key)}"]`);
     act(() => {
       card2?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
       card2?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
     });
     expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s2.key }) });
+
+    // Empty-space click after clear(true) also emits onSelect(null) so an external schedule panel can be dismissed
+    act(() => selectionControl.current?.clear(true));
+    const wsEl = el.querySelector<HTMLElement>('.ca-ws');
+    act(() => {
+      wsEl?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 5, clientY: 5 }));
+      wsEl?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1, clientX: 5, clientY: 5 }));
+    });
+    expect(onSelect).toHaveBeenLastCalledWith(null);
 
     // Remounting after focus was consumed (focus=null) does not spuriously re-select the old card
     act(() => root.unmount());

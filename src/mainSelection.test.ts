@@ -70,6 +70,8 @@ describe('the row selected', () => {
     // One that's gone altogether: the top session of a Kanban, else its top card.
     expect(selected('kanban', 'todo:gone', [open, row.kestrel], has)).toBe(row.kestrel.key);
     expect(selected('todo', 'todo:gone', [open], has)).toBe(open.key);
+    // Landing on a non-session Kanban history stop prefers a non-agent row over an agent fallback.
+    expect(selected('kanban', null, [row.kestrel, open], { ...has, preferNonAgent: true })).toBe(open.key);
   });
 
   it('keeps a PR that left the list in the panel, as one you merge does', () => {
