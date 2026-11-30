@@ -977,17 +977,29 @@ pub fn send_now(engine: &Handle, nudger: &Mutex<Nudger>, jobs: Vec<Job>) {
     engine.went(Trouble::Nudges, went);
 }
 
+/// How delivering a job's message went, where nothing failed.
+#[derive(Debug, PartialEq)]
+enum Delivered {
+    /// Told its session, with the copy it went on as where it was resumed as one.
+    Sent(Option<String>),
+    /// Nothing was sent: since the job was made, its session stopped, was blocked or archived, or
+    /// is no longer resumed for the PR's news. What the job read is still news to it (`read`).
+    Skipped,
+}
+
 /// Sends a job's message as a window's send does, by `send::tell`, or `send::tell_waking` for a
-/// session that isn't running, if that still goes (`still_due`). The copy it went on as, where it
-/// was resumed as one.
-fn deliver(engine: &Handle, job: &Job, text: &str) -> Result<Option<String>, String> {
-    if engine.read(|b| b.automation_blocked(&job.session) || (!job.stopped && !runs_here(b, &job.session))) { return Ok(None); }
+/// session that isn't running, if that still goes (`still_due`).
+fn deliver(engine: &Handle, job: &Job, text: &str) -> Result<Delivered, String> {
+    if engine.read(|b| b.automation_blocked(&job.session) || (!job.stopped && !runs_here(b, &job.session))) { return Ok(Delivered::Skipped); }
     let told = if !job.stopped {
-        crate::send::tell(engine, &job.session, text).map(|_| None)
+        crate::send::tell(engine, &job.session, text).map(|_| Delivered::Sent(None))
     } else if engine.read(|b| still_due(b, job)) {
-        crate::send::tell_waking(engine, &job.session, text).map(|resumed| resumed.and_then(|r| r.key).filter(|k| *k != job.session))
+        crate::send::tell_waking(engine, &job.session, text).map(|resumed| match resumed {
+            Some(r) => Delivered::Sent(r.key.filter(|k| *k != job.session)),
+            None => Delivered::Skipped,
+        })
     } else {
-        return Ok(None);
+        return Ok(Delivered::Skipped);
     };
     told.map_err(|e| {
         let title = engine.read(|b| b.session(&job.session).map(|(_, s)| s.title.clone())).unwrap_or_else(|| job.session.clone());
@@ -1007,11 +1019,11 @@ fn send_all(
     jobs: Vec<Job>,
     read: impl FnMut(&PrItem) -> Result<PrDetail, String>,
     knows_merged: impl FnMut(&Job) -> bool,
-    tell: impl FnMut(&Job, &str) -> Result<Option<String>, String>,
+    mut tell: impl FnMut(&Job, &str) -> Result<Option<String>, String>,
     follow_pr: impl FnMut(&Handle, &str, &str) -> Result<(), String>,
     now: impl Fn() -> i64,
 ) -> Result<(), String> {
-    send_all_with(engine, nudger, jobs, read, knows_merged, |_, _| (Vec::new(), HashSet::new()), |_, text| Some(text), tell, follow_pr, now)
+    send_all_with(engine, nudger, jobs, read, knows_merged, |_, _| (Vec::new(), HashSet::new()), |_, text| Some(text), |job, text| tell(job, text).map(Delivered::Sent), follow_pr, now)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1023,7 +1035,7 @@ fn send_all_with(
     mut knows_merged: impl FnMut(&Job) -> bool,
     mut filter_for: impl FnMut(&Job, Option<&PrDetail>) -> (Vec<String>, HashSet<String>),
     mut triage: impl FnMut(&Job, String) -> Option<String>,
-    mut tell: impl FnMut(&Job, &str) -> Result<Option<String>, String>,
+    mut tell: impl FnMut(&Job, &str) -> Result<Delivered, String>,
     mut follow_pr: impl FnMut(&Handle, &str, &str) -> Result<(), String>,
     now: impl Fn() -> i64,
 ) -> Result<(), String> {
@@ -1052,7 +1064,14 @@ fn send_all_with(
                     Some((text, approval)) => match triage(&job, text) {
                         Some(text) => {
                             told_approval = approval;
-                            tell(&job, &text)
+                            tell(&job, &text).map(|delivered| match delivered {
+                                Delivered::Sent(copy) => copy,
+                                // Nothing was told, so what it read is still news.
+                                Delivered::Skipped => {
+                                    read_to = None;
+                                    None
+                                }
+                            })
                         }
                         None => Ok(None),
                     },
@@ -1777,7 +1796,8 @@ mod tests {
     /// The board's `updatedAt` lags what a job reads from GitHub: a comment that came while the
     /// job for an earlier update (a review you asked for) waited is told by that job, and not again
     /// by the job for the update the comment made, a board later (told twice a minute apart,
-    /// 2026-11-30). What a send that failed read is told when it's tried again.
+    /// 2026-11-30). What a send that failed read is told when it's tried again, and what one that
+    /// was skipped read is told by the next job.
     #[test]
     fn a_comment_read_ahead_of_the_board_is_told_once() {
         let open = pr("o/r#1", PrState::Open, &[A]);
@@ -1798,6 +1818,16 @@ mod tests {
         sent_through(&nudger, at(UPDATED), &read, NOW);
         let jobs = nudger.lock().unwrap().due(&at(UPDATED + 10), NOW);
         assert!(send_all(&Handle::over(at(UPDATED + 10)), &nudger, jobs, |_| Ok(read.clone()), |_| false, |_, _| Err("busy".into()), |_, _, _| Ok(()), || NOW).is_err());
+        let went = sent_through(&nudger, at(UPDATED + 20), &read, NOW + 60_000);
+        assert!(went.len() == 1 && went[0].contains("- ken commented: “The finding is fixed.”\n"), "{went:?}");
+
+        // Nor what a job read whose send was skipped (its session stopped meanwhile, say): the job
+        // for the update the comment made tells it.
+        let nudger = Mutex::new(Nudger::default());
+        sent_through(&nudger, at(UPDATED), &read, NOW);
+        let jobs = nudger.lock().unwrap().due(&at(UPDATED + 10), NOW);
+        let skip = |_: &Job, _: &str| Ok(Delivered::Skipped);
+        send_all_with(&Handle::over(at(UPDATED + 10)), &nudger, jobs, |_| Ok(read.clone()), |_| false, |_, _| (Vec::new(), HashSet::new()), |_, text| Some(text), skip, |_, _, _| Ok(()), || NOW).unwrap();
         let went = sent_through(&nudger, at(UPDATED + 20), &read, NOW + 60_000);
         assert!(went.len() == 1 && went[0].contains("- ken commented: “The finding is fixed.”\n"), "{went:?}");
     }
