@@ -113,6 +113,16 @@ impl<T: Reading> AccountPoll<T> {
         true
     }
 
+    /// Drops one account's reading so the next `due` reads it again without waiting for `EVERY`,
+    /// passing over any read already out for it (for example, once it signs in after a read while
+    /// signed out).
+    pub fn reread(&mut self, account: &str) {
+        self.by_account.remove(account);
+        if self.running {
+            self.pass_over.insert(account.to_string());
+        }
+    }
+
     /// Accounts config.toml no longer lists are forgotten, and so is a name that now stands for
     /// another harness or folder, which is read afresh at the next `due`.
     pub fn keep_only(&mut self, accounts: &[AccountCfg]) {
@@ -131,5 +141,52 @@ impl<T: Reading> AccountPoll<T> {
     /// The readings, in config order; an account not read yet, or turned off, has none.
     pub fn list(&self, accounts: &[AccountCfg]) -> Vec<T> {
         accounts.iter().filter(|a| !a.disabled).filter_map(|a| self.by_account.get(&a.name).cloned()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, PartialEq, Debug)]
+    struct Fake {
+        account: String,
+        value: &'static str,
+    }
+
+    impl Reading for Fake {
+        fn account(&self) -> &str {
+            &self.account
+        }
+
+        fn keeping(&self, _prev: &Self) -> Option<Self> {
+            None
+        }
+    }
+
+    fn account(name: &str) -> AccountCfg {
+        AccountCfg { name: name.into(), harness: "codex".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+    }
+
+    #[test]
+    fn reread_asks_only_that_account_and_passes_over_an_in_flight_answer() {
+        let accounts = vec![account("codex"), account("codex2")];
+        let now = Instant::now();
+        let mut poll: AccountPoll<Fake> = AccountPoll::default();
+        assert_eq!(poll.due(&accounts, now).len(), 2);
+        assert!(poll.on_read(Some(vec![Fake { account: "codex".into(), value: "ok" }, Fake { account: "codex2".into(), value: "signed-out" }])));
+        assert!(poll.due(&accounts, now + Duration::from_secs(10)).is_empty(), "neither is due for an hour");
+
+        poll.reread("codex2");
+        let again = poll.due(&accounts, now + Duration::from_secs(10));
+        assert_eq!(again.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["codex2"]);
+
+        // A reread while that read is still out passes over its stale answer so the next due asks again.
+        poll.reread("codex2");
+        assert!(!poll.on_read(Some(vec![Fake { account: "codex2".into(), value: "stale" }])));
+        let after = poll.due(&accounts, now + Duration::from_secs(11));
+        assert_eq!(after.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["codex2"]);
+        assert!(poll.on_read(Some(vec![Fake { account: "codex2".into(), value: "fresh" }])));
+        assert_eq!(poll.list(&accounts).into_iter().map(|f| (f.account, f.value)).collect::<Vec<_>>(), [("codex".into(), "ok"), ("codex2".into(), "fresh")]);
     }
 }

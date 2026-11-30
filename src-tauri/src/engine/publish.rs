@@ -326,6 +326,9 @@ impl Engine {
         // says which board it changes (windowfeed.rs).
         self.rev += 1;
         board.rev = self.rev;
+        // An account that just signed in may have cached failed pre-sign-in readings in the
+        // hourly polls (Codex's resets read also carries its live usage before its first turn).
+        let signed_in_now = self.board.read().map(|prev| newly_signed_in(&prev.usage, &board.usage)).unwrap_or_default();
         // The board `get_board` reads is this one before any window hears of it: a window that
         // reads the board as this push comes gets this board or a later one, never the one
         // before it, which nothing would correct while the board stays the same. It goes out
@@ -335,17 +338,37 @@ impl Engine {
             Ok(mut slot) => *slot = board,
             Err(poisoned) => *poisoned.into_inner() = board,
         }
-        let board = self.board.read().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let t = Instant::now();
-        (self.emit)(&board);
-        let emitted = t.elapsed();
-        // A whole pass: read, composed and out (`run_guarded`).
-        self.passed = true;
-        if perf::enabled() {
-            let line = self.perf.publish_line(&board, composed, hashed, emitted, since_last, self.git_queue.running());
-            perf::log(&line);
+        {
+            let board = self.board.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let t = Instant::now();
+            (self.emit)(&board);
+            let emitted = t.elapsed();
+            // A whole pass: read, composed and out (`run_guarded`).
+            self.passed = true;
+            if perf::enabled() {
+                let line = self.perf.publish_line(&board, composed, hashed, emitted, since_last, self.git_queue.running());
+                perf::log(&line);
+            }
+        }
+        if !signed_in_now.is_empty() {
+            for name in &signed_in_now {
+                self.training.reread(name);
+                self.resets.reread(name);
+                self.mcp.reread(name);
+            }
+            self.read_training();
+            self.read_resets();
+            self.read_mcp();
         }
     }
+}
+
+/// Accounts whose usage just moved from `needs_sign_in` to signed in (and not still loading).
+fn newly_signed_in(prev: &[Usage], next: &[Usage]) -> Vec<String> {
+    next.iter()
+        .filter(|u| !u.needs_sign_in && !u.loading && prev.iter().any(|p| p.account == u.account && p.needs_sign_in))
+        .map(|u| u.account.clone())
+        .collect()
 }
 
 /// A hash of everything the UI shows except the timestamp, so identical boards aren't resent.
@@ -494,5 +517,15 @@ mod tests {
         assert!(terminals::glances().get("test:adopts:next").is_some_and(|l| l.iter().any(|t| t.id == g.id && t.hosts)));
         assert!(terminals::glances().get("test:adopts:here").is_none());
         terminals::close(&g.id).unwrap();
+    }
+
+    #[test]
+    fn detects_accounts_that_just_signed_in() {
+        use super::*;
+        let u = |account: &str, needs_sign_in: bool, loading: bool| Usage { account: account.into(), harness: Harness::Codex, plan: None, meters: Vec::new(), as_of: None, error: None, needs_sign_in, loading, no_limits: false, preferred: false, rate_limited: false, extra_usable: None };
+        let prev = vec![u("codex", false, false), u("codex2", true, false), u("claude2", true, false)];
+        let next = vec![u("codex", false, false), u("codex2", false, false), u("claude2", false, true)];
+        assert_eq!(newly_signed_in(&prev, &next), ["codex2"]);
+        assert!(newly_signed_in(&next, &next).is_empty());
     }
 }
