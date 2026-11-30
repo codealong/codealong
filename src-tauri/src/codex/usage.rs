@@ -8,12 +8,19 @@ use super::rollout::RateLimit;
 use crate::config::AccountCfg;
 use crate::model::{Meter, Usage};
 use crate::usage::{loading, severity, title};
-use crate::util::DAY_MS;
+use crate::util::{code, DAY_MS};
 
-/// Codex usage from the newest rate-limit reports across the account's threads. A window whose
-/// reset time has passed since the report reads as empty. Per-model limits show only when
-/// they've been used this week.
-pub fn codex<'a>(account: &AccountCfg, reports: impl Iterator<Item = &'a BTreeMap<String, RateLimit>>, now: i64) -> Usage {
+/// Codex usage from the newest rate-limit reports across the account's threads. When the account
+/// isn't signed in, it asks for sign-in rather than reporting no turns yet. A window whose reset
+/// time has passed since the report reads as empty. Per-model limits show only when they've been
+/// used this week.
+pub fn codex<'a>(account: &AccountCfg, signed_in: bool, reports: impl Iterator<Item = &'a BTreeMap<String, RateLimit>>, now: i64) -> Usage {
+    let mut u = Usage { loading: false, ..loading(account) };
+    if !signed_in {
+        u.error = Some(format!("Not signed in: run {} to sign in", code(&format!("{} login", account.command()))));
+        u.needs_sign_in = true;
+        return u;
+    }
     let mut latest: BTreeMap<&str, &RateLimit> = BTreeMap::new();
     for map in reports {
         for (id, r) in map {
@@ -22,7 +29,6 @@ pub fn codex<'a>(account: &AccountCfg, reports: impl Iterator<Item = &'a BTreeMa
             }
         }
     }
-    let mut u = Usage { loading: false, ..loading(account) };
     let Some(main) = latest.get("codex").copied().or_else(|| latest.values().find(|r| r.name.is_none()).copied()) else {
         u.error = Some("Usage shows after your next Codex turn.".to_string());
         return u;
@@ -102,7 +108,7 @@ mod tests {
             ("codex_spark".to_string(), limit(Some("GPT-5.3-Codex-Spark"), &[(30.0, 300, Some(now - 10)), (12.0, 10080, Some(now + DAY_MS))], now - 1_000)),
         ]
         .into();
-        let u = codex(&acct, [&a, &b].into_iter(), now);
+        let u = codex(&acct, true, [&a, &b].into_iter(), now);
         assert_eq!(u.plan.as_deref(), Some("Pro"));
         assert_eq!(u.meters.len(), 2);
         assert_eq!((u.meters[0].label.as_str(), u.meters[0].percent), ("Week", 48.0));
@@ -113,7 +119,18 @@ mod tests {
     #[test]
     fn codex_without_reports_says_so() {
         let acct = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        let u = codex(&acct, std::iter::empty(), 0);
-        assert!(u.error.is_some() && u.meters.is_empty());
+        let u = codex(&acct, true, std::iter::empty(), 0);
+        assert!(u.error.is_some() && !u.needs_sign_in && u.meters.is_empty());
+    }
+
+    #[test]
+    fn codex_signed_out_asks_for_sign_in() {
+        let now = 1_000 * DAY_MS;
+        let acct = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("codex2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let old: BTreeMap<String, RateLimit> = [("codex".to_string(), limit(None, &[(40.0, 10080, Some(now + DAY_MS))], now - 5_000))].into();
+        let u = codex(&acct, false, [&old].into_iter(), now);
+        assert!(u.needs_sign_in);
+        assert!(u.meters.is_empty());
+        assert_eq!(u.error.as_deref(), Some("Not signed in: run `codex2 login` to sign in"));
     }
 }
