@@ -534,7 +534,7 @@ pub struct Tracked {
 
 impl Tracked {
     /// Every session a round of its reviews asked, and the one kept for its next round.
-    fn asked(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn asked(&self) -> impl Iterator<Item = &str> {
         let parts = self.rounds.iter().flat_map(|r| &r.parts).filter_map(|p| p.session.as_deref());
         self.sessions.values().map(String::as_str).chain(parts)
     }
@@ -1184,6 +1184,10 @@ const OPENS: &str = "Review pull request #";
 /// match #70's too).
 fn names(first: &str, pr: &PrItem) -> bool {
     opens_review_of(first, &pr.repo_slug, pr.number) || first.contains(&format!("({})", pr.url))
+}
+
+pub(crate) fn names_pr(first: &str, slug: &str, number: &str) -> bool {
+    opens_review_of(first, slug, number) || first.to_ascii_lowercase().contains(&format!("/{}/pull/{number})", slug.to_ascii_lowercase()))
 }
 
 /// Whether a first prompt, as a reader keeps it, opens as a review of PR `number` of repo `slug`
@@ -6514,7 +6518,7 @@ mod tests {
                 }],
             },
         );
-        let mut main = crate::board::LaneSeed {
+        let main = crate::board::LaneSeed {
             path: PathBuf::from("/Users/me/projects/northwind-app"),
             project: "Northwind".into(),
             repo: "app".into(),
@@ -6543,32 +6547,37 @@ mod tests {
             ..session(Status::Unread, NOW + 8 * 60_000)
         };
         let own_cfg = ReviewsCfg { own: crate::config::OwnReviewsCfg { auto: true, ..Default::default() }, ..Default::default() };
-        let mut b = crate::board::compose(crate::board::Inputs {
-            now: NOW + SHOW_MS + 5_000,
-            apps: &Default::default(),
-            seeds: std::slice::from_ref(&main),
-            sessions: vec![rev_session],
-            visitors: &HashMap::new(),
-            git: &HashMap::new(),
-            prs: &HashMap::new(),
-            requested: &HashMap::new(),
-            made: &HashMap::new(),
-            project_order: &["Northwind".into()],
-            notices: vec![],
-            loading: false,
-            github_at: None,
-            pinned: &[],
-            github_login: Some("gwen"),
-            pr_links: &Default::default(),
-            previews: &Default::default(),
-            reusable: &HashMap::new(),
-            review_snoozes: &[],
-            auto_reviews: (&store, &own_cfg, &Default::default()),
-            session_settings: &Default::default(),
-            machines: &Default::default(),
-            at_merged: &HashSet::new(),
-            working_elsewhere: &BTreeSet::new(),
-        });
+        let empty_names = HashMap::new();
+        let compose_board = |seeds: &[crate::board::LaneSeed], sessions: Vec<Session>, s: &Store| {
+            crate::board::compose(crate::board::Inputs {
+                now: NOW + SHOW_MS + 5_000,
+                apps: &Default::default(),
+                seeds,
+                sessions,
+                visitors: &HashMap::new(),
+                git: &HashMap::new(),
+                prs: &HashMap::new(),
+                requested: &HashMap::new(),
+                made: &HashMap::new(),
+                project_order: &["Northwind".into()],
+                notices: vec![],
+                loading: false,
+                github_at: None,
+                pinned: &[],
+                github_login: Some("gwen"),
+                pr_links: &Default::default(),
+                previews: &Default::default(),
+                reusable: &HashMap::new(),
+                review_snoozes: &[],
+                auto_reviews: (s, &own_cfg, &Default::default()),
+                session_settings: &Default::default(),
+                machines: &Default::default(),
+                at_merged: &HashSet::new(),
+                working_elsewhere: &BTreeSet::new(),
+                repo_names: &empty_names,
+            })
+        };
+        let mut b = compose_board(std::slice::from_ref(&main), vec![rev_session], &store);
         let merged_own = PrItem { mine: true, review_requested: false, state: PrState::Merged, ..pr(7, HEAD) };
         b.prs = vec![merged_own];
         let mut rev = Reviewer { store, ..Reviewer::default() };
@@ -6576,8 +6585,29 @@ mod tests {
         assert!(matches!(jobs.as_slice(), [Job::Read { session, .. }] if session == rev_key), "expected Job::Read, got {jobs:?}");
 
         // 2. A pending start (session key unknown at start) whose sibling worktree was removed
-        //    before the session was linked: found() falls back to surviving lanes of the PR's repo.
+        //    before the session was linked: board::compose rescues it onto the surviving main
+        //    checkout, and found() matches it there.
         let p = Pending { lane: "/Users/me/projects/northwind-fix".into(), account: "codex".into(), at: NOW };
+        let mut pending_store = Store::default();
+        pending_store.prs.insert(
+            "o/r#7".into(),
+            Tracked {
+                sessions: BTreeMap::new(),
+                rounds: vec![Round {
+                    head: HEAD.into(),
+                    stage: ReviewStage::Reviewing,
+                    at: NOW,
+                    ended_at: None,
+                    comment: None,
+                    note: None,
+                    parts: vec![Part::asked("codex", None, Some(p.clone()), NOW)],
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                }],
+            },
+        );
         let pending_s = Session {
             key: "codex:codex:late-match".into(),
             account: "codex".into(),
@@ -6587,9 +6617,8 @@ mod tests {
             first_prompt: Some("Review pull request #7 in o/r, “Fix queue”.".into()),
             ..session(Status::Working, NOW + 2_000)
         };
-        main.repo_slug = Some("O/R".into());
-        let mut b2 = board(vec![pr(7, HEAD)], vec![]);
-        b2.lanes = vec![Lane { repo_slug: Some("O/R".into()), ..fixtures::lane("/Users/me/projects/northwind-app", vec![pending_s]) }];
+        let upper_main = crate::board::LaneSeed { repo_slug: Some("O/R".into()), ..main };
+        let b2 = compose_board(&[upper_main], vec![pending_s], &pending_store);
         assert_eq!(found(&b2, &p, &pr(7, HEAD), &HashSet::new()).as_deref(), Some("codex:codex:late-match"));
     }
 }

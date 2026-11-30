@@ -156,6 +156,9 @@ pub struct Inputs<'a> {
     /// The PRs (lowercase `owner/name#number`) that a session on another online Mac is actively
     /// working on (`working_elsewhere`), which stay out of `waits_to_merge`.
     pub working_elsewhere: &'a BTreeSet<String>,
+    /// What GitHub calls each renamed repo now, keyed by its local remote's lowercase slug
+    /// (`ghpoll::Poller::repo_names`), so a renamed repo's review session still finds its lane.
+    pub repo_names: &'a HashMap<String, String>,
 }
 
 /// Worktrees' app URLs set by hand, and the servers listening in their folders (previews.rs).
@@ -319,8 +322,9 @@ pub fn session_seed(seeds: &[LaneSeed], index: &SeedIndex, s: &Session) -> Optio
 struct ReviewFallback<'a> {
     /// Session key → repo slug for sessions of an active (`PartState::Reviewing`) review part.
     active: HashMap<&'a str, &'a str>,
-    /// Starts that haven't matched a session yet in an active round, paired with their repo slug.
-    pending: Vec<(&'a crate::autoreview::Pending, &'a str)>,
+    /// Starts that haven't matched a session yet in an active round, with their PR's repo slug
+    /// and number so `active_repo` matches only sessions whose first prompt names that PR.
+    pending: Vec<(&'a crate::autoreview::Pending, &'a str, &'a str)>,
     /// Session key → repo slug for every session any PR's reviews asked, used only while `s.live`.
     asked: HashMap<&'a str, &'a str>,
 }
@@ -331,8 +335,8 @@ impl<'a> ReviewFallback<'a> {
         let mut pending = Vec::new();
         let mut asked = HashMap::new();
         for (pr, t) in &store.prs {
-            let Some((slug, _)) = pr.rsplit_once('#') else { continue };
-            for key in t.sessions.values().map(String::as_str).chain(t.rounds.iter().flat_map(|r| &r.parts).filter_map(|p| p.session.as_deref())) {
+            let Some((slug, number)) = pr.rsplit_once('#') else { continue };
+            for key in t.asked() {
                 asked.insert(key, slug);
             }
             if let Some(r) = t.rounds.last().filter(|r| r.stage == ReviewStage::Reviewing) {
@@ -341,7 +345,7 @@ impl<'a> ReviewFallback<'a> {
                         active.insert(key, slug);
                     }
                     if let Some(pend) = p.pending.as_ref() {
-                        pending.push((pend, slug));
+                        pending.push((pend, slug, number));
                     }
                 }
             }
@@ -357,12 +361,13 @@ impl<'a> ReviewFallback<'a> {
         if self.asked.contains_key(s.key.as_str()) {
             return None;
         }
+        let first = s.first_prompt.as_deref()?;
         let started = s.started_at.unwrap_or(s.last_activity);
         let cwd = Path::new(&s.cwd);
         self.pending
             .iter()
-            .find(|(p, _)| !p.lane.is_empty() && s.account == p.account && started >= p.at - 60_000 && cwd.starts_with(&p.lane))
-            .map(|(_, slug)| *slug)
+            .find(|(p, slug, number)| !p.lane.is_empty() && s.account == p.account && started >= p.at - 60_000 && cwd.starts_with(&p.lane) && crate::autoreview::names_pr(first, slug, number))
+            .map(|(_, slug, _)| *slug)
     }
 
     /// Repo slug to fall back to when `s`'s own worktree is gone: any session of an active review
@@ -383,9 +388,16 @@ impl<'a> ReviewFallback<'a> {
 }
 
 /// The surviving lane of `repo_slug` a stranded review session falls back to when its worktree is
-/// gone: the repo's main checkout, else its first remaining worktree (matching `side::pr_lane`).
-fn repo_seed(seeds: &[LaneSeed], repo_slug: &str) -> Option<usize> {
-    let of_repo = |(_, s): &(usize, &LaneSeed)| !s.elsewhere && s.repo_slug.as_deref().is_some_and(|slug| slug.eq_ignore_ascii_case(repo_slug));
+/// gone: the repo's main checkout, else its first remaining worktree (matching `side::pr_lane`),
+/// checking both the checkout's local slug and any current name GitHub gave it (`repo_names`).
+fn repo_seed(seeds: &[LaneSeed], repo_names: &HashMap<String, String>, repo_slug: &str) -> Option<usize> {
+    let of_repo = |(_, s): &(usize, &LaneSeed)| {
+        !s.elsewhere
+            && s.repo_slug.as_deref().is_some_and(|slug| {
+                slug.eq_ignore_ascii_case(repo_slug)
+                    || repo_names.get(&slug.to_ascii_lowercase()).is_some_and(|now| now.eq_ignore_ascii_case(repo_slug))
+            })
+    };
     seeds.iter().enumerate().filter(of_repo).find(|(_, s)| s.origin == Origin::Main).or_else(|| seeds.iter().enumerate().find(of_repo)).map(|(i, _)| i)
 }
 
@@ -544,7 +556,7 @@ pub fn signed_out_notices(board: &Board) -> Vec<Notice> {
 }
 
 pub fn compose(inp: Inputs) -> Board {
-    let Inputs { now, apps, seeds, mut sessions, visitors, git, prs, requested, made, project_order, notices, loading, github_at, pinned, github_login, pr_links, previews, reusable: marks, review_snoozes, auto_reviews, session_settings, machines, at_merged, working_elsewhere } = inp;
+    let Inputs { now, apps, seeds, mut sessions, visitors, git, prs, requested, made, project_order, notices, loading, github_at, pinned, github_login, pr_links, previews, reusable: marks, review_snoozes, auto_reviews, session_settings, machines, at_merged, working_elsewhere, repo_names } = inp;
     for s in &mut sessions {
         let (h, d) = session_headline(s);
         s.headline = h;
@@ -565,7 +577,7 @@ pub fn compose(inp: Inputs) -> Board {
         let active = review_fallback.active_repo(&s).is_some();
         let target = match session_seed(seeds, &index, &s) {
             Some(i) => Some(i),
-            None => review_fallback.fallback_repo(&s).and_then(|slug| repo_seed(seeds, slug)).inspect(|_| {
+            None => review_fallback.fallback_repo(&s).and_then(|slug| repo_seed(seeds, repo_names, slug)).inspect(|_| {
                 rescued.insert(s.key.clone());
             }),
         };
@@ -1004,7 +1016,7 @@ mod tests {
             previews: &Previews::default(),
             reusable: &HashMap::new(),
             review_snoozes: &[],
-            session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(),
+            session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new(),
         })
     }
 
@@ -1258,7 +1270,7 @@ mod tests {
         let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
         let order = vec!["Spruce".to_string()];
         let hidden = |sessions: Vec<Session>| {
-            let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions, visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new() });
+            let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions, visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new() });
             let lane = |p: &str| board.lanes.iter().find(|l| l.path == p).unwrap().clone();
             assert!(!lane(root).looks_finished);
             assert!(lane(root).chats && !lane("/Users/me/notes").chats);
@@ -1280,7 +1292,7 @@ mod tests {
         let seeds = vec![seed("/r/spark", "main"), chats];
         let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
         let order = vec!["Spruce".to_string()];
-        let board = |sessions: Vec<Session>| compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions, visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new() });
+        let board = |sessions: Vec<Session>| compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions, visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new() });
         let empty = board(vec![]);
         let lane = empty.lanes.iter().find(|l| l.path == root).unwrap();
         assert!(lane.starts_chats && lane.hidden, "there to start in, out of sight");
@@ -1302,7 +1314,7 @@ mod tests {
         s.work = vec!["/r/codealong-pins".into(); 3];
         let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
         let order = vec!["Spruce".to_string()];
-        let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions: vec![s], visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new() });
+        let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions: vec![s], visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new() });
         let lane = |p: &str| board.lanes.iter().find(|l| l.path == p).unwrap();
         assert_eq!(lane("/r/codealong-pins").bay, Bay::Working);
         assert_eq!(lane("/r/codealong-pins").sessions.len(), 1);
@@ -1380,7 +1392,7 @@ mod tests {
         maker.cwd = "/r/vault".into();
         let (git, prs, order) = (HashMap::new(), HashMap::new(), vec!["Spruce".to_string()]);
         let visitors = HashMap::new();
-        let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions: vec![maker], visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new() });
+        let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions: vec![maker], visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new() });
         let lane = board.lanes.iter().find(|l| l.path == scratch).unwrap();
         assert_eq!(lane.sessions.len(), 1);
         assert_eq!(lane.sessions[0].visitor.as_deref(), Some("made this worktree"));
@@ -1419,7 +1431,7 @@ mod tests {
             previews: &Previews::default(),
             reusable: &HashMap::new(),
             review_snoozes: &[],
-            session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(),
+            session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new(),
         });
         let lane = &board.lanes[0];
         assert_eq!(lane.bay, Bay::Idle);
@@ -1468,7 +1480,7 @@ mod tests {
             previews: &Previews::default(),
             reusable: &HashMap::new(),
             review_snoozes: &[],
-            session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(),
+            session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new(),
         });
         let lane = &board.lanes[0];
         assert_eq!(lane.sessions.len(), MAX_SESSIONS_PER_LANE + 2);
@@ -1496,7 +1508,7 @@ mod tests {
         let helping = |s: Session| Session { helper: Some(crate::model::Helper { parent: Some("claude:claude:lead".into()), report: true, ..Default::default() }), ..s };
         let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
         let order = vec!["Spruce".to_string()];
-        let board = |sessions: Vec<Session>| compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions, visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new() });
+        let board = |sessions: Vec<Session>| compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions, visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new() });
         let listed = |b: &Board| b.lanes[0].sessions.iter().map(|s| s.key.clone()).collect::<HashSet<_>>();
         let key = |name: &str| Session::key_for(Harness::Claude, "claude", name);
 
@@ -1543,7 +1555,7 @@ mod tests {
         let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
         let order = vec!["Spruce".to_string()];
         let keys = |sessions: Vec<Session>| {
-            let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions, visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new() });
+            let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions, visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new() });
             board.lanes[0].sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>()
         };
         let read = keys(sessions.clone());
@@ -1583,7 +1595,7 @@ mod tests {
             previews: &Previews::default(),
             reusable: &HashMap::new(),
             review_snoozes: &[],
-            session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(),
+            session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new(),
         });
         assert_eq!(board.lanes.len(), 2);
         assert_eq!(board.lanes[0].bay, Bay::Needs);
@@ -1606,7 +1618,7 @@ mod tests {
         let seeds = vec![seed("/r/spark", "main"), seed("/r/spark-pins", "pins"), other_repo, elsewhere, folder("/Users/me/Documents/Codex", true), folder("/Users/me/notes", false)];
         let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
         let order = vec!["Spruce".to_string()];
-        let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions: vec![], visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new() });
+        let board = compose(Inputs { now: NOW, apps: &apps, seeds: &seeds, sessions: vec![], visitors: &visitors, git: &git, prs: &prs, requested: &HashMap::new(), made: &HashMap::new(), project_order: &order, notices: vec![], loading: false, github_at: None, pinned: &[], github_login: None, pr_links: &PrLinks::default(), previews: &Previews::default(), reusable: &HashMap::new(), review_snoozes: &[], session_settings: &Default::default(), auto_reviews: (&Default::default(), &Default::default(), &Default::default()), machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new() });
         let near = |p: &str| terminal_neighbours(&board.lanes, Path::new(p));
         let at = |p: &str| (near(p).folders, near(p).project);
         let strings = |groups: &[&[&str]]| groups.iter().map(|g| g.iter().map(|f| f.to_string()).collect()).collect::<Vec<Vec<String>>>();
@@ -1799,7 +1811,7 @@ mod tests {
             review_snoozes: &[],
             session_settings: &Default::default(),
             auto_reviews: (&Default::default(), &Default::default(), &Default::default()),
-            machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(),
+            machines: &Default::default(), at_merged: &HashSet::new(), working_elsewhere: &BTreeSet::new(), repo_names: &HashMap::new(),
         });
         // As the engine does once the board has its PRs and todos.
         let mut lanes = board.lanes;
@@ -1918,7 +1930,8 @@ mod tests {
         let seeds = vec![other_seed.clone(), main_seed.clone()];
         let order = vec!["Spruce".to_string()];
         let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
-        let run = |seeds: &[LaneSeed], sessions: Vec<Session>, store: &Store| {
+        let empty_names = HashMap::new();
+        let run_with = |seeds: &[LaneSeed], sessions: Vec<Session>, store: &Store, repo_names: &HashMap<String, String>| {
             compose(Inputs {
                 now: NOW,
                 apps: &apps,
@@ -1944,8 +1957,10 @@ mod tests {
                 machines: &Default::default(),
                 at_merged: &HashSet::new(),
                 working_elsewhere: &BTreeSet::new(),
+                repo_names,
             })
         };
+        let run = |seeds: &[LaneSeed], sessions: Vec<Session>, store: &Store| run_with(seeds, sessions, store, &empty_names);
 
         let review_key = "cursor:cursor:rev-1";
         let gone_dir = "/Users/me/projects/northwind-fix";
@@ -2019,6 +2034,13 @@ mod tests {
         let b_no_main = run(&[other_seed], vec![finished_review.clone()], &active_store);
         assert_eq!(b_no_main.session(review_key).map(|(l, _)| l.id.as_str()), Some("/Users/me/projects/northwind-other"));
 
+        // Renamed repo: local remote uses the old slug while reviews.json keys by the new slug.
+        let mut renamed_main = main_seed.clone();
+        renamed_main.repo_slug = Some("OldOrg/App".into());
+        let repo_names = HashMap::from([("oldorg/app".into(), "Northwind/App".into())]);
+        let b_renamed = run_with(&[renamed_main], vec![finished_review.clone()], &active_store, &repo_names);
+        assert_eq!(b_renamed.session(review_key).map(|(l, _)| l.id.as_str()), Some("/Users/me/projects/northwind-app"));
+
         // 2. Once the round finishes, the session stays reachable only while live (for reviewdone)
         //    and leaves the board once it is no longer live.
         let mut done_store = active_store.clone();
@@ -2052,7 +2074,8 @@ mod tests {
         }
 
         // 4. Pending start (harness didn't return a session key) whose worktree was removed before
-        //    it matched: rescued to the main checkout, while an older session there is not.
+        //    it matched: rescued to the main checkout only when its first_prompt names the PR;
+        //    older or unrelated sessions on the same account in that worktree are not rescued.
         let mut pending_store = Store::default();
         pending_store.prs.insert(
             "northwind/app#43".into(),
@@ -2084,7 +2107,17 @@ mod tests {
             live: false,
             started_at: Some(NOW - 20_000),
             last_activity: NOW - 10_000,
+            first_prompt: Some("Review pull request #43 in northwind/app, “Fix queue”.".into()),
             ..crate::fixtures::session("codex:codex:pending-new")
+        };
+        let pending_unrelated = Session {
+            account: "codex".into(),
+            cwd: gone_dir.into(),
+            live: false,
+            started_at: Some(NOW - 15_000),
+            last_activity: NOW - 5_000,
+            first_prompt: Some("Fix the build error in tests".into()),
+            ..crate::fixtures::session("codex:codex:pending-unrelated")
         };
         let pending_old = Session {
             account: "codex".into(),
@@ -2092,10 +2125,12 @@ mod tests {
             live: false,
             started_at: Some(NOW - DAY_MS),
             last_activity: NOW - DAY_MS,
+            first_prompt: Some("Review pull request #43 in northwind/app, “Fix queue”.".into()),
             ..crate::fixtures::session("codex:codex:pending-old")
         };
-        let b_pending = run(&seeds, vec![pending_new, pending_old], &pending_store);
+        let b_pending = run(&seeds, vec![pending_new, pending_unrelated, pending_old], &pending_store);
         assert_eq!(b_pending.session("codex:codex:pending-new").map(|(l, _)| l.id.as_str()), Some("/Users/me/projects/northwind-app"));
+        assert!(b_pending.session("codex:codex:pending-unrelated").is_none(), "non-review session on same account must not be rescued");
         assert!(b_pending.session("codex:codex:pending-old").is_none());
     }
 }
