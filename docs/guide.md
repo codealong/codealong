@@ -2909,8 +2909,8 @@ and a profile Chrome doesn't have opens them in the default browser (`codealong 
 
 Each card lists the MCP servers its agents have wherever they run: the first three, then **+N**,
 which shows the rest (**Fewer** folds them again), each saying on hover where it comes from and how
-many tools it has where that's known. They're read at launch, every hour and when you click the
-usage bar's refresh, and nothing is started to read them:
+many tools it has where that's known. They're read at launch, every hour, when an account signs in
+and when you click the usage bar's refresh, and nothing is started to read them:
 
 - Claude Code: the claude.ai connectors the account has connected (as Claude Code asks for them
   when a session starts, so one added in claude.ai but never connected isn't listed), the servers
@@ -5218,8 +5218,9 @@ routing group), it starts the one listed first.
 #### Training on what you send
 
 Each account's provider may be allowed to train its models on what the account sends. Codealong
-asks every provider where it keeps that setting, at launch, every hour and when you click the
-bar's refresh, and an account whose provider may train on it, or where nothing's been chosen yet,
+asks every provider where it keeps that setting, at launch, every hour, when an account signs in
+and when you click the bar's refresh, and an account whose provider may train on it, or where
+nothing's been chosen yet,
 has its chip in amber with a crossed-out shield. Its card, on hover, says which setting it is and
 when it was read, and stays up while the pointer is on it: **Turn off training** turns it off from
 Codealong and reads it back to check (a toast says how it went), and **Open settings** opens the
@@ -5247,7 +5248,8 @@ where every account stands (*Not trained on*, *Training on*) and offers the same
 
 Some providers grant resets: each puts a plan's usage limits back to empty before they'd reset
 by themselves, and runs out after a while. Codealong reads what each account holds at launch,
-every hour and when you click the bar's refresh. Once one of an account's limits is close to
+every hour, when an account signs in and when you click the bar's refresh. Once one of an account's
+limits is close to
 running out (at warning or critical, or at least 75% used), an account that holds a reset has a
 counterclockwise clock on its chip; its card, on hover, says how many, what kind and when the
 first expires, and stays up while the pointer is on it. **Use a reset…** asks once more in the

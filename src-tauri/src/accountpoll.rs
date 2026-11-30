@@ -2,8 +2,8 @@
 //! may train on it (training.rs), the limit resets it holds (resets.rs) and the MCP servers its
 //! agents have (mcp.rs). Each changes only
 //! when someone changes it, so every account is read at launch and every hour, again when the
-//! usage bar's refresh is clicked, and an account just added at once. A read that couldn't tell
-//! keeps the last one that could.
+//! usage bar's refresh is clicked, when an account signs in, and an account just added at once. A
+//! read that couldn't tell keeps the last one that could.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -42,32 +42,40 @@ pub struct AccountPoll<T> {
     /// Accounts whose answer from the read that's out is from before: read again after Codealong
     /// changed it, or another account under the name since. It's passed over.
     pass_over: BTreeSet<String>,
+    /// Accounts marked due ahead of `EVERY` (`reread`), while keeping their last reading in
+    /// `by_account` so `list` stays populated and a failed reread still goes through `keeping`.
+    rereads: BTreeSet<String>,
 }
 
 impl<T> Default for AccountPoll<T> {
     fn default() -> Self {
-        AccountPoll { by_account: BTreeMap::new(), running: false, last: None, asked: false, asked_as: BTreeMap::new(), pass_over: BTreeSet::new() }
+        AccountPoll { by_account: BTreeMap::new(), running: false, last: None, asked: false, asked_as: BTreeMap::new(), pass_over: BTreeSet::new(), rereads: BTreeSet::new() }
     }
 }
 
 impl<T: Reading> AccountPoll<T> {
     /// The accounts to read now, at `now`: every one at first, once `EVERY` has passed or a
-    /// refresh asked (at most every `AGAIN_AFTER`), and an account not read yet (one just added);
-    /// none while a read is under way, nor one turned off. Marks a read under way when it hands one out; `on_read`
-    /// takes the mark off.
+    /// refresh asked (at most every `AGAIN_AFTER`), an account marked due (`reread`), and an
+    /// account not read yet (one just added); none while a read is under way, nor one turned off.
+    /// Marks a read under way when it hands one out; `on_read` takes the mark off.
     pub fn due(&mut self, accounts: &[AccountCfg], now: Instant) -> Vec<AccountCfg> {
         if self.running {
             return Vec::new();
         }
         let since = self.last.map(|t| now.duration_since(t));
         let all = since.is_none_or(|s| s >= EVERY || (self.asked && s >= AGAIN_AFTER));
-        let asks: Vec<AccountCfg> = accounts.iter().filter(|a| !a.disabled && (all || !self.by_account.contains_key(&a.name))).cloned().collect();
+        let asks: Vec<AccountCfg> = accounts.iter().filter(|a| !a.disabled && (all || !self.by_account.contains_key(&a.name) || self.rereads.contains(&a.name))).cloned().collect();
         if asks.is_empty() {
             return asks;
         }
         if all {
             self.last = Some(now);
             self.asked = false;
+            self.rereads.clear();
+        } else {
+            for a in &asks {
+                self.rereads.remove(&a.name);
+            }
         }
         for a in &asks {
             self.asked_as.insert(a.name.clone(), identity(a));
@@ -113,11 +121,11 @@ impl<T: Reading> AccountPoll<T> {
         true
     }
 
-    /// Drops one account's reading so the next `due` reads it again without waiting for `EVERY`,
-    /// passing over any read already out for it (for example, once it signs in after a read while
-    /// signed out).
+    /// Marks one account due so the next `due` reads it again without waiting for `EVERY`, keeping
+    /// its last reading in place meanwhile and passing over any read already out for it (for
+    /// example, once it signs in after a read while signed out).
     pub fn reread(&mut self, account: &str) {
-        self.by_account.remove(account);
+        self.rereads.insert(account.to_string());
         if self.running {
             self.pass_over.insert(account.to_string());
         }
@@ -131,11 +139,13 @@ impl<T: Reading> AccountPoll<T> {
         for name in gone {
             self.asked_as.remove(&name);
             self.by_account.remove(&name);
+            self.rereads.remove(&name);
             if self.running {
                 self.pass_over.insert(name);
             }
         }
         self.by_account.retain(|name, _| accounts.iter().any(|a| &a.name == name));
+        self.rereads.retain(|name| accounts.iter().any(|a| &a.name == name));
     }
 
     /// The readings, in config order; an account not read yet, or turned off, has none.
@@ -151,7 +161,18 @@ mod tests {
     #[derive(Clone, PartialEq, Debug)]
     struct Fake {
         account: String,
-        value: &'static str,
+        value: Option<&'static str>,
+        stale: Option<&'static str>,
+    }
+
+    impl Fake {
+        fn ok(account: &str, value: &'static str) -> Self {
+            Fake { account: account.into(), value: Some(value), stale: None }
+        }
+
+        fn failed(account: &str, why: &'static str) -> Self {
+            Fake { account: account.into(), value: None, stale: Some(why) }
+        }
     }
 
     impl Reading for Fake {
@@ -159,8 +180,8 @@ mod tests {
             &self.account
         }
 
-        fn keeping(&self, _prev: &Self) -> Option<Self> {
-            None
+        fn keeping(&self, prev: &Self) -> Option<Self> {
+            (self.value.is_none() && prev.value.is_some()).then(|| Fake { stale: self.stale, ..prev.clone() })
         }
     }
 
@@ -174,19 +195,36 @@ mod tests {
         let now = Instant::now();
         let mut poll: AccountPoll<Fake> = AccountPoll::default();
         assert_eq!(poll.due(&accounts, now).len(), 2);
-        assert!(poll.on_read(Some(vec![Fake { account: "codex".into(), value: "ok" }, Fake { account: "codex2".into(), value: "signed-out" }])));
+        assert!(poll.on_read(Some(vec![Fake::ok("codex", "ok"), Fake::ok("codex2", "signed-out")])));
         assert!(poll.due(&accounts, now + Duration::from_secs(10)).is_empty(), "neither is due for an hour");
 
         poll.reread("codex2");
         let again = poll.due(&accounts, now + Duration::from_secs(10));
         assert_eq!(again.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["codex2"]);
+        // The cached reading stays visible while the reread is in flight.
+        assert_eq!(poll.list(&accounts).into_iter().map(|f| (f.account, f.value)).collect::<Vec<_>>(), [("codex".into(), Some("ok")), ("codex2".into(), Some("signed-out"))]);
 
         // A reread while that read is still out passes over its stale answer so the next due asks again.
         poll.reread("codex2");
-        assert!(!poll.on_read(Some(vec![Fake { account: "codex2".into(), value: "stale" }])));
+        assert!(!poll.on_read(Some(vec![Fake::ok("codex2", "stale")])));
         let after = poll.due(&accounts, now + Duration::from_secs(11));
         assert_eq!(after.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["codex2"]);
-        assert!(poll.on_read(Some(vec![Fake { account: "codex2".into(), value: "fresh" }])));
-        assert_eq!(poll.list(&accounts).into_iter().map(|f| (f.account, f.value)).collect::<Vec<_>>(), [("codex".into(), "ok"), ("codex2".into(), "fresh")]);
+        assert!(poll.on_read(Some(vec![Fake::ok("codex2", "fresh")])));
+        assert_eq!(poll.list(&accounts).into_iter().map(|f| (f.account, f.value)).collect::<Vec<_>>(), [("codex".into(), Some("ok")), ("codex2".into(), Some("fresh"))]);
+    }
+
+    #[test]
+    fn reread_keeps_last_good_reading_when_the_new_read_fails() {
+        let accounts = vec![account("claude")];
+        let now = Instant::now();
+        let mut poll: AccountPoll<Fake> = AccountPoll::default();
+        assert_eq!(poll.due(&accounts, now).len(), 1);
+        assert!(poll.on_read(Some(vec![Fake::ok("claude", "not-trained")])));
+
+        poll.reread("claude");
+        assert_eq!(poll.list(&accounts), [Fake::ok("claude", "not-trained")]);
+        assert_eq!(poll.due(&accounts, now + Duration::from_secs(5)).len(), 1);
+        assert!(poll.on_read(Some(vec![Fake::failed("claude", "rate limited")])));
+        assert_eq!(poll.list(&accounts), [Fake { account: "claude".into(), value: Some("not-trained"), stale: Some("rate limited") }]);
     }
 }
