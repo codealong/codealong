@@ -9,10 +9,11 @@
 import { REUSE_WORDS } from '../reusable';
 import { DeviceBadge } from './DeviceBadge';
 import { looseEqual, memoRow } from './memoRow';
-import { useContext, type ReactNode } from 'react';
+import { useContext, type CSSProperties, type ReactNode } from 'react';
 import { absolute, ago, agoPhrase, duration, elapsedShort, middleTruncate, untilShort } from '../format';
 import { branchLabel, foldWords, helperLine, listedStatus, raisedBy, sideTitle, startedOf, workingSince, worktreeName, type Fold, type Placed } from '../lanes';
 import { startingState, startingTitle } from '../lineage';
+import type { TreeLine } from '../treeLines';
 import { hasActiveHelpers, hasActiveRuns, hasActiveSides, stripWorkingFor } from '../rowSignal';
 import { selectHow, type SelectHow } from '../picks';
 import { untilWords } from '../snooze';
@@ -433,6 +434,9 @@ interface AgentRowProps {
   nested?: boolean;
   /** A nested helper in another worktree than its session's, which its row names. */
   elsewhere?: boolean;
+  /** Where it is in its family in Sessions, and the thread it draws (treeLines.ts): a nested one
+   *  is set in as far as it's deep. */
+  tree?: TreeLine;
   /** Listed under its worktree's heading, which says the worktree, its PR and its diff, so the
    *  row doesn't. */
   inWorktree?: boolean;
@@ -687,7 +691,7 @@ export function SuggestedChip({ suggestions: g }: { suggestions: Suggestions | u
  * Under its worktree's heading (`inWorktree`) it leaves those to the heading too. A search that
  * found it by what was said in it adds the line that has the words, under the first.
  */
-function AgentRowView({ lane, session: s, domId, now, age, slim = false, selected, onSelect, onOpen, pinned, onContextMenu, onPrMenu, onPrShow, onPrOpen, drag, todos, onShowTodo, onFilterLabel, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, nested, elsewhere, inWorktree = false, inRepo = false, said, movedTo, onShowMoved }: AgentRowProps) {
+function AgentRowView({ lane, session: s, domId, now, age, slim = false, selected, onSelect, onOpen, pinned, onContextMenu, onPrMenu, onPrShow, onPrOpen, drag, todos, onShowTodo, onFilterLabel, helpers, helpersShown, onToggleHelpers, helperActions, runs, runsShown, onToggleRuns, sides, sidesShown, onToggleSides, sideActions, nested, elsewhere, tree, inWorktree = false, inRepo = false, said, movedTo, onShowMoved }: AgentRowProps) {
   const started = age === 'started';
   const oneLine = slim || nested;
   // Where it works, said where neither its session's row nor its heading says it: under a repo's
@@ -700,7 +704,8 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
     <Row
       id={domId}
       selected={selected}
-      className={cx('ca-lane', 'is-item', 'is-agent', oneLine && 'is-slim', `is-${s.status === 'error' ? 'needs' : s.status}`, s.snoozedUntil != null && 'is-snoozed', pinned && 'is-pinned', away(lane) && 'is-away', nested && 'is-nested')}
+      className={cx('ca-lane', 'is-item', 'is-agent', oneLine && 'is-slim', `is-${s.status === 'error' ? 'needs' : s.status}`, s.snoozedUntil != null && 'is-snoozed', pinned && 'is-pinned', away(lane) && 'is-away', nested && 'is-nested', tree && 'is-tree')}
+      style={treeStyle(tree)}
       drag={drag}
       // ⌘ adds it to the ones picked or leaves it out, ⇧ picks the rows up to it.
       onSelect={(e) => onSelect(selectHow(e))}
@@ -711,6 +716,7 @@ function AgentRowView({ lane, session: s, domId, now, age, slim = false, selecte
     >
       {/* One line leaves the account out: the status says it when pointed at. */}
       <div className="ca-seg ca-seg-glyph" title={oneLine ? `${STATUS_WORD[s.status]} · ${s.account}` : undefined}>
+        <TreeLines tree={tree} />
         <SessionGlyph s={s} />
       </div>
       {oneLine ? (
@@ -821,23 +827,26 @@ interface SideRowProps {
   now: number;
   /** Shows it: its session selected, and it above the session's box. */
   onShow: (sessionKey: string, side: SideGlance) => void;
+  tree?: TreeLine;
 }
 
 /** A side conversation listed under its session (lanes.ts `sidesListed`), as a helper is: on
  *  one line, its status (answering, or done), what it was first asked and how many questions it's
  *  had, and when it was last asked. It's no session of its own, so a press shows it above its
  *  session's box, its session selected; it has no menu and isn't picked or dragged. */
-function SideRowView({ sessionKey, side: g, now, onShow }: SideRowProps) {
+function SideRowView({ sessionKey, side: g, now, onShow, tree }: SideRowProps) {
   const asked = g.asked === 1 ? '1 question' : `${g.asked} questions`;
   return (
     <Row
       label={`On the side: ${sideTitle(g)}`}
-      className={cx('ca-lane', 'is-item', 'is-agent', 'is-slim', 'is-nested', 'is-side', g.running ? 'is-working' : 'is-idle')}
+      className={cx('ca-lane', 'is-item', 'is-agent', 'is-slim', 'is-nested', 'is-side', g.running ? 'is-working' : 'is-idle', tree && 'is-tree')}
+      style={treeStyle(tree)}
       onSelect={(e) => {
         if (!cmd(e) && !e.shiftKey) onShow(sessionKey, g);
       }}
     >
       <div className="ca-seg ca-seg-glyph" title={g.running ? 'Answering' : 'Answered'}>
+        <TreeLines tree={tree} />
         <SessionGlyph s={{ status: g.running ? 'working' : 'idle' }} />
       </div>
       <div className="ca-seg ca-seg-main">
@@ -862,13 +871,14 @@ interface StartingListRowProps {
   selected: boolean;
   onShow: (starting: Starting) => void;
   onContextMenu?: (starting: Starting) => void;
+  tree?: TreeLine;
 }
 
 /** A start whose session isn't here yet (`Board.starting`), listed nested under the session that
  *  started it, as its helpers are: its status (starting, or waiting in its terminal), its title
  *  from how its prompt opens, and how long since it started. A click shows its panel
  *  (`StartingPanel.tsx`) to answer its prompt, show its tab or mark it done. */
-function StartingListRowView({ starting: s, now, selected, onShow, onContextMenu }: StartingListRowProps) {
+function StartingListRowView({ starting: s, now, selected, onShow, onContextMenu, tree }: StartingListRowProps) {
   const state = startingState(s);
   const who = `${s.harness} on ${s.account}`;
   const where = s.terminal ? `in ${s.terminal}, in ${s.place}` : `in ${s.place}`;
@@ -877,13 +887,15 @@ function StartingListRowView({ starting: s, now, selected, onShow, onContextMenu
     <Row
       label={`${s.helper ? 'Its helper' : 'Started'}: ${startingTitle(s)}`}
       selected={selected}
-      className={cx('ca-lane', 'is-item', 'is-agent', 'is-slim', 'is-nested', 'is-starting', s.stuck ? 'is-needs' : 'is-working', s.stuck && 'is-stuck')}
+      className={cx('ca-lane', 'is-item', 'is-agent', 'is-slim', 'is-nested', 'is-starting', s.stuck ? 'is-needs' : 'is-working', s.stuck && 'is-stuck', tree && 'is-tree')}
+      style={treeStyle(tree)}
       onSelect={(e) => {
         if (!cmd(e) && !e.shiftKey) onShow(s);
       }}
       onMenu={onContextMenu && (() => onContextMenu(s))}
     >
       <div className="ca-seg ca-seg-glyph" title={state}>
+        <TreeLines tree={tree} />
         <SessionGlyph s={{ status: s.stuck ? 'needs' : 'working' }} />
       </div>
       <div className="ca-seg ca-seg-main">
@@ -905,10 +917,11 @@ export const StartingListRow = memoRow(StartingListRowView);
  *  lanes.ts `foldsOf`): a click lists only the ones at work again, as the kind's chip's
  *  double-click does, so the way back is in sight. `head` is whether it's for the session at the
  *  family's head, which needs no name. */
-export function FoldRow({ fold, head, onFold }: { fold: Fold; head: boolean; onFold: (fold: Fold) => void }) {
+export function FoldRow({ fold, head, onFold, tree }: { fold: Fold; head: boolean; onFold: (fold: Fold) => void; tree?: TreeLine }) {
   return (
-    <div className="ca-lane is-item is-agent is-slim is-nested is-fold" role="presentation">
+    <div className={cx('ca-lane', 'is-item', 'is-agent', 'is-slim', 'is-nested', 'is-fold', tree && 'is-tree')} style={treeStyle(tree)} role="presentation">
       <div className="ca-seg ca-seg-glyph" aria-hidden="true">
+        <TreeLines tree={tree} />
         <Icon name="chevron-up" size={12} />
       </div>
       <div className="ca-seg ca-seg-main">
@@ -917,5 +930,28 @@ export function FoldRow({ fold, head, onFold }: { fold: Fold; head: boolean; onF
         </button>
       </div>
     </div>
+  );
+}
+
+/** How far in a nested row of a family is set (`--tree-depth`, LaneRow.css): one level a
+ *  session it's under. */
+function treeStyle(tree: TreeLine | undefined): CSSProperties | undefined {
+  return tree && tree.depth > 0 ? ({ '--tree-depth': tree.depth } as CSSProperties) : undefined;
+}
+
+/** The thread a row of a family draws in its status column (treeLines.ts): each level's that
+ *  goes on past it, the turn into its glyph from the level above, and, when a row of its own
+ *  follows, its own level's from under its glyph. */
+function TreeLines({ tree }: { tree?: TreeLine }) {
+  if (!tree) return null;
+  const at = (level: number) => ({ '--tree-level': level }) as CSSProperties;
+  return (
+    <>
+      {tree.past.map((level) => (
+        <span key={level} className="ca-treeline" style={at(level)} aria-hidden="true" />
+      ))}
+      {tree.depth > 0 && <span className="ca-treeline is-turn" style={at(tree.depth - 1)} aria-hidden="true" />}
+      {tree.opens && <span className="ca-treeline is-down" style={at(tree.depth)} aria-hidden="true" />}
+    </>
   );
 }

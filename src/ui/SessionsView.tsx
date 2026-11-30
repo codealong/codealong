@@ -21,13 +21,15 @@
 // while one answers (LaneRow.tsx `SideRow`, which is no session: a click shows it above the
 // session's box), and every one of a kind where its chip's double-click asked, with a row at the
 // end that takes them away again (`FoldRow`); and, with Started sessions under their session, the
-// sessions its agent started.
+// sessions its agent started. Each of those has what works for it under it in turn, a step
+// further in, as deep as it goes, joined by a thread (`family`, treeLines.ts).
 
 import { Fragment, type ReactNode } from 'react';
 import { byDay, newestFirst } from '../days';
 import { groupOptions, groupRows, groupsOf, noneLabel, placeIn, type Grouped, type GroupOptions, type ListGroup, type ListGroupBy, type PlaceBy } from '../groups';
 import { bySession, byStatusTime, foldsOf, heldBack, listedStatus, listedUnder, runsShownKey, sidesListed, sidesShownKey, snoozedApart, startedOf, waitingSince, waitsFinished, workingFor, type Fold, type LaneItem, type Placed } from '../lanes';
 import { sortStarting } from '../lineage';
+import { treeLines, type TreeLine } from '../treeLines';
 import type { SelectHow } from '../picks';
 import type { HelperCount, RunCount, SideCount } from '../boardLists';
 import type { SaidLine } from '../quick';
@@ -48,6 +50,9 @@ export interface SessionItem {
   /** A helper, a headless run or a session another one started, listed under that session
    *  (`sessionSections`). */
   nested?: boolean;
+  /** How many sessions up the session at the top of its family is, when it's nested: 1 right
+   *  under it, 2 under one of its helpers, and so on (`treeUnder`). */
+  depth?: number;
   /** A helper listed under a session in another worktree than its own, which its row then names. */
   elsewhere?: boolean;
 }
@@ -165,7 +170,8 @@ export function waitingQueue(rows: SessionItem[]): SessionItem[] {
  *
  * A helper or headless run listed with the session it works for (lanes.ts `workingFor`) goes
  * under that session (`nested`), its own in the headings' order (`byHeading`), and with `place`
- * under, so does a session it started (`listedUnder`). The two go where the session would, unless
+ * under, so does a session it started (`listedUnder`), each as deep as it is: a helper's helper
+ * under the helper (`depth`). The ones under a session go where the session would, unless
  * the helper waits on you and the session doesn't: then they're in Needs you, by the helper's wait,
  * so what it asks is seen beside the work it's for. A session it started takes them as far up as it is itself
  * (Your turn, Working), as it would be on its own.
@@ -200,13 +206,16 @@ export function sessionSections(rows: SessionItem[], sort: SessionSort, now: num
 
 /** The helpers listed under each of `heads` (pinned sessions, which Pinned lists apart), as
  *  `sessionSections` would list them under those sessions, in the headings' order: each under the
- *  nearest of its sessions that's one of them. One that's a head itself (pinned too) isn't, so
- *  it's listed once; a pinned helper's own helpers go under it. With `place` under, the sessions
- *  each started go under it too. */
+ *  nearest of its sessions that's one of them, as deep as it is (`treeUnder`). One that's a head
+ *  itself (pinned too) isn't, so it's listed once; a pinned helper's own helpers go under it. With
+ *  `place` under, the sessions each started go under it too. */
 export function helpersUnder(rows: SessionItem[], heads: ReadonlySet<string>, place: StartedPlace = 'apart'): Map<string, SessionItem[]> {
   const under = new Map<string, SessionItem[]>();
   if (heads.size === 0) return under;
   const byKey = new Map(rows.map((r) => [r.session.key, r]));
+  // Each row whose climb reaches a head, under the session it names, which is that head or one
+  // under it on the way.
+  const kids = new Map<string, SessionItem[]>();
   for (const r of rows) {
     if (heads.has(r.session.key)) continue;
     const seen = new Set([r]);
@@ -215,46 +224,63 @@ export function helpersUnder(rows: SessionItem[], heads: ReadonlySet<string>, pl
       const parent = up ? byKey.get(up) : undefined;
       if (!parent || seen.has(parent)) break;
       if (heads.has(parent.session.key)) {
-        under.set(parent.session.key, [...(under.get(parent.session.key) ?? []), { ...r, nested: true, elsewhere: r.lane.id !== parent.lane.id }]);
+        const own = listedUnder(r.session, place === 'under')!;
+        kids.set(own, [...(kids.get(own) ?? []), r]);
         break;
       }
       seen.add(parent);
       at = parent;
     }
   }
-  for (const kids of under.values()) kids.sort(byHeading);
+  for (const r of rows) {
+    const tree = heads.has(r.session.key) ? treeUnder(r, kids) : [];
+    if (tree.length > 0) under.set(r.session.key, tree);
+  }
   return under;
 }
 
-/** The rows that lead, and under each session's key the helpers listed with it (and with
- *  `started`, the sessions it started), in the headings' order. Only one deep: a helper's own
- *  helpers go under the session at the top. */
+/** The rows that lead, and under each session's key the rows listed under it, as deep as they go
+ *  (`treeUnder`): its helpers (and with `started`, the sessions it started), theirs under them. */
 function families(rows: SessionItem[], started: boolean): { top: SessionItem[]; under: Map<string, SessionItem[]> } {
   const under = new Map<string, SessionItem[]>();
   if (!rows.some((r) => listedUnder(r.session, started))) return { top: rows, under };
   const byKey = new Map(rows.map((r) => [r.session.key, r]));
-  // The listed session a row goes under, climbing however far to the one at the top, which leads
-  // itself, so no row goes under one that's under another and goes unlisted. One whose climb goes
-  // round in a loop leads, so sessions that name each other as their origin all show.
-  const headOf = (r: SessionItem): SessionItem | null => {
+  // Whether a row leads: it names no listed session, or climbing from it goes round in a loop, so
+  // sessions that name each other as their origin all show. One that doesn't climbs to one that
+  // leads, through ones that don't either, so none goes under one that goes unlisted.
+  const leads = (r: SessionItem): boolean => {
     const seen = new Set([r]);
     for (let at = r; ; ) {
       const up = listedUnder(at.session, started);
       const parent = up ? byKey.get(up) : undefined;
-      if (!parent) return at === r ? null : at;
-      if (seen.has(parent)) return null;
+      if (!parent) return at === r;
+      if (seen.has(parent)) return true;
       seen.add(parent);
       at = parent;
     }
   };
   const top: SessionItem[] = [];
+  const kids = new Map<string, SessionItem[]>();
   for (const r of rows) {
-    const head = headOf(r);
-    if (!head) top.push(r);
-    else under.set(head.session.key, [...(under.get(head.session.key) ?? []), { ...r, nested: true, elsewhere: r.lane.id !== head.lane.id }]);
+    if (leads(r)) top.push(r);
+    else {
+      const own = listedUnder(r.session, started)!;
+      kids.set(own, [...(kids.get(own) ?? []), r]);
+    }
   }
-  for (const kids of under.values()) kids.sort(byHeading);
+  for (const r of top) {
+    const tree = treeUnder(r, kids);
+    if (tree.length > 0) under.set(r.session.key, tree);
+  }
   return { top, under };
+}
+
+/** The rows listed under `head`, a level at a time: the ones `kids` has under its key (the session
+ *  each names, lanes.ts `listedUnder`) in the headings' order (`byHeading`), each followed by its
+ *  own a level deeper (`depth`), and `elsewhere` when it works in another worktree than the
+ *  session it's under. */
+function treeUnder(head: SessionItem, kids: ReadonlyMap<string, SessionItem[]>, depth = 1): SessionItem[] {
+  return [...(kids.get(head.session.key) ?? [])].sort(byHeading).flatMap((k) => [{ ...k, nested: true, depth, elsewhere: k.lane.id !== head.lane.id }, ...treeUnder(k, kids, depth + 1)]);
 }
 
 /** A section's rows a family at a time: each session at the top, with the rows nested under it
@@ -430,7 +456,7 @@ export function SessionsView(props: SessionsViewProps) {
 
   /** A session's row: `index` is its place among the pinned ones; the archived aren't dragged.
    *  In a worktree's group it leaves out what the heading says: the worktree, its PR and diff. */
-  const row = (r: SessionItem, index: number | null, held?: DragProps, inWorktree = false, inRepo = false) => (
+  const row = (r: SessionItem, index: number | null, held?: DragProps, inWorktree = false, inRepo = false, tree?: TreeLine) => (
     <AgentRow
       key={r.key}
       lane={r.lane}
@@ -461,6 +487,7 @@ export function SessionsView(props: SessionsViewProps) {
       helperActions={helperActions}
       nested={r.nested}
       elsewhere={r.elsewhere}
+      tree={tree}
       inWorktree={inWorktree}
       inRepo={inRepo}
       onShowTodo={onShowTodo}
@@ -481,42 +508,50 @@ export function SessionsView(props: SessionsViewProps) {
   });
   /** A session's pending starts listed nested under it (`Board.starting`). */
   const startingRows = (r: SessionItem) =>
-    sortStarting(startingOf?.(r.session.key)).map((s) => (
+    sortStarting(startingOf?.(r.session.key)).map((s) => (tree: TreeLine) => (
       <StartingListRow
-        key={`starting:${s.at}`}
+        key={`starting:${r.key}:${s.at}`}
         starting={s}
         now={now}
         selected={selectedStarting === s.at && r.key === selectedKey}
         onShow={(st) => onShowStarting?.(r, st)}
         onContextMenu={onStartingMenu && ((st) => onStartingMenu(r, st))}
+        tree={tree}
       />
     ));
   /** A session's side conversations listed under it (lanes.ts `sidesListed`). */
   const sideRows = (r: SessionItem) =>
-    sidesListed(sideGlancesOf?.(r.session.key), r.session.key, shown).map((g) => <SideRow key={`side:${g.id}`} sessionKey={r.session.key} side={g} now={now} onShow={(key, side) => onShowSide?.(key, side)} />);
+    sidesListed(sideGlancesOf?.(r.session.key), r.session.key, shown).map((g) => (tree: TreeLine) => <SideRow key={`side:${r.key}:${g.id}`} sessionKey={r.session.key} side={g} now={now} onShow={(key, side) => onShowSide?.(key, side)} tree={tree} />);
   /** Back to listing only the ones at work, as the kind's chip's double-click does. */
   const fold = (f: Fold) => (f.kind === 'helpers' ? onToggleHelpers : f.kind === 'runs' ? onToggleRuns : onToggleSides)?.(f.key);
   /** A session's row, its pending starts and side conversations, the rows nested under it each with
-   *  theirs, and the way back from what's listed in full under any of them. `held` is how each row is dragged. */
+   *  theirs, as deep as each is, and the way back from what's listed in full under any of them,
+   *  after the last row under it; joined by the thread that draws (treeLines.ts). `held` is how
+   *  each row is dragged. */
   const family = (head: SessionItem, kids: SessionItem[], index: number | null, held: (r: SessionItem, index: number | null) => DragProps | undefined, inWorktree = false, inRepo = false) => {
     const folds = foldsOf([head, ...kids].map((r) => r.session), shown, { helpers: (k) => helpersOf?.(k), runs: (k) => runsOf?.(k), sides: (k) => sidesOf?.(k) });
-    return (
-      <Fragment key={head.key}>
-        {row(head, index, held(head, index), inWorktree, inRepo)}
-        {startingRows(head)}
-        {sideRows(head)}
-        {kids.map((k) => (
-          <Fragment key={k.key}>
-            {row(k, null, held(k, null), inWorktree, inRepo)}
-            {startingRows(k)}
-            {sideRows(k)}
-          </Fragment>
-        ))}
-        {folds.map((f) => (
-          <FoldRow key={`fold:${f.kind}:${f.key}`} fold={f} head={f.key === head.session.key} onFold={fold} />
-        ))}
-      </Fragment>
-    );
+    const lines: { depth: number; draw: (tree: TreeLine) => ReactNode }[] = [];
+    // The sessions whose rows are still being listed, the deepest last: each one's folds go once
+    // a row no deeper than it comes, or the family ends.
+    const open: SessionItem[] = [];
+    const depthOf = (r: SessionItem) => (r === head ? 0 : (r.depth ?? 1));
+    const close = (to: number) => {
+      while (open.length > 0 && depthOf(open[open.length - 1]) >= to) {
+        const r = open.pop()!;
+        for (const f of folds.filter((x) => x.key === r.session.key)) lines.push({ depth: depthOf(r) + 1, draw: (tree) => <FoldRow key={`fold:${f.kind}:${f.key}`} fold={f} head={r === head} onFold={fold} tree={tree} /> });
+      }
+    };
+    for (const r of [head, ...kids]) {
+      const depth = depthOf(r);
+      close(depth);
+      const at = r === head ? index : null;
+      lines.push({ depth, draw: (tree) => row(r, at, held(r, at), inWorktree, inRepo, tree) });
+      for (const draw of [...startingRows(r), ...sideRows(r)]) lines.push({ depth: depth + 1, draw });
+      open.push(r);
+    }
+    close(0);
+    const trees = treeLines(lines.map((l) => l.depth));
+    return <Fragment key={head.key}>{lines.map((l, i) => l.draw(trees[i]))}</Fragment>;
   };
   const listedRow = (x: SessionItem) => drag.rowProps(x.session.key, null, pinned.length);
   // Your turn's heading picks its finished turns, which are only yours to read (lanes.ts

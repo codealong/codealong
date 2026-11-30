@@ -133,7 +133,7 @@ describe('helpers in Sessions', () => {
   const now = new Date(2026, 8, 24, 15, 0).getTime();
   const at = (h: number) => new Date(2026, 8, 24, h, 0).getTime();
   const helper = (r: SessionItem, parent: string): SessionItem => ({ ...r, session: { ...r.session, helper: { parent } } });
-  const rows = (s: SessionSection[]) => s.flatMap((x) => x.rows.map((r) => `${x.id} ${r.nested ? '  ' : ''}${r.session.key}`));
+  const rows = (s: SessionSection[]) => s.flatMap((x) => x.rows.map((r) => `${x.id} ${'  '.repeat(r.nested ? (r.depth ?? 1) : 0)}${r.session.key}`));
 
   it('lists each helper under the session it works for, in the headings’ order, where that session goes', () => {
     const list = [
@@ -156,9 +156,24 @@ describe('helpers in Sessions', () => {
     expect(rows(sessionSections(waiting, 'status', now))).toEqual(['needs blocked', 'needs boss', 'needs   asks']);
   });
 
-  it('lists a helper whose session isn’t listed, and a helper’s helper under the session at the top', () => {
+  it('lists a helper whose session isn’t listed, and a helper’s helper under the helper', () => {
     const list = [helper(item('alone', at(14), 'needs', at(10), at(11)), 'gone'), item('boss', at(13), 'idle', at(13)), helper(item('kid', at(14), 'working', at(12), at(12)), 'boss'), helper(item('grandkid', at(14), 'needs', at(12), at(12)), 'kid')];
-    expect(rows(sessionSections(list, 'status', now))).toEqual(['needs alone', 'needs boss', 'needs   grandkid', 'needs   kid']);
+    // The session goes up to Needs you by what waits on you however deep it is.
+    expect(rows(sessionSections(list, 'status', now))).toEqual(['needs alone', 'needs boss', 'needs   kid', 'needs     grandkid']);
+  });
+
+  it('lists the ones under each session in the headings’ order, each followed by its own', () => {
+    const list = [
+      item('boss', at(9), 'idle', at(9)),
+      helper(item('calm', at(14), 'working', at(13), at(13)), 'boss'),
+      helper(item('long', at(14), 'working', at(10), at(10)), 'boss'),
+      helper(item('deep', at(14), 'working', at(12), at(12)), 'long'),
+      helper(item('deeper', at(14), 'working', at(11), at(11)), 'long'),
+    ];
+    expect(rows(sessionSections(list, 'status', now))).toEqual(['idle boss', 'idle   long', 'idle     deeper', 'idle     deep', 'idle   calm']);
+    // Pinned, the same under it.
+    const under = helpersUnder(list, new Set(['boss'])).get('boss') ?? [];
+    expect(under.map((r) => `${r.depth} ${r.session.key}`)).toEqual(['1 long', '2 deeper', '2 deep', '1 calm']);
   });
 
   it('says which helpers work in another worktree than their session’s, which their rows name', () => {
@@ -166,6 +181,10 @@ describe('helpers in Sessions', () => {
     const list = [item('boss', at(13), 'idle', at(13)), helper(item('here', at(14), 'working', at(11), at(11)), 'boss'), { ...elsewhere, lane: fx.lane({ id: 'other' }) }];
     const under = sessionSections(list, 'status', now).flatMap((s) => s.rows).filter((r) => r.nested);
     expect(under.map((r) => `${r.session.key} ${r.elsewhere ? 'elsewhere' : 'here'}`)).toEqual(['here here', 'there elsewhere']);
+    // Against the session it's right under: one under that helper, in its worktree, needn't say it.
+    const deep = { ...helper(item('deep', at(14), 'working', at(13), at(13)), 'there'), lane: fx.lane({ id: 'other' }) };
+    const nested = sessionSections([...list, deep], 'status', now).flatMap((s) => s.rows).filter((r) => r.nested);
+    expect(nested.map((r) => `${r.session.key} ${r.elsewhere ? 'elsewhere' : 'here'}`)).toEqual(['here here', 'there elsewhere', 'deep here']);
   });
 });
 
@@ -174,7 +193,7 @@ describe('sessions another one started, in Sessions', () => {
   const at = (h: number) => new Date(2026, 8, 24, h, 0).getTime();
   const from = (r: SessionItem, key: string, how: 'started' | 'fork' = 'started'): SessionItem => ({ ...r, session: { ...r.session, origin: { key, how } } });
   const helper = (r: SessionItem, parent: string): SessionItem => ({ ...r, session: { ...r.session, helper: { parent } } });
-  const rows = (s: SessionSection[]) => s.flatMap((x) => x.rows.map((r) => `${x.id} ${r.nested ? '  ' : ''}${r.session.key}`));
+  const rows = (s: SessionSection[]) => s.flatMap((x) => x.rows.map((r) => `${x.id} ${'  '.repeat(r.nested ? (r.depth ?? 1) : 0)}${r.session.key}`));
 
   it('lists one under the session that started it only when asked to, and a fork on its own', () => {
     const list = [item('boss', at(13), 'idle', at(13)), from(item('kid', at(12), 'idle', at(12)), 'boss'), from(item('copy', at(11), 'idle', at(11)), 'boss', 'fork')];
@@ -195,7 +214,7 @@ describe('sessions another one started, in Sessions', () => {
     // A helper of it at work stays with its session, as it does under a session of yours.
     const check = helper(item('check', at(14), 'working', at(12), at(12)), 'kid');
     const idleKid = from(item('kid', at(11), 'idle', at(11)), 'boss');
-    expect(rows(sessionSections([boss, idleKid, check, other], 'status', now, 'under'))).toEqual(['working other', 'idle boss', 'idle   check', 'idle   kid']);
+    expect(rows(sessionSections([boss, idleKid, check, other], 'status', now, 'under'))).toEqual(['working other', 'idle boss', 'idle   kid', 'idle     check']);
   });
 
   it('lists the ones under a session as its headings list sessions: Needs you, Your turn, Working, Snoozed, the rest', () => {
@@ -222,12 +241,12 @@ describe('sessions another one started, in Sessions', () => {
     expect(keys(helpersUnder(list, new Set(['boss']), 'under').get('boss') ?? [])).toEqual(order);
   });
 
-  it('lists every one of a long chain under the session at its top', () => {
+  it('nests every one of a long chain as deep as it goes, under the session at its top', () => {
     const chain = ['s0', 's1', 's2', 's3', 's4', 's5'].map((k, i) => (i === 0 ? item(k, at(9), 'idle', at(9)) : from(item(k, at(9 + i), 'idle', at(9 + i)), `s${i - 1}`)));
     const last = chain.length - 1;
     chain[last] = { ...chain[last], session: { ...chain[last].session, status: 'needs', statusSince: at(14) } };
-    expect(rows(sessionSections(chain, 'status', now, 'under'))).toEqual(['needs s0', 'needs   s5', 'needs   s4', 'needs   s3', 'needs   s2', 'needs   s1']);
-    expect(keys(helpersUnder(chain, new Set(['s0']), 'under').get('s0') ?? [])).toEqual(['s5', 's4', 's3', 's2', 's1']);
+    expect(rows(sessionSections(chain, 'status', now, 'under'))).toEqual(['needs s0', 'needs   s1', 'needs     s2', 'needs       s3', 'needs         s4', 'needs           s5']);
+    expect((helpersUnder(chain, new Set(['s0']), 'under').get('s0') ?? []).map((r) => `${r.depth} ${r.session.key}`)).toEqual(['1 s1', '2 s2', '3 s3', '4 s4', '5 s5']);
   });
 
   it('takes a snoozed session up with what under it is further up, and leaves it snoozed otherwise', () => {
@@ -246,7 +265,7 @@ describe('sessions another one started, in Sessions', () => {
 
   it('lists the sessions a pinned session started under it, with their helpers, when asked to', () => {
     const list = [item('boss', at(13), 'idle', at(13)), from(item('kid', at(12), 'idle', at(12)), 'boss'), helper(item('check', at(14), 'working', at(11), at(11)), 'kid')];
-    expect(keys(helpersUnder(list, new Set(['boss']), 'under').get('boss') ?? [])).toEqual(['check', 'kid']);
+    expect((helpersUnder(list, new Set(['boss']), 'under').get('boss') ?? []).map((r) => `${r.depth} ${r.session.key}`)).toEqual(['1 kid', '2 check']);
     expect(helpersUnder(list, new Set(['boss'])).has('boss')).toBe(false);
   });
 });
