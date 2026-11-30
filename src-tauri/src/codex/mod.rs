@@ -91,7 +91,7 @@ impl crate::harness::Adapter for Codex {
 
     /// Its sign-in is `auth.json` in its folder.
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
-        (home.join("auth.json").is_file(), None)
+        (has_sign_in(home), None)
     }
 
     /// Codex wants its folder to exist before it will use it.
@@ -890,6 +890,13 @@ pub struct Reader {
     /// The approvals Codex's hook handed over (asks.rs), and when their folder last changed.
     notes: Vec<asks::Note>,
     notes_mark: Option<std::time::SystemTime>,
+    /// Whether each account has `auth.json` (`has_sign_in`), so sign-in and sign-out refresh the
+    /// bar's usage chip immediately.
+    signed_in: HashMap<String, bool>,
+}
+
+fn has_sign_in(home: &Path) -> bool {
+    home.join("auth.json").is_file()
 }
 
 impl Reader {
@@ -1121,8 +1128,10 @@ impl crate::harness::Reader for Reader {
         self.index.clear();
         self.rollouts.clear();
         self.queues.clear();
+        self.signed_in.clear();
         for a in accounts {
             let home = a.home_path();
+            self.signed_in.insert(a.name.clone(), has_sign_in(&home));
             self.index.insert(a.name.clone(), read_index(&home));
             self.approve_for_me.insert(a.name.clone(), (approve_for_me_offered(&home), mtime_ms(&home.join("config.toml")).unwrap_or(look.now)));
             self.queue_marks.changed(&a.name, &home.join(queue::DB));
@@ -1164,6 +1173,12 @@ impl crate::harness::Reader for Reader {
             self.index.insert(account.name.clone(), read_index(&home));
             out.dirty = true;
         }
+        if paths.contains(&home.join("auth.json")) {
+            let now_in = has_sign_in(&home);
+            if self.signed_in.insert(account.name.clone(), now_in) != Some(now_in) {
+                out.dirty = true;
+            }
+        }
         if paths.contains(&home.join("config.toml")) {
             let offered = approve_for_me_offered(&home);
             if self.approve_for_me.get(&account.name).is_none_or(|(before, _)| *before != offered) {
@@ -1191,6 +1206,10 @@ impl crate::harness::Reader for Reader {
         }
         for a in accounts {
             let home = a.home_path();
+            let now_in = has_sign_in(&home);
+            if self.signed_in.insert(a.name.clone(), now_in) != Some(now_in) {
+                out.dirty = true;
+            }
             if !self.queue_marks.changed(&a.name, &home.join(queue::DB)) && self.queues.contains_key(&a.name) {
                 continue;
             }
@@ -1271,9 +1290,10 @@ impl crate::harness::Reader for Reader {
     /// Codex's limits come with each turn, in the rollouts read anyway, and with each read of
     /// the account's resets (resets.rs `report`), the newest of them winning.
     fn usage(&self, account: &AccountCfg, now: i64) -> Option<Usage> {
+        let signed_in = self.signed_in.get(&account.name).copied().unwrap_or_else(|| has_sign_in(&account.home_path()));
         let read = resets::report(account);
         let reports = self.rollouts.values().filter(|(acct, _)| acct == &account.name).filter_map(|(_, p)| p.as_ref().map(|(th, _)| &th.rate_limits));
-        Some(usage::codex(account, reports.chain(read.as_ref()), now))
+        Some(usage::codex(account, signed_in, reports.chain(read.as_ref()), now))
     }
 }
 
@@ -2051,5 +2071,32 @@ mod tests {
         let account = AccountCfg { name: "codex".into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
         let s = Session { surface: crate::model::Surface::App, status: crate::model::Status::Working, live: true, ..Session::new(Harness::Codex, "codex", "abc") };
         assert_eq!(Codex.routes(&account, &s), vec![ipc::InApp.into()]);
+    }
+
+    #[test]
+    fn reader_usage_tracks_codex_sign_in_state() {
+        use crate::harness::Reader as _;
+        let home = crate::fixtures::scratch("codex-sign-in-usage");
+        let account = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: Some("codex2".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let accounts = std::slice::from_ref(&account);
+        let seen = crate::state::SeenState::default();
+        let now = crate::util::now_ms();
+        let look = Look { seen: &seen, since: now - crate::util::DAY_MS, now, ps: Default::default() };
+        let mut reader = Reader::default();
+        reader.scan(accounts, &look);
+
+        let u = reader.usage(&account, now).unwrap();
+        assert!(u.needs_sign_in);
+        assert_eq!(u.error.as_deref(), Some("Not signed in: run `codex2 login` to sign in"));
+
+        std::fs::write(home.join("auth.json"), "{}").unwrap();
+        assert!(reader.apply(&account, &[home.join("auth.json")], &look).dirty);
+        let u = reader.usage(&account, now).unwrap();
+        assert!(!u.needs_sign_in);
+        assert!(!reader.glance(accounts, &look).dirty, "steady sign-in is the same board");
+
+        std::fs::remove_file(home.join("auth.json")).unwrap();
+        assert!(reader.glance(accounts, &look).dirty);
+        assert!(reader.usage(&account, now).unwrap().needs_sign_in);
     }
 }
