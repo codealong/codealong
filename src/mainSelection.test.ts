@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { prRowOf, sessionIndexOf, sessionItemOf, type ListRow } from './boardLists';
 import { sessionHomes, type LaneItem } from './lanes';
-import { panelKindOf, selectedRow, shownSessionOf, type PanelOn, type SelectionHas, type ShownSessionOn } from './mainSelection';
+import { panelKindOf, panelMaxed, selectedRow, shownSessionOf, type PanelOn, type SelectionHas, type ShownSessionOn } from './mainSelection';
 import { VIEWS, type View } from './mainViews';
 import * as fx from './testing/fixtures';
 import { todoItem } from './todos';
@@ -146,5 +146,14 @@ describe('the panel on the right', () => {
 
   it('is none in the Board view with no board to show', () => {
     expect([panelKindOf('kanban', on({ boardless: true })), panelKindOf('canvas', on({ boardless: true, canvasKind: 'todo' }))]).toEqual([null, null]);
+  });
+
+  it('never maximizes a Board view when panelMax is persisted from Sessions', () => {
+    const maxed = { panelMax: true, prPanelMax: false, pickedSessions: 0, pickedPrs: 0, selectedKind: undefined };
+    expect(panelMaxed('sessions', 'session', maxed)).toBe(true);
+    expect(panelMaxed('canvas', 'session', maxed)).toBe(false);
+    expect(panelMaxed('kanban', 'session', maxed)).toBe(false);
+    expect(panelMaxed('schedules', 'session', maxed)).toBe(false);
+    expect(panelMaxed('prs', 'pr', { ...maxed, prPanelMax: true, selectedKind: 'pr' })).toBe(true);
   });
 });

@@ -32,6 +32,7 @@ export interface CanvasHostProps {
   theme: Theme;
   project: string;
   focus: { ids: string[]; n: number } | null;
+  onFocused?: (n: number) => void;
   onOpen: (it: RefItem) => void;
   onShowPr: (pr: Pr) => void;
   onShowSchedule?: (id: string) => void;
@@ -72,6 +73,7 @@ export function CanvasHost(props: CanvasHostProps) {
         onSelect={props.onSelect}
         selectionControl={props.selectionControl}
         focus={props.focus}
+        onFocused={props.onFocused}
         onOpen={props.onOpen}
         onShowPr={props.onShowPr}
         onShowSchedule={props.onShowSchedule}
@@ -101,6 +103,7 @@ export function CanvasHost(props: CanvasHostProps) {
       theme={props.theme}
       project={props.project}
       focus={props.focus}
+      onFocused={props.onFocused}
       onOpen={props.onOpen}
       onShowPr={props.onShowPr}
       menuFor={props.menuFor}

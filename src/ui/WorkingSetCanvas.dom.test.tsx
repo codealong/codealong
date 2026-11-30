@@ -217,7 +217,9 @@ describe('WorkingSetCanvas', () => {
 
     const s1 = fx.session({ key: 'claude:a:3333cccc', id: '3333cccc', title: 'Security check run', status: 'working' });
     const s2 = fx.session({ key: 'claude:a:4444dddd', id: '4444dddd', title: 'Audit follow-up', status: 'unread' });
-    const entities = entitiesOf(null, [fx.lane({ id: 'l1', repo: 'atlas', sessions: [s1, s2] })], [], () => true);
+    // Quiet old schedule run collapsed out of the working set (present in entities, omitted from nodeById).
+    const collapsedRun = fx.session({ key: 'claude:a:5555eeee', id: '5555eeee', title: 'Old quiet run', status: 'idle', lastActivity: fx.NOW - 10 * 86_400_000 });
+    const entities = entitiesOf(null, [fx.lane({ id: 'l1', repo: 'atlas', sessions: [s1, s2, collapsedRun] })], [], () => true);
     const schedule: ScheduleItem = {
       id: 'sched-sec',
       name: 'Nightly security scan',
@@ -237,11 +239,14 @@ describe('WorkingSetCanvas', () => {
       runs: [
         { at: fx.NOW - 60, why: 'schedule', outcome: 'started', said: '', session: s1.key },
         { at: fx.NOW - 120, why: 'schedule', outcome: 'started', said: '', session: s2.key },
+        { at: fx.NOW - 10 * 86_400_000, why: 'schedule', outcome: 'started', said: '', session: collapsedRun.key },
       ],
     };
 
     const onSelect = vi.fn();
     const onShowSchedule = vi.fn();
+    const onFocused = vi.fn();
+    const selectionControl = { current: null as SelectionControl | null };
     const keys = { current: (_e: KeyboardEvent) => false };
 
     const renderWith = (focus: { ids: string[]; n: number } | null) =>
@@ -257,6 +262,8 @@ describe('WorkingSetCanvas', () => {
             project="Demo"
             query=""
             focus={focus}
+            onFocused={onFocused}
+            selectionControl={selectionControl}
             onSelect={onSelect}
             onOpen={vi.fn()}
             onShowSchedule={onShowSchedule}
@@ -269,6 +276,11 @@ describe('WorkingSetCanvas', () => {
       );
 
     renderWith(null);
+
+    // SelectionControl.has reflects rendered nodes (omitting collapsed quiet runs so clicks fall back cleanly)
+    expect(selectionControl.current?.has('schedule:sched-sec')).toBe(true);
+    expect(selectionControl.current?.has(refId('session', s1.key))).toBe(true);
+    expect(selectionControl.current?.has(refId('session', collapsedRun.key))).toBe(false);
 
     // Single-clicking a schedule hub selects it in-board instead of leaving for Schedules
     const hub = el.querySelector<HTMLElement>('[data-ws-node="schedule:sched-sec"]');
@@ -287,11 +299,56 @@ describe('WorkingSetCanvas', () => {
     });
     expect(onShowSchedule).toHaveBeenCalledWith('sched-sec');
 
-    // Explicit focus (from Back/Forward history or clicking a run in SchedulePanel) selects the target card
+    // Explicit focus selects the target card and notifies onFocused so callers consume it before remounts
     renderWith({ ids: [refId('session', s2.key)], n: 1 });
+    expect(onFocused).toHaveBeenCalledWith(1);
     expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s2.key }) });
 
+    // Silent clear (when opening a schedule that has no hub) clears .is-selected without clobbering the panel,
+    // and clicking that same session card again re-emits onSelect cleanly.
+    const callsBeforeClear = onSelect.mock.calls.length;
+    act(() => selectionControl.current?.clear(true));
+    expect(el.querySelectorAll('.ca-ws-card.is-selected').length).toBe(0);
+    expect(onSelect.mock.calls.length).toBe(callsBeforeClear);
+    const card2 = el.querySelector<HTMLElement>(`[data-ws-node="${refId('session', s2.key)}"]`);
+    act(() => {
+      card2?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+      card2?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+    });
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s2.key }) });
+
+    // Remounting after focus was consumed (focus=null) does not spuriously re-select the old card
     act(() => root.unmount());
+    const root2 = createRoot(el);
+    onSelect.mockClear();
+    act(() =>
+      root2.render(
+        <WorkingSetCanvas
+          entities={entities}
+          schedules={[schedule]}
+          prs={[]}
+          todos={[]}
+          labels={new Map()}
+          now={fx.NOW}
+          project="Demo"
+          query=""
+          focus={null}
+          onFocused={onFocused}
+          selectionControl={selectionControl}
+          onSelect={onSelect}
+          onOpen={vi.fn()}
+          onShowSchedule={onShowSchedule}
+          menuFor={() => []}
+          onToast={vi.fn()}
+          onUndo={vi.fn()}
+          keys={keys}
+        />,
+      ),
+    );
+    expect(el.querySelectorAll('.ca-ws-card.is-selected').length).toBe(0);
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+
+    act(() => root2.unmount());
     el.remove();
   });
 });

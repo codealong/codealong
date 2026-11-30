@@ -115,3 +115,16 @@ export function panelKindOf(view: View, on: PanelOn): PanelKind | null {
               ? 'session'
               : 'lane';
 }
+
+/** Whether the right panel takes the whole window (⇧⌘F): only a session's panel in Sessions or a
+ *  PR's panel in PRs, never a Board view's panel. */
+export function panelMaxed(
+  view: View,
+  panelKind: PanelKind | null,
+  on: { panelMax: boolean; prPanelMax: boolean; pickedSessions: number; pickedPrs: number; selectedKind: ListRow['kind'] | undefined },
+): boolean {
+  return (
+    (view === 'sessions' && panelKind === 'session' && on.panelMax && on.pickedSessions === 0) ||
+    (view === 'prs' && on.selectedKind === 'pr' && on.prPanelMax && on.pickedPrs === 0)
+  );
+}
