@@ -200,7 +200,9 @@ step git push -q origin main
 # "unseen" has it merged without origin's main having the commit yet; "fail" puts it out of
 # the queue once
 # it has been seen there, "gone" before anyone sees it there, and "mute" has GitHub not say
-# whether it was; "moved" has its branch pushed to.
+# whether it was; "lagging" holds how many looks, once it has been seen there, it's out of the
+# queue with no word of being put out before it shows as merged, as GitHub shows one the queue
+# has just merged; "moved" has its branch pushed to.
 cat >"$tmp/bin/gh" <<'GH'
 #!/bin/bash
 f="$FAKE"
@@ -321,6 +323,9 @@ case "$1 $2" in
           echo "OPEN - - PR_$number - MERGEABLE $at"
         elif [ "$looks" = 1 ]; then
           echo "OPEN AWAITING_CHECKS - PR_$number - MERGEABLE $at"
+        elif [ -f "$f/lagging" ] && [ "$(cat "$f/lagging")" -gt 0 ]; then
+          echo $(($(cat "$f/lagging") - 1)) >"$f/lagging"
+          echo "OPEN - - PR_$number - MERGEABLE $at"
         else
           # The queue: the branch's commits written again on top of main, by another hand,
           # and the branch removed, as the repository is set to.
@@ -771,6 +776,17 @@ step git add -A
 step git commit -q -m "linkfail: one"
 echo "codealong link failing: $(scripts/land.sh 2>&1 | landed)"
 rm -f "$tmp/codealong-fail"
+# Merged by the queue, with GitHub still showing it open, out of the queue and not put out, for
+# a few looks after it was seen there: waited for, not taken for being taken out.
+step git worktree add -q "$tmp/shownlate" -b shownlate origin/main
+step cd "$tmp/shownlate"
+here
+echo lg >docs/lg.md
+step git add -A
+step git commit -q -m "shown late: one"
+echo 2 >"$tmp/lagging"
+echo "merged, shown a moment late: $(scripts/land.sh 2>&1 | landed)"
+rm -f "$tmp/lagging"
 step cd "$tmp/main"
 scripts/land.sh >"$tmp/out" 2>&1
 echo "from main: $(grep -c 'is on main' "$tmp/out")"
@@ -838,8 +854,9 @@ test('a landing queues its pull request as the commit that was asked for, on a m
     'a file git ignores here, where main now keeps a directory: 0 1 1, still mine and where it was',
     'taken pull request linked: 2',
     'codealong link failing: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
+    'merged, shown a moment late: Landed: <commit> is in origin/main. Fast-forwarded the main checkout to origin/main (<commit>).',
     'from main: 1',
-    'main, at the end: linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
+    'main, at the end: shown late: one,linkfail: one,ignoring: one,main: keeps a directory,again: fixed,again: one,twin: one,main: once more,early: one,main: meanwhile,shared: one,main: late,main: the same file,main: ab,half: one,main, on the same lines,docs: four,docs: three,a script, fixed,a script,main moved again,docs: two,main moved,first,',
     'tags on origin: 0',
   ]);
 });

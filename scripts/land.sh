@@ -634,7 +634,7 @@ EOF
 # it (it still lands then, without this: the note of it is kept, and running this again takes
 # it up).
 wait_landed() {
-  local number="$1" was="" quiet=0 why began=$SECONDS line seen=0 unseen=0 unsaid=0 there=""
+  local number="$1" was="" quiet=0 why began=$SECONDS line lagged=0 unsaid=0 there=""
   while :; do
     if ! line="$(standing "$number" 2>"$log")" || [ -z "$line" ]; then
       # GitHub not answering for a moment isn't the landing's end; for five minutes it is ours.
@@ -672,12 +672,12 @@ EOF
       [ "$entry" = - ] || there=" It's in main's merge queue: if that commit isn't meant to land, take it out on its page ($pr_url)."
       die "Pull request #$number's branch was pushed to while this waited (it's at $(short "$at") now), so it's no longer this landing's.$there"
     fi
-    [ "$entry" = - ] || seen=1
     if [ "$entry" = - ]; then
       # No longer in the queue: it put the pull request out, or someone took it out. However
-      # quickly that went by; but GitHub can take a moment to show what it was just asked, so
-      # with no word of its being put out, one never yet seen queued is looked at a few times
-      # more first.
+      # quickly that went by; but GitHub can take a moment to show what it was just asked, and
+      # one the queue has just merged shows as open and out of the queue for a moment, before it
+      # shows as merged (#49, #150). So with no word of its being put out, it's looked at a few
+      # times more first, whether or not it was seen queued.
       if ! why="$(put_out "$number")"; then
         unsaid=$((unsaid + 1))
         if [ "$unsaid" -ge 15 ]; then
@@ -686,8 +686,8 @@ EOF
         pause
         continue
       fi
-      if [ -z "$why" ] && [ "$seen" = 0 ] && [ "$unseen" -lt 6 ]; then
-        unseen=$((unseen + 1))
+      if [ -z "$why" ] && [ "$lagged" -lt 6 ]; then
+        lagged=$((lagged + 1))
         pause
         continue
       fi
