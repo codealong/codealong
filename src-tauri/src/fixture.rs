@@ -661,6 +661,7 @@ pub fn board(now: i64) -> Board {
         machines: &Default::default(),
         at_merged: &HashSet::from([PathBuf::from(FLAGS)]),
         working_elsewhere: &Default::default(),
+        repo_names: &HashMap::new(),
     });
     // Where a worktree's new terminal opens is written under this Mac's home (`~/projects/…`):
     // the board's rule shortens it by the home of the machine it runs on (board/headlines.rs

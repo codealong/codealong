@@ -148,6 +148,7 @@ impl Engine {
             session_settings: &self.cfg.sessions,
             at_merged: &at_merged,
             working_elsewhere: &self.working_elsewhere,
+            repo_names: self.github.repo_names(),
         });
         // Starts whose sessions aren't here yet: a line under the session that asked for each, and
         // a notice for one in a terminal that never made its session, with what its tab shows.
