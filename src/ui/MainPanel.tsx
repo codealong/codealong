@@ -32,7 +32,7 @@ import { scheduleBySession } from '../schedules';
 import type * as menus from '../menus';
 import { sessionItemOf, unarchived, type ListRow } from '../boardLists';
 import type { TodoItem, useTodoStore } from '../todos';
-import type { Board, DevicesView, Lane, Pr, PrItem, Session, Starting, TerminalGlance, Todo } from '../types';
+import type { Board, DevicesView, Lane, Pr, PrItem, ScheduleItem, Session, Starting, TerminalGlance, Todo } from '../types';
 import type { WaitingQueue } from '../useWaitingQueue';
 import type { ListPicksKeys, useListPicks } from '../useListPicks';
 import type { useTodoView } from '../useTodoView';
@@ -68,12 +68,13 @@ export interface Drill {
   kind: 'pr' | 'lane' | 'starting';
 }
 
-/** What the canvas or map currently has selected for its panel: one card, a homogeneous multi-selection, or null. */
+/** What the canvas or map currently has selected for its panel: one card, one schedule, a homogeneous multi-selection, or null. */
 export type CanvasPicked =
   | { kind: 'lane'; lane: Lane }
   | { kind: 'session'; lane: Lane; session: Session }
   | { kind: 'todo'; item: TodoItem }
   | { kind: 'pr'; pr: PrItem }
+  | { kind: 'schedule'; schedule: ScheduleItem }
   | { kind: 'sessions'; items: SessionItem[] }
   | { kind: 'todos'; items: TodoItem[] }
   | { kind: 'worktrees'; items: LaneItem[] }
@@ -85,8 +86,13 @@ export function canvasPicked(
   entities: Entities,
   todoItems: readonly TodoItem[],
   prRowOf: (pr: PrItem) => PrRowItem,
+  schedules: readonly ScheduleItem[] = [],
 ): CanvasPicked {
   if (!batch) return null;
+  if (batch.kind === 'schedule') {
+    const schedule = schedules.find((s) => s.id === batch.id);
+    return schedule ? { kind: 'schedule', schedule } : null;
+  }
   if (batch.kind === 'one') {
     const selected = batch.item;
     switch (selected.ref) {
@@ -129,7 +135,7 @@ export function canvasPicked(
 }
 
 /** Which panel width kind a `CanvasPicked` uses in `panelKindOf`. */
-export function canvasPanelKind(picked: CanvasPicked): 'lane' | 'session' | 'todo' | 'pr' | null {
+export function canvasPanelKind(picked: CanvasPicked): 'lane' | 'session' | 'todo' | 'pr' | 'schedule' | null {
   if (!picked) return null;
   if (picked.kind === 'sessions') return 'session';
   if (picked.kind === 'todos') return 'todo';
@@ -205,6 +211,10 @@ export interface MainPanelProps {
   showSchedule: (id: string) => void;
   /** The Schedules view's panel, which the window draws (SchedulePanel.tsx). */
   schedulePanel: ReactNode;
+  /** Renders a schedule's panel right inside the Board page when a schedule is selected on Map. */
+  boardSchedulePanel: (item: ScheduleItem) => ReactNode;
+  /** Shows a schedule inside the Board page instead of leaving the Board view. */
+  onShowBoardSchedule?: (id: string) => void;
   /** A session selected under its schedule there, whose own panel shows in its place, with the
    *  way back to the schedule's. */
   scheduleSession: (Placed & { back: { label: string; onBack: () => void } }) | null;
@@ -234,7 +244,7 @@ export interface MainPanelProps {
 }
 
 export function MainPanel(props: MainPanelProps) {
-  const { view, selected, selectedLane, canvasPicked, canvasSelectionControl, board, now, loading, laneById, homes, devices, projectTodos, todoStore, todoLinks, todosFor, prRowOf, pickedRows, picks, drill, setDrill, queue, views, boxFocus, panelMax, togglePanelMax, prPanelMax, togglePrPanelMax, actionsRef, open, newSession, newSessionPanel, showLaneFromPanel, showSessionFromPanel, showSchedule, schedulePanel, scheduleSession, scheduleFrom, showTodoFromPanel, laneMenu, sessionMenu, sessionMenuSpec, lanePrMenu, showPr, prMenu, prChipMenu, reviewMenuFrom, reviewedPr, setPreviewFor, setToast, report, findIn } = props;
+  const { view, selected, selectedLane, canvasPicked, canvasSelectionControl, board, now, loading, laneById, homes, devices, projectTodos, todoStore, todoLinks, todosFor, prRowOf, pickedRows, picks, drill, setDrill, queue, views, boxFocus, panelMax, togglePanelMax, prPanelMax, togglePrPanelMax, actionsRef, open, newSession, newSessionPanel, showLaneFromPanel, showSessionFromPanel, showSchedule, schedulePanel, boardSchedulePanel, onShowBoardSchedule, scheduleSession, scheduleFrom, showTodoFromPanel, laneMenu, sessionMenu, sessionMenuSpec, lanePrMenu, showPr, prMenu, prChipMenu, reviewMenuFrom, reviewedPr, setPreviewFor, setToast, report, findIn } = props;
   const { startForTodo, startForTodos, todoMenu, todoLinkMenu, todoMoreMenu, labelMenu, projectsForTodos, duePick, duePicked, selectTodoRow, pickMenu, todoEdit, pickDueHere } = props.todo;
   // What the strip's Next goes by in this view, or why it goes nowhere.
   const viewQueue = views.strip(view);
@@ -432,7 +442,7 @@ export function MainPanel(props: MainPanelProps) {
         onShowTodo={showTodoFromPanel}
         lineage={lineageOf(session, homes, board)}
         schedule={bySchedule.get(session.key) ?? null}
-        onShowSchedule={showSchedule}
+        onShowSchedule={view === 'canvas' && onShowBoardSchedule ? onShowBoardSchedule : showSchedule}
         onShowSession={showSessionFromPanel}
         onSessionMenu={(l, x) => sessionMenu(l, x, 'session')}
         onShowStarting={drillFrom ? (st) => setDrill({ from: drillFrom, key: String(st.at), kind: 'starting' }) : undefined}
@@ -531,6 +541,8 @@ export function MainPanel(props: MainPanelProps) {
         return todoPanel(canvasPicked.item);
       case 'pr':
         return prPanel(prRowOf(canvasPicked.pr));
+      case 'schedule':
+        return boardSchedulePanel(canvasPicked.schedule);
       case 'sessions':
         return (
           <SessionPickPanel
@@ -580,7 +592,11 @@ export function MainPanel(props: MainPanelProps) {
   return view === 'schedules' ? (
     ((scheduleFrom ? drilledPanel(scheduleFrom.key, middleTruncate(scheduleFrom.label, 40)) : null) ?? (scheduleSession ? sessionPanel(scheduleSession.lane, scheduleSession.session, scheduleSession.back) : schedulePanel))
   ) : view === 'canvas' ? (
-    canvasPanel
+    canvasPanel ?? (
+      <aside className="ca-insp ca-insp--empty">
+        <p>Select a card to see its conversation, schedule, todo or PR.</p>
+      </aside>
+    )
   ) : view === 'todo' ? (
     pickedRows.length > 0 ? (
       todoPickPanel(pickedRows)

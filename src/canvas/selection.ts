@@ -6,14 +6,18 @@ import { cmd } from '../platform';
 import { contains, overlaps, type Rect, type RefItem, type RefKind } from './model';
 
 /** What a spatial Board view (Map or Canvas) currently has selected for the right-hand panel and
- *  batch right-click menus: one ref card, a homogeneous batch of refs, or null when empty or mixed. */
+ *  batch right-click menus: one ref card, one schedule hub, a homogeneous batch of refs, or null. */
 export type SelectionBatch =
   | { kind: 'one'; item: RefItem }
+  | { kind: 'schedule'; id: string }
   | { kind: 'sessions'; keys: string[] }
   | { kind: 'todos'; keys: string[] }
   | { kind: 'worktrees'; keys: string[] }
   | { kind: 'prs'; keys: string[] }
   | null;
+
+/** A homogeneous multi-card selection for PickPanel and batch right-click menus. */
+export type SelectionMultiBatch = Extract<SelectionBatch, { kind: 'sessions' | 'todos' | 'worktrees' | 'prs' }>;
 
 /** Imperative hooks a spatial Board view exposes so PickPanel rows can narrow or trim its selection. */
 export interface SelectionControl {
@@ -91,17 +95,20 @@ const BATCH_KIND: Record<RefKind, 'sessions' | 'todos' | 'worktrees' | 'prs'> = 
   pr: 'prs',
 };
 
-/** Resolves a set of selected spatial ids into a single card or a homogeneous multi-selection
- *  batch for `MainPanel` and batch context menus. Returns null when empty, non-ref, or mixed. */
+/** Resolves a set of selected spatial ids into a single card, a schedule hub, or a homogeneous
+ *  multi-selection batch for `MainPanel` and batch context menus. Returns null when empty or mixed. */
 export function resolveSelectionBatch(
   selection: ReadonlySet<string>,
   refOf: (id: string) => RefItem | null,
+  scheduleOf?: (id: string) => string | null,
 ): SelectionBatch {
   if (selection.size === 0) return null;
   if (selection.size === 1) {
     const [only] = selection;
     const item = refOf(only);
-    return item ? { kind: 'one', item } : null;
+    if (item) return { kind: 'one', item };
+    const schedId = scheduleOf?.(only) ?? null;
+    return schedId ? { kind: 'schedule', id: schedId } : null;
   }
   const refs: RefItem[] = [];
   for (const id of selection) {
@@ -118,5 +125,6 @@ export function resolveSelectionBatch(
 export function selectionBatchKey(batch: SelectionBatch): string {
   if (!batch) return '';
   if (batch.kind === 'one') return `one:${batch.item.ref}:${batch.item.key}`;
+  if (batch.kind === 'schedule') return `schedule:${batch.id}`;
   return `${batch.kind}:${batch.keys.join(',')}`;
 }

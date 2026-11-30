@@ -225,7 +225,7 @@
 .ca-win--app .ca-win-body.is-railed {
   grid-template-columns: 52px 0 minmax(auto, 1fr) 0 minmax(auto, var(--panel-w));
 }
-.ca-win--app .ca-win-body.is-railed.is-canvas:not(.has-panel),
+.ca-win--app .ca-win-body.is-railed.is-panel-hidden,
 .ca-win--app .ca-win-body.is-railed.is-boardless {
   grid-template-columns: 52px 0 minmax(0, 1fr);
 }
@@ -240,9 +240,9 @@
   --panel-w: min(460px, 40vw);
 }
 
-/* The canvas takes the panel's place too until a card is selected; then that card's panel shows.
-   So does the Board view with no board, where there's nothing to select (App.tsx `boardless`). */
-.ca-win--app .ca-win-body.is-canvas:not(.has-panel),
+/* The Board view takes the panel's place when its right panel is hidden, or when there is no
+   board to show (App.tsx `boardless`). */
+.ca-win--app .ca-win-body.is-panel-hidden,
 .ca-win--app .ca-win-body.is-boardless {
   grid-template-columns:
     max(var(--side-min), min(var(--sidebar-w), 100% - var(--board-min)))

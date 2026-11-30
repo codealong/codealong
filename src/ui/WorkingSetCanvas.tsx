@@ -29,6 +29,7 @@ import {
   selectionBatchKey,
   type SelectionBatch,
   type SelectionControl,
+  type SelectionMultiBatch,
 } from '../canvas/selection';
 import {
   buildWorkingSet,
@@ -84,11 +85,12 @@ export interface WorkingSetCanvasProps {
   matches?: (it: RefItem) => boolean;
   onSelect: (batch: SelectionBatch) => void;
   selectionControl?: MutableRefObject<SelectionControl | null>;
+  focus?: { ids: string[]; n: number } | null;
   onOpen: (it: RefItem) => void;
   onShowPr?: (pr: Pr) => void;
   onShowSchedule?: (id: string) => void;
   menuFor: (it: RefItem) => MenuSpec;
-  multiMenuFor?: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
+  multiMenuFor?: (batch: SelectionMultiBatch) => MenuSpec;
   onToast: (message: string) => void;
   onUndo: (message: string, undo: () => void, icon?: string) => void;
   keys: MutableRefObject<(e: KeyboardEvent) => boolean>;
@@ -122,6 +124,7 @@ export function WorkingSetCanvas({
   matches,
   onSelect,
   selectionControl,
+  focus = null,
   onOpen,
   onShowPr,
   onShowSchedule,
@@ -214,7 +217,7 @@ export function WorkingSetCanvas({
     if (worldRef.current) {
       worldRef.current.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.zoom})`;
       worldRef.current.style.setProperty('--z', String(c.zoom));
-      worldRef.current.style.setProperty('--label-scale', Math.min(1.5, Math.max(1, 1 / c.zoom)).toFixed(3));
+      worldRef.current.style.setProperty('--label-scale', Math.min(2.2, Math.max(1, 1 / c.zoom)).toFixed(3));
     }
     if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(c.zoom * 100)}%`;
   }, []);
@@ -322,9 +325,16 @@ export function WorkingSetCanvas({
     },
     [nodeById],
   );
+  const scheduleOf = useCallback(
+    (id: string): string | null => {
+      const node = nodeById.get(id);
+      return node?.kind === 'schedule' ? node.schedule.id : null;
+    },
+    [nodeById],
+  );
 
-  // Keep MainPanel synchronized with the selected card or homogeneous multi-selection batch.
-  const selectionBatch = useMemo(() => resolveSelectionBatch(selection, refOf), [selection, refOf]);
+  // Keep MainPanel synchronized with the selected card, schedule hub, or multi-selection batch.
+  const selectionBatch = useMemo(() => resolveSelectionBatch(selection, refOf, scheduleOf), [selection, refOf, scheduleOf]);
   const batchKey = selectionBatchKey(selectionBatch);
   useEffect(() => {
     onSelect(selectionBatch);
@@ -332,6 +342,18 @@ export function WorkingSetCanvas({
   }, [batchKey, onSelect]);
 
   useEffect(() => () => onSelect(null), [onSelect]);
+
+  // Honor explicit focus requests (history navigation, schedule run clicks, Show on board).
+  useEffect(() => {
+    if (!focus || focus.ids.length === 0) return;
+    const present = focus.ids.filter((id) => nodeById.has(id));
+    if (present.length === 0) return;
+    setSelectedClusterId(null);
+    setSelection(new Set(present));
+    if (present.length === 1) centerOn(present[0]);
+    else fitBounds(present.flatMap((id) => { const b = graph.boxes.get(id); return b ? [b] : []; }), 1.15);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- n counts explicit focus asks
+  }, [focus?.n]);
 
   if (selectionControl) {
     selectionControl.current = {
@@ -667,12 +689,7 @@ export function WorkingSetCanvas({
 
     if (!d.moved) {
       if (d.kind === 'node') {
-        if (d.onClickNoDrag) {
-          setSelection((cur) => finishSelectionClick(cur, d.id, d.onClickNoDrag));
-          return;
-        }
-        const node = nodeById.get(d.id);
-        if (node?.kind === 'schedule' && d.ids.length <= 1 && onShowSchedule) onShowSchedule(node.schedule.id);
+        if (d.onClickNoDrag) setSelection((cur) => finishSelectionClick(cur, d.id, d.onClickNoDrag));
       } else if (d.kind === 'cluster') {
         setSelection(new Set());
         setSelectedClusterId((cur) => (cur === d.id ? null : d.id));
@@ -978,6 +995,10 @@ export function WorkingSetCanvas({
                 style={{ transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h }}
                 onPointerEnter={() => setHoveredId(node.id)}
                 onPointerLeave={() => setHoveredId((h) => (h === node.id ? null : h))}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onShowSchedule?.(node.schedule.id);
+                }}
                 onContextMenu={(e) => openNodeMenu(e, node)}
               >
                 <div className="ca-ws-hub-top">

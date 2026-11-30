@@ -52,6 +52,7 @@
   box-shadow: var(--shadow-hud);
   color: var(--attn);
   font: var(--type-meta-strong);
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -113,6 +114,7 @@
   box-shadow: var(--shadow-hud);
   color: var(--ink-2);
   font: var(--type-meta-strong);
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -803,6 +805,7 @@
   background: transparent;
   color: var(--ink-2);
   font: var(--type-meta-strong);
+  white-space: nowrap;
   cursor: pointer;
 }
 

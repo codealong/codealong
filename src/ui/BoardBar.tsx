@@ -45,3 +45,19 @@ export function BoardBar({ board, project, layout, labels, onLayout, onMenu, onE
     </div>
   );
 }
+
+/** Right-edge toggle in ListBar to hide or show the Board view's inspector panel. */
+export function BoardPanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className="ca-listbar-end ca-boardbar-panel"
+      aria-label="Inspector panel"
+      aria-pressed={open}
+      title={open ? 'Hide inspector panel' : 'Show inspector panel'}
+      onClick={onToggle}
+    >
+      <Icon name="layout-sidebar-right" size={15} />
+    </button>
+  );
+}

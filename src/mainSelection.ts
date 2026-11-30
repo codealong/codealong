@@ -86,25 +86,27 @@ export type PanelKind = 'pr' | 'todo' | 'session' | 'schedule' | 'lane';
 export interface PanelOn {
   /** The Board view with no board to show: nothing can be selected, so it has no panel. */
   boardless: boolean;
+  /** Whether the user explicitly hid the right-hand inspector panel on Board views. */
+  boardPanelHidden?: boolean;
   /** A session is selected under a schedule. */
   scheduleSession: boolean;
   /** What the canvas's selected card is; none when nothing is selected there. */
-  canvasKind: 'lane' | 'session' | 'todo' | 'pr' | null;
+  canvasKind: 'lane' | 'session' | 'todo' | 'pr' | 'schedule' | null;
   /** The kind of the row selected. */
   selectedKind: ListRow['kind'] | undefined;
 }
 
-/** Which panel is on the right, for its width: the view's own, or on the canvas the selected
- *  card's; none where there's nothing to show one for. */
+/** Which panel is on the right, for its width: the view's own, or on the canvas/map the selected
+ *  card's (staying open at session width when nothing is selected unless explicitly hidden). */
 export function panelKindOf(view: View, on: PanelOn): PanelKind | null {
-  return on.boardless
+  return on.boardless || ((view === 'canvas' || view === 'kanban') && on.boardPanelHidden)
     ? null
     : view === 'schedules'
       ? on.scheduleSession
         ? 'session'
         : 'schedule'
       : view === 'canvas'
-        ? on.canvasKind
+        ? (on.canvasKind ?? 'session')
         : view === 'prs'
           ? 'pr'
           : view === 'todo' || (view === 'kanban' && on.selectedKind !== 'agent')

@@ -11,7 +11,7 @@ import type { Lane, PrItem, Session, Todo } from '../types';
 import type { PrRowItem } from '../ui/PrsView';
 import type { SessionItem } from '../ui/SessionsView';
 import type { Entities, RefItem } from './model';
-import type { SelectionBatch } from './selection';
+import type { SelectionMultiBatch } from './selection';
 
 /** What the window has for them, as one render has it. */
 export interface CardsHas {
@@ -40,7 +40,7 @@ export interface CardsHas {
 export function cardActsOf(has: CardsHas): {
   openCard: (it: RefItem) => void;
   cardMenu: (it: RefItem) => MenuSpec;
-  multiCardMenu: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
+  multiCardMenu: (batch: SelectionMultiBatch) => MenuSpec;
 } {
   /** Opens a card on the canvas where it lives, as a double-click on its row would. */
   const openCard = (it: RefItem) => {
@@ -79,7 +79,7 @@ export function cardActsOf(has: CardsHas): {
   };
 
   /** Batch right-click menu for several selected cards of the same kind on Map or Canvas. */
-  const multiCardMenu = (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>): MenuSpec => {
+  const multiCardMenu = (batch: SelectionMultiBatch): MenuSpec => {
     const e = has.canvasEntities;
     switch (batch.kind) {
       case 'sessions': {

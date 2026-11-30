@@ -246,6 +246,35 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Inspector panel toggle at the right end of ListBar on Board views (BoardBar.tsx). */
+.ca-boardbar-panel {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .ca-boardbar-panel:hover {
+    background: var(--surface-hover);
+    color: var(--ink);
+  }
+}
+.ca-boardbar-panel[aria-pressed='true'] {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+}
+.ca-boardbar-panel:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
 
 /* The PRs' tabs (All, Yours, Others) at the strip's start, as tall as the strip, so the tab shown
    is underlined on the strip's own line. */

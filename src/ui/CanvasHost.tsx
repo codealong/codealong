@@ -6,7 +6,7 @@ import type { MutableRefObject } from 'react';
 import type { BoardDoc } from '../boards/model';
 import type { MenuSpec } from '../contextMenu';
 import type { CanvasDoc, Entities, OnBoard, RefItem } from '../canvas/model';
-import type { SelectionBatch, SelectionControl } from '../canvas/selection';
+import type { SelectionBatch, SelectionControl, SelectionMultiBatch } from '../canvas/selection';
 import type { Label, Pr, PrItem, ScheduleItem, Theme, Todo } from '../types';
 import { CanvasView } from './CanvasView';
 import { WorkingSetCanvas } from './WorkingSetCanvas';
@@ -36,7 +36,7 @@ export interface CanvasHostProps {
   onShowPr: (pr: Pr) => void;
   onShowSchedule?: (id: string) => void;
   menuFor: (it: RefItem) => MenuSpec;
-  multiMenuFor?: (batch: Exclude<SelectionBatch, null | { kind: 'one'; item: RefItem }>) => MenuSpec;
+  multiMenuFor?: (batch: SelectionMultiBatch) => MenuSpec;
   onToast: (message: string) => void;
   onUndo: (message: string, undo: () => void, icon?: string) => void;
   keys: MutableRefObject<(e: KeyboardEvent) => boolean>;
@@ -71,6 +71,7 @@ export function CanvasHost(props: CanvasHostProps) {
         onSettings={props.onSettings}
         onSelect={props.onSelect}
         selectionControl={props.selectionControl}
+        focus={props.focus}
         onOpen={props.onOpen}
         onShowPr={props.onShowPr}
         onShowSchedule={props.onShowSchedule}
