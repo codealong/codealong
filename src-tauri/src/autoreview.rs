@@ -1212,8 +1212,12 @@ fn first_naming<'a>(sessions: impl Iterator<Item = &'a Session>, pr: &PrItem, at
 /// `Tracked::asked`). One that stopped with an error moments before a review started afresh reads
 /// as started since where its harness keeps no start time, and would be taken for it.
 fn found(board: &Board, p: &Pending, pr: &PrItem, asked: &HashSet<String>) -> Option<String> {
-    let lane = board.lanes.iter().find(|l| l.id == p.lane && l.device.is_none())?;
-    first_naming(lane.sessions.iter().filter(|s| s.account == p.account && !asked.contains(&s.key)), pr, p.at)
+    let matches = |s: &&Session| s.account == p.account && !asked.contains(&s.key);
+    if let Some(lane) = board.lanes.iter().find(|l| l.id == p.lane && l.device.is_none()) {
+        return first_naming(lane.sessions.iter().filter(matches), pr, p.at);
+    }
+    let same_repo = |l: &&Lane| l.device.is_none() && [&l.repo_slug, &l.repo_slug_now].iter().any(|s| s.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&pr.repo_slug)));
+    first_naming(board.lanes.iter().filter(same_repo).flat_map(|l| &l.sessions).filter(matches), pr, p.at)
 }
 
 /// Whether a reviewer's session waits on you to allow something, which is offered to its harness
@@ -6482,5 +6486,110 @@ mod tests {
         assert_eq!(key, None);
         assert!(pending.is_some_and(|pend| pend.lane == "/northwind/kestrel" && pend.account == "northwind"));
         assert!(!linked && archived.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn merged_own_pr_review_is_read_and_pending_start_matched_after_sibling_worktree_removed() {
+        // 1. A merged own-PR whose review session finished in a sibling worktree that was then
+        //    removed: once board::compose places the session on the surviving main checkout,
+        //    due() schedules Job::Read rather than failing as "Its session is gone."
+        let mut store = Store::default();
+        let rev_key = "cursor:cursor:rev-gone-wt";
+        store.prs.insert(
+            "o/r#7".into(),
+            Tracked {
+                sessions: BTreeMap::from([("cursor".into(), rev_key.into())]),
+                rounds: vec![Round {
+                    head: HEAD.into(),
+                    stage: ReviewStage::Reviewing,
+                    at: NOW,
+                    ended_at: None,
+                    comment: None,
+                    note: None,
+                    parts: vec![Part::asked("cursor", Some(rev_key.into()), None, NOW)],
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                }],
+            },
+        );
+        let mut main = crate::board::LaneSeed {
+            path: PathBuf::from("/Users/me/projects/northwind-app"),
+            project: "Northwind".into(),
+            repo: "app".into(),
+            repo_slug: Some("o/r".into()),
+            head_owners: vec!["o".into()],
+            callsign: "main".into(),
+            origin: crate::model::Origin::Main,
+            branch: Some("main".into()),
+            head: Some(HEAD.into()),
+            default_branch: Some("main".into()),
+            elsewhere: false,
+            chats: false,
+            starts_chats: false,
+            exact: false,
+        };
+        let rev_session = Session {
+            key: rev_key.into(),
+            account: "cursor".into(),
+            cwd: "/Users/me/projects/northwind-fix".into(),
+            live: false,
+            status: Status::Unread,
+            last_activity: NOW + 8 * 60_000,
+            last_prompt_at: NOW + 1_000,
+            started_at: Some(NOW + 1_000),
+            helper: Some(crate::model::Helper { pr: Some("o/r#7".into()), ..Default::default() }),
+            ..session(Status::Unread, NOW + 8 * 60_000)
+        };
+        let own_cfg = ReviewsCfg { own: crate::config::OwnReviewsCfg { auto: true, ..Default::default() }, ..Default::default() };
+        let mut b = crate::board::compose(crate::board::Inputs {
+            now: NOW + SHOW_MS + 5_000,
+            apps: &Default::default(),
+            seeds: std::slice::from_ref(&main),
+            sessions: vec![rev_session],
+            visitors: &HashMap::new(),
+            git: &HashMap::new(),
+            prs: &HashMap::new(),
+            requested: &HashMap::new(),
+            made: &HashMap::new(),
+            project_order: &["Northwind".into()],
+            notices: vec![],
+            loading: false,
+            github_at: None,
+            pinned: &[],
+            github_login: Some("gwen"),
+            pr_links: &Default::default(),
+            previews: &Default::default(),
+            reusable: &HashMap::new(),
+            review_snoozes: &[],
+            auto_reviews: (&store, &own_cfg, &Default::default()),
+            session_settings: &Default::default(),
+            machines: &Default::default(),
+            at_merged: &HashSet::new(),
+            working_elsewhere: &BTreeSet::new(),
+        });
+        let merged_own = PrItem { mine: true, review_requested: false, state: PrState::Merged, ..pr(7, HEAD) };
+        b.prs = vec![merged_own];
+        let mut rev = Reviewer { store, ..Reviewer::default() };
+        let jobs = rev.due(&b, &own_cfg, NOW + SHOW_MS + 5_000);
+        assert!(matches!(jobs.as_slice(), [Job::Read { session, .. }] if session == rev_key), "expected Job::Read, got {jobs:?}");
+
+        // 2. A pending start (session key unknown at start) whose sibling worktree was removed
+        //    before the session was linked: found() falls back to surviving lanes of the PR's repo.
+        let p = Pending { lane: "/Users/me/projects/northwind-fix".into(), account: "codex".into(), at: NOW };
+        let pending_s = Session {
+            key: "codex:codex:late-match".into(),
+            account: "codex".into(),
+            cwd: "/Users/me/projects/northwind-fix".into(),
+            started_at: Some(NOW + 2_000),
+            last_activity: NOW + 2_000,
+            first_prompt: Some("Review pull request #7 in o/r, “Fix queue”.".into()),
+            ..session(Status::Working, NOW + 2_000)
+        };
+        main.repo_slug = Some("O/R".into());
+        let mut b2 = board(vec![pr(7, HEAD)], vec![]);
+        b2.lanes = vec![Lane { repo_slug: Some("O/R".into()), ..fixtures::lane("/Users/me/projects/northwind-app", vec![pending_s]) }];
+        assert_eq!(found(&b2, &p, &pr(7, HEAD), &HashSet::new()).as_deref(), Some("codex:codex:late-match"));
     }
 }
