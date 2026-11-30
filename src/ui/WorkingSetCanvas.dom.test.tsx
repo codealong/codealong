@@ -5,7 +5,7 @@ import type { BoardDoc } from '../boards/model';
 import type { ScheduleItem } from '../types';
 import { act } from '../testing/dom';
 import * as fx from '../testing/fixtures';
-import { emptyDoc, entitiesOf, refId, type CanvasDoc } from '../canvas/model';
+import { emptyDoc, entitiesOf, refId, type CanvasDoc, type OnBoard } from '../canvas/model';
 import type { SelectionControl } from '../canvas/selection';
 import { WorkingSetCanvas } from './WorkingSetCanvas';
 
@@ -251,11 +251,12 @@ describe('WorkingSetCanvas', () => {
 
     const board1: BoardDoc = { id: 'b-one', name: 'Board One', project: 'Demo', rule: {}, added: [], removed: [] };
     const board2: BoardDoc = { id: 'b-two', name: 'Board Two', project: 'Demo', rule: {}, added: [], removed: [] };
-    const renderWith = (focus: { ids: string[]; n: number } | null, activeBoard: BoardDoc = board1) =>
+    const renderWith = (focus: { ids: string[]; n: number } | null, activeBoard: BoardDoc = board1, holds?: OnBoard) =>
       act(() =>
         root.render(
           <WorkingSetCanvas
             board={activeBoard}
+            holds={holds}
             entities={entities}
             schedules={[schedule]}
             prs={[]}
@@ -355,6 +356,24 @@ describe('WorkingSetCanvas', () => {
     renderWith({ ids: [refId('session', s2.key)], n: 2 }, board1);
     expect(el.querySelector(`[data-ws-node="${refId('session', s2.key)}"]`)?.classList.contains('is-selected')).toBe(true);
     expect(onSelect).not.toHaveBeenCalledWith(null);
+
+    // Switching between boards with DISJOINT cards while focusing a destination-only session never flashes onSelect(null).
+    const holdsOnly = (key: string): OnBoard => {
+      const id = refId('session', key);
+      return { shows: new Set([id]), has: (cardId) => cardId === id, removed: new Set() };
+    };
+    renderWith(null, board1, holdsOnly(s1.key));
+    const card1Only = el.querySelector<HTMLElement>(`[data-ws-node="${refId('session', s1.key)}"]`);
+    act(() => {
+      card1Only?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
+      card1Only?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1 }));
+    });
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s1.key }) });
+    onSelect.mockClear();
+    renderWith({ ids: [refId('session', s2.key)], n: 3 }, board2, holdsOnly(s2.key));
+    expect(onSelect).not.toHaveBeenCalledWith(null);
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: 'one', item: expect.objectContaining({ ref: 'session', key: s2.key }) });
+    expect(el.querySelector(`[data-ws-node="${refId('session', s2.key)}"]`)?.classList.contains('is-selected')).toBe(true);
 
     // Remounting after focus was consumed (focus=null) does not spuriously re-select the old card
     act(() => root.unmount());
