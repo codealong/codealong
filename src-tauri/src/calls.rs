@@ -812,10 +812,11 @@ calls! {
         serde_json::from_value(got).map_err(|e| e.to_string())
     }
 
-    /// Runs a command you ran for a session in a new tab of your terminal in `folder`, and has the
-    /// session told what it printed once it ends (actions.rs `run_command`).
-    fn run_command(c, key: String, folder: String, text: String, block: bool) -> Result<String, String> {
-        let said = actions::run(&c.engine, &c.peers, api::SESSION_RUN, &key, actions::params::RunCommand { text, folder, block, ..Default::default() })?;
+    /// Runs a command you ran for a session in Codealong's terminal (reusing the session's idle
+    /// runner unless `fresh`) or a new tab of your terminal in `folder`, and has the session told
+    /// what it printed once it ends (actions.rs `run_command`).
+    fn run_command(c, key: String, folder: String, text: String, block: bool, fresh: Option<bool>) -> Result<String, String> {
+        let said = actions::run(&c.engine, &c.peers, api::SESSION_RUN, &key, actions::params::RunCommand { text, folder, block, fresh: fresh.unwrap_or(false), ..Default::default() })?;
         Ok(said.as_str().unwrap_or_default().to_string())
     }
 

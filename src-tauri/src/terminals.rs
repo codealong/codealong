@@ -99,6 +99,18 @@ pub struct Glance {
     /// Since when it has asked: when its program last printed, or something was typed into it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks_since: Option<i64>,
+    /// A persistent command runner for this session (terminal_runner.rs): reused across Run clicks
+    /// and `!` commands so `cd` and shell variables carry across steps.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runner: bool,
+    /// True while a persistent runner is executing a command; false when idle and ready for the
+    /// next Run click.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub busy: bool,
+    /// When the runner's latest command started, so a drawer showing a reused runner tab knows to
+    /// surface it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_at: Option<i64>,
 }
 
 /// What a terminal's thread is told.
@@ -118,6 +130,8 @@ enum Msg {
     /// Bytes for the program as they are, as if typed: a message sent to the session in it, a key
     /// that answers its prompt.
     Write(Vec<u8>),
+    /// Dispatches a new command to an idle persistent runner terminal (terminal_runner.rs).
+    Run { id: String, dir: PathBuf, command: String, reply: Sender<Result<(String, i64, String), String>> },
     /// Another terminal shows this one (`attach`): its screen as escape sequences to `reply`, then
     /// what the program prints to `out`, at its size while it's attached.
     Attach { tap: u64, size: Option<Size>, out: Sender<Vec<u8>>, reply: Sender<Vec<u8>> },
@@ -136,6 +150,8 @@ struct Entry {
     tx: Sender<Msg>,
     /// Stops its reader (`read`): as it closes, or as it's handed over.
     stop: Arc<AtomicBool>,
+    /// Control folder for a persistent runner (terminal_runner.rs), so prune leaves live ones be.
+    runner_control: Option<PathBuf>,
 }
 
 /// A terminal as one server hands it to the next build (`hand_over`, `take_over`): what the board
@@ -160,6 +176,10 @@ pub struct Handed {
     /// What was on its way to the program and not written yet, written first by the next build.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending: Vec<u8>,
+    /// Persistent runner state (terminal_runner.rs), kept across a hand-over so the shell stays
+    /// reusable and any run in flight keeps capturing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<crate::terminal_runner::RunnerState>,
 }
 
 #[derive(Default)]
@@ -277,6 +297,12 @@ pub struct Open {
     /// writes its exit status, then offers a shell, which is no question of the command's
     /// (`Asking`).
     pub done: Option<PathBuf>,
+    /// Shell executable to start instead of `login_shell()`, e.g. `/bin/sh` when the user's login
+    /// shell isn't POSIX-compatible (`fish`).
+    pub shell: Option<PathBuf>,
+    /// Persistent command runner state (terminal_runner.rs): when set, this terminal reuses one
+    /// login shell across consecutive Run clicks for `session`.
+    pub runner: Option<crate::terminal_runner::RunnerState>,
 }
 
 /// The size and colors a window last gave a terminal, for one opened without a window's.
@@ -285,12 +311,16 @@ fn last_given() -> MutexGuard<'static, (Size, Option<Theme>)> {
     GIVEN.get_or_init(|| Mutex::new((DEFAULT_SIZE, None))).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn first_word(command: &str) -> Option<String> {
+    command.split_whitespace().next().map(|w| w.rsplit('/').next().unwrap_or(w).to_string())
+}
+
 /// Opens a terminal, its shell started in its folder.
 pub fn open(o: Open) -> Result<Glance, String> {
     if !o.folder.is_dir() {
         return Err(format!("{} isn't there any more.", crate::util::tilde(&o.folder)));
     }
-    let shell = crate::launch::login_shell();
+    let shell = o.shell.map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(crate::launch::login_shell);
     let shell_name = Path::new(&shell).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
     // A login shell, as a terminal app starts one, which reads your profile and finds your PATH;
     // a command runs in an interactive one, so your aliases and functions are there too.
@@ -310,14 +340,17 @@ pub fn open(o: Open) -> Result<Glance, String> {
     let opened = pty::Pty::open(&pty::Spawn { program: Path::new(&shell), arg0: &arg0, args: &args, cwd: &o.folder, env: &env }, size).map_err(|e| if e.kind() == std::io::ErrorKind::Unsupported { e.to_string() } else { format!("Couldn't start {shell_name}: {e}") })?;
     let id = new_id();
     let shown = o.shown.or(o.command);
+    let now = now_ms();
+    let is_runner = o.runner.is_some();
+    let busy = o.runner.as_ref().is_some_and(|r| r.active.is_some());
     let glance = Glance {
         id: id.clone(),
         session: o.session,
         title: String::new(),
-        shell: shown.as_deref().and_then(|c| c.split_whitespace().next()).map(|w| w.rsplit('/').next().unwrap_or(w).to_string()).unwrap_or(shell_name),
+        shell: shown.as_deref().and_then(first_word).unwrap_or(shell_name),
         command: shown,
         folder: o.folder.to_string_lossy().into_owned(),
-        started_at: now_ms(),
+        started_at: now,
         running: true,
         exit: None,
         program: None,
@@ -326,10 +359,13 @@ pub fn open(o: Open) -> Result<Glance, String> {
         hosts: false,
         asks: None,
         asks_since: None,
+        runner: is_runner,
+        busy,
+        run_at: busy.then_some(now),
     };
     let pid = opened.pid();
     let pty::Pty { master, mut child, .. } = opened;
-    let started = Started { glance, pid, master, size, theme, close_on_exit: o.close_on_exit, done: o.done, input: o.input.map(String::into_bytes).unwrap_or_default(), snapshot: None };
+    let started = Started { glance, pid, master, size, theme, close_on_exit: o.close_on_exit, done: o.done, input: o.input.map(String::into_bytes).unwrap_or_default(), snapshot: None, runner: o.runner };
     spawn(started, move || child.wait().map(|s| pty::exit_code(&s)).unwrap_or(-1))
 }
 
@@ -346,12 +382,13 @@ struct Started {
     /// For the program as it starts: the line a start types, or what a hand-over hadn't written.
     input: Vec<u8>,
     snapshot: Option<Vec<u8>>,
+    runner: Option<crate::terminal_runner::RunnerState>,
 }
 
 /// Starts a terminal's threads and lists it: its process waited on with `wait` (reaped however
 /// the rest goes), its output read, its input written, and its screen run.
 fn spawn(st: Started, wait: impl FnOnce() -> i32 + Send + 'static) -> Result<Glance, String> {
-    let Started { glance, pid, master, size, theme, close_on_exit, done, input, snapshot } = st;
+    let Started { glance, pid, master, size, theme, close_on_exit, done, input, snapshot, runner } = st;
     let id = glance.id.clone();
     let (tx, rx) = mpsc::channel();
     // Its reader and writer wait in poll, never in a read or a write (`read`, `write`).
@@ -376,8 +413,9 @@ fn spawn(st: Started, wait: impl FnOnce() -> i32 + Send + 'static) -> Result<Gla
         }
     }
     let stop = Arc::new(AtomicBool::new(false));
+    let runner_control = runner.as_ref().map(|r| r.control.clone());
     // Listed before the rest starts, so one whose process ends at once finds itself to close.
-    state().list.push(Entry { glance: glance.clone(), tx: tx.clone(), stop: stop.clone() });
+    state().list.push(Entry { glance: glance.clone(), tx: tx.clone(), stop: stop.clone(), runner_control });
     let started = (|| -> std::io::Result<()> {
         {
             let (tx, stop) = (tx.clone(), stop.clone());
@@ -396,7 +434,7 @@ fn spawn(st: Started, wait: impl FnOnce() -> i32 + Send + 'static) -> Result<Gla
         }
         let (id, stop) = (id.clone(), stop.clone());
         std::thread::Builder::new().name(format!("terminal-{id}")).spawn(move || {
-            let how = How { size, theme, close_on_exit, done, snapshot, written, stop_writing };
+            let how = How { size, theme, close_on_exit, done, snapshot, written, stop_writing, runner };
             if let Err(e) = run(&id, pid, master, how, rx, out_tx, stop.clone()) {
                 eprintln!("Terminal {id} stopped: {e}");
                 abandon(&id, pid, &stop);
@@ -507,7 +545,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         // What it asked is worked out again here (`Asking`): kept as it was handed, an answer typed
         // meanwhile would leave it asking.
         let glance = Glance { asks: None, asks_since: None, ..h.glance };
-        let started = Started { glance, pid, master, size: sane(h.size), theme: h.theme, close_on_exit: h.close_on_exit, done: h.done, input: h.pending, snapshot };
+        let started = Started { glance, pid, master, size: sane(h.size), theme: h.theme, close_on_exit: h.close_on_exit, done: h.done, input: h.pending, snapshot, runner: h.runner };
         match spawn(started, move || wait_pid(pid)) {
             Ok(_) => taken += 1,
             Err(e) => eprintln!("Couldn't take terminal {id} over: {e}"),
@@ -657,6 +695,34 @@ pub fn text(id: &str) -> Result<String, String> {
 /// Writes bytes for the program as they are, as if typed.
 pub fn write_to(id: &str, bytes: Vec<u8>) -> Result<(), String> {
     send(id, Msg::Write(bytes))
+}
+
+/// Dispatches a new command to an idle persistent runner terminal for `session`
+/// (terminal_runner.rs), returning `(terminal_id, terminal_started_at, current_folder)` if one
+/// accepted it. Claims the runner atomically under `state()` so two simultaneous Run clicks never
+/// share one; returns `None` when none is idle or its shell has died, so the caller opens a fresh
+/// runner.
+pub fn dispatch_run(session: &str, id: &str, dir: &Path, command: &str) -> Option<(String, i64, String)> {
+    let (term_id, tx) = {
+        let mut st = state();
+        let entry = st.list.iter_mut().rev().find(|e| e.glance.session == session && e.glance.runner && e.glance.running && !e.glance.busy && !e.glance.hosts)?;
+        entry.glance.busy = true;
+        (entry.glance.id.clone(), entry.tx.clone())
+    };
+    let (reply, rx) = mpsc::channel();
+    let sent = tx.send(Msg::Run { id: id.to_string(), dir: dir.to_path_buf(), command: command.to_string(), reply }).is_ok();
+    if sent {
+        if let Ok(Ok(res)) = rx.recv_timeout(Duration::from_secs(5)) {
+            return Some(res);
+        }
+    }
+    update(&term_id, |g| g.busy = false);
+    None
+}
+
+/// Control folders of live persistent runners, so `terminal::prune` leaves them alone.
+pub fn runner_controls() -> Vec<PathBuf> {
+    state().list.iter().filter_map(|e| e.runner_control.clone()).collect()
 }
 
 /// Whether there's a terminal at all: until there is, nothing needs looking up.
@@ -826,11 +892,18 @@ struct How {
     /// what's left when it's stopped (`stop_writing`) for a hand-over.
     written: Receiver<Vec<u8>>,
     stop_writing: Arc<AtomicBool>,
+    runner: Option<crate::terminal_runner::RunnerState>,
 }
+
+/// How long a runner whose shell exited waits for the PTY reader's last bytes before writing
+/// `exit` and closing, in case a background child still holds the slave side open.
+const EXIT_DRAIN_WAIT: Duration = Duration::from_millis(500);
 
 /// A terminal's thread: its emulator, fed and asked, and its frames sent while a window shows it.
 fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out: Sender<Vec<u8>>, closed: Arc<AtomicBool>) -> Result<(), String> {
-    let How { size, theme, close_on_exit, done, snapshot, written, stop_writing } = how;
+    let How { size, theme, close_on_exit, done, snapshot, written, stop_writing, runner } = how;
+    let mut runner = runner.map(crate::terminal_runner::Runner::new);
+    let mut pending_exit: Option<(i32, Instant)> = None;
     let answers = out.clone();
     let answer = move |b: &[u8]| {
         let _ = answers.send(b.to_vec());
@@ -890,6 +963,7 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
         };
         // A selection dragged past the top or bottom scrolls the view on a timer of this loop's.
         let wait = if screen.autoscrolling() { wait.min(screen::AUTOSCROLL_EVERY.saturating_sub(last_scroll.elapsed())) } else { wait };
+        let wait = if let Some((_, at)) = pending_exit { wait.min(EXIT_DRAIN_WAIT.saturating_sub(at.elapsed())) } else { wait };
         let first = match rx.recv_timeout(wait) {
             Ok(m) => Some(m),
             Err(RecvTimeoutError::Timeout) => None,
@@ -903,24 +977,91 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                 Err(_) => break,
             }
         }
+        let finalize_runner_exit = |code: i32, runner: &mut Option<crate::terminal_runner::Runner>| {
+            if let Some(r) = runner.as_mut() {
+                r.finish_on_exit(code);
+                r.cleanup();
+            }
+            update(id, |g| {
+                g.running = false;
+                g.busy = false;
+                g.exit = Some(code);
+                g.program = None;
+                g.asks = None;
+                g.asks_since = None;
+            });
+            if close_on_exit {
+                let _ = close(id);
+            }
+        };
         for msg in msgs {
             match msg {
                 Msg::Output(bytes) => {
-                    screen.feed(&bytes);
-                    stirred = Instant::now();
-                    let attached = !taps.is_empty();
-                    // Without what the program asks, which the emulator here answers: the other
-                    // terminal would answer again (queries.rs).
-                    taps.retain_mut(|(_, tap, asked)| {
-                        let shown = asked.strip(&bytes);
-                        shown.is_empty() || tap.send(shown).is_ok()
-                    });
-                    if attached && taps.is_empty() {
-                        if let Some(w) = window_size {
-                            resize_to(&mut screen, &master, w);
+                    let shown = if let Some(r) = runner.as_mut() {
+                        let fed = r.feed(&bytes);
+                        for ended in fed.ended {
+                            asking = Asking::default();
+                            update(id, |g| {
+                                g.busy = false;
+                                g.exit = Some(ended.exit_code);
+                                g.program = None;
+                                g.asks = None;
+                                g.asks_since = None;
+                                if let Some(folder) = ended.after_cwd {
+                                    g.folder = folder;
+                                }
+                            });
                         }
+                        fed.screen
+                    } else {
+                        bytes
+                    };
+                    if !shown.is_empty() {
+                        screen.feed(&shown);
+                        stirred = Instant::now();
+                        let attached = !taps.is_empty();
+                        // Without what the program asks, which the emulator here answers: the other
+                        // terminal would answer again (queries.rs).
+                        taps.retain_mut(|(_, tap, asked)| {
+                            let s = asked.strip(&shown);
+                            s.is_empty() || tap.send(s).is_ok()
+                        });
+                        if attached && taps.is_empty() {
+                            if let Some(w) = window_size {
+                                resize_to(&mut screen, &master, w);
+                            }
+                        }
+                        dirty = true;
                     }
-                    dirty = true;
+                }
+                Msg::Run { id: run_id, dir, command, reply } => {
+                    let res = match runner.as_mut() {
+                        Some(r) if running && !r.is_busy() => match r.dispatch(run_id, dir) {
+                            Ok(()) => {
+                                asking = Asking::default();
+                                stirred = Instant::now();
+                                let now = now_ms();
+                                let mut info = None;
+                                update(id, |g| {
+                                    g.busy = true;
+                                    g.exit = None;
+                                    g.asks = None;
+                                    g.asks_since = None;
+                                    g.program = None;
+                                    g.run_at = Some(now);
+                                    if let Some(w) = first_word(&command) {
+                                        g.shell = w;
+                                    }
+                                    g.command = Some(command.clone());
+                                    info = Some((g.id.clone(), g.started_at, g.folder.clone()));
+                                });
+                                info.ok_or_else(|| "That terminal has closed.".to_string())
+                            }
+                            Err(e) => Err(e.to_string()),
+                        },
+                        _ => Err("That runner is not idle.".to_string()),
+                    };
+                    let _ = reply.send(res);
                 }
                 Msg::Attach { tap, size, out: to, reply } => {
                     if let Some(s) = size {
@@ -945,20 +1086,21 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                         }
                     }
                 }
-                Msg::Hangup => reader_done = true,
+                Msg::Hangup => {
+                    reader_done = true;
+                    if let Some((code, _)) = pending_exit.take() {
+                        finalize_runner_exit(code, &mut runner);
+                    }
+                }
                 Msg::Exited(code) => {
                     running = false;
                     dirty = true;
-                    update(id, |g| {
-                        g.running = false;
-                        g.exit = Some(code);
-                        g.program = None;
-                        g.asks = None;
-                        g.asks_since = None;
-                    });
-                    // Its Close comes back here as a message, after what's left of this batch.
-                    if close_on_exit {
-                        let _ = close(id);
+                    // For a runner whose shell exited mid-run (e.g. `exit 3`), drain any buffered
+                    // PTY output before writing `exit` and closing so `report_ended` reads all of it.
+                    if runner.as_ref().is_some_and(|r| r.is_busy()) && !reader_done {
+                        pending_exit = Some((code, Instant::now()));
+                    } else {
+                        finalize_runner_exit(code, &mut runner);
                     }
                 }
                 Msg::Input(inputs) => {
@@ -966,14 +1108,16 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                         screen.input(i);
                     }
                     let bytes = screen.take_out();
-                    if !bytes.is_empty() && running {
+                    let runner_idle = runner.as_ref().is_some_and(|r| !r.is_busy());
+                    if !bytes.is_empty() && running && !runner_idle {
                         let _ = out.send(bytes);
                         stirred = Instant::now();
                     }
                     dirty = true;
                 }
                 Msg::Paste { text, unsafe_ok, reply } => {
-                    let pasted = running && screen.paste(&text, unsafe_ok);
+                    let runner_idle = runner.as_ref().is_some_and(|r| !r.is_busy());
+                    let pasted = running && !runner_idle && screen.paste(&text, unsafe_ok);
                     if pasted {
                         stirred = Instant::now();
                     }
@@ -1012,7 +1156,8 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                 // last (below).
                 Msg::HandOver(reply) => handing = Some(reply),
                 Msg::Write(bytes) => {
-                    if running && !bytes.is_empty() {
+                    let runner_idle = runner.as_ref().is_some_and(|r| !r.is_busy());
+                    if running && !runner_idle && !bytes.is_empty() {
                         screen.typed();
                         let _ = out.send(bytes);
                         stirred = Instant::now();
@@ -1021,6 +1166,9 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                 }
                 Msg::Close => {
                     closed.store(true, Ordering::Relaxed);
+                    if let Some(r) = runner.as_ref() {
+                        r.cleanup();
+                    }
                     if running {
                         pty::hang_up(pid, false);
                         std::thread::spawn(move || {
@@ -1034,6 +1182,12 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                 }
             }
         }
+        if let Some((code, at)) = pending_exit {
+            if at.elapsed() >= EXIT_DRAIN_WAIT {
+                pending_exit = None;
+                finalize_runner_exit(code, &mut runner);
+            }
+        }
         if let Some(reply) = handing.take() {
             // An I/O barrier before the screen and the descriptor go across: everything the
             // reader read is fed first (it says it's stopped after its last output), then what's
@@ -1042,7 +1196,29 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
             let until = Instant::now() + READER_WAIT;
             while !reader_done {
                 match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                    Ok(Msg::Output(bytes)) => screen.feed(&bytes),
+                    Ok(Msg::Output(bytes)) => {
+                        let shown = if let Some(r) = runner.as_mut() {
+                            let fed = r.feed(&bytes);
+                            for ended in fed.ended {
+                                update(id, |g| {
+                                    g.busy = false;
+                                    g.exit = Some(ended.exit_code);
+                                    g.program = None;
+                                    g.asks = None;
+                                    g.asks_since = None;
+                                    if let Some(folder) = ended.after_cwd {
+                                        g.folder = folder;
+                                    }
+                                });
+                            }
+                            fed.screen
+                        } else {
+                            bytes
+                        };
+                        if !shown.is_empty() {
+                            screen.feed(&shown);
+                        }
+                    }
                     Ok(Msg::Hangup) => reader_done = true,
                     Ok(Msg::Exited(_)) => running = false,
                     // What's typed meanwhile goes to the writer, which writes it or hands it
@@ -1068,7 +1244,8 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                 eprintln!("Terminal {id}'s reader didn't stop in time: what it reads from here on is lost to the next build.");
             }
             let glance = state().list.iter().find(|e| e.glance.id == id).map(|e| e.glance.clone());
-            let handed = glance.zip(if running { master.to_hand_over() } else { None }).map(|(glance, fd)| Handed { glance, fd, pid, size: screen.size(), theme: theme_now.clone(), close_on_exit, done: done.clone(), snapshot: None, pending: Vec::new() });
+            let runner_state = runner.as_ref().map(|r| r.snapshot());
+            let handed = glance.zip(if running { master.to_hand_over() } else { None }).map(|(glance, fd)| Handed { glance, fd, pid, size: screen.size(), theme: theme_now.clone(), close_on_exit, done: done.clone(), snapshot: None, pending: Vec::new(), runner: runner_state });
             let snapshot = screen.snapshot();
             drop(screen);
             drop(out);
@@ -1116,7 +1293,10 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
             // process says what it waits on through its harness.
             let (hosts, command) = state().list.iter().find(|e| e.glance.id == id).map_or((true, false), |e| (e.glance.hosts, e.glance.command.is_some()));
             let quiet = stirred.elapsed() >= QUIET_BEFORE_ASKING;
-            let may_ask = !hosts && (command || program.is_some()) && quiet && !done.as_ref().is_some_and(|d| d.exists());
+            let may_ask = match &runner {
+                Some(r) => !hosts && r.is_busy() && quiet,
+                None => !hosts && (command || program.is_some()) && quiet && !done.as_ref().is_some_and(|d| d.exists()),
+            };
             let changed = asking.look(may_ask.then(|| screen.before_cursor()), || crate::procs::tree(pid));
             let (asks, since) = (asking.asks.clone(), now_ms() - stirred.elapsed().as_millis() as i64);
             update(id, |g| {

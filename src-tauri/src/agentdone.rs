@@ -86,7 +86,7 @@ pub fn may_archive_from_command(board: &Board, by: Option<&str>, s: &Session) ->
     if s.listening {
         return Err(format!("“{}” is listening to a meeting, so it stays open.", s.title));
     }
-    if board.terminals.get(&s.key).is_some_and(|ts| ts.iter().any(|t| t.running)) {
+    if board.terminals.get(&s.key).is_some_and(|ts| ts.iter().any(|t| t.running && !(t.runner && !t.busy))) {
         return Err(format!("“{}” has a running terminal in Codealong, which archiving would close; archive it in Codealong.", s.title));
     }
     if has_unfinished_helper(board, &s.key) {
@@ -696,14 +696,21 @@ mod tests {
             hosts: false,
             asks: None,
             asks_since: None,
+            runner: false,
+            busy: false,
+            run_at: None,
         };
         b.terminals.insert("live-term".into(), vec![glance("t1", "live-term", true)]);
         b.terminals.insert("exited-term".into(), vec![glance("t2", "exited-term", false)]);
+        b.terminals.insert("idle-runner".into(), vec![crate::terminals::Glance { runner: true, ..glance("t3", "idle-runner", true) }]);
+        b.terminals.insert("busy-runner".into(), vec![crate::terminals::Glance { runner: true, busy: true, ..glance("t4", "busy-runner", true) }]);
 
         assert_eq!(may_archive_from_command(&b, Some("me"), &idle), Ok(()));
         assert_eq!(may_archive_from_command(&b, Some("me"), &stopped), Ok(()));
         assert_eq!(may_archive_from_command(&b, None, &idle), Ok(()));
         assert_eq!(may_archive_from_command(&b, Some("me"), &with_exited_term), Ok(()));
+        assert_eq!(may_archive_from_command(&b, Some("me"), &session("idle-runner", Status::Idle)), Ok(()));
+        assert!(may_archive_from_command(&b, Some("me"), &session("busy-runner", Status::Idle)).unwrap_err().contains("running terminal"));
         assert_eq!(may_archive_from_command(&b, Some("me"), &parent_done), Ok(()));
 
         assert!(may_archive_from_command(&b, Some("me"), &me).unwrap_err().contains("session done me --archive"));

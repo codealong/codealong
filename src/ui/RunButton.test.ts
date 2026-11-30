@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { bangCommand, isCommandBlock, runFolder } from './RunButton';
+import { bangCommand, isCommandBlock, runButtonTitle, runFolder } from './RunButton';
+
+describe('runButtonTitle', () => {
+  it('shows the live runner folder and fresh-tab modifier when reusing a persistent runner', () => {
+    expect(runButtonTitle({ folder: '/p/main', freshFolder: '/p/wt', own: true, reusing: true, terminal: 'Ghostty' })).toContain('Run in Codealong’s terminal in /p/main');
+    expect(runButtonTitle({ folder: '/p/main', freshFolder: '/p/wt', own: true, reusing: true, terminal: 'Ghostty' })).toContain('for a new tab in /p/wt');
+    expect(runButtonTitle({ folder: '/p/wt', own: true, reusing: false, terminal: 'Ghostty' })).toBe('Run in Codealong’s terminal in /p/wt, as you: the session is told what it prints once it ends');
+    expect(runButtonTitle({ folder: '/p/wt', own: false, terminal: 'Ghostty' })).toBe('Run in a new Ghostty tab in /p/wt, as you: the session is told what it prints once it ends');
+  });
+});
 
 describe('runFolder', () => {
   it('runs in the worktree a session is shown in, or in its own folder when that is inside it', () => {

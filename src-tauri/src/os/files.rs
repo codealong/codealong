@@ -186,3 +186,40 @@ pub fn read_only_volume(path: &Path) -> bool {
         false
     }
 }
+
+/// Makes a named pipe at `path` with `mode` (0o600: only you may open it), for feeding runs to a
+/// persistent terminal runner (terminal_runner.rs).
+pub fn mkfifo(path: &Path, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+        // SAFETY: mkfifo takes a NUL-ended path and a mode; it writes no memory.
+        if unsafe { libc::mkfifo(c.as_ptr(), mode as libc::mode_t) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let _ = (path, mode);
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "named pipes aren't used for terminal runners on Windows"))
+    }
+}
+
+/// Writes `data` to a named pipe without blocking: fails immediately with `ENXIO` if no reader has
+/// the pipe open (the runner shell exited), so the caller never hangs waiting on a dead shell.
+pub fn write_fifo(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path)?;
+        f.write_all(data)
+    }
+    #[cfg(windows)]
+    {
+        let _ = (path, data);
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "named pipes aren't used for terminal runners on Windows"))
+    }
+}

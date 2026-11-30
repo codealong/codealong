@@ -32,6 +32,12 @@ export interface TerminalGlance {
   asks?: string;
   /** Since when it has asked. */
   asksSince?: number;
+  /** A persistent command runner for this session, reused across Run clicks and `!` commands. */
+  runner?: boolean;
+  /** True while a persistent runner is executing a command. */
+  busy?: boolean;
+  /** When the runner's latest command started. */
+  runAt?: number;
 }
 
 /** A terminal's size: in cells, and a cell's in pixels. */

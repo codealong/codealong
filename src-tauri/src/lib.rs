@@ -175,6 +175,7 @@ mod tags;
 mod tailnet;
 mod teamfile;
 mod terminal;
+mod terminal_runner;
 mod terminals;
 mod throttle;
 mod todojev;
@@ -997,10 +998,10 @@ async fn open_pr_file(mirror: State<'_, view::Mirror>, ask: prdiff::Ask) -> Resu
 /// `[apps] run_in` says, in `folder`, and has the session told what it printed once it ends
 /// (actions.rs `run_command`, run by the server). Says how it went, in a sentence.
 #[tauri::command]
-async fn run_command(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, folder: String, text: String, block: bool) -> Result<String, String> {
+async fn run_command(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, folder: String, text: String, block: bool, fresh: Option<bool>) -> Result<String, String> {
     let mirror = mirror.inner().clone();
     blocking(move || {
-        let said: String = view::call_as("run_command", serde_json::json!({ "key": key, "folder": folder, "text": text, "block": block }))?;
+        let said: String = view::call_as("run_command", serde_json::json!({ "key": key, "folder": folder, "text": text, "block": block, "fresh": fresh.unwrap_or(false) }))?;
         // In a terminal of Codealong's own it shows under the session (terminal.rs `start`), and
         // your terminal app stays where it is.
         if mirror.read(|b| b.apps.run_in) == config::RunIn::Terminal {

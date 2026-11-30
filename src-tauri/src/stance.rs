@@ -67,7 +67,7 @@ pub fn by_rule(c: &Came, first: bool) -> Option<&'static str> {
     }
     // A slash command, or what a command you ran for the session printed (terminal.rs
     // `report_ended`), which Codealong sends in your name.
-    if is_command(&c.text) || c.text.starts_with(crate::terminal::RAN_IT) {
+    if is_command(&c.text) || crate::terminal::is_ran_it(&c.text) {
         return Some(COMMAND);
     }
     first.then_some("sets-out")
@@ -304,6 +304,7 @@ mod tests {
         assert_eq!(by_rule(&came("prompt", "/Users/me/projects/northwind-app/src is where it breaks", None), false), None);
         assert_eq!(by_rule(&came("prompt", "/ no", None), false), None);
         assert_eq!(by_rule(&came("prompt", "I ran this in my terminal:\n\n```\nnpm test\n```\n\nIt exited with status 0.", None), false), Some(COMMAND));
+        assert_eq!(by_rule(&came("prompt", "I ran this in my terminal (in ~/projects/app):\n\n```\nnpm test\n```\n\nIt exited with status 0.", None), false), Some(COMMAND));
         // An answer that picks what was offered needs no read; words of your own do.
         assert_eq!(by_rule(&came("answer", "Postgres", Some(Picked::First)), false), Some("agrees"));
         assert_eq!(by_rule(&came("answer", "SQLite", Some(Picked::Offered)), false), Some("steers"));
