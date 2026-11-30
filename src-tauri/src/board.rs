@@ -311,6 +311,84 @@ pub fn session_seed(seeds: &[LaneSeed], index: &SeedIndex, s: &Session) -> Optio
     recent.iter().rev().copied().max_by_key(|&i| votes(i)).or_else(|| index.best(Path::new(&s.cwd)))
 }
 
+/// The review sessions `reviews.json` still needs on the board when the worktree they started in
+/// has been removed (`compose`): sessions of an active (`ReviewStage::Reviewing`) round (known by
+/// key or still pending a key in their removed worktree) and live review sessions waiting for
+/// `reviewdone` to end and archive them. Finished, non-live review sessions aren't kept, so old
+/// sessions from removed worktrees never come back or crowd the repo's main checkout.
+struct ReviewFallback<'a> {
+    /// Session key → repo slug for sessions of an active (`PartState::Reviewing`) review part.
+    active: HashMap<&'a str, &'a str>,
+    /// Starts that haven't matched a session yet in an active round, paired with their repo slug.
+    pending: Vec<(&'a crate::autoreview::Pending, &'a str)>,
+    /// Session key → repo slug for every session any PR's reviews asked, used only while `s.live`.
+    asked: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> ReviewFallback<'a> {
+    fn new(store: &'a crate::autoreview::Store) -> ReviewFallback<'a> {
+        let mut active = HashMap::new();
+        let mut pending = Vec::new();
+        let mut asked = HashMap::new();
+        for (pr, t) in &store.prs {
+            let Some((slug, _)) = pr.rsplit_once('#') else { continue };
+            for key in t.sessions.values().map(String::as_str).chain(t.rounds.iter().flat_map(|r| &r.parts).filter_map(|p| p.session.as_deref())) {
+                asked.insert(key, slug);
+            }
+            if let Some(r) = t.rounds.last().filter(|r| r.stage == ReviewStage::Reviewing) {
+                for p in r.parts.iter().filter(|p| p.state == PartState::Reviewing) {
+                    if let Some(key) = p.session.as_deref() {
+                        active.insert(key, slug);
+                    }
+                    if let Some(pend) = p.pending.as_ref() {
+                        pending.push((pend, slug));
+                    }
+                }
+            }
+        }
+        ReviewFallback { active, pending, asked }
+    }
+
+    /// Repo slug if `s` belongs to a review part currently under way (`PartState::Reviewing`).
+    fn active_repo(&self, s: &Session) -> Option<&'a str> {
+        if let Some(&slug) = self.active.get(s.key.as_str()) {
+            return Some(slug);
+        }
+        if self.asked.contains_key(s.key.as_str()) {
+            return None;
+        }
+        let started = s.started_at.unwrap_or(s.last_activity);
+        let cwd = Path::new(&s.cwd);
+        self.pending
+            .iter()
+            .find(|(p, _)| !p.lane.is_empty() && s.account == p.account && started >= p.at - 60_000 && cwd.starts_with(&p.lane))
+            .map(|(_, slug)| *slug)
+    }
+
+    /// Repo slug to fall back to when `s`'s own worktree is gone: any session of an active review
+    /// part (live or stopped, so a finished turn is still read), or any live review session (so
+    /// `reviewdone` can still end and archive it once its round ends).
+    fn fallback_repo<'b>(&'b self, s: &'b Session) -> Option<&'b str> {
+        if let Some(slug) = self.active_repo(s) {
+            return Some(slug);
+        }
+        if !s.live {
+            return None;
+        }
+        self.asked
+            .get(s.key.as_str())
+            .copied()
+            .or_else(|| s.helper.as_ref()?.pr.as_deref()?.rsplit_once('#').map(|(slug, _)| slug))
+    }
+}
+
+/// The surviving lane of `repo_slug` a stranded review session falls back to when its worktree is
+/// gone: the repo's main checkout, else its first remaining worktree (matching `side::pr_lane`).
+fn repo_seed(seeds: &[LaneSeed], repo_slug: &str) -> Option<usize> {
+    let of_repo = |(_, s): &(usize, &LaneSeed)| !s.elsewhere && s.repo_slug.as_deref().is_some_and(|slug| slug.eq_ignore_ascii_case(repo_slug));
+    seeds.iter().enumerate().filter(of_repo).find(|(_, s)| s.origin == Origin::Main).or_else(|| seeds.iter().enumerate().find(of_repo)).map(|(i, _)| i)
+}
+
 /// How urgent a status is. Idle and stopped rank the same: a Codex thread is never stopped, so
 /// telling them apart would only sort the harnesses apart.
 fn urgency(s: Status) -> u8 {
@@ -478,13 +556,27 @@ pub fn compose(inp: Inputs) -> Board {
     let owners: HashMap<(Harness, String), Session> = sessions.iter().filter(|s| !s.archived).map(|s| ((s.harness, s.id.clone()), s.clone())).collect();
     let by_key: HashMap<String, Session> = sessions.iter().map(|s| (s.key.clone(), s.clone())).collect();
     let index = SeedIndex::new(seeds);
+    let review_fallback = ReviewFallback::new(auto_reviews.0);
+    let mut rescued: HashSet<String> = HashSet::new();
+    let mut active_reviews: HashSet<String> = HashSet::new();
     // The processes of the sessions running now, whose locks on their worktrees hold.
     let live_pids: HashSet<u32> = sessions.iter().filter(|s| s.live).filter_map(|s| s.pid).collect();
     for mut s in sessions {
-        if let Some(i) = session_seed(seeds, &index, &s) {
+        let active = review_fallback.active_repo(&s).is_some();
+        let target = match session_seed(seeds, &index, &s) {
+            Some(i) => Some(i),
+            None => review_fallback.fallback_repo(&s).and_then(|slug| repo_seed(seeds, slug)).inspect(|_| {
+                rescued.insert(s.key.clone());
+            }),
+        };
+        if let Some(i) = target {
+            if active {
+                active_reviews.insert(s.key.clone());
+            }
             // A session listed in another checkout than its folder's (an agent that went into a
-            // worktree with `cd`) records its folder's branch, not the one it works on, so it goes
-            // by its lane's, as whatever reads a session's branch does when there's none.
+            // worktree with `cd`, or a review whose worktree was removed while it ran) records
+            // its folder's branch, not the one it works on, so it goes by its lane's, as whatever
+            // reads a session's branch does when there's none.
             if index.best(Path::new(&s.cwd)) != Some(i) {
                 s.folder_branch = s.branch.take();
             }
@@ -539,8 +631,11 @@ pub fn compose(inp: Inputs) -> Board {
         let mut kept = [0; 3];
         sessions.retain(|s| {
             let kind = cap_kind(s);
-            let keep = kept[kind] < MAX_SESSIONS_PER_LANE || pinned.contains(&s.key) || s.live;
-            kept[kind] += keep as usize;
+            let exempt = rescued.contains(&s.key);
+            let keep = kept[kind] < MAX_SESSIONS_PER_LANE || pinned.contains(&s.key) || s.live || active_reviews.contains(&s.key);
+            if !exempt {
+                kept[kind] += keep as usize;
+            }
             keep
         });
         let current = sessions.iter().take_while(|s| !s.earlier && !s.unattended()).count();
@@ -1806,5 +1901,201 @@ mod tests {
         board.lanes[0].sessions = vec![out("a", true)];
         board.lanes[0].device = Some(DeviceTag { name: "Studio".into(), short: "st".into(), color: "blue".into(), online: true, last_seen: None });
         assert!(signed_out_notices(&board).is_empty());
+    }
+
+    #[test]
+    fn review_session_in_removed_sibling_worktree_falls_back_to_main_checkout() {
+        use crate::autoreview::{Part, Pending, Round, Store, Tracked};
+
+        let apps = AppNames::default();
+        let mut main_seed = seed("/Users/me/projects/northwind-app", "main");
+        main_seed.origin = Origin::Main;
+        main_seed.repo_slug = Some("Northwind/App".into());
+        let mut other_seed = seed("/Users/me/projects/northwind-other", "other");
+        other_seed.origin = Origin::Other;
+        other_seed.repo_slug = Some("Northwind/App".into());
+        // The PR's sibling worktree (/Users/me/projects/northwind-fix) has been removed.
+        let seeds = vec![other_seed.clone(), main_seed.clone()];
+        let order = vec!["Spruce".to_string()];
+        let (git, prs, visitors) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let run = |seeds: &[LaneSeed], sessions: Vec<Session>, store: &Store| {
+            compose(Inputs {
+                now: NOW,
+                apps: &apps,
+                seeds,
+                sessions,
+                visitors: &visitors,
+                git: &git,
+                prs: &prs,
+                requested: &HashMap::new(),
+                made: &HashMap::new(),
+                project_order: &order,
+                notices: vec![],
+                loading: false,
+                github_at: None,
+                pinned: &[],
+                github_login: None,
+                pr_links: &PrLinks::default(),
+                previews: &Previews::default(),
+                reusable: &HashMap::new(),
+                review_snoozes: &[],
+                session_settings: &Default::default(),
+                auto_reviews: (store, &Default::default(), &Default::default()),
+                machines: &Default::default(),
+                at_merged: &HashSet::new(),
+                working_elsewhere: &BTreeSet::new(),
+            })
+        };
+
+        let review_key = "cursor:cursor:rev-1";
+        let gone_dir = "/Users/me/projects/northwind-fix";
+        let make = |key: &str, cwd: &str, live: bool, status: Status| Session {
+            cwd: cwd.into(),
+            branch: Some("fix-branch".into()),
+            live,
+            status,
+            last_activity: NOW - 30_000,
+            last_prompt_at: NOW - 60_000,
+            started_at: Some(NOW - 60_000),
+            helper: Some(Helper { pr: Some("northwind/app#42".into()), ..Default::default() }),
+            ..crate::fixtures::session(key)
+        };
+
+        // 1. Active review round: rescued to the main checkout (even after its process exits),
+        //    clearing branch into folder_branch; unrelated and old sessions stay dropped.
+        let mut active_store = Store::default();
+        active_store.prs.insert(
+            "northwind/app#42".into(),
+            Tracked {
+                sessions: BTreeMap::from([("cursor".into(), review_key.into())]),
+                rounds: vec![Round {
+                    head: "1111111".into(),
+                    stage: ReviewStage::Reviewing,
+                    at: NOW - 60_000,
+                    ended_at: None,
+                    comment: None,
+                    note: None,
+                    parts: vec![Part::asked("cursor", Some(review_key.into()), None, NOW - 60_000)],
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                }],
+            },
+        );
+        // An old finished review from another removed worktree must not come back.
+        active_store.prs.insert(
+            "northwind/app#10".into(),
+            Tracked {
+                sessions: BTreeMap::from([("cursor".into(), "cursor:cursor:old-rev".into())]),
+                rounds: vec![Round {
+                    head: "0000000".into(),
+                    stage: ReviewStage::Kept,
+                    at: NOW - 5 * DAY_MS,
+                    ended_at: Some(NOW - 5 * DAY_MS),
+                    comment: None,
+                    note: None,
+                    parts: vec![Part { state: PartState::Done, ..Part::asked("cursor", Some("cursor:cursor:old-rev".into()), None, NOW - 5 * DAY_MS) }],
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                }],
+            },
+        );
+
+        let unrelated = Session { cwd: gone_dir.into(), helper: None, live: false, ..crate::fixtures::session("claude:claude:stray") };
+        let old_review = Session { cwd: "/Users/me/projects/northwind-old".into(), live: false, last_activity: NOW - 5 * DAY_MS, ..crate::fixtures::session("cursor:cursor:old-rev") };
+        let finished_review = make(review_key, gone_dir, false, Status::Unread);
+        let b = run(&seeds, vec![finished_review.clone(), unrelated, old_review], &active_store);
+        let (lane, found) = b.session(review_key).expect("active review stays reachable after its worktree is removed");
+        assert_eq!(lane.id, "/Users/me/projects/northwind-app", "prefers main checkout over other surviving worktrees");
+        assert_eq!(found.branch, None);
+        assert_eq!(found.folder_branch.as_deref(), Some("fix-branch"));
+        assert!(b.session("claude:claude:stray").is_none(), "unrelated session from removed worktree stays off board");
+        assert!(b.session("cursor:cursor:old-rev").is_none(), "old finished review from removed worktree stays off board");
+
+        // Falls back to another surviving worktree when no main checkout is present.
+        let b_no_main = run(&[other_seed], vec![finished_review.clone()], &active_store);
+        assert_eq!(b_no_main.session(review_key).map(|(l, _)| l.id.as_str()), Some("/Users/me/projects/northwind-other"));
+
+        // 2. Once the round finishes, the session stays reachable only while live (for reviewdone)
+        //    and leaves the board once it is no longer live.
+        let mut done_store = active_store.clone();
+        let r = &mut done_store.prs.get_mut("northwind/app#42").unwrap().rounds[0];
+        r.stage = ReviewStage::Kept;
+        r.parts[0].state = PartState::Done;
+        let b_live = run(&seeds, vec![make(review_key, gone_dir, true, Status::Idle)], &done_store);
+        assert!(b_live.session(review_key).is_some(), "live finished review stays reachable so reviewdone can close it");
+        let b_dead = run(&seeds, vec![make(review_key, gone_dir, false, Status::Idle)], &done_store);
+        assert!(b_dead.session(review_key).is_none(), "non-live finished review leaves board once its round is over");
+
+        // 3. Lane cap: a full main checkout keeps all MAX_SESSIONS_PER_LANE of its own helpers AND
+        //    the rescued active review session, without either crowding out the other.
+        let mut full: Vec<Session> = (0..MAX_SESSIONS_PER_LANE)
+            .map(|i| Session {
+                cwd: "/Users/me/projects/northwind-app".into(),
+                live: false,
+                status: Status::Unread,
+                last_activity: NOW - i as i64 * 1_000,
+                last_prompt_at: NOW - i as i64 * 1_000,
+                helper: Some(Helper { pr: Some(format!("northwind/app#{i}")), ..Default::default() }),
+                ..crate::fixtures::session(&format!("claude:claude:own-helper-{i}"))
+            })
+            .collect();
+        // Even an Idle, non-live active review sorting behind all 30 Unread helpers stays kept.
+        full.push(make(review_key, gone_dir, false, Status::Idle));
+        let b_full = run(&seeds, full, &active_store);
+        assert!(b_full.session(review_key).is_some(), "active review isn't cut by MAX_SESSIONS_PER_LANE");
+        for i in 0..MAX_SESSIONS_PER_LANE {
+            assert!(b_full.session(&format!("claude:claude:own-helper-{i}")).is_some(), "rescued review must not crowd out main checkout's helper {i}");
+        }
+
+        // 4. Pending start (harness didn't return a session key) whose worktree was removed before
+        //    it matched: rescued to the main checkout, while an older session there is not.
+        let mut pending_store = Store::default();
+        pending_store.prs.insert(
+            "northwind/app#43".into(),
+            Tracked {
+                sessions: BTreeMap::new(),
+                rounds: vec![Round {
+                    head: "2222222".into(),
+                    stage: ReviewStage::Reviewing,
+                    at: NOW - 30_000,
+                    ended_at: None,
+                    comment: None,
+                    note: None,
+                    parts: vec![Part::asked(
+                        "codex",
+                        None,
+                        Some(Pending { lane: gone_dir.into(), account: "codex".into(), at: NOW - 30_000 }),
+                        NOW - 30_000,
+                    )],
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                }],
+            },
+        );
+        let pending_new = Session {
+            account: "codex".into(),
+            cwd: gone_dir.into(),
+            live: false,
+            started_at: Some(NOW - 20_000),
+            last_activity: NOW - 10_000,
+            ..crate::fixtures::session("codex:codex:pending-new")
+        };
+        let pending_old = Session {
+            account: "codex".into(),
+            cwd: gone_dir.into(),
+            live: false,
+            started_at: Some(NOW - DAY_MS),
+            last_activity: NOW - DAY_MS,
+            ..crate::fixtures::session("codex:codex:pending-old")
+        };
+        let b_pending = run(&seeds, vec![pending_new, pending_old], &pending_store);
+        assert_eq!(b_pending.session("codex:codex:pending-new").map(|(l, _)| l.id.as_str()), Some("/Users/me/projects/northwind-app"));
+        assert!(b_pending.session("codex:codex:pending-old").is_none());
     }
 }
