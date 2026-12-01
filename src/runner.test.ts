@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error no @types/node
 import { fileURLToPath } from 'node:url';
+// @ts-expect-error no @types/node
+import { runInNewContext } from 'node:vm';
 import { describe, expect, test } from 'vitest';
 // @ts-expect-error plain ESM script without .d.ts
 import { assertFixtureEngine, assertSnapshotDir, buildPreviewPage, ChromeWorker, createPreviewHandler, FIXTURE_MARK, formatReport, runWorkerPool, startWorkers, wantsMacEmulation } from '../scripts/preview/runner.mjs';
@@ -518,5 +520,99 @@ for (const r of plan) {
     );
     expect(calls).toBe(1);
     expect(soloResults).toEqual([{ id: 10, status: 3 }]);
+  });
+
+  test('prelude.js exposes waitFor, press, and mockInvoke helpers with clean restore', async () => {
+    const preludeSrc = readFileSync(join(repo, 'scripts/preview/prelude.js'), 'utf8');
+    const dispatched: Array<{ target: unknown; type: string; init: Record<string, unknown> }> = [];
+    const el = {
+      tag: 'button',
+      dispatchEvent(ev: { type: string; init: Record<string, unknown> }) {
+        dispatched.push({ target: this, type: ev.type, init: ev.init });
+      },
+    };
+    let present = false;
+    const underlyingCalls: Array<[string, unknown, unknown]> = [];
+    const ctx: Record<string, unknown> = {
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 0,
+      clearInterval: () => {},
+      Date,
+      Promise,
+      Object,
+      Array,
+      Error,
+      String,
+      MutationObserver: class {
+        observe() {}
+      },
+      KeyboardEvent: class {
+        type: string;
+        init: Record<string, unknown>;
+        constructor(type: string, init: Record<string, unknown>) {
+          this.type = type;
+          this.init = init;
+        }
+      },
+      document: {
+        title: '',
+        head: {},
+        body: el,
+        activeElement: el,
+        querySelector: (sel: string) => (sel === '.ca-ready' && present ? el : null),
+        querySelectorAll: () => [],
+      },
+      innerWidth: 1200,
+      innerHeight: 800,
+      __calls: [] as Array<[string, unknown, unknown]>,
+      __unknown: [] as string[],
+      __TAURI_INTERNALS__: {
+        invoke(cmd: string, args: unknown, options: unknown) {
+          underlyingCalls.push([cmd, args, options]);
+          (ctx.__calls as Array<[string, unknown, unknown]>).push([cmd, args, options]);
+          return Promise.resolve({ fromReal: cmd, args });
+        },
+      },
+    };
+    ctx.window = ctx;
+    runInNewContext(preludeSrc, ctx);
+
+    const w = ctx as {
+      waitFor: (target: string | (() => unknown), ms?: number, what?: string) => Promise<unknown>;
+      press: (target: unknown, keyName: string, extra?: Record<string, unknown>) => void;
+      mockInvoke: ((handlers: Record<string, unknown>) => () => void) & { PASS: unknown };
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args?: unknown, options?: unknown) => Promise<unknown> };
+      __calls: Array<[string, unknown, unknown]>;
+    };
+
+    // waitFor resolves once selector matches.
+    setTimeout(() => {
+      present = true;
+    }, 20);
+    expect(await w.waitFor('.ca-ready', 1000)).toBe(el);
+
+    // press dispatches keydown with bubbles/cancelable and merges modifiers.
+    w.press(null, 'Enter', { metaKey: true });
+    expect(dispatched).toEqual([{ target: el, type: 'keydown', init: { bubbles: true, cancelable: true, key: 'Enter', metaKey: true } }]);
+
+    // mockInvoke intercepts named commands, records __calls, supports PASS/next(), and restores cleanly.
+    const restore = w.mockInvoke({
+      ping: (args: { n: number }) => ({ pong: args.n + 1 }),
+      pass_through: () => w.mockInvoke.PASS,
+      transform: async (_args: unknown, next: () => Promise<{ fromReal: string }>) => {
+        const res = await next();
+        return { ...res, wrapped: true };
+      },
+    });
+    expect(await w.__TAURI_INTERNALS__.invoke('ping', { n: 2 })).toEqual({ pong: 3 });
+    expect(await w.__TAURI_INTERNALS__.invoke('pass_through', { x: 1 })).toEqual({ fromReal: 'pass_through', args: { x: 1 } });
+    expect(await w.__TAURI_INTERNALS__.invoke('transform', { y: 2 })).toEqual({ fromReal: 'transform', args: { y: 2 }, wrapped: true });
+    expect(await w.__TAURI_INTERNALS__.invoke('other', { z: 3 })).toEqual({ fromReal: 'other', args: { z: 3 } });
+    expect(w.__calls.map((c) => c[0])).toEqual(['ping', 'pass_through', 'transform', 'other']);
+    expect(underlyingCalls.map((c) => c[0])).toEqual(['pass_through', 'transform', 'other']);
+
+    restore();
+    expect(await w.__TAURI_INTERNALS__.invoke('ping', { n: 5 })).toEqual({ fromReal: 'ping', args: { n: 5 } });
   });
 });

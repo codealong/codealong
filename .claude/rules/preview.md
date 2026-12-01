@@ -9,9 +9,10 @@ paths:
 
 `scripts/preview.sh`'s header lists the views and every `PREVIEW_*` variable, `scripts/checks.sh`'s
 how a check's own header names its runs, `prelude.js`'s what a check gets (`say`, `wait`, `until`,
-`check`, `note`, `calls`, `q`, `all`, `pointAt`, `rightClick` with `menuLabels` and `menuItem`,
-`done`, `stopped`) and how its result is printed, and `fake-tauri.js`'s how commands are recorded
-(`window.__calls`) and which went unanswered (`window.__unknown`). What they don't say:
+`waitFor`, `press`, `mockInvoke`, `check`, `note`, `calls`, `q`, `all`, `pointAt`, `rightClick` with
+`menuLabels` and `menuItem`, `done`, `stopped`) and how its result is printed, and `fake-tauri.js`'s
+how commands are recorded (`window.__calls`) and which went unanswered (`window.__unknown`). What
+they don't say:
 
 - In single-check mode (`scripts/preview.sh`) Chrome runs on virtual time, which stands still while
   scripts run, and draws no frames, so scroll events never arrive; and it resizes the page just
