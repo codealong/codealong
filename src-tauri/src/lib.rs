@@ -1673,7 +1673,7 @@ fn forward(invoke: tauri::ipc::Invoke) {
         map.insert("windowLabel".into(), invoke.message.webview_ref().label().into());
     }
     let resolver = invoke.resolver;
-    std::thread::spawn(move || match view::call(&name, args) {
+    tauri::async_runtime::spawn_blocking(move || match view::call(&name, args) {
         Ok(answer) => resolver.resolve(answer),
         Err(e) => resolver.reject(e),
     });
@@ -1734,7 +1734,7 @@ pub fn run() {
             let emitter = app.handle().clone();
             let windows = std::sync::Mutex::new(windowfeed::Feed::default());
             let publishing = floating.clone();
-            let on_board = move |board: &model::Board| {
+            let on_board = move |board: &model::Board, raw: Option<&str>| {
                 // The server turns the perf log on as config.toml says, and the app follows it
                 // from the board, so the app's own lines go in too: its windows' (`perf_mark`)
                 // and its main thread's lag, which went nowhere once the engine moved into the
@@ -1782,7 +1782,7 @@ pub fn run() {
                 // (windowfeed.rs); a window that misses one reads the board whole.
                 if let Ok(mut feed) = windows.lock() {
                     let t = std::time::Instant::now();
-                    match feed.push(board) {
+                    match if let Some(json) = raw { feed.push_raw(board, json) } else { feed.push(board) } {
                         Ok(push) => {
                             let _ = emitter.emit("board", &*push.json);
                             if perf::enabled() {

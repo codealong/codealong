@@ -94,7 +94,17 @@ impl Feed {
     /// the feed starts over, so the next push is whole.
     pub fn push(&mut self, board: &Board) -> serde_json::Result<Push> {
         let text = serde_json::to_string(board)?;
-        let cut = match cut(&text, board) {
+        self.push_from(board, &text, true)
+    }
+
+    /// Like `push`, reusing the raw JSON `text` already received from the server when only `rev`
+    /// changed so delta pushes skip a redundant ~2 MB re-serialization of `board`.
+    pub fn push_raw(&mut self, board: &Board, text: &str) -> serde_json::Result<Push> {
+        self.push_from(board, text, false)
+    }
+
+    fn push_from(&mut self, board: &Board, text: &str, text_has_rev: bool) -> serde_json::Result<Push> {
+        let cut = match cut(text, board) {
             Ok(cut) => cut,
             Err(e) => {
                 *self = Feed::default();
@@ -112,7 +122,16 @@ impl Feed {
         // Whole when most of it changed anyway, as at launch or once the repos are read again.
         let push = match delta.filter(|(json, _, _)| json.len() < text.len() / 2) {
             Some((json, lanes, sessions)) => Push { json: RawValue::from_string(json)?, whole: false, lanes, sessions },
-            None => Push { json: RawValue::from_string(format!(r#"{{"rev":{},"full":{text}}}"#, board.rev))?, whole: true, lanes: cut.lanes.len(), sessions: cut.lanes.iter().map(|l| l.sessions.len()).sum() },
+            None => {
+                let full_owned;
+                let full = if text_has_rev {
+                    text
+                } else {
+                    full_owned = serde_json::to_string(board)?;
+                    &full_owned
+                };
+                Push { json: RawValue::from_string(format!(r#"{{"rev":{},"full":{full}}}"#, board.rev))?, whole: true, lanes: cut.lanes.len(), sessions: cut.lanes.iter().map(|l| l.sessions.len()).sum() }
+            }
         };
         *self = if told_apart { next } else { Feed::default() };
         Ok(push)
@@ -415,5 +434,20 @@ mod tests {
         }
         let kept: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("the fixture")).expect("JSON");
         assert!(kept == made, "src/testing/boardPushes.json is stale: write it again with `CODEALONG_WRITE_FIXTURES=1 cargo test pushes_fixture`");
+    }
+
+    #[test]
+    fn push_raw_matches_push_even_when_server_rev_differs() {
+        let boards = boards();
+        let (mut expected, mut raw_feed) = (Feed::default(), Feed::default());
+        for (i, b) in boards.iter().enumerate() {
+            let mut from_server = b.clone();
+            from_server.rev = 900 + i as u64;
+            let server_json = serde_json::to_string(&from_server).unwrap();
+            let a = expected.push(b).unwrap();
+            let c = raw_feed.push_raw(b, &server_json).unwrap();
+            assert_eq!(a.whole, c.whole, "step {i}");
+            assert_eq!(value(&a), value(&c), "step {i}");
+        }
     }
 }

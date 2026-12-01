@@ -39,29 +39,30 @@ const STARTS: u32 = 3;
 
 /// The board as the server last published it.
 #[derive(Clone)]
-pub struct Mirror(Arc<RwLock<Board>>);
+pub struct Mirror(Arc<RwLock<Arc<Board>>>);
 
 impl Mirror {
     pub fn new() -> Mirror {
-        Mirror(Arc::new(RwLock::new(crate::engine::starting_board())))
+        Mirror(Arc::new(RwLock::new(Arc::new(crate::engine::starting_board()))))
     }
 
     pub fn board(&self) -> Board {
-        self.0.read().map(|b| b.clone()).unwrap_or_default()
+        self.0.read().map(|b| (**b).clone()).unwrap_or_default()
     }
 
     pub fn read<T>(&self, f: impl FnOnce(&Board) -> T) -> T {
-        match self.0.read() {
-            Ok(b) => f(&b),
-            Err(_) => f(&Board::default()),
+        let held = self.0.read().ok().map(|b| b.clone());
+        match held {
+            Some(b) => f(&b),
+            None => f(&Board::default()),
         }
     }
 }
 
 /// What the app does with what the server tells it.
 pub struct Hooks {
-    /// A board, once it's in the mirror.
-    pub board: Box<dyn Fn(&Board) + Send>,
+    /// A board, once it's in the mirror, with the raw server JSON when local notices didn't alter it.
+    pub board: Box<dyn Fn(&Board, Option<&str>) + Send>,
     /// Your other devices, as Settings › Devices and the views show them, with their worktrees.
     pub devices: Box<dyn Fn(&[Lane], Value) + Send>,
     /// A session, worktree, PR or todo to show in the main window.
@@ -286,17 +287,18 @@ impl Taken {
         self.notices.iter().cloned().chain(mine).collect()
     }
 
-    /// Puts `board` in the mirror, counted on from the last, and hands it on.
-    fn hand_on(&mut self, mirror: &Mirror, hooks: &Hooks, mut board: Board) {
+    /// Puts `board` in the mirror, counted on from the last, and hands it on without holding the
+    /// mirror lock across the downstream window fan-out.
+    fn hand_on(&mut self, mirror: &Mirror, hooks: &Hooks, mut board: Board, raw: Option<&str>) {
         self.rev += 1;
         board.rev = self.rev;
         board.notices = self.notices();
+        let raw = raw.filter(|_| self.local.is_empty());
+        let shared = Arc::new(board);
         if let Ok(mut held) = mirror.0.write() {
-            *held = board;
+            *held = shared.clone();
         }
-        if let Ok(held) = mirror.0.read() {
-            (hooks.board)(&held);
-        }
+        (hooks.board)(&shared, raw);
     }
 }
 
@@ -316,7 +318,7 @@ fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload:
             let now = local_problems();
             if now != taken.local {
                 taken.local = now;
-                taken.hand_on(mirror, hooks, mirror.board());
+                taken.hand_on(mirror, hooks, mirror.board(), None);
             }
         }
         "board" => {
@@ -328,7 +330,7 @@ fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload:
             };
             taken.notices = board.notices.clone();
             taken.local = local_problems();
-            taken.hand_on(mirror, hooks, board);
+            taken.hand_on(mirror, hooks, board, Some(payload.get()));
         }
         "devices" => {
             #[derive(Deserialize, Default)]
@@ -425,7 +427,7 @@ mod tests {
     fn hooks(heard: Arc<Mutex<Vec<String>>>) -> Hooks {
         let (b, d, s, e) = (heard.clone(), heard.clone(), heard.clone(), heard.clone());
         Hooks {
-            board: Box::new(move |board| b.lock().unwrap().push(format!("board {} {}", board.rev, board.loading))),
+            board: Box::new(move |board, _| b.lock().unwrap().push(format!("board {} {}", board.rev, board.loading))),
             devices: Box::new(move |lanes, _| d.lock().unwrap().push(format!("devices {}", lanes.len()))),
             show: Box::new(move |r| s.lock().unwrap().push(format!("show {}", r["key"]))),
             ask: Arc::new(|_, _| Ok(Value::Null)),

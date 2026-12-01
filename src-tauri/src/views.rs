@@ -124,13 +124,17 @@ pub fn line(event: &str, payload: &impl Serialize) -> Option<Arc<str>> {
 }
 
 /// Tells every view `event`. Nothing is written out while none is connected, so the board costs
-/// nothing to publish then.
+/// nothing to publish then. Serializes outside the views mutex so a ~2 MB board never blocks
+/// view registration or disconnect checks.
 pub fn emit(event: &str, payload: &impl Serialize) {
+    if !any() {
+        return;
+    }
+    let Some(line) = line(event, payload) else { return };
     let Ok(mut v) = views().lock() else { return };
     if v.views.is_empty() {
         return;
     }
-    let Some(line) = line(event, payload) else { return };
     // A view whose queue is full has fallen behind: it's let go, and reads the board whole as it
     // connects again.
     let board = event == "board";
