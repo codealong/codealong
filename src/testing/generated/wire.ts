@@ -1876,7 +1876,7 @@ why: string,
  */
 with?: Array<string>, };
 
-export type IdleEnds = "terminal" | "job" | "archive";
+export type IdleEnds = "terminal" | "job" | "hosted" | "archive";
 
 export type IdleKept = { key: string, title: string, account: string, why: string, };
 

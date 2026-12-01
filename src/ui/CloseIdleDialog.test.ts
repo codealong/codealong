@@ -23,7 +23,7 @@ describe('actionLabel', () => {
 
 describe('closedSummary', () => {
   it('says what closed, what stopped and what was archived', () => {
-    expect(closedSummary([out('terminal', true, false), out('terminal', true, false)])).toBe('Closed 2 sessions.');
+    expect(closedSummary([out('terminal', true, false), out('hosted', true, false)])).toBe('Closed 2 sessions.');
     expect(closedSummary([out('terminal', true, true), out('job', true, true), out('archive', false, true)])).toBe('Closed 1 session, stopped 1 background job and archived 3.');
     expect(closedSummary([out('job', true, false), out('job', true, false)])).toBe('Stopped 2 background jobs.');
     expect(closedSummary([out('archive', false, true)])).toBe('Archived 1 session.');

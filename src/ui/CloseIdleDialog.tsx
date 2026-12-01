@@ -24,7 +24,7 @@ export const WAITS: { ms: number; label: string }[] = [
 const ARCHIVE_KEY = 'codealong.closeIdle.archive';
 
 /** What closing does to a row, as it says beside it. */
-const DOES: Record<IdleEnds, string> = { terminal: 'Closes its tab', job: 'Stops its job', archive: 'Only archived' };
+const DOES: Record<IdleEnds, string> = { terminal: 'Closes its tab', job: 'Stops its job', hosted: 'Closes its session', archive: 'Only archived' };
 
 /** The sessions that stay open, counted by reason: "3 working, 2 active recently". */
 export function keptSummary(kept: KeptSession[]): string {
@@ -47,7 +47,7 @@ export function actionLabel(chosen: IdleSession[], archive: boolean): string {
 /** What closing did, for the window's toast: "Closed 3 sessions, stopped 1 background job and
  *  archived 4." Empty when nothing was done. */
 export function closedSummary(out: CloseOutcome[]): string {
-  const closed = out.filter((o) => o.ends === 'terminal' && o.closed).length;
+  const closed = out.filter((o) => (o.ends === 'terminal' || o.ends === 'hosted') && o.closed).length;
   const stopped = out.filter((o) => o.ends === 'job' && o.closed).length;
   const archived = out.filter((o) => o.archived).length;
   const parts = [

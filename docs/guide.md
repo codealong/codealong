@@ -5465,12 +5465,14 @@ lists the same from the command line.
 until you pick a wait)
 
 Does what Close idle sessions does, by itself, for sessions in a Ghostty, iTerm2, Terminal or Rex
-tab and Claude Code's background jobs. Once a session has sat idle for the wait (an hour to a day,
-you choose; config.toml takes any number of minutes) and asks you nothing, by Close idle sessions'
-rules, its tab closes, which ends its agent's process and frees what that held; a background job
-is stopped, the tabs attached to it (`claude attach`) closing first, as Claude Code's background
-service doesn't retire a job a tab is attached to. It isn't archived: it stays in your lists, and
-opening it or replying from its box resumes it in a new tab, as for any session that ended.
+tab, Claude Code's background jobs, and hosted Codealong sessions whose ACP adapter closes its
+per-session worker (`agy acp`, `claude-agent-acp`). Once a session has sat idle for the wait (an
+hour to a day, you choose; config.toml takes any number of minutes) and asks you nothing, by Close
+idle sessions' rules, its tab closes, which ends its agent's process and frees what that held; a
+background job is stopped, the tabs attached to it (`claude attach`) closing first, as Claude
+Code's background service doesn't retire a job a tab is attached to; a hosted session closes in its
+ACP adapter (`session/close`), ending its worker subprocess. It isn't archived: it stays in your
+lists, and opening it or replying from its box resumes it, as for any session that ended.
 Besides Close idle sessions' rules, a session stays when anything was typed in its terminal since
 the last prompt you sent it (a prompt you're writing in its box, begun while it worked or after,
 would go with it; an answer to its question counts too, until its next prompt; a job's terminal is

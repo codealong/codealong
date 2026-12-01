@@ -264,6 +264,7 @@ pub(super) fn close_idle(c: &mut Client, after: &str, archive: bool, dry_run: bo
             let does = |ends: Ends| match ends {
                 Ends::Terminal => "close tab",
                 Ends::Job => "stop job",
+                Ends::Hosted => "close session",
                 Ends::Archive => "archive",
             };
             let rows = plan.close.iter().map(|i| vec![does(i.ends).to_string(), i.account.clone(), ago(now - i.last_activity), i.callsign.clone(), truncate(&i.title, 50), i.why.clone(), i.key.clone()]).collect();

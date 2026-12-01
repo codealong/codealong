@@ -1999,6 +1999,11 @@ fn end(engine: &Handle, s: &crate::model::Session, account: &config::AccountCfg,
             Ok(_) => Ended { what: Some("its background job is stopped".into()), note: None, left_worktree: true },
             Err(e) => Ended::said(None, Some(format!("Its background job didn't stop: {}", words(e)))),
         },
+        Ending::Hosted => match stopping(s, who, || crate::acp::close(&s.key, s.harness)) {
+            Ok(true) => Ended { what: Some("its session is closed".into()), note: None, left_worktree: codealong_tree },
+            Ok(false) => Ended { what: None, note: None, left_worktree: codealong_tree },
+            Err(e) => Ended::said(None, Some(format!("Its session didn't close: {}", words(e)))),
+        },
         Ending::Turn => match stopping(s, who, || adapter.interrupt(&ctx, s)) {
             Ok(_) => Ended::said(Some("its turn is stopped".into()), None),
             Err(e) => Ended::said(None, Some(format!("Its turn didn't stop: {}", words(e)))),

@@ -38,7 +38,7 @@ mod start_mode;
 mod steer;
 pub use handover::{any_running, hand_over, take_over, Handed};
 pub use forms::answer_saying;
-pub use release::{can_release, release};
+pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
 use modelless::{listed_again, lists_no_model, no_model, ready_model, NoModel};
 use start_mode::start_mode;
 pub use steer::steer;
@@ -156,8 +156,13 @@ struct Hosted {
     /// there even once it isn't `loaded`: after a delete that failed part way, its next goes
     /// there too (`delete_held`).
     held: bool,
-    /// Being deleted there (`delete_held`): nothing goes to it until that's over.
+    /// Being deleted or closed there (`delete_held`, `release`, `close`): nothing goes to it until
+    /// that's over.
     deleting: bool,
+    /// Close the session in its ACP adapter once the running turn ends (`close_when_idle`),
+    /// freeing its per-session worker while keeping it in `hosted.json`. Cleared on send or
+    /// unarchive.
+    close_after_turn: bool,
     running: bool,
     /// The running turn's claim on the prompt it's sending: none between turns.
     turn: Option<Claim>,
@@ -717,6 +722,7 @@ fn let_go(st: &mut State, account: &str) {
     for h in st.sessions.values_mut().filter(|h| h.account == account && (h.loaded || h.held)) {
         h.loaded = false;
         h.held = false;
+        h.close_after_turn = false;
         if h.running {
             // Its prompt went, so the agent was at it: cut off partway. One whose prompt never
             // went just didn't go.
@@ -1383,6 +1389,7 @@ pub fn send(a: &AccountCfg, key: &str, text: &str) -> Result<String> {
             a.ensure_on()?;
         }
         if h.running {
+            h.close_after_turn = false;
             h.queue.push(text.to_string());
             None
         } else {
@@ -1447,6 +1454,7 @@ fn set(key: &str, f: impl FnOnce(&mut Hosted)) {
 fn begin(h: &mut Hosted) -> Claim {
     let turn = Claim::default();
     h.running = true;
+    h.close_after_turn = false;
     h.turn = Some(turn.clone());
     h.prompt_id = None;
     // After the last turn's begin and end, within a millisecond too: a turn's note in hosted.json
@@ -1469,6 +1477,7 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>), e: 
     }
     set(key, |h| {
         h.running = false;
+        h.close_after_turn = false;
         h.turn = None;
         h.prompt_id = None;
         h.pending_model = None;
@@ -1651,7 +1660,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             // Apply any model/effort switches queued during the turn while `h.running` is still
             // true, before either starting the next queued prompt or returning to idle.
             let mut switch_err: Option<String> = None;
-            let next = loop {
+            let (next, deferred_close) = loop {
                 let pending = if cut {
                     None
                 } else {
@@ -1709,12 +1718,14 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     h.running = false;
                     h.turn = None;
                     h.since = now_ms();
-                    None
+                    let should_close = std::mem::take(&mut h.close_after_turn);
+                    let close = if should_close { release::claim_close(&mut st, &key) } else { None };
+                    (None, close)
                 } else {
                     h.since = now_ms();
                     let next = Claim::default();
                     h.turn = Some(next.clone());
-                    Some((h.queue.remove(0), next))
+                    (Some((h.queue.remove(0), next)), None)
                 };
             };
             // Its end is noted whether or not a queued prompt follows: that one notes its own
@@ -1726,7 +1737,14 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             notify(Change::Board);
             match next {
                 Some(n) => first = Some(n),
-                None => return,
+                None => {
+                    if let Some((ag, id)) = deferred_close {
+                        if let Err(e) = release::finish_close(&ag, &key, &id) {
+                            eprintln!("codealong: couldn't close {key} after turn: {e:#}");
+                        }
+                    }
+                    return;
+                }
             }
         }
     });
@@ -1764,52 +1782,6 @@ pub fn cancel(key: &str) -> Result<()> {
     ag.client.notify("session/cancel", json!({ "sessionId": id }))?;
     notify(Change::Board);
     Ok(())
-}
-
-/// Ends a session the account's process has picked up with the agent's `session/delete`, where
-/// it offers that, and says whether it did: false when the process doesn't hold the session,
-/// which is then the harness's to act on as it would any other. What a delete does is the
-/// adapter's to say, so only a harness whose adapter's is known calls this: codex-acp's archives
-/// the thread through its own app-server, the one that holds it (codex/mod.rs `archive`). One
-/// taking a turn is refused rather than stopped.
-pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
-    check_not_handing_over()?;
-    let key = key_of(harness, account, id);
-    let ag = {
-        let mut guard = state();
-        let st = &mut *guard;
-        let Some(ag) = st.agents.get(account).filter(|a| !a.client.is_closed() && a.can("delete")).cloned() else { return Ok(false) };
-        let Some(h) = st.sessions.get_mut(&key) else { return Ok(false) };
-        if h.deleting {
-            bail!("It's being archived.");
-        }
-        if !h.held {
-            return Ok(false);
-        }
-        if h.running {
-            bail!("It's taking a turn in Codealong: stop it first.");
-        }
-        // Taken out of the process from here, under the lock a send takes too: a send meanwhile
-        // is refused rather than written to a session being closed, and one after picks it up
-        // again from its history, as it must after a delete that failed part way (codex-acp
-        // closes the session before it archives the thread).
-        h.loaded = false;
-        h.deleting = true;
-        ag
-    };
-    let deleted = ag.request("session/delete", json!({ "sessionId": id }), Some(REQUEST_TIMEOUT));
-    // The process lets go of a session it deleted. One it failed to may still be its, so trying
-    // again goes there too.
-    let ok = deleted.is_ok();
-    set(&key, |h| {
-        h.deleting = false;
-        if ok {
-            h.held = false;
-        }
-    });
-    notify(Change::Board);
-    deleted?;
-    Ok(true)
 }
 
 /// What a hosted session waits on you to allow: the first it asked of those waiting.
