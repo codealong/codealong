@@ -14,7 +14,8 @@ export type Way =
   | { kind: 'codex-app' }
   | { kind: 'opencode' }
   | { kind: 'antigravity' }
-  | { kind: 'cursor' };
+  | { kind: 'cursor' }
+  | { kind: 'aside' };
 
 /** What a path a conversation names is on this Mac (launch.rs `PathKind`). */
 export type PathKind = 'file' | 'folder';

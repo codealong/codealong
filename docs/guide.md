@@ -342,7 +342,7 @@ Stop turn, in the right-click menu of a session whose turn is running (here, on 
 in the quick panel), ends that turn and leaves the session waiting for you, as its own Stop or
 Escape would: Escape pressed in its Ghostty, iTerm2, Rex, Codealong or tmux tab for Claude Code and the Codex CLI
 (through its account's background service for a Claude Code background job), the Codex app's own
-Stop for its threads, OpenCode's service for OpenCode, and `session/cancel` for any session
+Stop for its threads, OpenCode's service for OpenCode, `aside session stop` for Aside, and `session/cancel` for any session
 Codealong runs itself (including Antigravity In Codealong). Claude app sessions, Terminal tabs, and
 non-hosted Antigravity sessions can't be stopped from Codealong.
 
@@ -1291,7 +1291,7 @@ into the turn, or queued to start once it ends when Codex is set to queue follow
 after the turn), and Send now (the bolt beside Send, or ⌃⏎ as in Claude Code) sends it
 into the turn at once where the session can take it so: Claude Code's send now in its terminal or
 background job, which moves a running command to the background so the agent reads it straight away,
-and Codex's and OpenCode's steer. A message the Codex app already holds in its queue has a Send now
+and Codex's, OpenCode's, and Aside's steer (`aside session steer`; regular ⏎ queues via `aside session queue` after the current step, or resumes an idle session via `aside session resume`). A message the Codex app already holds in its queue has a Send now
 of its own in the conversation (above). A stuck session takes a message too, as its own terminal would:
 one stuck mid-turn once the step it's stuck on ends, as its placeholder says (no Send now there),
 and one whose turn ended on a command left running, such as a sign-in, as its next prompt.

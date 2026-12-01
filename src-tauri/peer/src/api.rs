@@ -1205,6 +1205,9 @@ pub enum Way {
     /// on the clipboard. Only a device that knows Cursor (`proto::CURSOR`) sees one of its chats
     /// to ask.
     Cursor,
+    /// Sent to Aside Daemon through the `aside` CLI (`resume`, `queue`, or `steer`). Only a
+    /// device that knows Aside (`proto::ASIDE`) sees one of its sessions to ask.
+    Aside,
 }
 
 // ---- side conversations (`side-ask`, `side-get`, `side-past`, `Msg::Side`) ----

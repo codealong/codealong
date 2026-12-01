@@ -59,9 +59,9 @@ export function drawersSaid(): string {
 export const EDITS: readonly Harness[] = ['claude', 'codex', 'opencode'];
 
 /** The harnesses whose running turn takes in a message they hold once the step it's on ends,
- *  where the others hold it until the turn ends (send.rs `Delivery::busy`): Claude Code and
- *  OpenCode. */
-export const TAKES_BETWEEN_STEPS: readonly Harness[] = ['claude', 'opencode'];
+ *  where the others hold it until the turn ends (send.rs `Delivery::busy`): Claude Code,
+ *  OpenCode, and Aside. */
+export const TAKES_BETWEEN_STEPS: readonly Harness[] = ['claude', 'opencode', 'aside'];
 
 /** What a message the session's harness holds waits for, as the end of a sentence. */
 export function heldUntil(harness: Harness | null): string {

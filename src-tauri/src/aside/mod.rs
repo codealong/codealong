@@ -5,6 +5,8 @@
 
 pub mod child;
 pub mod db;
+pub mod ledger;
+pub mod send;
 pub mod transcript;
 
 use std::collections::{HashMap, HashSet};
@@ -38,10 +40,12 @@ pub(crate) fn retained_turns(key: &str) -> Vec<db::TurnRow> {
     retained_turns_store().lock().unwrap_or_else(|e| e.into_inner()).get(key).map(|(t, _)| t.clone()).unwrap_or_default()
 }
 
+/// Whether `key` is currently a recently purged ephemeral CLI session held in memory only.
+pub(crate) fn is_retained(key: &str) -> bool {
+    retained_turns_store().lock().unwrap_or_else(|e| e.into_inner()).contains_key(key)
+}
+
 fn keep_retained_turns(key: String, turns: Vec<db::TurnRow>, vanished_at: i64) {
-    if turns.is_empty() {
-        return;
-    }
     let mut store = retained_turns_store().lock().unwrap_or_else(|e| e.into_inner());
     store.insert(key, (turns, vanished_at));
 }
@@ -290,6 +294,38 @@ impl crate::harness::Adapter for Aside {
         (action == "aside").then_some(APP_BUNDLE_ID)
     }
 
+    fn routes(&self, _account: &AccountCfg, _session: &Session) -> Vec<crate::send::Route> {
+        vec![send::AsideOwn.into()]
+    }
+
+    fn steers(&self, _ctx: &Ctx, session: &Session) -> bool {
+        !is_retained(&session.key)
+    }
+
+    fn interrupts(&self, _ctx: &Ctx, session: &Session) -> bool {
+        !is_retained(&session.key)
+    }
+
+    fn interrupt(&self, ctx: &Ctx, session: &Session) -> Result<String> {
+        send::interrupt(ctx.account, session)
+    }
+
+    fn archive(&self, account: &AccountCfg, id: &str, archived: bool) -> Result<Option<String>> {
+        send::archive(account, id, archived)
+    }
+
+    fn records_tokens(&self) -> bool {
+        true
+    }
+
+    fn token_files(&self, account: &AccountCfg) -> Vec<crate::ledger::TokenFile> {
+        ledger::token_files(account)
+    }
+
+    fn token_use(&self, line: &[u8], state: &mut crate::ledger::TokenState) -> Option<crate::ledger::TokenUse> {
+        ledger::token_use(line, state)
+    }
+
     fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
         let Ok(entries) = std::fs::read_dir(account.home_path().join("sessions")) else { return Vec::new() };
         let mut out = Vec::new();
@@ -372,6 +408,12 @@ impl Reader {
 
     fn retain_purged(&mut self, account: &str, prev: Vec<db::SessionRow>, fresh: &[db::SessionRow], since: i64, now: i64) {
         let live_ids: HashSet<&str> = fresh.iter().map(|r| r.id.as_str()).collect();
+        if !live_ids.is_empty() {
+            let mut store = retained_turns_store().lock().unwrap_or_else(|e| e.into_inner());
+            for id in &live_ids {
+                store.remove(&Session::key_for(Harness::Aside, account, id));
+            }
+        }
         let kept = self.retained.entry(account.to_string()).or_default();
         kept.retain(|r| !live_ids.contains(r.row.id.as_str()) && now - r.vanished_at < EPHEMERAL_KEEP_MS);
         for mut row in prev {
@@ -479,6 +521,12 @@ impl crate::harness::Reader for Reader {
             }
         }
         out
+    }
+
+    fn archives_changed(&mut self, accounts: &[AccountCfg], look: &Look) {
+        for a in accounts {
+            self.reread(a, look);
+        }
     }
 
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
