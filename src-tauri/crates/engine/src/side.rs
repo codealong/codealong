@@ -861,7 +861,7 @@ fn recipe(board: &Board, cfg: &Config, key: &str) -> Result<(Recipe, PathBuf, St
         Some(l) if Path::new(&l.path).is_dir() => PathBuf::from(&l.path),
         _ => bail!("Its folder is gone, so a copy of it has nowhere to run."),
     };
-    let recipe = crate::harness::adapter(s.harness).side(&crate::harness::Ctx { account }, s, &cwd)?;
+    let recipe = crate::harness::adapter(s.harness).side(&crate::harness::Ctx { account: &account }, s, &cwd)?;
     Ok((recipe, cwd, s.title.clone()))
 }
 

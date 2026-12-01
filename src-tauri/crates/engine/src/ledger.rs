@@ -384,7 +384,7 @@ pub fn spawn(delay: Duration, project_of: impl Fn(&str) -> Option<Vec<Option<Str
         };
         loop {
             let t = Instant::now();
-            let accounts = crate::config::current().map(|c| c.accounts).unwrap_or_default();
+            let accounts = crate::config::current().map(|c| crate::harness::all_accounts(&c)).unwrap_or_default();
             let analytics = crate::config::current().is_ok_and(|c| c.experimental.analytics);
             // Calls read before a subagent's were told apart are read again, once, for that.
             if analytics {

@@ -505,7 +505,7 @@ fn revalidate_allow(board: &Board, cfg: &Config, req: &MoveRequest, now: i64, qu
     }
     let (_, source_acct) = crate::harness::find(board, cfg, &req.session).map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
     source_acct.ensure_on().map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
-    let target = crate::handoff::resolve_target(cfg, s, source_acct, &req.target_account).map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
+    let target = crate::handoff::resolve_target(cfg, s, &source_acct, &req.target_account).map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
     if let Some(mcp_name) = &req.mcp {
         if !account_reaches_mcp(board, target, mcp_name) {
             return Err(Revalidate::Reject(format!("{} no longer reaches {mcp_name}, so the session stays on {}.", target.name, source_acct.name)));
@@ -526,7 +526,7 @@ fn revalidate_allow(board: &Board, cfg: &Config, req: &MoveRequest, now: i64, qu
     let ask = crate::handoff::Ask { account: target.name.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, prompt: req.prompt.clone(), keep: false };
     let now_native = crate::handoff::uses_native_move(s, target, &ask);
     let place = resolved_place(s, target, req, now_native);
-    let now_escalates = escalates_to(s, source_acct, target, cwd, place);
+    let now_escalates = escalates_to(s, &source_acct, target, cwd, place);
     if target_harness != req.target_harness || (!req.escalates && now_escalates) {
         let (new_id, _) = new_id();
         let updated = MoveRequest { id: new_id, target_harness: target_harness.clone(), escalates: now_escalates, native: now_native, needs_confirm: true, ..req.clone() };
@@ -649,7 +649,7 @@ fn check_auto_ready(board: &Board, cfg: &Config, req: &mut MoveRequest, now: i64
     let Ok((_, source_acct)) = crate::harness::find(board, cfg, &req.session) else {
         return AutoCheck::Drop(None);
     };
-    let target_acct = match crate::handoff::resolve_target(cfg, s, source_acct, &req.target_account) {
+    let target_acct = match crate::handoff::resolve_target(cfg, s, &source_acct, &req.target_account) {
         Ok(t) => t,
         Err(e) => return AutoCheck::Drop(Some(format!("Couldn't move “{}” to {}: {e:#}", s.title, req.target_account))),
     };
@@ -663,7 +663,7 @@ fn check_auto_ready(board: &Board, cfg: &Config, req: &mut MoveRequest, now: i64
     let ask = crate::handoff::Ask { account: target_acct.name.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, prompt: req.prompt.clone(), keep: false };
     req.native = crate::handoff::uses_native_move(s, target_acct, &ask);
     let place = resolved_place(s, target_acct, req, req.native);
-    req.escalates = escalates_to(s, source_acct, target_acct, cwd, place);
+    req.escalates = escalates_to(s, &source_acct, target_acct, cwd, place);
     if needs_confirmation(cfg.sessions.agent_move, req.escalates) {
         return AutoCheck::NeedsConfirm;
     }

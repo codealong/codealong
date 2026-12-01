@@ -129,7 +129,7 @@ fn open_with(board: &Board, cfg: &config::Config, lane_id: &str, target_id: &str
                 }
                 "resume" => {
                     let account = harness::find(board, cfg, key)?.1;
-                    let cmd = harness::adapter(s.harness).resume_typed(account, s).ok_or_else(|| anyhow!("This session can't be resumed in a terminal."))?;
+                    let cmd = harness::adapter(s.harness).resume_typed(&account, s).ok_or_else(|| anyhow!("This session can't be resumed in a terminal."))?;
                     // Going on starts it again, which nothing does on an account turned off.
                     account.ensure_on()?;
                     // A click opens it in front, so the one thing to say is a tab that didn't open.

@@ -1401,7 +1401,7 @@ impl Engine {
         }
         self.previews.chrome_profiles = self.cfg.projects.iter().filter_map(|p| Some((p.name.clone(), p.chrome_profile.clone()?))).collect();
         perf::set_enabled(self.cfg.debug.perf_log);
-        search::configure(search::Scope { accounts: self.cfg.accounts.clone(), days: self.cfg.search.days });
+        search::configure(search::Scope { accounts: harness::all_accounts(&self.cfg), days: self.cfg.search.days });
     }
 
     /// Every folder config.toml lists is known from then on, so an account you take out isn't

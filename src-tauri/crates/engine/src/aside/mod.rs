@@ -143,34 +143,112 @@ fn windows_command() -> String {
         .map_or_else(|| "aside".to_string(), |p| p.to_string_lossy().into_owned())
 }
 
+/// Whether Aside Browser (`Aside.app`, `aside` CLI, or `~/.aside/accounts.json`) is on this machine.
+pub fn is_installed() -> bool {
+    is_installed_in(&home(), &crate::detect::on_user_path)
+}
+
+fn is_installed_in(user_home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
+    crate::detect::app("Aside.app").is_some()
+        || on_path(CLI)
+        || crate::detect::is_executable(&user_home.join(".local/bin").join(CLI))
+        || user_home.join(".aside/accounts.json").is_file()
+        || user_home.join(".aside/u/0/state.db").is_file()
+}
+
+fn account_slug(id: u64, name: &str, used: &HashSet<String>) -> String {
+    let base = if id == 0 {
+        "aside".to_string()
+    } else {
+        let suffix: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+        let suffix = suffix.trim_matches('-');
+        if suffix.is_empty() || suffix == "aside" { format!("aside{}", id + 1) } else { format!("aside-{suffix}") }
+    };
+    if !used.contains(&base) {
+        return base;
+    }
+    let alt = format!("aside-u{id}");
+    if !used.contains(&alt) {
+        return alt;
+    }
+    let mut n = 2;
+    while used.contains(&format!("{base}-{n}")) {
+        n += 1;
+    }
+    format!("{base}-{n}")
+}
+
+/// Active Aside profiles from `~/.aside/accounts.json` (plus `u/0` when `state.db` exists without
+/// `accounts.json`), for Settings › General's profile switches.
+pub fn profiles() -> Vec<crate::config::AsideProfile> {
+    profiles_in(&home())
+}
+
+pub fn profiles_in(user_home: &Path) -> Vec<crate::config::AsideProfile> {
+    let root = user_home.join(".aside");
+    let listed = db::read_accounts(&root);
+    let mut out = Vec::new();
+    for a in listed {
+        let dir = root.join("u").join(a.id.to_string());
+        if !dir.is_dir() {
+            continue;
+        }
+        if a.is_signed_in() || db::has_sessions(&dir) {
+            let label = if a.name.is_empty() { format!("Profile {}", a.id) } else { a.name };
+            out.push(crate::config::AsideProfile { id: a.id, name: label, email: a.email });
+        }
+    }
+    if out.is_empty() && root.join("u/0/state.db").is_file() {
+        out.push(crate::config::AsideProfile { id: 0, name: "Default".into(), email: None });
+    }
+    out
+}
+
+/// Synthesizes internal `AccountCfg` entries for enabled Aside profiles under `user_home`
+/// (`[aside]` in config.toml), skipping excluded IDs and folders already listed in `existing`.
+pub fn configured_accounts_in(user_home: &Path, cfg: &crate::config::AsideCfg, existing: &[AccountCfg]) -> Vec<AccountCfg> {
+    if !cfg.enabled {
+        return Vec::new();
+    }
+    let root = user_home.join(".aside");
+    let existing_dirs: HashSet<String> = existing.iter().map(|a| crate::detect::folder_key(&a.home)).collect();
+    let mut used_names: HashSet<String> = existing.iter().map(|a| a.name.clone()).collect();
+    let mut out = Vec::new();
+    for p in profiles_in(user_home) {
+        if cfg.exclude.contains(&p.id) {
+            continue;
+        }
+        let dir = root.join("u").join(p.id.to_string());
+        let home_str = dir.to_string_lossy().into_owned();
+        if existing_dirs.contains(&crate::detect::folder_key(&home_str)) {
+            continue;
+        }
+        let name = account_slug(p.id, &p.name, &used_names);
+        used_names.insert(name.clone());
+        out.push(AccountCfg {
+            name,
+            harness: "aside".into(),
+            home: home_str,
+            command: cfg.command.clone(),
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+    }
+    out
+}
+
 /// Discovers additional Aside accounts (`u/1`, `u/2`, ...) listed in `~/.aside/accounts.json`.
 pub fn extra_account_dirs(user_home: &Path) -> Vec<(PathBuf, Option<String>)> {
     let root = user_home.join(".aside");
-    db::read_accounts(&root)
+    profiles_in(user_home)
         .into_iter()
-        .filter(|a| a.id > 0)
-        .filter_map(|a| {
-            let dir = root.join("u").join(a.id.to_string());
-            if !dir.is_dir() {
-                return None;
-            }
-            let active = (a.auth_status == "active" && a.has_session) || db::has_sessions(&dir);
-            if !active {
-                return None;
-            }
-            let suffix = a
-                .name
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
-                .collect::<String>();
-            let suffix = suffix.trim_matches('-');
-            let suggested = if suffix.is_empty() || suffix == "aside" {
-                format!("aside{}", a.id + 1)
-            } else {
-                format!("aside-{suffix}")
-            };
-            Some((dir, Some(suggested)))
-        })
+        .filter(|p| p.id > 0)
+        .map(|p| (root.join("u").join(p.id.to_string()), Some(account_slug(p.id, &p.name, &HashSet::new()))))
         .collect()
 }
 
@@ -207,18 +285,23 @@ impl crate::harness::Adapter for Aside {
         "Aside"
     }
 
+    fn is_account(&self) -> bool {
+        false
+    }
+
+    fn managed_accounts(&self, cfg: &crate::config::Config, user_home: &Path) -> Vec<AccountCfg> {
+        configured_accounts_in(user_home, &cfg.aside, &cfg.accounts)
+    }
+
     fn installed(&self, user_home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
-        crate::detect::app("Aside.app").is_some()
-            || on_path(CLI)
-            || crate::detect::is_executable(&user_home.join(".local/bin").join(CLI))
-            || user_home.join(".aside/accounts.json").is_file()
+        is_installed_in(user_home, on_path)
     }
 
     fn signed_in(&self, dir: &Path) -> (bool, Option<String>) {
         let Some(id) = db::account_id(dir) else { return (false, None) };
         let Some(root) = db::aside_root(dir) else { return (false, None) };
         let Some(acct) = db::read_accounts(&root).into_iter().find(|a| a.id == id) else { return (false, None) };
-        (acct.auth_status == "active" && acct.has_session, acct.email)
+        (acct.is_signed_in(), acct.email)
     }
 
     fn sign_in_command(&self, _account: &AccountCfg) -> String {
@@ -283,7 +366,7 @@ impl crate::harness::Adapter for Aside {
         match action {
             "aside" => {
                 let cfg = crate::config::current()?;
-                let account = cfg.accounts.iter().find(|a| a.name == s.account).ok_or_else(|| anyhow!("No account named {}.", s.account))?;
+                let account = crate::harness::all_accounts(&cfg).into_iter().find(|a| a.name == s.account).ok_or_else(|| anyhow!("No Aside profile named {}.", s.account))?;
                 open_session(&account.home_path(), &s.id)
             }
             other => anyhow::bail!("Unknown action {other:?}"),
@@ -563,7 +646,7 @@ impl crate::harness::Reader for Reader {
     fn logs(&self) -> Vec<(PathBuf, String)> {
         let mut out = Vec::new();
         let Ok(cfg) = crate::config::current() else { return out };
-        for a in cfg.accounts.iter().filter(|a| a.harness == "aside") {
+        for a in crate::harness::accounts_of(&cfg, Harness::Aside) {
             let dir = a.home_path();
             if let Some(rows) = self.sessions.get(&a.name) {
                 for r in rows {
@@ -716,5 +799,54 @@ mod tests {
         let expired = purged_at + EPHEMERAL_KEEP_MS;
         assert!(crate::harness::Reader::tick(&mut reader, std::slice::from_ref(&acct), &look(expired)).dirty);
         assert!(crate::harness::Reader::sessions(&reader, &acct, &look(expired)).is_empty());
+    }
+
+    #[test]
+    fn configured_accounts_reads_active_profiles_respects_exclude_and_dedupes() {
+        let dir = crate::fixtures::scratch("aside-configured");
+        let root = dir.join(".aside");
+        std::fs::create_dir_all(root.join("u/0")).unwrap();
+        std::fs::create_dir_all(root.join("u/1")).unwrap();
+        std::fs::create_dir_all(root.join("u/2")).unwrap();
+        // Real accounts.json omits `hasSession` on active cloud accounts; Local Account has no email.
+        std::fs::write(
+            root.join("accounts.json"),
+            r#"{"accounts":[
+                {"id":0,"name":"gordon","email":"g@work.example","authStatus":"active","mode":"cloud"},
+                {"id":1,"name":"Personal","email":"g@home.example","authStatus":"active","mode":"cloud"},
+                {"id":2,"name":"Local Account","authStatus":"active","mode":"local"}
+            ]}"#,
+        )
+        .unwrap();
+
+        let cfg = crate::config::AsideCfg::default();
+        let accts = configured_accounts_in(&dir, &cfg, &[]);
+        assert_eq!(accts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["aside", "aside-personal"]);
+
+        // Excluding profile 1 leaves only u/0.
+        let excl = crate::config::AsideCfg { exclude: vec![1], ..cfg.clone() };
+        let only_work = configured_accounts_in(&dir, &excl, &[]);
+        assert_eq!(only_work.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["aside"]);
+
+        // Disabled yields nothing.
+        let off = crate::config::AsideCfg { enabled: false, ..cfg.clone() };
+        assert!(configured_accounts_in(&dir, &off, &[]).is_empty());
+
+        // Legacy [[accounts]] entry for u/0 is deduplicated rather than double-read.
+        let legacy = vec![AccountCfg {
+            name: "my-aside".into(),
+            harness: "aside".into(),
+            home: root.join("u/0").to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        }];
+        let deduped = configured_accounts_in(&dir, &cfg, &legacy);
+        assert_eq!(deduped.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["aside-personal"]);
     }
 }

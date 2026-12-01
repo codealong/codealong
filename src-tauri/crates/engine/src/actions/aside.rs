@@ -19,7 +19,7 @@ pub(super) fn hosted_pending(engine: &Handle, key: &str) -> Result<Option<api::P
     }
     let (cfg, board) = (cfg()?, engine.board());
     let Ok((s, account)) = harness::find(&board, &cfg, key) else { return Ok(None) };
-    Ok(harness::adapter(s.harness).asked_aside(&harness::Ctx { account }, s))
+    Ok(harness::adapter(s.harness).asked_aside(&harness::Ctx { account: &account }, s))
 }
 
 /// Answers the questions `id` with `answers`, or declines them (a deny without them), or sends
@@ -31,7 +31,7 @@ pub(super) fn answer(engine: &Handle, c: &Call, key: &str, id: &str, answer: api
     }
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let Some(text) = harness::adapter(s.harness).aside_reply(&harness::Ctx { account }, s, id, answers) else { return Ok(None) };
+    let Some(text) = harness::adapter(s.harness).aside_reply(&harness::Ctx { account: &account }, s, id, answers) else { return Ok(None) };
     let text = match saying {
         Some(yours) => yours.to_string(),
         None => text.map_err(words)?,

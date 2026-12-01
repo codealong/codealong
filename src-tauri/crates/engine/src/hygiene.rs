@@ -564,7 +564,7 @@ pub fn end(found: &[Found], table: &[Proc], protected: &HashSet<u32>, board: &Bo
             .iter()
             .filter_map(|t| Some((t.0, job(t.0)?)))
             .map(|(i, key)| {
-                let stop = scope.spawn(move || crate::harness::find(board, cfg, key).and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account }, s)));
+                let stop = scope.spawn(move || crate::harness::find(board, cfg, key).and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s)));
                 (i, stop)
             })
             .collect();

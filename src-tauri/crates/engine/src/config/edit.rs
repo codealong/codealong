@@ -11,7 +11,7 @@ use super::{
     check, check_accounts, check_projects, config_path, default_decider, default_glass,
     default_listen, default_show_keys, default_talk, default_talk_orchestrator, from_text, parse,
     project_with_folder, rank_word, repo_key, reviews::default_own_max_rounds, update, update_at,
-    AccountCfg, AgentMove, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg,
+    AccountCfg, AgentMove, AsideCfg, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg,
     ExperimentalCfg, LimitsCfg, OwnReviewsCfg, ProjectCfg, PullRequestsCfg, QueueCfg, Rank,
     RepoCfg, ReviewsCfg, RoutingCfg, RunIn, SearchCfg, SessionsCfg, ShortcutsCfg, SoundsCfg, Theme,
     TmuxUse, ToolDisplay, UpdatesCfg, VoiceCfg, CLOSE_COMMAND_TABS_AFTER, DEFAULT_DEVICES_PORT,
@@ -222,6 +222,7 @@ pub(super) const QUEUE_COMMENT: &str = "# What waits on you, in the order the no
 pub(super) const EXPERIMENTAL_COMMENT: &str = "# Features still being tried out, each off until it's turned on. boards: the main window's Board view, as\n# Kanban and as Canvas, Add to board in the menus, and `codealong board`. voice: a key held to talk to the\n# session you're looking at or to your orchestrator, and sessions that listen to a meeting ([voice]).\n# analytics: who began each session and turn, what your prompts did with what the agent had said, and how\n# the sessions you marked done stood, in the Analytics window and `codealong analytics`.\n";
 pub(super) const VOICE_COMMENT: &str = "# Voice, once [experimental] voice is on. locale: the language spoken, such as \"en-US\"; \"\" for this Mac's own.\n# send_on_release: what you say to your orchestrator is sent as you let go of the key, not put in its box\n# first. tell_every: how often, in seconds, a session that listens is told what's new, at most.\n# meetings: as a meeting in your calendar is about to start, offer to take its notes, in a folder of its own\n# under meetings_folder (\"\" for meetings beside this file), by a session on meeting_account (an account, a\n# routing group, or \"\" for Auto) and meeting_model, meeting_lead minutes before it starts, but for the\n# calendars in meeting_calendars_off (by id; Settings lists them). meeting_countdown: from how many minutes\n# before, the notch, the floating bar and the Meetings button count down to it (0 for none).\n";
 pub(super) const REPOS_COMMENT: &str = "# Your settings for one repo's pull requests, over [reviews] and [pull_requests] and over what the repo's\n# .codealong/config.toml sets for its team. Settings › Automation sets them with the repo picked.\n";
+pub(super) const ASIDE_COMMENT: &str = "# Aside Browser integration: tracks Aside agent sessions from ~/.aside/accounts.json outside [[accounts]],\n# links `aside` CLI/MCP tool calls as helpers, and records Aside token usage. `exclude` lists account IDs\n# (`u/0`, `u/1`, ...) to skip; `command` overrides the `aside` CLI path.\n";
 /// What config.toml says above `[sounds]`: where the OS keeps the sounds it can name.
 pub(super) fn sounds_comment() -> String {
     format!("# A sound when something starts to wait on you. needs_you: a session asks you something, waits on a call\n# to allow, or stops with an error. your_turn: a session's turn ended. review_requested: a pull request asks\n# for your review. meeting: a meeting in your calendar is about to start, with [voice] meetings on. {}\n", crate::os::sound::names_said())
@@ -789,6 +790,27 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
     }
 
     set_repos(&mut doc, &cfg.repos);
+
+    if cfg.aside != AsideCfg::default() || doc.get("aside").is_some() {
+        ensure_table(&mut doc, "aside", ASIDE_COMMENT);
+        set_value(&mut doc["aside"]["enabled"], Value::from(cfg.aside.enabled));
+        if cfg.aside.exclude.is_empty() {
+            if let Some(t) = doc["aside"].as_table_like_mut() {
+                t.remove("exclude");
+            }
+        } else {
+            let ids: Vec<i64> = cfg.aside.exclude.iter().map(|&id| id as i64).collect();
+            set_value(&mut doc["aside"]["exclude"], Value::Array(Array::from_iter(ids)));
+        }
+        match cfg.aside.command.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            Some(c) => set_value(&mut doc["aside"]["command"], Value::from(c)),
+            None => {
+                if let Some(t) = doc["aside"].as_table_like_mut() {
+                    t.remove("command");
+                }
+            }
+        }
+    }
 
     ensure_table(&mut doc, "debug", &debug_comment());
     set_value(&mut doc["debug"]["perf_log"], Value::from(cfg.debug.perf_log));
@@ -1437,6 +1459,19 @@ pub fn render(cfg: &Config) -> String {
         let mut repos = toml_edit::DocumentMut::new();
         set_repos(&mut repos, &cfg.repos);
         s.push_str(&repos.to_string());
+    }
+    if cfg.aside != AsideCfg::default() {
+        s.push('\n');
+        s.push_str(ASIDE_COMMENT);
+        s.push_str("[aside]\n");
+        s.push_str(&format!("enabled = {}\n", cfg.aside.enabled));
+        if !cfg.aside.exclude.is_empty() {
+            let ids = cfg.aside.exclude.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(", ");
+            s.push_str(&format!("exclude = [{ids}]\n"));
+        }
+        if let Some(c) = cfg.aside.command.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+            s.push_str(&format!("command = {}\n", q(c)));
+        }
     }
     s.push('\n');
     s.push_str(&debug_comment());

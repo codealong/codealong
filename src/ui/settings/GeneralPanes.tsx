@@ -148,9 +148,50 @@ export function GeneralPane({ cfg, view, disabled, onSave, now }: PaneProps & { 
           <ProfileSelect value={cfg.apps.editor} profiles={view.editors} onChange={(editor) => void onSave({ ...cfg, apps: { ...cfg.apps, editor } })} />
           <small>Opens a worktree's folder, and config.toml. The Open in menus offer the other editors installed here, and picking one there makes it this.</small>
         </label>
+        {(view.asideInstalled || (view.asideProfiles?.length ?? 0) > 0 || cfg.aside?.enabled === false) && (
+          <AsideFields cfg={cfg} view={view} onSave={onSave} />
+        )}
         <OpenAtLoginField />
         <UpdatesFields cfg={cfg} onSave={(next) => void onSave(next)} now={now} />
       </fieldset>
+    </>
+  );
+}
+
+/** Aside Browser integration (`[aside]`): tracks Aside sessions and links `aside` CLI/MCP tool
+ *  calls as child helpers without listing Aside under coding-agent Subscriptions (`[[accounts]]`). */
+function AsideFields({ cfg, view, onSave }: { cfg: Config; view: ConfigView; onSave: (next: Config) => Promise<boolean> }) {
+  const aside = cfg.aside ?? { enabled: true };
+  const exclude = aside.exclude ?? [];
+  const profiles = view.asideProfiles ?? [];
+  const toggleProfile = (id: number, on: boolean) => {
+    const next = on ? exclude.filter((x) => x !== id) : exclude.includes(id) ? exclude : [...exclude, id].sort((a, b) => a - b);
+    void onSave({ ...cfg, aside: { ...aside, exclude: next } });
+  };
+  return (
+    <>
+      <label className="ca-field ca-settings-check">
+        <CheckBox checked={aside.enabled} onChange={(enabled) => void onSave({ ...cfg, aside: { ...aside, enabled } })} />
+        <span>Track Aside Browser sessions</span>
+        <small>
+          Shows Aside sessions on the board, links agent <code>aside</code> calls as helpers, lets you reply or steer from Codealong, and records Aside token usage in Analytics. Run{' '}
+          <code>aside settings save-sessions enable</code> to keep ephemeral CLI sessions on disk after they finish.
+        </small>
+      </label>
+      {aside.enabled && profiles.length > 0 && (
+        <div className="ca-field">
+          <span>Aside profiles</span>
+          <div className="ca-settings-calendars">
+            {profiles.map((p) => (
+              <label key={p.id} className="ca-settings-cal">
+                <CheckBox checked={!exclude.includes(p.id)} onChange={(on) => toggleProfile(p.id, on)} />
+                <span>{p.email && p.email !== p.name ? `${p.name} · ${p.email}` : p.name}</span>
+              </label>
+            ))}
+          </div>
+          <small>Profiles that aren’t ticked are left off the board and out of Analytics.</small>
+        </div>
+      )}
     </>
   );
 }

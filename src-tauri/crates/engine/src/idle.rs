@@ -261,7 +261,7 @@ pub fn close(board: &Board, cfg: &crate::config::Config, keys: &[String], after_
         ended.insert(&c.key, result.map_err(words));
     }
     for c in chosen.iter().filter(|c| c.ends == Ends::Job) {
-        let stopped = crate::harness::find(board, cfg, &c.key).and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account }, s));
+        let stopped = crate::harness::find(board, cfg, &c.key).and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s));
         ended.insert(&c.key, stopped.map(|_| ()).map_err(words));
     }
     // Then what's archived: what ended, with the other sessions its terminal showed, and what
@@ -342,7 +342,7 @@ pub fn close_one(board: &Board, cfg: &crate::config::Config, key: &str) -> anyho
     let (s, account) = crate::harness::find(board, cfg, key)?;
     let pid = match s.runs() {
         Runs::Nowhere => bail!("It isn't running."),
-        Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account }, s),
+        Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s),
         Runs::Tab(pid) => pid,
         Runs::Hosted => bail!("Codealong runs it itself, in no terminal."),
         Runs::App => bail!("It runs in {}; close it there.", crate::harness::adapter(s.harness).app()),

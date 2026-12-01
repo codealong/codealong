@@ -214,7 +214,7 @@ pub type Parse = fn(&Value, i64) -> Vec<Item>;
 /// Up to about `limit` items of a session's conversation before `before` (from the newest when none).
 pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
     let (s, account) = find(board, cfg, key)?;
-    let mut page = adapter(s.harness).conversation(&Ctx { account }, s, before, limit)?;
+    let mut page = adapter(s.harness).conversation(&Ctx { account: &account }, s, before, limit)?;
     files_from(&mut page, &s.cwd);
     Ok(shown(page, key))
 }
@@ -222,7 +222,7 @@ pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: 
 /// What came after `after`, oldest first.
 pub fn newer(board: &Board, cfg: &Config, key: &str, after: u64) -> Result<Page> {
     let (s, account) = find(board, cfg, key)?;
-    let mut page = adapter(s.harness).conversation_after(&Ctx { account }, s, after)?;
+    let mut page = adapter(s.harness).conversation_after(&Ctx { account: &account }, s, after)?;
     files_from(&mut page, &s.cwd);
     Ok(shown(page, key))
 }

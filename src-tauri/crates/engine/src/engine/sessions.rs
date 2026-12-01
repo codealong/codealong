@@ -80,7 +80,7 @@ impl Engine {
     /// An account's harness by its word (Codex), or the account's name where config.toml has no
     /// such account.
     pub(super) fn harness_word(&self, account: &str) -> String {
-        self.cfg.accounts.iter().find(|a| a.name == account).and_then(harness::of).map_or_else(|| account.to_string(), |h| h.harness().word().to_string())
+        harness::all_accounts(&self.cfg).iter().find(|a| a.name == account).and_then(harness::of).map_or_else(|| account.to_string(), |h| h.harness().word().to_string())
     }
 
     /// Marks each orchestrator's session as its own (`Session::orchestrator`), from the schedules'
@@ -383,8 +383,8 @@ impl Engine {
     pub(super) fn build_sessions(&self, now: i64) -> Vec<Session> {
         let look = harness::Look { now, ..Self::look(&self.seen, &self.processes) };
         let mut out = Vec::new();
-        // In config.toml's order of accounts, each read by its harness's reader.
-        for a in &self.cfg.accounts {
+        // In config.toml's order of accounts, plus managed integrations, each read by its reader.
+        for a in &harness::all_accounts(&self.cfg) {
             let Some(h) = harness::of(a).map(|x| x.harness()) else { continue };
             if let Some(r) = self.readers.iter().find(|r| r.harness() == h) {
                 out.extend(r.sessions(a, &look));
@@ -421,7 +421,8 @@ impl Engine {
         crate::worktree::attach_own(&mut sessions);
         let mut sessions = self.with_origins(sessions);
         let ps = self.processes.as_deref().map_or(&[][..], |l| l.lines.as_slice());
-        crate::aside::child::link(&mut sessions, &self.cfg.accounts, ps, &self.aside_links, &self.seen, &self.helper_origins);
+        let all_accounts = harness::all_accounts(&self.cfg);
+        crate::aside::child::link(&mut sessions, &all_accounts, ps, &self.aside_links, &self.seen, &self.helper_origins);
         let sessions = self.with_chatter(sessions, now);
         let sessions = self.with_run_origins(sessions);
         let sessions = self.with_chrome(sessions);
@@ -448,9 +449,10 @@ impl Engine {
     /// spoke of the session a later stage went on to change: one Jev read as working on a
     /// command gone quiet, not stuck, showed as working and took no message.
     fn settled(&self, mut sessions: Vec<Session>) -> Vec<Session> {
+        let all = harness::all_accounts(&self.cfg);
         for s in &mut sessions {
             s.settle_need();
-            let account = self.cfg.accounts.iter().find(|a| a.name == s.account);
+            let account = all.iter().find(|a| a.name == s.account);
             s.stoppable = crate::harness::stoppable(s, account);
             s.steerable = crate::harness::steerable(s, account);
         }

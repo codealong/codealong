@@ -410,6 +410,16 @@ export type AccountCfg = [
   Holds<SameShape<Wire.AccountCfg, Types.AccountCfg>>,
 ];
 
+export type AsideCfg = [
+  Holds<SameNames<Names<Wire.AsideCfg>, Names<Types.AsideCfg>>>,
+  Holds<SameShape<Wire.AsideCfg, Types.AsideCfg>>,
+];
+
+export type AsideProfile = [
+  Holds<SameNames<Names<Wire.AsideProfile>, Names<Types.AsideProfile>>>,
+  Holds<SameShape<Wire.AsideProfile, Types.AsideProfile>>,
+];
+
 export type Config = [
   Holds<SameNames<Names<Wire.Config>, Names<Types.Config>>>,
   Holds<SameShape<Wire.Config, Types.Config>>,

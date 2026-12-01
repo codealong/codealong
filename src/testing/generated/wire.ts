@@ -394,6 +394,22 @@ note?: string | null,
  */
 at: number, };
 
+export type AsideCfg = { 
+/**
+ * Track Aside sessions when Aside is installed on this machine (on by default).
+ */
+enabled: boolean, 
+/**
+ * Aside account IDs (`u/0`, `u/1`, ...) to leave out; empty includes every active profile.
+ */
+exclude?: Array<number>, 
+/**
+ * Override for the `aside` CLI command; omitted uses `"aside"`.
+ */
+command?: string | null, };
+
+export type AsideProfile = { id: number, name: string, email: string | null, };
+
 export type AskView = { key: string, short: string, name: string, code: string, };
 
 export type AutoReview = { stage: ReviewStage, 
@@ -990,7 +1006,7 @@ export type Config = { scan: Array<string>, apps: AppsCfg, appearance: Appearanc
 /**
  * Your settings for particular repos, `[repos."github.com/owner/name"]`, by repo.
  */
-repos?: { [key in string]: RepoCfg }, queue: QueueCfg, sounds: SoundsCfg, experimental: ExperimentalCfg, voice: VoiceCfg, debug: DebugCfg, 
+repos?: { [key in string]: RepoCfg }, queue: QueueCfg, sounds: SoundsCfg, experimental: ExperimentalCfg, voice: VoiceCfg, aside: AsideCfg, debug: DebugCfg, 
 /**
  * API prices for models prices.json doesn't have or has wrong, `[prices."<model>"]`, in
  * dollars per million tokens (prices.rs).
@@ -1028,7 +1044,15 @@ tmuxInstalled: boolean,
  * locked by themselves (`Terminal::holds_sessions`), for which `[apps] tmux` matters only
  * when it says always.
  */
-holdsSessions: Array<string>, };
+holdsSessions: Array<string>, 
+/**
+ * Whether Aside Browser (`Aside.app`, `aside` CLI, or `~/.aside/accounts.json`) is on this machine.
+ */
+asideInstalled: boolean, 
+/**
+ * Active Aside accounts from `~/.aside/accounts.json`, for Settings › General's profile switches.
+ */
+asideProfiles: Array<AsideProfile>, };
 
 export type ConnectionLost = { 
 /**

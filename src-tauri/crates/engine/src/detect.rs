@@ -95,9 +95,10 @@ pub struct Spec {
     pub siblings: Option<&'static str>,
 }
 
-/// Each harness's (`Adapter::spec`), in the adapters' order.
+/// Each coding-subscription harness's spec (`Adapter::spec`), in the adapters' order.
+/// Non-account integrations (`!Adapter::is_account()`) manage their own profiles outside `[[accounts]]`.
 fn specs() -> Vec<&'static Spec> {
-    crate::harness::all().map(|a| a.spec()).collect()
+    crate::harness::all().filter(|a| a.is_account()).map(|a| a.spec()).collect()
 }
 
 fn spec_for_var(var: &str) -> Option<&'static Spec> {

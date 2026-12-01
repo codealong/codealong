@@ -18,7 +18,8 @@
 //! folders to watch, takes in the files that change, and puts the sessions together with the
 //! `board::*_session` status rules.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -668,6 +669,20 @@ pub trait Adapter: Sync {
     /// What signs an account in, typed into a new terminal.
     fn sign_in_command(&self, account: &AccountCfg) -> String {
         account.command().to_string()
+    }
+
+    /// Whether this harness's accounts are user-configured coding subscriptions (`[[accounts]]`,
+    /// Settings › Accounts, Setup). Companion app integrations like Aside manage their own
+    /// profiles (`managed_accounts`) outside `[[accounts]]`.
+    fn is_account(&self) -> bool {
+        true
+    }
+
+    /// Accounts synthesized from a non-subscription integration's own config and profile registry
+    /// (e.g., `[aside]` + `~/.aside/accounts.json`), appended for session readers, transcript
+    /// search, helper linking, and the token ledger without showing in Settings › Accounts.
+    fn managed_accounts(&self, _cfg: &Config, _home: &Path) -> Vec<AccountCfg> {
+        Vec::new()
     }
 
     /// Whether it's on this Mac: `on_path` says whether a command is on the PATH, and `home` is
@@ -1329,9 +1344,40 @@ pub fn readers(wake: &Wake) -> Vec<Box<dyn Reader>> {
     ADAPTERS.iter().map(|a| a.reader(wake.clone())).collect()
 }
 
-/// The accounts config.toml has for a harness.
+/// The accounts config.toml has for a harness, plus any managed accounts synthesized by a
+/// non-subscription integration (e.g., `[aside]`), deduplicated by folder.
 pub fn accounts_of(cfg: &Config, h: Harness) -> Vec<AccountCfg> {
-    cfg.accounts.iter().filter(|a| of(a).is_some_and(|x| x.harness() == h)).cloned().collect()
+    accounts_of_in(cfg, h, &crate::util::home())
+}
+
+pub fn accounts_of_in(cfg: &Config, h: Harness, home: &Path) -> Vec<AccountCfg> {
+    let mut out: Vec<AccountCfg> = cfg.accounts.iter().filter(|a| of(a).is_some_and(|x| x.harness() == h)).cloned().collect();
+    let seen: HashSet<String> = out.iter().map(|a| crate::detect::folder_key(&a.home)).collect();
+    for a in adapter(h).managed_accounts(cfg, home) {
+        if !seen.contains(&crate::detect::folder_key(&a.home)) {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// Every account whose sessions Codealong reads: configured `[[accounts]]` plus any managed
+/// integration accounts (`Adapter::managed_accounts`), deduplicated by folder.
+pub fn all_accounts(cfg: &Config) -> Vec<AccountCfg> {
+    all_accounts_in(cfg, &crate::util::home())
+}
+
+pub fn all_accounts_in(cfg: &Config, home: &Path) -> Vec<AccountCfg> {
+    let mut out = cfg.accounts.clone();
+    let mut seen: HashSet<String> = out.iter().map(|a| crate::detect::folder_key(&a.home)).collect();
+    for a in ADAPTERS {
+        for acct in a.managed_accounts(cfg, home) {
+            if seen.insert(crate::detect::folder_key(&acct.home)) {
+                out.push(acct);
+            }
+        }
+    }
+    out
 }
 
 /// Opens a harness's SQLite database to read, without writing beside it where that can be
@@ -1593,10 +1639,19 @@ pub fn of(account: &AccountCfg) -> Option<&'static dyn Adapter> {
     named(&account.harness)
 }
 
+/// The account a session belongs to: from `config.toml`'s `[[accounts]]`, or from a managed
+/// integration (`Adapter::managed_accounts`, e.g. `[aside]`).
+pub fn account_of<'a>(cfg: &'a Config, s: &Session) -> Option<Cow<'a, AccountCfg>> {
+    if let Some(account) = cfg.accounts.iter().find(|a| a.name == s.account) {
+        return Some(Cow::Borrowed(account));
+    }
+    adapter(s.harness).managed_accounts(cfg, &crate::util::home()).into_iter().find(|a| a.name == s.account).map(Cow::Owned)
+}
+
 /// A session on the board with its account, for an adapter.
-pub fn find<'a>(board: &'a crate::model::Board, cfg: &'a Config, key: &str) -> Result<(&'a Session, &'a AccountCfg)> {
+pub fn find<'a>(board: &'a crate::model::Board, cfg: &'a Config, key: &str) -> Result<(&'a Session, Cow<'a, AccountCfg>)> {
     let (_, s) = board.session(key).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."))?;
-    let account = cfg.accounts.iter().find(|a| a.name == s.account).ok_or_else(|| anyhow::anyhow!("There's no account named {} in config.toml.", s.account))?;
+    let account = account_of(cfg, s).ok_or_else(|| anyhow::anyhow!("There's no account named {} in config.toml.", s.account))?;
     Ok((s, account))
 }
 

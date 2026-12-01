@@ -171,8 +171,8 @@ pub fn tell_waking(engine: &crate::engine::Handle, key: &str, text: &str) -> Res
     let target = crate::origins::current().follow_move(key, |k| board.session(k).is_some());
     let (session, account) = crate::harness::find(&board, &cfg, &target)?;
     ensure_not_flagged(&cfg, session, &Sender::Codealong)?;
-    let routes = || crate::harness::adapter(session.harness).routes(account, session);
-    match waking(session, account, routes, || crate::start::resume_out_of_sight(account, &crate::util::home())) {
+    let routes = || crate::harness::adapter(session.harness).routes(&account, session);
+    match waking(session, &account, routes, || crate::start::resume_out_of_sight(&account, &crate::util::home())) {
         Waking::Send => send_from(Some(engine), || engine.board(), &cfg, &target, text, Sender::Codealong, false).map(|sent| Some(crate::start::Resumed { key: Some(target), sent })),
         Waking::Nowhere => Ok(None),
         Waking::Resume(place) => {
@@ -191,9 +191,9 @@ pub fn reaches_stopped(cfg: &Config, session: &Session) -> bool {
     if ensure_not_flagged(cfg, session, &Sender::Codealong).is_err() {
         return false;
     }
-    let Some(account) = cfg.accounts.iter().find(|a| a.name == session.account) else { return false };
-    let routes = || crate::harness::adapter(session.harness).routes(account, session);
-    waking(session, account, routes, || crate::start::resume_out_of_sight(account, &crate::util::home())) != Waking::Nowhere
+    let Some(account) = crate::harness::account_of(cfg, session) else { return false };
+    let routes = || crate::harness::adapter(session.harness).routes(&account, session);
+    waking(session, &account, routes, || crate::start::resume_out_of_sight(&account, &crate::util::home())) != Waking::Nowhere
 }
 
 /// How `tell_waking` reaches a session.
@@ -386,7 +386,7 @@ impl<'a> Message<'a> {
         match sender {
             Sender::Agent(from) | Sender::AgentFyi(from) => {
                 let b = byline(board, from.as_deref(), sender.is_fyi());
-                let bypasses = from.as_deref().and_then(|k| crate::harness::find(board, cfg, k).ok()).is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx { account }, s));
+                let bypasses = from.as_deref().and_then(|k| crate::harness::find(board, cfg, k).ok()).is_some_and(|(s, account)| s.live && crate::harness::adapter(s.harness).skips_permission_prompts(&crate::harness::Ctx { account: &account }, s));
                 Message { text: Cow::Owned(format!("{}\n\n{}", b.intro, text.trim())), sender, now, byline: Some(b), bypasses }
             }
             // Asked for there, by a copy in the session's own mode: it claims the session's class.
@@ -784,7 +784,7 @@ fn first_way(board: &Board, cfg: &Config, key: &str, keep: impl FnOnce(&dyn crat
         return Ok(None);
     }
     let adapter = crate::harness::adapter(session.harness);
-    let routes = keep(adapter, adapter.routes(account, session));
+    let routes = keep(adapter, adapter.routes(&account, session));
     let resume_in = launch::terminal_name(&cfg.apps.terminal);
     Ok(routes.iter().find_map(|r| way_of(r, &|pid| launch::terminal_kind(pid).map(|k| k.name()), &resume_in)))
 }
@@ -905,7 +905,7 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
     if text.trim().is_empty() {
         bail!("There's nothing to send.");
     }
-    let account = cfg.accounts.iter().find(|a| a.name == session.account).ok_or_else(|| anyhow!("There's no account named {} in config.toml.", session.account))?;
+    let account = crate::harness::account_of(cfg, session).ok_or_else(|| anyhow!("There's no account named {} in config.toml.", session.account))?;
     let origins = crate::origins::current();
     let mut msg = Message::new(board, cfg, text, sender, now);
     if from_its_helper(board, cfg, &origins, sender, session_key) || to_its_helper(board, &origins, sender, session_key) {
@@ -925,7 +925,7 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
         }
         // Codealong runs it: the prompt goes in over its adapter, after the running turn if
         // there is one, and a question it waits on is answered from its panel.
-        let message = crate::acp::send(account, session_key, &attachments::expand(&msg.text, Style::Path))?;
+        let message = crate::acp::send(&account, session_key, &attachments::expand(&msg.text, Style::Path))?;
         return Ok(sent(message));
     }
     // One that isn't running goes on when it's sent something, whichever way it goes (a resume,
@@ -937,11 +937,11 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
     ensure_not_waiting(session, sender)?;
     // Each harness says which ways reach the session, best first (`harness::Adapter::routes`).
     let adapter = crate::harness::adapter(session.harness);
-    let mut routes = adapter.routes(account, session);
+    let mut routes = adapter.routes(&account, session);
     if msg.from_agent() {
-        let ctx = crate::harness::Ctx { account };
+        let ctx = crate::harness::Ctx { account: &account };
         let holds = || adapter.would_hold_messages(&ctx, session);
-        let out_of_sight = || crate::start::resume_out_of_sight(account, &crate::util::home());
+        let out_of_sight = || crate::start::resume_out_of_sight(&account, &crate::util::home());
         if let Some(woken) = wakes(cfg, &origins, |k| board.session(k).is_some(), &msg, session, &routes, holds, out_of_sight)? {
             return wake(engine, board, cfg, session, woken, &msg);
         }
@@ -959,7 +959,7 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
             });
         }
     }
-    let mut out = through(&routes, &session.title, |route, untyped, passes| attempt(engine, route, board, session, account, cfg, &msg, untyped, passes))?;
+    let mut out = through(&routes, &session.title, |route, untyped, passes| attempt(engine, route, board, session, &account, cfg, &msg, untyped, passes))?;
     if let Some(exhausted) = live_out {
         let note = crate::exhausted::live_send_note(&session.account, &exhausted, now_ts);
         out.message = if out.message.is_empty() { note } else { format!("{} {note}", out.message.trim_end()) };
@@ -1476,9 +1476,9 @@ pub fn switch_mode(board: &Board, cfg: &Config, key: &str, mode: &str) -> Result
         bail!("{:?} isn't a mode {title}'s agent offers.", mode.trim());
     };
     if !session.hosted {
-        return crate::cycle::switch(account, session, to);
+        return crate::cycle::switch(&account, session, to);
     }
-    let now = crate::acp::switch_mode(account, key, &to.id)?;
+    let now = crate::acp::switch_mode(&account, key, &to.id)?;
     let named = |id: &str| session.modes.iter().find(|m| m.id == id).map_or_else(|| id.to_string(), |m| m.label.clone());
     let message = if now == to.id { format!("{title} is in {} mode now.", to.label) } else { format!("{title} is in {} mode: its agent didn't take {}.", named(&now), to.label) };
     Ok(ModeSwitched { message, mode: now })
@@ -1507,21 +1507,21 @@ fn switch(board: &Board, cfg: &Config, key: &str, to: Switch) -> Result<String> 
         bail!("{value:?} isn't {} Codealong can switch {title} to.", if what == "model" { "a model" } else { "an effort level" });
     }
     let label = |now: &str| match to {
-        Switch::Model(_) => crate::start::model_label(adapter, account, now),
+        Switch::Model(_) => crate::start::model_label(adapter, &account, now),
         Switch::Effort(_) => format!("{now} effort"),
     };
-    let in_app = adapter.routes(account, session).into_iter().find_map(|r| match r {
+    let in_app = adapter.routes(&account, session).into_iter().find_map(|r| match r {
         Route::Own(own) if own.switches() => Some(own),
         _ => None,
     });
     if let (false, Some(own)) = (session.hosted, in_app) {
-        let now = own.switch(session, account, to)?;
+        let now = own.switch(session, &account, to)?;
         return Ok(format!("{title} is on {} from its next turn.", label(&now)));
     }
     // Codealong runs it: acp::switch picks an unloaded session up in its adapter process when
     // needed, and queues a switch while a turn runs.
     if session.hosted {
-        return Ok(match crate::acp::switch(account, key, to)? {
+        return Ok(match crate::acp::switch(&account, key, to)? {
             crate::acp::Switched::Now => format!("{title} is on {} now.", label(value)),
             crate::acp::Switched::Queued => format!("{title} switches to {} after its current turn.", label(value)),
             crate::acp::Switched::Unchanged => format!("{title} stays on {}.", label(value)),
@@ -1542,8 +1542,8 @@ fn switch(board: &Board, cfg: &Config, key: &str, to: Switch) -> Result<String> 
     let mut why = None;
     let mut typ = |text: &str| -> Result<bool> {
         let msg = Message::new(board, cfg, text, &Sender::You, false);
-        for route in adapter.routes(account, session).iter().filter(|r| r.as_typed()) {
-            match attempt(None, route, board, session, account, cfg, &msg, None, false)? {
+        for route in adapter.routes(&account, session).iter().filter(|r| r.as_typed()) {
+            match attempt(None, route, board, session, &account, cfg, &msg, None, false)? {
                 Tried::Sent(_) => return Ok(true),
                 Tried::Passed(passed) => why = passed.or(why.take()),
             }
@@ -1551,7 +1551,7 @@ fn switch(board: &Board, cfg: &Config, key: &str, to: Switch) -> Result<String> 
         Ok(false)
     };
     let from = if mid_turn { " from its next step" } else { "" };
-    match adapter.type_switch(account, session, to, &text, &mut typ)? {
+    match adapter.type_switch(&account, session, to, &text, &mut typ)? {
         Some(crate::harness::Switched::On(now)) => {
             let capped = if now == value { String::new() } else { format!(" ({value} is over the account's cap)") };
             return Ok(format!("Switched {title} to {}{capped}{from}: `{text}` went into its terminal.", label(&now)));

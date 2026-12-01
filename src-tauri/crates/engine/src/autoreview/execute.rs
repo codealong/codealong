@@ -351,7 +351,7 @@ pub(super) fn allow(engine: &Handle, session: &str) -> Went {
     let board = engine.board();
     let Ok(cfg) = crate::config::current() else { return Went::Allowed(None) };
     let Ok((s, account)) = crate::harness::find(&board, &cfg, session) else { return Went::Allowed(None) };
-    match crate::harness::adapter(s.harness).allow_for_review(&crate::harness::Ctx { account }, s) {
+    match crate::harness::adapter(s.harness).allow_for_review(&crate::harness::Ctx { account: &account }, s) {
         Ok(allowed) => Went::Allowed(allowed),
         Err(e) => Went::Failed(format!("{e:#}")),
     }
