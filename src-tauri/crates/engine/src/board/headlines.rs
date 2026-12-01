@@ -377,6 +377,9 @@ pub fn targets_with(
 mod tests {
     use super::*;
     use crate::board::fixtures::{acct, pr, reg, seed, tr, NOW};
+    use crate::claude::session::{claude_session, Quiet};
+    use crate::claude::{RegistryEntry, TranscriptInfo};
+    use crate::config::AccountCfg;
 
     fn sessions_with_page<'a>(lanes: &'a [Lane], url: &str) -> Vec<&'a Session> {
         crate::harness::sessions_with_page(lanes, url)

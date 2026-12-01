@@ -923,6 +923,8 @@ fn stale_background_poll(s: &mut Session, i: &SessionInsight, now: i64) {
 mod tests {
     use super::*;
     use crate::board::fixtures::{acct, insight, reg, seed, tr, NOW};
+    use crate::claude::session::{claude_session, Quiet};
+    use crate::claude::{RegistryEntry, TranscriptInfo};
 
     #[test]
     fn an_orchestrators_reply_never_makes_it_wait_on_you_but_its_harness_still_does() {

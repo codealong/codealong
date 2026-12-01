@@ -198,6 +198,7 @@ pub fn looks_finished(origin: Origin, pr: Option<&Pr>, sessions: &[Session]) -> 
 mod tests {
     use super::*;
     use crate::board::fixtures::{acct, insight, pr, reg, seed, tr, NOW};
+    use crate::claude::session::{claude_session, Quiet};
 
     #[test]
     fn main_checkouts_and_marked_worktrees_are_reusable() {

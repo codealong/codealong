@@ -25,6 +25,7 @@ mod queue;
 mod resets;
 mod rollout;
 mod screen;
+pub mod session;
 mod side;
 mod terminals;
 mod hook;
@@ -1100,7 +1101,7 @@ impl Reader {
             .iter()
             .filter_map(|(path, (_, parsed))| Some((path, &parsed.as_ref()?.0)))
             .filter(|(_, th)| !th.terminals.running.is_empty())
-            .map(|(path, th)| (path.clone(), crate::board::codex_tasks(th, self.held(path, th), self.terminals_since(path), now).into_iter().filter(|t| t.ended_at.is_none()).map(|t| t.id).collect()))
+            .map(|(path, th)| (path.clone(), session::codex_tasks(th, self.held(path, th), self.terminals_since(path), now).into_iter().filter(|t| t.ended_at.is_none()).map(|t| t.id).collect()))
             .collect();
         all.sort();
         all
@@ -1355,8 +1356,8 @@ impl crate::harness::Reader for Reader {
                 let name = index.and_then(|i| i.get(&th.id)).map(|(n, _)| n.as_str());
                 let asked = asks::waiting(th, &self.notes).map(|n| (n.what(), n.at));
                 let held = self.held(path, th);
-                let mut s = crate::board::codex_session(account, th, name, terminals.get(&th.id).copied(), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked);
-                s.tasks = crate::board::codex_tasks(th, held, self.terminals_since(path), look.now);
+                let mut s = session::codex_session(account, th, name, terminals.get(&th.id).copied(), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked);
+                s.tasks = session::codex_tasks(th, held, self.terminals_since(path), look.now);
                 s.archived = path.starts_with(&archived_dir) || look.archived_only_here(&key, s.last_activity);
                 // What its terminal UI's `/permissions` lists, which Codealong picks from there
                 // (cycle.rs), where that can be told; `cycle::overlay` keeps them where that tab
@@ -1711,26 +1712,26 @@ mod tests {
         let ps = Listing::of(std::sync::Arc::new(Listed { at: listed_at, lines: vec![PsLine { pid: 1, ppid: 0, tty: "??".into(), cpu: None, command: "launchd".into() }] }));
         reader.let_go = reader.let_go_now(&Look { seen: &seen, since: 0, now: listed_at + 5_000, ps });
         assert_eq!(reader.held(&path, &th), Some(false));
-        assert!(crate::board::codex_tasks(&th, reader.held(&path, &th), None, listed_at + 5_000).is_empty());
+        assert!(session::codex_tasks(&th, reader.held(&path, &th), None, listed_at + 5_000).is_empty());
         // Loaded again by a process that started since, it runs none of the earlier one's, as
         // its own `/ps` lists none of them; one that process starts is listed.
         let name = path.file_name().unwrap().to_os_string();
         let reloaded: HashMap<OsString, i64> = [(name.clone(), listed_at + 20_000)].into();
         let again = ThreadInfo { last_ts: listed_at + 30_000, ..th.clone() };
-        assert!(crate::board::codex_tasks(&again, Some(true), reloaded.get(&name).copied(), listed_at + 40_000).is_empty());
+        assert!(session::codex_tasks(&again, Some(true), reloaded.get(&name).copied(), listed_at + 40_000).is_empty());
         let mut later = again.clone();
         later.terminals.running.push(background::LeftRunning { id: "55001".into(), at: listed_at + 30_000, command: "npm test -- --watch".into(), ended: None });
-        let shown: Vec<String> = crate::board::codex_tasks(&later, Some(true), reloaded.get(&name).copied(), listed_at + 40_000).into_iter().map(|t| t.id).collect();
+        let shown: Vec<String> = session::codex_tasks(&later, Some(true), reloaded.get(&name).copied(), listed_at + 40_000).into_iter().map(|t| t.id).collect();
         assert_eq!(shown, ["55001"]);
         // Held all along by the process that ran it, it runs.
-        assert_eq!(crate::board::codex_tasks(&th, Some(true), Some(listed_at - 3_600_000), listed_at).len(), 1);
+        assert_eq!(session::codex_tasks(&th, Some(true), Some(listed_at - 3_600_000), listed_at).len(), 1);
         // Taken up after that by a process already running before it started (the app's
         // app-server taking up a thread a terminal UI ran): the look that found it held by none
         // says the terminal wasn't that process's.
         reader.note_holders(std::slice::from_ref(&name), [(name.clone(), vec![(700, listed_at - 3_600_000)])].into(), listed_at + 30_000);
         assert_eq!(reader.terminals_since(&path), Some(listed_at));
-        assert!(crate::board::codex_tasks(&th, Some(true), reader.terminals_since(&path), listed_at + 40_000).is_empty());
-        let shown: Vec<String> = crate::board::codex_tasks(&later, Some(true), reader.terminals_since(&path), listed_at + 40_000).into_iter().map(|t| t.id).collect();
+        assert!(session::codex_tasks(&th, Some(true), reader.terminals_since(&path), listed_at + 40_000).is_empty());
+        let shown: Vec<String> = session::codex_tasks(&later, Some(true), reader.terminals_since(&path), listed_at + 40_000).into_iter().map(|t| t.id).collect();
         assert_eq!(shown, ["55001"]);
         // One with neither an open turn nor a terminal isn't looked at, and stands as held.
         let quiet = ThreadInfo { terminals: background::Terminals::default(), ..th.clone() };
@@ -1788,7 +1789,7 @@ mod tests {
         assert_eq!(reader.terminals_since(&path), Some(20_000));
         let left = |id: &str, at: i64| background::LeftRunning { id: id.into(), at, command: "npm run dev".into(), ended: None };
         let th = ThreadInfo { terminals: background::Terminals { running: vec![left("19957", 8_000), left("55001", 25_000)], ..Default::default() }, ..Default::default() };
-        let shown: Vec<String> = crate::board::codex_tasks(&th, Some(true), reader.terminals_since(&path), 40_000).into_iter().map(|t| t.id).collect();
+        let shown: Vec<String> = session::codex_tasks(&th, Some(true), reader.terminals_since(&path), 40_000).into_iter().map(|t| t.id).collect();
         assert_eq!(shown, ["55001"], "the terminal UI's is gone, the app-server's own runs");
         // The same app-server still holding it later moves nothing on.
         reader.note_holders(&names, [(name.clone(), vec![(20, 1_000)])].into(), 40_000);
@@ -1802,7 +1803,7 @@ mod tests {
         reader.note_holders(&x, [(x[0].clone(), vec![(40, 3_000)])].into(), 40_000);
         assert_eq!(reader.terminals_since(&quiet), Some(10_000));
         let resumed = ThreadInfo { terminals: background::Terminals { running: vec![left("77001", 25_000)], ..Default::default() }, ..Default::default() };
-        assert_eq!(crate::board::codex_tasks(&resumed, Some(true), reader.terminals_since(&quiet), 50_000).len(), 1);
+        assert_eq!(session::codex_tasks(&resumed, Some(true), reader.terminals_since(&quiet), 50_000).len(), 1);
         // Let go of, it's as of the look that finds it so: nothing started one since.
         reader.note_holders(&names, HashMap::new(), 50_000);
         assert_eq!(reader.terminals_since(&path), Some(50_000));

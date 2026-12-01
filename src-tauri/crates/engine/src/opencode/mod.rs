@@ -4,6 +4,8 @@
 //! they're waiting on. Permission and question requests never reach the database, so they come
 //! from the service alone. See .claude/rules/opencode.md.
 
+pub mod session;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -1195,7 +1197,7 @@ impl crate::harness::Reader for Reader {
                 let key = Session::key_for(Harness::Opencode, &account.name, &r.id);
                 let latest_here = latest.get(r.directory.as_str()) == Some(&r.id.as_str());
                 let terminal = terminal_for(&self.terminals, r, latest_here).map(|t| t.pid);
-                let mut s = crate::board::opencode_session(account, r, live, terminal, look.seen.seen_at(&key), look.now);
+                let mut s = session::opencode_session(account, r, live, terminal, look.seen.seen_at(&key), look.now);
                 // Archived in OpenCode, or here until it's active again.
                 s.archived |= look.archived_here(&key, s.last_activity);
                 s

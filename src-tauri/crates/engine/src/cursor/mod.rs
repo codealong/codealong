@@ -14,6 +14,7 @@ mod located;
 mod app;
 mod asks;
 mod cli_chats;
+pub mod session;
 mod usage;
 
 pub use app::{chat_mode, read_app_chats, AutoRun, Call};
@@ -525,7 +526,7 @@ fn quiet_in_terminals<'a>(chats: &[Chat], account: &str, held: impl Fn(&str) -> 
         .iter()
         .filter(|c| c.cli && now - c.last_updated >= PROMPT_QUIET_MS)
         .filter_map(|c| {
-            let p = held(&c.id).filter(|p| crate::board::cursor_turn_under_way(c, p, now))?;
+            let p = held(&c.id).filter(|p| session::cursor_turn_under_way(c, p, now))?;
             Some((c.id.clone(), Session::key_for(Harness::Cursor, account, &c.id), p.pid, PathBuf::from(c.cwd.as_deref()?)))
         })
         .collect()
@@ -659,7 +660,7 @@ impl crate::harness::Reader for Reader {
         rows.iter()
             .map(|c| {
                 let key = Session::key_for(Harness::Cursor, &account.name, &c.id);
-                let mut s = crate::board::cursor_session(account, c, self.held(&c.id), self.prompt_of(c).as_ref(), self.app_running, look.seen.seen_at(&key), look.now);
+                let mut s = session::cursor_session(account, c, self.held(&c.id), self.prompt_of(c).as_ref(), self.app_running, look.seen.seen_at(&key), look.now);
                 s.archived |= look.archived_here(&key, s.last_activity);
                 s.mode = chat_mode(c, self.auto_run.get(&account.name).unwrap_or(&AutoRun::default()));
                 s.model = c.model.as_deref().map(|m| model_name(m, &self.names));
@@ -1907,7 +1908,7 @@ mod tests {
         println!("{} chats ({app_ms} ms for the app's), the app {}running, {} command line processes", chats.len(), if app_running { "" } else { "not " }, procs.len());
         let now = crate::util::now_ms();
         for c in &chats {
-            let s = crate::board::cursor_session(&account, c, None, None, app_running, 0, now);
+            let s = session::cursor_session(&account, c, None, None, app_running, 0, now);
             println!("{:8} {:3} {:40} {:50} | {} | {:?} {:?}", format!("{:?}", s.status), if c.cli { "cli" } else { "app" }, one_line(&s.title, 40), one_line(&s.cwd, 50), one_line(s.excerpt.as_deref().unwrap_or(""), 60), s.model, s.branch);
         }
         let newest = chats.iter().find(|c| !c.cli).expect("an app chat");

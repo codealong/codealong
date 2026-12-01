@@ -33,6 +33,7 @@ mod questions;
 mod registry;
 mod routes;
 mod seed;
+pub mod session;
 mod shells;
 mod side;
 mod signin;
