@@ -58,11 +58,11 @@ describe('Reply place switcher dropdown (both directions)', () => {
     const moved: Array<{ key: string; place: string }> = [];
     engine.answer('switch_session_place', (args: unknown) => {
       moved.push(args as { key: string; place: string });
-      return { message: 'Resumed “CMMC LVL 1” in Ghostty.', opened: false };
+      return { message: 'Resumed “Fix parser” in Ghostty.', opened: false };
     });
     const s = fx.session({
-      key: 'claude:claude:cmmc',
-      title: 'CMMC LVL 1',
+      key: 'claude:claude:s1',
+      title: 'Fix parser',
       harness: 'claude',
       account: 'claude',
       status: 'needs',
@@ -94,7 +94,7 @@ describe('Reply place switcher dropdown (both directions)', () => {
     await settle();
 
     expect(moved).toEqual([{ key: s.key, place: 'terminal' }]);
-    expect(host.querySelector('.ca-composer-note')?.textContent).toContain('Resumed “CMMC LVL 1” in Ghostty.');
+    expect(host.querySelector('.ca-composer-note')?.textContent).toContain('Resumed “Fix parser” in Ghostty.');
     unmount();
   });
 

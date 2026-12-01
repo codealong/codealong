@@ -64,6 +64,15 @@ describe('switchPlace rules', () => {
     const approval = fx.session({ hosted: true, live: true, status: 'needs', need: 'approval' });
     expect(switchPlacesFor(approval, claudeAccount)?.busy).toBe('once you’ve answered it');
 
+    // Session whose turn ended on a background command that has stalled: matches harness::turn_running
+    // (not busy, since the turn itself ended and only background work remains).
+    const stalledBg = fx.session({ hosted: true, live: true, status: 'needs', stalledSince: 1_000, background: 'npm run dev' });
+    expect(switchPlacesFor(stalledBg, claudeAccount)?.busy).toBeNull();
+
+    // Session stalled mid-turn (no background command): still busy until turn ends.
+    const stalledTurn = fx.session({ hosted: true, live: true, status: 'needs', stalledSince: 1_000 });
+    expect(switchPlacesFor(stalledTurn, claudeAccount)?.busy).toBe('once its turn ends');
+
     // Terminal session idle: switchable to Codealong, Background, Claude app.
     const inTerminal = fx.session({ live: true, surface: 'cli', pid: 123, status: 'idle' });
     const termSwitch = switchPlacesFor(inTerminal, claudeAccount, { kind: 'typed', app: 'Ghostty' });

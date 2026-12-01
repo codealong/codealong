@@ -4,7 +4,7 @@
 // dropdown (SessionReply.tsx / SessionAgent.tsx `BoxPlace`) and the session's menu (menus.ts).
 
 import { shortOf } from './devices';
-import { closable, waitsInBackground, waitsOnYou } from './lanes';
+import { closable, stuckMidTurn, waitsInBackground, waitsOnYou } from './lanes';
 import { resumeAccount } from './start';
 import type { Session, StartAccount, StartPlace, Way } from './types';
 
@@ -44,7 +44,11 @@ export function switchPlacesFor(s: Session, account: StartAccount | undefined, w
   if (!current) return null;
   const places = resumeAccount(account).places;
   if (!places.some((p) => p.place !== current)) return null;
-  const busy = s.live && !waitsInBackground(s) && (s.status === 'working' || !!s.stalledSince) ? 'once its turn ends' : waitsOnYou(s) ? 'once you’ve answered it' : null;
+  // Matches `harness::turn_running`: not busy when the turn already ended with only background
+  // work left running (including a background command that stalled with `status: 'needs'`).
+  const leftRunning = s.background != null || (s.agents?.length ?? 0) > 0 || s.running?.yours === true;
+  const turnRunning = s.live && ((s.status === 'working' && !waitsInBackground(s)) || (!leftRunning && stuckMidTurn(s)));
+  const busy = turnRunning ? 'once its turn ends' : waitsOnYou(s) ? 'once you’ve answered it' : null;
   return { current, places, busy };
 }
 

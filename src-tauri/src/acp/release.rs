@@ -53,7 +53,10 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         let account = h.account.clone();
         let id = h.id.clone();
         let remembered = h.remembered;
-        let close = if h.loaded { st.agents.get(&account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() } else { None };
+        // Gate on `h.held` (as `delete_held` does), not `h.loaded`: a failed `session/close` or
+        // `delete_held` clears `loaded` while keeping `held = true`, so a retry still closes the
+        // session in the adapter instead of dropping it locally while the adapter holds it.
+        let close = if h.held { st.agents.get(&account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() } else { None };
         if close.is_some() {
             // Taken out of the process under the same lock a send or delete takes, so nothing
             // races into the session while `session/close` is in flight.
@@ -201,6 +204,43 @@ mod tests {
 
         assert!(release(key, Harness::Claude).unwrap());
         assert!(!state().sessions.contains_key(key));
+
+        state().agents.remove(acct);
+        drop(ag);
+    }
+
+    #[test]
+    fn release_retries_session_close_after_transient_failure() {
+        let acct = "test-rel-retry-claude";
+        let key = "claude:test-rel-retry-claude:r1";
+        let log_dir = store::test_dir("acp-release-retry");
+        let calls = log_dir.join("calls.log");
+        let script = format!(
+            r#"n=0; while read line; do n=$((n+1)); printf '%s\n' "$line" >> '{}'; id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p'); if [ "$n" -eq 1 ]; then printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"temporary busy"}}}}\n' "$id"; else printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"; fi; done"#,
+            calls.display()
+        );
+        let ag = fake_agent(acct, json!({ "sessionCapabilities": { "close": {} } }), &script);
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(key.into(), Hosted { account: acct.into(), id: "r1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() });
+        }
+
+        // First attempt fails: session stays in map with held = true and deleting = false.
+        let err = release(key, Harness::Claude).unwrap_err().to_string();
+        assert!(err.contains("temporary busy"), "{err}");
+        {
+            let st = state();
+            let h = st.sessions.get(key).expect("session stays hosted after failed close");
+            assert!(h.held);
+            assert!(!h.deleting);
+        }
+
+        // Second attempt must still send `session/close` and succeed.
+        assert!(release(key, Harness::Claude).unwrap());
+        assert!(!state().sessions.contains_key(key));
+        let sent = std::fs::read_to_string(&calls).unwrap();
+        assert_eq!(sent.lines().filter(|l| l.contains("\"session/close\"")).count(), 2, "{sent}");
 
         state().agents.remove(acct);
         drop(ag);
