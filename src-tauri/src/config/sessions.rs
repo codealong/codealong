@@ -2,6 +2,28 @@
 //! whether a session it starts is shown as it starts (`show_started`).
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+/// What Codealong does when an agent asks to move its own session to another account
+/// (`codealong session handoff me --to <account>` or `--mcp <service>`): `ask` (default) waits
+/// for you to confirm in the session before moving; `move` moves it once its turn ends, unless
+/// moving would escalate permissions, which always asks you first.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentMove {
+    #[default]
+    Ask,
+    Move,
+}
+
+impl AgentMove {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AgentMove::Ask => "ask",
+            AgentMove::Move => "move",
+        }
+    }
+}
 
 /// Sets `[sessions] show_started` in config.toml and keeps everything else as written. The file
 /// is read under its lock (`update`) and written as Settings writes it (`with_config`), so a

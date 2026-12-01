@@ -517,11 +517,15 @@ pub(crate) fn run_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
 }
 
 /// Action entry for `actions::HANDOFF` (`codealong session handoff`): checks agent `--keep`
-/// requirement, flagged-session fork blocks, boundary groups, and `--dry-run` before running.
+/// requirement, flagged-session fork blocks, `--mcp` resolution, boundary groups, usage-limit
+/// exhaustion, and `--dry-run`. Agent self-moves without `--keep` are deferred until the current
+/// turn finishes (`agentmove.rs`), either moving automatically or prompting the user per
+/// `[sessions] agent_move` (always prompting when moving would escalate permissions).
 pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std::result::Result<Config, String>, key: &str, p: crate::actions::params::Handoff, from: &crate::actions::From) -> std::result::Result<serde_json::Value, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let board = engine.board();
     crate::actions::ensure_fork_not_blocked(&board, key, from)?;
+    let self_move = !p.dry_run && !p.keep && matches!(from, crate::actions::From::Command(Some(caller)) if caller == key);
     if !p.dry_run && !p.keep {
         if let crate::actions::From::Command(Some(caller)) = from {
             if caller != key {
@@ -530,21 +534,108 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         }
     }
     let cfg = load_cfg()?;
-    let (s, source_acct) = find(&board, &cfg, key).map_err(words)?;
-    source_acct.ensure_on().map_err(words)?;
-    let target = resolve_target(&cfg, s, source_acct, &p.account).map_err(words)?;
-    if matches!(from, crate::actions::From::Command(_) | crate::actions::From::Device) {
-        let qualifies = crate::signin::current(target, now_ms(), crate::signin::Ask::IfStale).qualifies();
-        if !crate::boundary::may_send(&cfg, &source_acct.name, &target.name, qualifies) {
-            return Err(format!("“{}” is in a boundary group that {} isn't in (or whose sign-in doesn't qualify), so its conversation can't be handed off there.", s.title, target.name));
+    let (s, source_acct, _lane, cwd) = session_home(&board, &cfg, key).map_err(words)?;
+    let check_boundary = matches!(from, crate::actions::From::Command(_) | crate::actions::From::Device);
+    let check_exhausted = !p.dry_run && matches!(from, crate::actions::From::Command(Some(_)));
+    let now = now_ms();
+
+    let (target_name, resolved_model, mcp_service) = if let Some(mcp_query) = p.mcp.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        let pick = crate::agentmove::resolve_mcp_target(&board, &cfg, s, source_acct, mcp_query, p.model.as_deref(), check_boundary, check_exhausted, now).map_err(words)?;
+        (pick.account, pick.model, Some(pick.service))
+    } else {
+        let target = resolve_target(&cfg, s, source_acct, &p.account).map_err(words)?;
+        if check_boundary {
+            let qualifies = crate::signin::current(target, now, crate::signin::Ask::IfStale).qualifies();
+            if !crate::boundary::may_send(&cfg, &source_acct.name, &target.name, qualifies) {
+                return Err(format!("“{}” is in a boundary group that {} isn't in (or whose sign-in doesn't qualify), so its conversation can't be handed off there.", s.title, target.name));
+            }
         }
-    }
-    let ask = Ask { account: p.account, model: p.model, effort: p.effort, place: p.place, prompt: p.prompt, keep: p.keep };
+        if check_exhausted {
+            if let Some(out) = crate::exhausted::check(&board, &cfg, &target.name, p.model.as_deref(), now) {
+                let noun = crate::exhausted::limit_noun(out.meter.as_deref());
+                return Err(format!("{} is at its {noun} (resets in {}).", target.name, crate::exhausted::in_words(out.resets_at - now)));
+            }
+        }
+        (target.name.clone(), p.model, None)
+    };
+
+    let ask = Ask { account: target_name, model: resolved_model, effort: p.effort, place: p.place, prompt: p.prompt, keep: p.keep };
     if p.dry_run {
         return serde_json::to_value(preview(&board, &cfg, key, &ask).map_err(words)?).map_err(|e| format!("{e:#}"));
     }
+    if self_move {
+        let target = resolve_target(&cfg, s, source_acct, &ask.account).map_err(words)?;
+        let home = crate::util::home();
+        let native = uses_native_move(s, target, &ask);
+        if native {
+            native_place(s, target, ask.place, &home).map_err(words)?;
+        } else {
+            resolve_place(target, ask.place, &home).map_err(words)?;
+        }
+        let target_harness = of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str()).to_string();
+        let escalates = crate::agentmove::escalates_to(s, source_acct, target, &cwd);
+        let needs_confirm = crate::agentmove::needs_confirmation(cfg.sessions.agent_move, escalates);
+        let (id, at) = crate::agentmove::new_id();
+        let for_mcp = mcp_service.as_deref().map(|svc| format!(" for {svc}")).unwrap_or_default();
+        let message = if needs_confirm && escalates {
+            format!(
+                "Asked your user to confirm moving “{}” to {} ({target_harness}){for_mcp} once this turn ends — {} skips permission prompts where this session doesn't, so your user must confirm first. Explain briefly why you want to move and end your turn without starting more work.",
+                s.title, target.name, target.name
+            )
+        } else if needs_confirm {
+            format!(
+                "Asked your user to confirm moving “{}” to {} ({target_harness}){for_mcp} once this turn ends. Explain briefly why you want to move and end your turn without starting more work.",
+                s.title, target.name
+            )
+        } else {
+            format!(
+                "Will move “{}” to {} ({target_harness}){for_mcp} once this turn ends. Wrap up briefly for your user and end your turn without starting more work.",
+                s.title, target.name
+            )
+        };
+        crate::agentmove::enqueue(crate::agentmove::MoveRequest {
+            id,
+            session: key.to_string(),
+            source_account: source_acct.name.clone(),
+            target_account: target.name.clone(),
+            target_harness: target_harness.clone(),
+            model: ask.model,
+            effort: ask.effort,
+            place: ask.place,
+            prompt: ask.prompt,
+            mcp: mcp_service.clone(),
+            escalates,
+            native,
+            needs_confirm,
+            at,
+        });
+        return Ok(serde_json::json!({
+            "deferred": true,
+            "needsConfirmation": needs_confirm,
+            "escalates": escalates,
+            "targetAccount": target.name,
+            "targetHarness": target_harness,
+            "mcp": mcp_service,
+            "mode": if native { "native" } else { "handoff" },
+            "message": message,
+        }));
+    }
     let started = run_move_or_handoff(engine, &cfg, key, ask, from)?;
     serde_json::to_value(started).map_err(|e| format!("{e:#}"))
+}
+
+/// Executes a previously queued self-move (`agentmove.rs`), either automatically once the turn
+/// ended or after the user confirmed it in Codealong.
+pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, req: &crate::agentmove::MoveRequest, from: &crate::actions::From) -> std::result::Result<Started, String> {
+    let ask = Ask {
+        account: req.target_account.clone(),
+        model: req.model.clone(),
+        effort: req.effort.clone(),
+        place: req.place,
+        prompt: req.prompt.clone(),
+        keep: false,
+    };
+    run_move_or_handoff(engine, cfg, &req.session, ask, from)
 }
 
 fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, ask: Ask, from: &crate::actions::From) -> std::result::Result<Started, String> {

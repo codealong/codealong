@@ -15,7 +15,7 @@ import { REUSE_STATE, REUSE_WORDS } from '../reusable';
 import { groupReviewWords, reviewsRunIn } from '../review';
 import { type Field, mineOf, offerWords, pullRequestsFor, repoChoices, reviewsEverywhere, reviewsFor, type Reviews, sourceOf, type Source, teamFileOf, withOwn, withPullRequests, withRepo, withReviews, without, PULL_REQUESTS_OFF } from '../repoSettings';
 import { BUFFER, modelName, withGroupRenamed, withLists } from '../start';
-import type { AtLogin, CalendarStatus, ChromeProfile, Config, ConfigView, EmblemKind, EmblemsCfg, ExperimentalCfg, GroupMemberCfg, Lane, Mcp, NewTerminal, NudgeAbout, OwnReviewsCfg, Profile, ProjectCfg, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, ReviewStart, ReviewSubmit, RoutingCfg, RoutingGroup, RoutingGroupCfg, RoutingStrategy, SessionsCfg, ShortcutStatus, SignIn, SoundsCfg, StartAccount, TeamCfg, TeamFile, Theme, TmuxUse, ToolDisplay, Training, Usage, Verdict, VoiceCfg, WhenLimited } from '../types';
+import type { AgentMove, AtLogin, CalendarStatus, ChromeProfile, Config, ConfigView, EmblemKind, EmblemsCfg, ExperimentalCfg, GroupMemberCfg, Lane, Mcp, NewTerminal, NudgeAbout, OwnReviewsCfg, Profile, ProjectCfg, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, ReviewStart, ReviewSubmit, RoutingCfg, RoutingGroup, RoutingGroupCfg, RoutingStrategy, SessionsCfg, ShortcutStatus, SignIn, SoundsCfg, StartAccount, TeamCfg, TeamFile, Theme, TmuxUse, ToolDisplay, Training, Usage, Verdict, VoiceCfg, WhenLimited } from '../types';
 import { outsideMembers } from '../boundary';
 import { choices, decisionsOf, forGroup, forProject, JEV, modelsOf, provider, PROVIDERS } from '../decisions';
 import { AccountsSection } from './AccountsSection';
@@ -120,6 +120,11 @@ function hibernateOptions(current: number): { id: number; label: string }[] {
 const WHEN_LIMITED: { id: WhenLimited; label: string; says: string }[] = [
   { id: 'suggest', label: 'Suggest a move', says: 'The session says which account has room, with a button that moves it there to carry on.' },
   { id: 'move', label: 'Move it', says: 'Codealong moves it to the account with room as soon as it stops, and it carries on there: in a new terminal, or as a background job if it was one.' },
+];
+
+const AGENT_MOVE: { id: AgentMove; label: string; says: string }[] = [
+  { id: 'ask', label: 'Ask me first', says: 'Codealong asks you to confirm in the session before moving it to the other account.' },
+  { id: 'move', label: 'Move it', says: 'Codealong moves the session once its turn ends without asking, unless the other account skips permission prompts where this session doesn’t, which always asks you first.' },
 ];
 
 interface SettingsDialogProps {
@@ -953,6 +958,7 @@ function LimitsField({ cfg, disabled, onSave }: PaneProps) {
   const resumesAny = sessions.resume_for_any_session ?? true;
   const resumesForPrs = sessions.resume_for_pr_news ?? true;
   const hibernateAfter = sessions.hibernate_after ?? 0;
+  const agentMove: AgentMove = sessions.agent_move ?? 'ask';
   const saveSessions = (change: Partial<SessionsCfg>) => void onSave({ ...cfg, sessions: { ...sessions, ...change } });
   return (
     <fieldset className="ca-settings-fields" disabled={disabled}>
@@ -966,6 +972,13 @@ function LimitsField({ cfg, disabled, onSave }: PaneProps) {
         <Seg className="ca-settings-theme" label="When a session hits its usage limit" options={WHEN_LIMITED} value={value} onPick={(id) => id !== value && void onSave({ ...cfg, limits: { ...limits, when_hit: id } })} />
         <small>
           {WHEN_LIMITED.find((w) => w.id === value)?.says} It goes to another account of its agent ({agents}) that has room by its meters and by what its own sessions last heard. The first reply there reads the whole conversation again, since a prompt cache is an account’s own.
+        </small>
+      </div>
+      <div className="ca-field">
+        <span>When an agent asks to move its session</span>
+        <Seg className="ca-settings-theme" label="When an agent asks to move its session" options={AGENT_MOVE} value={agentMove} onPick={(id) => id !== agentMove && saveSessions({ agent_move: id })} />
+        <small>
+          {AGENT_MOVE.find((m) => m.id === agentMove)?.says} Applies when an agent runs codealong session handoff me to switch accounts (for an MCP server or connector on another account, say). Respects boundary groups and usage limits.
         </small>
       </div>
       <label className="ca-field ca-settings-check">

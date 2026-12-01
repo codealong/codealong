@@ -269,6 +269,11 @@ impl crate::harness::Adapter for ClaudeCode {
         registry.is_some() && live_mode(ctx.account, s, registry.as_ref()).as_deref() == Some("bypassPermissions")
     }
 
+    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path) -> bool {
+        let cmd = account.command.as_deref().unwrap_or("");
+        mode::starting_mode(&account.home_path(), cwd, &mode::words(cmd)).as_deref() == Some("bypassPermissions")
+    }
+
     fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {
         match record(self, ctx, s) {
             // A prompt with nothing back for it may have been taken back since it was read, so it
@@ -326,6 +331,7 @@ impl crate::harness::Adapter for ClaudeCode {
                 terminal: None,
                 exiting: false,
                 dialog: false,
+                move_to: None,
             });
         }
         // Another session's message it holds for you: its dialog comes before any call made
@@ -348,7 +354,7 @@ impl crate::harness::Adapter for ClaudeCode {
         // Not every prompt has "Yes, and always allow" as its second choice, and a 2 pressed at
         // one without it is something else, so Always isn't offered in a terminal.
         let plan = call.text == PLAN;
-        Some(crate::harness::Pending { id: call.id.clone().unwrap_or_default(), label: call.text, input: call.input, cannot, always: false, no_once: false, plan, message: false, from_key: None, always_rule: None, questions: Vec::new(), terminal: None, exiting: false, dialog: false })
+        Some(crate::harness::Pending { id: call.id.clone().unwrap_or_default(), label: call.text, input: call.input, cannot, always: false, no_once: false, plan, message: false, from_key: None, always_rule: None, questions: Vec::new(), terminal: None, exiting: false, dialog: false, move_to: None })
     }
 
     /// A held message denied is dropped while the turn goes on (held.rs), an exit's question
@@ -2006,6 +2012,7 @@ fn app_pending(ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<c
         terminal: None,
         exiting: false,
         dialog: false,
+        move_to: None,
     })
 }
 
@@ -2060,6 +2067,7 @@ fn held_pending(ctx: &crate::harness::Ctx, s: &crate::model::Session, held: &Hel
         terminal: None,
         exiting: false,
         dialog: false,
+        move_to: None,
     }
 }
 
@@ -2187,6 +2195,7 @@ fn job_pending(a: &ClaudeCode, ctx: &crate::harness::Ctx, s: &crate::model::Sess
         terminal: None,
         exiting: false,
         dialog: false,
+        move_to: None,
     })
 }
 

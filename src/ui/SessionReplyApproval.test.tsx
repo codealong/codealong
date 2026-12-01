@@ -108,4 +108,31 @@ describe('Reply approval box on another device', () => {
     expect(button?.textContent).toContain('Answer in Rex');
     unmount();
   });
+
+  it('shows Move and Deny with an escalation warning for an agent self-move confirmation', async () => {
+    const movePending: Pending = {
+      id: 'move-1',
+      label: 'Move to work-claude for Slack',
+      input: 'Check #eng-ops in Slack for the outage thread',
+      cannot: null,
+      moveTo: { account: 'work-claude', harness: 'Claude Code', mcp: 'Slack', escalates: true, native: true },
+    };
+    engine.answer('session_pending', () => movePending);
+    engine.answer('session_way', () => ({ kind: 'typed', app: 'Rex' }));
+    const { host, unmount } = renderReply(waiting({ key: 'claude:personal:local-1', harness: 'claude', account: 'personal' }));
+    await settle();
+    await settle();
+
+    const box = host.querySelector('.ca-composer.is-approval');
+    expect(box?.querySelector('.ca-approval-head')?.textContent).toContain('Move to work-claude for Slack');
+    expect(box?.querySelector('.ca-approval-plan')?.textContent).toContain('Check #eng-ops in Slack');
+    const note = box?.querySelector('.ca-composer-note');
+    expect(note?.classList.contains('is-error')).toBe(true);
+    expect(note?.textContent).toContain('work-claude skips permission prompts');
+    const buttons = [...(box?.querySelectorAll('.ca-composer-foot button') ?? [])].map((b) => b.textContent?.trim());
+    expect(buttons.some((b) => b?.includes('Deny'))).toBe(true);
+    expect(buttons.some((b) => b?.includes('Move'))).toBe(true);
+    expect(buttons.some((b) => b?.includes('Always'))).toBe(false);
+    unmount();
+  });
 });

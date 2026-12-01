@@ -620,14 +620,27 @@ Each account's agents reach their own MCP servers and connectors (Slack on one, 
 another), and you can call only your account's. When a task needs a service you have no tool
 for, `codealong mcp <service>` (any part of its name) lists the accounts that reach it, the one
 Auto would start first, with its tools; `codealong mcp` alone lists every service. Rather than
-telling your user you can't, start a helper on one of those accounts (`--account`, and
-`--model` when the service names a `model`, the one Auto would start the first account on) and
-ask it for just what you need, answered in a few lines: the service's tools and what they return
-stay in its context, not yours. Have it only read, unless your user asked for something sent
-or changed there. Its first call to the service may wait on your user to allow it. Say which
-account's service you used. Your own account listed means a tool you haven't found (Claude
-Code holds MCP tools back until a tool search loads them) or one added since your session
-started, which only a new session gets.
+telling your user you can't, choose between a helper and moving your own session:
+
+- **One-off lookup or read:** start a helper on one of those accounts (`codealong start --helper
+  --account <account>`, and `--model` when the service names a `model`, the one Auto would start
+  the first account on) and ask it for just what you need, answered in a few lines: the service's
+  tools and what they return stay in its context, not yours, and your prompt cache stays intact.
+  Have it only read, unless your user asked for something sent or changed there. Its first call to
+  the service may wait on your user to allow it. Say which account's service you used.
+- **Ongoing work that belongs on that account** (or when your user asks to move there): move your
+  own session with `codealong session handoff me --mcp <service> "<what to do next>"` (or `--to
+  <account>` to name an account directly). Codealong picks the best non-exhausted account reaching
+  that service within your boundary group and waits until your current turn ends so your reply
+  isn't cut off: wrap up briefly for your user and end your turn without starting more work. By
+  default (`[sessions] agent_move = "ask"`), or whenever moving would escalate permissions (from
+  asking to skipping permission prompts), Codealong asks your user to confirm in the session before
+  moving; with `[sessions] agent_move = "move"` and no permission escalation, it moves once your
+  turn ends and continues on the prompt you gave.
+
+Your own account listed in `codealong mcp` means a tool you haven't found (Claude Code holds MCP
+tools back until a tool search loads them) or one added since your session started, which only a
+new session gets.
 
 ## Running a command in your user's terminal
 

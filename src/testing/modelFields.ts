@@ -1229,6 +1229,7 @@ export type RoutingGroupCfg = Holds<Same<
 >>;
 
 export type SessionsCfg = Holds<Same<
+  | "agent_move"
   | "block_flagged_sessions"
   | "continue_after_network_error"
   | "continue_after_restart"
@@ -1286,6 +1287,15 @@ export type ModeSwitched = Holds<Same<
   Names<Types.ModeSwitched>
 >>;
 
+export type MoveAsk = Holds<Same<
+  | "account"
+  | "escalates"
+  | "harness"
+  | "mcp"
+  | "native",
+  Names<Types.MoveAsk>
+>>;
+
 export type Pending = Holds<Same<
   | "always"
   | "alwaysRule"
@@ -1297,6 +1307,7 @@ export type Pending = Holds<Same<
   | "input"
   | "label"
   | "message"
+  | "moveTo"
   | "noOnce"
   | "plan"
   | "questions"

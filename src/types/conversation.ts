@@ -192,6 +192,19 @@ export interface Pending {
    *  make auto mode the default, a command's list): `questions` has the one question, whose
    *  choices are all it takes, picked there as you'd pick one, and Deny presses Escape there. */
   dialog?: boolean;
+  /** It's the session's own agent asking to move the session to another account
+   *  (`codealong session handoff me`): `input` is its next-step prompt when given, Allow moves it
+   *  there, and Deny keeps it on its current account. */
+  moveTo?: MoveAsk | null;
+}
+
+/** Where a session's agent asks to move it (`Pending.moveTo`). */
+export interface MoveAsk {
+  account: string;
+  harness: string;
+  mcp?: string | null;
+  escalates?: boolean;
+  native?: boolean;
 }
 
 /** A question an agent asks you, with choices to pick from. */

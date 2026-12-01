@@ -1625,19 +1625,26 @@ function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, 
   const plan = !!pending.plan;
   const message = !!pending.message;
   const run = pending.terminal ?? null;
+  const moveTo = pending.moveTo ?? null;
   const says = run
     ? `In a new ${run.app} tab in ${run.cwd}, as you, outside any sandbox`
-    : pending.noOnce
-      ? pending.always
-        ? 'Its agent allows calls like this only from now on'
-        : 'Its agent offers no way to allow this'
-      : null;
-  const denies = plan ? 'Keep it planning, or write below what to change' : run ? 'Tell it no, or write below what to do instead' : message ? 'Drop it: its sender is told it was declined' : s.hosted || pending.noOnce ? 'Tell it no, and it carries on' : 'Stop the turn, or write below what to do instead';
-  const allows = run ? 'Run it: what it prints goes back to its agent' : message ? 'Give it to the session as that session’s message' : plan ? 'Approve the plan' : 'Allow this call once';
+    : moveTo
+      ? moveTo.escalates
+        ? `${moveTo.account} skips permission prompts (this session doesn’t). ${moveTo.native ? 'Carries the conversation over.' : `Hands off to ${moveTo.harness} with a brief and transcript.`}`
+        : moveTo.native
+          ? `Carries the full conversation over to ${moveTo.account}`
+          : `Hands off to ${moveTo.account} (${moveTo.harness}) with a brief and full transcript`
+      : pending.noOnce
+        ? pending.always
+          ? 'Its agent allows calls like this only from now on'
+          : 'Its agent offers no way to allow this'
+        : null;
+  const denies = plan ? 'Keep it planning, or write below what to change' : run ? 'Tell it no, or write below what to do instead' : moveTo ? 'Stay on this account, or write below what to do instead' : message ? 'Drop it: its sender is told it was declined' : s.hosted || pending.noOnce ? 'Tell it no, and it carries on' : 'Stop the turn, or write below what to do instead';
+  const allows = run ? 'Run it: what it prints goes back to its agent' : moveTo ? `Move this session to ${moveTo.account}` : message ? 'Give it to the session as that session’s message' : plan ? 'Approve the plan' : 'Allow this call once';
   return (
     <div className="ca-composer is-approval">
       <div className="ca-approval-head">
-        <Icon name={run ? 'terminal' : message ? 'message-circle' : plan ? 'list-check' : 'alert'} size={14} />
+        <Icon name={run ? 'terminal' : moveTo ? (moveTo.escalates ? 'alert' : 'arrow-up-right') : message ? 'message-circle' : plan ? 'list-check' : 'alert'} size={14} />
         {run ? (
           <span>Run in your terminal</span>
         ) : plan ? (
@@ -1648,9 +1655,9 @@ function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, 
           </span>
         )}
       </div>
-      {pending.input && pending.input !== pending.label && (plan || message ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
+      {pending.input && pending.input !== pending.label && (plan || message || moveTo ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
       <div className="ca-composer-foot">
-        <span className={cx('ca-composer-note', note?.error && 'is-error')}>{busy ? 'Answering…' : (note?.text ?? says)}</span>
+        <span className={cx('ca-composer-note', (note?.error || (!note?.text && moveTo?.escalates)) && 'is-error')}>{busy ? 'Answering…' : (note?.text ?? says)}</span>
         <Button size="sm" kbd={['⌘', '⌫']} disabled={busy} title={denies} onClick={() => answer('deny')}>
           Deny
         </Button>
@@ -1661,7 +1668,7 @@ function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, 
         )}
         {!pending.noOnce && (
           <Button variant="primary" size="sm" icon="check" kbd={['⌘', '⏎']} disabled={busy} title={allows} onClick={() => answer('allow')}>
-            {message ? 'Deliver' : 'Allow'}
+            {moveTo ? 'Move' : message ? 'Deliver' : 'Allow'}
           </Button>
         )}
       </div>

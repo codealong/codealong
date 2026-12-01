@@ -170,6 +170,20 @@ pub fn settle_agent_seen(s: &mut Session) {
     }
 }
 
+/// Lays an agent's pending account-move confirmation (`agentmove.rs`) over its session once the
+/// turn it asked in has ended: it needs you for that confirmation, unless the session is archived,
+/// already running another turn, or moved on since the ask (`agent_seen_spent`).
+pub fn apply_move_ask(s: &mut Session, at: i64, ready_at: i64, label: String) {
+    if s.archived || s.status == Status::Working || agent_seen_spent(s, at) {
+        return;
+    }
+    s.status = Status::Needs;
+    s.status_since = Some(ready_at);
+    s.excerpt = Some(label);
+    s.stalled_since = None;
+    s.asks = false;
+}
+
 /// What a session helps (`Session::helper`): the session whose agent started it as a helper
 /// (origins.json, with whether that session is told what it does), while the board has that
 /// session, or the PR whose automatic review it is (reviews.json). A helper whose session is gone
