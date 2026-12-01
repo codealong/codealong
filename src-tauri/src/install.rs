@@ -414,8 +414,7 @@ pub(crate) fn of_a_session(name: &str) -> bool {
 
 /// The SSH agent launchd gives apps, where a shell may point SSH_AUTH_SOCK at another.
 fn launchd_ssh_agent() -> Option<String> {
-    let out = std::process::Command::new("/bin/launchctl").args(["getenv", "SSH_AUTH_SOCK"]).output().ok()?;
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
+    crate::os::system::launchd_env("SSH_AUTH_SOCK")
 }
 
 fn writable(dir: &Path) -> bool {

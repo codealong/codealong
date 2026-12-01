@@ -1478,7 +1478,7 @@ const USAGE_TIMEOUT: Duration = Duration::from_secs(30);
 /// file is there. Reads no secret.
 fn signed_in(home: &Path) -> bool {
     home.parent().is_some_and(|p| p.join(TOKEN_FILE).is_file())
-        || procs::run("/usr/bin/security", &["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT], None, KEYCHAIN_TIMEOUT).is_ok()
+        || crate::os::secrets::keychain_has(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT)
 }
 
 /// Where `agy` logs a usage read: one file, written over each time. Left to itself, each run
@@ -1606,7 +1606,7 @@ const TELEMETRY_AGENT: &str = concat!("User-Agent: codealong/", env!("CARGO_PKG_
 /// never does, and never writes the item): go-keyring's `go-keyring-base64:` (or `-encoded:`,
 /// hex) and JSON `{token: {access_token, expiry}, …}`. None when it's missing or has expired.
 fn access_token() -> Option<Result<String, &'static str>> {
-    let raw = procs::run("/usr/bin/security", &["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"], None, KEYCHAIN_TIMEOUT).ok()?;
+    let raw = crate::os::secrets::keychain_read(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT)?;
     let raw = raw.trim();
     let bytes = match (raw.strip_prefix("go-keyring-base64:"), raw.strip_prefix("go-keyring-encoded:")) {
         (Some(b64), _) => data_encoding::BASE64.decode(b64.as_bytes()).ok(),

@@ -123,6 +123,70 @@ pub fn load_average() -> f64 {
     if n >= 1 { l[0] } else { 0.0 }
 }
 
+/// Puts text on the OS clipboard, for a way in that leaves it to someone to paste.
+pub fn copy_clipboard(text: &str) -> anyhow::Result<()> {
+    let timeout = std::time::Duration::from_secs(5);
+    match super::current() {
+        super::Os::MacOs => crate::procs::run_stdin("/usr/bin/pbcopy", &[], text, timeout).map(|_| ()),
+        super::Os::Linux => {
+            if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                crate::procs::run_stdin("wl-copy", &[], text, timeout).map(|_| ())
+            } else {
+                crate::procs::run_stdin("xclip", &["-selection", "clipboard"], text, timeout)
+                    .or_else(|_| crate::procs::run_stdin("xsel", &["--clipboard", "--input"], text, timeout))
+                    .map(|_| ())
+            }
+        }
+        super::Os::Windows => crate::procs::run_stdin("clip.exe", &[], text, timeout).map(|_| ()),
+    }
+}
+
+/// An environment variable launchd gives GUI apps on macOS (`launchctl getenv`); None elsewhere.
+pub fn launchd_env(name: &str) -> Option<String> {
+    if !super::is_macos() {
+        return None;
+    }
+    let out = crate::procs::run("/bin/launchctl", &["getenv", name], None, std::time::Duration::from_secs(3)).ok()?;
+    Some(out.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod common_tests {
+    use super::*;
+    use crate::os::{as_if, Os};
+
+    #[test]
+    fn copy_clipboard_routes_by_os() {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = seen.clone();
+        crate::procs::stand_in::set(Some(Box::new(move |program, args, input, _| {
+            log.borrow_mut().push((program.to_string(), args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), input.unwrap_or("").to_string()));
+            Ok(String::new())
+        })));
+        as_if(Os::MacOs, || copy_clipboard("hello mac")).unwrap();
+        as_if(Os::Windows, || copy_clipboard("hello win")).unwrap();
+        crate::procs::stand_in::set(None);
+        let seen = seen.borrow();
+        assert_eq!(seen[0], ("/usr/bin/pbcopy".into(), vec![], "hello mac".into()));
+        assert_eq!(seen[1], ("clip.exe".into(), vec![], "hello win".into()));
+    }
+
+    #[test]
+    fn launchd_env_only_runs_on_macos() {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = seen.clone();
+        crate::procs::stand_in::set(Some(Box::new(move |program, args, _, _| {
+            log.borrow_mut().push(format!("{program} {}", args.join(" ")));
+            Ok("/tmp/ssh.sock\n".into())
+        })));
+        assert_eq!(as_if(Os::Linux, || launchd_env("SSH_AUTH_SOCK")), None);
+        assert_eq!(as_if(Os::Windows, || launchd_env("SSH_AUTH_SOCK")), None);
+        assert_eq!(as_if(Os::MacOs, || launchd_env("SSH_AUTH_SOCK")).as_deref(), Some("/tmp/ssh.sock"));
+        crate::procs::stand_in::set(None);
+        assert_eq!(*seen.borrow(), ["/bin/launchctl getenv SSH_AUTH_SOCK"]);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

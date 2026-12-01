@@ -24,6 +24,7 @@
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 compile_error!("Codealong runs on macOS, Linux and Windows.");
 
+pub mod app_info;
 pub mod background;
 pub mod dirs;
 pub mod exits;
