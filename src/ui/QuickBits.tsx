@@ -2,7 +2,8 @@
 // list's rows): what it asks when it's set to listen, the row that starts (Listen now's, or the
 // new session's), the todos the session is for, and the notes under them.
 
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { hideQuick, showQuick } from '../api';
 import { CODEALONG_PROJECT, type improveWords } from '../improve';
 import { deviceLabel } from '../devices';
 import { CALMER_CHORD, loadSentence, type Calmer } from '../machineLoad';
@@ -165,5 +166,22 @@ export function QuickNotes({ error, info, improveNote, addCodealongProject, calm
         </p>
       )}
     </>
+  );
+}
+
+/** The panel folded while it holds a prompt you haven't sent and another window has the keyboard
+ *  (quick.rs `put_aside`): the prompt's first line, where the card's top was, over every app. A
+ *  click opens the panel again as you left it, as its shortcut does; × puts it away, and ↑ in the
+ *  box brings the prompt back later, as any draft. */
+export function QuickFold({ chip, words, shortcut }: { chip: RefObject<HTMLDivElement | null>; words: string; shortcut: string | null }) {
+  return (
+    <div ref={chip} className="ca-quick-fold">
+      <button type="button" className="ca-quick-fold-open" title="Go on with your prompt" onClick={() => void showQuick({ keep: true })}>
+        <Icon name="pencil" size={14} />
+        <span className="ca-quick-fold-words">{words}</span>
+        {shortcut && <span className="ca-quick-hotkey">{shortcut}</span>}
+      </button>
+      <Button variant="ghost" size="sm" icon="x" aria-label="Put away" title="Put away: ↑ in the panel brings it back (esc)" onClick={() => void hideQuick()} />
+    </div>
   );
 }

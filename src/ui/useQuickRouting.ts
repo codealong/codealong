@@ -1,0 +1,208 @@
+// Jev quick-panel routing controller: debounces `routeQuick` calls, caches answers per open,
+// filters suggestions matching the start row, tracks duplicate-work notes, and logs routing
+// outcomes (routelog.rs).
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { noteRoute, routeQuick } from '../api';
+import { suggestRows, type Row } from '../quickRows';
+import { errorText } from '../report';
+import { alreadyOnWords, duplicateOf, routeChoice, routeDone, sameStart, startAgentOf, suggestionWords, toSessionSuggestion, worthRouting, type StartFacts, type Suggestion } from '../route';
+import { onModelWords, ownModels, type ChosenStart, type ModelOption } from '../start';
+import type { Board, Lane, Route, RouteChoice, RouteNote, StartAccount, StartPlace } from '../types';
+import { useTallest } from './useTallest';
+
+/** How long typing has to pause before what's typed goes to Jev. */
+const ROUTE_AFTER_MS = 350;
+
+export interface QuickRoutingArgs {
+  board: Board | null;
+  current: string;
+  query: string;
+  text: string;
+  routePrompt: string;
+  todo: boolean;
+  talking: boolean;
+  chatting: boolean;
+  deviceNow: string | null;
+  now: number;
+  isolatesIn: string[];
+  startLane: Lane | null;
+  inNewWorktree: boolean;
+  account: string | null;
+  modelNow: string | null;
+  effortNow: string | null;
+  placeNow: StartPlace | null;
+  harnessMakesWorktree: boolean;
+  models: ModelOption[];
+  places: StartAccount['places'];
+  onModel: string;
+  terminalName: string;
+  choiceForAgent: (suggestedAgent: string | undefined, overWorktree: boolean, only?: string[] | null, at?: Lane | null) => ChosenStart | null;
+}
+
+export function useQuickRouting(args: QuickRoutingArgs) {
+  const {
+    board,
+    current,
+    text,
+    routePrompt,
+    todo,
+    talking,
+    chatting,
+    deviceNow,
+    now,
+    isolatesIn,
+    startLane,
+    inNewWorktree,
+    account,
+    modelNow,
+    effortNow,
+    placeNow,
+    harnessMakesWorktree,
+    models,
+    places,
+    onModel,
+    terminalName,
+    choiceForAgent,
+  } = args;
+
+  // Jev's answers by project and text, so going back to what you typed doesn't ask again. Each
+  // open starts afresh: sessions come and go.
+  const routes = useRef(new Map<string, Route>());
+
+  // Not while it's being said: the words change until the key comes up. On General chat a prompt
+  // starts a chat, with no worktree for Jev to weigh, so it isn't asked and the start row leads.
+  const routeFor = board?.decisions?.quick_panel && !todo && !talking && !chatting && worthRouting(routePrompt) ? `${current}\n${routePrompt}` : null;
+  const [routed, setRouted] = useState<{ for: string; route: Route } | null>(null);
+  const [routeError, setRouteError] = useState<{ for: string; message: string } | null>(null);
+
+  useEffect(() => {
+    if (!routeFor) {
+      // Nothing goes to Jev now, so the last answer stands in for no later one.
+      setRouted(null);
+      return;
+    }
+    const cached = routes.current.get(routeFor);
+    if (cached) {
+      setRouted({ for: routeFor, route: cached });
+      return;
+    }
+    let live = true;
+    const at = routeFor.indexOf('\n');
+    const id = window.setTimeout(() => {
+      routeQuick(routeFor.slice(0, at), routeFor.slice(at + 1))
+        .then((r) => {
+          routes.current.set(routeFor, r);
+          if (live) setRouted({ for: routeFor, route: r });
+        })
+        .catch((e: unknown) => live && setRouteError({ for: routeFor, message: errorText(e) }));
+    }, ROUTE_AFTER_MS);
+    return () => {
+      live = false;
+      window.clearTimeout(id);
+    };
+  }, [routeFor]);
+
+  const route = routeFor && routed?.for === routeFor ? routed.route : null;
+  const routeProblem = routeFor && routeError?.for === routeFor ? routeError.message : null;
+  const routing = !!routeFor && !route && !routeProblem;
+  // While the next answer is worked out, the last one's suggestions in this project stay where
+  // they are, dimmed and doing nothing: they were for what you'd typed before. Taking them away at
+  // every key moved every row under them twice each time typing paused.
+  const lastRoute = routing && routed && routed.for.slice(0, routed.for.indexOf('\n')) === current ? routed.route : null;
+  // Where the place a suggested start opens in moves the session out of the main checkout: that
+  // of the agent Jev's starts go to (route.ts `startAgentOf`), else the start row's. Kept by what
+  // the checkouts are, not by the list, which is a new one at each render when the place has none.
+  const isolatedFor = (r: Route | null) => {
+    const to = r ? startAgentOf(r) : {};
+    const c = to.agent ? choiceForAgent(to.agent, false, to.needs?.accounts) : null;
+    return (c ? c.isolatesIn : isolatesIn).join('\n');
+  };
+  const isolated = isolatedFor(route);
+  const lastIsolated = isolatedFor(lastRoute);
+  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated), [board, route, deviceNow, isolated]);
+  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated), [board, lastRoute, deviceNow, lastIsolated]);
+
+  /** Whether a suggested start makes a new worktree, as `start` makes it: only where its account
+   *  makes worktrees and the worktree isn't for chats. */
+  const startsTree = (sg: Suggestion & { kind: 'start' }) => {
+    const c = choiceForAgent(sg.agent, sg.newWorktree, sg.needs?.accounts, sg.lane);
+    return (c ? c.makesWorktree : harnessMakesWorktree) && !sg.lane.startsChats && sg.newWorktree;
+  };
+  // A start Jev suggests that would start just what the start row does is left out: the start row
+  // says how likely Jev thinks it is, and ⏎ goes to it when that start led. What a suggested
+  // start starts is what `start` makes of it.
+  const startRowFacts: StartFacts | null = startLane ? { laneId: startLane.id, newWorktree: inNewWorktree, account, model: modelNow, effort: effortNow, place: placeNow } : null;
+  const isStartRow = (sg: Suggestion) => {
+    if (sg.kind !== 'start' || !startRowFacts) return false;
+    const c = choiceForAgent(sg.agent, sg.newWorktree, sg.needs?.accounts, sg.lane);
+    return sameStart({ laneId: sg.lane.id, newWorktree: startsTree(sg), account: c ? c.account : account, model: c ? c.modelNow : modelNow, effort: c ? c.effortNow : effortNow, place: c ? c.placeNow : placeNow }, startRowFacts);
+  };
+  const startRowSuggested = jevSuggested.find((r) => isStartRow(r.s))?.s ?? null;
+  const startLeads = (!!jevSuggested[0] && isStartRow(jevSuggested[0].s)) || (chatting && !todo && worthRouting(routePrompt));
+  const suggested = jevSuggested.filter((r) => !isStartRow(r.s));
+  const lastSuggested = jevLastSuggested.filter((r) => !isStartRow(r.s));
+
+  // What Jev said beyond where it goes: a session that may already be on it.
+  const duplicate = board ? duplicateOf(route, board) : null;
+  const alreadyOn = alreadyOnWords(duplicate);
+
+  // The Suggested group is there while what's typed goes to Jev, and only grows meanwhile: an
+  // answer with fewer suggestions than the last leaves room where they were, so the rows under it
+  // stay put. It lets go once what's typed no longer goes to Jev. Laid out before where the rows
+  // sit is compared, below.
+  const suggestedGroup = useTallest<HTMLDivElement>();
+
+  /** Keeps what you did with what you typed beside what Jev suggested for it, to measure how often
+   *  its first suggestion is what you did (routelog.rs). Only for what went to Jev. */
+  const noteDone = (did: RouteChoice, via: RouteNote['via']) => {
+    if (!routeFor) return;
+    const at = routeFor.indexOf('\n');
+    const note = { project: routeFor.slice(0, at), text: routeFor.slice(at + 1), suggested: route ? jevSuggested.map((r) => logged(routeChoice(r.s), r.s)) : null, did, via };
+    // A note that isn't kept only leaves this one out of the measure; the engine says why as a
+    // notice when the file won't take it.
+    noteRoute(note).catch(() => {});
+  };
+
+  /** A suggestion's start as `start` makes it, in a new worktree or not (`startsTree`), so a
+   *  start from the new session's row compares with it. */
+  const logged = (c: RouteChoice, sg: Suggestion): RouteChoice => (sg.kind === 'start' ? { ...c, newWorktree: startsTree(sg) } : c);
+
+  /** What a row did, for the routing log: the new session's row is noted as it starts. Its
+   *  menu's items that take what's typed are noted as they run (`rowMenu`). */
+  const noteRow = (row: Row, alt: boolean) => {
+    if (row.kind === 'suggest') noteDone(logged(routeDone(row.s, alt), row.s), 'suggested');
+    else if (row.kind === 'session') noteDone(row.group === 'sendto' ? routeDone(toSessionSuggestion(row.lane, row.session, 0), alt) : { kind: 'open', target: row.session.key }, row.group === 'sendto' ? 'send-to' : 'found');
+    else if (row.kind === 'todo' || row.kind === 'pr' || row.kind === 'review') noteDone({ kind: 'other', target: null }, 'found');
+  };
+
+  /** A suggestion's row: what ⏎ does, and where. */
+  const describe = (sg: Suggestion) => {
+    const sgChoice = sg.kind === 'start' ? choiceForAgent(sg.agent, sg.newWorktree, sg.needs?.accounts, sg.lane) : null;
+    const sgAccount = sgChoice ? sgChoice.account : account;
+    const sgPlace = sgChoice ? sgChoice.placeNow : placeNow;
+    const sgMakesWorktree = (sgChoice ? sgChoice.makesWorktree : harnessMakesWorktree) && !sg.lane.startsChats;
+    const sgOnModel = sgChoice ? onModelWords(sgChoice.startsOn, sgChoice.effortWord, ownModels(sgChoice.accountInfo, models)) : onModel;
+    const sgBehind = (sgChoice ? sgChoice.places : places).find((p) => p.place === 'background')?.behind ?? false;
+    return suggestionWords(sg, { now, text, account: sgAccount, onModel: sgOnModel, place: sgPlace, makesWorktree: sgMakesWorktree, terminal: terminalName, behind: sgBehind, duplicate });
+  };
+
+  return {
+    routes,
+    routeFor,
+    route,
+    routeProblem,
+    routing,
+    lastRoute,
+    startsTree,
+    startRowSuggested,
+    startLeads,
+    suggested,
+    lastSuggested,
+    alreadyOn,
+    suggestedGroup,
+    noteDone,
+    noteRow,
+    describe,
+  };
+}

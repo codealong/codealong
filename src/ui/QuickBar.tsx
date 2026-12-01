@@ -1,0 +1,409 @@
+// Bottom picker bar of the quick panel: Machine, Repo, Worktree, and Agent chips plus their
+// Picker menus, folder-path lookup, and AgentFoot (effort/place/default controls).
+
+import { useEffect, useMemo, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { addFolder } from '../api';
+import { deviceLabel } from '../devices';
+import { tildePath } from '../format';
+import { keysIn } from '../platform';
+import { GENERAL_CHAT, folderChoices, folderStart, repoKey, repoWorktrees, startLaneIn, worktreeName, type RepoChoice } from '../quick';
+import type { PickerKind } from '../quickKeys';
+import { errorText } from '../report';
+import { REUSE_STATE } from '../reusable';
+import { autoGroupIn, keepPlaceFor, keptAt, newWorktreeDetail, newWorktreeTitle, placeStep, type AgentOption, type AutoPick, type Choice, type ModelOption } from '../start';
+import type { Board, DeviceView, DevicesView, Harness, Lane, ProjectSummary, RoutingGroup, StartAccount, StartOptions, StartPlace, Usage } from '../types';
+import { useFolderLook } from '../useFolderLook';
+import { AgentFoot } from './AgentMenu';
+import { Picker, filterWords, matches, type PickerSection } from './Picker';
+import { HERE, NEW_WORKTREE, REPO, addsTo, anotherFolderOption, chatOption, folderOptions, machineMenu, namedWorktreeOption, newWorktreeOption, repoOption, repoSections, worktreeMenu } from './pickerOptions';
+import { Icon } from './primitives';
+import { agentMenuSections, placeIcon } from './StartControls';
+
+/** What Auto does when it starts a session, on its line in the agent menu. */
+const AUTO_STARTS =
+  `Starts an account of the first account’s harness while one has room (or from Auto’s routing group in Settings › Automation), else another. Among them, the one whose weekly limit resets soonest, so its room isn't lost, ` +
+  `else the one whose fullest limit is least full, on its own default model; when that model's own limit is nearly used, on the next best. ` +
+  `An account at its usage cap (90% by default) has no room. Decided when you start.`;
+
+export interface QuickBarProps {
+  board: Board | null;
+  devices: DevicesView | null;
+  macs: DeviceView[];
+  deviceNow: string | null;
+  deviceInfo: DeviceView | null;
+  current: string;
+  projects: ProjectSummary[];
+  listen: boolean;
+  picker: PickerKind | null;
+  setPicker: Dispatch<SetStateAction<PickerKind | null>>;
+  togglePicker: (k: PickerKind) => void;
+  stepsPlace: boolean;
+  setStepsPlace: (v: boolean) => void;
+  refocus: () => void;
+  lanes: Lane[];
+  allLanes: Lane[];
+  chatLane: Lane | null;
+  lane: Lane | null;
+  laneId: string | null;
+  laneIdNow: RefObject<string | null>;
+  setLaneId: (id: string | null) => void;
+  repoList: RepoChoice[];
+  repoNow: RepoChoice | null;
+  pinnedWorktrees: string[] | undefined;
+  adding: { name: string; from: string | null; laneId: string | null } | null;
+  addingNow: { name: string; from: string | null; laneId: string | null } | null;
+  setAdding: Dispatch<SetStateAction<{ name: string; from: string | null; laneId: string | null } | null>>;
+  addTurn: RefObject<number>;
+  dropAdding: () => void;
+  newWorktree: boolean;
+  setNewWorktree: (v: boolean) => void;
+  inNewWorktree: boolean;
+  makesWorktree: boolean;
+  harnessMakesWorktree: boolean;
+  codealongMakesWorktree: boolean;
+  isolatesIn: string[];
+  accounts: StartAccount[];
+  routingGroups: RoutingGroup[];
+  models: ModelOption[];
+  efforts: { id: string; label: string }[];
+  pick: AutoPick | null;
+  agents: AgentOption[];
+  agentNow: string | null;
+  autoFor: boolean;
+  accountInfo: StartAccount | undefined;
+  harness: Harness | null;
+  places: StartAccount['places'];
+  placeNow: StartPlace | null;
+  placeShown: StartAccount['places'][number] | undefined;
+  effortModel: string | null;
+  effortShown: string | null;
+  choice: Choice | null;
+  optionsForStart: StartOptions | null;
+  usage: Usage[];
+  now: number;
+  showOn: boolean;
+  flipShow: (on: boolean) => void;
+  agentChip: { label: string; detail?: string | null };
+  pickAgentLine: (id: string) => void;
+  pickPlace: (p: StartPlace) => void;
+  stepEffort: (delta: -1 | 1) => void;
+  pickEffort: (e: string | null) => void;
+  keepPlace: (names: string[], p: StartPlace) => void;
+  toDevice: (d: string | null, laneTo?: string | null) => void;
+  setError: (e: string | null) => void;
+}
+
+export function QuickBar(props: QuickBarProps) {
+  const {
+    board,
+    devices,
+    macs,
+    deviceNow,
+    deviceInfo,
+    current,
+    projects,
+    listen,
+    picker,
+    setPicker,
+    togglePicker,
+    stepsPlace,
+    setStepsPlace,
+    refocus,
+    lanes,
+    allLanes,
+    chatLane,
+    lane,
+    laneId,
+    laneIdNow,
+    setLaneId,
+    repoList,
+    repoNow,
+    pinnedWorktrees,
+    adding,
+    addingNow,
+    setAdding,
+    addTurn,
+    dropAdding,
+    newWorktree,
+    setNewWorktree,
+    inNewWorktree,
+    makesWorktree,
+    harnessMakesWorktree,
+    codealongMakesWorktree,
+    isolatesIn,
+    accounts,
+    routingGroups,
+    models,
+    efforts,
+    pick,
+    agents,
+    agentNow,
+    autoFor,
+    accountInfo,
+    harness,
+    places,
+    placeNow,
+    placeShown,
+    effortModel,
+    effortShown,
+    choice,
+    optionsForStart,
+    usage,
+    now,
+    showOn,
+    flipShow,
+    agentChip,
+    pickAgentLine,
+    pickPlace,
+    stepEffort,
+    pickEffort,
+    keepPlace,
+    toDevice,
+    setError,
+  } = props;
+
+  // A folder's path typed in the repo menu is looked up as it's typed; an answer goes only
+  // with what was typed for it. Another Mac's folders aren't this one's to look in
+  // (useFolderLook.ts).
+  const { folderTyped, setFolderTyped, typingFolder, looked } = useFolderLook(picker, deviceNow);
+  // A folder added comes onto the board in a moment, and is picked from then.
+  useEffect(() => {
+    if (adding?.laneId && board?.lanes.some((l) => l.id === adding.laneId)) setAdding(null);
+  }, [adding, board?.lanes, setAdding]);
+
+  // Where a pick in the repo menu would start, under the repo's name.
+  const startsInRepo = (repoLanes: Lane[]) => {
+    if (newWorktree && makesWorktree) return 'New worktree';
+    const l = startLaneIn(repoLanes, false, isolatesIn);
+    return l ? `${worktreeName(l)}${l.origin !== 'main' && l.reuse ? `, ${REUSE_STATE[l.reuse].toLowerCase()}` : ''}` : '';
+  };
+  // A worktree's name or branch typed where it names no repo lists the worktrees it names, so
+  // one you know by name is a pick away from here too.
+  const typedWords = filterWords(folderTyped);
+  const namesRepo = typedWords.length === 0 || repoList.some((r) => matches(repoOption(r, ''), typedWords));
+  const repoMenuSections: PickerSection[] = typingFolder
+    ? looked
+      ? [{ key: 'folder', options: folderOptions(folderChoices(looked, current, projects.map((p) => p.name)), folderTyped, board?.lanes ?? []) }]
+      : []
+    : [
+        // First, so a long list of repos doesn't hide them: a chat in no project, and a folder
+        // the list doesn't have.
+        { key: 'elsewhere', options: [...(chatLane ? [chatOption(chatLane.id)] : []), ...(deviceNow ? [] : [anotherFolderOption(folderStart(board?.lanes ?? []))])] },
+        ...repoSections(repoList, (r) => startsInRepo(r.lanes)),
+        ...(namesRepo ? [] : [{ key: 'worktrees', head: 'Worktrees', options: lanes.map(namedWorktreeOption) }]),
+      ];
+  const repoValue = lane ? (lane.startsChats ? lane.id : `${REPO}${repoKey(lane)}`) : null;
+
+  // The worktree menu: the repo's, its main checkout first, then where new work starts, the ones
+  // that hold other work folded away (quick.ts `repoWorktrees`). Listening makes no worktree.
+  const inRepo = repoNow ? repoWorktrees(repoNow.lanes, pinnedWorktrees ?? []) : null;
+  const worktreeSections: PickerSection[] = inRepo
+    ? worktreeMenu(inRepo, inRepo.from && !listen ? newWorktreeOption(newWorktreeDetail(harnessMakesWorktree, placeNow, harness, worktreeName(inRepo.from), codealongMakesWorktree), newWorktreeTitle(harnessMakesWorktree, placeNow, harness, codealongMakesWorktree), !harnessMakesWorktree) : null)
+    : [];
+
+  /** A worktree picked, or a folder typed in the repo menu: added to the project its row says,
+   *  then picked once the board has it. */
+  const pickWorktree = (id: string) => {
+    setPicker(null);
+    refocus();
+    const turn = ++addTurn.current;
+    const project = addsTo(id);
+    if (project === undefined || !looked) {
+      setAdding(null);
+      setLaneId(id);
+      return;
+    }
+    const name = looked.name;
+    const from = laneId;
+    setAdding({ name, from, laneId: null });
+    setError(null);
+    // The answer picks the folder only while nothing else has been picked since.
+    const ours = () => addTurn.current === turn;
+    addFolder(looked.typed, project)
+      .then((added) => {
+        if (!ours()) return;
+        if (laneIdNow.current !== from) {
+          setAdding(null);
+          return;
+        }
+        setLaneId(added);
+        setAdding({ name, from, laneId: added });
+      })
+      .catch((e: unknown) => {
+        if (!ours()) return;
+        setAdding(null);
+        setError(errorText(e));
+      });
+  };
+
+  /** A repo picked in its menu: where new work starts in it, as the place picked has it now or
+   *  later (`lane`; New worktree, while it's on, is made from the repo's checkout for it as the
+   *  session starts). */
+  const pickRepo = (id: string) => {
+    const r = id.startsWith(REPO) ? repoList.find((x) => x.key === id.slice(REPO.length)) : undefined;
+    if (!r) {
+      // A chat, a worktree named by what's typed, or a folder to add: just there, a worktree
+      // picked by name being where it starts.
+      if (!id.startsWith('folder:')) setNewWorktree(false);
+      pickWorktree(id);
+      return;
+    }
+    setPicker(null);
+    refocus();
+    dropAdding();
+    setLaneId(id);
+  };
+
+  /** A worktree picked in the repo's menu, or New worktree: on over the worktree picked, which
+   *  it starts in once it's off or the account makes none (`startLane`). */
+  const pickInRepo = (id: string) => {
+    if (id !== NEW_WORKTREE) {
+      setNewWorktree(false);
+      pickWorktree(id);
+      return;
+    }
+    setPicker(null);
+    refocus();
+    setNewWorktree(true);
+  };
+
+  const agentSections: PickerSection[] = useMemo(
+    () => agentMenuSections(agents, accounts, pick, usage, models, now, agentNow, AUTO_STARTS, routingGroups, allLanes),
+    [agents, accounts, pick, usage, models, now, agentNow, routingGroups, allLanes],
+  );
+
+  const pickAgent = (id: string) => {
+    pickAgentLine(id);
+    setPicker(null);
+    refocus();
+  };
+
+  // Where it runs is for this start alone; Make default keeps it as its accounts' own (on this Mac).
+  const keepers = choice && placeNow && !deviceNow ? keepPlaceFor(choice, accounts, placeNow, routingGroups, autoGroupIn(optionsForStart, lane?.project)) : [];
+  const agentFoot = (
+    <AgentFoot
+      effort={{ efforts, value: effortShown, onPick: pickEffort, harness, model: effortModel, takesEffort: (accountInfo?.efforts?.length ?? 0) > 0 }}
+      place={{
+        places,
+        value: placeNow,
+        onPick: pickPlace,
+        stepped: stepsPlace,
+        usual: keepers.length > 0 && placeNow ? { kept: keptAt(keepers, accounts, placeNow), whose: keepers.length === 1 ? keepers[0] : 'their', onKeep: () => keepPlace(keepers, placeNow) } : undefined,
+        shows: { on: showOn, onFlip: flipShow },
+      }}
+    />
+  );
+
+  const deviceSections: PickerSection[] = useMemo(() => (devices ? machineMenu(devices, macs, board?.lanes ?? [], board?.load, current, now) : []), [devices, macs, board?.lanes, board?.load, current, now]);
+  const pickDevice = (id: string) => toDevice(id === HERE ? null : id);
+
+  return (
+    <div className="ca-quick-bar">
+      {macs.length > 0 && !listen && (
+        <div className="ca-quick-pick">
+          <button type="button" data-picker-trigger className="ca-quick-chip" title={keysIn(deviceInfo ? `On ${deviceInfo.name}\nMachine (⌘D)` : 'Machine (⌘D)')} aria-haspopup="dialog" aria-expanded={picker === 'device'} onClick={() => togglePicker('device')}>
+            {deviceInfo ? <i className={`ca-labeldot is-${deviceInfo.color}`} aria-hidden="true" /> : <Icon name="device-desktop" size={14} />}
+            <span>{deviceInfo ? deviceLabel(deviceInfo.name) : 'This machine'}</span>
+            <Icon name="chevron-down" size={12} />
+          </button>
+          {picker === 'device' && (
+            <Picker
+              sections={deviceSections}
+              value={deviceNow ?? HERE}
+              placeholder="Machine"
+              onPick={pickDevice}
+              onClose={() => {
+                setPicker(null);
+                refocus();
+              }}
+            />
+          )}
+        </div>
+      )}
+      <div className="ca-quick-pick">
+        <button type="button" data-picker-trigger className="ca-quick-chip" title={keysIn(addingNow ? `Adding ${addingNow.name}…` : lane ? `${lane.startsChats ? 'A general chat, in a folder of its own: no repo, no project' : `${lane.repo}, in ${lane.project}`}\nRepo (⌘T)` : 'Repo (⌘T)')} disabled={lanes.length === 0 && !chatLane} aria-haspopup="dialog" aria-expanded={picker === 'repo'} onClick={() => togglePicker('repo')}>
+          <Icon name={addingNow ? 'folder-plus' : lane?.startsChats ? 'message-circle' : 'folder'} size={14} />
+          <span>{addingNow ? addingNow.name : lane ? (lane.startsChats ? GENERAL_CHAT : lane.repo) : 'No repo'}</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
+        {picker === 'repo' && (
+          <Picker
+            sections={repoMenuSections}
+            value={repoValue}
+            placeholder={deviceNow ? 'Repo, or a worktree by name' : 'Repo, a worktree by name, or a folder’s path'}
+            empty={typingFolder ? 'Looking for it…' : undefined}
+            onPick={pickRepo}
+            onFilter={setFolderTyped}
+            onClose={() => {
+              setPicker(null);
+              refocus();
+            }}
+          />
+        )}
+      </div>
+      {lane && repoNow && !addingNow && (
+        <div className="ca-quick-pick">
+          <button type="button" data-picker-trigger className="ca-quick-chip" title={keysIn(`${inNewWorktree ? newWorktreeTitle(true, placeNow, harness, codealongMakesWorktree) : tildePath(lane.path)}\nWorktree (⌘B)`)} aria-haspopup="dialog" aria-expanded={picker === 'worktree'} onClick={() => togglePicker('worktree')}>
+            <Icon name={inNewWorktree ? 'plus' : 'branch'} size={14} />
+            <span>{inNewWorktree ? 'New worktree' : worktreeName(lane)}</span>
+            <Icon name="chevron-down" size={12} />
+          </button>
+          {picker === 'worktree' && (
+            <Picker
+              sections={worktreeSections}
+              value={inNewWorktree ? NEW_WORKTREE : lane.id}
+              placeholder="Worktree or branch"
+              onPick={pickInRepo}
+              onClose={() => {
+                setPicker(null);
+                refocus();
+              }}
+            />
+          )}
+        </div>
+      )}
+      {listen && <span className="ca-quick-listen-on">Its session starts on the account Settings › Experimental names for meetings.</span>}
+      <div className="ca-quick-pick ca-quick-agent" hidden={listen}>
+        <button
+          type="button"
+          data-picker-trigger
+          className="ca-quick-chip"
+          title={keysIn('Account, model, effort (⌘L) and where it runs (⌘O)')}
+          disabled={accounts.length === 0}
+          aria-haspopup="dialog"
+          aria-expanded={picker === 'agent'}
+          onClick={() => {
+            setStepsPlace(false);
+            togglePicker('agent');
+          }}
+        >
+          <Icon name={autoFor ? 'sparkles' : 'user'} size={14} />
+          <span>{agentChip.label}</span>
+          {agentChip.detail && <span className="ca-quick-chip-detail">{agentChip.detail}</span>}
+          {placeShown && places.length > 1 && (
+            <span className="ca-quick-chip-place">
+              <Icon name={placeIcon(placeShown.place)} size={13} />
+              {placeShown.label}
+            </span>
+          )}
+          <Icon name="chevron-down" size={12} />
+        </button>
+        {picker === 'agent' && (
+          <Picker
+            className="is-wide"
+            sections={agentSections}
+            value={agentNow}
+            placeholder="Account or model"
+            onPick={pickAgent}
+            onClose={() => {
+              setPicker(null);
+              refocus();
+            }}
+            foot={agentFoot}
+            onStep={stepsPlace && places.length > 1 ? (delta) => { const p = placeStep(places, placeNow, delta); if (p) pickPlace(p); } : efforts.length > 0 ? stepEffort : undefined}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
