@@ -55,7 +55,8 @@ export function typesCommands(way: Way | null | undefined): boolean {
  *  goes on where its place chip says (`resuming`), else in a terminal. */
 export function replyPlaceholder(s: Session, terminal: string, way?: Way | null, resuming?: { place: StartPlace; behind: boolean } | null): string {
   const to = s.asks ? `Answer ${s.account}` : `Send to ${s.account}`;
-  if (s.hosted) return s.status === 'working' || (s.status === 'needs' && !boxAnswers(s)) ? `${to}: it takes this after its current turn` : to;
+  // A turn that ended on a reply asking you something is over: this starts the next one.
+  if (s.hosted) return s.status === 'working' || (s.status === 'needs' && needOf(s) !== 'reply' && !boxAnswers(s)) ? `${to}: it takes this after its current turn` : to;
   // One working only on what its turn left in the background sits at its prompt: this starts a turn.
   const working = s.status === 'working' && !waitsInBackground(s) ? ': it takes this in as it works' : stuckMidTurn(s) ? ': it takes this once the step it’s stuck on ends' : '';
   switch (way?.kind) {

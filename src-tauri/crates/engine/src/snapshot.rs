@@ -957,6 +957,7 @@ fn handoff_plan(args: &Args, rest: &[String]) -> Done {
         place,
         prompt,
         keep: args.has("--keep"),
+        withdrew: None,
     };
     let cfg = config::current().map_err(failed)?;
     let board = board_now().board();

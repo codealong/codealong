@@ -95,7 +95,12 @@ under `src-tauri/src/`.
   transcript into `<target home>/projects/<project dir>/<new id>.jsonl` itself, every line's
   `sessionId` rewritten and a `custom-title` line added where it has none, and claude-agent-acp
   takes it up with `session/resume` (`claude/start.rs` `copy_transcript_for_account`, `acp::adopt`;
-  written from the code, not checked against a Claude Code version).
+  written from the code, not checked against a Claude Code version). The copy is the transcript as
+  it stands: a session waiting on a permission request ends on that call without its result, and
+  the request lives on in the original's adapter after the move archives it (seen 2026-12-01: the
+  copy showed the call as waiting with nothing to answer, while an Allow on the archived original
+  would still have run it). So a move withdraws a waiting request first, as Stop does, and tells
+  the copy the call never ran (`handoff.rs` `stop_to_move`, `WITHDREW`).
 - `--model`'s aliases (2.1.282) and the account's `settings.json` `model` a start goes on without
   it: `claude/start.rs` (`MODELS`, `default_model`); it takes a full name too (`claude/mod.rs`
   `offers_model`). Quote it when typing it: zsh reads `fable[1m]` as a file pattern ("no matches

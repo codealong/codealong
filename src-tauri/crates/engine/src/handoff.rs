@@ -100,6 +100,51 @@ pub struct Ask {
     pub prompt: String,
     /// When true, keep the original session open and unarchived (non-destructive handoff copy).
     pub keep: bool,
+    /// What the session waited on its user for (`waited_for`), when the move withdrew that request
+    /// (`stop_to_move`): the copy is told nothing it waited on went ahead.
+    pub withdrew: Option<String>,
+}
+
+/// What the copy is told when the move withdrew a request its session waited on you for
+/// (`{waited}`, `waited_for`): its transcript ends on what it asked, unanswered.
+const WITHDREW: &str = "This conversation moved here while it waited for your user {waited}, and the move withdrew that request unanswered: nothing it waited on went ahead. Carry on from there, and if it's still needed, ask again: your user is asked here.";
+
+fn withdrew_note(waited: &str) -> String {
+    WITHDREW.replace("{waited}", waited)
+}
+
+/// What a session waits on you for, as words that follow "waited for you".
+fn waited_for(p: &crate::harness::Pending) -> String {
+    if !p.questions.is_empty() {
+        format!("to answer “{}”", p.label)
+    } else if p.plan {
+        "to approve its plan".into()
+    } else {
+        format!("to allow {}", p.label)
+    }
+}
+
+/// What a native move types into the copy: your own words, else what the move withdrew, else a
+/// carry-on when a usage limit stopped it (`GO_ON`), else nothing.
+fn native_prompt(s: &Session, ask: &Ask) -> String {
+    if !ask.prompt.trim().is_empty() {
+        ask.prompt.trim().to_string()
+    } else if let Some(waited) = &ask.withdrew {
+        crate::send::by_codealong(&withdrew_note(waited))
+    } else if s.limit.is_some() && !ask.keep {
+        crate::send::by_codealong(start::GO_ON)
+    } else {
+        String::new()
+    }
+}
+
+/// A handoff's next step: your own words, else what the move withdrew, else the reason's own
+/// (`Reason::default_directive`, which an empty one gets).
+fn directive(ask: &Ask) -> String {
+    match &ask.withdrew {
+        Some(waited) if ask.prompt.trim().is_empty() => withdrew_note(waited),
+        _ => ask.prompt.clone(),
+    }
 }
 
 /// Why a session is being handed off, inferred from its board state.
@@ -403,15 +448,8 @@ pub fn execute(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Outc
     if uses_native_move(s, target, ask) {
         let home = crate::util::home();
         let place = native_place(s, target, ask.place, &home)?;
-        let go_on = crate::send::by_codealong(start::GO_ON);
-        let prompt = if !ask.prompt.trim().is_empty() {
-            ask.prompt.trim()
-        } else if s.limit.is_some() && !ask.keep {
-            go_on.as_str()
-        } else {
-            ""
-        };
-        let started = start::move_to_with(board, cfg, key, &target.name, place, prompt, ask.model.as_deref(), ask.effort.as_deref(), ask.keep)?;
+        let prompt = native_prompt(s, ask);
+        let started = start::move_to_with(board, cfg, key, &target.name, place, &prompt, ask.model.as_deref(), ask.effort.as_deref(), ask.keep)?;
         return Ok(Outcome {
             started,
             in_terminal: place == Place::Terminal,
@@ -434,6 +472,7 @@ pub fn execute(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Outc
     }
 
     let budget = budget_for(place);
+    let directive = directive(ask);
     // Write the full transcript file before building the inline packet so the exact path goes into
     // the handoff header (and is skipped cleanly if there are no items to write).
     let file_path = if items.is_empty() {
@@ -441,12 +480,12 @@ pub fn execute(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Outc
     } else {
         let dir = handoffs_dir();
         let path = handoff_file_path(&dir, &s.title, &s.id);
-        let input = packet_input(board, s, lane, &cwd, &ask.prompt, Some(&path), budget, read_capped);
+        let input = packet_input(board, s, lane, &cwd, &directive, Some(&path), budget, read_capped);
         let md = render_full_markdown(&input, &normalize_items(&items).0);
         write_transcript_file(&path, &md).ok().map(|()| path)
     };
 
-    let input = packet_input(board, s, lane, &cwd, &ask.prompt, file_path.as_deref(), budget, read_capped);
+    let input = packet_input(board, s, lane, &cwd, &directive, file_path.as_deref(), budget, read_capped);
     let packet = build_packet(&input, &items);
     let opening = crate::origins::opening(&packet.prompt);
 
@@ -524,16 +563,20 @@ pub(crate) fn run_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
     if !to.lane.is_empty() {
         let stopped = stop_to_move(engine, cfg, key, &crate::stops::who(&before, from))?;
         let board = engine.board();
-        let mut started = start::move_to_folder(&board, cfg, key, &to.lane).map_err(words)?;
-        if stopped {
-            started.message = started.message.map(|m| format!("{m} Its turn was stopped first, so it goes on from where it was interrupted."));
+        let withdrew = match &stopped {
+            Stopped::Withdrew(waited) => Some(withdrew_note(waited)),
+            _ => None,
+        };
+        let mut started = start::move_to_folder(&board, cfg, key, &to.lane, withdrew.as_deref()).map_err(words)?;
+        if let Some(also) = stopped.said() {
+            started.message = started.message.map(|m| format!("{m} {also}"));
         }
         if let Some(copy) = started.key.as_deref().filter(|k| *k != key) {
             crate::actions::hand_over(engine, key, copy);
         }
         return Ok(started);
     }
-    let ask = Ask { account: to.account, model: to.model, effort: to.effort, place: to.place, prompt: to.prompt, keep: to.keep };
+    let ask = Ask { account: to.account, model: to.model, effort: to.effort, place: to.place, prompt: to.prompt, keep: to.keep, withdrew: None };
     run_move_or_handoff(engine, cfg, key, ask, from)
 }
 
@@ -595,7 +638,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         (target.name.clone(), p.model, None)
     };
 
-    let ask = Ask { account: target_name, model: resolved_model, effort: p.effort, place: p.place, prompt: p.prompt, keep: p.keep };
+    let ask = Ask { account: target_name, model: resolved_model, effort: p.effort, place: p.place, prompt: p.prompt, keep: p.keep, withdrew: None };
     if p.dry_run {
         return serde_json::to_value(preview(&board, &cfg, key, &ask).map_err(words)?).map_err(|e| format!("{e:#}"));
     }
@@ -681,6 +724,7 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
         place: req.place,
         prompt: req.prompt.clone(),
         keep: true,
+        withdrew: None,
     };
     let was_pinned = board.pinned.iter().any(|k| k == &req.session);
     let seen_through = Some(s.last_activity);
@@ -757,16 +801,19 @@ pub(crate) fn deferred_stale_reason(s: &Session, at: i64) -> Option<String> {
     None
 }
 
-fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, ask: Ask, from: &crate::actions::From) -> std::result::Result<Started, String> {
+fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, mut ask: Ask, from: &crate::actions::From) -> std::result::Result<Started, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let before = engine.board();
-    let stopped = if ask.keep { false } else { stop_to_move(engine, cfg, key, &crate::stops::who(&before, from))? };
+    let stopped = if ask.keep { Stopped::Nothing } else { stop_to_move(engine, cfg, key, &crate::stops::who(&before, from))? };
+    if let Stopped::Withdrew(waited) = &stopped {
+        ask.withdrew = Some(waited.clone());
+    }
     let board = engine.board();
     let was_pinned = board.pinned.iter().any(|k| k == key);
     let seen_through = board.session(key).map(|(_, s)| s.last_activity);
     let mut outcome = execute(&board, cfg, key, &ask).map_err(words)?;
-    if stopped {
-        outcome.started.message = outcome.started.message.map(|m| format!("{m} Its turn was stopped first, so it goes on from where it was interrupted."));
+    if let Some(also) = stopped.said() {
+        outcome.started.message = outcome.started.message.map(|m| format!("{m} {also}"));
     }
     if ask.keep {
         match &outcome.started.key {
@@ -790,15 +837,50 @@ fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
     Ok(outcome.started)
 }
 
+/// What stopping a session so it could move did (`stop_to_move`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    /// It wasn't taking a turn.
+    Nothing,
+    /// Its turn was stopped.
+    Turn,
+    /// It waited on its user for something (`waited_for`), and the move withdrew the request.
+    Withdrew(String),
+}
+
+impl Stopped {
+    /// What the move's answer adds about it.
+    fn said(&self) -> Option<String> {
+        match self {
+            Stopped::Nothing => None,
+            Stopped::Turn => Some("Its turn was stopped first, so it goes on from where it was interrupted.".into()),
+            Stopped::Withdrew(waited) => Some(format!("It was waiting for you {waited}: the move withdrew that request, and the copy asks again if it still needs it.")),
+        }
+    }
+}
+
 /// Stops the turn a session is taking so it can move, as Stop does (`cancel`), and waits for the
 /// board to show the turn ended: a copy made mid-turn would see it cut off, where one made after
-/// sees it interrupted. Says whether there was a turn to stop. `who` asked for the move, for
-/// stops.log.
-fn stop_to_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, who: &str) -> std::result::Result<bool, String> {
+/// sees it interrupted. `who` asked for the move, for stops.log.
+///
+/// A session Codealong runs that waits on you to allow a call (or answer its questions) isn't
+/// taking a turn by the board (`turn_running`), but its request stays open in its adapter after
+/// the move archives it, where an Allow would still run the call, while the copy shows the call
+/// with nothing to answer it. So the move withdraws the request, as Stop does, and the copy is
+/// told nothing it waited on went ahead.
+pub(crate) fn stop_to_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, who: &str) -> std::result::Result<Stopped, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let running = || engine.read(|b| b.session(key).is_some_and(|(_, s)| crate::harness::turn_running(s)));
+    if let Some(asked) = crate::acp::pending(key) {
+        let title = engine.read(|b| b.session(key).map(|(_, s)| s.title.clone())).unwrap_or_default();
+        crate::stops::noted(crate::stops::Stop::Move, key, &title, who, || crate::acp::cancel(key)).map_err(words)?;
+        // The host says when the turn has ended, and the board must have caught up for the move's
+        // own check (`start::move_to_with`).
+        wait_for_end(|| crate::acp::in_turn(key) || running(), &title)?;
+        return Ok(Stopped::Withdrew(waited_for(&asked)));
+    }
     if !running() {
-        return Ok(false);
+        return Ok(Stopped::Nothing);
     }
     let board = engine.board();
     let (s, account) = find(&board, cfg, key).map_err(words)?;
@@ -806,14 +888,20 @@ fn stop_to_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, who: &s
         return Err(format!("“{}” is in the middle of a turn Codealong can't stop. Stop it where it runs, then move it.", s.title));
     }
     crate::stops::noted(crate::stops::Stop::Move, key, &s.title, who, || if crate::acp::hosts(key) { crate::acp::cancel(key) } else { adapter(s.harness).interrupt(&crate::harness::Ctx { account: &account }, s).map(|_| ()) }).map_err(words)?;
+    wait_for_end(running, &s.title)?;
+    Ok(Stopped::Turn)
+}
+
+/// Waits up to 30 seconds for a stopped turn to end.
+fn wait_for_end(in_turn: impl Fn() -> bool, title: &str) -> std::result::Result<(), String> {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while running() {
+    while in_turn() {
         if std::time::Instant::now() > until {
-            return Err(format!("Stopped “{}”, but its turn still hadn't ended 30 seconds later. Move it once it has.", s.title));
+            return Err(format!("Stopped “{title}”, but its turn still hadn't ended 30 seconds later. Move it once it has."));
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Finds a session, its account, its own lane, and working directory without requiring its ID to
@@ -1767,6 +1855,31 @@ mod tests {
         let packet = build_packet(&input, &items);
         assert!(packet.prompt.contains("Which strategy? → A: Tiered deterministic"));
         assert!(packet.prompt.contains("## Next step"));
+    }
+
+    /// A copy whose move withdrew the call its session waited on you to allow is told the call
+    /// never ran, natively or in a handoff; your own words go first, and the withdrawal before a
+    /// usage limit's carry-on.
+    #[test]
+    fn a_copy_is_told_the_call_its_move_withdrew_never_ran() {
+        let call = crate::harness::Pending { id: "t1".into(), label: "Bash · `make deploy`".into(), ..Default::default() };
+        let waited = waited_for(&call);
+        assert_eq!(waited, "to allow Bash · `make deploy`");
+        assert_eq!(waited_for(&crate::harness::Pending { label: "Ship it on Friday?".into(), questions: vec![crate::harness::Question { question: "Ship it on Friday?".into(), header: None, options: Vec::new(), multi_select: false, form: None }], ..call.clone() }), "to answer “Ship it on Friday?”");
+        assert_eq!(waited_for(&crate::harness::Pending { plan: true, ..call.clone() }), "to approve its plan");
+        let withdrew = Ask { account: "claude2".into(), withdrew: Some(waited.clone()), ..Default::default() };
+        let mut limited = Session::new(Harness::Claude, "claude", "s1");
+        limited.limit = Some(Default::default());
+        let told = native_prompt(&limited, &withdrew);
+        assert!(told.starts_with(crate::send::FROM_CODEALONG_ITSELF), "{told}");
+        assert!(told.contains("while it waited for your user to allow Bash · `make deploy`, and the move withdrew that request unanswered"), "{told}");
+        assert_eq!(native_prompt(&limited, &Ask { prompt: " Ship it ".into(), ..withdrew.clone() }), "Ship it");
+        assert_eq!(native_prompt(&limited, &Ask { account: "claude2".into(), ..Default::default() }), crate::send::by_codealong(start::GO_ON));
+        assert_eq!(native_prompt(&Session::new(Harness::Claude, "claude", "s1"), &Ask { account: "claude2".into(), ..Default::default() }), "");
+
+        assert_eq!(directive(&withdrew), withdrew_note(&waited));
+        assert_eq!(directive(&Ask { prompt: "Ship it".into(), ..withdrew.clone() }), "Ship it");
+        assert_eq!(directive(&Ask::default()), "");
     }
 
     #[test]

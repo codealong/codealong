@@ -94,7 +94,7 @@ import { Told } from './Listening';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { useToolDisplay } from '../toolDisplay';
 import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, type ThreadRow } from '../turnFolds';
-import { flash, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, Writing, YourPrompt } from './ThreadRows';
+import { flash, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, Writing, YourPrompt, type CallState } from './ThreadRows';
 
 export { questionsLine, rowsOf, YourPrompt };
 
@@ -119,6 +119,17 @@ export interface Speaker {
 }
 
 /** Whether a message heads itself, after `last`: where the speaker changes, or after a pause. */
+/** How a call shows (`CallState`). The last call with no answer yet (`pending`) is what's running
+ *  while the session works, and what it waits on you for while it waits on a call. A session whose
+ *  turn ended on a reply asking you something waits on no call: one its reply ends on has no
+ *  result, as when a move took the conversation on without it, and says so rather than wait. */
+export function callState(it: TranscriptItem, pending: string | null, s: Pick<Session, 'status' | 'need' | 'stalledSince' | 'asks'>): CallState {
+  if (keyOf(it) !== pending) return 'done';
+  if (s.status === 'working') return 'running';
+  if (s.status !== 'needs') return 'done';
+  return needOf(s) === 'reply' ? 'unrun' : 'asks';
+}
+
 export function heads(last: Speaker, kind: 'you' | 'agent' | 'codealong' | 'peer', at: number): boolean {
   return kind !== last.kind || (at > 0 && last.at > 0 && at - last.at >= PAUSE);
 }
@@ -832,14 +843,8 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   }, [items]);
   const askHere = answeredBelow ? undefined : onOpen;
   // Kept while their answers are, which the rows that call them render by (`memoRow`'s reads).
-  const status = s.status;
-  const stateOf = useCallback(
-    (it: TranscriptItem): 'done' | 'running' | 'asks' | 'open' => {
-      if (keyOf(it) !== pending || (status !== 'needs' && status !== 'working')) return 'done';
-      return status === 'needs' ? 'asks' : 'running';
-    },
-    [pending, status],
-  );
+  const { status, need, stalledSince, asks } = s;
+  const stateOf = useCallback((it: TranscriptItem) => callState(it, pending, { status, need, stalledSince, asks }), [pending, status, need, stalledSince, asks]);
   // The call the box below shows, questions to answer or a call to allow, has no line here: the box
   // stands in its place at the conversation's end (questionsBox.ts).
   const shownBelow = useShownCall(s.key);

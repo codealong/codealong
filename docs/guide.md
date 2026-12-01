@@ -437,6 +437,11 @@ demand; chained handoffs across providers unwrap prior handoff headers so contex
 
 When moving without keeping the original open, the session is closed and archived; its panel and the
 copy's say where it went, and the old session's row shows a *Moved to* chip that jumps to the copy.
+A turn it was taking is stopped first. One that waited for you to allow a call has that request
+withdrawn, as Stop does, rather than left open in the archived session; the copy is told the call
+never ran, and asks for it again if it still needs it, where you answer it. A session whose turn
+ended on a reply that asks you something waits on no call: a last call with no result says *No
+result* there, not *Waiting for you*, and what you send starts its next turn.
 The copy is a session of its own, with a new ID, and takes the session's place on its todos, among
 the pinned sessions, on its card on the desktop, in its kept window, on its terminals, on its
 schedules (including when the target harness assigns its ID only after launching) and as the
