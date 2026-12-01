@@ -61,6 +61,7 @@ mod outbox;
 mod os;
 mod panel;
 mod peek;
+mod place_cmd;
 mod config;
 mod detect;
 mod dismissed;
@@ -270,7 +271,7 @@ fn open_project_window(app: tauri::AppHandle, window: tauri::WebviewWindow, proj
 /// another device, `gh` or curl. Tauri's macro runs a sync command marked `async` inline on one
 /// of the async runtime's few workers, so a handful of them waiting at once would hold up every
 /// other async command.
-async fn blocking<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(body).await.map_err(|e| format!("That stopped partway: {e}"))
 }
 
@@ -1028,18 +1029,15 @@ fn bring_terminal_forward(app: &tauri::AppHandle, mirror: &view::Mirror, key: &s
 /// (calls.rs `resume_session`), then brings forward the app it went on in.
 #[tauri::command]
 async fn resume_session(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, resume: start::ResumeIn, prompt: Option<String>) -> Result<serde_json::Value, String> {
-    let mirror = mirror.inner().clone();
-    blocking(move || {
-        let place = resume.place;
-        let said = view::call("resume_session", serde_json::json!({ "key": key, "resume": resume, "prompt": prompt }))?;
-        if peerfeed::split_remote(&key).is_none() {
-            if let Some(bundle) = quick::start_app(place, &mirror.read(|b| b.apps.terminal_id.clone())) {
-                front::bring_forward(&app, bundle);
-            }
-        }
-        Ok(said)
-    })
-    .await?
+    let place = resume.place;
+    place_cmd::call_and_front(app, mirror.inner().clone(), key.clone(), place, move || view::call("resume_session", serde_json::json!({ "key": key, "resume": resume, "prompt": prompt }))).await
+}
+
+/// Moves a session to another place (`calls.rs` `switch_session_place`), then brings forward the
+/// app it went on in.
+#[tauri::command]
+async fn switch_session_place(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, place: start::Place) -> Result<serde_json::Value, String> {
+    place_cmd::call_and_front(app, mirror.inner().clone(), key.clone(), place, move || view::call("switch_session_place", serde_json::json!({ "key": key, "place": place }))).await
 }
 
 /// Forks a session as the server does it (calls.rs `fork_session`), then brings your terminal
@@ -1648,7 +1646,7 @@ fn watch_main_thread(app: tauri::AppHandle) {
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![get_board, open_target, open_config, editor_icons, open_from_bar, peek_open, pr_at, session_at, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, play_sound, update_status, check_for_updates, restart_to_update, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, resume_session, fork_session, sign_in, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, path_kinds, sent_files, read_markdown, open_project_window]
+        $($then)*![get_board, open_target, open_config, editor_icons, open_from_bar, peek_open, pr_at, session_at, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, play_sound, update_status, check_for_updates, restart_to_update, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, resume_session, switch_session_place, fork_session, sign_in, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, path_kinds, sent_files, read_markdown, open_project_window]
     };
 }
 
@@ -2111,7 +2109,7 @@ mod tests {
     fn the_app_and_the_server_share_only_the_commands_the_app_does_more_with() {
         let mut both: Vec<&str> = APP_COMMANDS.iter().copied().filter(|n| calls::NAMES.contains(n)).collect();
         both.sort();
-        assert_eq!(both, ["fork_session", "move_session", "resume_session", "run_command", "sign_in", "start_from_quick", "start_session"]);
+        assert_eq!(both, ["fork_session", "move_session", "resume_session", "run_command", "sign_in", "start_from_quick", "start_session", "switch_session_place"]);
     }
 
     /// The app has no engine: a command of its own reads the board the server publishes

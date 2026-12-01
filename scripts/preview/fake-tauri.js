@@ -1425,6 +1425,7 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'send_to_session') return window.__failSend ? Promise.reject(new Error(window.__failSend)) : Promise.resolve({ message: 'Sent (in the preview nothing is typed anywhere).', opened: false });
     if (cmd === 'dismiss_suggestions') return Promise.resolve(null);
     if (cmd === 'resume_session') return Promise.resolve({ message: 'Resumed (in the preview nothing starts anywhere).', opened: false });
+    if (cmd === 'switch_session_place') return Promise.resolve({ message: 'Moved (in the preview nothing opens anywhere).', opened: false });
     if (cmd === 'switch_session_model') return Promise.resolve('Switched its model (in the preview nothing is typed anywhere).');
     if (cmd === 'switch_session_effort') return Promise.resolve('Switched its effort (in the preview nothing is typed anywhere).');
     if (cmd === 'switch_session_mode') return Promise.resolve({ message: 'Switched its mode (in the preview no agent is asked).', mode: args.mode });

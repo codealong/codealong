@@ -215,6 +215,13 @@ pub trait Adapter: Sync {
         None
     }
 
+    /// Whether a session picked up by this harness's ACP adapter still holds its on-disk lock
+    /// after `session/close`, so another terminal or its app can't take it over while the adapter
+    /// process keeps running (`acp::release`).
+    fn acp_holds_lock_after_close(&self) -> bool {
+        false
+    }
+
     /// The command that, typed into a running session's terminal with one of `models` after it,
     /// switches that session to the model, and only that session (`send::switch_model`). None
     /// where there's no such command.

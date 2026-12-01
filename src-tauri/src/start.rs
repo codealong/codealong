@@ -1438,6 +1438,134 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
     Ok(Resumed { key: goes_on, sent: crate::send::sent(message) })
 }
 
+/// Where a running (or hosted) session currently runs, as a `Place`: None for stopped sessions
+/// or sessions in their harness's desktop app (which Codealong can't close to move).
+pub fn current_place(s: &crate::model::Session) -> Option<Place> {
+    if s.hosted {
+        return Some(Place::Codealong);
+    }
+    if !s.live {
+        return None;
+    }
+    if s.attach_command.is_some() {
+        return Some(Place::Background);
+    }
+    match s.surface {
+        crate::model::Surface::Cli => Some(Place::Terminal),
+        crate::model::Surface::App => None,
+    }
+}
+
+/// Carries the session's current model and effort across a place switch when the target place
+/// and adapter accept them; falls back to None rather than failing on an unlisted model name.
+fn preserved_tuning(adapter: &dyn Adapter, account: &AccountCfg, place: Place, s: &crate::model::Session) -> (Option<String>, Option<String>) {
+    let model = s
+        .model
+        .as_deref()
+        .filter(|m| adapter.offers_model(account, m))
+        .and_then(|m| tuning(adapter, place, true, Some(m), None).ok().and_then(|(m, _)| m))
+        .map(str::to_string);
+    let effort = s
+        .effort
+        .as_deref()
+        .and_then(|e| tuning(adapter, place, true, model.as_deref(), Some(e)).ok().and_then(|(_, e)| e))
+        .map(str::to_string);
+    (model, effort)
+}
+
+/// Moves a session to another place (`to`) on the same account and session ID, in either
+/// direction: releasing a Codealong-hosted session (calling `session/close` and forgetting it
+/// from `hosted.json`) to resume in a terminal, background job or app; or closing its terminal
+/// or background job and adopting it in Codealong (or opening it in another place). Refuses
+/// mid-turn or while waiting on your answer, and leaves an unclosable or shared terminal alone.
+pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &crate::send::Sender) -> Result<Resumed> {
+    crate::send::ensure_not_moved(&crate::origins::current(), board, key)?;
+    if let Some((_, s)) = board.session(key) {
+        crate::send::ensure_not_flagged(cfg, s, sender)?;
+    }
+    if let Some((_, s)) = board.session(key).filter(|(_, s)| !s.live && !s.hosted) {
+        crate::send::ensure_may_resume(sender, &s.title)?;
+    }
+    let (s, account, _, cwd) = to_fork(board, cfg, key)?;
+    let title = format!("“{}”", s.title);
+    let adapter = crate::harness::adapter(s.harness);
+    let offered = resume_places(account, &home());
+    if !offered.contains(&to) {
+        bail!("{title} can't go on {} from here.", place_words(to, cfg));
+    }
+    let (place, instead) = locked_place(to, &offered, adapter.runs_in_background(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
+    if current_place(s) == Some(place) {
+        bail!("{title} is already running {}.", place_words(place, cfg));
+    }
+    if s.live || s.hosted {
+        if crate::harness::turn_running(s) {
+            bail!("{title} is in the middle of a turn. Stop it or let it finish, then move it.");
+        }
+        if crate::send::waits_on_you(s) {
+            bail!("{title} is waiting on your answer. Answer it first, then move it.");
+        }
+        if s.hosted {
+            crate::acp::can_release(key, s.harness)?;
+        } else {
+            match s.runs() {
+                crate::model::Runs::Job => {}
+                crate::model::Runs::Tab(pid) => {
+                    if let Some(other) = board.lanes.iter().flat_map(|l| &l.sessions).find(|o| o.key != s.key && o.live && o.pid == Some(pid)) {
+                        bail!("Its terminal shows “{}” too, so Codealong won't close it.", other.title);
+                    }
+                    if !launch::terminal_kind(pid).is_some_and(|k| k.closes_tabs()) {
+                        bail!("{title} isn't in a terminal Codealong can close; close it there first.");
+                    }
+                }
+                crate::model::Runs::App => bail!("{title} runs in {}; close it there first.", adapter.app()),
+                crate::model::Runs::NoTab => bail!("{title} has no terminal Codealong can close; close it there first."),
+                crate::model::Runs::Hosted | crate::model::Runs::Nowhere => {}
+            }
+        }
+    }
+    let (model, effort) = preserved_tuning(adapter, account, place, s);
+    let claim = crate::send::note_waking(key);
+    let closed_from = if s.hosted {
+        crate::acp::release(key, s.harness)?;
+        true
+    } else if s.live {
+        crate::idle::close_one(board, cfg, key).map_err(|e| anyhow!("Couldn't close {title} where it runs, so it stays where it is: {e:#}"))?;
+        if let Some(pid) = s.pid {
+            let since = std::time::Instant::now();
+            while crate::procs::pid_alive(pid) && since.elapsed() < std::time::Duration::from_secs(10) {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            if crate::procs::pid_alive(pid) {
+                bail!("{title} hasn't closed yet. Move it once it has.");
+            }
+        }
+        true
+    } else {
+        false
+    };
+    let how = ResumeIn { place, model, effort };
+    let resumed = resume_at(board, cfg, key, &how, "", (s, account, &cwd)).map_err(|e| {
+        if closed_from {
+            anyhow!("{title} closed where it ran, but couldn't open {}: {e:#}", place_words(place, cfg))
+        } else {
+            e
+        }
+    })?;
+    if let Some(c) = claim {
+        c.keep();
+    }
+    let mut message = with_instead(Some(resumed.sent.message), instead).unwrap_or_default();
+    if closed_from {
+        if s.background.is_some() {
+            message.push_str(" It had a command running in the background: ask it to start it again if it's still needed.");
+        }
+        if !s.agents.is_empty() {
+            message.push_str(" It had agents running in the background: ask it to start them again if they're still needed.");
+        }
+    }
+    Ok(Resumed { sent: crate::send::Sent { message, ..resumed.sent }, ..resumed })
+}
+
 /// What a resume goes on with: the prompt given, else `CARRY_ON` for a session whose last turn
 /// was cut off; and whether it's that.
 fn resume_prompt<'a>(prompt: &'a str, s: &crate::model::Session) -> (&'a str, bool) {
@@ -2351,6 +2479,69 @@ mod tests {
         // What's asked of the command line is checked as a start's is.
         assert!(refused("stopped", ResumeIn { model: Some("opus; rm -rf ~".into()), ..to(Place::Terminal) }).contains("isn't a model name"));
         assert!(refused("stopped", ResumeIn { effort: Some("ludicrous".into()), ..to(Place::Background) }).contains("isn't an effort level"));
+    }
+
+    #[test]
+    fn switch_place_checks_place_turn_waiting_and_closability() {
+        let home = crate::fixtures::scratch("switch-place-home");
+        let work = crate::fixtures::scratch("switch-place-work");
+        let work_s = work.to_string_lossy().to_string();
+        let make = |id: &str| crate::model::Session { cwd: work_s.clone(), ..crate::fixtures::session(id) };
+        let hosted_idle = crate::model::Session { hosted: true, live: true, status: crate::model::Status::Idle, ..make("hosted-idle") };
+        let hosted_working = crate::model::Session { hosted: true, live: true, status: crate::model::Status::Working, ..make("hosted-working") };
+        let hosted_approval = crate::model::Session { hosted: true, live: true, status: crate::model::Status::Needs, excerpt: Some("Bash: rm -rf".into()), ..make("hosted-approval") };
+        let hosted_asks = crate::model::Session { hosted: true, live: true, status: crate::model::Status::Needs, asks: true, ..make("hosted-asks") };
+        let asks_no_pid = crate::model::Session { live: true, pid: None, status: crate::model::Status::Needs, asks: true, ..make("asks-no-pid") };
+        let term_no_pid = crate::model::Session { live: true, pid: None, status: crate::model::Status::Idle, ..make("term-no-pid") };
+        let app_live = crate::model::Session { live: true, surface: crate::model::Surface::App, status: crate::model::Status::Idle, ..make("app-live") };
+        let shared_a = crate::model::Session { live: true, pid: Some(999_991), status: crate::model::Status::Idle, ..make("shared-a") };
+        let shared_b = crate::model::Session { live: true, pid: Some(999_991), status: crate::model::Status::Idle, ..make("shared-b") };
+        let job_live = crate::model::Session { live: true, attach_command: Some("claude --attach bg".into()), status: crate::model::Status::Idle, ..make("job-live") };
+        let board = Board {
+            lanes: vec![crate::fixtures::lane(&work_s, vec![hosted_idle.clone(), hosted_working, hosted_approval, hosted_asks, asks_no_pid, term_no_pid, app_live, shared_a.clone(), shared_b, job_live.clone()])],
+            ..Board::default()
+        };
+        let cfg = Config { accounts: vec![account("claude", "claude", &home.to_string_lossy(), Some("northwind-claude"))], ..Config::default() };
+        let you = crate::send::Sender::You;
+        let refused = |key: &str, place: Place| switch_place(&board, &cfg, key, place, &you).unwrap_err().to_string();
+
+        // current_place distinguishes Codealong, Terminal, Background, and App/stopped.
+        assert_eq!(current_place(&hosted_idle), Some(Place::Codealong));
+        assert_eq!(current_place(&shared_a), Some(Place::Terminal));
+        assert_eq!(current_place(&job_live), Some(Place::Background));
+        assert_eq!(current_place(&crate::model::Session { live: false, ..make("s") }), None);
+
+        // Already running in the requested place.
+        assert!(refused("hosted-idle", Place::Codealong).contains("already running in Codealong"));
+        assert!(refused("shared-a", Place::Terminal).contains("already running"));
+        assert!(refused("job-live", Place::Background).contains("already running in the background"));
+
+        // Target place not offered by this account.
+        assert!(refused("hosted-idle", Place::ClaudeApp).contains("can't go on in the Claude app"));
+
+        // Mid-turn and waiting on approval are refused; Asks you (between turns) gets past those
+        // guards and reaches the closability check on a terminal with no pid.
+        assert!(refused("hosted-working", Place::Terminal).contains("middle of a turn"));
+        assert!(refused("hosted-approval", Place::Terminal).contains("waiting on your answer"));
+        let asks_err = refused("asks-no-pid", Place::Codealong);
+        assert!(asks_err.contains("no terminal Codealong can close"), "Asks you is between turns, not blocked as waiting: {asks_err}");
+
+        // Shared terminal, unclosable terminal, and desktop app are refused before touching anything.
+        assert!(refused("shared-a", Place::Codealong).contains("shows “Title shared-b” too"));
+        assert!(refused("term-no-pid", Place::Codealong).contains("no terminal Codealong can close"));
+        assert!(refused("app-live", Place::Codealong).contains("close it there first"));
+    }
+
+    #[test]
+    fn preserved_tuning_keeps_valid_model_and_effort_and_drops_invalid_ones() {
+        let a = account("claude", "claude", "/Users/me/.claude", Some("claude"));
+        let adapter = crate::harness::adapter(crate::model::Harness::Claude);
+        let good = crate::model::Session { model: Some("opus[1m]".into()), effort: Some("xhigh".into()), ..crate::fixtures::session("s1") };
+        assert_eq!(preserved_tuning(adapter, &a, Place::Terminal, &good), (Some("opus[1m]".into()), Some("xhigh".into())));
+        assert_eq!(preserved_tuning(adapter, &a, Place::ClaudeApp, &good), (None, None), "apps take no model or effort on resume");
+
+        let bad = crate::model::Session { model: Some("bad; rm -rf".into()), effort: Some("bogus".into()), ..crate::fixtures::session("s2") };
+        assert_eq!(preserved_tuning(adapter, &a, Place::Terminal, &bad), (None, None));
     }
 
     /// Nothing starts on an account turned off: Auto passes it by, the start options leave it

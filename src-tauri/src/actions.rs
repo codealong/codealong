@@ -44,6 +44,8 @@ pub const AGENT_SEEN: &str = "session-agent-seen";
 /// Archiving or unarchiving one or more idle sessions from the `codealong` command
 /// (`codealong session archive`), on this machine alone, with one Undo toast for the batch.
 pub const AGENT_ARCHIVE: &str = "session-agent-archive";
+/// Moves a session to another place (Codealong, terminal, background, app) on this machine.
+pub const SWITCH_PLACE: &str = "session-place";
 
 /// What each request carries: those another device can make, as codealong-peer has them, and
 /// those that stay on their Mac, as a window writes them.
@@ -91,6 +93,12 @@ pub mod params {
         pub keep: bool,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub dry_run: bool,
+    }
+
+    /// `session-place`: the place to move the session to (`start::switch_place`).
+    #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+    pub struct Place {
+        pub place: crate::start::Place,
     }
 
     /// `open-target`: one of a worktree's open targets, as the board lists them.
@@ -334,6 +342,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_FORK, here: fork, back: started_back, prompt: Some("/prompt"), knows: fork_with_side, ..ANY },
     Request { name: api::SESSION_EDIT, here: fork_from, back: started_back, prompt: Some("/prompt"), ..ANY },
     Request { name: api::SESSION_RESUME, here: resume, command: resume_is_its_users, prompt: Some("/prompt"), ..ANY },
+    Request { name: SWITCH_PLACE, only_here: Some("Move where it runs on the machine it runs on."), here: switch_place, command: place_is_its_users, ..ANY },
     Request { name: api::SESSION_MODEL, here: switch_model, ..ANY },
     Request { name: api::SESSION_EFFORT, here: switch_effort, ..ANY },
     Request { name: api::SESSION_MODE, here: switch_mode, command: mode_is_its_users, ..ANY },
@@ -424,6 +433,10 @@ fn deny_only(params: &Value) -> Result<(), String> {
 /// another device.
 fn resume_is_its_users(_: &Value) -> Result<(), String> {
     Err(format!("That session {}", send::NOT_STARTED_AGAIN))
+}
+
+fn place_is_its_users(_: &Value) -> Result<(), String> {
+    Err("Where a session runs is its user's to switch, in Codealong's windows.".into())
 }
 
 /// The command never switches a session's mode: an agent may have typed it, and how much a
@@ -1278,6 +1291,21 @@ fn resume(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
     if matches!(c.from, From::Device | From::Phone) && resumed.sent.opened {
         return Err(format!("It needs someone at this device: {}", resumed.sent.message));
+    }
+    to_value(resumed.sent)
+}
+
+/// Moves a session to another place (`start::switch_place`), releasing Codealong or closing its
+/// terminal first, and handing over to the copy when a background resume makes one.
+fn switch_place(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let p: params::Place = c.read()?;
+    unarchive_to_send(engine, c, key);
+    let board = engine.board();
+    let resumed = crate::start::switch_place(&board, &cfg()?, key, p.place, &sender_of(c.from)).map_err(words)?;
+    engine.hosted_changed();
+    if let Some(copy) = resumed.key.as_deref().filter(|k| *k != key) {
+        hand_over(engine, key, copy);
     }
     to_value(resumed.sent)
 }

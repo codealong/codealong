@@ -98,7 +98,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ReactNode, type RefObject } from 'react';
 import { answerAhead, sendAhead, sending, useAhead } from '../ahead';
 import { shortOf } from '../devices';
-import { dismissSuggestions, forkSession, runCommand, sessionCancel, sessionPending, sessionShellWay, sessionWay, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, talkTo } from '../api';
+import { dismissSuggestions, forkSession, runCommand, sessionCancel, sessionPending, sessionShellWay, sessionWay, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace, talkTo } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { answersDraft, onDraftChange, readAnswers, readDraft, sideDraft, writeDraft, writtenAnswers } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
@@ -108,6 +108,7 @@ import { beingRead, notAsked, shownSide, showSides, startingSide, useAside, useP
 import { COMMANDS, commandWords, slashCommand, slashMatches } from '../slash';
 import { completed, matching, mentionsIn, sessionSkills, skillNamed, typedAt, writtenFor } from '../skills';
 import { rememberResumed, resumeChoice, resumedIn, resumeIn, resumeWords, withResumePlace, type ResumePicks } from '../start';
+import { switchPlacesFor } from '../switchPlace';
 import { accountOf, useDeviceStartAccounts } from '../startAccounts';
 import { useSessionSkills } from '../useSkills';
 import { mergeAttachments, splitAttachments, withAttachments } from '../todos';
@@ -305,7 +306,7 @@ const ways = new Map<string, Way | null>();
 
 /** How what's typed gets to the session, asked again as the session starts or stops running
  *  somewhere, for its box to say. Null until the engine says, and for one Codealong runs. */
-export function useWay(s: Pick<Session, 'key' | 'live' | 'pid' | 'surface' | 'attachCommand'>): Way | null {
+export function useWay(s: Pick<Session, 'key' | 'live' | 'hosted' | 'pid' | 'surface' | 'attachCommand'>): Way | null {
   const [way, setWay] = useState<Way | null>(() => ways.get(s.key) ?? null);
   useEffect(() => {
     let live = true;
@@ -320,7 +321,7 @@ export function useWay(s: Pick<Session, 'key' | 'live' | 'pid' | 'surface' | 'at
     return () => {
       live = false;
     };
-  }, [s.key, s.live, s.pid, s.surface, s.attachCommand]);
+  }, [s.key, s.live, s.hosted, s.pid, s.surface, s.attachCommand]);
   return way;
 }
 
@@ -332,7 +333,7 @@ const shellWays = new Map<string, Way | null>();
  *  `shell_way_in`), asked once the box holds one (`asked`) and again as the session starts or stops
  *  running somewhere. Null where its harness can't take one from here; undefined until the engine
  *  says, when ⌥⏎ sends it and the engine turns it down if it must. */
-export function useShellWay(s: Pick<Session, 'key' | 'live' | 'pid' | 'surface' | 'attachCommand'>, asked: boolean): Way | null | undefined {
+export function useShellWay(s: Pick<Session, 'key' | 'live' | 'hosted' | 'pid' | 'surface' | 'attachCommand'>, asked: boolean): Way | null | undefined {
   const [way, setWay] = useState<Way | null | undefined>(() => shellWays.get(s.key));
   useEffect(() => {
     if (!asked) return;
@@ -348,7 +349,7 @@ export function useShellWay(s: Pick<Session, 'key' | 'live' | 'pid' | 'surface' 
     return () => {
       live = false;
     };
-  }, [asked, s.key, s.live, s.pid, s.surface, s.attachCommand]);
+  }, [asked, s.key, s.live, s.hosted, s.pid, s.surface, s.attachCommand]);
   return way;
 }
 
@@ -448,6 +449,27 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
   const resumePlace = resumeHow ? resuming?.places.find((p) => p.place === resumeHow.place) : undefined;
   const resumeWhere = resumeHow && { place: resumeHow.place, behind: !!resumePlace?.behind };
   const place = boxPlace(s, terminal, way, resumeHow && resumePlace ? { place: resumeHow.place, label: resumePlace.label } : null);
+  const placeSwitch = !resuming ? switchPlacesFor(s, account, way) : null;
+  const [movingPlace, setMovingPlace] = useState<string | null>(null);
+  const movePlace = (to: StartPlace) => {
+    if (movingPlace || !placeSwitch || to === placeSwitch.current) return;
+    const key = s.key;
+    const target = placeSwitch.places.find((p) => p.place === to)?.label ?? to;
+    setMovingPlace(target);
+    setNote(null);
+    switchSessionPlace(key, to)
+      .then(
+        (sent) => {
+          rememberResumed(s.account, to);
+          land(key, { text: sent.message, error: false });
+        },
+        (e: unknown) => {
+          const why = errorText(e);
+          if (!land(key, { text: why, error: true })) onFailed?.(why);
+        },
+      )
+      .finally(() => setMovingPlace(null));
+  };
   // A running one says what model and effort it's on, beside Send, and where Codealong can switch
   // them (SessionAgent.tsx): one it runs (loaded or unloaded, since acp::switch picks it up
   // again), or one whose terminal or background job's box it types into, by its harness's
@@ -986,7 +1008,9 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
         ? said('Forking…')
         : switching
         ? said('Switching its model…')
-        : asking
+        : movingPlace
+          ? said(`Moving to ${movingPlace}…`)
+          : asking
           ? said('Asking a copy of it…')
           : starting
           ? said('Starting it in your terminal…')
@@ -1174,7 +1198,19 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
             <div className="ca-composer-tools ca-composer-who">
               {/* The mode it runs in now; a side conversation's copy has a mode of its own. */}
               {switchesMode && !aside ? <ModeMenu mode={mode} modes={modes} disabled={switching} onPick={switchMode} onDone={() => box.current?.focus()} /> : s.live && s.mode && !aside && <ModeLabel mode={s.mode} small />}
-              {!aside && <BoxPlace {...place} pick={resuming && { places: resuming.places, value: resuming.placeNow, onPick: (p) => setResumePicks((picks) => withResumePlace(picks, p)), resuming: true }} onDone={() => box.current?.focus()} />}
+              {!aside && (
+                <BoxPlace
+                  {...place}
+                  pick={
+                    resuming
+                      ? { places: resuming.places, value: resuming.placeNow, onPick: (p) => setResumePicks((picks) => withResumePlace(picks, p)), resuming: true }
+                      : placeSwitch
+                        ? { places: placeSwitch.places, value: placeSwitch.current, onPick: movePlace, switching: true, busy: placeSwitch.busy, disabled: !!movingPlace }
+                        : null
+                  }
+                  onDone={() => box.current?.focus()}
+                />
+              )}
             </div>
           )}
           {/* A line of keys shows where keys do (keysShown.ts). */}

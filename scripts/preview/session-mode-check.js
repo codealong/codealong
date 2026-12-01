@@ -46,7 +46,7 @@
       s.mode = MODES.filter(function (m) { return m.id === mode; })[0];
     });
   };
-  var chip = function () { return q('.ca-peek .ca-composer-who .ca-modemenu-chip'); };
+  var chip = function () { return q('.ca-peek .ca-composer-who .ca-modemenu:not(.ca-boxplace) .ca-modemenu-chip'); };
   var field = function () { return q('.ca-peek .ca-composer-field'); };
   var box = function () { return q('.ca-peek .ca-composer-field textarea'); };
   var note = function () { var n = q('.ca-peek .ca-composer-note'); return n ? n.textContent : ''; };
