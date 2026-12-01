@@ -253,7 +253,7 @@ export function useMainActions(deps: MainActionsDeps) {
     setCleaning,
   } = deps;
   const { view, setView, sessionGroup, helpersShown, toggleHelpers, setHelpersShownList } = prefs;
-  const { lanes, homes, allHomes, archivedItems, pinnedRows, groupedSecs, kanbanCols, helpersOf, runsOf, sidesOf } = lists;
+  const { lanes, rawLanes, homes, allHomes, archivedItems, pinnedRows, groupedSecs, kanbanCols, helpersOf, runsOf, sidesOf } = lists;
   const { report, setToast, setArchived: setArchivedUndo, setTodoUndo } = toasts;
   const shownBoard = boards.board;
 
@@ -264,7 +264,8 @@ export function useMainActions(deps: MainActionsDeps) {
       setMoving(null);
       return;
     }
-    const copyFound = moving.to === 'origin' ? findMovedCopy(lanes, moving.from.session.key, null, moving.known) : moving.to ? homes.get(moving.to) : undefined;
+    // The board's every session: the one it moved from is archived as its move is noted.
+    const copyFound = moving.to === 'origin' ? findMovedCopy(rawLanes, moving.from.session.key, null, moving.known) : moving.to ? homes.get(moving.to) : undefined;
     if (!copyFound) return;
     setMoving(null);
     const row = activeSessions.find((r) => r.session.key === copyFound.session.key);
@@ -275,7 +276,7 @@ export function useMainActions(deps: MainActionsDeps) {
       reveal.current({ kind: 'session', laneId: copyFound.lane.id, key: copyFound.session.key });
     }
     if (drill?.from === moving.from.key) setDrill({ ...drill, from: row?.key ?? sessionItemOf(copyFound).key });
-  }, [moving, selected?.key, picking, lanes, homes, activeSessions, unfoldSessionRow, reveal, drill, setMoving, setSelectedKey, setDrill]);
+  }, [moving, selected?.key, picking, rawLanes, homes, activeSessions, unfoldSessionRow, reveal, drill, setMoving, setSelectedKey, setDrill]);
 
   useEffect(() => {
     if (!moving?.to) return;

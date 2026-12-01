@@ -131,5 +131,6 @@ describe('findMovedCopy', () => {
     expect(findMovedCopy([fx.lane({ id: '/r/app', sessions: [before, copy] })], from, null, new Set())).toBeNull();
     const left = { ...before, archived: true, movedTo: copy.key };
     expect(findMovedCopy([fx.lane({ id: '/r/app', sessions: [left, copy] })], from, null, new Set())?.session.key).toBe('codex:b:new');
+    expect(findMovedCopy([fx.lane({ id: '/r/app', sessions: [left, { ...copy, archived: true }] })], from, null, new Set())).toBeNull();
   });
 });

@@ -10,7 +10,8 @@ import type { AccountInfo, Harness, Lane, Session, StartPlace } from './types';
 /** What a move or edit-from-here resolves to for a window that follows it (`SessionCan.moving`):
  *  - `{ kind: 'key', key }`: the copy's key is known immediately;
  *  - `{ kind: 'origin' }`: the move succeeded asynchronously (e.g. a cross-provider terminal/app
- *    launch) and the copy will appear on the board with `origin.key === fromKey`;
+ *    launch) and the copy will appear on the board, named by the session it left (`movedTo`) or
+ *    with `origin.key === fromKey`;
  *  - `null`: it moved in-place as itself, or the move failed. */
 export type MoveFollow = { kind: 'key'; key: string } | { kind: 'origin' } | null;
 
@@ -48,7 +49,7 @@ export function findMovedCopy(
   if (targetKey) return byKey(targetKey);
   const movedTo = lanes.flatMap((l) => (l.device ? [] : l.sessions)).find((s) => s.key === fromKey)?.movedTo;
   const moved = movedTo && !knownKeys?.has(movedTo) ? byKey(movedTo) : null;
-  if (moved) return moved;
+  if (moved && !moved.session.archived) return moved;
   let best: { lane: Lane; session: Session; at: number } | null = null;
   for (const lane of lanes) {
     if (lane.device) continue;
