@@ -1715,7 +1715,7 @@ fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Chosen, by:
         Ok(ends) => ends,
         Err(busy) => return to_value(api::Done { done: false, message: busy, noted: false }),
     };
-    let exits = matches!(ends, crate::idle::Ending::Exit(_));
+    let (exits, stops_turn) = (matches!(ends, crate::idle::Ending::Exit(_)), matches!(ends, crate::idle::Ending::Turn));
     let who = stops::who(&board, c.from);
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
     let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, c.from);
@@ -1729,6 +1729,9 @@ fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Chosen, by:
         let helped = finish_helpers(engine, &cfg, key, helpers, &who);
         let message = [note, helped.said].into_iter().flatten().collect::<Vec<_>>().join(" ");
         return to_value(api::Done { done: false, message, noted: true });
+    }
+    if stops_turn && ended.is_none() {
+        return to_value(api::Done { done: false, message: note.unwrap_or_else(|| "Its turn didn't stop.".into()), noted: true });
     }
     let title = s.title.clone();
     engine.mark_seen(vec![key.to_string()]);

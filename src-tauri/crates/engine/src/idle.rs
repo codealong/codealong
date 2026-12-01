@@ -22,7 +22,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Board, Harness, Lane, Need, Runs, Session, Status};
+use crate::model::{Board, Harness, Lane, Runs, Session, Status};
 use crate::util::DAY_MS;
 
 /// How a session the plan lists ends.
@@ -406,6 +406,13 @@ pub fn ending(board: &Board, s: &Session, stop: bool) -> Result<Ending, String> 
 /// `ending`, with `hosted_closable` saying whether a hosted session's ACP adapter can close its
 /// per-session worker (`acp::can_close`).
 pub fn ending_with(board: &Board, s: &Session, stop: bool, hosted_closable: impl Fn(&str, Harness) -> bool) -> Result<Ending, String> {
+    ending_for(board, s, stop, hosted_closable, |k| crate::acp::pending(k).is_some())
+}
+
+/// `ending_with`, with `hosted_waits` saying whether the hosted session holds a pending ACP
+/// permission or form (`acp::pending`), distinguishing blocking Codex `request_user_input`/MCP
+/// forms from asynchronous `asks_aside` questions.
+fn ending_for(board: &Board, s: &Session, stop: bool, hosted_closable: impl Fn(&str, Harness) -> bool, hosted_waits: impl Fn(&str) -> bool) -> Result<Ending, String> {
     if !s.live {
         return Ok(Ending::Nothing(None));
     }
@@ -426,13 +433,7 @@ pub fn ending_with(board: &Board, s: &Session, stop: bool, hosted_closable: impl
     }
     Ok(match s.runs() {
         Runs::Nowhere => Ending::Nothing(None),
-        Runs::Hosted
-            if s.status == Status::Working
-                || matches!(s.need(), Some(Need::Approval))
-                || (s.need() == Some(Need::Question) && !crate::harness::adapter(s.harness).asks_aside()) =>
-        {
-            Ending::Turn
-        }
+        Runs::Hosted if s.status == Status::Working || hosted_waits(&s.key) => Ending::Turn,
         Runs::Hosted if hosted_closable(&s.key, s.harness) => Ending::Hosted,
         Runs::Hosted => Ending::Nothing(None),
         Runs::Job => Ending::Job,
@@ -942,27 +943,28 @@ mod tests {
         agents.agents.pop();
         assert_eq!(ending(&b, &agents, false), Err("“Session agents” left an agent running in the background.".into()));
         assert_eq!(ending(&b, &agents, true), Ok(Ending::Terminal(10)));
-        // A session Codealong runs stops its turn while working or waiting on an approval/inline
-        // form (e.g. Claude Code's AskUserQuestion); when idle, one whose adapter can close its
-        // per-session worker closes it, while a shared-process adapter stays open.
+        // A session Codealong runs stops its turn while working or waiting on a pending ACP
+        // permission/form (including blocking Codex forms); async `asks_aside` questions and text
+        // questions don't hold a turn open, so idle closable sessions close their worker instead.
         assert!(ending(&b, &hosted, false).is_err());
         assert_eq!(ending(&b, &hosted, true), Ok(Ending::Turn));
         hosted.status = Status::Needs;
         hosted.excerpt = Some("Bash · `rm -rf tmp`".into());
-        assert_eq!(ending_with(&b, &hosted, false, |_, _| true), Ok(Ending::Turn));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| true), Ok(Ending::Turn));
         hosted.excerpt = Some(crate::board::asks_you("Consolidate"));
-        assert_eq!(ending_with(&b, &hosted, false, |_, _| true), Ok(Ending::Turn));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| true), Ok(Ending::Turn));
         let mut codex_asks = hosted.clone();
         codex_asks.harness = Harness::Codex;
-        assert_eq!(ending_with(&b, &codex_asks, false, |_, _| false), Ok(Ending::Nothing(None)), "asks_aside questions don't hold a turn open");
+        assert_eq!(ending_for(&b, &codex_asks, false, |_, _| false, |_| true), Ok(Ending::Turn), "blocking Codex form holds the turn open");
+        assert_eq!(ending_for(&b, &codex_asks, false, |_, _| false, |_| false), Ok(Ending::Nothing(None)), "async Codex asks_aside question doesn't hold a turn open");
         hosted.asks = true;
-        assert_eq!(ending_with(&b, &hosted, false, |_, _| false), Ok(Ending::Nothing(None)), "a reply ending in a question has no active turn");
-        assert_eq!(ending_with(&b, &hosted, false, |_, _| true), Ok(Ending::Hosted));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| false, |_| false), Ok(Ending::Nothing(None)), "a reply ending in a question has no active turn");
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| false), Ok(Ending::Hosted));
         hosted.asks = false;
         hosted.excerpt = None;
         hosted.status = Status::Idle;
-        assert_eq!(ending_with(&b, &hosted, false, |_, _| false), Ok(Ending::Nothing(None)));
-        assert_eq!(ending_with(&b, &hosted, false, |_, _| true), Ok(Ending::Hosted));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| false, |_| false), Ok(Ending::Nothing(None)));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| false), Ok(Ending::Hosted));
     }
 
     /// An exit typed into a process of this test's own, now, with a lock that's there.
