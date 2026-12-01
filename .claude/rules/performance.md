@@ -31,7 +31,12 @@ paths:
   `stalls/` beside the log keeps the last 20 reports. The release build is stripped, so
   Codealong's own frames are offsets; a build of the same commit with
   `CARGO_PROFILE_RELEASE_STRIP=false` names them (`atos -o <binary> -l <load address>
-  <address>`, the load address from the report's header).
+  <address>`, the load address from the report's header). A right-click menu runs AppKit's own
+  loop on the main thread until it closes, so a probe waits as long as the menu is open: the
+  watcher leaves out a wait a menu was open in (lib.rs `MENU_LOOP`, perf.rs `Modal`). Before
+  2026-12-01 it didn't, and a sample whose main thread is in `-[NSMenu
+  popUpMenuPositioningItem:…]` is a menu held open, not a stall. The menu bar's menus run such a
+  loop too and aren't left out.
 - `node scripts/perf-summary.mjs` sums up the app's latest run (its header has the options). A
   window that can't be seen holds pushes and renders the latest when it's shown, so its push
   times are for boards someone saw. A window still counted as shown while the display sleeps
@@ -106,7 +111,8 @@ paths:
   (`procs::open_files`). The log's `engine lag` lines say the thread was held; the lines just
   before them say by what (`glance <harness>`, `tick <harness>`, `processes <harness>`, `engine
   tick`, `rescan repos`, each when it took 50 ms or more), and an engine stall with none of them
-  is a sample's job.
+  is a sample's job. A slow `fs batch` names its paths when it had three or fewer (perf.rs
+  `batch_at`), and a big one the folders most were in.
 - Git is the engine's biggest cost and starts during load by construction. `throttle.rs` spaces
   runs in one worktree two seconds apart and publishes git-only changes in two-second batches
   (session changes still go out at once); `procs.rs` runs git at nice 10
