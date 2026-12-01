@@ -26,7 +26,7 @@ import { parseSync } from 'vite';
 import { describe, expect, it } from 'vitest';
 
 const windows = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}', '!./testing/**'], { query: '?raw', import: 'default', eager: true });
-const rust = import.meta.glob<string>(['../src-tauri/src/**/*.rs', '../src-tauri/peer/src/**/*.rs', '../src-tauri/vt/src/**/*.rs'], { query: '?raw', import: 'default', eager: true });
+const rust = import.meta.glob<string>(['../src-tauri/src/**/*.rs', '../src-tauri/peer/src/**/*.rs', '../src-tauri/vt/src/**/*.rs', '../src-tauri/crates/*/src/**/*.rs'], { query: '?raw', import: 'default', eager: true });
 
 /** A file's name as the lists write it: from the repo's root. */
 const named = (path: string) => (path.startsWith('../') ? path.slice(3) : `src/${path.slice(2)}`);
@@ -208,7 +208,7 @@ const engine = Object.fromEntries(Object.entries(rust).filter(([path]) => !tests
 const code = (text: string) => rustRead(untested(text), false).replace(/\s+/g, ' ');
 
 /** The engine's module a file is part of: `src-tauri/src/board` for board.rs and board/prs.rs. */
-const moduleOf = (file: string) => file.replace(/^(src-tauri\/(?:peer\/)?src\/[^/]+?)(?:\.rs|\/.*)$/, '$1');
+const moduleOf = (file: string) => file.replace(/^(src-tauri\/(?:peer\/|crates\/[^/]+\/)?src\/[^/]+?)(?:\.rs|\/.*)$/, '$1');
 
 /** A harness named: one of the enum's variants, not something of the enum's own
  *  (`Harness::from_config`). */
@@ -460,6 +460,13 @@ describe('the engine', { timeout: 300_000 }, () => {
       }
     }
     expect(said).toEqual([]);
+  });
+
+  it('uses os::in_tests() instead of cfg!(test) outside os/', () => {
+    // `cfg!(test)` turns false inside dependency crates during `cargo test`, which would disable
+    // test isolation guards (ledger, stops log, prices, lockfiles) once modules move into crates.
+    const found = inEngine(/\bcfg!\s*\(\s*test\s*\)/g, (file) => file.endsWith('/os/mod.rs'));
+    expect(drift(found, {}, 'Use `crate::os::in_tests()` instead of `cfg!(test)` so test isolation guards stay active across workspace crates.')).toEqual([]);
   });
 });
 

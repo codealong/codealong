@@ -1422,7 +1422,7 @@ impl Reader {
             .filter(|(acct, r)| r.status == "shell" || said(acct, r).is_some_and(|t| crate::board::untold_shell(r, t)))
             .map(|(_, r)| (r.pid, r.status_updated_at.unwrap_or(0)))
             .collect();
-        self.background.look(&look.ps, &shells, shells::command_trees, look.now);
+        self.background.look(&look.ps, &shells, shells::command_trees, look.now, crate::board::BACKGROUND_QUIET_MS);
     }
 
     /// What a stuck or background-shell session's shells are running, read once per status change.

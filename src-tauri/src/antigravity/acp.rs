@@ -21,7 +21,7 @@ const WORKER_LOGS_KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub(super) fn command(account: &AccountCfg) -> std::result::Result<(String, Vec<(String, String)>), String> {
     let log = crate::config::logs_dir().join(format!("agy-acp-{}.log", account.name));
     // Tests run in your home: the command they build leaves your logs alone.
-    if !cfg!(test) {
+    if !crate::os::in_tests() {
         prune_worker_logs(&log, SystemTime::now());
     }
     Ok((format!("{} acp --process-per-session --log-file {}", super::cli_command(account), crate::util::sh_quote(&log.to_string_lossy())), Vec::new()))

@@ -768,7 +768,7 @@ struct Turn<'a> {
 /// it. Without the file (a folder that can't be written, the tests) each process goes by its
 /// own turns alone.
 fn shared_turn(deadline: Option<Instant>) -> Option<Option<std::fs::File>> {
-    if cfg!(test) {
+    if crate::os::in_tests() {
         return Some(None);
     }
     let path = crate::config::support_dir().join("terminal-marks.lock");

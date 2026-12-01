@@ -134,7 +134,7 @@ impl Reader {
             return;
         }
         let left: Vec<(u32, i64)> = self.conversations.values().flatten().filter_map(|c| self.left_in(c, look).map(|(pid, _)| (pid, left_at(c)))).collect();
-        self.background.look(&look.ps, &left, |listed, pids| procs::command_trees(listed, pids, |_| true), look.now);
+        self.background.look(&look.ps, &left, |listed, pids| procs::command_trees(listed, pids, |_| true), look.now, crate::board::BACKGROUND_QUIET_MS);
     }
 
     /// What `c`'s turn left running in the background, if anything, and when it was last seen

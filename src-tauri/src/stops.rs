@@ -99,11 +99,11 @@ pub fn who(board: &Board, from: &From) -> String {
 pub fn noted<T, E: std::fmt::Display>(what: Stop, key: &str, title: &str, who: &str, act: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
     let at = crate::util::now_ms();
     let asked = Asked { what, key, title, who, at };
-    if !cfg!(test) {
+    if !crate::os::in_tests() {
         append(&log_path(), &asked_line(&crate::perf::stamp(), &asked));
     }
     let got = act();
-    if !cfg!(test) {
+    if !crate::os::in_tests() {
         let failed = got.as_ref().err().map(|e| e.to_string());
         append(&log_path(), &went_line(&crate::perf::stamp(), &asked, crate::util::now_ms(), failed.as_deref()));
     }

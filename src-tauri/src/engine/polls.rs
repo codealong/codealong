@@ -173,7 +173,7 @@ impl Engine {
             self.usage.insert(u.account.clone(), u);
         }
         // This engine's tests make their numbers up.
-        if !cfg!(test) {
+        if !crate::os::in_tests() {
             usage::keep(&self.cfg.accounts, &self.usage);
         }
         self.mark_dirty("usage");
@@ -224,7 +224,7 @@ impl Engine {
         }
         let root = crate::clones::root(&self.cfg.scan);
         let Some(c) = self.clones.due(&self.github.not_here(&self.seeds), &self.cfg, root.as_deref(), Instant::now()) else { return };
-        if cfg!(test) {
+        if crate::os::in_tests() {
             return;
         }
         let tx = self.tx.clone();

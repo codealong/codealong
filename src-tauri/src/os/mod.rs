@@ -77,6 +77,21 @@ pub fn is_windows() -> bool {
     current() == Os::Windows
 }
 
+static IN_TESTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True while running under `cargo test`, across workspace crates. Guards that keep unit tests
+/// from writing to real user data (ledger, stops log, config prices, lockfiles) must call this
+/// instead of `cfg!(test)`, because `cfg!(test)` is `false` inside dependency crates.
+pub fn in_tests() -> bool {
+    cfg!(test) || IN_TESTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Marks this process as running tests so dependency crates' `in_tests()` guards stay active.
+#[allow(dead_code)]
+pub fn enable_test_mode() {
+    IN_TESTS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What's said of something asked for that only macOS does: "Opening an app by its name is only
 /// on macOS."
 pub fn only_on_macos(what: &str) -> anyhow::Error {
@@ -183,5 +198,10 @@ mod tests {
         assert_eq!(current(), NATIVE);
         assert_eq!(as_if(other, || (current(), as_if(NATIVE, current), current())), (other, NATIVE, other));
         assert_eq!(current(), NATIVE);
+    }
+
+    #[test]
+    fn in_tests_is_true_under_cargo_test() {
+        assert!(in_tests());
     }
 }
