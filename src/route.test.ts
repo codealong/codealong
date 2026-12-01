@@ -652,6 +652,71 @@ describe('resolveSuggestedAgent', () => {
     expect(startAgentOf(overrideDefault, 'Acme')).toEqual({});
     expect(startAgentOf(overrideDefault, 'Other')).toEqual({ agent: 'codex' });
     expect(startAgentOf(overrideDefault)).toEqual({ agent: 'codex' });
+
+    // In a scoped panel with a project-only rule, the repo row uses `projectAgents` while a
+    // general chat row uses only the global `agents` choice (not the project rule).
+    const withChat = fx.board({
+      lanes: [
+        fx.lane({ id: '/acme/api', project: 'Acme', repo: 'api', callsign: 'api', reuse: 'free' }),
+        fx.lane({ id: '/chats', project: 'Elsewhere', repo: 'Chats', callsign: 'Chats', startsChats: true, hidden: true }),
+      ],
+    });
+    const scopedChat = route({
+      action: 'start',
+      actions: [['start', 1]],
+      lanes: [{ id: '/acme/api', p: 0.35 }],
+      repos: [{ id: 'Acme/api', p: 0.35 }],
+      noRepo: 0.65,
+      agents: [{ account: 'personal', model: null, p: 0.8 }],
+      projectAgents: { Acme: [{ account: 'authorized', model: null, p: 0.95 }] },
+    });
+    const scopedRows = suggest(scopedChat, withChat);
+    expect(scopedRows[0]).toMatchObject({ kind: 'start', lane: { id: '/chats' }, agent: 'personal' });
+    expect(scopedRows[1]).toMatchObject({ kind: 'start', lane: { id: '/acme/api' }, agent: 'authorized' });
+  });
+
+  it('keeps a harness/model pick inside the project’s Auto group instead of jumping to another account of that harness', () => {
+    const work = fx.startAccount({ name: 'work', harness: 'claude', places: [ghostty], models, efforts });
+    const personal = fx.startAccount({ name: 'personal', harness: 'claude', places: [ghostty], models, efforts });
+    const codex = fx.startAccount({ name: 'codex', harness: 'codex', places: [ghostty], models: [{ id: 'gpt-5', label: 'GPT-5' }], efforts: [], worktree: false });
+    const workGroup = { name: 'work-group', strategy: 'usage' as const, members: [{ account: 'work' }] };
+    const personalGroup = { name: 'personal-group', strategy: 'usage' as const, members: [{ account: 'personal' }] };
+    // personal has far more usage room than work, yet work:opus must stay in workGroup.
+    const u = [
+      fx.usage({ account: 'work', meters: [fx.meter({ key: 'week', percent: 70 })] }),
+      fx.usage({ account: 'personal', meters: [fx.meter({ key: 'week', percent: 5 })] }),
+    ];
+    expect(resolveSuggestedAgent('work:opus', [work, personal, codex], [workGroup, personalGroup], u, fx.NOW, [], null, workGroup)).toEqual({ account: 'work', model: 'opus' });
+    // An explicit cross-harness pick whose harness isn't in workGroup still resolves.
+    expect(resolveSuggestedAgent('codex:gpt-5', [work, personal, codex], [workGroup, personalGroup], u, fx.NOW, [], null, workGroup)).toEqual({ account: 'codex', model: 'gpt-5' });
+  });
+
+  it('resolves checkout isolation per suggested repo rather than sharing the top repo’s', () => {
+    const twoRepos = fx.board({
+      lanes: [
+        fx.lane({ id: '/acme/main', project: 'Acme', repo: 'api', callsign: 'api', origin: 'main', reuse: 'free' }),
+        fx.lane({ id: '/acme/wt1', project: 'Acme', repo: 'api', callsign: 'wt1', origin: 'script', reuse: 'free' }),
+        fx.lane({ id: '/other/main', project: 'Other', repo: 'web', callsign: 'web', origin: 'main', reuse: 'open', sessions: [fx.session({ key: 'c:busy', status: 'working', live: true })] }),
+        fx.lane({ id: '/other/wt1', project: 'Other', repo: 'web', callsign: 'wt1', origin: 'script', reuse: 'free' }),
+      ],
+    });
+    const r = route({
+      action: 'start',
+      actions: [['start', 1]],
+      lanes: [
+        { id: '/acme/main', p: 0.6 },
+        { id: '/other/main', p: 0.4 },
+      ],
+      repos: [
+        { id: 'Acme/api', p: 0.6 },
+        { id: 'Other/web', p: 0.4 },
+      ],
+    });
+    // Acme's agent isolates out of /acme/main (so Acme starts in /acme/main to isolate on launch),
+    // while Other's terminal agent does NOT isolate (so Other should pick its free reusable /other/wt1).
+    const rows = suggestions(r, twoRepos, (lane) => (lane.project === 'Acme' ? ['/acme/main'] : []));
+    expect(rows[0]).toMatchObject({ kind: 'start', lane: { id: '/acme/main' } });
+    expect(rows[1]).toMatchObject({ kind: 'start', lane: { id: '/other/wt1' } });
   });
 });
 

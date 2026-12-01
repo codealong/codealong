@@ -69,8 +69,8 @@ pub struct Request {
     images: crate::jev::Images,
     /// The `(account, model)` options offered for the `agent` question (`a1`, `a2`, …).
     agents: Vec<(String, Option<String>)>,
-    /// In All projects, one `(project, question_key, options)` per offered project with its own
-    /// `routing_prompt` (`agent_p1`, `agent_p2`, …).
+    /// One `(project, question_key, options)` per offered project with its own `routing_prompt`
+    /// (`agent_p1`, `agent_p2`, …), in both scoped and All projects views.
     project_agents: Vec<(String, String, Vec<(String, Option<String>)>)>,
     /// The sessions that went with lines of their conversation sharing the message's words.
     pub related: Vec<String>,
@@ -264,16 +264,6 @@ fn offered<'a>(lanes: &[&'a Lane]) -> Vec<(&'a Lane, &'a Session)> {
 fn startable(cfg: &crate::config::Config) -> impl Iterator<Item = &crate::config::AccountCfg> {
     let home = crate::util::home();
     cfg.accounts.iter().filter(move |a| !a.disabled && crate::start::ordered_places(a, &home).is_ok_and(|p| !p.is_empty()))
-}
-
-/// A project's own routing instructions, if any (`[[projects]] routing_prompt`).
-fn project_routing_prompt<'a>(cfg: &'a crate::config::Config, project: &str) -> Option<&'a str> {
-    cfg.projects
-        .iter()
-        .find(|p| p.name.trim() == project.trim())
-        .and_then(|p| p.routing_prompt.as_deref())
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
 }
 
 /// Combines global `[routing] prompt` with an optional project `routing_prompt`.
@@ -470,34 +460,38 @@ pub fn request_with_routing(board: &Board, cfg: Option<&crate::config::Config>, 
 
     let in_project = Some(project).filter(|p| *p != ALL_PROJECTS);
     let global_prompt = cfg.map(|c| c.routing.prompt.trim()).unwrap_or_default();
-    let main_prompt = match in_project {
-        Some(p) => combine_routing_prompts(global_prompt, cfg.and_then(|c| project_routing_prompt(c, p))),
-        None => combine_routing_prompts(global_prompt, None),
+    let main_prompt = (!global_prompt.is_empty()).then(|| global_prompt.to_string());
+    // Cache candidate discovery per effective Auto group within this request so prompted projects
+    // sharing a group don't re-enumerate models and re-read harness caches while typing.
+    let mut candidate_cache: BTreeMap<String, (Map<String, Value>, Vec<(String, Option<String>)>)> = BTreeMap::new();
+    let mut candidates_for = |c: &crate::config::Config, p: Option<&str>| -> (Map<String, Value>, Vec<(String, Option<String>)>) {
+        let key = crate::config::auto_group(c, p).to_string();
+        candidate_cache.entry(key).or_insert_with(|| agent_candidates(board, c, p, now)).clone()
     };
     let (agent_cards, agents) = match (cfg, main_prompt.as_deref()) {
-        (Some(c), Some(_)) => agent_candidates(board, c, in_project, now),
+        (Some(c), Some(_)) => candidates_for(c, in_project),
         _ => (Map::new(), Vec::new()),
     };
     let mut project_agent_questions: Vec<(String, String, Map<String, Value>)> = Vec::new();
     let mut project_agents: Vec<(String, String, Vec<(String, Option<String>)>)> = Vec::new();
-    if in_project.is_none() {
-        if let Some(c) = cfg {
-            let offered_projects: HashSet<&str> = lanes.iter().map(|l| l.project.as_str()).collect();
-            for p in &c.projects {
-                let name = p.name.trim();
-                let Some(rp) = p.routing_prompt.as_deref().map(str::trim).filter(|s| !s.is_empty()) else { continue };
-                if !offered_projects.contains(name) {
-                    continue;
-                }
-                let Some(prompt) = combine_routing_prompts(global_prompt, Some(rp)) else { continue };
-                let (cards, picks) = agent_candidates(board, c, Some(name), now);
-                if cards.is_empty() {
-                    continue;
-                }
-                let q_key = format!("agent_p{}", project_agents.len() + 1);
-                project_agent_questions.push((q_key.clone(), prompt, cards));
-                project_agents.push((name.to_string(), q_key, picks));
+    if let Some(c) = cfg {
+        let offered_projects: HashSet<&str> = lanes.iter().map(|l| l.project.as_str()).collect();
+        for p in &c.projects {
+            let Some(rp) = p.routing_prompt.as_deref().map(str::trim).filter(|s| !s.is_empty()) else { continue };
+            if !offered_projects.contains(p.name.as_str()) {
+                continue;
             }
+            if !decider.is_some_and(|d| d.carries(crate::decisions::for_project(c, Some(p.name.as_str())).as_ref())) {
+                continue;
+            }
+            let Some(prompt) = combine_routing_prompts(global_prompt, Some(rp)) else { continue };
+            let (cards, picks) = candidates_for(c, Some(p.name.as_str()));
+            if cards.is_empty() {
+                continue;
+            }
+            let q_key = format!("agent_p{}", project_agents.len() + 1);
+            project_agent_questions.push((q_key.clone(), prompt, cards));
+            project_agents.push((p.name.clone(), q_key, picks));
         }
     }
     let services = cfg.map(|c| service_candidates(board, c, in_project, now)).unwrap_or_default();
@@ -621,10 +615,14 @@ fn ranked(mut picks: Vec<Pick>) -> Vec<Pick> {
     picks
 }
 
-/// Reads an `agent` question's answer. Returns empty when `default` is at least as likely as the
-/// top agent/group pick, so Auto keeps its normal rule whenever no routing rule applies.
-fn read_agents(answer: &Value, req_agents: &[(String, Option<String>)]) -> Vec<AgentPick> {
+/// Reads an `agent` question's answer. Returns `None` when the question wasn't answered (for
+/// example, omitted on a model refusal), `Some(vec![])` when `default` is at least as likely as
+/// the top agent/group pick so Auto keeps its normal rule, and `Some(picks)` otherwise.
+fn read_agents(answer: &Value, req_agents: &[(String, Option<String>)]) -> Option<Vec<AgentPick>> {
     let probs = probabilities(answer);
+    if probs.is_empty() {
+        return None;
+    }
     let default_p = probs.get("default").copied().unwrap_or(0.0);
     let mut agents: Vec<AgentPick> = probs
         .iter()
@@ -636,10 +634,10 @@ fn read_agents(answer: &Value, req_agents: &[(String, Option<String>)]) -> Vec<A
         .collect();
     agents.sort_by(|a, b| b.p.partial_cmp(&a.p).unwrap_or(std::cmp::Ordering::Equal).then(a.account.cmp(&b.account)));
     if agents.first().is_none_or(|top| top.p <= default_p) {
-        return Vec::new();
+        return Some(Vec::new());
     }
     agents.truncate(TOP);
-    agents
+    Some(agents)
 }
 
 /// Reads Jev's answer into a route. The action is Jev's likeliest, with one correction made in
@@ -709,10 +707,10 @@ pub fn read(req: &Request, response: &Value, ms: u64) -> Result<Route> {
         .next()
         .filter(|d| d.p >= DUPLICATE_AT);
 
-    let agents = read_agents(&answers["agent"], &req.agents);
+    let agents = read_agents(&answers["agent"], &req.agents).unwrap_or_default();
     let mut project_agents = BTreeMap::new();
     for (project, q_key, picks) in &req.project_agents {
-        let picked = read_agents(&answers[q_key], picks);
+        let Some(picked) = read_agents(&answers[q_key], picks) else { continue };
         if !picked.is_empty() || !agents.is_empty() {
             project_agents.insert(project.clone(), picked);
         }
@@ -1195,8 +1193,9 @@ mod tests {
 
     #[test]
     fn agent_question_has_default_and_project_routing_prompts() {
-        use crate::config::{GroupMemberCfg, ProjectCfg, RoutingGroupCfg, RoutingStrategy};
-        let b = board();
+        use crate::config::{DecisionModelCfg, GroupMemberCfg, ProjectCfg, RoutingGroupCfg, RoutingStrategy};
+        let mut b = board();
+        b.lanes.push(lane("/p/atlas", "Atlas ", "atlas", vec![], NOW - 10_000));
         let mut cfg = crate::config::Config::default();
         cfg.routing.groups = vec![
             RoutingGroupCfg { name: "authorized".into(), strategy: RoutingStrategy::Usage, members: vec![GroupMemberCfg { account: "claude-work".into(), model: String::new(), effort: String::new() }], boundary: false, decisions: None },
@@ -1204,56 +1203,92 @@ mod tests {
         ];
         cfg.projects = vec![
             ProjectCfg { name: "Acme".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use authorized for production.".into()) },
+            ProjectCfg { name: "Atlas ".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use authorized for atlas prod.".into()) },
             ProjectCfg { name: "Unused".into(), repos: vec![], folders: vec![], chrome_profile: None, default: None, decisions: None, routing_prompt: Some("Use personal.".into()) },
         ];
+        let jev = crate::decisions::for_project(&cfg, None).unwrap();
 
-        // Single project with routing_prompt: asks `agent` with `default` option, even with no global prompt.
-        let req = request_with_routing(&b, Some(&cfg), None, "Acme", "check production logs", &[], "m", NOW).unwrap();
-        let q = &req.body["questions"]["agent"];
+        // Scoped project with project-only routing_prompt: asks `agent_p1` (not global `agent`),
+        // so repo starts get Acme's rule while a general chat stays on Auto.
+        let req = request_with_routing(&b, Some(&cfg), Some(&jev), "Acme", "check production logs", &[], "m", NOW).unwrap();
+        assert!(req.body["questions"].get("agent").is_none());
+        let q = &req.body["questions"]["agent_p1"];
         assert!(q["instructions"].as_str().unwrap().contains("Use authorized for production."));
         assert!(q["criteria"]["default"].is_string());
         assert_eq!(q["criteria"]["a1"]["group"], "authorized");
-        assert!(req.body["questions"].get("agent_p1").is_none());
 
-        // When `authorized` beats `default`, it's returned; when `default` wins or ties, agents is empty.
-        let with_agent = |probs: Value| {
+        // When `authorized` beats `default`, it's in `project_agents["Acme"]`; when `default` wins or ties, it's empty.
+        let with_p1 = |probs: Value| {
             let mut v = answer(&[("start", 1.0)], &[("none", 1.0)], &[("w1", 1.0)], 0.0);
-            v["answers"]["agent"] = json!({ "type": "choice", "probabilities": probs });
-            read(&req, &v, 1).unwrap().agents
+            v["answers"]["agent_p1"] = json!({ "type": "choice", "probabilities": probs });
+            read(&req, &v, 1).unwrap()
         };
-        assert_eq!(with_agent(json!({ "a1": 0.9, "a2": 0.05, "default": 0.05 }))[0].account, "authorized");
-        assert!(with_agent(json!({ "a1": 0.2, "default": 0.8 })).is_empty());
-        assert!(with_agent(json!({ "a1": 0.5, "default": 0.5 })).is_empty());
+        let picked = with_p1(json!({ "a1": 0.9, "a2": 0.05, "default": 0.05 }));
+        assert!(picked.agents.is_empty());
+        assert_eq!(picked.project_agents["Acme"][0].account, "authorized");
+        assert!(with_p1(json!({ "a1": 0.2, "default": 0.8 })).project_agents.is_empty());
+        assert!(with_p1(json!({ "a1": 0.5, "default": 0.5 })).project_agents.is_empty());
 
-        // Another project with neither a project prompt nor a global prompt asks no `agent` question.
-        let blog_req = request_with_routing(&b, Some(&cfg), None, "Blog", "check production logs", &[], "m", NOW).unwrap();
-        assert!(blog_req.body["questions"].get("agent").is_none());
+        // Another project with neither a project prompt nor a global prompt asks no agent question.
+        let blog_req = request_with_routing(&b, Some(&cfg), Some(&jev), "Blog", "check production logs", &[], "m", NOW).unwrap();
+        assert!(blog_req.body["questions"].get("agent").is_none() && blog_req.body["questions"].get("agent_p1").is_none());
+
+        // Trailing whitespace in a project name works consistently in both scoped and All projects views.
+        let atlas_scoped = request_with_routing(&b, Some(&cfg), Some(&jev), "Atlas ", "check atlas prod", &[], "m", NOW).unwrap();
+        assert!(atlas_scoped.body["questions"]["agent_p1"]["instructions"].as_str().unwrap().contains("Use authorized for atlas prod."));
+        let mut v = answer(&[("start", 1.0)], &[("none", 1.0)], &[("w1", 1.0)], 0.0);
+        v["answers"]["agent_p1"] = json!({ "type": "choice", "probabilities": { "a1": 0.9, "default": 0.1 } });
+        assert_eq!(read(&atlas_scoped, &v, 1).unwrap().project_agents["Atlas "][0].account, "authorized");
 
         // In All projects: only offered projects with a routing_prompt get an `agent_p{n}` question.
-        let all_req = request_with_routing(&b, Some(&cfg), None, ALL_PROJECTS, "check production logs", &[], "m", NOW).unwrap();
+        let all_req = request_with_routing(&b, Some(&cfg), Some(&jev), ALL_PROJECTS, "check production logs", &[], "m", NOW).unwrap();
         assert!(all_req.body["questions"].get("agent").is_none());
         assert!(all_req.body["questions"]["agent_p1"]["instructions"].as_str().unwrap().contains("Use authorized for production."));
-        assert!(all_req.body["questions"].get("agent_p2").is_none(), "Unused has no offered lanes");
+        assert!(all_req.body["questions"]["agent_p2"]["instructions"].as_str().unwrap().contains("Use authorized for atlas prod."));
+        assert!(all_req.body["questions"].get("agent_p3").is_none(), "Unused has no offered lanes");
         let mut v = answer(&[("start", 1.0)], &[("none", 1.0)], &[("w1", 1.0)], 0.0);
         v["answers"]["agent_p1"] = json!({ "type": "choice", "probabilities": { "a1": 0.92, "default": 0.08 } });
+        v["answers"]["agent_p2"] = json!({ "type": "choice", "probabilities": { "a1": 0.88, "default": 0.12 } });
         let r = read(&all_req, &v, 1).unwrap();
         assert!(r.agents.is_empty());
         assert_eq!(r.project_agents["Acme"][0].account, "authorized");
-        // When `agent_p1` picks `default` and there is no global pick, `project_agents` stays empty.
-        v["answers"]["agent_p1"] = json!({ "type": "choice", "probabilities": { "a1": 0.1, "default": 0.9 } });
-        assert!(read(&all_req, &v, 1).unwrap().project_agents.is_empty());
+        assert_eq!(r.project_agents["Atlas "][0].account, "authorized");
 
-        // With both global and project prompts in All projects: project `default` explicitly overrides global pick.
+        // With both global and project prompts: explicit `default` overrides the global pick, while
+        // an omitted/refused `agent_p1` leaves `project_agents` without an entry so global stands.
         cfg.routing.prompt = "Use personal for quick fixes.".into();
-        let both_req = request_with_routing(&b, Some(&cfg), None, ALL_PROJECTS, "fix typo", &[], "m", NOW).unwrap();
+        let both_req = request_with_routing(&b, Some(&cfg), Some(&jev), ALL_PROJECTS, "fix typo", &[], "m", NOW).unwrap();
         assert!(both_req.body["questions"]["agent"]["instructions"].as_str().unwrap().contains("Use personal for quick fixes."));
         let p1_inst = both_req.body["questions"]["agent_p1"]["instructions"].as_str().unwrap();
         assert!(p1_inst.contains("Use personal for quick fixes.") && p1_inst.contains("Use authorized for production."));
         let mut v = answer(&[("start", 1.0)], &[("none", 1.0)], &[("w1", 1.0)], 0.0);
         v["answers"]["agent"] = json!({ "type": "choice", "probabilities": { "a2": 0.85, "default": 0.15 } });
+        // Omitted `agent_p1` (e.g. OpenAI refusal): does not discard global `personal`.
+        let r_refused = read(&both_req, &v, 1).unwrap();
+        assert_eq!(r_refused.agents[0].account, "personal");
+        assert!(!r_refused.project_agents.contains_key("Acme"));
+        // Explicit `default` win on `agent_p1`: overrides global `personal` with empty list.
         v["answers"]["agent_p1"] = json!({ "type": "choice", "probabilities": { "a1": 0.1, "default": 0.9 } });
-        let r = read(&both_req, &v, 1).unwrap();
-        assert_eq!(r.agents[0].account, "personal");
-        assert_eq!(r.project_agents.get("Acme").map(Vec::as_slice), Some(&[][..]));
+        let r_default = read(&both_req, &v, 1).unwrap();
+        assert_eq!(r_default.agents[0].account, "personal");
+        assert_eq!(r_default.project_agents.get("Acme").map(Vec::as_slice), Some(&[][..]));
+
+        // Privacy boundary in All projects: a project with `decisions = "none"`, a different model,
+        // or a default with an unauthorized fallback never sends its `routing_prompt`.
+        cfg.decisions.models = vec![DecisionModelCfg { name: "luna".into(), provider: "openai".into(), model: "gpt-6-luna".into(), fallback: None }];
+        cfg.projects[0].decisions = Some("none".into());
+        cfg.projects[1].decisions = Some("luna".into());
+        let opted_out = request_with_routing(&b, Some(&cfg), Some(&jev), ALL_PROJECTS, "check prod", &[], "m", NOW).unwrap();
+        let serialized = opted_out.body.to_string();
+        assert!(!serialized.contains("Use authorized for production."), "{serialized}");
+        assert!(!serialized.contains("Use authorized for atlas prod."), "{serialized}");
+
+        // Default with fallback to `luna`, while Acme pinned `jev` alone: `default` carries both,
+        // which exceeds Acme's single-model boundary, so Acme's `routing_prompt` stays out.
+        cfg.decisions.models.push(DecisionModelCfg { name: "jev".into(), provider: "typesafe".into(), model: "jev-preview".into(), fallback: Some("luna".into()) });
+        cfg.projects[0].decisions = Some("jev".into());
+        let default_with_fallback = crate::decisions::for_project(&cfg, None).unwrap();
+        let fb_req = request_with_routing(&b, Some(&cfg), Some(&default_with_fallback), ALL_PROJECTS, "check prod", &[], "m", NOW).unwrap();
+        assert!(!fb_req.body.to_string().contains("Use authorized for production."), "{}", fb_req.body);
     }
 }

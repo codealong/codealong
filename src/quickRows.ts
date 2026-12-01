@@ -7,7 +7,7 @@
 import type { PrRow, ReviewRow, RowGroup, SessionRow, TodoRow } from './quick';
 import { suggestions, type Suggestion } from './route';
 import type { SkillRow } from './skills';
-import type { Board, DesktopPinned, Route } from './types';
+import type { Board, DesktopPinned, Lane, Route } from './types';
 
 /** The new session's row, under the list: its key among the rows the arrows move through. */
 export const COMPOSE = 'compose';
@@ -42,11 +42,13 @@ export interface SendToRow {
 export type Row = SessionRow | ReviewRow | TodoRow | PrRow | SuggestRow | MoreRow | SendToRow | SkillRow;
 
 /** Jev's suggestions as rows. Jev knows this Mac's worktrees, so it suggests starting only while a
- *  session would start here, not on another Mac. `isolated` is the place's `isolatesIn`, a line
- *  each, so new work starts in a repo where the start row would. */
-export function suggestRows(route: Route | null, board: Board | null, elsewhere: boolean, isolated: string): SuggestRow[] {
+ *  session would start here, not on another Mac. `isolated` is either the place's `isolatesIn` (a
+ *  line each) or a per-repo map (`project/repo` -> `isolatesIn`) so each suggested repo starts
+ *  where its own project's agent and place would. */
+export function suggestRows(route: Route | null, board: Board | null, elsewhere: boolean, isolated: string | Record<string, readonly string[]>): SuggestRow[] {
   if (!board || !route) return [];
-  return suggestions(route, board, isolated ? isolated.split('\n') : [])
+  const isolatesIn = typeof isolated === 'string' ? (isolated ? isolated.split('\n') : []) : (lane: Lane) => isolated[`${lane.project}/${lane.repo}`] ?? [];
+  return suggestions(route, board, isolatesIn)
     .filter((sg) => !elsewhere || sg.kind !== 'start')
     .map((sg) => ({ kind: 'suggest', key: sg.key, group: 'suggested', s: sg }));
 }

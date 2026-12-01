@@ -425,13 +425,15 @@ export function Quick() {
 
   const choiceForAgent = (suggestedAgent: string | undefined, overWorktree: boolean, only: string[] | null = null, at: Lane | null = null) => {
     const picks = { agent: startPicks.agent, effort: startPicks.effort, place: placeNow, newWorktree: overWorktree };
+    const groupName = autoGroupIn(optionsForStart, at?.project ?? lane?.project);
+    const projectGroup = groupName ? (routingGroups.find((g) => g.name === groupName) ?? null) : null;
     if (!suggestedAgent) {
       const there = at && isAuto(choice) ? autoGroupIn(optionsForStart, at.project) : null;
       if (there === null || there === autoGroupIn(optionsForStart, lane?.project)) return null;
-      const pickThere = autoPick(accounts, usage, now, null, routingGroups.find((g) => g.name === there) ?? null, allLanes);
+      const pickThere = autoPick(accounts, usage, now, null, projectGroup, allLanes);
       return startChoice(accounts, models, efforts, usage, pickThere, agents, first, { ...picks, place: startPicks.place }, () => undefined, routingGroups, now, allLanes);
     }
-    return suggestedChoice(suggestedAgent, accounts, models, efforts, usage, pick, agents, first, picks, () => undefined, routingGroups, now, allLanes, only);
+    return suggestedChoice(suggestedAgent, accounts, models, efforts, usage, pick, agents, first, picks, () => undefined, routingGroups, now, allLanes, only, projectGroup);
   };
   const makesWorktree = harnessMakesWorktree && !lane?.startsChats;
   const inNewWorktree = newWorktreePicked && makesWorktree;

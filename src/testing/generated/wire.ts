@@ -3579,14 +3579,14 @@ habit: Habit,
  */
 duplicate: Pick | null, 
 /**
- * The accounts and models Jev suggests starting with, when `[routing] prompt` or the panel's
- * project's `routing_prompt` asks it, most likely first.
+ * The accounts and models Jev suggests starting with, when `[routing] prompt` asks it, most
+ * likely first.
  */
 agents?: Array<AgentPick>, 
 /**
- * In All projects, the suggested agents for each project with its own `routing_prompt` (an
- * empty list means that project's rules picked `default`, overriding any global `agents`).
- * Macs of earlier builds don't send it.
+ * The suggested agents for each offered project with its own `routing_prompt` (an empty list
+ * means that project's rules picked `default`, overriding any global `agents`). Macs of
+ * earlier builds don't send it.
  */
 projectAgents?: { [key in string]: Array<AgentPick> }, 
 /**
