@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createElement, Fragment, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { blocks, inline, linked, Markdown } from './Markdown';
+import { loadMath } from '../math';
 import { FileChip, KeptImage } from './DescriptionEditor';
 import { LocalImage } from './LocalImage';
 import { prLabel, prRefOf } from '../prLinks';
@@ -383,5 +384,54 @@ describe('local images and carousels', () => {
         slides: ['![Light](/Users/me/brain/light.png)', '```ts\nconst x = 1;\n```'],
       },
     ]);
+  });
+});
+
+describe('LaTeX math', () => {
+  const html = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
+
+  it('parses display math blocks after paragraphs, inside lists, and while streaming', () => {
+    const src = [
+      'The score is:',
+      '$$',
+      'S = \\sum_{i=1}^{n} (n - r_i)',
+      '$$',
+      '- Item with display math:',
+      '  $$x^2 + y^2 = z^2$$',
+      '',
+      '$$',
+      '\\frac{1}{2',
+    ].join('\n');
+    expect(blocks(src)).toEqual([
+      { kind: 'para', text: 'The score is:' },
+      { kind: 'math', text: 'S = \\sum_{i=1}^{n} (n - r_i)', closed: true, raw: '$$\nS = \\sum_{i=1}^{n} (n - r_i)\n$$' },
+      {
+        kind: 'list',
+        ordered: false,
+        items: [[{ kind: 'para', text: 'Item with display math:' }, { kind: 'math', text: 'x^2 + y^2 = z^2', closed: true, raw: '$$x^2 + y^2 = z^2$$' }]],
+      },
+      { kind: 'math', text: '\\frac{1}{2', closed: false, raw: '$$\n\\frac{1}{2' },
+    ]);
+  });
+
+  it('renders inline and display math to native MathML and falls back cleanly on invalid or unclosed math', async () => {
+    await loadMath();
+    const borda = html('With $n$ options, a judge awards $n - 1$ points for 1st place, $n - 2$ for 2nd, down to $0$ for last.');
+    expect(borda).toContain('<span class="ca-md-math"><math');
+    expect(borda).toContain('<mi>n</mi>');
+    expect(borda).not.toContain('$n$');
+
+    // Asterisks, underscores and brackets inside math stay math rather than emphasis or links.
+    const ops = html('Compute $a * b + c * d$, $x_1 + x_2$, and $f[0](x)$ inside **bold $n$**.');
+    expect(ops).not.toContain('<em>');
+    expect(ops).not.toContain('<a ');
+    expect(ops).toContain('<strong>bold <span class="ca-md-math"><math');
+
+    // Code spans win over math, currency stays untouched, and invalid/unclosed math falls back to raw text.
+    const safe = html('Use `$n$` for $5 to $10, and $\\frac{1}$ falls back.\n\n$$\n\\sum_{i=1}');
+    expect(safe).toContain('<code class="ca-ic">$n$</code>');
+    expect(safe).toContain('for $5 to $10');
+    expect(safe).toContain('<span class="ca-md-math-raw">$\\frac{1}$</span>');
+    expect(safe).toContain('<p class="ca-md-math-raw">$$\n\\sum_{i=1}</p>');
   });
 });
