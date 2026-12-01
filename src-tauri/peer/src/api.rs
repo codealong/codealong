@@ -797,6 +797,7 @@ pub fn reach(method: &str) -> Option<Reach> {
 /// turn ends), or a Claude Code session's latest message as its plugin hands it over
 /// (claude/live.rs), with no tool, until the record has it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Stream {
     pub key: String,
@@ -808,6 +809,8 @@ pub struct Stream {
 
 /// One thing said or done in a session, as a conversation page carries it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PeerItem"))]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     pub at: i64,
@@ -872,6 +875,7 @@ pub struct Item {
 
 /// Files a tool call handed you, which its line in the conversation lists for you to open.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SentFiles {
     /// Each file's full path on the session's Mac, as the call named them.
@@ -884,6 +888,7 @@ pub struct SentFiles {
 /// A page on the web that a tool call made or opened, which its line in the conversation links
 /// to: an artifact Claude Code published.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Link {
     pub url: String,
@@ -896,6 +901,8 @@ pub struct Link {
 
 /// A page of a session's conversation, oldest first.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PeerPage"))]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
     pub items: Vec<Item>,
@@ -907,6 +914,7 @@ pub struct Page {
 
 /// What a session waits on you for, when it's a tool call you can allow or deny.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
     /// The request's own id: the tool call's (Claude Code) or the permission request's (OpenCode).
@@ -980,6 +988,7 @@ pub struct Pending {
 
 /// Where a session's agent asks to move it (`Pending::move_to`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MoveAsk {
     /// Target account name in config.toml.
@@ -1000,6 +1009,8 @@ pub struct MoveAsk {
 
 /// Where a command a session asks to run in your terminal would run (`Pending::terminal`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PendingTerminalRun"))]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalRun {
     /// The folder it runs in, as the windows show a path (`~/…`).
@@ -1010,6 +1021,7 @@ pub struct TerminalRun {
 
 /// A question an agent asks you, with choices to pick from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Question {
     /// Its text, which its answer is keyed by.
@@ -1032,6 +1044,7 @@ pub struct Question {
 
 /// What a form's field takes (`Question::form`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct FormField {
     /// Its choices are all it takes, with no box for words of your own: a yes or no, or a field
@@ -1050,6 +1063,8 @@ pub struct FormField {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "QuestionChoice"))]
 pub struct Choice {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1059,6 +1074,7 @@ pub struct Choice {
 /// Your answer to a pending request. `Always` is offered only where `Pending::always` says so;
 /// devices from before it don't know it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Answer {
     Allow,
@@ -1071,6 +1087,7 @@ pub enum Answer {
 /// by its id, which isn't always the one asked for (claude-agent-acp puts a session whose model
 /// doesn't take Auto in Accept edits instead).
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ModeSwitched {
     pub message: String,
@@ -1079,6 +1096,7 @@ pub struct ModeSwitched {
 
 /// How a prompt sent to a session went.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Sent {
     /// One sentence for the panel: where the prompt went, or what to do next.
@@ -1104,6 +1122,7 @@ pub struct Sent {
 
 /// What taking a message out of what a session's harness holds did (`session-unqueue`).
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Unqueued {
     /// One sentence for the thread: what was taken out, and what went back in.
@@ -1117,6 +1136,7 @@ pub struct Unqueued {
 
 /// A held message that went back in after another was taken out (`Unqueued::requeued`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct Requeued {
     /// Its id in `Session::queued` before.
     pub was: String,
@@ -1126,6 +1146,7 @@ pub struct Requeued {
 
 /// An image kept for a prompt (`image-keep`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Kept {
     /// How a prompt refers to it: `![name](images/<hash>.<ext>)`, on a line of its own.
@@ -1136,6 +1157,7 @@ pub struct Kept {
 
 /// An image a prompt refers to (`image-read`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Image {
     /// Its bytes, in base64.
@@ -1146,6 +1168,8 @@ pub struct Image {
 
 /// What being done with a session came to (`session-done`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "SessionDone"))]
 #[serde(rename_all = "camelCase")]
 pub struct Done {
     /// It was marked seen and archived. False when work under way held it, which `message` says,
@@ -1163,6 +1187,7 @@ pub struct Done {
 
 /// What removing a worktree came to (`worktree-remove`), or with `dry_run` would.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Removal {
     /// It's gone; with `dry_run`, it can go.
@@ -1183,6 +1208,7 @@ pub struct Removal {
 /// of its ways in that applies (the engine's send.rs `way_in`). Typing can still find no tab and
 /// go another way, as the send then says.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Way {
     /// Typed into its tab or pane in this terminal: Ghostty, iTerm2, Terminal, Rex, tmux.
@@ -1214,6 +1240,7 @@ pub enum Way {
 
 /// One question in a side conversation, and its answer.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SideTurn {
     pub question: String,
@@ -1239,6 +1266,8 @@ pub struct SideTurn {
 /// A session's side conversation, as the windows show it (the engine's side.rs). With no turns
 /// there is none: the session's open one has gone.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Side {
     /// Which of the session's side conversations: its record's id (`SideKept`).
@@ -1270,6 +1299,7 @@ pub struct Side {
 /// A side conversation as Codealong keeps it, to read once its copy is gone: the turns that
 /// ended, with or without an answer.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SideKept {
     pub id: String,
@@ -1297,6 +1327,7 @@ pub struct SideKept {
 
 /// Where a new session runs.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum Place {
     /// A new terminal window running the account's command.
@@ -1314,6 +1345,7 @@ pub enum Place {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelOption {
     /// What `--model` gets.
@@ -1322,6 +1354,7 @@ pub struct ModelOption {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceOption {
     pub place: Place,
@@ -1346,6 +1379,7 @@ pub struct PlaceOption {
 
 /// An account as the new-session sheet offers it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StartAccount {
     pub name: String,
@@ -1414,6 +1448,7 @@ pub struct StartAccount {
 /// A model group from `[[routing.groups]]` that starts and reviews can pick in place of one
 /// account.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RoutingGroup {
     pub name: String,
@@ -1422,6 +1457,7 @@ pub struct RoutingGroup {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", default)]
 pub struct GroupMember {
     pub account: String,
@@ -1437,6 +1473,7 @@ pub struct GroupMember {
 /// in (`StartAccount::resumes`), with the model and effort where that place takes them, as a
 /// start's are (`StartSpec`). None of them is the account's own.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ResumeIn {
     pub place: Place,
@@ -1454,6 +1491,7 @@ impl Default for ResumeIn {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StartOptions {
     /// In config order.
@@ -1481,6 +1519,7 @@ pub struct StartOptions {
 
 /// What the sheet asks for.
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StartSpec {
     pub lane_id: String,
@@ -1533,6 +1572,7 @@ fn one_or_more<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D:
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Started {
     /// The new session's key when Codealong chose its ID, so the board can select it as soon
@@ -1673,6 +1713,7 @@ mod tests {
 
 /// A session whose text has every word.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
     pub key: String,
@@ -1688,6 +1729,7 @@ pub struct Hit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Found {
     pub hits: Vec<Hit>,
@@ -1702,6 +1744,8 @@ pub struct Found {
 
 /// What Jev thinks you want done with what you typed.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "RouteAction"))]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
     /// Send it to a session that's already going.
@@ -1729,6 +1773,7 @@ impl Action {
 
 /// One option Jev weighed, with its probability.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Pick {
     pub id: String,
@@ -1737,6 +1782,7 @@ pub struct Pick {
 
 /// An account and model Jev suggests starting with (`Route::agents`), with its probability.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPick {
     pub account: String,
@@ -1748,6 +1794,7 @@ pub struct AgentPick {
 /// A service the work needs that the device's agents reach through an MCP server or connector
 /// (Gmail, Slack, Figma…), with the accounts connected to it (`Route::needs`).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct NeedPick {
     /// As an account's harness names it.
@@ -1763,6 +1810,7 @@ pub struct NeedPick {
 
 /// A repo's latest starts from the quick panel: how many went into a new worktree, of how many.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct Habit {
     pub new: usize,
     pub of: usize,
@@ -1770,6 +1818,7 @@ pub struct Habit {
 
 /// The suggestion, with the runners-up, for the panel to show.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Route {
     pub action: Action,

@@ -98,6 +98,8 @@ impl File {
 
 /// A schedule, as schedules.json has it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Schedule {
     pub id: String,
@@ -164,6 +166,9 @@ pub struct Schedule {
 /// A checkout of a repo, as a schedule's folder is one: the repo's main checkout, or a worktree of
 /// it on a branch.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleCheckout"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Checkout {
     /// On GitHub, `owner/name`.
@@ -201,6 +206,8 @@ impl Checkout {
 
 /// Which of your machines run a schedule (`[devices]`, Settings › Devices).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleRunsOn"))]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum RunsOn {
     /// This machine alone: the one it was made on, or made this machine's.
@@ -229,6 +236,8 @@ impl RunsOn {
 
 /// When a schedule runs.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleWhen"))]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum When {
     /// At the times a rule names (rule.rs): `weekdays 9:00`, `every 2h`.
@@ -266,6 +275,8 @@ impl Default for When {
 /// What a watch's output is: each line one thing, run for once (a list of deploys, messages),
 /// or the whole of it one value, run for whenever it changes (the latest deploy's id).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleWatchMode"))]
 #[serde(rename_all = "kebab-case")]
 pub enum WatchMode {
     #[default]
@@ -274,6 +285,8 @@ pub enum WatchMode {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleEvent"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Event {
     /// A PR the board lists merges.
@@ -288,6 +301,9 @@ pub enum Event {
 
 /// What a schedule does when it runs.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleRun"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Run {
     pub to: To,
@@ -317,6 +333,8 @@ pub struct Run {
 
 /// Who a run goes to.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleTo"))]
 #[serde(rename_all = "kebab-case")]
 pub enum To {
     /// A new session each time.
@@ -330,6 +348,8 @@ pub enum To {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleOverlap"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Overlap {
     /// A run due while the last one's session works or waits on you is skipped; one for a
@@ -341,6 +361,8 @@ pub enum Overlap {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleCatchUp"))]
 #[serde(rename_all = "kebab-case")]
 pub enum CatchUp {
     /// The latest time missed runs once, late, when the Mac or Codealong is back (within a week).
@@ -450,6 +472,8 @@ pub struct KeptNotes {
 
 /// The runs that went on one day.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleRunDay"))]
 #[serde(default)]
 pub struct RunDay {
     pub day: i64,
@@ -458,6 +482,8 @@ pub struct RunDay {
 
 /// A run waiting on its session.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleQueued"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Queued {
     pub at: i64,
@@ -471,6 +497,8 @@ pub struct Queued {
 
 /// A watch's latest check.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleCheck"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Check {
     pub at: i64,
@@ -483,6 +511,9 @@ pub struct Check {
 
 /// One run of a schedule, or one that didn't go.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleRunRecord"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct RunRecord {
     pub at: i64,
@@ -511,6 +542,8 @@ pub struct RunRecord {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleOutcome"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Outcome {
     /// A new session started.
@@ -531,6 +564,8 @@ pub enum Outcome {
 /// A start whose session its harness names itself, looked for among the next sessions of its
 /// account in its worktree.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "SchedulePending"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Pending {
     pub lane: String,
@@ -540,6 +575,9 @@ pub struct Pending {
 
 /// Something a run is for: a watch's line, a PR, a todo.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleFound"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Found {
     pub id: String,
@@ -557,6 +595,9 @@ pub struct Found {
 
 /// A schedule as the Schedules view shows it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleItem"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Item {
     #[serde(flatten)]

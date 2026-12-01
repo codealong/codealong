@@ -235,6 +235,7 @@ pub struct BarReview {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BarTodo {
     pub id: String,
@@ -257,6 +258,7 @@ pub struct BarTodo {
 /// through them, the main window's Todo panel and the waiting window, so all of them go by one
 /// rule.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct TodoQueue {
     /// Due by `[queue] due_within` days from today: the most overdue first.

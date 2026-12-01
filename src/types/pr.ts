@@ -149,7 +149,7 @@ export interface PrItem {
  *  `assigned`: someone else's PR that `who` assigned you to after your last review, which waits on
  *  your review as a request would. */
 export interface Turn {
-  kind: 'replyNeeded' | 'rereviewAsked' | 'reviewerReplied' | 'authorReplied' | 'assigned';
+  kind: 'replyNeeded' | 'rereviewAsked' | 'reviewerReplied' | 'authorReplied' | 'assigned' | 'other';
   /** The reviewer or author it's about. */
   who: string;
   /** The other reviewers it holds for alike. */

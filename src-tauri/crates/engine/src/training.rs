@@ -14,6 +14,8 @@ use crate::config::AccountCfg;
 use crate::util::now_ms;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TrainingState"))]
 #[serde(rename_all = "lowercase")]
 pub enum State {
     /// The provider may train on what the account sends.
@@ -29,6 +31,7 @@ pub enum State {
 
 /// Where one account stands, for the board.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Training {
     pub account: String,

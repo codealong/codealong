@@ -9,6 +9,7 @@ pub use codealong_peer::model::*;
 
 /// The app-wide mark: attention wins over unread results, then running sessions.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum LogoStatus {
     Error,
@@ -20,6 +21,7 @@ pub enum LogoStatus {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RepoSummary {
     pub name: String,
@@ -28,6 +30,7 @@ pub struct RepoSummary {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSummary {
     pub name: String,
@@ -39,6 +42,7 @@ pub struct ProjectSummary {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AppNames {
     pub terminal: String,
@@ -62,6 +66,7 @@ pub struct AppNames {
 
 /// A configured account and whether it's ready, for the Accounts dialog.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AccountInfo {
     pub name: String,
@@ -107,6 +112,7 @@ pub struct AccountInfo {
 /// answering. It's said in the windows until it's put right or you dismiss it. What goes wrong
 /// with something you just did is never one of these: the window you did it in says so.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Notice {
     /// What it's about (`config`, `github`, `watch`, `todos`, `pr-links`, `previews`,
@@ -135,6 +141,7 @@ pub struct Notice {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Board {
     pub generated_at: i64,
@@ -390,6 +397,7 @@ impl Board {
 
 /// Why a todo looks done: how sure Jev is, and what showed it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TodoHint {
     pub p: f64,
@@ -398,6 +406,7 @@ pub struct TodoHint {
 
 /// A PR in the PRs view, with the worktrees and sessions that worked on it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrItem {
     /// `owner/name#number`.
@@ -526,6 +535,7 @@ pub use codealong_peer::pr::{Turn, TurnKind};
 /// draft out): what it said and the commit it was of, which tells a PR whose review is asked of
 /// you again after you gave it from one you've reviewed as it is.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LastReview {
     pub state: LastReviewState,
@@ -537,6 +547,7 @@ pub struct LastReview {
 /// What your last review of a PR said. One GitHub dismissed (by hand, or by new commits where the
 /// repo dismisses stale approvals) no longer says which it was.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum LastReviewState {
     Approved,
@@ -557,6 +568,7 @@ impl From<crate::github::Verdict> for LastReviewState {
 
 /// Where a round of Codealong's automatic review of a PR stands (autoreview.rs).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum ReviewStage {
     /// Its commit is to be reviewed, and no session has started on it yet: it's waiting for its
@@ -578,6 +590,7 @@ pub enum ReviewStage {
 
 /// Codealong's automatic review of a PR, for its card: the latest round.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AutoReview {
     pub stage: ReviewStage,
@@ -644,6 +657,7 @@ pub struct AutoReview {
 
 /// Where the reviewer's part in a round stands (autoreview.rs).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum PartState {
     /// Its session is reviewing.
@@ -658,6 +672,7 @@ pub enum PartState {
 
 /// The reviewer's part in a round, for a PR's card.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewPart {
     /// The reviewer, by its account and model (`claude opus`), or `auto`.
@@ -688,6 +703,7 @@ impl PrItem {
 
 /// A session that worked on a PR.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrSession {
     pub key: String,

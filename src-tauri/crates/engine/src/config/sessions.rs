@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// for you to confirm in the session before moving; `move` moves it once its turn ends, unless
 /// moving would escalate permissions, which always asks you first.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum AgentMove {
     #[default]

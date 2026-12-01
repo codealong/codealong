@@ -135,7 +135,7 @@ export interface Listening {
   /** What it hears from: who's taken to be speaking (`name`), and where the sound comes from,
    *  by `kind` with whatever that kind carries beside it (ear.rs `Source`, whose `From` is
    *  written flat). No window reads it. */
-  sources: ({ name: string; kind: string } & Record<string, unknown>)[];
+  sources: ({ name: string; kind: 'mic' | 'system' | 'apps' | 'file' } & Record<string, unknown>)[];
   role: ListenRole;
   /** What was asked of it (`ListenAsk.prompt`, `ListenAsk.start`), and the language it hears. */
   prompt: string;

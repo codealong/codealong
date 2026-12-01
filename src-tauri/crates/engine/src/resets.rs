@@ -17,6 +17,7 @@ use crate::config::AccountCfg;
 
 /// The resets one account holds, for the board.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Resets {
     pub account: String,
@@ -38,6 +39,7 @@ pub struct Resets {
 
 /// One reset, as its provider describes it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ResetCredit {
     /// The provider's own id for it, which using one can name.
@@ -53,6 +55,7 @@ pub struct ResetCredit {
 
 /// How using one went, in words for the window's toast.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ResetUsed {
     pub account: String,

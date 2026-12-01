@@ -41,6 +41,7 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// What a team's file sets.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TeamCfg {
     /// Added to what the reviewer of a PR here that waits on your review is told (`[reviews]`).
@@ -322,6 +323,7 @@ pub struct Repo {
 
 /// A branch's team file as the windows get it (`Board::team_files`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TeamFile {
     /// `owner/name`.

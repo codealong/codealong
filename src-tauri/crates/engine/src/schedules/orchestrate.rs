@@ -24,6 +24,8 @@ use crate::model::{Lane, Session, Status};
 
 /// What an orchestrator keeps watch over.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Orchestrates {
     /// The project, by its name in config.toml; none for All projects: every project without an

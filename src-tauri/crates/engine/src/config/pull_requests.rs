@@ -10,6 +10,7 @@ fn yes() -> bool {
 /// Your PRs (nudges.rs). A PR's own switch, on its card, its menu or `codealong pr nudge`, wins
 /// over this either way.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct PullRequestsCfg {
     /// Every open PR of yours tells its primary session (board.rs `pr_primary`) what happens on
     /// it. Off, a PR tells nobody until turned on for it.
@@ -52,6 +53,7 @@ impl Default for PullRequestsCfg {
 /// checks and conflicts. `feedback-and-merges` and `feedback-checks-and-merges`: one of those, and
 /// a merge, so the session can wrap its work up; still never an approval or a close.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum NudgeAbout {
     #[default]
@@ -86,6 +88,7 @@ impl NudgeAbout {
 
 /// `[pull_requests]` for one repo, key by key.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct PullRequestsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nudge_by_default: Option<bool>,

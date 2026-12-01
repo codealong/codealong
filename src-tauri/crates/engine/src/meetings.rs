@@ -114,6 +114,8 @@ const ANSWERS_KEPT_MS: i64 = 2 * AHEAD_MS;
 
 /// The meeting on offer, as the windows show it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MeetingOffer"))]
 #[serde(rename_all = "camelCase")]
 pub struct Offer {
     #[serde(flatten)]
@@ -128,6 +130,9 @@ pub struct Offer {
 /// still to come in the day ahead with when the next starts. No meeting's name: the command
 /// prints this, and an agent may run it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "CalendarStatus"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Status {
     /// `[voice] meetings`.

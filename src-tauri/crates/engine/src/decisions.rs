@@ -98,6 +98,7 @@ pub fn adapter(provider: &str) -> Option<&'static dyn Adapter> {
 /// the one a request goes to when nothing chose another for it. Every feature is off until you
 /// turn it on; each provider's API key lives in the login keychain, not here.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct DecisionsCfg {
     /// The model whatever names none goes to: a project without `decisions`, a session outside
     /// any boundary group. A name from `models` (Jev, `jev`, is always there), or `none`.
@@ -144,6 +145,7 @@ impl DecisionsCfg {
 /// A decision model, `[[decisions.models]]`: a provider's model under a name of your own, which
 /// `[decisions] default`, a project's `decisions` and a boundary group's name it by.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct DecisionModelCfg {
     pub name: String,
     /// Who answers: `typesafe`, `openai` or `gemini` (`decisions::PROVIDERS`).

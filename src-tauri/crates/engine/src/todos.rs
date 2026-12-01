@@ -61,6 +61,7 @@ const MAX_WAITING_NOTE: usize = 200;
 pub const LABEL_COLORS: [&str; 8] = ["gray", "red", "pink", "purple", "indigo", "blue", "teal", "green"];
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum TodoStatus {
     #[default]
@@ -74,6 +75,7 @@ pub enum TodoStatus {
 
 /// A todo marked as waiting, on something outside the list.
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Waiting {
     /// What it waits for, in a few words. Can be empty.
@@ -85,6 +87,7 @@ pub struct Waiting {
 /// A todo marked as ready for review: the agent's part of its work is done, and it waits on your
 /// verdict (a look, a test, a merge).
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TodoReview {
     /// What to look at, in a few words. Can be empty.
@@ -259,6 +262,7 @@ fn checked_due(due: Option<&str>) -> Result<Option<String>> {
 
 /// A start in the Claude or Codex app, waiting for its session to show up.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PendingStart {
     /// The worktree it started in.
@@ -271,6 +275,8 @@ pub struct PendingStart {
 
 /// A todo's primary session (see the top of this file).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TodoPrimary"))]
 #[serde(rename_all = "camelCase")]
 pub struct Primary {
     /// Its key.
@@ -281,6 +287,7 @@ pub struct Primary {
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Todo {
     /// Letters, digits, `-` and `_`. One written by hand without an id, or with other

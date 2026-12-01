@@ -42,6 +42,9 @@ pub fn folder(run_id: &str) -> PathBuf {
 
 /// A pinned account, model, effort and optional permission mode for one role in a run.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentSeat"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Seat {
     pub account: String,
@@ -73,6 +76,8 @@ impl Seat {
 /// Shape of an arm's topology. Unknown variants deserialize safely so older builds sharing the
 /// data folder can still read `experiments.json`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentArmKind"))]
 #[serde(rename_all = "kebab-case")]
 pub enum ArmKind {
     #[default]
@@ -83,6 +88,9 @@ pub enum ArmKind {
 
 /// One candidate combination in a run.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentArm"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Arm {
     pub label: String,
@@ -94,6 +102,8 @@ pub struct Arm {
 
 /// Mechanical verification command run in each trial's worktree after its last agent turn.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentGate"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Gate {
     pub cmd: String,
@@ -110,6 +120,8 @@ impl Default for Gate {
 
 /// How judges evaluate surviving trials in a run.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentJudgeMode"))]
 #[serde(rename_all = "kebab-case")]
 pub enum JudgeMode {
     /// All-at-once ranking for 3+ survivors; pairwise (both orders) for 2 survivors.
@@ -134,6 +146,9 @@ fn is_default_judge_mode(m: &JudgeMode) -> bool {
 
 /// Blind judge configuration (single seat or multi-provider panel).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentJudgeCfg"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct JudgeCfg {
     /// Primary (or sole) judge seat; kept for backward compatibility with single-judge runs.
@@ -183,6 +198,9 @@ impl JudgeCfg {
 /// blind judge or multi-provider judge panel (and rubric) so `codealong exp run --preset <name>`
 /// only needs a task prompt. No mechanical `eval` gate is required.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentPresetCfg"))]
 #[serde(default)]
 pub struct PresetCfg {
     /// Arm specs (`<worker>[+<reviewer>]`), at least two.
@@ -240,6 +258,8 @@ pub fn cleanup_judge_repos(run_id: &str) {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentRunStage"))]
 #[serde(rename_all = "kebab-case")]
 pub enum RunStage {
     #[default]
@@ -252,6 +272,8 @@ pub enum RunStage {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentTrialStage"))]
 #[serde(rename_all = "kebab-case")]
 pub enum TrialStage {
     #[default]
@@ -281,6 +303,9 @@ impl TrialStage {
 
 /// Phase timestamps (epoch ms) recorded as a trial moves through its stages.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentPhaseTimes"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct PhaseTimes {
     pub queued_at: i64,

@@ -15,6 +15,8 @@ use crate::util::now_ms;
 
 /// One server an account's agents can call.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "McpServer"))]
 #[serde(rename_all = "camelCase")]
 pub struct Server {
     /// As its harness names it: "Gmail", "figma".
@@ -34,6 +36,7 @@ impl Server {
 
 /// One account's servers, for the board.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Mcp {
     pub account: String,

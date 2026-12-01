@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 /// A message of Codealong's, in a line.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Glance {
     #[serde(default)]
@@ -27,6 +28,8 @@ pub struct Glance {
 
 /// One thing a message tells of.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GlancePart"))]
 #[serde(rename_all = "camelCase")]
 pub struct Part {
     /// The session it's about (a helper of the one it went to), where it names one: its card
@@ -38,6 +41,8 @@ pub struct Part {
 
 /// What a message of Codealong's is about, for its card's icon.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GlanceAbout"))]
 #[serde(rename_all = "kebab-case")]
 pub enum About {
     /// What happened on a PR.
@@ -58,6 +63,8 @@ pub enum About {
 
 /// A PR a message names: its number and title, and its address where the message gives it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GlancePr"))]
 #[serde(rename_all = "camelCase")]
 pub struct Pr {
     pub number: u64,
@@ -68,6 +75,8 @@ pub struct Pr {
 
 /// A session a message names, by its key on the Mac that sent the message, and its title.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GlanceNamed"))]
 #[serde(rename_all = "camelCase")]
 pub struct Named {
     pub key: String,

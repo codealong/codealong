@@ -93,6 +93,8 @@ pub use codealong_peer::api::{Side, SideKept as Kept, SideTurn as Turn};
 /// went and whether its copy is answering, without what was said. The windows list it under its
 /// session (src/ui/LaneRow.tsx `SideRow`) and in its header, and read the rest as they show it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "SideGlance"))]
 #[serde(rename_all = "camelCase")]
 pub struct Glance {
     /// Its record's id (`Side::id`, `Kept::id`).

@@ -206,6 +206,8 @@ function turnPill(pr: PrFacts): PrPill | null {
       return reviewPillOf('attn', 'Author replied', `${who} wrote${since} after your last review or comment: your move.`);
     case 'assigned':
       return reviewPillOf('attn', 'Assigned', `${who} assigned you${since} after your last review: your move. It waits on your review until you give one, as a request for it would.`);
+    case 'other':
+      return null;
   }
 }
 

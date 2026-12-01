@@ -2180,6 +2180,7 @@ pub fn reading_md(pr: &crate::model::PrItem, d: &PrDetail, whole: bool) -> Strin
 /// What a review of a PR says: approved, a comment, or changes asked for. A comment or a request
 /// for changes needs something written; an approval's text is optional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum Verdict {
     Approve,
