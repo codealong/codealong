@@ -549,7 +549,7 @@ fn hand_over_from(s: &Status) -> Option<Status> {
     // writing are in (terminals.rs `hand_over`): seconds at most on a busy Mac.
     let asked = Instant::now();
     let until = asked + HAND_OVER_WAIT;
-    let mut sampled = 0;
+    let mut marks = 0;
     while Instant::now() < until {
         if let Some(now) = running_within(Duration::from_secs(2)).filter(|n| n.pid == s.pid && n.engine.as_deref() == Some(ENGINE)) {
             return Some(now);
@@ -557,9 +557,10 @@ fn hand_over_from(s: &Status) -> Option<Status> {
         if !crate::procs::pid_alive(s.pid) {
             return None;
         }
-        if let Some(at) = hand_over_sample_due(asked.elapsed(), sampled) {
-            sampled += 1;
-            perf::sample_handover(s.pid, format!("Codealong's server (pid {}) hadn't become this build {} s after it was asked", s.pid, at.as_secs()));
+        let waited = asked.elapsed();
+        if let Some(passed) = hand_over_marks_passed(waited, marks) {
+            marks = passed;
+            perf::sample_handover(s.pid, format!("Codealong's server (pid {}) hadn't become this build {} s after it was asked", s.pid, waited.as_secs()));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -571,9 +572,13 @@ fn hand_over_from(s: &Status) -> Option<Status> {
 /// up on it, to show whether it moved.
 const HAND_OVER_SAMPLES: [Duration; 2] = [Duration::from_secs(15), Duration::from_secs(45)];
 
-/// The mark of `HAND_OVER_SAMPLES` due once a hand-over has `waited`, with `taken` of them taken.
-fn hand_over_sample_due(waited: Duration, taken: usize) -> Option<Duration> {
-    HAND_OVER_SAMPLES.get(taken).copied().filter(|at| waited >= *at)
+/// How many of `HAND_OVER_SAMPLES` a hand-over that has `waited` is past, when that's more than
+/// the `taken` already recorded. Marks passed between two looks (a look waits up to 2 s for the
+/// server, and a Mac asleep far longer) are one recording, not one for each a moment apart, which
+/// would share a file name to the second and take each other's stacks.
+fn hand_over_marks_passed(waited: Duration, taken: usize) -> Option<usize> {
+    let passed = HAND_OVER_SAMPLES.iter().filter(|at| waited >= **at).count();
+    (passed > taken).then_some(passed)
 }
 
 /// Keeps, for the life of the process, the lock one server for a folder of Codealong's files holds
@@ -791,17 +796,18 @@ mod tests {
     }
 
     /// A hand-over that hasn't come back is recorded once it's well past what one takes, and
-    /// again later, each mark once, and never before.
+    /// again later, each mark once and marks passed together once, and never before.
     #[test]
     fn a_slow_hand_over_is_recorded_at_each_mark_once() {
         let s = Duration::from_secs;
-        assert_eq!(hand_over_sample_due(s(7), 0), None, "within what a hand-over takes");
-        assert_eq!(hand_over_sample_due(s(15), 0), Some(s(15)));
-        assert_eq!(hand_over_sample_due(s(20), 1), None, "the first taken, the second not yet due");
-        assert_eq!(hand_over_sample_due(s(45), 1), Some(s(45)));
-        assert_eq!(hand_over_sample_due(s(59), 2), None, "both taken");
-        // A wait that got past both marks between looks takes the first, then the second.
-        assert_eq!(hand_over_sample_due(s(50), 0), Some(s(15)));
+        assert_eq!(hand_over_marks_passed(s(7), 0), None, "within what a hand-over takes");
+        assert_eq!(hand_over_marks_passed(s(15), 0), Some(1));
+        assert_eq!(hand_over_marks_passed(s(20), 1), None, "the first taken, the second not yet due");
+        assert_eq!(hand_over_marks_passed(s(45), 1), Some(2));
+        assert_eq!(hand_over_marks_passed(s(59), 2), None, "both taken");
+        // A wait that got past both marks between looks is recorded once, for both.
+        assert_eq!(hand_over_marks_passed(s(50), 0), Some(2));
+        assert_eq!(hand_over_marks_passed(s(51), 2), None, "and not again at the next look");
         assert!(HAND_OVER_SAMPLES.iter().all(|at| *at < HAND_OVER_WAIT), "each before the app gives up on it");
     }
 
