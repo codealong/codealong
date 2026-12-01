@@ -24,6 +24,18 @@
 //! from the descriptor handed to it and a snapshot of its screen (`take_over`). A server that ends
 //! any other way (a crash, a quit) ends their shells.
 
+const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
+
+pub mod runner;
+#[cfg(test)]
+mod fixtures;
+
+use codealong_sys::{os, procs, store, util, APP_VERSION};
+
+pub(crate) fn login_shell() -> String {
+    os::tty::login_shell().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/zsh".to_string())
+}
+
 use codealong_vt::queries;
 pub use codealong_vt::screen;
 
@@ -44,8 +56,8 @@ fn pty_size(s: Size) -> pty::Size {
 }
 pub use screen::{Frame, Input, Theme};
 
-use crate::os::pty;
-use crate::util::now_ms;
+use os::pty;
+use util::now_ms;
 
 /// How often a terminal sends a frame while its program prints.
 const FRAME_EVERY: Duration = Duration::from_millis(16);
@@ -199,7 +211,7 @@ pub struct Handed {
     /// Persistent runner state (terminal_runner.rs), kept across a hand-over so the shell stays
     /// reusable and any run in flight keeps capturing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runner: Option<crate::terminal_runner::RunnerState>,
+    pub runner: Option<crate::runner::RunnerState>,
 }
 
 #[derive(Default)]
@@ -252,7 +264,7 @@ fn note_living() {
     if last.as_ref() == Some(&now) {
         return;
     }
-    if crate::store::save(path, &now).is_ok() {
+    if store::save(path, &now).is_ok() {
         *last = Some(now);
     }
 }
@@ -260,7 +272,7 @@ fn note_living() {
 /// The sessions that lived in the last server's terminals, as it last wrote them: read once as a
 /// server starts, before it takes over or opens any.
 pub fn living_before(path: &Path) -> Vec<String> {
-    crate::store::read::<Living>(path, "the sessions in Codealong's terminals").ok().flatten().map(|l| l.sessions).unwrap_or_default()
+    store::read::<Living>(path, "the sessions in Codealong's terminals").ok().flatten().map(|l| l.sessions).unwrap_or_default()
 }
 
 /// Of the sessions that lived in the last server's terminals, those whose terminal didn't come
@@ -322,7 +334,7 @@ pub struct Open {
     pub shell: Option<PathBuf>,
     /// Persistent command runner state (terminal_runner.rs): when set, this terminal reuses one
     /// login shell across consecutive Run clicks for `session`.
-    pub runner: Option<crate::terminal_runner::RunnerState>,
+    pub runner: Option<crate::runner::RunnerState>,
 }
 
 /// The size and colors a window last gave a terminal, for one opened without a window's.
@@ -338,9 +350,9 @@ fn first_word(command: &str) -> Option<String> {
 /// Opens a terminal, its shell started in its folder.
 pub fn open(o: Open) -> Result<Glance, String> {
     if !o.folder.is_dir() {
-        return Err(format!("{} isn't there any more.", crate::util::tilde(&o.folder)));
+        return Err(format!("{} isn't there any more.", util::tilde(&o.folder)));
     }
-    let shell = o.shell.map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(crate::launch::login_shell);
+    let shell = o.shell.map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(login_shell);
     let shell_name = Path::new(&shell).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
     // A login shell, as a terminal app starts one, which reads your profile and finds your PATH;
     // a command runs in an interactive one, so your aliases and functions are there too.
@@ -402,7 +414,7 @@ struct Started {
     /// For the program as it starts: the line a start types, or what a hand-over hadn't written.
     input: Vec<u8>,
     snapshot: Option<Vec<u8>>,
-    runner: Option<crate::terminal_runner::RunnerState>,
+    runner: Option<crate::runner::RunnerState>,
 }
 
 /// Starts a terminal's threads and lists it: its process waited on with `wait` (reaped however
@@ -499,7 +511,7 @@ fn wait_pid(pid: u32) -> i32 {
     if let Some(code) = pty::wait_child(pid) {
         return code;
     }
-    while crate::procs::pid_alive(pid) {
+    while procs::pid_alive(pid) {
         std::thread::sleep(Duration::from_millis(500));
     }
     -1
@@ -626,11 +638,11 @@ fn new_id() -> String {
 /// app (install.rs `server_environment`), less what's an agent session's, with what a terminal
 /// app sets.
 fn environment() -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !crate::install::of_a_session(k)).filter(|(k, _)| !matches!(k.as_str(), "TERM" | "COLORTERM" | "TERM_PROGRAM" | "TERM_PROGRAM_VERSION")).collect();
+    let mut env: Vec<(String, String)> = std::env::vars().filter(|(k, _)| !util::is_session_env(k)).filter(|(k, _)| !matches!(k.as_str(), "TERM" | "COLORTERM" | "TERM_PROGRAM" | "TERM_PROGRAM_VERSION")).collect();
     env.push(("TERM".into(), screen::TERM.into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Codealong".into()));
-    env.push(("TERM_PROGRAM_VERSION".into(), crate::APP_VERSION.into()));
+    env.push(("TERM_PROGRAM_VERSION".into(), APP_VERSION.into()));
     // An app the Dock opens has no locale set, where a terminal app sets one: without it a shell
     // takes text as ASCII and garbles anything else typed or printed.
     if !env.iter().any(|(k, v)| matches!(k.as_str(), "LANG" | "LC_ALL" | "LC_CTYPE") && !v.is_empty()) {
@@ -1036,7 +1048,7 @@ struct How {
     /// what's left when it's stopped (`stop_writing`) for a hand-over.
     written: Receiver<Vec<u8>>,
     stop_writing: Arc<AtomicBool>,
-    runner: Option<crate::terminal_runner::RunnerState>,
+    runner: Option<crate::runner::RunnerState>,
     #[cfg(test)]
     reader_done: Arc<AtomicBool>,
 }
@@ -1053,7 +1065,7 @@ const MAX_EXIT_DRAIN_BYTES: usize = 1024 * 1024;
 /// `read` has stopped (`reader_done`), so it never races a live reader or pulls bytes out of order
 /// ahead of `Msg::Output`, and caps total drained bytes at `MAX_EXIT_DRAIN_BYTES` so an open
 /// background writer can never stall `run()`.
-fn drain_master(reader_done: bool, master: &mut impl Read, screen: &mut screen::Screen, runner: &mut crate::terminal_runner::Runner, dirty: &mut bool) {
+fn drain_master(reader_done: bool, master: &mut impl Read, screen: &mut screen::Screen, runner: &mut crate::runner::Runner, dirty: &mut bool) {
     if !reader_done {
         return;
     }
@@ -1083,13 +1095,13 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
     let How { size, theme, close_on_exit, done, snapshot, written, stop_writing, runner, reader_done: reader_done_flag } = how;
     #[cfg(not(test))]
     let How { size, theme, close_on_exit, done, snapshot, written, stop_writing, runner } = how;
-    let mut runner = runner.map(crate::terminal_runner::Runner::new);
+    let mut runner = runner.map(crate::runner::Runner::new);
     let mut pending_exit: Option<(i32, Instant)> = None;
     let answers = out.clone();
     let answer = move |b: &[u8]| {
         let _ = answers.send(b.to_vec());
     };
-    let option_consumes_alt = crate::os::current() == crate::os::Os::MacOs;
+    let option_consumes_alt = os::current() == os::Os::MacOs;
     let handed = snapshot.is_some();
     let restored = snapshot.and_then(|bytes| match screen::Screen::restore(&bytes, size, option_consumes_alt, answer.clone()) {
         Ok(s) => Some(s),
@@ -1165,7 +1177,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
                                     dirty: &mut bool,
                                     master: &mut pty::Master,
                                     screen: &mut screen::Screen,
-                                    runner: &mut Option<crate::terminal_runner::Runner>| {
+                                    runner: &mut Option<crate::runner::Runner>| {
             if *finalized {
                 return;
             }
@@ -1403,7 +1415,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
                         pty::hang_up(pid, false);
                         std::thread::spawn(move || {
                             std::thread::sleep(HANG_UP_WAIT);
-                            if crate::procs::pid_alive(pid) {
+                            if procs::pid_alive(pid) {
                                 pty::hang_up(pid, true);
                             }
                         });
@@ -1545,7 +1557,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
         if running && (last_look.elapsed() >= LOOK_EVERY || answered) {
             last_look = Instant::now();
             let front = master.foreground().filter(|g| *g != pid);
-            let program = front.and_then(|g| crate::procs::parent_and_name(g).map(|(_, name)| name));
+            let program = front.and_then(|g| procs::parent_and_name(g).map(|(_, name)| name));
             // Only a command can ask, and only till it ends: a shell at its own prompt waits on
             // you too, as a run's wrapper does once its command has ended, and a session's own
             // process says what it waits on through its harness.
@@ -1555,7 +1567,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
                 Some(r) => !hosts && r.is_busy() && quiet,
                 None => !hosts && (command || program.is_some()) && quiet && !done.as_ref().is_some_and(|d| d.exists()),
             };
-            let changed = asking.look(may_ask.then(|| screen.before_cursor()), || crate::procs::tree(pid));
+            let changed = asking.look(may_ask.then(|| screen.before_cursor()), || procs::tree(pid));
             let (asks, since) = (asking.asks.clone(), now_ms() - stirred.elapsed().as_millis() as i64);
             update(id, |g| {
                 g.program = program;
@@ -1599,7 +1611,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
 struct Asking {
     /// What was before the cursor at the last look, and the processes then, while it read as a
     /// question: the next look compares with it.
-    last: Option<(String, crate::procs::Tree)>,
+    last: Option<(String, procs::Tree)>,
     /// What it asks, once two looks agreed.
     asks: Option<String>,
 }
@@ -1608,7 +1620,7 @@ impl Asking {
     /// The next look: `before` is what's before the cursor, None until the program has been
     /// quiet a while or for a terminal that can't ask; `tree` reads the processes under it.
     /// True when what it asks changed.
-    fn look(&mut self, before: Option<String>, tree: impl FnOnce() -> Option<crate::procs::Tree>) -> bool {
+    fn look(&mut self, before: Option<String>, tree: impl FnOnce() -> Option<procs::Tree>) -> bool {
         let was = self.asks.take();
         let now = before.filter(|b| reads_as_asking(b)).and_then(|b| tree().map(|t| (b, t)));
         if let (Some((b, t)), Some((last_b, last_t))) = (&now, &self.last) {
@@ -1743,7 +1755,7 @@ mod tests {
     fn a_question_is_two_looks_at_rest_and_lasts_till_something_shows() {
         let tree = |pids: &[u32], cpu_ms: u64| {
             let pids = pids.to_vec();
-            move || Some(crate::procs::Tree { pids, cpu_ns: cpu_ms * 1_000_000 })
+            move || Some(procs::Tree { pids, cpu_ns: cpu_ms * 1_000_000 })
         };
         let q = || Some("Continue? [y/N]".to_string());
         let mut a = Asking::default();
@@ -1769,7 +1781,7 @@ mod tests {
     fn closing_a_terminal_ends_its_process() {
         let g = open(Open { session: "test:session:three".into(), folder: std::env::temp_dir(), command: Some("sleep 599.125".into()), size: Some(DEFAULT_SIZE), ..Default::default() }).unwrap();
         assert!(wait_for(|| glance(&g.id).is_some_and(|g| g.program.is_some() || g.running)));
-        let pid_of = |name: &str| crate::procs::run("/usr/bin/pgrep", &["-f", name], None, Duration::from_secs(5)).ok().filter(|o| !o.trim().is_empty());
+        let pid_of = |name: &str| procs::run("/usr/bin/pgrep", &["-f", name], None, Duration::from_secs(5)).ok().filter(|o| !o.trim().is_empty());
         // Ten minutes, far past the minute `wait_for` waits: with a sleep shorter than that, a
         // close that did nothing would pass once the sleep ended by itself.
         assert!(wait_for(|| pid_of("sleep 599.125").is_some()), "it runs");
@@ -1875,7 +1887,7 @@ mod tests {
         // throws away what's past its line's limit.
         let g = open(Open { folder: std::env::temp_dir(), command: Some("stty raw -echo; sleep 30".into()), size: Some(DEFAULT_SIZE), ..Default::default() }).unwrap();
         // Once `stty` has made it raw: line mode off, as its device says.
-        assert!(wait_for(|| crate::os::tty::reads_keys(Path::new(&g.tty))), "raw mode on {}", g.tty);
+        assert!(wait_for(|| os::tty::reads_keys(Path::new(&g.tty))), "raw mode on {}", g.tty);
         // More than the terminal holds for a program that doesn't read.
         write_to(&g.id, vec![b'x'; 64 * 1024]).unwrap();
         std::thread::sleep(Duration::from_millis(300));
@@ -1897,7 +1909,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("codealong-living-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("terminals.json");
-        crate::store::save(&file, &Living { sessions: vec!["test:living:gone".into(), "test:living:kept".into()] }).unwrap();
+        store::save(&file, &Living { sessions: vec!["test:living:gone".into(), "test:living:kept".into()] }).unwrap();
         let before = living_before(&file);
         assert_eq!(before, ["test:living:gone", "test:living:kept"]);
         assert!(living_before(&dir.join("none.json")).is_empty());
@@ -1950,7 +1962,7 @@ mod tests {
     #[test]
     #[cfg_attr(windows, ignore = "Codealong's own terminals aren't on Windows yet")]
     fn a_persistent_runner_survives_hand_over_idle_and_in_flight() {
-        use crate::terminal_runner::{self, ActiveRun, RunnerState};
+        use crate::runner::{self as terminal_runner, ActiveRun, RunnerState};
         let scratch = crate::fixtures::scratch("terminal-runner-handover");
         let snap_dir = scratch.join("snaps");
         let session = "test:runner:handover";
@@ -2005,7 +2017,7 @@ mod tests {
         // Dispatch Run 2 (in-flight wait on a gate file), hand over mid-run, take over, release
         // gate, and confirm output + exit code still complete after take_over!
         let gate = scratch.join("gate");
-        let r2 = make_run("run-h2", &format!("echo mid-start; while [ ! -f {} ]; do sleep 0.05; done; echo \"D=$D after-handover\"", crate::util::sh_quote(&gate.to_string_lossy())));
+        let r2 = make_run("run-h2", &format!("echo mid-start; while [ ! -f {} ]; do sleep 0.05; done; echo \"D=$D after-handover\"", util::sh_quote(&gate.to_string_lossy())));
         let dispatched = dispatch_run(session, "run-h2", &r2, "run 2", |_, _, _| Ok(()));
         assert_eq!(dispatched.as_ref().map(|(id, _, _)| id.as_str()), Some(g.id.as_str()));
         assert!(wait_for(|| std::fs::read_to_string(r2.join("output")).is_ok_and(|o| o.contains("mid-start"))));
@@ -2120,9 +2132,9 @@ mod tests {
             "run-h3",
             &format!(
                 "echo started-h3; while [ ! -f {} ]; do sleep 0.02; done; echo bye-exit; : > {}; while [ ! -f {} ]; do sleep 0.02; done",
-                crate::util::sh_quote(&gate3.to_string_lossy()),
-                crate::util::sh_quote(&wrote3.to_string_lossy()),
-                crate::util::sh_quote(&gate3_end.to_string_lossy()),
+                util::sh_quote(&gate3.to_string_lossy()),
+                util::sh_quote(&wrote3.to_string_lossy()),
+                util::sh_quote(&gate3_end.to_string_lossy()),
             ),
         );
         let control3 = scratch.join("ctrl-3");
@@ -2222,7 +2234,7 @@ mod tests {
     /// must set `dirty = true` whenever drained bytes reach the screen.
     #[test]
     fn drain_master_respects_reader_done_byte_cap_and_dirty_flag() {
-        use crate::terminal_runner::{ActiveRun, Runner, RunnerState};
+        use crate::runner::{ActiveRun, Runner, RunnerState};
 
         struct FailOnRead;
         impl Read for FailOnRead {

@@ -1,0 +1,28 @@
+[package]
+name = "codealong-terminals"
+version = "0.1.0"
+description = "Embedded pseudo-terminals and persistent command runner for Codealong."
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.96"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+in-tests = ["codealong-sys/in-tests"]
+ts-bindings = ["dep:ts-rs", "codealong-vt/ts-bindings"]
+
+[dependencies]
+anyhow = "1"
+codealong-sys = { path = "../sys" }
+codealong-vt = { path = "../../vt" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ts-rs = { version = "12.0.1", optional = true, features = ["serde-json-impl", "no-serde-warnings"] }
+urlencoding = "2"
+
+[dev-dependencies]
+codealong-sys = { path = "../sys", features = ["in-tests"] }
+dunce = "1"

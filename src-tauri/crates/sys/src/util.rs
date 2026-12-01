@@ -7,6 +7,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// Codealong env vars intentionally carried across spawned servers and terminals.
+pub const CARRIED_SESSION_ENV: [&str; 2] = ["CODEALONG_DEVICE_KEY", "CODEALONG_UPDATE_URL"];
+
+/// Whether an environment variable belongs to a coding-agent session or terminal multiplexer and
+/// should be stripped when spawning a clean server or interactive terminal shell.
+pub fn is_session_env(name: &str) -> bool {
+    const PREFIXES: [&str; 8] = ["CLAUDE", "CODEX", "OPENCODE", "CURSOR", "ANTIGRAVITY", "AGY_", "TMUX", "CODEALONG_"];
+    PREFIXES.iter().any(|p| name.starts_with(p)) && !CARRIED_SESSION_ENV.contains(&name)
+}
+
 /// How an error from Go's networking ends when its connection was lost or couldn't be made, as
 /// the Go programs Codealong reads say it: `agy` (antigravity.rs `CONNECTION_LOST`) and `gh`
 /// (github.rs `unreachable`). A refused connection is left out, which `gh` doesn't try again;

@@ -619,6 +619,7 @@ dependencies = [
  "clap",
  "codealong-peer",
  "codealong-sys",
+ "codealong-terminals",
  "codealong-vt",
  "data-encoding",
  "dirs",
@@ -673,6 +674,20 @@ dependencies = [
  "sha2",
  "uds_windows",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "codealong-terminals"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codealong-sys",
+ "codealong-vt",
+ "dunce",
+ "serde",
+ "serde_json",
+ "ts-rs",
+ "urlencoding",
 ]
 
 [[package]]

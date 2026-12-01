@@ -272,7 +272,8 @@ module, a status set outside the rules, curl's `-q`, `cfg!(test)` / platform `cf
 outside `os/`, a file's length), in their plain form: its lists only go down.
 
 - The Rust workspace splits into `codealong-sys` (`src-tauri/crates/sys/`, OS/http/store/util/
-  throttle), `codealong-engine` (`src-tauri/crates/engine/`, headless engine/server/CLI/
+  throttle), `codealong-terminals` (`src-tauri/crates/terminals/`, embedded PTY terminals and
+  command runner), `codealong-engine` (`src-tauri/crates/engine/`, headless engine/server/CLI/
   adapters; no Tauri/GUI imports), `codealong-peer` (`src-tauri/peer/`), `codealong-vt`
   (`src-tauri/vt/`), and the Tauri desktop shell (`src-tauri/src/`).
 - The frontend never shells out: every side effect is a command invoked from `src/api/`
