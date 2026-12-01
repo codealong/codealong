@@ -106,6 +106,8 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--surface);
+  -webkit-user-select: text;
+  user-select: text;
 }
 /* One ahead, picked: where it stands, what it is, and the listening to start for it. */
 .ca-meetings-stands {

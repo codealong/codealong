@@ -11,8 +11,8 @@
 // of which shows on a click with when it is and who's in it and can be listened to whatever its
 // time (Take notes, or Listen… for the quick panel set to listen to it), and the ones that were
 // heard, the latest first (a taken meeting's and one a session was asked to listen to alike),
-// the one picked with its notes and its transcript, either of which Copy puts on the clipboard
-// as its file has it.
+// the one picked with its notes and its transcript, either of which can be selected, and Copy
+// puts on the clipboard as its file has it.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-meeting-check.js
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/voice-meeting-check.js
 // @fixture-run: PREVIEW_SIZE=1512,720 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/voice-meeting-check.js
@@ -88,6 +88,7 @@
         check('each says who was in it, and when nothing was heard', q('.ca-meetings-who', rows[0]).textContent === 'with Dana Kestrel and Lee Atlas' && q('.ca-meetings-who', rows[1]).textContent === 'with Sam Northwind · nothing heard', q('.ca-meetings-who', rows[1]).textContent);
         check('one a session was asked to listen to is among them, by its session’s name', q('.ca-meetings-title', rows[2]).textContent === 'Kestrel on-site' && q('.ca-meetings-who', rows[2]).textContent === '', rows[2].textContent);
         check('with its notes, as they were kept', q('.ca-meetings-body .ca-md-h1', dialog()).textContent === 'Renewal call' && all('.ca-meetings-body li', dialog()).length === 2);
+        check('which can be selected', selectedIn(q('.ca-meetings-body', dialog())).indexOf('Renewal call') === 0, JSON.stringify(selectedIn(q('.ca-meetings-body', dialog())).slice(0, 80)));
         check('read from its own folder', calls('meeting_files')[0][1].folder === '/Users/me/Library/Application Support/Codealong/meetings/2026-11-10 1400 Renewal call', JSON.stringify(calls('meeting_files')[0]));
         check('its notes can be copied', !!copies() && copies().textContent.trim() === 'Copy notes' && !copies().disabled, copies() && copies().textContent);
         copies().click();
@@ -107,6 +108,7 @@
         check('and copies the transcript’s lines', copied[1].indexOf('[14:03:22] Them: Can it export to CSV?\n') === 0, copied[1]);
         var said = all('.ca-meetings-body .ca-heard-line', dialog()).map(function (l) { return q('.ca-heard-who', l).textContent; });
         check('and its transcript, as the meeting’s lines', said.join(',') === 'Them,You' && all('.ca-meetings-body .ca-heard-aside', dialog()).length === 1, said.join(','));
+        check('which can be selected too', selectedIn(q('.ca-meetings-body', dialog())).indexOf('Can it export to CSV?') >= 0, JSON.stringify(selectedIn(q('.ca-meetings-body', dialog())).slice(0, 80)));
         named('Its session').click();
         return wait(200);
       })

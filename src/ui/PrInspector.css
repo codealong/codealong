@@ -176,11 +176,13 @@
   color: var(--ink);
   text-decoration-color: currentColor;
 }
-/* GitHub's rendering of the description. */
+/* GitHub's rendering of the description, whose words can be selected and copied. */
 .ca-prbody {
   overflow-wrap: anywhere;
   font: var(--type-reading);
   color: var(--ink);
+  -webkit-user-select: text;
+  user-select: text;
 }
 .ca-prbody > :first-child {
   margin-top: 0;
