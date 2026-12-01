@@ -42,7 +42,7 @@ use crate::peerproto::{self, Msg, VERSION};
 use crate::tailnet;
 use crate::util::now_ms;
 
-const APP: &str = env!("CARGO_PKG_VERSION");
+const APP: &str = crate::APP_VERSION;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// A connection with nothing coming in for this long is gone (a device that slept, a network that
 /// changed); pings go out well within it.

@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=CODEALONG_CHECKOUT");
     // Expose Codealong's app version (from src-tauri/tauri.conf.json, which scripts/version.sh
     // updates on every release) so HTTP User-Agent and JSON-RPC clientInfo match the app version
     // rather than this internal crate's version.

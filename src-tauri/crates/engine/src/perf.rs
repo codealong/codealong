@@ -69,7 +69,7 @@ pub fn set_enabled(on: bool) {
             *slot = Some(keep_bounded(&f, &path, CUT_AT).unwrap_or(f));
             drop(slot);
             ON.store(true, Ordering::Relaxed);
-            log(&format!("perf log on: pid {}, Codealong {}, {}", std::process::id(), env!("CARGO_PKG_VERSION"), date()));
+            log(&format!("perf log on: pid {}, Codealong {}, {}", std::process::id(), crate::APP_VERSION, date()));
         }
         Err(e) => eprintln!("Couldn't open {}: {e}", path.display()),
     }

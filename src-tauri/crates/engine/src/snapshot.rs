@@ -1226,7 +1226,7 @@ mod tests {
         let mode = mode_of(&args).ok().flatten().expect("--fixture is a mode");
         let name = (mode.run)(&args, args.after(mode.flag)).ok().expect("the made-up Mac has a name");
         assert_eq!(name, crate::fixture::NAME);
-        let script = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/preview.sh")).expect("scripts/preview.sh");
+        let script = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/preview.sh")).expect("scripts/preview.sh");
         assert!(script.contains(&format!("of=\"{name}\"")), "scripts/preview.sh doesn't ask for {name:?}");
         // Even when `os::current()` is Linux or Windows, `--snapshot --fixture` no longer refuses
         // the run and instead overrides to `Os::MacOs` internally (restoring the caller's OS on
@@ -1247,7 +1247,7 @@ mod tests {
         // each with its arguments as `MODES` has them, so the list can't fall behind the code.
         // CLAUDE.md's size limit and its reference to snapshot.md are held in src/notes.test.ts
         // so editing CLAUDE.md doesn't recompile the engine.
-        let notes = include_str!("../../.claude/rules/snapshot.md");
+        let notes = include_str!("../../../../.claude/rules/snapshot.md");
         for m in MODES {
             let line = format!("`--snapshot {}`", format!("{} {}", m.flag, m.takes).trim());
             assert!(notes.contains(&line), ".claude/rules/snapshot.md has no line starting {line}: say there what the mode does, with its arguments as MODES has them");

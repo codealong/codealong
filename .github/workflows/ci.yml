@@ -111,7 +111,7 @@ jobs:
             words=""
             deps_changed=false
             if [ -n "$BASE" ] && git fetch -q --no-tags --depth=1 origin "$BASE"; then
-              if git diff --name-only "$BASE" HEAD -- src-tauri/Cargo.lock src-tauri/Cargo.toml 'src-tauri/*/Cargo.toml' .cargo/config.toml | grep -q .; then
+              if git diff --name-only "$BASE" HEAD -- src-tauri/Cargo.lock src-tauri/Cargo.toml 'src-tauri/*/Cargo.toml' 'src-tauri/crates/*/Cargo.toml' .cargo/config.toml | grep -q .; then
                 deps_changed=true
               fi
             fi

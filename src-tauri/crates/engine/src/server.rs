@@ -555,7 +555,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Status => {
             let b = engine.board();
             Reply::ok(Status {
-                version: env!("CARGO_PKG_VERSION").to_string(),
+                version: crate::APP_VERSION.to_string(),
                 pid: std::process::id(),
                 generated_at: b.generated_at,
                 loading: b.loading,
@@ -909,7 +909,7 @@ pub fn ask_within(req: &Request, wait: Duration) -> Option<Result<Value, String>
     ask_on(UnixStream::connect(path()).ok()?, req, wait)
 }
 
-pub(crate) fn ask_on(mut stream: UnixStream, req: &Request, wait: Duration) -> Option<Result<Value, String>> {
+pub fn ask_on(mut stream: UnixStream, req: &Request, wait: Duration) -> Option<Result<Value, String>> {
     let _ = stream.set_read_timeout((!wait.is_zero()).then_some(wait));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let mut text = serde_json::to_string(req).ok()?;

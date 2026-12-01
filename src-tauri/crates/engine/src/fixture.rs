@@ -1164,7 +1164,7 @@ mod tests {
     /// a line that's run by hand on data picked for it (`<key>`) is never one the gate can run.
     #[test]
     fn every_run_the_gate_lists_is_a_line_of_its_checks_header() {
-        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let list = std::fs::read_to_string(repo.join("scripts/preview/fixture-passes.txt")).expect("the gate's list");
         let runs: Vec<&str> = list.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
         assert!(!runs.is_empty(), "the gate lists no run");

@@ -222,7 +222,7 @@ mod tests {
         use crate::side::Dialect;
         use serde_json::json;
         let mut t = SideThread::new("parent", Path::new("/w"), TurnRan::default());
-        assert_eq!(t.open(), [json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "codealong", "title": "Codealong", "version": env!("CARGO_PKG_VERSION") } } })]);
+        assert_eq!(t.open(), [json!({ "id": 1, "method": "initialize", "params": { "clientInfo": { "name": "codealong", "title": "Codealong", "version": crate::APP_VERSION } } })]);
         assert_eq!(t.hear(&json!({"id": 1, "result": {}})).1[0].to_string(), r#"{"method":"initialized"}"#);
     }
 

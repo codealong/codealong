@@ -1,0 +1,45 @@
+[package]
+name = "codealong-engine"
+version = "0.1.0"
+description = "Headless engine, harness readers, board rules, automations, server and CLI for Codealong."
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.96"
+publish = false
+
+# No doc tests, matching the other workspace crates.
+[lib]
+doctest = false
+
+[features]
+# Enabled in dependent workspace crates' [dev-dependencies] so test isolation guards stay active
+# when those crates run `cargo test`.
+in-tests = ["codealong-sys/in-tests"]
+
+[dependencies]
+aho-corasick = "1"
+anyhow = "1"
+clap = { version = "4", features = ["derive", "wrap_help"] }
+codealong-peer = { path = "../../peer" }
+codealong-sys = { path = "../sys" }
+codealong-vt = { path = "../../vt" }
+data-encoding = "2"
+dirs = "7"
+dunce = "1"
+ignore = "0.4"
+iroh = "1"
+libc = "0.2"
+memchr = "2"
+notify = "9"
+plist = "1"
+png = "0.18"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+toml = "1"
+toml_edit = "0.25"
+urlencoding = "2"
+
+[dev-dependencies]
+codealong-sys = { path = "../sys", features = ["in-tests"] }

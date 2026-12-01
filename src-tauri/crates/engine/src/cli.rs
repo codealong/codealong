@@ -98,7 +98,7 @@ Output is JSON when stdout isn't a terminal (so always, from an agent) or with -
 A session or a todo named in what Codealong shows (a reply, a message to another session) is written as a link to it, with its title, every time: `[title](codealong://session/<key>)`, `[title](codealong://todo/<id>)`. Codealong draws it as what it names, as it stands now, and a click shows it. Leave links out of what leaves Codealong (a commit, a PR, another service), where they open nothing. A command that takes a key or an id takes its link too.";
 
 #[derive(Parser, Debug)]
-#[command(name = "codealong", version, about = ABOUT, long_about = LONG_ABOUT, max_term_width = 100)]
+#[command(name = "codealong", version = crate::APP_VERSION, about = ABOUT, long_about = LONG_ABOUT, max_term_width = 100)]
 pub struct Cli {
     /// JSON output. The default when stdout isn't a terminal.
     #[arg(long, global = true, conflicts_with = "table")]
@@ -2570,7 +2570,7 @@ mod tests {
 
     #[test]
     fn the_skill_reference_is_current() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/codealong/references/reference.md");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills/codealong/references/reference.md");
         let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(on_disk == reference_text(), "skills/codealong/references/reference.md is out of date: run scripts/skill-reference.sh");
     }

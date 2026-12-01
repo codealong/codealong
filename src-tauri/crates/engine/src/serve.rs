@@ -83,7 +83,7 @@ pub fn run() -> i32 {
     trim_log();
     perf::arm();
     os::system::no_app_nap();
-    eprintln!("Codealong's server {} starting: pid {}, engine {ENGINE}, files in {}", env!("CARGO_PKG_VERSION"), std::process::id(), util::tilde(&config::support_dir()));
+    eprintln!("Codealong's server {} starting: pid {}, engine {ENGINE}, files in {}", crate::APP_VERSION, std::process::id(), util::tilde(&config::support_dir()));
     // An engine that can't get going (engine/guard.rs `run_guarded`) ends this server, which answers
     // nobody without one. What the listenings were in the middle of hearing is written first,
     // as a quit writes it, but not waited on for long, and the end is reached whether or not

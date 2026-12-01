@@ -97,7 +97,7 @@ pub(super) fn status(c: &mut Client, json: bool) -> Result<()> {
         app_running: c.app.is_some(),
         app: c.app.clone(),
         socket: server::path().to_string_lossy().into(),
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: crate::APP_VERSION.into(),
         data_dir: config::support_dir().to_string_lossy().into(),
         config: config::config_path().to_string_lossy().into(),
         todos: todos::path().to_string_lossy().into(),

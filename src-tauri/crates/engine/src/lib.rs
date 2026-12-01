@@ -1,0 +1,152 @@
+//! Headless engine for Codealong: harness readers, board rules, automations, GitHub/device sync,
+//! HTTP/RPC server (`serve`), command-line interface (`cli`), and headless snapshots (`snapshot`).
+//!
+//! Deliberately depends on `codealong-sys`, `codealong-peer`, and `codealong-vt` with zero Tauri,
+//! WebKit, GTK, tray-icon, or platform windowing dependencies. The Tauri desktop shell
+//! (`src-tauri/src/`) builds on top of this crate as a thin view layer.
+
+// Cargo rebuilds a crate when an environment variable it reads changes; reading CODEALONG_CHECKOUT
+// here ensures checkouts sharing CARGO_TARGET_DIR rebuild cleanly when another checkout built last.
+const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
+
+pub use codealong_peer::{api, net as irohnet, proto as peerproto};
+pub use codealong_sys::{carryon, geometry, http, jsonedit, os, procs, rpc, store, throttle, util, APP_VERSION};
+
+mod accountpoll;
+mod acp;
+mod actions;
+mod analytics;
+mod agentdone;
+mod agentmove;
+mod antigravity;
+mod artifacts;
+mod aside;
+pub mod attachments;
+mod autoreview;
+mod autosnooze;
+pub mod barfeed;
+mod began;
+pub mod board;
+pub mod boards;
+mod boundary;
+pub mod build_info;
+pub mod calls;
+mod changes;
+mod chatter;
+pub mod chrome;
+mod chrometabs;
+pub mod claude;
+mod cleanup;
+pub mod cli;
+mod clones;
+pub mod codex;
+pub mod config;
+mod cursor;
+mod cycle;
+mod decisions;
+mod detect;
+mod devicekey;
+mod dismissed;
+pub mod ear;
+mod echo;
+pub mod editors;
+pub mod emblems;
+pub mod engine;
+mod exhausted;
+pub mod experiments;
+// The tests' sessions, lanes and scratch folders are codealong-peer's, compiled here too: one
+// crate's tests can't see another's test-only code.
+#[cfg(test)]
+#[path = "../../../peer/src/fixtures.rs"]
+mod fixtures;
+// A made-up Mac for the browser checks to run against (`--snapshot --fixture`): in debug builds,
+// which is what the checks run (scripts/engine.sh), and not in the app people install.
+#[cfg(debug_assertions)]
+pub mod fixture;
+mod ghpoll;
+mod git;
+mod github;
+mod glance;
+mod handoff;
+pub mod harness;
+mod held;
+mod helpers;
+mod hibernate;
+mod hygiene;
+mod idle;
+pub mod improve_model;
+mod insights;
+pub mod install;
+mod jev;
+pub mod launch;
+pub mod ledger;
+mod limits;
+pub mod listen;
+mod load;
+pub mod mcp;
+mod meetings;
+pub mod model;
+mod newfolder;
+mod nudges;
+mod opencode;
+mod orgavatars;
+mod origins;
+mod outbox;
+pub mod peerfeed;
+pub mod peers;
+pub mod perf;
+mod prasks;
+pub mod prdiff;
+mod previews;
+mod prices;
+mod prlinks;
+mod prmerge;
+mod providerflags;
+mod reconnect;
+mod repos;
+mod rerequest;
+pub mod resets;
+mod reusable;
+mod reviewdone;
+mod route;
+mod routelog;
+mod runcode;
+pub mod schedules;
+mod search;
+mod send;
+pub mod serve;
+pub mod server;
+mod setup;
+mod shared;
+pub mod shortcut;
+pub mod shown;
+mod side;
+pub mod signin;
+mod skills;
+pub mod snapshot;
+mod snoozewhen;
+pub mod sounds;
+mod stale;
+mod stance;
+pub mod start;
+pub mod starting;
+mod starts;
+mod state;
+mod stops;
+mod suggestions;
+mod tags;
+mod tailnet;
+pub mod teamfile;
+mod terminal;
+mod terminal_runner;
+mod terminals;
+mod todojev;
+pub mod todos;
+pub mod training;
+mod transcript;
+mod turns;
+mod usage;
+pub mod views;
+pub mod windowfeed;
+mod worktree;
+pub mod zoom_scale;

@@ -48,7 +48,7 @@ pub fn skill_source() -> Option<PathBuf> {
             candidates.push(contents.join("Resources/skills/codealong"));
         }
     }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/codealong"));
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills/codealong"));
     candidates.into_iter().find(|p| p.join("SKILL.md").is_file()).and_then(|p| dunce::canonicalize(p).ok())
 }
 
@@ -448,7 +448,7 @@ pub fn plugin_source() -> Option<PathBuf> {
             candidates.push(contents.join("Resources/plugin-marketplace"));
         }
     }
-    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
     candidates
         .into_iter()
         .find(|p| p.join(".claude-plugin/marketplace.json").is_file() && p.join("plugin/.claude-plugin/plugin.json").is_file())

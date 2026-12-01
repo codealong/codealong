@@ -6,7 +6,7 @@
 // commands.
 import { describe, expect, it } from 'vitest';
 import lib from '../src-tauri/src/lib.rs?raw';
-import calls from '../src-tauri/src/calls.rs?raw';
+import calls from '../src-tauri/crates/engine/src/calls.rs?raw';
 
 // api.ts is the only file that calls `invoke`; every source file is read anyway, so a call
 // added somewhere else is checked too.

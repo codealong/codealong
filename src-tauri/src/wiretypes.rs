@@ -31,7 +31,7 @@ use serde::Serialize;
 use crate::model;
 
 /// The files the board's model is in.
-const FILES: [(&str, &str); 2] = [("peer/src/model.rs", include_str!("../peer/src/model.rs")), ("src/model.rs", include_str!("model.rs"))];
+const FILES: [(&str, &str); 2] = [("peer/src/model.rs", include_str!("../peer/src/model.rs")), ("crates/engine/src/model.rs", include_str!("../crates/engine/src/model.rs"))];
 
 /// Where the names go for the TypeScript compiler to hold types.ts to, from this crate's folder.
 const FIXTURE: &str = "../src/testing/modelFields.ts";

@@ -662,7 +662,7 @@ fn curl_config(a: &dyn Adapter, key: &str, request: &Value, images: bool) -> Str
     }
     out.push_str(&format!(
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json\"\nheader = \"User-Agent: codealong/{}\"\ndata-binary = {}\n",
-        env!("CARGO_PKG_VERSION"),
+        crate::APP_VERSION,
         curl_quoted(&request.to_string())
     ));
     out
