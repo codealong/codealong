@@ -30,7 +30,16 @@ Windows. Paths are under `src-tauri/src/`.
   sets `cwd = ~/.aside/u/<id>` (`ephemeral = 1`, `trigger = {"type":"user","source":"cli"}`).
   With `aside settings save-sessions disable` (the default), `Aside Daemon` purges ephemeral rows
   and session folders ~15 minutes after completion (`[SessionLifecycle] Purged … ephemeral`).
-  `aside settings save-sessions enable` persists them on disk.
+  Codealong keeps a 10-minute in-memory summary (`aside::EPHEMERAL_KEEP_MS`, including cached
+  turns) after a purge so completed helpers stay inspectable briefly; `aside settings
+  save-sessions enable` persists them on disk.
+- **Child/helper session linking (`aside/child.rs`):** Aside-internal child sessions
+  (`sessions.parent_id`) are emitted directly as helpers of their parent Aside session. External
+  coding agents invoking `aside exec`, `aside "<prompt>"`, `aside session resume`, or `aside mcp`
+  are linked as helpers via live process ancestry (`board::run_started_by` + prompt/ID/account
+  matching) and a transcript backstop (`engine/records.rs` extracting 16-char Aside IDs from
+  `.aside/u/*/sessions/*_<id>/`, `aside exec --json`, `mcp__aside__exec`, and `aside session`
+  commands), persisted in `origins.json` (`origins::ended_helpers`).
 - **Opening in Aside:** `sessions.browser_binding` stores `windowId`, which matches Chromium
   AppleScript's `id of every window` on `application id "at.studio.AsideBrowser"` 1:1. Raising
   that window (and selecting the tab matching `session_tabs.url`) lands in the session's window;

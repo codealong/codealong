@@ -98,11 +98,12 @@ impl Engine {
         let files = self.session_logs();
         self.logs_read.extend(files.iter().map(|(p, _)| p.clone()));
         if sync {
-            let ((prs, pushes), made, used, profiles) = read_logs(files);
+            let ((prs, pushes), made, used, profiles, aside_links) = read_logs(files);
             self.pr_marks = prs;
             self.pr_pushes = pushes;
             self.artifacts = made;
             self.take_chrome_use(used, profiles);
+            self.take_aside_links(aside_links);
         } else {
             self.read_logs_off_thread(files);
         }
@@ -123,11 +124,26 @@ impl Engine {
     fn read_logs_off_thread(&self, files: Vec<(PathBuf, String)>) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let ((prs, pushes), made, used, profiles) = read_logs(files);
+            let ((prs, pushes), made, used, profiles, aside_links) = read_logs(files);
             let _ = tx.send(Msg::PrMarks(prs, pushes));
             let _ = tx.send(Msg::Artifacts(made));
             let _ = tx.send(Msg::ChromeUse(used, profiles));
+            let _ = tx.send(Msg::AsideLinks(aside_links));
         });
+    }
+
+    pub(super) fn take_aside_links(&mut self, found: HashMap<String, Vec<String>>) {
+        let mut changed = false;
+        for (caller, ids) in found {
+            let have = self.aside_links.entry(caller).or_default();
+            for id in ids {
+                if !have.contains(&id) {
+                    have.push(id);
+                    changed = true;
+                }
+            }
+        }
+        self.dirty_if(changed, "Aside helper links");
     }
 
     /// Takes in the full scan's Chrome use. A session's lines read while it ran are newer and
@@ -199,6 +215,19 @@ impl Engine {
             self.look_up_chrome_profile(key);
             self.mark_dirty("Chrome tabs in a line");
         }
+        let mut linked_aside = false;
+        if crate::aside::child::NEEDLES.iter().any(|n| text.contains(n)) {
+            let have = self.aside_links.entry(key.to_string()).or_default();
+            for line in text.lines() {
+                for id in crate::aside::child::extract_ids(line) {
+                    if !have.contains(&id) {
+                        have.push(id);
+                        linked_aside = true;
+                    }
+                }
+            }
+        }
+        self.dirty_if(linked_aside, "Aside helper in a line");
         let mut visited = false;
         for (lane, needle, _) in &self.needles {
             visited |= worked_in(&text, needle) && self.visitors.saw(lane, key);
@@ -385,14 +414,15 @@ fn line_time(line: &str) -> Option<i64> {
 /// The PRs sessions' records show they made or changed and the branches they pushed to, the
 /// pages on the web they made and the Chrome tabs they drove, by session key, from one read of
 /// each record (`file_marks`), with Chrome's profiles.
-fn read_logs(files: Vec<(PathBuf, String)>) -> ((prlinks::Marks, prlinks::Pushes), artifacts::Made, HashMap<String, chrometabs::Use>, Vec<chrome::Profile>) {
+fn read_logs(files: Vec<(PathBuf, String)>) -> ((prlinks::Marks, prlinks::Pushes), artifacts::Made, HashMap<String, chrometabs::Use>, Vec<chrome::Profile>, HashMap<String, Vec<String>>) {
     let mut out: prlinks::Marks = HashMap::new();
     let mut pushed: prlinks::Pushes = HashMap::new();
     let mut made: artifacts::Made = HashMap::new();
     let mut used: HashMap<String, chrometabs::Use> = HashMap::new();
-    for (key, marks, pushes, pages, chrome) in parallel_map(files, |(path, key)| {
-        let (marks, pushes, pages, chrome) = file_marks(&path);
-        (!marks.is_empty() || !pushes.is_empty() || !pages.is_empty() || !chrome.is_empty()).then(|| (key, marks, pushes, pages, chrome))
+    let mut aside_links: HashMap<String, Vec<String>> = HashMap::new();
+    for (key, marks, pushes, pages, chrome, aside_ids) in parallel_map(files, |(path, key)| {
+        let (marks, pushes, pages, chrome, aside_ids) = file_marks(&path);
+        (!marks.is_empty() || !pushes.is_empty() || !pages.is_empty() || !chrome.is_empty() || !aside_ids.is_empty()).then(|| (key, marks, pushes, pages, chrome, aside_ids))
     }) {
         let have = out.entry(key.clone()).or_default();
         for (pr, at) in marks {
@@ -410,6 +440,14 @@ fn read_logs(files: Vec<(PathBuf, String)>) -> ((prlinks::Marks, prlinks::Pushes
                 artifacts::add(have, a);
             }
         }
+        if !aside_ids.is_empty() {
+            let have = aside_links.entry(key.clone()).or_default();
+            for id in aside_ids {
+                if !have.contains(&id) {
+                    have.push(id);
+                }
+            }
+        }
         // A session's own log and its subagents' each have their own: the latest counts.
         if !chrome.is_empty() && used.get(&key).map_or(true, |u| chrome.at > u.at) {
             used.insert(key, chrome);
@@ -423,17 +461,22 @@ fn read_logs(files: Vec<(PathBuf, String)>) -> ((prlinks::Marks, prlinks::Pushes
             u.profile = clues.profile_of(u);
         }
     }
-    ((out, pushed), made, used, chrome::profiles())
+    ((out, pushed), made, used, chrome::profiles(), aside_links)
 }
 
-/// A log's PR marks and pushes, the pages on the web it made (in the order its lines name them)
-/// and the Chrome tabs it drove, from one read of it.
-fn file_marks(path: &Path) -> (Vec<(String, i64)>, Vec<(String, i64)>, Vec<crate::model::Artifact>, chrometabs::Use) {
-    let needles: Vec<&str> = prlinks::needles().chain(artifacts::needles()).chain(chrometabs::NEEDLES.iter().copied()).collect();
+/// A log's PR marks and pushes, the pages on the web it made (in the order its lines name them),
+/// the Chrome tabs it drove, and any Aside session IDs it started, from one read of it.
+fn file_marks(path: &Path) -> (Vec<(String, i64)>, Vec<(String, i64)>, Vec<crate::model::Artifact>, chrometabs::Use, Vec<String>) {
+    let needles: Vec<&str> = prlinks::needles()
+        .chain(artifacts::needles())
+        .chain(chrometabs::NEEDLES.iter().copied())
+        .chain(crate::aside::child::NEEDLES.iter().copied())
+        .collect();
     let mut marks: Vec<(String, i64)> = Vec::new();
     let mut pushes = Vec::new();
     let mut made = Vec::new();
     let mut chrome = chrometabs::Use::default();
+    let mut aside_ids: Vec<String> = Vec::new();
     let source = prlinks::Source::File(path);
     crate::util::each_line_with(path, &needles, |line| {
         for m in prlinks::line_marks(line, &source) {
@@ -444,8 +487,13 @@ fn file_marks(path: &Path) -> (Vec<(String, i64)>, Vec<(String, i64)>, Vec<crate
         pushes.extend(prlinks::line_pushes(line, &source));
         made.extend(artifacts::line_artifact(line));
         chrometabs::fold(&mut chrome, line);
+        for id in crate::aside::child::extract_ids(line) {
+            if !aside_ids.contains(&id) {
+                aside_ids.push(id);
+            }
+        }
     });
-    (marks, pushes, made, chrome)
+    (marks, pushes, made, chrome, aside_ids)
 }
 
 #[cfg(test)]
