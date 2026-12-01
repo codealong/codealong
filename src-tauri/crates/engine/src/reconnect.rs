@@ -37,6 +37,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::automate::RetryBackoff;
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, Session, Usage};
 
@@ -160,10 +161,8 @@ struct Run {
     done: bool,
     /// A job for it is under way.
     sending: bool,
-    /// Sends that failed in a row.
-    failures: u32,
-    /// Not tried again before this (ms).
-    next_at: i64,
+    /// Consecutive send failures and next retry time (ms).
+    retry: RetryBackoff,
     /// When it was last answered.
     sent_at: Option<i64>,
     /// Answers in a row each lost again straight after.
@@ -289,7 +288,7 @@ impl Continuer {
                     due.left.push((s.title.clone(), why));
                 }
             }
-            if run.done || run.sending || now < run.next_at || crate::send::waits_on_you(s) {
+            if run.done || run.sending || run.retry.is_waiting(now) || crate::send::waits_on_you(s) {
                 continue;
             }
             run.sending = true;
@@ -314,16 +313,14 @@ impl Continuer {
                 false
             }
             Went::Offline => {
-                run.next_at = now + OFFLINE_RETRY_MS;
+                run.retry.delay(now, OFFLINE_RETRY_MS);
                 true
             }
             Went::Failed => {
-                run.failures += 1;
-                if run.failures >= TRIES {
+                if !run.retry.fail(now, RETRY_MS, None, TRIES) {
                     run.done = true;
                     return false;
                 }
-                run.next_at = now + (RETRY_MS << (run.failures - 1));
                 true
             }
         }

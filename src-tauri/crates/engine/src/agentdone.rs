@@ -308,8 +308,7 @@ impl Waiting {
             if (!s.live && !archive) || now - at > WAIT_MS || crate::board::agent_seen_spent(s, at) {
                 return false;
             }
-            let in_turn = s.status == Status::Working || (s.status == Status::Needs && !s.asks);
-            if in_turn || s.status_since.unwrap_or(s.last_activity) < at {
+            if crate::automate::in_turn(s) || s.status_since.unwrap_or(s.last_activity) < at {
                 return true;
             }
             if !matches!(s.status, Status::Unread | Status::Idle | Status::Stopped) {
@@ -379,10 +378,19 @@ fn due(board: &Board, now: i64) -> Vec<Due> {
 pub fn end_due(engine: &Handle, board: &Board, now: i64) {
     for Due { key, archive } in due(board, now) {
         let engine = engine.clone();
-        std::thread::spawn(move || match crate::actions::end_after_turn(&engine, &key, archive) {
-            Ok(said) => eprintln!("Ended {key} once its turn did, as it asked: {said}"),
-            Err(e) => eprintln!("Couldn't end {key} once its turn did: {e}"),
-        });
+        let label = key.clone();
+        crate::throttle::background(
+            "codealong-agentdone-end",
+            move || match crate::actions::end_after_turn(&engine, &key, archive) {
+                Ok(said) => eprintln!("Ended {key} once its turn did, as it asked: {said}"),
+                Err(e) => eprintln!("Couldn't end {key} once its turn did: {e}"),
+            },
+            move |went| {
+                if went.is_none() {
+                    eprintln!("Couldn't end {label} once its turn did: worker stopped unexpectedly");
+                }
+            },
+        );
     }
 }
 

@@ -37,6 +37,7 @@ pub mod filter;
 mod merged;
 pub mod triage;
 
+use crate::automate::{CopyTracker, RetryBackoff, WakeTimer};
 use crate::config::NudgeAbout;
 use crate::engine::{Handle, Trouble};
 use crate::github::PrDetail;
@@ -201,16 +202,6 @@ fn runs_here(board: &Board, key: &str) -> bool {
     board.session(key).is_some_and(|(lane, s)| lane.device.is_none() && s.live && !s.archived)
 }
 
-/// The session a PR's primary `key` is told as: the copy it went on as, a while after it was
-/// resumed as one (`Nudger::went_on_as`), else itself.
-fn goes_to(copies: &HashMap<String, (String, i64)>, key: &str) -> String {
-    copies.get(key).map_or(key, |(copy, _)| copy.as_str()).to_string()
-}
-
-/// How long news for a primary session resumed as a copy goes to the copy (`went_on_as`): long
-/// past the copy's showing on the board and becoming its PRs' primary (`follow`).
-const COPY_MS: i64 = 10 * 60_000;
-
 /// What a nudge on `pr` tells of: everything where it's watched (`PrItem::watched`), else what
 /// `[pull_requests] nudge_about` says for its repo.
 pub fn about_of(board: &Board, pr: &PrItem) -> NudgeAbout {
@@ -272,10 +263,8 @@ struct Owed {
     why: Why,
     /// What's gone to a send that hasn't said how it went.
     sending: Option<Why>,
-    /// Sends that failed in a row.
-    failures: u32,
-    /// Not tried again before this (ms).
-    next_at: i64,
+    /// Consecutive send failures and next retry time (ms).
+    retry: RetryBackoff,
     /// You merged this PR through Codealong's own merge box (`Board::merged_here`).
     user_merged: bool,
     /// A merge nudge waited while the session was in a turn, so it settles briefly once that
@@ -297,7 +286,7 @@ pub struct Nudger {
     /// By PR (`prlinks::pr_key`) and session.
     owed: HashMap<(String, String), Owed>,
     /// Sessions resumed as a copy, each with its copy and when (`went_on_as`).
-    copies: HashMap<String, (String, i64)>,
+    copies: CopyTracker,
     /// When each session was told each PR was approved (`told_approval`), by PR and session. GitHub
     /// says a PR is approved and lists the review that approved it a board or two apart, either
     /// first, and each was told as news: a session was told the same approval twice a minute
@@ -309,12 +298,8 @@ pub struct Nudger {
     /// window was told by that job, then again by the job for the update it made itself: a session
     /// was told the same comment twice a minute apart (2026-11-30). Kept while the PR is listed.
     read: HashMap<(String, String), i64>,
-    /// When to look again for a merge nudge settling after a turn, or a coalescing burst, though
-    /// no board comes, and the wake already asked for (`wake`), as `helpers::Reporter` does.
-    look_again: Option<i64>,
-    woken_for: Option<i64>,
-    /// Latest board looked at (`Board::rev`), so a stale wake doesn't undo a newer board.
-    rev: u64,
+    /// Follow-up wake timer for merge-settle and coalescing quiet windows (`wake`/`woke`).
+    wake: WakeTimer,
     /// Quiet window (ms) to coalesce rapid PR updates before sending (`filter::COALESCE_MS` in
     /// `new()`, 0 in `default()`).
     coalesce_ms: i64,
@@ -335,9 +320,9 @@ impl Nudger {
     /// PR: turning `nudge_by_default` on doesn't tell every approved PR of yours to merge); a PR
     /// the board no longer lists is forgotten, though what's owed for it is still told.
     pub fn due(&mut self, board: &Board, now: i64) -> Vec<Job> {
-        self.rev = self.rev.max(board.rev);
+        self.wake.observe(board.rev);
         let resumes = |pr: &PrItem| board.pr_stopped.get(&pr.key) == Some(&Stopped::Resumes);
-        self.copies.retain(|_, (_, at)| now - *at < COPY_MS);
+        self.copies.prune(now);
         let mut seen_now = HashMap::with_capacity(board.prs.len());
         for pr in &board.prs {
             let key = crate::prlinks::pr_key(&pr.key);
@@ -386,7 +371,7 @@ impl Nudger {
                 continue;
             }
             let Some(primary) = pr.primary.as_deref() else { continue };
-            let s = goes_to(&self.copies, primary);
+            let s = self.copies.follow(primary).to_string();
             if board.automation_blocked(&s) { continue; }
             // One that isn't running is resumed only for what it's resumed for; the copy one went on
             // as is told as it runs, once the board has it.
@@ -403,8 +388,7 @@ impl Nudger {
                     pr: pr.clone(),
                     why: Why::default(),
                     sending: None,
-                    failures: 0,
-                    next_at: 0,
+                    retry: RetryBackoff::default(),
                     user_merged: false,
                     merge_waited: false,
                     merge_settled_at: None,
@@ -434,7 +418,7 @@ impl Nudger {
     /// ends (`send_now`) rather than waiting for a board that changed.
     pub fn more(&mut self, board: &Board, now: i64) -> Vec<Job> {
         let resumes = |pr: &PrItem| board.pr_stopped.get(&pr.key) == Some(&Stopped::Resumes);
-        self.copies.retain(|_, (_, at)| now - *at < COPY_MS);
+        self.copies.prune(now);
         let copies = &self.copies;
         let runs_here = |k: &str| runs_here(board, k);
         // A session that stopped is told nothing more unless it's resumed for it, nor one whose PR
@@ -442,9 +426,9 @@ impl Nudger {
         // went on as is waited for while the board doesn't have it.
         let off: HashSet<String> = board.prs.iter().filter(|p| p.state.is_open() && !p.nudge).map(|p| crate::prlinks::pr_key(&p.key)).collect();
         let listed: HashMap<String, &PrItem> = board.prs.iter().map(|p| (crate::prlinks::pr_key(&p.key), p)).collect();
-        let waited_for = |s: &str| copies.values().any(|(copy, _)| copy == s) && board.session(s).is_none();
+        let waited_for = |s: &str| copies.has_copy(s) && board.session(s).is_none();
         let reached = |p: Option<&&PrItem>, s: &str| runs_here(s) || waited_for(s) || p.is_some_and(|p| p.primary.as_deref() == Some(s) && resumes(p));
-        let primary = |p: &PrItem, s: &str| p.primary.as_deref().map(|k| goes_to(copies, k)).as_deref() == Some(s);
+        let primary = |p: &PrItem, s: &str| p.primary.as_deref().map(|k| copies.follow(k)) == Some(s);
         self.owed.retain(|(pr, s), o| {
             let p = listed.get(pr);
             if board.automation_blocked(s) { return o.sending.is_some(); }
@@ -457,7 +441,7 @@ impl Nudger {
         let mut settle_wake: Option<i64> = None;
         let mut out = Vec::new();
         for ((pr_key, s), o) in self.owed.iter_mut() {
-            if o.sending.is_some() || o.why == Why::default() || now < o.next_at || busy.contains(s) || waits(s) {
+            if o.sending.is_some() || o.why == Why::default() || o.retry.is_waiting(now) || busy.contains(s) || waits(s) {
                 continue;
             }
             let Some((_, session)) = board.session(s) else { continue };
@@ -488,7 +472,7 @@ impl Nudger {
             }
             // Coalesce bursts of non-urgent PR updates (comments, check failures, conflicts) over
             // a short quiet window so rapid events reach the session as one message.
-            if self.coalesce_ms > 0 && o.failures == 0 && filter::needs_coalesce(&o.why, o.pr.watched) {
+            if self.coalesce_ms > 0 && o.retry.failures == 0 && filter::needs_coalesce(&o.why, o.pr.watched) {
                 let until = filter::coalesce_until(o.first_owed_at, o.last_owed_at, self.coalesce_ms);
                 if now < until {
                     settle_wake = Some(settle_wake.map_or(until, |w| w.min(until)));
@@ -508,7 +492,7 @@ impl Nudger {
                 pr: o.pr.clone(),
                 why,
                 session: s.clone(),
-                last: o.failures + 1 >= TRIES,
+                last: o.retry.is_last(TRIES),
                 about: if stopped { for_stopped(&o.pr, about) } else { about },
                 runs_about: about,
                 stopped,
@@ -516,7 +500,7 @@ impl Nudger {
                 approval_told: self.approvals.get(&(pr_key.clone(), s.clone())).copied(),
             });
         }
-        self.look_again = settle_wake;
+        self.wake.schedule(settle_wake);
         out.sort_by(|a, b| (&a.pr.key, &a.session).cmp(&(&b.pr.key, &b.session)));
         out
     }
@@ -524,21 +508,13 @@ impl Nudger {
     /// When to look again for a merge nudge settling after a turn, though no board comes by then.
     /// Once for each time: none while one asked for comes no later.
     pub fn wake(&mut self) -> Option<i64> {
-        let at = self.look_again?;
-        if self.woken_for.is_some_and(|w| w <= at) {
-            return None;
-        }
-        self.woken_for = Some(at);
-        Some(at)
+        self.wake.take_wake()
     }
 
     /// The wake asked for at `at` came, with the board as it is then: what's due on it, unless a
     /// later board was looked at meanwhile, and when to wake next.
     pub fn woke(&mut self, at: i64, board: &Board, now: i64) -> (Vec<Job>, Option<i64>) {
-        if self.woken_for == Some(at) {
-            self.woken_for = None;
-        }
-        let due = if board.rev >= self.rev { self.due(board, now) } else { Vec::new() };
+        let due = if self.wake.on_woke(at, board.rev) { self.due(board, now) } else { Vec::new() };
         (due, self.wake())
     }
 
@@ -547,22 +523,19 @@ impl Nudger {
     pub fn told(&mut self, job: &Job, ok: bool, now: i64) -> bool {
         let mut key = (crate::prlinks::pr_key(&job.pr.key), job.session.clone());
         // Its session went on as a copy meanwhile, and what it was owed with it (`went_on_as`).
-        if let Some((copy, _)) = self.copies.get(&job.session).filter(|_| !self.owed.contains_key(&key)) {
-            key.1 = copy.clone();
+        if let Some(copy) = self.copies.get(&job.session).filter(|_| !self.owed.contains_key(&key)) {
+            key.1 = copy.to_string();
         }
         let Some(o) = self.owed.get_mut(&key) else { return false };
         let sent = o.sending.take().unwrap_or_default();
-        let again = !ok && o.failures + 1 < TRIES;
+        let again = !ok && o.retry.fail(now, RETRY_MS, Some(RETRY_MAX_MS), TRIES);
         if again {
-            o.failures += 1;
-            o.next_at = now + (RETRY_MS << (o.failures - 1).min(10)).min(RETRY_MAX_MS);
             let mut why = sent;
             why.add(std::mem::take(&mut o.why));
             o.why = why;
         } else {
             // Told, or given up on: what's come in since starts afresh.
-            o.failures = 0;
-            o.next_at = 0;
+            o.retry.reset();
             if o.why == Why::default() {
                 self.owed.remove(&key);
             }
@@ -575,7 +548,7 @@ impl Nudger {
     /// place: what it's owed, and what comes for those PRs a while from now, is the copy's, which
     /// is waited for while the board doesn't have it.
     pub fn went_on_as(&mut self, from: &str, copy: &str, now: i64) {
-        self.copies.insert(from.to_string(), (copy.to_string(), now));
+        self.copies.record(from, copy, now);
         let owed: Vec<(String, String)> = self.owed.keys().filter(|(_, s)| s == from).cloned().collect();
         for (pr, s) in owed {
             let Some(o) = self.owed.remove(&(pr.clone(), s)) else { continue };
@@ -583,8 +556,7 @@ impl Nudger {
                 pr: o.pr.clone(),
                 why: Why::default(),
                 sending: None,
-                failures: 0,
-                next_at: 0,
+                retry: RetryBackoff::default(),
                 user_merged: false,
                 merge_waited: false,
                 merge_settled_at: None,
@@ -1156,6 +1128,7 @@ fn follow(engine: &Handle, from: &str, copy: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automate::COPY_MS;
     use crate::github::{PrComment, PrReview};
     use crate::model::{Checks, PrSession, Session};
 

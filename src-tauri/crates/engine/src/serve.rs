@@ -21,7 +21,7 @@ use crate::calls::Ctx;
 use crate::engine::Handle;
 use crate::server::{self, Request, Status};
 use crate::util::words;
-use crate::{acp, actions, agentdone, agentmove, api, autoreview, config, engine, experiments, helpers, hibernate, ledger, limits, listen, meetings, nudges, origins, os, outbox, peers, perf, reconnect, rerequest, reviewdone, schedules, search, send, side, store, terminal, terminals, util, views};
+use crate::{acp, actions, agentdone, agentmove, api, automate, autoreview, config, engine, experiments, helpers, hibernate, ledger, limits, listen, meetings, nudges, origins, os, outbox, peers, perf, reconnect, rerequest, reviewdone, schedules, search, send, side, store, terminal, terminals, util, views};
 
 /// What the engine was built from (build.rs): a hash of the Rust that goes into it, so two builds
 /// that differ only in their windows have the same.
@@ -213,7 +213,7 @@ pub fn start() -> Result<Ctx, String> {
         if let (Some(engine), Ok(mut mover)) = (moves_with.get(), mover.lock()) {
             for (key, to) in mover.due(board, board.generated_at) {
                 let engine = engine.clone();
-                std::thread::spawn(move || limits::move_now(&engine, &key, &to));
+                automate::spawn_worker("codealong-limits-move", move || limits::move_now(&engine, &key, &to));
             }
         }
         // The same for news on PRs with their nudge on: one thread for the batch, since two sends
@@ -224,20 +224,18 @@ pub fn start() -> Result<Ctx, String> {
             let (due, wake) = nudger.lock().map(|mut n| (n.due(board, board.generated_at), n.wake())).unwrap_or_default();
             if !due.is_empty() {
                 let (engine, nudger) = (engine.clone(), nudger.clone());
-                std::thread::spawn(move || nudges::send_now(&engine, &nudger, due));
+                automate::spawn_worker("codealong-nudges", move || nudges::send_now(&engine, &nudger, due));
             }
-            if let Some(mut at) = wake {
+            if let Some(at) = wake {
                 let (engine, nudger) = (engine.clone(), nudger.clone());
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(std::time::Duration::from_millis((at - util::now_ms()).max(0) as u64));
+                automate::spawn_wake_loop("codealong-nudges-wake", at, move |at| {
                     let board = engine.board();
-                    let Ok((due, next)) = nudger.lock().map(|mut n| n.woke(at, &board, util::now_ms())) else { return };
+                    let (due, next) = nudger.lock().ok()?.woke(at, &board, util::now_ms());
                     if !due.is_empty() {
                         let (engine, nudger) = (engine.clone(), nudger.clone());
-                        std::thread::spawn(move || nudges::send_now(&engine, &nudger, due));
+                        automate::spawn_worker("codealong-nudges", move || nudges::send_now(&engine, &nudger, due));
                     }
-                    let Some(next) = next else { return };
-                    at = next;
+                    next
                 });
             }
         }
@@ -249,7 +247,7 @@ pub fn start() -> Result<Ctx, String> {
             let due = continuer.lock().map(|mut c| c.due(board, board.generated_at, cut_offs)).unwrap_or_default();
             if !due.is_empty() {
                 let (engine, continuer) = (engine.clone(), continuer.clone());
-                std::thread::spawn(move || reconnect::send_now(&engine, &continuer, due));
+                automate::spawn_worker("codealong-reconnect", move || reconnect::send_now(&engine, &continuer, due));
             }
         }
         // And reviewers of PRs of yours whose fixes went unsaid, asked to look again where
@@ -258,7 +256,7 @@ pub fn start() -> Result<Ctx, String> {
             let due = rerequester.lock().map(|mut r| r.due(board, &cfg.pull_requests, board.generated_at)).unwrap_or_default();
             if !due.is_empty() {
                 let (engine, rerequester) = (engine.clone(), rerequester.clone());
-                std::thread::spawn(move || rerequest::send_now(&engine, &rerequester, due));
+                automate::spawn_worker("codealong-rerequest", move || rerequest::send_now(&engine, &rerequester, due));
             }
         }
         // And sessions whose helpers report to them (helpers.rs): a turn that ended, a wait on you
@@ -269,24 +267,22 @@ pub fn start() -> Result<Ctx, String> {
             let (due, wake) = reporter.lock().map(|mut r| (r.due(&starts, board, board.generated_at), r.wake())).unwrap_or_default();
             if !due.is_empty() {
                 let (engine, reporter) = (engine.clone(), reporter.clone());
-                std::thread::spawn(move || helpers::send_now(&engine, &reporter, due));
+                automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));
             }
             // What it gathers is looked at again when it's due, on the board as it is then: no
             // board may come meanwhile (helpers.rs `GATHER_MS`).
-            if let Some(mut at) = wake {
+            if let Some(at) = wake {
                 let (engine, reporter) = (engine.clone(), reporter.clone());
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(std::time::Duration::from_millis((at - util::now_ms()).max(0) as u64));
+                automate::spawn_wake_loop("codealong-helpers-wake", at, move |at| {
                     let board = engine.board();
-                    let Ok((due, next)) = reporter.lock().map(|mut r| r.woke(at, &origins::current(), &board, util::now_ms())) else { return };
+                    let (due, next) = reporter.lock().ok()?.woke(at, &origins::current(), &board, util::now_ms());
                     // On a thread of its own, so a send held up (its session's input taken) holds
                     // up no other session's time.
                     if !due.is_empty() {
                         let (engine, reporter) = (engine.clone(), reporter.clone());
-                        std::thread::spawn(move || helpers::send_now(&engine, &reporter, due));
+                        automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));
                     }
-                    let Some(next) = next else { return };
-                    at = next;
+                    next
                 });
             }
         }
@@ -296,7 +292,7 @@ pub fn start() -> Result<Ctx, String> {
             let due = reviewer.lock().map(|mut r| r.due(board, &board.reviews, board.generated_at)).unwrap_or_default();
             for job in due {
                 let (engine, reviewer) = (engine.clone(), reviewer.clone());
-                std::thread::spawn(move || autoreview::run(&engine, &reviewer, job));
+                automate::spawn_worker("codealong-autoreview", move || autoreview::run(&engine, &reviewer, job));
             }
         }
         // Sessions that asked from the command to be ended once their turn ended (agentdone.rs),

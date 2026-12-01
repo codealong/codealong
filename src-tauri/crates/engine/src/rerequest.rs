@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use crate::config::PullRequestsCfg;
 use crate::engine::{Handle, Trouble};
 use crate::github::PrRaw;
-use crate::model::{Board, PrItem, Status, TurnKind};
+use crate::model::{Board, PrItem, TurnKind};
 
 /// How long a PR is quiet before its reviewer is asked: a session pushing a run of fixes is done
 /// by then, or says so itself.
@@ -128,10 +128,9 @@ pub fn settled(board: &Board, now: i64) -> Vec<&str> {
 /// Whether `board` lets a request for `pr` go: its repo has it on, and none of its sessions is in
 /// a turn, working or waiting on you to allow something.
 fn allowed(board: &Board, pr: &PrItem, global: &PullRequestsCfg) -> bool {
-    let in_turn = |s: &crate::model::Session| s.status == Status::Working || (s.status == Status::Needs && !s.asks);
     // A primary that took the PR over works on its own things (`PrItem::taken_over`).
     let taker = |k: &str| pr.taken_over && pr.primary.as_deref() == Some(k);
-    board.repo_settings.pull_requests(global, pr).rerequest_after_fixes && !pr.sessions.iter().filter(|s| !taker(&s.key)).any(|s| board.session(&s.key).is_some_and(|(_, s)| in_turn(s)))
+    board.repo_settings.pull_requests(global, pr).rerequest_after_fixes && !pr.sessions.iter().filter(|s| !taker(&s.key)).any(|s| board.session(&s.key).is_some_and(|(_, s)| crate::automate::in_turn(s)))
 }
 
 /// The reviewers `pr` owes a request to now: it's yours, its fixes went unsaid (`ReplyNeeded`, each
@@ -187,7 +186,7 @@ pub fn send_now(engine: &Handle, rerequester: &std::sync::Mutex<Rerequester>, jo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Checks, Merge, PrSession, PrState, Session, Turn};
+    use crate::model::{Checks, Merge, PrSession, PrState, Session, Status, Turn};
 
     const NOW: i64 = 1_800_000_000_000;
     const A: &str = "claude:claude:a";
