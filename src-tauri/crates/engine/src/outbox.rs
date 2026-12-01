@@ -214,7 +214,7 @@ impl Outbox {
                 let h = &mut self.held[i];
                 h.failures += 1;
                 if h.failures < TRIES {
-                    h.next_at = now + (RETRY_MS << (h.failures - 1).min(10));
+                    h.next_at = now + crate::automate::RetryBackoff::delay_ms(h.failures, RETRY_MS, None);
                 } else {
                     let h = self.held.remove(i);
                     self.dropped(&h, &why, now);
@@ -444,8 +444,22 @@ pub fn send_due(engine: &Handle, board: &Board, now: i64) {
     if due.is_empty() {
         return;
     }
+    let ids: Vec<String> = due.iter().map(|h| h.id.clone()).collect();
     let engine = engine.clone();
-    std::thread::spawn(move || send_now(&engine, due));
+    crate::throttle::background(
+        "codealong-outbox-send",
+        move || send_now(&engine, due),
+        move |went| {
+            if went.is_none() {
+                eprintln!("codealong: sending held messages stopped unexpectedly");
+                if let Ok(mut out) = outbox().lock() {
+                    for id in ids {
+                        out.sending.remove(&id);
+                    }
+                }
+            }
+        },
+    );
 }
 
 /// Sends each held message as it would have gone, and notes how it went. Once one for a session

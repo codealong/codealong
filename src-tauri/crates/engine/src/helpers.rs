@@ -45,6 +45,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+use crate::automate::{CopyTracker, RetryBackoff, WakeTimer, COPY_MS};
 use crate::engine::{Handle, Trouble};
 use crate::model::{Board, OriginHow, Session, Status};
 use crate::origins::{Entry, Store};
@@ -76,9 +77,6 @@ const UNSEEN_LOOK_MS: i64 = 60 * 60_000;
 /// its report (`reported`): long enough for a closing reply that says it again, short of a further
 /// step's work, whose end its session is still told of.
 const SAID_MS: i64 = 2 * 60_000;
-/// How long news for a stopped parent resumed as a copy goes to the copy (`went_on_as`): long
-/// past the copy's showing on the board and `origins::record_move` taking effect.
-const COPY_MS: i64 = 10 * 60_000;
 
 /// When one session last messaged another (chatter.rs `last_sent`).
 type LastSent = Arc<dyn Fn(&str, &str) -> Option<i64> + Send + Sync>;
@@ -138,10 +136,8 @@ struct Owed {
     notes: BTreeMap<String, Note>,
     /// What's gone to a send that hasn't said how it went.
     sending: Option<Vec<Note>>,
-    /// Sends that failed in a row.
-    failures: u32,
-    /// Not tried again before this (ms).
-    next_at: i64,
+    /// Consecutive send failures and next retry time (ms).
+    retry: RetryBackoff,
     /// When the first of `notes` came (ms), for gathering (`GATHER_MS`).
     since: i64,
 }
@@ -190,7 +186,7 @@ pub struct Reporter {
     /// By the session told.
     owed: HashMap<String, Owed>,
     /// Sessions resumed as a copy, each with its copy and when (`went_on_as`).
-    copies: HashMap<String, (String, i64)>,
+    copies: CopyTracker,
     /// The stuck starts told of, by the session that asked and when it did.
     told_stuck: HashSet<(String, i64)>,
     /// When each stuck start was first found stuck here, by the session that asked and when it
@@ -199,14 +195,8 @@ pub struct Reporter {
     /// The starts that knew their session's key that are settled, by that key: owed or told as
     /// unseen (`News::Unseen`) since the server started, or seen on the board.
     settled_starts: HashSet<String>,
-    /// When to look again though no board comes, and the time a wake was asked for (`wake`), so
-    /// one is asked for each: the news gathered on the last board is due (`GATHER_MS`), or a
-    /// helper's session that hasn't shown has had its time (`UNSEEN_MS`).
-    look_again: Option<i64>,
-    woken_for: Option<i64>,
-    /// The latest board looked at (`Board::rev`): a wake's board older than it would undo what
-    /// that one found.
-    rev: u64,
+    /// Follow-up wake timer for gather and unseen-start deadlines (`wake`/`woke`).
+    wake: WakeTimer,
     /// When a helper last messaged its session (`new()`), for a turn that ended with its report
     /// (`reported`); none in `default()`, which tells of every end.
     last_sent: Option<LastSent>,
@@ -338,13 +328,13 @@ impl Reporter {
     /// worth resuming it for (`wakes_stopped`). `starts` is origins.json.
     pub fn due(&mut self, starts: &Store, board: &Board, now: i64) -> Vec<Job> {
         let pending = &starts.pending[..];
-        self.rev = self.rev.max(board.rev);
-        self.copies.retain(|_, (_, at)| now - *at < COPY_MS);
+        self.wake.observe(board.rev);
+        self.copies.prune(now);
         // Combine this reporter's own copies with recent external handovers in `starts.chains`
         // whose active head hasn't appeared on the board yet (e.g. the intermediate `"handover"`
         // board published right after `actions::hand_over` archives `from`). Newer timestamps win
         // so an entry already recorded in `self.copies` isn't overwritten by an older chain.
-        let mut pending_copies: HashMap<&str, (&str, i64)> = self.copies.iter().map(|(k, (c, at))| (k.as_str(), (c.as_str(), *at))).collect();
+        let mut pending_copies: HashMap<&str, (&str, i64)> = self.copies.iter().collect();
         for chain in &starts.chains {
             let Some(head) = chain.legs.last() else { continue };
             if chain.legs.len() < 2 || now - head.at >= COPY_MS || board.session(&head.key).is_some() {
@@ -568,7 +558,7 @@ impl Reporter {
             o.notes.retain(|_, n| !matches!(n.news, News::Ended) || matches!(seen.get(&n.helper), Some(Stand::Still(_))));
             // Nor is a session that hadn't shown once it has.
             o.notes.retain(|_, n| !matches!(n.news, News::Unseen { .. }) || board.session(&n.helper).is_none());
-            if o.sending.is_some() || o.notes.is_empty() || now < o.next_at || waits(k) || board.session(k).is_none() {
+            if o.sending.is_some() || o.notes.is_empty() || o.retry.is_waiting(now) || waits(k) || board.session(k).is_none() {
                 continue;
             }
             if now - o.since < GATHER_MS && at_work(k) {
@@ -582,7 +572,7 @@ impl Reporter {
             o.sending = Some(notes.clone());
             out.push(Job { session: k.clone(), notes, stopped: !runs_here(k) });
         }
-        self.look_again = [gathering, unseen_due].into_iter().flatten().min();
+        self.wake.schedule([gathering, unseen_due].into_iter().flatten().min());
         out.sort_by(|a, b| a.session.cmp(&b.session));
         out
     }
@@ -592,41 +582,30 @@ impl Reporter {
     /// board as it is for long after. Once for each time: none while one asked for comes no
     /// later.
     pub fn wake(&mut self) -> Option<i64> {
-        let at = self.look_again?;
-        if self.woken_for.is_some_and(|w| w <= at) {
-            return None;
-        }
-        self.woken_for = Some(at);
-        Some(at)
+        self.wake.take_wake()
     }
 
     /// The wake asked for at `at` came, with the board as it is then: what's due on it, unless a
     /// later board was looked at meanwhile, which had it due then, and when to wake next.
     pub fn woke(&mut self, at: i64, starts: &Store, board: &Board, now: i64) -> (Vec<Job>, Option<i64>) {
-        if self.woken_for == Some(at) {
-            self.woken_for = None;
-        }
-        let due = if board.rev >= self.rev { self.due(starts, board, now) } else { Vec::new() };
+        let due = if self.wake.on_woke(at, board.rev) { self.due(starts, board, now) } else { Vec::new() };
         (due, self.wake())
     }
 
     /// How a job went, at `now` (ms). What was told is owed no longer; what wasn't is owed again,
     /// less what's newer about the same helper, and tried again later. Whether it will be.
     pub fn told(&mut self, job: &Job, ok: bool, now: i64) -> bool {
-        let key = self.copies.get(&job.session).filter(|_| !self.owed.contains_key(&job.session)).map_or(job.session.as_str(), |(c, _)| c.as_str()).to_string();
+        let key = self.copies.get(&job.session).filter(|_| !self.owed.contains_key(&job.session)).unwrap_or(job.session.as_str()).to_string();
         let Some(o) = self.owed.get_mut(&key) else { return false };
         let sent = o.sending.take().unwrap_or_default();
-        let again = !ok && o.failures + 1 < TRIES;
+        let again = !ok && o.retry.fail(now, RETRY_MS, None, TRIES);
         if again {
-            o.failures += 1;
-            o.next_at = now + (RETRY_MS << (o.failures - 1).min(10));
             for n in sent {
                 o.notes.entry(n.helper.clone()).or_insert(n);
             }
         } else {
             // Told, or given up on: what's come in since starts afresh.
-            o.failures = 0;
-            o.next_at = 0;
+            o.retry.reset();
             if o.notes.is_empty() {
                 self.owed.remove(&key);
             }
@@ -641,7 +620,7 @@ impl Reporter {
         if from == copy {
             return;
         }
-        self.copies.insert(from.to_string(), (copy.to_string(), now));
+        self.copies.record(from, copy, now);
         if let Some(o) = self.owed.remove(from) {
             merge_owed(self.owed.entry(copy.to_string()).or_default(), o);
         }
@@ -658,14 +637,13 @@ impl Reporter {
     /// A job's parent moved externally to `copy`, which isn't on the board yet: re-queue the
     /// job's notes onto `copy` without counting a failure or raising a notice.
     fn defer(&mut self, job: &Job, copy: &str, now: i64) {
-        let key = self.copies.get(&job.session).filter(|_| !self.owed.contains_key(&job.session)).map_or(job.session.as_str(), |(c, _)| c.as_str()).to_string();
+        let key = self.copies.get(&job.session).filter(|_| !self.owed.contains_key(&job.session)).unwrap_or(job.session.as_str()).to_string();
         if let Some(o) = self.owed.get_mut(&key) {
             let sent = o.sending.take().unwrap_or_default();
             for n in sent {
                 o.notes.entry(n.helper.clone()).or_insert(n);
             }
-            o.failures = 0;
-            o.next_at = 0;
+            o.retry.reset();
         }
         self.went_on_as(&key, copy, now);
     }

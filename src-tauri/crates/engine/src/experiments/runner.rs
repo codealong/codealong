@@ -415,17 +415,21 @@ pub fn spawn(engine: Handle) {
             let eng = engine.clone();
             let cfg_c = cfg.clone();
             let inf = inflight.clone();
-            std::thread::spawn(move || {
-                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_job(&eng, &cfg_c, &job)));
-                if let Err(e) = res {
-                    eprintln!("codealong: experiment job {bkey} panicked: {e:?}");
-                }
-                let mut guard = inf.lock().unwrap_or_else(|e| e.into_inner());
-                guard.keys.remove(&bkey);
-                if uses_gate {
-                    guard.gate_busy = false;
-                }
-            });
+            let key_done = bkey.clone();
+            crate::throttle::background(
+                "codealong-experiment-job",
+                move || run_job(&eng, &cfg_c, &job),
+                move |went| {
+                    if went.is_none() {
+                        eprintln!("codealong: experiment job {key_done} stopped unexpectedly");
+                    }
+                    let mut guard = inf.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.keys.remove(&key_done);
+                    if uses_gate {
+                        guard.gate_busy = false;
+                    }
+                },
+            );
         }
     });
 }

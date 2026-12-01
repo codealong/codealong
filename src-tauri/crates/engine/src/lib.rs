@@ -22,6 +22,7 @@ mod antigravity;
 mod artifacts;
 mod aside;
 pub mod attachments;
+mod automate;
 mod autoreview;
 mod autosnooze;
 pub mod barfeed;
