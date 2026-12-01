@@ -501,7 +501,6 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
       'src-tauri/crates/engine/src/actions.rs': 2500,
       'src-tauri/crates/engine/src/antigravity.rs': 2500,
       'src-tauri/crates/engine/src/claude/mod.rs': 2400,
-      'src-tauri/crates/engine/src/config.rs': 3600,
       'src-tauri/crates/engine/src/cursor.rs': 2700,
       'src-tauri/crates/engine/src/github.rs': 2400,
     };
