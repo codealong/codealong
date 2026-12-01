@@ -30,7 +30,9 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::launch::{Key, Press};
-use crate::model::{Board, Session, Status, START_WAITS};
+use crate::model::{Board, Session, START_WAITS};
+#[cfg(test)]
+use crate::model::Status;
 use crate::origins::{Pending, LAUNCH_MS, PENDING_SLACK_MS};
 use crate::procs::PsLine;
 

@@ -37,7 +37,9 @@ use sha2::{Digest, Sha256};
 use super::conversation::{claude_input, questions_of};
 use super::registry::{entry_of, registry_of, Entry, INPUT_NEEDED, PERMISSION_PROMPT};
 use super::transcript::tool_request;
-use crate::model::{Harness, Session, Status};
+use crate::model::{Harness, Session};
+#[cfg(test)]
+use crate::model::Status;
 use crate::transcript::clip_input;
 use crate::util::{code, read_last};
 
