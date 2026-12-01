@@ -65,6 +65,29 @@ describe('suggestRows', () => {
     expect(elsewhere.map((r) => r.key)).toEqual(here.filter((r) => r.s.kind !== 'start').map((r) => r.key));
     expect(elsewhere.length).toBeLessThan(here.length);
   });
+
+  it('applies per-repo checkout isolation maps to each suggested repo independently', () => {
+    const two = fx.board({
+      lanes: [
+        fx.lane({ id: '/acme/main', project: 'Acme', repo: 'api', callsign: 'api', origin: 'main', reuse: 'free' }),
+        fx.lane({ id: '/acme/wt1', project: 'Acme', repo: 'api', callsign: 'wt1', origin: 'script', reuse: 'free' }),
+        fx.lane({ id: '/other/main', project: 'Other', repo: 'web', callsign: 'web', origin: 'main', reuse: 'open', sessions: [fx.session({ key: 'c:busy', status: 'working', live: true })] }),
+        fx.lane({ id: '/other/wt1', project: 'Other', repo: 'web', callsign: 'wt1', origin: 'script', reuse: 'free' }),
+      ],
+    });
+    const r: Route = {
+      ...ROUTE,
+      action: 'start',
+      actions: [['start', 1]],
+      sessions: [],
+      noSession: 1,
+      lanes: [{ id: '/acme/main', p: 0.6 }, { id: '/other/main', p: 0.4 }],
+      repos: [{ id: 'Acme/api', p: 0.6 }, { id: 'Other/web', p: 0.4 }],
+    };
+    const rows = suggestRows(r, two, false, { 'Acme/api': ['/acme/main'], 'Other/web': [] });
+    expect(rows[0].s).toMatchObject({ kind: 'start', lane: { id: '/acme/main' } });
+    expect(rows[1].s).toMatchObject({ kind: 'start', lane: { id: '/other/wt1' } });
+  });
 });
 
 describe('what a row dragged out of the panel pins to the desktop', () => {

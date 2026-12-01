@@ -1847,13 +1847,13 @@ pub struct Route {
     pub habit: Habit,
     /// A live session that may already be doing this work, when Jev thinks one is.
     pub duplicate: Option<Pick>,
-    /// The accounts and models Jev suggests starting with, when `[routing] prompt` or the panel's
-    /// project's `routing_prompt` asks it, most likely first.
+    /// The accounts and models Jev suggests starting with, when `[routing] prompt` asks it, most
+    /// likely first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<AgentPick>,
-    /// In All projects, the suggested agents for each project with its own `routing_prompt` (an
-    /// empty list means that project's rules picked `default`, overriding any global `agents`).
-    /// Macs of earlier builds don't send it.
+    /// The suggested agents for each offered project with its own `routing_prompt` (an empty list
+    /// means that project's rules picked `default`, overriding any global `agents`). Macs of
+    /// earlier builds don't send it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub project_agents: std::collections::BTreeMap<String, Vec<AgentPick>>,
     /// The service the work needs, when Jev is sure enough of one and the accounts don't all

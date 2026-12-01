@@ -110,20 +110,25 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   // they are, dimmed and doing nothing: they were for what you'd typed before. Taking them away at
   // every key moved every row under them twice each time typing paused.
   const lastRoute = routing && routed && routed.for.slice(0, routed.for.indexOf('\n')) === current ? routed.route : null;
-  // Where the place a suggested start opens in moves the session out of the main checkout: that
-  // of the agent Jev's starts go to (route.ts `startAgentOf`), else the start row's. Kept by what
-  // the checkouts are, not by the list, which is a new one at each render when the place has none.
+  // Where the place each suggested start opens in moves the session out of the main checkout:
+  // resolved per suggested repo's own project, agent and place (including Auto starts), and
+  // serialized by repo id so useMemo stays stable across renders.
   const isolatedFor = (r: Route | null) => {
-    const topRepo = r && !(r.noRepo && r.noRepo > (r.repos[0]?.p ?? 0)) ? r.repos[0]?.id : null;
-    const topProject = topRepo ? board?.lanes.find((l) => !l.startsChats && `${l.project}/${l.repo}` === topRepo)?.project : undefined;
-    const to = r ? startAgentOf(r, topProject) : {};
-    const c = to.agent ? choiceForAgent(to.agent, false, to.needs?.accounts) : null;
-    return (c ? c.isolatesIn : isolatesIn).join('\n');
+    if (!r || !board) return '';
+    const byRepo: Record<string, readonly string[]> = {};
+    for (const repo of r.repos) {
+      const firstLane = board.lanes.find((l) => !l.startsChats && `${l.project}/${l.repo}` === repo.id);
+      if (!firstLane) continue;
+      const to = startAgentOf(r, firstLane.project);
+      const c = choiceForAgent(to.agent, false, to.needs?.accounts ?? null, firstLane);
+      byRepo[repo.id] = c ? c.isolatesIn : isolatesIn;
+    }
+    return JSON.stringify(byRepo);
   };
   const isolated = isolatedFor(route);
   const lastIsolated = isolatedFor(lastRoute);
-  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated), [board, route, deviceNow, isolated]);
-  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated), [board, lastRoute, deviceNow, lastIsolated]);
+  const jevSuggested = useMemo(() => suggestRows(route, board, !!deviceNow, isolated ? (JSON.parse(isolated) as Record<string, readonly string[]>) : {}), [board, route, deviceNow, isolated]);
+  const jevLastSuggested = useMemo(() => suggestRows(lastRoute, board, !!deviceNow, lastIsolated ? (JSON.parse(lastIsolated) as Record<string, readonly string[]>) : {}), [board, lastRoute, deviceNow, lastIsolated]);
 
   /** Whether a suggested start makes a new worktree, as `start` makes it: only where its account
    *  makes worktrees and the worktree isn't for chats. */

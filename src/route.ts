@@ -24,7 +24,9 @@ export type Suggestion =
  *  With `only` (the accounts that reach the service the work needs, `Route.needs`), it picks
  *  among those: an account of them it names as it's named, since the engine picked it by room
  *  and Auto's rules already, and when the group or harness asked for has none of them, the one
- *  of them with room: the service is what the work can't do without. */
+ *  of them with room: the service is what the work can't do without. With `group` (the target
+ *  project's effective Auto group), a harness/model pick stays inside that group whenever the
+ *  group has an account of that harness. */
 export function resolveSuggestedAgent(
   agent: string | undefined,
   accounts: StartAccount[],
@@ -33,11 +35,12 @@ export function resolveSuggestedAgent(
   now: number,
   lanes: Lane[] = [],
   only: string[] | null = null,
+  group: RoutingGroup | null = null,
 ): { account: string; model: string | null } | null {
   if (!agent) return null;
   const allowed = only && only.length > 0 ? accounts.filter((a) => only.includes(a.name)) : accounts;
   const anyAllowed = () => {
-    const picked = autoPick(allowed, usage, now, null, null, lanes);
+    const picked = (group ? autoPick(allowed, usage, now, null, group, lanes) : null) ?? autoPick(allowed, usage, now, null, null, lanes);
     return picked ? { account: picked.account, model: picked.model ?? null } : null;
   };
   const g = groups.find((x) => x.name === agent);
@@ -52,7 +55,7 @@ export function resolveSuggestedAgent(
   if (only && byName && only.includes(byName.name)) return { account: byName.name, model };
   const harness = byName ? byName.harness : target;
   const matching = allowed.filter((a) => a.harness === harness && a.places.length > 0);
-  const picked = autoPick(matching, usage, now, model, null, lanes);
+  const picked = (group ? pickFromGroup(group, matching, usage, now, model, null, lanes) : null) ?? autoPick(matching, usage, now, model, null, lanes);
   if (picked) return { account: picked.account, model: model ?? picked.model ?? null };
   return only ? anyAllowed() : null;
 }
@@ -74,8 +77,9 @@ export function suggestedChoice(
   now = 0,
   lanes: Lane[] = [],
   only: string[] | null = null,
+  group: RoutingGroup | null = null,
 ): ChosenStart | null {
-  const sg = resolveSuggestedAgent(suggestedAgent, accounts, groups, usage, now, lanes, only);
+  const sg = resolveSuggestedAgent(suggestedAgent, accounts, groups, usage, now, lanes, only, group);
   if (!sg) return null;
   return startChoice(
     accounts,
@@ -200,7 +204,11 @@ export function todoLaneFor(lane: Lane, lanes: Lane[]): Lane {
  * there. A new worktree only where you often start in one (route.rs `with_habit`), or when the
  * repo has no reusable worktree at all.
  */
-export function suggestions(route: Route, board: Board, isolatesIn: readonly string[] = []): Suggestion[] {
+export function suggestions(
+  route: Route,
+  board: Board,
+  isolatesIn: readonly string[] | ((lane: Lane) => readonly string[]) = [],
+): Suggestion[] {
   const prob = (a: string) => route.actions.find(([x]) => x === a)?.[1] ?? 0;
   const laneOf = (pick: RoutePick | undefined) => (pick ? (board.lanes.find((l) => l.id === pick.id) ?? null) : null);
   const out: Suggestion[] = [];
@@ -232,8 +240,9 @@ export function suggestions(route: Route, board: Board, isolatesIn: readonly str
   const startInRepo = (repo: RoutePick | undefined, actionP: number, p = sessionP(repo)): Suggestion | null => {
     const lanes = repoLanes(repo);
     if (!lanes[0]) return null;
+    const isolated = typeof isolatesIn === 'function' ? isolatesIn(lanes[0]) : isolatesIn;
     const newWorktree = !!repoWorktrees(lanes, []).from && (ownWorktree(repo) || !newWorkIn(lanes[0], lanes));
-    const lane = startLaneIn(lanes, newWorktree, isolatesIn);
+    const lane = startLaneIn(lanes, newWorktree, isolated);
     return lane && { kind: 'start', key: newWorktree ? `start:new:${lane.project}/${lane.repo}` : `start:${lane.id}`, lane, newWorktree, p: actionP * p, ...startAgentOf(route, lane.project) };
   };
   // The worktree whose work under way new work joins, when Jev is sure of it and nothing asks
