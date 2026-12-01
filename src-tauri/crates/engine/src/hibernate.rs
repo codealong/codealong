@@ -1,11 +1,13 @@
 //! Hibernating sessions that sat idle a while (`[sessions] hibernate_after`, in minutes; 0, the
-//! default, is off): Close idle sessions (idle.rs) done by itself, for sessions in a terminal and
-//! Claude Code's background jobs. Idle sessions add up: each holds its agent's process and what
-//! that keeps in memory. A session in a terminal that hibernates has its tab closed, which ends its
-//! agent's process, as Close idle sessions closes one; a background job is stopped by its harness
-//! (`Adapter::stop`), the tabs attached to it (`claude attach`) closed first. Neither is archived:
-//! it stays where it's listed, and a click on it, or a reply from its box, resumes it in a new tab
-//! (`s|<key>|resume`), as for any session that ended.
+//! default, is off): Close idle sessions (idle.rs) done by itself, for sessions in a terminal,
+//! Claude Code's background jobs, and hosted ACP sessions whose adapter can close and resume a
+//! per-session worker (`agy acp`, `claude-agent-acp`). Idle sessions add up: each holds its
+//! agent's process and what that keeps in memory. A session in a terminal that hibernates has its
+//! tab closed, which ends its agent's process, as Close idle sessions closes one; a background job
+//! is stopped by its harness (`Adapter::stop`), the tabs attached to it (`claude attach`) closed
+//! first; a hosted session closes in its ACP adapter (`acp::close`), keeping it in `hosted.json`.
+//! Neither is archived: it stays where it's listed, and a click on it, or a reply from its box,
+//! resumes it, as for any session that ended.
 //!
 //! It goes by Close idle sessions' rules (`idle::plan`: idle or unread, quiet for the whole wait,
 //! nothing left running in the background, a last reply that asks nothing, and a terminal only
@@ -44,10 +46,10 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::config::Config;
+use crate::config::{AccountCfg, Config};
 use crate::engine::Handle;
 use crate::idle::{Ends, Idle, Kept};
-use crate::model::{Board, OriginHow, Session, Status};
+use crate::model::{Board, Harness, OriginHow, Session, Status};
 use crate::procs::PsLine;
 
 /// How long after it was tried a session that didn't hibernate is tried again: one typed in, or
@@ -78,6 +80,9 @@ pub struct Looks<'a> {
     /// Whether a process runs in a tab that may close with nobody asking (`idle::plan`'s
     /// `closable`).
     pub closable: &'a dyn Fn(u32) -> bool,
+    /// Whether a hosted session's ACP adapter can close its per-session worker and resume it on
+    /// the next prompt (`acp::can_hibernate`).
+    pub hosted_closable: &'a dyn Fn(&str, Harness) -> bool,
     /// When something was last typed in the terminal a process runs in, None when that can't be
     /// told. None itself when it isn't asked: `Hibernator::due`'s look, which leaves it to the
     /// look just before closing (`one`).
@@ -90,12 +95,13 @@ pub struct Looks<'a> {
 
 /// What may hibernate on `board` at `now` after `after_ms` idle.
 pub fn plan(board: &Board, cfg: &Config, now: i64, after_ms: i64, looks: &Looks) -> Plan {
-    let idle = crate::idle::plan(board, now, after_ms, false, looks.closable);
+    let idle = crate::idle::plan(board, now, after_ms, false, looks.closable, looks.hosted_closable);
     let mut out = Plan { after_ms, hibernate: Vec::new(), kept: idle.kept };
     for c in idle.close {
         let why = match c.ends {
             Ends::Terminal => keeps(board, cfg, &c, looks),
             Ends::Job => keeps_job(board, cfg, &c, looks),
+            Ends::Hosted => keeps_hosted(board, cfg, &c),
             // Not archiving, nothing is listed to be archived only.
             Ends::Archive => Some("it would only be archived".into()),
         };
@@ -150,23 +156,41 @@ fn typed_since(looks: &Looks, pid: Option<u32>, prompted: i64) -> Option<String>
     }
 }
 
+/// Why the hosted session `c` stays awake, though Close idle sessions would close its worker;
+/// None when it may hibernate. Unlike a terminal or job, a hosted session has no terminal for
+/// typed drafts (drafts live in Codealong's panel) and resumes through ACP rather than a terminal.
+fn keeps_hosted(board: &Board, cfg: &Config, c: &Idle) -> Option<String> {
+    let Some((_, s)) = board.session(&c.key) else { return Some("it just changed".into()) };
+    keeps_common(board, cfg, s).err()
+}
+
 /// Why `s` itself stays awake, whatever its terminal says.
 fn keeps_session(board: &Board, cfg: &Config, s: &Session) -> Option<String> {
-    if s.helper.as_ref().is_some_and(|h| h.pr.is_some()) {
-        return Some("an automatic review's session".into());
-    }
-    let helping = board.lanes.iter().flat_map(|l| &l.sessions).find(|o| o.live && o.key != s.key && matches!(o.status, Status::Working | Status::Needs) && started_by(o, &s.key));
-    if let Some(o) = helping {
-        return Some(format!("“{}”, a session it started, is still at it", o.title));
-    }
-    let Some(account) = cfg.accounts.iter().find(|a| a.name == s.account) else { return Some(format!("there's no account named {} in config.toml", s.account)) };
-    if account.disabled {
-        return Some("its account is turned off".into());
-    }
+    let account = match keeps_common(board, cfg, s) {
+        Ok(a) => a,
+        Err(why) => return Some(why),
+    };
     if crate::harness::adapter(s.harness).resume_typed(account, s).is_none() {
         return Some("its harness can't resume it in a terminal".into());
     }
     None
+}
+
+/// What keeps any session awake (terminal, job or hosted), returning its enabled account when
+/// nothing does.
+fn keeps_common<'a>(board: &Board, cfg: &'a Config, s: &Session) -> Result<&'a AccountCfg, String> {
+    if s.helper.as_ref().is_some_and(|h| h.pr.is_some()) {
+        return Err("an automatic review's session".into());
+    }
+    let helping = board.lanes.iter().flat_map(|l| &l.sessions).find(|o| o.live && o.key != s.key && matches!(o.status, Status::Working | Status::Needs) && started_by(o, &s.key));
+    if let Some(o) = helping {
+        return Err(format!("“{}”, a session it started, is still at it", o.title));
+    }
+    let Some(account) = cfg.accounts.iter().find(|a| a.name == s.account) else { return Err(format!("there's no account named {} in config.toml", s.account)) };
+    if account.disabled {
+        return Err("its account is turned off".into());
+    }
+    Ok(account)
 }
 
 /// Whether the session `key`'s agent started `o`.
@@ -186,12 +210,16 @@ impl Hibernator {
     /// naming the terminals that may close and the jobs that may stop, which `one` looks at again
     /// with this Mac's answers. Nothing while it's off, or while the board is still loading.
     pub fn due(&mut self, board: &Board, cfg: &Config, now: i64) -> Vec<String> {
+        self.due_with(board, cfg, now, &crate::acp::can_hibernate)
+    }
+
+    fn due_with(&mut self, board: &Board, cfg: &Config, now: i64, hosted_closable: &dyn Fn(&str, Harness) -> bool) -> Vec<String> {
         let after_ms = after_ms(cfg);
         if after_ms == 0 || board.loading {
             return Vec::new();
         }
         self.tried.retain(|_, at| now - *at < RETRY_MS);
-        let looks = Looks { closable: &|_| true, typed: None, attached: &|_| Some(Vec::new()) };
+        let looks = Looks { closable: &|_| true, hosted_closable, typed: None, attached: &|_| Some(Vec::new()) };
         let due: Vec<String> = plan(board, cfg, now, after_ms, &looks).hibernate.into_iter().map(|c| c.key).filter(|k| !self.tried.contains_key(k)).collect();
         self.tried.extend(due.iter().map(|k| (k.clone(), now)));
         due
@@ -235,6 +263,7 @@ fn one(engine: &Handle, cfg: &Config, key: &str) {
     let done = match c.ends {
         Ends::Terminal => close_terminal(engine, c),
         Ends::Job => stop_job(engine, &board, c),
+        Ends::Hosted => close_hosted(engine, c),
         Ends::Archive => return,
     };
     match done {
@@ -283,16 +312,26 @@ fn stop_job(engine: &Handle, board: &Board, c: &Idle) -> Result<&'static str, St
     Ok("its job stopped")
 }
 
+/// Closes the hosted session `c` in its ACP adapter, asked once more just before closing so a
+/// prompt or change that arrived since the plan was built keeps it awake.
+fn close_hosted(engine: &Handle, c: &Idle) -> Result<&'static str, String> {
+    if !asked_again(engine, &c.key, None, &|_| false, &[]) {
+        return Err("it changed as it was about to close".into());
+    }
+    crate::acp::close(&c.key, c.harness).map_err(crate::util::words)?;
+    Ok("its session closed")
+}
+
 /// Whether `key` may still hibernate, asked of the board, the settings and this Mac as they are
 /// now, just before its agent is hung up or its job stopped: the plan's own rules, with
 /// `closable` the tabs about to close, and it named as it was (`pid`, its terminal's process; None
-/// for a job). It answers at once: the processes were listed before (`listed`), and the settings,
-/// the board and what was typed are read now, after the terminal has said which tab you're in
-/// (`launch::Closing::unasked`).
+/// for a job or hosted session). It answers at once: the processes were listed before (`listed`),
+/// and the settings, the board and what was typed are read now, after the terminal has said which
+/// tab you're in (`launch::Closing::unasked`).
 fn asked_again(engine: &Handle, key: &str, pid: Option<u32>, closable: &dyn Fn(u32) -> bool, listed: &[PsLine]) -> bool {
     let Ok(cfg) = crate::config::current() else { return false };
     let attached = |attach: &str| attached_in(listed, attach);
-    still(&engine.board(), &cfg, crate::util::now_ms(), key, pid, &Looks { closable, typed: Some(&typed_at), attached: &attached })
+    still(&engine.board(), &cfg, crate::util::now_ms(), key, pid, &Looks { closable, hosted_closable: &crate::acp::can_hibernate, typed: Some(&typed_at), attached: &attached })
 }
 
 /// Whether `key` may still hibernate on `board` and `cfg` as they are now: the plan's own rules,
@@ -310,7 +349,7 @@ pub fn plan_now(board: &Board, cfg: &Config, after_ms: i64) -> Plan {
     let listed = crate::procs::list(Duration::from_secs(10));
     let closable = |pid: u32| crate::launch::terminal_kind(pid).is_some_and(|t| t.closes_tabs() && t.spares_yours());
     let attached = |attach: &str| attached_in(&listed.lines, attach);
-    plan(board, cfg, crate::util::now_ms(), after_ms, &Looks { closable: &closable, typed: Some(&typed_at), attached: &attached })
+    plan(board, cfg, crate::util::now_ms(), after_ms, &Looks { closable: &closable, hosted_closable: &crate::acp::can_hibernate, typed: Some(&typed_at), attached: &attached })
 }
 
 /// When something was last typed in the terminal `pid` runs in: its device's access time, which
@@ -403,9 +442,13 @@ mod tests {
         pid == 1
     }
 
+    fn none_hosted(_: &str, _: Harness) -> bool {
+        false
+    }
+
     /// The plan with every tab closable, nothing attached, and `typed` as each terminal's last keys.
     fn planned(b: &Board, cfg: &Config, typed: &dyn Fn(u32) -> Option<i64>) -> (Vec<String>, Vec<(String, String)>) {
-        let p = plan(b, cfg, NOW, after_ms(cfg), &Looks { closable: &|_| true, typed: Some(typed), attached: &none_attached });
+        let p = plan(b, cfg, NOW, after_ms(cfg), &Looks { closable: &|_| true, hosted_closable: &none_hosted, typed: Some(typed), attached: &none_attached });
         (p.hibernate.into_iter().map(|c| c.key).collect(), p.kept.into_iter().map(|k| (k.key, k.why)).collect())
     }
 
@@ -437,7 +480,7 @@ mod tests {
         }
         assert_eq!(planned(&b, &c, &|_| None).1[0].1, "couldn't tell when its terminal was last typed in");
         // The due look doesn't ask, leaving that to the look before closing.
-        assert_eq!(plan(&b, &c, NOW, after_ms(&c), &Looks { closable: &|_| true, typed: None, attached: &none_attached }).hibernate.len(), 1);
+        assert_eq!(plan(&b, &c, NOW, after_ms(&c), &Looks { closable: &|_| true, hosted_closable: &none_hosted, typed: None, attached: &none_attached }).hibernate.len(), 1);
     }
 
     #[test]
@@ -455,7 +498,7 @@ mod tests {
     fn only_terminals_that_spare_the_tab_youre_in_close() {
         let b = board(vec![session("tmux", 7, 3 * HOUR), session("ghostty", 8, 3 * HOUR)]);
         let c = cfg(60);
-        let p = plan(&b, &c, NOW, after_ms(&c), &Looks { closable: &|pid| pid == 8, typed: Some(&|_| Some(0)), attached: &none_attached });
+        let p = plan(&b, &c, NOW, after_ms(&c), &Looks { closable: &|pid| pid == 8, hosted_closable: &none_hosted, typed: Some(&|_| Some(0)), attached: &none_attached });
         assert_eq!(p.hibernate.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), ["ghostty"]);
         assert_eq!(p.kept.iter().map(|k| (k.key.as_str(), k.why.as_str())).collect::<Vec<_>>(), [("tmux", "in a terminal Codealong can't close")]);
     }
@@ -499,22 +542,22 @@ mod tests {
         let prompted = NOW - 3 * HOUR - TURN;
         // Idle, its worker's terminal not typed in since its prompt, nothing attached.
         assert_eq!(planned(&b, &c, &|_| Some(prompted - HOUR)).0, ["j1"]);
-        let p = plan(&b, &c, NOW, after_ms(&c), &Looks { closable: &|_| true, typed: Some(&|_| Some(0)), attached: &none_attached });
+        let p = plan(&b, &c, NOW, after_ms(&c), &Looks { closable: &|_| true, hosted_closable: &none_hosted, typed: Some(&|_| Some(0)), attached: &none_attached });
         assert_eq!((p.hibernate[0].ends, p.hibernate[0].pid), (Ends::Job, None));
         // Typed into through a tab attached to it since: a draft in its box.
         let kept = planned(&b, &c, &|pid| Some(if pid == 5 { prompted + 60_000 } else { 0 })).1;
         assert!(kept.contains(&("j1".to_string(), "something was typed in its terminal since its last prompt".to_string())), "{kept:?}");
         // Its tabs must be ones that may close: in tmux, say, it keeps running.
         let attached = |attach: &str| Some(if attach == "claude attach j1" { vec![70] } else { Vec::new() });
-        let with = |closable: &dyn Fn(u32) -> bool| plan(&b, &c, NOW, after_ms(&c), &Looks { closable, typed: Some(&long_ago), attached: &attached });
+        let with = |closable: &dyn Fn(u32) -> bool| plan(&b, &c, NOW, after_ms(&c), &Looks { closable, hosted_closable: &none_hosted, typed: Some(&long_ago), attached: &attached });
         assert_eq!(with(&|_| true).hibernate.len(), 1);
         let kept = with(&|pid| pid != 70).kept;
         assert!(kept.iter().any(|k| k.key == "j1" && k.why == "a terminal attached to it can't say whether it's the tab you're in"), "{kept:?}");
         // Just before it stops, no tab may be attached any more: one attached since would see it end.
-        assert!(still(&b, &c, NOW, "j1", None, &Looks { closable: &|_| false, typed: Some(&long_ago), attached: &none_attached }));
-        assert!(!still(&b, &c, NOW, "j1", None, &Looks { closable: &|_| false, typed: Some(&long_ago), attached: &attached }));
+        assert!(still(&b, &c, NOW, "j1", None, &Looks { closable: &|_| false, hosted_closable: &none_hosted, typed: Some(&long_ago), attached: &none_attached }));
+        assert!(!still(&b, &c, NOW, "j1", None, &Looks { closable: &|_| false, hosted_closable: &none_hosted, typed: Some(&long_ago), attached: &attached }));
         // Which tabs are attached can't be told (no process listing): it keeps running.
-        let kept = plan(&b, &c, NOW, after_ms(&c), &Looks { closable: &|_| true, typed: Some(&long_ago), attached: &|_| None }).kept;
+        let kept = plan(&b, &c, NOW, after_ms(&c), &Looks { closable: &|_| true, hosted_closable: &none_hosted, typed: Some(&long_ago), attached: &|_| None }).kept;
         assert!(kept.iter().any(|k| k.key == "j1" && k.why == "couldn't tell which tabs are attached to it"), "{kept:?}");
     }
 
@@ -558,7 +601,7 @@ mod tests {
     #[test]
     fn its_tab_found_the_same_rules_are_asked_again() {
         let c = cfg(60);
-        let at = |b: &Board, typed: &dyn Fn(u32) -> Option<i64>| still(b, &c, NOW, "a", Some(1), &Looks { closable: &only_one, typed: Some(typed), attached: &none_attached });
+        let at = |b: &Board, typed: &dyn Fn(u32) -> Option<i64>| still(b, &c, NOW, "a", Some(1), &Looks { closable: &only_one, hosted_closable: &none_hosted, typed: Some(typed), attached: &none_attached });
         let before = &long_ago;
         let mut helper = session("helper", 9, 0);
         helper.helper = Some(Helper { parent: Some("a".into()), ..Default::default() });
@@ -583,13 +626,35 @@ mod tests {
         assert!(!at(&joined, before));
         // The settings changed while its tab was looked for: turned off, a wait it hasn't sat, or
         // its account turned off.
-        let looks = Looks { closable: &only_one, typed: Some(&long_ago), attached: &none_attached };
+        let looks = Looks { closable: &only_one, hosted_closable: &none_hosted, typed: Some(&long_ago), attached: &none_attached };
         for changed in [cfg(0), cfg(4 * 60)] {
             assert!(!still(&b, &changed, NOW, "a", Some(1), &looks), "{}", changed.sessions.hibernate_after);
         }
         let mut off = cfg(60);
         off.accounts[0].disabled = true;
         assert!(!still(&b, &off, NOW, "a", Some(1), &looks));
+    }
+
+    #[test]
+    fn hosted_sessions_hibernate_when_their_adapter_closes_and_resumes_them() {
+        let c = cfg(60);
+        let hosted = |key: &str, quiet_ms: i64| Session { hosted: true, pid: None, resume_command: None, ..session(key, 0, quiet_ms) };
+        let mut review = hosted("review", 3 * HOUR);
+        review.helper = Some(Helper { pr: Some("acme/app#7".into()), ..Default::default() });
+        let b = board(vec![hosted("closable", 3 * HOUR), hosted("shared", 3 * HOUR), review]);
+        let looks = Looks { closable: &|_| false, hosted_closable: &|k, _| k != "shared", typed: None, attached: &|_| None };
+        let p = plan(&b, &c, NOW, after_ms(&c), &looks);
+        assert_eq!(p.hibernate.len(), 1);
+        assert_eq!((p.hibernate[0].key.as_str(), p.hibernate[0].ends, p.hibernate[0].pid), ("closable", Ends::Hosted, None));
+        let kept: Vec<(&str, &str)> = p.kept.iter().map(|k| (k.key.as_str(), k.why.as_str())).collect();
+        assert_eq!(kept, [("shared", "in Codealong"), ("review", "an automatic review's session")]);
+        // A turned-off account keeps it awake so it isn't closed when ACP won't pick it back up.
+        let mut off = cfg(60);
+        off.accounts[0].disabled = true;
+        let kept = plan(&b, &off, NOW, after_ms(&off), &looks).kept;
+        assert!(kept.iter().any(|k| k.key == "closable" && k.why == "its account is turned off"), "{kept:?}");
+        // `still` re-checks a hosted session with `pid: None` without needing terminal info.
+        assert!(still(&b, &c, NOW, "closable", None, &looks));
     }
 
     /// What would hibernate on this Mac now after two hours, doing nothing:

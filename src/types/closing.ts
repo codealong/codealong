@@ -4,8 +4,9 @@
 import type { Harness } from './session';
 
 /** How a session Close idle sessions lists ends: its terminal tab closes, its background job
- *  stops, or nothing Codealong can do ends it and it's only archived (idle.rs `Ends`). */
-export type IdleEnds = 'terminal' | 'job' | 'archive';
+ *  stops, its hosted ACP worker closes, or nothing Codealong can do ends it and it's only archived
+ *  (idle.rs `Ends`). */
+export type IdleEnds = 'terminal' | 'job' | 'hosted' | 'archive';
 
 /** A session that Close idle sessions would close, or a terminal, named by the session it shows
  *  (idle.rs). */

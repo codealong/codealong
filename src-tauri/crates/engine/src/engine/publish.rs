@@ -98,6 +98,7 @@ impl Engine {
             let from = h.from.clone();
             std::thread::spawn(move || match handle::archive_in_harness(&from, true) {
                 Ok(None) => {
+                    crate::acp::close_when_idle(&from);
                     let (rtx, _rrx) = channel();
                     let _ = tx.send(Msg::SetArchived(vec![from], true, HashSet::new(), rtx));
                 }

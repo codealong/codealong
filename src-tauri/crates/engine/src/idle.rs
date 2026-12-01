@@ -35,6 +35,9 @@ pub enum Ends {
     Terminal,
     /// Its background job stops (`Adapter::stop`).
     Job,
+    /// Its hosted session closes in Codealong's ACP adapter (`acp::close`), ending its
+    /// per-session worker process while keeping its conversation to resume on the next prompt.
+    Hosted,
     /// Nothing Codealong can do ends it, so it's only archived: listed only when that's asked.
     Archive,
 }
@@ -147,10 +150,11 @@ pub fn verdict(s: &Session, now: i64, after_ms: i64) -> Result<String, String> {
 
 /// What would close: every live session on the board. A terminal's sessions are grouped by its
 /// process (one terminal can show several OpenCode sessions), and it closes only where all of
-/// them agree; a background job stops on its own. With `archive`, a session that could close
-/// but that Codealong can't end is listed to be archived only. `closable` says whether a process
-/// runs in a tab Codealong can close: Ghostty's, iTerm2's, Terminal's or Rex's.
-pub fn plan(board: &Board, now: i64, after_ms: i64, archive: bool, closable: impl Fn(u32) -> bool) -> Plan {
+/// them agree; a background job stops on its own, and a hosted session whose ACP adapter can
+/// close and resume it (`hosted_closable`) closes its worker. With `archive`, a session that could
+/// close but that Codealong can't end is listed to be archived only. `closable` says whether a
+/// process runs in a tab Codealong can close: Ghostty's, iTerm2's, Terminal's or Rex's.
+pub fn plan(board: &Board, now: i64, after_ms: i64, archive: bool, closable: impl Fn(u32) -> bool, hosted_closable: impl Fn(&str, Harness) -> bool) -> Plan {
     let mut seen = HashSet::new();
     let mut by_pid: BTreeMap<u32, Vec<(&Session, &Lane)>> = BTreeMap::new();
     let mut out = Plan { after_ms, archive, ..Plan::default() };
@@ -166,6 +170,10 @@ pub fn plan(board: &Board, now: i64, after_ms: i64, archive: bool, closable: imp
                 },
                 Runs::Tab(pid) => by_pid.entry(pid).or_default().push((s, lane)),
                 Runs::App => out.stays(s, lane, now, format!("in {}", crate::harness::adapter(s.harness).app())),
+                Runs::Hosted if hosted_closable(&s.key, s.harness) => match verdict(s, now, after_ms) {
+                    Ok(why) => out.close.push(idle(s, lane, Ends::Hosted, why)),
+                    Err(why) => out.kept.push(kept(s, why)),
+                },
                 Runs::Hosted => out.stays(s, lane, now, "in Codealong".into()),
                 Runs::NoTab | Runs::Nowhere => out.stays(s, lane, now, NO_TAB.into()),
             }
@@ -240,7 +248,7 @@ fn kept(s: &Session, why: String) -> Kept {
 
 /// The plan for the board as it is now, with where each process runs asked of the kernel.
 pub fn plan_now(board: &Board, after_ms: i64, archive: bool) -> Plan {
-    plan(board, crate::util::now_ms(), after_ms, archive, |pid| crate::launch::terminal_kind(pid).is_some_and(|t| t.closes_tabs()))
+    plan(board, crate::util::now_ms(), after_ms, archive, |pid| crate::launch::terminal_kind(pid).is_some_and(|t| t.closes_tabs()), crate::acp::can_hibernate)
 }
 
 /// Archives sessions, each marked seen first, as Mark as done does: each key's result, in order.
@@ -263,6 +271,10 @@ pub fn close(board: &Board, cfg: &crate::config::Config, keys: &[String], after_
     for c in chosen.iter().filter(|c| c.ends == Ends::Job) {
         let stopped = crate::harness::find(board, cfg, &c.key).and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account }, s));
         ended.insert(&c.key, stopped.map(|_| ()).map_err(words));
+    }
+    for c in chosen.iter().filter(|c| c.ends == Ends::Hosted) {
+        let closed = crate::acp::close(&c.key, c.harness).map(|_| ()).map_err(words);
+        ended.insert(&c.key, closed);
     }
     // Then what's archived: what ended, with the other sessions its terminal showed, and what
     // only archiving was asked of. What didn't end stays as it was.
@@ -344,7 +356,13 @@ pub fn close_one(board: &Board, cfg: &crate::config::Config, key: &str) -> anyho
         Runs::Nowhere => bail!("It isn't running."),
         Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account }, s),
         Runs::Tab(pid) => pid,
-        Runs::Hosted => bail!("Codealong runs it itself, in no terminal."),
+        Runs::Hosted => {
+            if !crate::acp::can_close(key, s.harness) {
+                bail!("Codealong runs it itself, in no terminal.");
+            }
+            crate::acp::close(key, s.harness)?;
+            return Ok(format!("Closed “{}”. Its conversation is kept and resumes on the next prompt.", s.title));
+        }
         Runs::App => bail!("It runs in {}; close it there.", crate::harness::adapter(s.harness).app()),
         Runs::NoTab => bail!("It has no terminal Codealong can close."),
     };
@@ -364,7 +382,11 @@ pub enum Ending {
     /// Its background job stops. Mark as done then removes the worktree its harness made for it
     /// too, when nothing in it would be lost (cleanup.rs `after_end`), which `stop` alone keeps.
     Job,
-    /// Its turn stops: a session Codealong runs, whose process runs other sessions too.
+    /// Its hosted session closes in Codealong's ACP adapter (`acp::close`), ending its
+    /// per-session worker process while keeping its conversation on disk.
+    Hosted,
+    /// Its turn stops: a session Codealong runs, whose process runs other sessions too (or whose
+    /// worker closes once its cancelled turn settles).
     Turn,
     /// Nothing; why, when that's worth saying.
     Nothing(Option<String>),
@@ -378,6 +400,12 @@ pub enum Ending {
 /// no way for another program to close it. One that holds a worktree its harness made for it
 /// exits its own way when it can (`exits_its_own_way`), so that worktree doesn't outlive it.
 pub fn ending(board: &Board, s: &Session, stop: bool) -> Result<Ending, String> {
+    ending_with(board, s, stop, crate::acp::can_close)
+}
+
+/// `ending`, with `hosted_closable` saying whether a hosted session's ACP adapter can close its
+/// per-session worker (`acp::can_close`).
+pub fn ending_with(board: &Board, s: &Session, stop: bool, hosted_closable: impl Fn(&str, Harness) -> bool) -> Result<Ending, String> {
     if !s.live {
         return Ok(Ending::Nothing(None));
     }
@@ -399,6 +427,7 @@ pub fn ending(board: &Board, s: &Session, stop: bool) -> Result<Ending, String> 
     Ok(match s.runs() {
         Runs::Nowhere => Ending::Nothing(None),
         Runs::Hosted if s.status == Status::Working => Ending::Turn,
+        Runs::Hosted if hosted_closable(&s.key, s.harness) => Ending::Hosted,
         Runs::Hosted => Ending::Nothing(None),
         Runs::Job => Ending::Job,
         Runs::App => Ending::Nothing(Some(format!("It's still open in {}.", crate::harness::adapter(s.harness).app()))),
@@ -779,6 +808,8 @@ mod tests {
         (hosted.hosted, hosted.pid) = (true, None);
         let mut pair_new = session("pair-new", 8, Status::Idle, 2 * day);
         pair_new.title = "Newer".into();
+        let mut hosted_close = session("hosted-close", 0, Status::Idle, 3 * day);
+        (hosted_close.hosted, hosted_close.pid) = (true, None);
         let b = board(vec![
             session("old", 1, Status::Idle, 4 * day),
             session("shared-old", 2, Status::Idle, 3 * day),
@@ -789,15 +820,17 @@ mod tests {
             busy_job,
             gone,
             hosted,
+            hosted_close,
             session("pair-old", 8, Status::Idle, 5 * day),
             pair_new,
         ]);
-        let p = plan(&b, NOW, day, false, |pid| pid != 3);
+        let p = plan(&b, NOW, day, false, |pid| pid != 3, |k, _| k == "hosted-close");
         let close: Vec<(&str, Ends, &[String])> = p.close.iter().map(|c| (c.key.as_str(), c.ends, c.with.as_slice())).collect();
         // Longest idle first; a terminal of two closes as one, named by the newer.
-        assert_eq!(close, [("old", Ends::Terminal, &[][..]), ("job", Ends::Job, &[][..]), ("pair-new", Ends::Terminal, &["pair-old".to_string()][..])]);
+        assert_eq!(close, [("old", Ends::Terminal, &[][..]), ("job", Ends::Job, &[][..]), ("hosted-close", Ends::Hosted, &[][..]), ("pair-new", Ends::Terminal, &["pair-old".to_string()][..])]);
         assert_eq!(p.close[0].pid, Some(1));
         assert_eq!(p.close[1].pid, None);
+        assert_eq!(p.close[2].pid, None);
         let kept: Vec<(&str, &str)> = p.kept.iter().map(|k| (k.key.as_str(), k.why.as_str())).collect();
         assert_eq!(
             kept,
@@ -825,7 +858,7 @@ mod tests {
         let mut held_by = session("shared-busy", 2, Status::Working, 3 * day);
         held_by.title = "Fix login".into();
         let b = board(vec![session("old", 1, Status::Idle, 3 * day), session("shared-old", 2, Status::Idle, 3 * day), held_by, session("tmux", 3, Status::Idle, 3 * day), app, asks, hosted]);
-        let p = plan(&b, NOW, day, true, |pid| pid != 3);
+        let p = plan(&b, NOW, day, true, |pid| pid != 3, |_, _| false);
         assert!(p.archive);
         let mut close: Vec<(&str, Ends, &str)> = p.close.iter().map(|c| (c.key.as_str(), c.ends, c.why.as_str())).collect();
         close.sort_by_key(|c| c.0);
@@ -853,6 +886,7 @@ mod tests {
             (o.closed, o.archived, o.ok, o.message)
         };
         assert_eq!(said(Ends::Terminal, Some(&ok), false, None), (true, false, true, "Closed.".into()));
+        assert_eq!(said(Ends::Hosted, Some(&ok), true, Some(&ok)), (true, true, true, "Closed and archived.".into()));
         assert_eq!(said(Ends::Job, Some(&ok), true, Some(&ok)), (true, true, true, "Stopped and archived.".into()));
         assert_eq!(said(Ends::Terminal, Some(&ok), true, Some(&failed)), (true, false, false, "Closed, but it couldn't be archived: the tab is gone".into()));
         assert_eq!(said(Ends::Terminal, Some(&failed), true, None), (false, false, false, "the tab is gone".into()));
@@ -902,11 +936,13 @@ mod tests {
         agents.agents.pop();
         assert_eq!(ending(&b, &agents, false), Err("“Session agents” left an agent running in the background.".into()));
         assert_eq!(ending(&b, &agents, true), Ok(Ending::Terminal(10)));
-        // A session Codealong runs shares its process: only its turn stops.
+        // A session Codealong runs stops its turn while working; when idle, one whose adapter can
+        // close its per-session worker closes it, while a shared-process adapter stays open.
         assert!(ending(&b, &hosted, false).is_err());
         assert_eq!(ending(&b, &hosted, true), Ok(Ending::Turn));
         hosted.status = Status::Idle;
-        assert_eq!(ending(&b, &hosted, false), Ok(Ending::Nothing(None)));
+        assert_eq!(ending_with(&b, &hosted, false, |_, _| false), Ok(Ending::Nothing(None)));
+        assert_eq!(ending_with(&b, &hosted, false, |_, _| true), Ok(Ending::Hosted));
     }
 
     /// An exit typed into a process of this test's own, now, with a lock that's there.

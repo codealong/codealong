@@ -1,20 +1,235 @@
-//! Releasing a hosted session from Codealong's ACP adapter so it can go on somewhere else (a
-//! terminal, a background job or its harness's app: `start::switch_place`).
+//! Closing or releasing a hosted session from Codealong's ACP adapter.
 //!
-//! When the session is loaded in an adapter that advertises `sessionCapabilities.close`
-//! (`claude-agent-acp`, `agy acp`), `session/close` tears down its in-process query and subprocess
-//! while leaving the harness's on-disk transcript intact. The session is then dropped from
-//! Codealong's in-memory hosted map and `hosted.json` so `acp::overlay` stops marking it hosted,
-//! and the caller resumes the same session ID in the new place.
+//! When a session is loaded in an adapter that advertises `sessionCapabilities.close`
+//! (`claude-agent-acp`, `agy acp`) and lets go of the session on close (not `codex-acp`, whose
+//! shared app-server keeps the thread's lock), `session/close` tears down its in-process query
+//! and per-session worker subprocess while leaving the harness's on-disk transcript intact:
+//!
+//! - `close` / `close_when_idle` keep the session in Codealong's hosted map and `hosted.json` so
+//!   it leaves `live` (freeing its worker on archive, Mark as done, Close idle sessions,
+//!   hibernation or an idle review) and resumes via `session/resume` or `session/load` on the next
+//!   prompt.
+//! - `release` drops the session from Codealong's hosted map and `hosted.json` too so
+//!   `acp::overlay` stops marking it hosted and `start::switch_place` can resume it elsewhere.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{bail, Result};
 use serde_json::json;
 
-use super::{alive, check_not_handing_over, notify, remembered_path, set, state, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
+use super::{alive, check_not_handing_over, key_of, notify, remembered_path, set, state, Agent, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
 use crate::model::Harness;
 use crate::store;
+
+/// Sends `session/close` for `id`, treating an already-evicted session or an adapter that exited
+/// meanwhile as closed.
+fn send_close(ag: &Agent, id: &str) -> Result<()> {
+    let closed = ag.request("session/close", json!({ "sessionId": id }), Some(REQUEST_TIMEOUT));
+    let already_gone = match &closed {
+        Ok(_) => true,
+        Err(_) if ag.client.is_closed() => true,
+        Err(e) => e.to_string().to_ascii_lowercase().contains("session not found"),
+    };
+    if already_gone { Ok(()) } else { closed.map(|_| ()) }
+}
+
+/// The harness named at the front of a session key (`<harness>:<account>:<id>`).
+fn harness_of(key: &str) -> Option<Harness> {
+    key.split(':').next().and_then(crate::harness::named).map(|a| a.harness())
+}
+
+/// Whether `key` is held by an alive ACP adapter whose `session/close` frees its per-session
+/// worker without keeping an on-disk lock (`agy acp --process-per-session`, `claude-agent-acp`).
+pub fn can_close(key: &str, harness: Harness) -> bool {
+    if crate::harness::adapter(harness).acp_holds_lock_after_close() {
+        return false;
+    }
+    let st = state();
+    let Some(h) = st.sessions.get(key) else { return false };
+    h.held && !h.deleting && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close"))
+}
+
+/// Whether `key` can be closed while idle and still picked back up seamlessly on the next prompt
+/// (`can_close`, plus the adapter offers `session/resume` or `session/load`).
+pub fn can_hibernate(key: &str, harness: Harness) -> bool {
+    if crate::harness::adapter(harness).acp_holds_lock_after_close() {
+        return false;
+    }
+    let st = state();
+    let Some(h) = st.sessions.get(key) else { return false };
+    h.held && !h.deleting && st.agents.get(&h.account).is_some_and(|a| !a.client.is_closed() && a.can("close") && (a.can("resume") || a.can("load")))
+}
+
+/// Closes session `key` in its ACP adapter while keeping it hosted in Codealong (`hosted.json`),
+/// freeing its per-session worker process. Returns whether a held session was closed. Refuses
+/// while a turn or permission prompt is active.
+pub fn close(key: &str, harness: Harness) -> Result<bool> {
+    check_not_handing_over()?;
+    if crate::harness::adapter(harness).acp_holds_lock_after_close() {
+        return Ok(false);
+    }
+    let (ag, id) = {
+        let mut guard = state();
+        let st = &mut *guard;
+        let Some(h) = st.sessions.get(key) else { return Ok(false) };
+        if h.deleting {
+            bail!("It's being archived.");
+        }
+        if h.running || !h.permissions.is_empty() {
+            bail!("It's taking a turn in Codealong: stop it first.");
+        }
+        if !h.held {
+            return Ok(false);
+        }
+        let Some(ag) = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() else { return Ok(false) };
+        let id = h.id.clone();
+        if let Some(h) = st.sessions.get_mut(key) {
+            h.loaded = false;
+            h.deleting = true;
+            h.close_after_turn = false;
+        }
+        (ag, id)
+    };
+    finish_close(&ag, key, &id)?;
+    Ok(true)
+}
+
+/// Best-effort worker cleanup when a session is archived (`Handle::set_archived`): closes its ACP
+/// worker in the background when idle, or schedules it to close as soon as its running turn ends
+/// (`run_turn` -> `claim_close`). Never blocks or fails archiving.
+pub fn close_when_idle(key: &str) {
+    if check_not_handing_over().is_err() {
+        return;
+    }
+    if harness_of(key).is_none_or(|h| crate::harness::adapter(h).acp_holds_lock_after_close()) {
+        return;
+    }
+    let claimed = {
+        let mut guard = state();
+        let st = &mut *guard;
+        let Some(h) = st.sessions.get(key) else { return };
+        if !h.held || h.deleting {
+            return;
+        }
+        let Some(ag) = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() else { return };
+        if h.running || !h.permissions.is_empty() {
+            if let Some(h) = st.sessions.get_mut(key) {
+                h.close_after_turn = true;
+            }
+            return;
+        }
+        let id = h.id.clone();
+        if let Some(h) = st.sessions.get_mut(key) {
+            h.loaded = false;
+            h.deleting = true;
+            h.close_after_turn = false;
+        }
+        (ag, id)
+    };
+    notify(Change::Board);
+    let owned_key = key.to_string();
+    let (ag, id) = claimed;
+    let spawn = std::thread::Builder::new().name("codealong-acp-close".into()).spawn(move || {
+        if let Err(e) = finish_close(&ag, &owned_key, &id) {
+            eprintln!("codealong: couldn't close archived {owned_key}: {e:#}");
+        }
+    });
+    if let Err(e) = spawn {
+        eprintln!("codealong: couldn't start close for archived {key}: {e}");
+        set(key, |h| h.deleting = false);
+        notify(Change::Board);
+    }
+}
+
+/// Cancels a deferred worker close queued while a session was working (e.g. when unarchived).
+pub fn cancel_close_when_idle(key: &str) {
+    set(key, |h| h.close_after_turn = false);
+}
+
+/// Claims a deferred close under the `state()` lock right as `run_turn` returns to idle, marking
+/// the session `loaded = false, deleting = true` so nothing races in before `finish_close`.
+pub(super) fn claim_close(st: &mut State, key: &str) -> Option<(Arc<Agent>, String)> {
+    if harness_of(key).is_none_or(|h| crate::harness::adapter(h).acp_holds_lock_after_close()) {
+        return None;
+    }
+    let h = st.sessions.get(key)?;
+    if !h.held || h.deleting || h.running || !h.permissions.is_empty() {
+        return None;
+    }
+    let ag = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close")).cloned()?;
+    let id = h.id.clone();
+    if let Some(h) = st.sessions.get_mut(key) {
+        h.loaded = false;
+        h.deleting = true;
+    }
+    Some((ag, id))
+}
+
+/// Completes a claimed `close` / `close_when_idle` / deferred close: sends `session/close` and
+/// clears `held` on success, or restores `deleting = false` (keeping `held = true`) on error so a
+/// retry still closes it.
+pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
+    if let Err(e) = send_close(ag, id) {
+        set(key, |h| h.deleting = false);
+        notify(Change::Board);
+        return Err(e);
+    }
+    set(key, |h| {
+        h.loaded = false;
+        h.held = false;
+        h.deleting = false;
+        h.close_after_turn = false;
+    });
+    notify(Change::Board);
+    Ok(())
+}
+
+/// Ends a session the account's process has picked up with the agent's `session/delete`, where
+/// it offers that, and says whether it did: false when the process doesn't hold the session,
+/// which is then the harness's to act on as it would any other. What a delete does is the
+/// adapter's to say, so only a harness whose adapter's is known calls this: codex-acp's archives
+/// the thread through its own app-server, the one that holds it (codex/mod.rs `archive`). One
+/// taking a turn is refused rather than stopped.
+pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
+    check_not_handing_over()?;
+    let key = key_of(harness, account, id);
+    let ag = {
+        let mut guard = state();
+        let st = &mut *guard;
+        let Some(ag) = st.agents.get(account).filter(|a| !a.client.is_closed() && a.can("delete")).cloned() else { return Ok(false) };
+        let Some(h) = st.sessions.get_mut(&key) else { return Ok(false) };
+        if h.deleting {
+            bail!("It's being archived.");
+        }
+        if !h.held {
+            return Ok(false);
+        }
+        if h.running {
+            bail!("It's taking a turn in Codealong: stop it first.");
+        }
+        // Taken out of the process from here, under the lock a send takes too: a send meanwhile
+        // is refused rather than written to a session being closed, and one after picks it up
+        // again from its history, as it must after a delete that failed part way (codex-acp
+        // closes the session before it archives the thread).
+        h.loaded = false;
+        h.deleting = true;
+        ag
+    };
+    let deleted = ag.request("session/delete", json!({ "sessionId": id }), Some(REQUEST_TIMEOUT));
+    // The process lets go of a session it deleted. One it failed to may still be its, so trying
+    // again goes there too.
+    let ok = deleted.is_ok();
+    set(&key, |h| {
+        h.deleting = false;
+        if ok {
+            h.held = false;
+        }
+    });
+    notify(Change::Board);
+    deleted?;
+    Ok(true)
+}
 
 /// Checks whether `h` can be released from Codealong right now: not being archived, not mid-turn
 /// or waiting on a permission/form, and not held by an adapter that keeps its on-disk lock after
@@ -71,17 +286,10 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
     };
 
     if let Some(ag) = ag {
-        let closed = ag.request("session/close", json!({ "sessionId": id }), Some(REQUEST_TIMEOUT));
-        // A session already evicted by the adapter, or an adapter that exited meanwhile, is closed.
-        let already_gone = match &closed {
-            Ok(_) => true,
-            Err(_) if ag.client.is_closed() => true,
-            Err(e) => e.to_string().to_ascii_lowercase().contains("session not found"),
-        };
-        if !already_gone {
+        if let Err(e) = send_close(&ag, &id) {
             set(key, |h| h.deleting = false);
             notify(Change::Board);
-            closed?;
+            return Err(e);
         }
         state().sessions.remove(key);
     }
@@ -272,6 +480,132 @@ mod tests {
 
         let mut st = state();
         st.sessions.remove(held_key);
+        st.agents.remove(acct);
+        drop(st);
+        drop(ag);
+    }
+
+    #[test]
+    fn close_tears_down_worker_while_keeping_session_hosted() {
+        let acct = "test-close-agy";
+        let key = "antigravity:test-close-agy:a1";
+        let busy_key = "antigravity:test-close-agy:a-busy";
+        let log_dir = store::test_dir("acp-close-agy");
+        let calls = log_dir.join("calls.log");
+        let script = format!(
+            r#"while read line; do printf '%s\n' "$line" >> '{}'; id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p'); printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id"; done"#,
+            calls.display()
+        );
+        let ag = fake_agent(acct, json!({ "sessionCapabilities": { "close": {}, "resume": {} } }), &script);
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(key.into(), Hosted { account: acct.into(), id: "a1".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, ..Default::default() });
+            st.sessions.insert(busy_key.into(), Hosted { account: acct.into(), id: "a-busy".into(), cwd: "/w".into(), loaded: true, held: true, running: true, ..Default::default() });
+        }
+
+        assert!(can_close(key, Harness::Antigravity));
+        assert!(can_hibernate(key, Harness::Antigravity));
+        // Codex holds its lock after close, so neither close nor hibernate applies.
+        assert!(!can_close(key, Harness::Codex));
+        assert!(!can_hibernate(key, Harness::Codex));
+        assert!(!close(key, Harness::Codex).unwrap());
+
+        // A running turn is refused by synchronous close.
+        assert!(close(busy_key, Harness::Antigravity).unwrap_err().to_string().contains("taking a turn"));
+
+        // Closing tears down the worker via `session/close` while keeping the session hosted.
+        assert!(close(key, Harness::Antigravity).unwrap());
+        {
+            let st = state();
+            let h = st.sessions.get(key).expect("session stays in hosted map for seamless resume");
+            assert!(!h.loaded);
+            assert!(!h.held);
+            assert!(!h.deleting);
+            assert!(h.remembered);
+        }
+        assert!(!can_close(key, Harness::Antigravity));
+        assert!(!close(key, Harness::Antigravity).unwrap(), "second close is a no-op");
+        let sent = std::fs::read_to_string(&calls).unwrap();
+        assert_eq!(sent.lines().filter(|l| l.contains("\"session/close\"")).count(), 1, "{sent}");
+
+        let mut st = state();
+        st.sessions.remove(key);
+        st.sessions.remove(busy_key);
+        st.agents.remove(acct);
+        drop(st);
+        drop(ag);
+    }
+
+    #[test]
+    fn can_hibernate_requires_resume_or_load_capability() {
+        let acct = "test-hib-cap";
+        let key = "claude:test-hib-cap:h1";
+        let ag = fake_agent(acct, json!({ "sessionCapabilities": { "close": {} } }), "sleep 5");
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(key.into(), Hosted { account: acct.into(), id: "h1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() });
+        }
+
+        assert!(can_close(key, Harness::Claude));
+        assert!(!can_hibernate(key, Harness::Claude), "can't hibernate when adapter offers neither resume nor load");
+        *ag.caps.lock().unwrap() = json!({ "loadSession": true, "sessionCapabilities": { "close": {} } });
+        assert!(can_hibernate(key, Harness::Claude));
+
+        let mut st = state();
+        st.sessions.remove(key);
+        st.agents.remove(acct);
+        drop(st);
+        drop(ag);
+    }
+
+    #[test]
+    fn close_when_idle_defers_while_running_and_claims_when_turn_ends() {
+        let acct = "test-defer-close";
+        let key = "antigravity:test-defer-close:d1";
+        let ag = fake_agent(
+            acct,
+            json!({ "sessionCapabilities": { "close": {}, "resume": {} } }),
+            r#"read line; id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p'); printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id"; sleep 5"#,
+        );
+        {
+            let mut st = state();
+            st.agents.insert(acct.into(), ag.clone());
+            st.sessions.insert(key.into(), Hosted { account: acct.into(), id: "d1".into(), cwd: "/w".into(), loaded: true, held: true, running: true, ..Default::default() });
+        }
+
+        // Archiving while working schedules close_after_turn instead of closing immediately.
+        close_when_idle(key);
+        assert!(state().sessions.get(key).unwrap().close_after_turn);
+        assert!(state().sessions.get(key).unwrap().loaded);
+
+        // Unarchiving clears the deferred close.
+        cancel_close_when_idle(key);
+        assert!(!state().sessions.get(key).unwrap().close_after_turn);
+
+        // Scheduled again, then turn ends: claim_close takes it atomically and finish_close runs.
+        close_when_idle(key);
+        let claimed = {
+            let mut st = state();
+            let h = st.sessions.get_mut(key).unwrap();
+            h.running = false;
+            let should = std::mem::take(&mut h.close_after_turn);
+            assert!(should);
+            claim_close(&mut st, key)
+        };
+        let (claimed_ag, id) = claimed.expect("claimed deferred close");
+        assert_eq!(id, "d1");
+        assert!(state().sessions.get(key).unwrap().deleting);
+        finish_close(&claimed_ag, key, &id).unwrap();
+        {
+            let st = state();
+            let h = st.sessions.get(key).unwrap();
+            assert!(!h.loaded && !h.held && !h.deleting && !h.close_after_turn);
+        }
+
+        let mut st = state();
+        st.sessions.remove(key);
         st.agents.remove(acct);
         drop(st);
         drop(ag);

@@ -527,12 +527,17 @@ impl Handle {
     }
 
     fn set_archived(&self, keys: Vec<String>, archived: bool, only_here: HashSet<String>) -> Result<Option<i64>> {
-        // A session's terminals of Codealong's own go with it, however it's archived (Archive,
-        // Mark as done, Close idle sessions, a helper's or a moved session's archiving), as the
-        // terminal it ran in does.
+        // A session's terminals of Codealong's own and its per-session ACP worker go with it,
+        // however it's archived (Archive, Mark as done, Close idle sessions, a helper's or a moved
+        // session's archiving), as the terminal it ran in does.
         if archived {
             for key in &keys {
                 crate::terminals::close_session(key);
+                crate::acp::close_when_idle(key);
+            }
+        } else {
+            for key in &keys {
+                crate::acp::cancel_close_when_idle(key);
             }
         }
         let (tx, rx) = channel();

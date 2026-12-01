@@ -10,8 +10,9 @@
 //!   `IDLE_MS`, it's marked done the same way: no round of a PR the board doesn't list starts.
 //! - while its PR is open, one that has sat unused for `IDLE_MS`, with no round of its PR under way
 //!   or due (new commits it hasn't reviewed), is ended and kept: the next round goes on with it
-//!   where `[reviews] start` says. One that runs in Codealong, which holds no process of its own,
-//!   is left as it is.
+//!   where `[reviews] start` says. One that runs in Codealong whose adapter can close its
+//!   per-session worker (`agy acp`, `claude-agent-acp`) closes it the same way; one in a
+//!   shared-process adapter is left as it is.
 //! - once another review of its PR has started on this Mac since its turn stopped on an error
 //!   (autoreview.rs reviews the commit again in a new session, `past_error`), it's marked done the
 //!   same way, whatever its PR: nothing in it waits on you, and its PR's card says what went wrong.
@@ -140,6 +141,10 @@ impl Finisher {
 /// Why `s`, a review of a PR (`pr`, as the board lists it, None when it doesn't, which says the
 /// PR is gone only once `read`), is done with now, if it is.
 fn why(board: &Board, s: &Session, pr: Option<PrNow>, read: bool, now: i64) -> Option<Why> {
+    why_with(board, s, pr, read, now, crate::acp::can_close)
+}
+
+fn why_with(board: &Board, s: &Session, pr: Option<PrNow>, read: bool, now: i64, hosted_closable: impl Fn(&str, crate::model::Harness) -> bool) -> Option<Why> {
     let h = s.helper.as_ref()?;
     // Its PR's rounds go to another session now, as autoreview.rs has it, or one took over the
     // round its turn stopped in on an error, as the board shows it.
@@ -155,9 +160,9 @@ fn why(board: &Board, s: &Session, pr: Option<PrNow>, read: bool, now: i64) -> O
     if h.yours || s.visitor.is_some() || busy {
         return None;
     }
-    // Something of it Mark as done would end: Codealong's own sessions hold no process of their own,
-    // and an app's can't be closed from outside.
-    let ends = s.live && matches!(crate::idle::ending(board, s, false), Ok(Ending::Terminal(_) | Ending::Exit(_) | Ending::Job));
+    // Something of it Mark as done would end: a terminal, a background job, or a hosted ACP
+    // session whose adapter closes its per-session worker.
+    let ends = s.live && matches!(crate::idle::ending_with(board, s, false, hosted_closable), Ok(Ending::Terminal(_) | Ending::Exit(_) | Ending::Job | Ending::Hosted));
     let unused = now - s.last_activity >= IDLE_MS;
     let done = !s.archived || ends;
     match pr {
@@ -324,8 +329,13 @@ mod tests {
         let errored = changed(|s| (s.live, s.status) = (false, Status::Error));
         assert_eq!(due(&errored, &prs(true, false)), keys(&[("rev-a", Why::PrEnded)]));
         let hosted = changed(|s| s.hosted = true);
-        assert!(due(&hosted, &prs(false, false)).is_empty(), "Codealong runs it");
+        assert!(due(&hosted, &prs(false, false)).is_empty(), "Codealong runs it in a shared adapter");
         assert_eq!(due(&hosted, &prs(true, false)), keys(&[("rev-a", Why::PrEnded)]), "archived all the same");
+        // One whose ACP adapter closes its per-session worker IS ended once unused while open.
+        let s = &hosted.lanes[0].sessions[0];
+        assert_eq!(why_with(&hosted, s, prs(false, false).get(PR).copied(), true, NOW, |_, _| true), Some(Why::Idle));
+        let closed = Session { live: false, ..s.clone() };
+        assert_eq!(why_with(&board(vec![closed.clone()]), &closed, prs(false, false).get(PR).copied(), true, NOW, |_, _| true), None);
         let beside = Session { pid: review("rev-a", 0).pid, ..fixtures::session("opencode:opencode:other") };
         let shared = board(vec![review("rev-a", IDLE_MS), beside]);
         assert!(due(&shared, &prs(false, false)).is_empty(), "its terminal shows another session");
