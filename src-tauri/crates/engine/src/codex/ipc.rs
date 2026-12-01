@@ -3,7 +3,7 @@
 //! taking, stopping one, and setting the model and effort its next turn runs on, through the
 //! window that owns the thread.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use crate::os::sock::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -109,7 +109,15 @@ impl Ipc {
                 }
             }
             let left = deadline.checked_duration_since(Instant::now()).ok_or_else(|| anyhow!("Codex didn't answer in time."))?;
-            self.stream.set_read_timeout(Some(left.max(Duration::from_millis(10))))?;
+            // On macOS XNU, `setsockopt(SO_RCVTIMEO)` can return `EINVAL` once the peer has closed
+            // its end of the Unix socket even while unread response bytes remain in the kernel
+            // receive buffer; ignore `InvalidInput` here so `read` drains any buffered response
+            // (or returns EOF cleanly if none was written).
+            if let Err(err) = self.stream.set_read_timeout(Some(left.max(Duration::from_millis(10)))) {
+                if err.kind() != ErrorKind::InvalidInput {
+                    return Err(err.into());
+                }
+            }
             let mut chunk = [0u8; 65536];
             let n = self.stream.read(&mut chunk)?;
             if n == 0 {
@@ -1283,5 +1291,33 @@ mod tests {
         let s = Session { surface: Surface::App, status: Status::Idle, live: true, title: "Fix the build".into(), cwd: "/tmp".into(), ..Session::new(Harness::Codex, "codex", "abc") };
         let err = InApp.deliver(&Delivery { session: &s, account: &account, text: "hi", agent: Some("codealong"), bypasses: false, now: false, untyped: None }).map(|_| ()).unwrap_err();
         assert!(err.to_string().contains("nothing was sent"), "{err}");
+    }
+
+    #[test]
+    fn reads_a_response_after_the_peer_closes_the_socket() {
+        // On macOS XNU, setting SO_RCVTIMEO after the peer wrote its response and closed its end
+        // of the Unix socket can fail with EINVAL even though the response bytes sit unread in the
+        // receive buffer; `Ipc::response` still reads the buffered response and reports EOF cleanly
+        // when the peer closes without replying.
+        let home = scratch("codex-peer-close");
+        let sock = home.join("ipc.sock");
+        let listener = crate::os::sock::UnixListener::bind(&sock).unwrap();
+        for n in 0..32 {
+            let client = UnixStream::connect(&sock).unwrap();
+            let (mut server, _) = listener.accept().unwrap();
+            let id = format!("req-{n}");
+            server.write_all(&ipc_frame(&json!({ "type": "response", "requestId": id, "resultType": "success", "result": { "n": n } }))).unwrap();
+            drop(server);
+            let mut ipc = Ipc { stream: client, buf: Vec::new(), client_id: "me".into() };
+            let reply = ipc.response(&id, Instant::now() + Duration::from_secs(5)).unwrap();
+            assert_eq!(reply["result"]["n"], n);
+        }
+        let client = UnixStream::connect(&sock).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        drop(server);
+        let mut ipc = Ipc { stream: client, buf: Vec::new(), client_id: "me".into() };
+        let err = ipc.response("missing", Instant::now() + Duration::from_secs(5)).unwrap_err();
+        assert!(err.to_string().contains("closed the connection"), "{err}");
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
