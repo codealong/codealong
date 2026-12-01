@@ -723,15 +723,16 @@ const RUN_CANCELLED: u8 = 2;
 /// claiming the run. Returns `None` when none is idle or its shell has died, so the caller opens a
 /// fresh runner.
 pub fn dispatch_run(session: &str, id: &str, dir: &Path, command: &str, before_wake: impl FnOnce(&str, i64, &str) -> Result<(), String> + Send + 'static) -> Option<(String, i64, String)> {
-    dispatch_run_with_timeout(session, id, dir, command, Duration::from_secs(5), before_wake)
+    dispatch_run_with(session, id, dir, command, |rx| rx.recv_timeout(Duration::from_secs(5)), Duration::from_secs(30), before_wake)
 }
 
-fn dispatch_run_with_timeout(
+fn dispatch_run_with(
     session: &str,
     id: &str,
     dir: &Path,
     command: &str,
-    timeout: Duration,
+    wait_initial: impl FnOnce(&Receiver<Result<(String, i64, String), String>>) -> Result<Result<(String, i64, String), String>, RecvTimeoutError>,
+    post_claim_timeout: Duration,
     before_wake: impl FnOnce(&str, i64, &str) -> Result<(), String> + Send + 'static,
 ) -> Option<(String, i64, String)> {
     let (term_id, tx) = {
@@ -747,7 +748,7 @@ fn dispatch_run_with_timeout(
         clear_unclaimed_busy(&term_id);
         return None;
     }
-    match rx.recv_timeout(timeout) {
+    match wait_initial(&rx) {
         Ok(Ok(res)) => Some(res),
         Ok(Err(_)) => None,
         Err(RecvTimeoutError::Disconnected) => {
@@ -760,10 +761,13 @@ fn dispatch_run_with_timeout(
                 return None;
             }
             // Worker already transitioned `PENDING -> CLAIMED` (e.g. inside `before_wake`): wait
-            // for its result instead of falling back to a second runner for the same run id.
-            match rx.recv_timeout(Duration::from_secs(30)) {
+            // for its result instead of falling back to a second runner for the same run id. Only
+            // clear `busy` when the worker disconnected; on `Timeout`, the live worker still owns
+            // `RUN_CLAIMED` and updates `busy` when it finishes or fails.
+            match rx.recv_timeout(post_claim_timeout) {
                 Ok(Ok(res)) => Some(res),
-                _ => {
+                Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => {
                     clear_unclaimed_busy(&term_id);
                     None
                 }
@@ -1007,6 +1011,10 @@ struct How {
 /// How long a runner whose shell exited waits for the PTY reader's last bytes before writing
 /// `exit` and closing, in case a background child still holds the slave side open.
 const EXIT_DRAIN_WAIT: Duration = Duration::from_millis(500);
+/// Upper bound on bytes drained directly from `master` in `finalize_runner_exit` once the reader
+/// thread has stopped, so a background child that keeps writing to the slave PTY can never stall
+/// the terminal thread.
+const MAX_EXIT_DRAIN_BYTES: usize = 1024 * 1024;
 
 /// A terminal's thread: its emulator, fed and asked, and its frames sent while a window shows it.
 fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>, out: Sender<Vec<u8>>, closed: Arc<AtomicBool>) -> Result<(), String> {
@@ -1057,6 +1065,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
     let mut last_look = Instant::now();
     let mut last_scroll = Instant::now();
     let mut running = true;
+    let mut finalized = false;
     // When the program last printed or something was typed into it, and whether it waits on
     // an answer.
     let mut stirred = Instant::now();
@@ -1086,22 +1095,38 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
                 Err(_) => break,
             }
         }
-        let finalize_runner_exit = |code: i32, master: &mut pty::Master, screen: &mut screen::Screen, runner: &mut Option<crate::terminal_runner::Runner>| {
+        let finalize_runner_exit = |code: i32,
+                                    reader_done: bool,
+                                    finalized: &mut bool,
+                                    dirty: &mut bool,
+                                    master: &mut pty::Master,
+                                    screen: &mut screen::Screen,
+                                    runner: &mut Option<crate::terminal_runner::Runner>| {
+            if *finalized {
+                return;
+            }
+            *finalized = true;
             if let Some(r) = runner.as_mut() {
-                // Drain any unread bytes still buffered in `master` (e.g. if `read` exited early on
-                // hand-over stop) before flushing `output` and writing `exit`.
-                let mut buf = [0u8; 8192];
-                loop {
-                    match master.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let fed = r.feed(&buf[..n]);
-                            if !fed.screen.is_empty() {
-                                screen.feed(&fed.screen);
+                // Only drain `master` directly once `read` has stopped (`reader_done`), so we
+                // never race a live reader or pull bytes out of order ahead of `Msg::Output`, and
+                // cap drained bytes so an open background writer can never stall `run()`.
+                if reader_done {
+                    let mut buf = [0u8; 8192];
+                    let mut drained = 0usize;
+                    while drained < MAX_EXIT_DRAIN_BYTES {
+                        match master.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                drained += n;
+                                let fed = r.feed(&buf[..n]);
+                                if !fed.screen.is_empty() {
+                                    screen.feed(&fed.screen);
+                                    *dirty = true;
+                                }
                             }
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
                         }
-                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(_) => break,
                     }
                 }
                 r.finish_on_exit(code);
@@ -1242,7 +1267,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
                 Msg::Hangup => {
                     reader_done = true;
                     if let Some((code, _)) = pending_exit.take() {
-                        finalize_runner_exit(code, &mut master, &mut screen, &mut runner);
+                        finalize_runner_exit(code, reader_done, &mut finalized, &mut dirty, &mut master, &mut screen, &mut runner);
                     }
                 }
                 Msg::Exited(code) => {
@@ -1253,7 +1278,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
                     if runner.as_ref().is_some_and(|r| r.is_busy()) && !reader_done {
                         pending_exit = Some((code, Instant::now()));
                     } else {
-                        finalize_runner_exit(code, &mut master, &mut screen, &mut runner);
+                        finalize_runner_exit(code, reader_done, &mut finalized, &mut dirty, &mut master, &mut screen, &mut runner);
                     }
                 }
                 Msg::Input(inputs) => {
@@ -1345,7 +1370,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
         if let Some((code, at)) = pending_exit {
             if at.elapsed() >= EXIT_DRAIN_WAIT {
                 pending_exit = None;
-                finalize_runner_exit(code, &mut master, &mut screen, &mut runner);
+                finalize_runner_exit(code, reader_done, &mut finalized, &mut dirty, &mut master, &mut screen, &mut runner);
             }
         }
         if let Some(reply) = handing.take() {
@@ -1420,8 +1445,8 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
             if !reader_done {
                 eprintln!("Terminal {id}'s reader didn't stop in time: what it reads from here on is lost to the next build.");
             }
-            if !running {
-                finalize_runner_exit(exit_code.unwrap_or(-1), &mut master, &mut screen, &mut runner);
+            if !running && !finalized {
+                finalize_runner_exit(exit_code.unwrap_or(-1), reader_done, &mut finalized, &mut dirty, &mut master, &mut screen, &mut runner);
             }
             // Derive `glance.busy` from the runner's actual active run so a pre-reserved `busy`
             // from a `Msg::Run` rejected or unread during hand-over never leaves an idle runner
@@ -1960,21 +1985,97 @@ mod tests {
         }
         assert_eq!(take_over(handed_idle), 1);
 
-        // 3. `dispatch_run_with_timeout` when `before_wake` pauses across the timeout: worker wins
-        //    `CLAIMED`, so caller waits for its reply instead of falling back to a second runner.
+        // 3a. Deterministic `PENDING -> CLAIMED`: worker enters `before_wake` before the caller's
+        //     initial wait times out, so the caller waits for the claimed worker instead of
+        //     falling back to a second runner.
         let r_slow = make_run("run-h-slow", "echo slow-before-wake-ok");
-        let slow = dispatch_run_with_timeout(session, "run-h-slow", &r_slow, "slow", Duration::from_millis(40), |_, _, _| {
-            std::thread::sleep(Duration::from_millis(120));
-            Ok(())
-        });
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let slow = dispatch_run_with(
+            session,
+            "run-h-slow",
+            &r_slow,
+            "slow",
+            |_rx| {
+                entered_rx.recv_timeout(Duration::from_secs(10)).expect("worker entered before_wake");
+                let _ = release_tx.send(());
+                Err(RecvTimeoutError::Timeout)
+            },
+            Duration::from_secs(30),
+            move |_, _, _| {
+                let _ = entered_tx.send(());
+                release_rx.recv_timeout(Duration::from_secs(10)).expect("caller released before_wake");
+                Ok(())
+            },
+        );
         assert_eq!(slow.as_ref().map(|(id, _, _)| id.as_str()), Some(g.id.as_str()), "caller waited for claimed worker");
-        assert!(wait_for(|| r_slow.join("exit").exists()));
+        assert!(wait_for(|| r_slow.join("exit").exists() && glance(&g.id).is_some_and(|t| !t.busy)));
         assert!(std::fs::read_to_string(r_slow.join("output")).unwrap().contains("slow-before-wake-ok"));
 
-        // 4. A runner that exits mid-run during `hand_over_these` drains unread PTY bytes before
-        //    writing `exit`, so final output is present and the control folder is cleaned up.
+        // 3b. Deterministic post-claim `Timeout`: if the secondary wait times out while the live
+        //     worker still owns `RUN_CLAIMED` inside `before_wake`, `glance.busy` must stay `true`
+        //     so another `dispatch_run` cannot claim the same runner concurrently.
+        let r_hold = make_run("run-h-hold", "echo post-claim-timeout-ok");
+        let (hold_entered_tx, hold_entered_rx) = mpsc::channel();
+        let (hold_release_tx, hold_release_rx) = mpsc::channel();
+        let timed_out = dispatch_run_with(
+            session,
+            "run-h-hold",
+            &r_hold,
+            "hold",
+            |_rx| {
+                hold_entered_rx.recv_timeout(Duration::from_secs(10)).expect("worker entered before_wake");
+                Err(RecvTimeoutError::Timeout)
+            },
+            Duration::ZERO,
+            move |_, _, _| {
+                let _ = hold_entered_tx.send(());
+                hold_release_rx.recv_timeout(Duration::from_secs(10)).expect("test released before_wake");
+                Ok(())
+            },
+        );
+        assert!(timed_out.is_none());
+        assert!(glance(&g.id).is_some_and(|t| t.busy), "post-claim timeout must leave busy=true while worker owns RUN_CLAIMED");
+        assert!(dispatch_run(session, "run-h-concurrent", &scratch, "noop", |_, _, _| Ok(())).is_none(), "second caller must not claim runner while first worker still owns RUN_CLAIMED");
+        let _ = hold_release_tx.send(());
+        assert!(wait_for(|| r_hold.join("exit").exists() && glance(&g.id).is_some_and(|t| !t.busy)));
+        assert!(std::fs::read_to_string(r_hold.join("output")).unwrap().contains("post-claim-timeout-ok"));
+
+        // 3c. Deterministic `PENDING -> CANCELLED`: a cancelled `Msg::Run` skips `before_wake`
+        //     and restores `glance.busy = false`.
+        update(&g.id, |t| t.busy = true);
+        let g_tx = state().list.iter().find(|e| e.glance.id == g.id).unwrap().tx.clone();
+        let (cancel_reply_tx, cancel_reply_rx) = mpsc::channel();
+        g_tx.send(Msg::Run {
+            id: "run-h-cancelled".into(),
+            dir: scratch.to_path_buf(),
+            command: "echo never".into(),
+            claim: Arc::new(AtomicU8::new(RUN_CANCELLED)),
+            before_wake: Box::new(|_, _, _| panic!("cancelled Msg::Run must not call before_wake")),
+            reply: cancel_reply_tx,
+        })
+        .unwrap();
+        assert!(cancel_reply_rx.recv_timeout(Duration::from_secs(5)).unwrap().is_err());
+        assert!(glance(&g.id).is_some_and(|t| !t.busy), "cancelled Msg::Run must restore busy=false");
+
+        // 4. Deterministic `finalize_runner_exit` PTY drain + double-finalize guard:
+        //    stop `read` before releasing `gate3` so `read` is guaranteed never to read `bye-exit`
+        //    (it re-checks `closed` before `master.read`), wait for `wrote3` to confirm `bye-exit`
+        //    is buffered unread in `master` (while the shell waits on `gate3_end` so macOS doesn't
+        //    block `exit` in `ttywait`), then deliver `Msg::Exited(7)` directly. Only
+        //    `finalize_runner_exit` can drain `bye-exit` and write exact exit code `7`.
         let gate3 = scratch.join("gate3");
-        let r3 = make_run("run-h3", &format!("echo started-h3; while [ ! -f {} ]; do sleep 0.02; done; echo bye-exit; exit 7", crate::util::sh_quote(&gate3.to_string_lossy())));
+        let wrote3 = scratch.join("wrote3");
+        let gate3_end = scratch.join("gate3_end");
+        let r3 = make_run(
+            "run-h3",
+            &format!(
+                "echo started-h3; while [ ! -f {} ]; do sleep 0.02; done; echo bye-exit; : > {}; while [ ! -f {} ]; do sleep 0.02; done",
+                crate::util::sh_quote(&gate3.to_string_lossy()),
+                crate::util::sh_quote(&wrote3.to_string_lossy()),
+                crate::util::sh_quote(&gate3_end.to_string_lossy()),
+            ),
+        );
         let control3 = scratch.join("ctrl-3");
         let (fifo3, script3) = terminal_runner::setup(&control3).unwrap();
         let token3 = terminal_runner::new_token();
@@ -2002,31 +2103,61 @@ mod tests {
         })
         .unwrap();
         assert!(wait_for(|| std::fs::read_to_string(r3.join("output")).is_ok_and(|o| o.contains("started-h3"))));
-        // Release `gate3` so `r3` prints `bye-exit` and exits 7 right as `hand_over_these` runs.
-        // Either `r3` finishes exiting during the hand-over barrier (handled by `finalize_runner_exit`,
-        // draining `master` and writing `exit = 7`) or `hand_over_these` hands `master` over before
-        // `ttywait` completes (taken over cleanly so `bye-exit` is drained and `exit` is written).
+        let (g3_stop, g3_tx) = state().list.iter().find(|e| e.glance.id == g3.id).map(|e| (e.stop.clone(), e.tx.clone())).unwrap();
+        g3_stop.store(true, Ordering::SeqCst);
         std::fs::write(&gate3, "go").unwrap();
-        let handed3 = hand_over_these(&snap_dir, |t| t.id == g3.id);
-        let handed_over = !handed3.is_empty();
-        if handed_over {
-            {
-                state().list.retain(|e| e.glance.id != g3.id);
-            }
-            assert_eq!(take_over(handed3), 1);
-        }
-        assert!(wait_for(|| r3.join("exit").exists()));
-        let code3 = std::fs::read_to_string(r3.join("exit")).unwrap();
-        // In-process `take_over` shares the test process with the original `child.wait()` thread
-        // (unlike a real `exec` hand-over), so `wait_pid` may see `ECHILD` (-1) if the old thread
-        // reaped first; when finalized during hand-over, the exact exit code 7 is always written.
-        if !handed_over {
-            assert_eq!(code3.trim(), "7");
-        } else {
-            assert!(matches!(code3.trim(), "7" | "-1"), "unexpected exit code: {code3:?}");
-        }
-        assert!(std::fs::read_to_string(r3.join("output")).unwrap().contains("bye-exit"), "final output must be drained before exit is written");
+        assert!(wait_for(|| wrote3.exists()));
+        g3_tx.send(Msg::Exited(7)).unwrap();
+        assert!(wait_for(|| r3.join("exit").exists() && glance(&g3.id).is_some_and(|t| !t.running)));
+        assert_eq!(std::fs::read_to_string(r3.join("exit")).unwrap().trim(), "7");
+        assert_eq!(glance(&g3.id).and_then(|t| t.exit), Some(7));
+        assert!(std::fs::read_to_string(r3.join("output")).unwrap().contains("bye-exit"), "finalize_runner_exit must drain unread PTY output before writing exit");
         assert!(wait_for(|| !control3.exists()));
+        // A subsequent `Msg::HandOver` on the already-finalized runner must not finalize a second
+        // time or clobber `glance.exit` from `Some(7)` to `Some(-1)`.
+        let (ho_tx, ho_rx) = mpsc::channel();
+        g3_tx.send(Msg::HandOver(ho_tx)).unwrap();
+        assert!(ho_rx.recv_timeout(Duration::from_secs(5)).unwrap().is_none());
+        assert_eq!(glance(&g3.id).and_then(|t| t.exit), Some(7), "Msg::HandOver must not clobber already-finalized exit code");
+        let _ = std::fs::write(&gate3_end, "done");
+
+        // 5. A shell exiting while a background child keeps writing to the slave PTY (`reader_done`
+        //    stays `false` across `EXIT_DRAIN_WAIT`) must finalize cleanly without racing `read` or
+        //    hanging in `finalize_runner_exit`.
+        let r4 = make_run(
+            "run-h4",
+            "setopt NO_CHECK_JOBS 2>/dev/null || true; (trap '' HUP; i=0; while [ $i -lt 25 ]; do echo bg-spam; i=$((i+1)); sleep 0.05; done) & echo main-done; exit 9",
+        );
+        let control4 = scratch.join("ctrl-4");
+        let (fifo4, script4) = terminal_runner::setup(&control4).unwrap();
+        let token4 = terminal_runner::new_token();
+        let g4 = open(Open {
+            session: "test:runner:bg-writer".into(),
+            folder: scratch.to_path_buf(),
+            command: Some(terminal_runner::START_CMD.into()),
+            shown: Some("exit 9".into()),
+            env: vec![
+                (terminal_runner::ENV_FIFO.into(), fifo4.to_string_lossy().into_owned()),
+                (terminal_runner::ENV_TOKEN.into(), token4.clone()),
+                (terminal_runner::ENV_SCRIPT.into(), script4.to_string_lossy().into_owned()),
+                (terminal_runner::ENV_FIRST.into(), r4.to_string_lossy().into_owned()),
+            ],
+            close_on_exit: false,
+            shell: Some(terminal_runner::runner_shell()),
+            runner: Some(RunnerState {
+                control: control4.clone(),
+                token: token4,
+                active: Some(ActiveRun { id: "run-h4".into(), dir: r4.clone(), capturing: false }),
+                pending: Vec::new(),
+            }),
+            size: Some(DEFAULT_SIZE),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(wait_for(|| r4.join("exit").exists() && glance(&g4.id).is_some_and(|t| !t.running)));
+        assert_eq!(std::fs::read_to_string(r4.join("exit")).unwrap().trim(), "9");
+        assert_eq!(glance(&g4.id).and_then(|t| t.exit), Some(9));
+        let _ = close(&g4.id);
         let _ = close(&g3.id);
         let _ = close(&g.id);
     }
