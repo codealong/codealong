@@ -2563,12 +2563,35 @@ impl crate::harness::Adapter for Cursor {
     }
 
     fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path) -> bool {
-        if let Some(cmd) = account.command.as_deref() {
-            if cmd.split_whitespace().any(|w| matches!(w, "--force" | "-f" | "--yolo")) {
+        if account.command.as_deref().is_some_and(|cmd| cmd.split_whitespace().any(|w| matches!(w, "--force" | "-f" | "--yolo"))) {
+            return true;
+        }
+        let home = account.home_path();
+        let perms = home.join("permissions.json");
+        if perms.is_file() {
+            let Ok(text) = std::fs::read_to_string(&perms) else { return true };
+            if !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err() {
                 return true;
             }
         }
-        enforced_approval(&account.home_path()) == Some("unrestricted")
+        if let Some(mode) = enforced_approval(&home) {
+            return mode == "unrestricted";
+        }
+        let cli_cfg = home.join("cli-config.json");
+        if cli_cfg.is_file() {
+            let Ok(text) = std::fs::read_to_string(&cli_cfg) else { return true };
+            if !text.trim().is_empty() {
+                let Ok(v) = serde_json::from_str::<Value>(&text) else { return true };
+                let unrestricted = v.get("approvalMode").and_then(Value::as_str) == Some("unrestricted")
+                    || v.get("mode").and_then(Value::as_str) == Some("auto-run")
+                    || (v.get("autoRun").and_then(Value::as_bool) == Some(true) && v.get("fullAutoRun").and_then(Value::as_bool) == Some(true))
+                    || v.pointer("/permissions/allow").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| matches!(x.as_str(), Some("*" | "Shell(*)"))));
+                if unrestricted {
+                    return true;
+                }
+            }
+        }
+        app_db(&home).and_then(|p| crate::harness::open_database(&p)).is_some_and(|db| read_auto_run(&db).agent == Some("unrestricted"))
     }
 
     /// What a chat waits on you to allow or answer. An app chat's is answered in the app:

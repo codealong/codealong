@@ -567,6 +567,16 @@ pub(super) fn session_act(c: &mut Client, key: &str, name: &str, params: impl Se
     Ok(())
 }
 
+/// Deferred self-moves (`codealong session handoff me` without `--keep` or `--dry-run`) rely on
+/// Codealong's server to watch for the current turn to end and execute or prompt for confirmation;
+/// running locally in a short-lived CLI process would drop the queued request on exit.
+pub(super) fn ensure_handoff_server(via_app: bool, self_move: bool) -> Result<()> {
+    if self_move && !via_app {
+        bail!("Moving this session once its turn ends needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
+    }
+    Ok(())
+}
+
 /// `codealong session handoff`: hands off or moves a session to another account/provider, or
 /// previews the handoff packet with `--dry-run`.
 pub(super) fn session_handoff(c: &mut Client, a: HandoffArgs, json: bool) -> Result<()> {
@@ -577,6 +587,8 @@ pub(super) fn session_handoff(c: &mut Client, a: HandoffArgs, json: bool) -> Res
         None => None,
     };
     let me = find_me(c)?.0;
+    let self_move = !a.dry_run && !a.keep && me.as_deref() == Some(key.as_str());
+    ensure_handoff_server(c.app.is_some(), self_move)?;
     let params = params::Handoff {
         account: a.to.unwrap_or_default(),
         mcp: a.mcp,
@@ -1409,5 +1421,13 @@ mod tests {
         assert_eq!(a.keys, ["k1"]);
         assert!(a.unarchive);
         assert!(Cli::try_parse_from(["codealong", "session", "archive"]).is_err());
+    }
+
+    #[test]
+    fn deferred_self_move_requires_a_live_server() {
+        assert!(ensure_handoff_server(true, true).is_ok());
+        assert!(ensure_handoff_server(false, false).is_ok(), "non-self moves or dry-runs do not need deferred server watch");
+        let err = ensure_handoff_server(false, true).unwrap_err().to_string();
+        assert!(err.contains("needs Codealong's server"), "{err}");
     }
 }

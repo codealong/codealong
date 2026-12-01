@@ -1357,6 +1357,30 @@ impl crate::harness::Adapter for OpenCode {
         vec![Posted.into()]
     }
 
+    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path) -> bool {
+        if account.command.as_deref().is_some_and(|cmd| cmd.split_whitespace().any(|w| w == "--auto")) {
+            return true;
+        }
+        let dirs = [account.home_path(), crate::util::home().join(".config/opencode"), cwd.to_path_buf()];
+        let mut allows_all = false;
+        for dir in dirs {
+            for file in ["config.json", "opencode.json", "opencode.jsonc"].map(|f| dir.join(f)) {
+                if !file.is_file() {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&file) else { return true };
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(&without_comments(&text)) else { return true };
+                if let Some(p) = v.get("permission") {
+                    allows_all = p.as_str() == Some("allow") || p.get("*").and_then(Value::as_str) == Some("allow");
+                }
+            }
+        }
+        allows_all
+    }
+
     fn conversation(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
         Ok(transcript_page(&ctx.account.home_path().join("opencode.db"), &s.id, before, limit, conversation_items))
     }

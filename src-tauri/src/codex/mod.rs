@@ -673,14 +673,34 @@ impl crate::harness::Adapter for Codex {
     }
 
     fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path) -> bool {
+        let mut cmd_profile: Option<&str> = None;
         if let Some(cmd) = account.command.as_deref() {
-            if cmd.split_whitespace().any(|w| matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo")) {
-                return true;
+            let mut words = cmd.split_whitespace().peekable();
+            while let Some(w) = words.next() {
+                if matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo" | "--sandbox=danger-full-access" | "-s=danger-full-access") {
+                    return true;
+                }
+                if matches!(w, "--sandbox" | "-s") && words.peek().copied() == Some("danger-full-access") {
+                    return true;
+                }
+                if matches!(w, "-p" | "--profile") {
+                    cmd_profile = words.next();
+                } else if let Some(p) = w.strip_prefix("--profile=") {
+                    cmd_profile = Some(p);
+                }
             }
         }
-        let Ok(text) = std::fs::read_to_string(account.home_path().join("config.toml")) else { return false };
-        let Ok(config) = toml::from_str::<toml::Table>(&text) else { return false };
-        let profiled = config.get("profile").and_then(|p| p.as_str()).and_then(|p| config.get("profiles")?.get(p)?.get("sandbox_mode"));
+        let path = account.home_path().join("config.toml");
+        if !path.is_file() {
+            return false;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { return true };
+        if text.trim().is_empty() {
+            return false;
+        }
+        let Ok(config) = toml::from_str::<toml::Table>(&text) else { return true };
+        let profile = cmd_profile.or_else(|| config.get("profile").and_then(|p| p.as_str()));
+        let profiled = profile.and_then(|p| config.get("profiles")?.get(p)?.get("sandbox_mode"));
         profiled.or_else(|| config.get("sandbox_mode")).and_then(|v| v.as_str()) == Some("danger-full-access")
     }
 

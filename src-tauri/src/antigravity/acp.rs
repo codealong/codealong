@@ -85,7 +85,23 @@ pub(super) fn starts_skipping_permissions(account: &AccountCfg) -> bool {
     let flag = account.command.as_deref().is_some_and(|cmd| {
         cmd.split_whitespace().any(|w| matches!(w, "--dangerously-skip-permissions" | "--yolo" | "always-proceed" | "--mode=always-proceed"))
     });
-    flag || start_mode(&account.home_path()).as_deref() == Some("always-proceed")
+    if flag {
+        return true;
+    }
+    let home = account.home_path();
+    if let Some(settings_path) = super::cli_settings(&home) {
+        if settings_path.is_file() {
+            let Ok(text) = std::fs::read_to_string(&settings_path) else { return true };
+            if !text.trim().is_empty() && serde_json::from_str::<Value>(&text).is_err() {
+                return true;
+            }
+        }
+    }
+    match start_mode(&home).as_deref() {
+        Some("always-proceed") => true,
+        None => skips_in_default_mode(&home),
+        Some(_) => false,
+    }
 }
 
 #[cfg(test)]
