@@ -196,7 +196,10 @@ fn tab_picture(_: &Args, rest: &[String]) -> Done {
     let [key, file] = rest else { return Err(Stop::Usage) };
     let tab = crate::improve_model::tab_of(&engine::snapshot(false, false), key, crate::improve_model::TAB_FIND_WAIT).map_err(failed)?;
     let Some(tab) = tab else { return Err(Stop::Failed("It isn't live in a terminal tab whose window Codealong can find.".into())) };
-    let Some(png) = TAB_PNG.get().and_then(|f| f(&tab)) else {
+    let Some(capture) = TAB_PNG.get() else {
+        return Err(Stop::Failed("This headless binary has no desktop window capture; run the desktop app binary for `--tab-picture`.".into()));
+    };
+    let Some(png) = capture(&tab) else {
         return Err(Stop::Failed(format!("Found its tab, {:?}, but no picture of it: Codealong may not record the screen, or another of {}'s windows has that title.", tab.window.title, tab.window.terminal)));
     };
     std::fs::write(file, png).map_err(|e| failed(e.into()))?;

@@ -40,3 +40,9 @@ test("every workflow's setup-zig step leaves its cache off", () => {
   expect(new Set(steps.map((s) => s.name))).toEqual(new Set(['ci.yml', 'checks.yml', 'release.yml']));
   expect(steps.filter((s) => !/^\s+use-cache: false$/m.test(s.step))).toEqual([]);
 });
+
+test('checks.yml uses the headless engine without GTK, WebKitGTK, or placeholder dist', () => {
+  const checks = workflows.find((w) => w.name === 'checks.yml')?.text ?? '';
+  expect(checks).not.toMatch(/libwebkit2gtk|libgtk-3|libayatana-appindicator/);
+  expect(checks).not.toMatch(/dist\/index\.html/);
+});

@@ -12,8 +12,11 @@
 #
 # Every checkout builds into one directory (scripts/target-dir.sh), so the binary there is whoever
 # built last. The build is copied out of it, to .preview/engine/codealong, beside a note of what it
-# was built from: src-tauri as committed, its uncommitted changes and its new files. While those
-# are the same the copy is printed and nothing is built.
+# was built from: the headless engine crates and lockfile as committed, uncommitted changes, and
+# new files. While those are the same the copy is printed and nothing is built.
+#
+# Builds the headless `codealong-engine` binary (`crates/engine`), never the Tauri desktop shell,
+# so snapshot checks and CI runners need no GTK, WebKitGTK, or frontend `dist/`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -34,10 +37,19 @@ while ! mkdir "$lock" 2>/dev/null; do
 done
 echo $$ >"$lock/pid"
 trap 'rm -rf "$lock" "$own/codealong.new"' EXIT
+engine_paths=(
+  src-tauri/Cargo.toml
+  src-tauri/Cargo.lock
+  src-tauri/tauri.conf.json
+  src-tauri/crates
+  src-tauri/peer
+  src-tauri/vt
+  design/tokens.json
+)
 state="$({
-  git rev-parse HEAD:src-tauri
-  git diff HEAD --binary -- src-tauri
-  git ls-files -o --exclude-standard -z -- src-tauri | xargs -0 shasum 2>/dev/null
+  for p in "${engine_paths[@]}"; do git rev-parse "HEAD:$p"; done
+  git diff HEAD --binary -- "${engine_paths[@]}"
+  git ls-files -o --exclude-standard -z -- "${engine_paths[@]}" | xargs -0 shasum 2>/dev/null
 } | shasum | cut -d' ' -f1)"
 if [ -x "$own/codealong" ] && [ "$(cat "$own/state" 2>/dev/null)" = "$state" ]; then
   echo "$PWD/$own/codealong"
@@ -46,9 +58,9 @@ fi
 
 target="$(scripts/target-dir.sh)"
 export CARGO_TARGET_DIR="$target"
-built="$target/debug/codealong"
+built="$target/debug/codealong-engine"
 for _ in 1 2 3; do
-  (cd src-tauri && cargo build --quiet --bin codealong) >&2
+  (cd src-tauri && cargo build --quiet -p codealong-engine --bin codealong-engine) >&2
   rm -f "$own/codealong.new"
   cp -c "$built" "$own/codealong.new" 2>/dev/null || cp "$built" "$own/codealong.new"
   # Once cargo lets go of its lock another checkout's build can replace the binary, even with an
