@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src-tauri/src/harness.rs"
+  - "src-tauri/crates/engine/src/harness.rs"
 ---
 
 # Adding a harness

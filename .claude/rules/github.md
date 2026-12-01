@@ -1,13 +1,13 @@
 ---
 paths:
-  - "src-tauri/src/clones.rs"
-  - "src-tauri/src/github.rs"
-  - "src-tauri/src/ghpoll.rs"
-  - "src-tauri/src/prlinks.rs"
-  - "src-tauri/src/prasks.rs"
-  - "src-tauri/src/prmerge.rs"
-  - "src-tauri/src/autoreview.rs"
-  - "src-tauri/src/autoreview/**"
+  - "src-tauri/crates/engine/src/clones.rs"
+  - "src-tauri/crates/engine/src/github.rs"
+  - "src-tauri/crates/engine/src/ghpoll.rs"
+  - "src-tauri/crates/engine/src/prlinks.rs"
+  - "src-tauri/crates/engine/src/prasks.rs"
+  - "src-tauri/crates/engine/src/prmerge.rs"
+  - "src-tauri/crates/engine/src/autoreview.rs"
+  - "src-tauri/crates/engine/src/autoreview/**"
   - "scripts/land.sh"
   - ".github/workflows/*.yml"
 ---

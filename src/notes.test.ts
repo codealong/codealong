@@ -2,14 +2,29 @@
 // them here lets edits to CLAUDE.md, AGENTS.md, LICENSE, NOTICE, THIRD_PARTY_NOTICES.md and
 // .claude/rules/* run under `ui` in seconds instead of rebuilding the engine on macOS and Linux.
 // @ts-expect-error no @types/node
+import { execFileSync } from 'node:child_process';
+// @ts-expect-error no @types/node
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 // @ts-expect-error no @types/node
-import { resolve } from 'node:path';
+import { matchesGlob, resolve } from 'node:path';
 // @ts-expect-error no @types/node
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const repo: string = fileURLToPath(new URL('..', import.meta.url));
+
+/** Tracked repository files (POSIX slash-separated), excluding untracked worktrees and build dirs. */
+function trackedFiles(): string[] {
+  const out: string = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8' });
+  return out.trim().split('\n').filter(Boolean);
+}
+
+/** Frontmatter `paths:` entries declared at the top of a `.claude/rules/*.md` file. */
+function ruleGlobs(text: string): string[] {
+  const match = text.match(/^---\npaths:\n([\s\S]*?)\n---/);
+  if (!match) return [];
+  return [...match[1].matchAll(/^\s*-\s*"([^"]+)"/gm)].map((m) => m[1]);
+}
 
 describe('the notes every session reads and the files the bundle copies', () => {
   it('keeps CLAUDE.md within Codex’s 32 KiB limit and lists every .claude/rules/ file', () => {
@@ -24,11 +39,27 @@ describe('the notes every session reads and the files the bundle copies', () => 
     const rulesDir = resolve(repo, '.claude/rules');
     const entries: string[] = readdirSync(rulesDir).filter((name: string) => name.endsWith('.md'));
     expect(entries.length, `no rules files in ${rulesDir}`).toBeGreaterThan(0);
+    const tracked = trackedFiles();
+    const dead: string[] = [];
+    const byRule = new Map<string, string[]>();
     for (const name of entries) {
       expect(notes, `CLAUDE.md's *Where facts live* doesn't list .claude/rules/${name}`).toContain(`\`${name}\``);
       const text: string = readFileSync(resolve(rulesDir, name), 'utf8');
       expect(text.startsWith('---\npaths:\n'), `.claude/rules/${name} doesn't start with the \`paths\` it loads for`).toBe(true);
+      const globs = ruleGlobs(text);
+      expect(globs.length, `.claude/rules/${name} has no path globs in frontmatter`).toBeGreaterThan(0);
+      byRule.set(name, globs);
+      for (const glob of globs) {
+        if (!tracked.some((file) => matchesGlob(file, glob))) dead.push(`.claude/rules/${name}: ${glob}`);
+      }
     }
+    expect(dead, `dead path globs in .claude/rules/ (update them after moving files):\n${dead.join('\n')}`).toEqual([]);
+    // Verify that split-crate files match their expected rule files.
+    const rulesFor = (file: string) => [...byRule.entries()].filter(([, globs]) => globs.some((g) => matchesGlob(file, g))).map(([name]) => name);
+    expect(rulesFor('src-tauri/crates/engine/src/cursor.rs')).toContain('cursor.md');
+    expect(rulesFor('src-tauri/crates/engine/src/claude/transcript.rs')).toContain('claude-transcript.md');
+    expect(rulesFor('src-tauri/crates/sys/src/os/pty/windows.rs')).toContain('microsoft-windows.md');
+    expect(rulesFor('src-tauri/crates/sys/src/os/pty/posix.rs')).toContain('linux.md');
   });
 
   it('has every file tauri.conf.json lists under bundle.resources and THIRD_PARTY_NOTICES.md', () => {

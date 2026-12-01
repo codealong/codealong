@@ -1,7 +1,7 @@
 ---
 paths:
-  - "src-tauri/src/claude/side.rs"
-  - "src-tauri/src/side.rs"
+  - "src-tauri/crates/engine/src/claude/side.rs"
+  - "src-tauri/crates/engine/src/side.rs"
 ---
 
 # Claude Code's side conversations

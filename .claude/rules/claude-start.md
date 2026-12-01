@@ -1,10 +1,10 @@
 ---
 paths:
-  - "src-tauri/src/claude/start.rs"
-  - "src-tauri/src/claude/trust.rs"
-  - "src-tauri/src/start.rs"
-  - "src-tauri/src/starts.rs"
-  - "src-tauri/src/origins.rs"
+  - "src-tauri/crates/engine/src/claude/start.rs"
+  - "src-tauri/crates/engine/src/claude/trust.rs"
+  - "src-tauri/crates/engine/src/start.rs"
+  - "src-tauri/crates/engine/src/starts.rs"
+  - "src-tauri/crates/engine/src/origins.rs"
 ---
 
 # Starting a Claude Code session

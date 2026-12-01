@@ -25,9 +25,10 @@ function appCommands(rust: string): string[] {
     .filter(Boolean);
 }
 
-/** The server's calls: each function in calls.rs's `calls!` table, which takes `c` first. */
+/** The server's calls: each function in calls.rs's `calls!` table, which takes `c` first
+ *  (on the same line or the next line for multi-line signatures like `move_session`). */
 function serverCalls(rust: string): string[] {
-  return [...rust.matchAll(/^    fn (\w+)\(c\b/gm)].map((m) => m[1]);
+  return [...rust.matchAll(/^    fn (\w+)\(\s*c\b/gm)].map((m) => m[1]);
 }
 
 /** A call of `invoke`, `serverCall` or `appCall`, with or without a type for what it returns, and
@@ -65,6 +66,8 @@ describe('the commands the window invokes', () => {
   it('finds both lists', () => {
     expect(handlers.size).toBeGreaterThan(0);
     expect(callers.size).toBeGreaterThan(0);
+    // Multi-line `calls!` signatures (such as `move_session`) must be parsed too.
+    expect(serverCalls(calls)).toContain('move_session');
   });
 
   it('are each named by a plain string', () => {

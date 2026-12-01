@@ -1,9 +1,9 @@
 ---
 paths:
-  - "src-tauri/src/tailnet.rs"
-  - "src-tauri/src/peers.rs"
-  - "src-tauri/src/peerfeed.rs"
-  - "src-tauri/src/devicekey.rs"
+  - "src-tauri/crates/engine/src/tailnet.rs"
+  - "src-tauri/crates/engine/src/peers.rs"
+  - "src-tauri/crates/engine/src/peerfeed.rs"
+  - "src-tauri/crates/engine/src/devicekey.rs"
   - "src-tauri/peer/**"
 ---
 

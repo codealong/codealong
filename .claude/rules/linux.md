@@ -1,7 +1,9 @@
 ---
 paths:
   - "src-tauri/src/**/linux.rs"
+  - "src-tauri/crates/*/src/**/linux.rs"
   - "src-tauri/src/os/**"
+  - "src-tauri/crates/sys/src/os/**"
   - "scripts/linux-vm.sh"
   - "scripts/linux/**"
 ---

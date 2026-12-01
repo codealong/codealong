@@ -1,12 +1,12 @@
 ---
 paths:
-  - "src-tauri/src/claude/routes.rs"
-  - "src-tauri/src/claude/peer.rs"
-  - "src-tauri/src/claude/held.rs"
-  - "src-tauri/src/claude/daemon.rs"
-  - "src-tauri/src/claude/unqueue.rs"
-  - "src-tauri/src/claude/switch.rs"
-  - "src-tauri/src/send.rs"
+  - "src-tauri/crates/engine/src/claude/routes.rs"
+  - "src-tauri/crates/engine/src/claude/peer.rs"
+  - "src-tauri/crates/engine/src/claude/held.rs"
+  - "src-tauri/crates/engine/src/claude/daemon.rs"
+  - "src-tauri/crates/engine/src/claude/unqueue.rs"
+  - "src-tauri/crates/engine/src/claude/switch.rs"
+  - "src-tauri/crates/engine/src/send.rs"
 ---
 
 # Sending to a Claude Code session

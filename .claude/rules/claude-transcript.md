@@ -1,10 +1,10 @@
 ---
 paths:
-  - "src-tauri/src/claude/transcript.rs"
-  - "src-tauri/src/claude/conversation.rs"
-  - "src-tauri/src/claude/turns.rs"
-  - "src-tauri/src/claude/names.rs"
-  - "src-tauri/src/claude/wakeups.rs"
+  - "src-tauri/crates/engine/src/claude/transcript.rs"
+  - "src-tauri/crates/engine/src/claude/conversation.rs"
+  - "src-tauri/crates/engine/src/claude/turns.rs"
+  - "src-tauri/crates/engine/src/claude/names.rs"
+  - "src-tauri/crates/engine/src/claude/wakeups.rs"
 ---
 
 # Claude Code's transcripts

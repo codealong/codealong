@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src-tauri/src/terminals.rs"
+  - "src-tauri/crates/engine/src/terminals.rs"
   - "src-tauri/vt/**"
   - "src/ui/terminal/**"
   - "src/terminals.ts"

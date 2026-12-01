@@ -1,15 +1,15 @@
 ---
 paths:
-  - "src-tauri/src/launch.rs"
-  - "src-tauri/src/launch/ghostty.rs"
-  - "src-tauri/src/launch/iterm.rs"
-  - "src-tauri/src/launch/terminal_app.rs"
-  - "src-tauri/src/launch/tmux.rs"
-  - "src-tauri/src/launch/codealong.rs"
-  - "src-tauri/src/launch/linux.rs"
-  - "src-tauri/src/launch/windows.rs"
-  - "src-tauri/src/launch/stage.rs"
-  - "src-tauri/src/runcode.rs"
+  - "src-tauri/crates/engine/src/launch.rs"
+  - "src-tauri/crates/engine/src/launch/ghostty.rs"
+  - "src-tauri/crates/engine/src/launch/iterm.rs"
+  - "src-tauri/crates/engine/src/launch/terminal_app.rs"
+  - "src-tauri/crates/engine/src/launch/tmux.rs"
+  - "src-tauri/crates/engine/src/launch/codealong.rs"
+  - "src-tauri/crates/engine/src/launch/linux.rs"
+  - "src-tauri/crates/engine/src/launch/windows.rs"
+  - "src-tauri/crates/engine/src/launch/stage.rs"
+  - "src-tauri/crates/engine/src/runcode.rs"
 ---
 
 # Terminals
