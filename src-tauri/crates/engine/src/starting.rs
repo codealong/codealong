@@ -227,17 +227,11 @@ pub fn waiting(pending: &[Pending], screens: &Screens, word_of: impl Fn(&str) ->
 /// under it is there either way.
 pub fn overlay(s: &mut Session, waits: Option<&Waits>) {
     let Some(w) = waits else { return };
-    if s.archived || matches!(s.status, Status::Needs | Status::Error | Status::Working) {
-        return;
-    }
-    s.status = Status::Needs;
-    s.status_since = Some(w.since);
-    s.excerpt = Some(match &w.asks {
+    let excerpt = match &w.asks {
         Some(asks) => format!("{START_WAITS}{}: {asks}", w.harness),
         None => format!("{START_WAITS}{} hasn't started in {}", w.harness, w.terminal),
-    });
-    s.stalled_since = None;
-    s.asks = false;
+    };
+    crate::board::apply_start_waits(s, w.since, excerpt);
 }
 
 /// The starts still waiting for their session (`origins::waiting_for`) that a session asked for,

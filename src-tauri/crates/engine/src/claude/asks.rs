@@ -213,13 +213,7 @@ pub fn overlay(s: &mut Session) {
         return;
     }
     let Some(a) = of_session(&s.id) else { return };
-    let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(a.at) } else { a.at };
-    s.status = Status::Needs;
-    s.status_since = Some(since);
-    s.excerpt = Some(asked_label(&a));
-    s.stalled_since = None;
-    s.asks = false;
-    s.background = None;
+    crate::board::apply_held_ask(s, a.at, asked_label(&a));
 }
 
 /// Where a held request's session is, to see whether it still asks.
