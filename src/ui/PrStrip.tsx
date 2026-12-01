@@ -23,12 +23,12 @@ import { agentsWords } from '../agentReview';
 import { verdictWords } from '../prDraft';
 import { errorText, type Report } from '../report';
 import { reviewItems } from '../review';
-import { reviewSnoozeMenu } from '../snooze';
+import { AUTO_SNOOZE_CHORD, autoPrSnooze, autoSnoozeIn, reviewSnoozeMenu } from '../snooze';
 import type { Lane, PrItem, ReviewsCfg, Usage, Verdict } from '../types';
 import { dialogUp } from './focusTrap';
 import type { PrBox } from './PrBox';
 import type { PanelBackTo } from './primitives';
-import { QueueStrip, snoozeKeys, snoozeRange, type Hotkeys, type Notice, type Queue, type StripAction } from './SessionPanel';
+import { QueueStrip, snoozeKeys, type Hotkeys, type Notice, type Queue, type StripAction } from './SessionPanel';
 
 /** What a PR's actions need of the window that shows it. */
 export interface PrActionsHost {
@@ -69,6 +69,7 @@ export function prActions(pr: PrItem, box: PrBox, { report, lanes, usage, review
       },
       true,
     ),
+    autoSnooze: (pr.reviewRequested || pr.waitsToMerge) && pr.state !== 'merged' && pr.state !== 'closed' ? autoPrSnooze(pr, now) : undefined,
     github: { label: 'Open on GitHub', run: () => void openUrl(pr.url).catch((e: unknown) => report.error(errorText(e))) },
   };
 }
@@ -133,13 +134,29 @@ export function PrStrip({ pr, actions, box, after, queue, notice, hotkeys, panel
       : box.draft
         ? `${verdictWords(verdict, box.draft) ?? ''}, what’s written on Review going first`
         : alone;
-  const { approve, comment, snooze, review, github } = actions;
+  const { approve, comment, snooze, autoSnooze: prAuto, review, github } = actions;
+  const autoSnoozeAction = autoSnoozeIn(snooze);
   const first = review?.items[0];
   const sending = box.sending ? 'Sending a review to GitHub' : null;
   const buttons: StripAction[] = [
     { label: 'Approve', chord: menus.PR_CHORDS.approve, title: sending ?? (approve ? `${says('approve', 'Approve it, with what’s written on Review as the review’s text')}${then}${fromBox('approve')}` : notReviewable), run: approve && !sending ? () => approve.run() : undefined },
     { label: 'Comment', chord: menus.PR_CHORDS.comment, title: sending ?? `${box.stillOpen ? '' : 'It’s closed, and a comment still goes to it. '}${says('comment', 'Comment on it with what’s written on Review')}${then}${fromBox('comment')}`, run: comment && !sending ? () => comment.run() : undefined },
-    { label: 'Snooze', keys: snoozeRange(), title: snooze ? `Snooze ${pr.reviewRequested ? 'the review' : 'it'}: it waits apart until its time comes. ${snoozeKeys(snooze)}` : pr.reviewRequested ? 'The review can’t be snoozed' : 'Neither your review nor your merge waits on it: there’s nothing to snooze', menu: snooze?.items },
+    {
+      label: 'Snooze',
+      hint: prAuto?.short,
+      chord: AUTO_SNOOZE_CHORD,
+      title:
+        autoSnoozeAction && prAuto
+          ? `Auto snooze: ${prAuto.label[0].toLowerCase()}${prAuto.label.slice(1)} (${prAuto.why}). ${menus.chordSigns(AUTO_SNOOZE_CHORD)}`
+          : snooze
+            ? `Snooze ${pr.reviewRequested ? 'the review' : 'it'}: it waits apart until its time comes. ${snoozeKeys(snooze)}`
+            : pr.reviewRequested
+              ? 'The review can’t be snoozed'
+              : 'Neither your review nor your merge waits on it: there’s nothing to snooze',
+      menuTitle: snooze ? `More snooze times. ${snoozeKeys(snooze)}` : undefined,
+      run: autoSnoozeAction ? () => autoSnoozeAction.run() : undefined,
+      menu: snooze?.items,
+    },
     { label: 'Review with', chord: menus.PR_CHORDS.review, title: review ? `Start Codealong’s review of it on an account${first && first !== 'separator' && !('items' in first) ? `; the key starts it: ${first.label}` : ''}` : 'No account can start a review here', menu: review?.items },
     { label: 'GitHub', chord: menus.PR_CHORDS.github, title: 'Open it on GitHub', run: () => github.run() },
   ];

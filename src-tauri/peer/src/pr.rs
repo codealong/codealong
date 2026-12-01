@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Checks, Merge, PrLabel, PrState};
+use crate::model::{Checks, Merge, PrLabel, PrState, SnoozeWake};
 
 /// A PR on a device's board, for a linked device's PR list: open ones, and ones merged or closed in
 /// the last day. Only devices that say they know PRs (`proto::PRS`) are sent them (`FeedMsg::prs`).
@@ -47,6 +47,9 @@ pub struct PrCard {
     /// You snoozed your review until then.
     #[serde(default)]
     pub snoozed_until: Option<i64>,
+    /// What wakes the review snooze early before `snoozed_until`, when snoozed until an event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_wake: Option<SnoozeWake>,
     /// Pinned on the sending device.
     #[serde(default)]
     pub pinned: bool,

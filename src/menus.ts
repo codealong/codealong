@@ -24,7 +24,7 @@ import { EDITS, HARNESS_WORD, MOVES_FOLDERS, renames } from './harness';
 import { chromeLabel, openLabel } from './open';
 import { asideable, closable, endedOnApiError, endedSignedOut, exitsItsOwnWay, seenable, stoppable, unfinished, unreadable, waitsInBackground } from './lanes';
 import { chordPressed, QUEUE_CHORDS, type Key } from './queue';
-import { reviewsSnoozeMenu, SNOOZE_CHORDS, snoozeChordIndex, snoozeChorded as timeChorded, snoozeMenu, suggestedSnooze } from './snooze';
+import { AUTO_SNOOZE_CHORD, autoSnooze, autoSnoozeIn, reviewsSnoozeMenu, SNOOZE_CHORDS, snoozeChordIndex, snoozeChorded as timeChorded, snoozeMenu, type AutoSnooze } from './snooze';
 import { rememberResumed, resumeAccount, resumedIn } from './start';
 import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
@@ -441,6 +441,8 @@ export interface SessionActions {
    *  it up (board.rs `apply_raise`). */
   raise?: MenuAction;
   snooze?: MenuGroup;
+  /** The auto-snooze choice for this session (snooze.ts `autoSnooze`), shown on its split Snooze button. */
+  autoSnooze?: AutoSnooze;
   /** Snoozes an unsnoozed session until a specific time (e.g. when its account's limit lifts). */
   snoozeUntil?: (until: number) => void;
   /** Quiet, checked while it is: its turns don't wait on you, only what needs you does, until
@@ -664,6 +666,8 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     void seenAhead([s.key], () => ask(true).then((asked) => (asked ? null : Promise.reject(new Error('Not asked'))))).catch(() => can.failed?.(null));
   };
   const ownTerminal = can.ownTerminal && { label: can.ownTerminal.has ? 'Show terminal' : 'New terminal', run: can.ownTerminal.run };
+  const now = Date.now();
+  const auto = s.archived || s.orchestrator ? undefined : autoSnooze(s, lane.pr, now);
   return {
     // One on another device opens on its own Mac (peerfeed.rs `shareable`): Open in main window reads it.
     open: s.openTarget ? { label: openLabel(lane, s, can.terminal), run: () => can.open(lane, s.openTarget) } : undefined,
@@ -717,9 +721,10 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // Kept on the Mac it runs on, so it's first on every device. It joins the top of what waits
     // on you rather than leaving it, so a window working through that stays.
     raise: s.archived ? undefined : { label: s.raised ? 'Back in line' : 'Move to top', run: () => void raiseAhead([s.key], !s.raised).catch((e: unknown) => report.error(errorText(e))) },
-    // On the Mac it runs on, which keeps it, so it's snoozed on every device. The time its limit
-    // lifts (or until its account has room), or its last reply says the work goes on, is offered first.
-    snooze: s.archived || s.orchestrator ? undefined : snoozeMenu([s.key], Date.now(), { until: s.snoozedUntil, forRoom: s.snoozedForRoom, suggested: suggestedSnooze(s, Date.now()), onDone: settle('snoozed'), chords: !!can.keys }),
+    // On the Mac it runs on, which keeps it, so it's snoozed on every device. Auto snooze is
+    // offered first on ⇧⌘H, followed by the manual times.
+    snooze: auto ? snoozeMenu([s.key], now, { until: s.snoozedUntil, forRoom: s.snoozedForRoom, wake: s.snoozedWake, auto, onDone: settle('snoozed'), chords: !!can.keys }) : undefined,
+    autoSnooze: auto,
     snoozeUntil: s.archived || s.orchestrator || s.snoozedUntil ? undefined : (until: number) => settle('snoozed')(snoozeAhead([s.key], until)),
     // Kept on the Mac it runs on too. Quieted, a turn that ended leaves what waits on you, and a
     // window working through that goes on; one that needs you stays.
@@ -1083,18 +1088,22 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
         : undefined,
     unread: unread.length > 0 ? { label: `Mark ${count(unread.length, 'session')} as unread`, run: () => void unreadAhead(keysOf(unread)).catch((e: unknown) => report.error(errorText(e))) } : undefined,
     pin: toArchive.length > 0 ? can.pin : undefined,
-    // Wake now wakes them all, where any is snoozed.
+    // Wake now wakes them all, where any is snoozed. Auto snooze snoozes each by its own duration.
     snooze:
       snooze.length > 0
-        ? snoozeMenu(keysOf(snooze), Date.now(), {
-            label: `Snooze ${count(snooze.length, 'session')}`,
-            until: Math.max(0, ...snooze.map((s) => s.snoozedUntil ?? 0)) || null,
-            onDone: (act) => {
+        ? (() => {
+            const now = Date.now();
+            const onDone = (act: Promise<void>) => {
               can.left?.('snoozed', keysOf(snooze));
               act.catch((e: unknown) => report.error(errorText(e)));
-            },
-            chords: !!can.keys,
-          })
+            };
+            const menu = snoozeMenu(keysOf(snooze), now, { label: `Snooze ${count(snooze.length, 'session')}`, until: Math.max(0, ...snooze.map((s) => s.snoozedUntil ?? 0)) || null, onDone, chords: !!can.keys });
+            const pairs = picked.filter((p) => !p.session.archived && !p.session.orchestrator);
+            const runAuto = () => onDone(Promise.all(pairs.map((p) => { const a = autoSnooze(p.session, p.lane.pr, now); return snoozeAhead([p.session.key], a.until, false, a.wake === 'room', a.wake); })).then(() => undefined));
+            const autoItem = { label: `Auto · Snooze ${count(pairs.length, 'session')}`, run: runAuto, chord: AUTO_SNOOZE_CHORD, auto: true, ...(can.keys ? { accelerator: AUTO_SNOOZE_CHORD } : {}) };
+            menu.items.unshift(autoItem, 'separator');
+            return menu;
+          })()
         : undefined,
     // Moved together, they keep the order they're listed in: the latest moved is first (lanes.ts
     // `byRaise`), so they're moved last to first.
@@ -1460,7 +1469,7 @@ export const KEYS: Partial<Record<keyof SessionActions | keyof LaneActions, stri
  *  to the time its reply suggests, and ⌃⌘ and the letter runs the rest. Closing a session's terminal,
  *  marking it done, which closes it too, and merging have a chord and no letter of their own:
  *  they're not ones to press by mistake. */
-export const CHORDS: typeof KEYS = { seen: QUEUE_CHORDS.seen[0], done: 'Shift+Cmd+E', mergeDone: 'Shift+Cmd+M', unread: 'Ctrl+Cmd+U', pin: 'Ctrl+Cmd+P', raise: 'Ctrl+Cmd+0', archive: 'Ctrl+Cmd+A', rename: 'Ctrl+Cmd+R', close: 'Ctrl+Cmd+W', terminal: TERMINAL_CHORD, ownTerminal: TERMINAL_CHORD };
+export const CHORDS: typeof KEYS = { seen: QUEUE_CHORDS.seen[0], done: 'Shift+Cmd+E', mergeDone: 'Shift+Cmd+M', snooze: AUTO_SNOOZE_CHORD, unread: 'Ctrl+Cmd+U', pin: 'Ctrl+Cmd+P', raise: 'Ctrl+Cmd+0', archive: 'Ctrl+Cmd+A', rename: 'Ctrl+Cmd+R', close: 'Ctrl+Cmd+W', terminal: TERMINAL_CHORD, ownTerminal: TERMINAL_CHORD };
 /** The keys that send the replies suggested for a session (SuggestedReplies.tsx), the first to
  *  the sixth, as the quick panel's ⌘1 to ⌘9 do its rows: from the session's box or the list of
  *  them, and from anywhere in a window whose keyboard works through what waits on you (the notch,
@@ -1536,6 +1545,7 @@ export function chorded(actions: SessionActions, e: Pick<KeyboardEvent, 'key' | 
   const snooze = modsHeld(e, 'Ctrl', 'Cmd') ? snoozeChorded(actions, e.key) : null;
   if (snooze) return snooze;
   const id = Object.keys(CHORDS).find((name) => chordPressed(CHORDS[name as keyof typeof CHORDS] ?? '', e));
+  if (id === 'snooze') return autoSnoozeIn(actions.snooze);
   const it = id ? (actions as unknown as Record<string, Item | undefined>)[id] : undefined;
   return it && !('items' in it) ? it : null;
 }
@@ -1557,6 +1567,8 @@ export interface PrActions {
   review?: MenuGroup;
   /** Snooze review's times (snooze.ts `reviewSnoozeMenu`). */
   snooze?: MenuGroup;
+  /** The auto-snooze choice for this PR (`snooze.ts` `autoPrSnooze`), shown on its split Snooze button. */
+  autoSnooze?: AutoSnooze;
   github: MenuAction;
 }
 
@@ -1564,7 +1576,7 @@ export interface PrActions {
  *  message and goes on; ⌥⌘⏎ comments; ⌃⌘R starts a review (Rename on a session, which a PR has
  *  no name for); ⌃⌘G opens it on GitHub. Asking for changes has no chord: it's not one to press
  *  by mistake. Snoozing has ⌃⌘1 to ⌃⌘7, as a session's does. */
-export const PR_CHORDS: Partial<Record<keyof PrActions, string>> = { approve: 'Cmd+Enter', comment: 'Alt+Cmd+Enter', review: 'Ctrl+Cmd+R', github: 'Ctrl+Cmd+G' };
+export const PR_CHORDS: Partial<Record<keyof PrActions, string>> = { approve: 'Cmd+Enter', comment: 'Alt+Cmd+Enter', snooze: AUTO_SNOOZE_CHORD, review: 'Ctrl+Cmd+R', github: 'Ctrl+Cmd+G' };
 
 /** Which of a PR card's actions a key is the chord of (`PR_CHORDS`, and the snooze digits),
  *  whether or not it applies to the PR now. */
@@ -1574,17 +1586,17 @@ export function prChordOf(e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'c
 }
 
 /** The action a chord runs among a PR card's (`PR_CHORDS`, and the snooze digits), when it
- *  applies to the PR now. Review with runs its first choice. */
+ *  applies to the PR now. Review with runs its first choice; ⇧⌘H runs Auto snooze. */
 export function prChorded(actions: PrActions, e: Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): MenuAction | null {
   const name = prChordOf(e);
-  if (name === 'snooze') return snoozeChorded(actions, e.key);
+  if (name === 'snooze') return modsHeld(e, 'Ctrl', 'Cmd') ? snoozeChorded(actions, e.key) : autoSnoozeIn(actions.snooze);
   const it = name ? actions[name] : undefined;
   if (!it) return null;
   if ('items' in it) {
     const first = it.items.find((x) => x !== 'separator' && !('items' in x));
     return first && first !== 'separator' && !('items' in first) ? first : null;
   }
-  return it;
+  return 'run' in it ? it : null;
 }
 
 /** A menu from a layout: each group's actions that are there (or the window's extras in their

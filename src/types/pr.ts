@@ -2,7 +2,7 @@
 // (src-tauri/src/model.rs), its detail and comments and your review of it (github.rs),
 // Codealong's own reviews (autoreview.rs), and its merge box (prmerge.rs).
 
-import type { Harness } from './session';
+import type { Harness, SnoozeWake } from './session';
 
 export type PrState = 'draft' | 'open' | 'approved' | 'changes' | 'merged' | 'closed';
 /** Whether GitHub would merge an open PR now (its `mergeStateStatus`); `unknown` once it's closed. */
@@ -79,6 +79,8 @@ export interface PrItem {
   /** You snoozed your review until then: it's out of Review requested, the floating bar's
    *  reviews and the mark until the time comes (board.rs, `apply_review_snoozes`). */
   snoozedUntil?: number | null;
+  /** Event that wakes this PR's snooze early before `snoozedUntil` (`SnoozeWake`). */
+  snoozedWake?: SnoozeWake;
   /** Its primary session is told of what happens on it (nudges.rs): turned on for this PR, from
    *  its card or menu or by `codealong pr nudge`, or for every PR of yours by `[pull_requests]
    *  nudge_by_default` unless turned off for this one. Said only while it's open. */

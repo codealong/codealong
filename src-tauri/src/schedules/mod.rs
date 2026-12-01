@@ -1451,7 +1451,7 @@ mod tests {
             requested_by: None,
             requested_at: None,
             reviewers_asked: Vec::new(),
-            snoozed_until: None,
+            snoozed_until: None, snoozed_wake: None,
             nudge: false,
             nudge_by_default: false,
             watched: false,

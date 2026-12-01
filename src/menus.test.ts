@@ -1510,28 +1510,30 @@ describe('actions by name', () => {
     expect(chorded(sessionActions(lane(), session(), base), { key: 'r', code: '', metaKey: true, ctrlKey: true, altKey: false, shiftKey: false })).toBeNull();
   });
 
-  it('snoozes on ⌃⌘1 to ⌃⌘7, one for each of the menu’s times, and shows them there', () => {
+  it('snoozes on ⇧⌘H (Auto) and ⌃⌘1 to ⌃⌘7, one for each of the menu’s times, and shows them there', () => {
     const left: string[] = [];
     const can: SessionCan = { ...base, keys: 'chords', left: (done) => left.push(done) };
     const acts = sessionActions(lane(), session(), can);
     const times = (acts.snooze?.items ?? []).flatMap((i) => (i !== 'separator' && !('items' in i) ? [i] : []));
-    // The times say their chords (5 PM's only while it's offered), and Pick a time… none.
+    // Auto snooze comes first on ⇧⌘H, then the manual times (5 PM's only while offered), and Pick a time… none.
     const chords = times.map((i) => i.accelerator);
-    expect(chords.slice(0, 4)).toEqual(['Ctrl+Cmd+1', 'Ctrl+Cmd+2', 'Ctrl+Cmd+3', 'Ctrl+Cmd+4']);
+    expect(chords.slice(0, 5)).toEqual(['Shift+Cmd+H', 'Ctrl+Cmd+1', 'Ctrl+Cmd+2', 'Ctrl+Cmd+3', 'Ctrl+Cmd+4']);
     expect(chords.slice(-3)).toEqual(['Ctrl+Cmd+6', 'Ctrl+Cmd+7', undefined]);
     const press = (key: string, ctrl = true) => chorded(acts, { key, code: '', metaKey: true, ctrlKey: ctrl, altKey: false, shiftKey: false });
-    expect(press('1')).toBe(times[0]);
+    expect(chorded(acts, { key: 'h', code: 'KeyH', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true })).toBe(times[0]);
+    expect(press('1')).toBe(times[1]);
     expect(press('7')).toBe(times[times.length - 2]);
-    // ⌘1 opens things, and ⌃⌘8 is the time its reply suggests, which this one has none of.
+    // ⌘1 opens things, and ⌃⌘8 aliases the top Auto snooze item.
     expect(press('1', false)).toBeNull();
-    expect(press('8')).toBeNull();
+    expect(press('8')).toBe(times[0]);
     setPlatform('linux');
     try {
-      expect(chorded(acts, { key: '3', code: 'Digit3', metaKey: false, ctrlKey: true, altKey: true, shiftKey: false })).toBe(times[2]);
+      expect(chorded(acts, { key: '3', code: 'Digit3', metaKey: false, ctrlKey: true, altKey: true, shiftKey: false })).toBe(times[3]);
+      expect(chorded(acts, { key: 'h', code: 'KeyH', metaKey: false, ctrlKey: true, altKey: false, shiftKey: true })).toBe(times[0]);
     } finally {
       setPlatform(null);
     }
-    expect(keyed(acts, '2', true)).toEqual({ id: 'snooze', action: times[1] });
+    expect(keyed(acts, '2', true)).toEqual({ id: 'snooze', action: times[2] });
     expect(keyed(acts, '2')).toBeNull();
     expect(chordLetter('3')).toBe(true);
     expect(chordLetter('8')).toBe(true);
@@ -1544,36 +1546,38 @@ describe('actions by name', () => {
     expect(chorded(sessionActions(lane(), { ...session(), archived: true }, can), { key: '1', code: '', metaKey: true, ctrlKey: true, altKey: false, shiftKey: false })).toBeNull();
   });
 
-  it('offers a snooze until the time its reply says the work goes on, first in the menu and on ⌃⌘8', () => {
+  it('offers a snooze until the time its reply says the work goes on, first in the menu and on ⇧⌘H (and ⌃⌘8)', () => {
     const left: string[] = [];
     const can: SessionCan = { ...base, keys: 'chords', left: (done) => left.push(done) };
     const until = Date.now() + 3 * 24 * 3_600_000;
     const waits = { ...session(), insight: { waitsUntil: until } };
-    const press = (acts: ReturnType<typeof sessionActions>) => chorded(acts, { key: '8', code: '', metaKey: true, ctrlKey: true, altKey: false, shiftKey: false });
+    const pressAuto = (acts: ReturnType<typeof sessionActions>) => chorded(acts, { key: 'h', code: 'KeyH', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true });
+    const pressLegacy = (acts: ReturnType<typeof sessionActions>) => chorded(acts, { key: '8', code: '', metaKey: true, ctrlKey: true, altKey: false, shiftKey: false });
     const acts = sessionActions(lane(), waits, can);
     const [first, rule] = acts.snooze?.items ?? [];
-    expect(first !== 'separator' && first.label).toMatch(/^Until .+, as Jev read its reply$/);
-    expect(first !== 'separator' && !('items' in first) && first.accelerator).toBe('Ctrl+Cmd+8');
+    expect(first !== 'separator' && first.label).toMatch(/^Auto · Until /);
+    expect(first !== 'separator' && !('items' in first) && first.accelerator).toBe('Shift+Cmd+H');
     expect(rule).toBe('separator');
-    expect(press(acts)).toBe(first);
+    expect(pressAuto(acts)).toBe(first);
+    expect(pressLegacy(acts)).toBe(first);
     expect(keyed(acts, '8', true)).toEqual({ id: 'snooze', action: first });
     // It leaves what waits on you as any snooze does.
-    press(acts)?.run();
+    pressAuto(acts)?.run();
     expect(left).toEqual(['snoozed']);
-    // Snoozed already, or archived, nothing is suggested.
-    expect(press(sessionActions(lane(), { ...waits, snoozedUntil: until - 1000 }, can))).toBeNull();
-    expect(press(sessionActions(lane(), { ...waits, archived: true }, can))).toBeNull();
+    // Archived, nothing can be snoozed.
+    expect(pressAuto(sessionActions(lane(), { ...waits, archived: true }, can))).toBeNull();
   });
 
-  it('offers a snooze until its usage limit lifts, first in the menu and on ⌃⌘8', () => {
+  it('offers a snooze until its usage limit lifts, first in the menu and on ⇧⌘H (and ⌃⌘8)', () => {
     const left: string[] = [];
     const can: SessionCan = { ...base, keys: 'chords', left: (done) => left.push(done) };
     const lifts = Date.now() + 5 * 3_600_000;
     const stopped = { ...session(), status: 'error' as const, limit: { meter: 'week', resetsAt: lifts, at: Date.now() - 60_000, moveTo: null, continues: true } };
     const acts = sessionActions(lane(), stopped, can);
     const [first] = acts.snooze?.items ?? [];
-    expect(first !== 'separator' && first.label).toMatch(/^Until .+, when its limit lifts$/);
-    const pressed = chorded(acts, { key: '8', code: '', metaKey: true, ctrlKey: true, altKey: false, shiftKey: false });
+    expect(first !== 'separator' && first.label).toMatch(/^Auto · Until /);
+    expect(acts.autoSnooze?.why).toBe('when its limit lifts');
+    const pressed = chorded(acts, { key: 'h', code: 'KeyH', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true });
     expect(pressed).toBe(first);
     pressed?.run();
     expect(left).toEqual(['snoozed']);

@@ -290,8 +290,29 @@ pub fn apply_review_snoozes(prs: &mut [PrItem], snoozes: &[Snooze], now: i64) {
         return;
     }
     for p in prs.iter_mut().filter(|p| (p.review_requested || p.waits_to_merge) && p.state.is_open()) {
-        p.snoozed_until = snoozes.iter().find(|z| z.key == p.key && z.until > now).map(|z| z.until);
+        if let Some(z) = snoozes.iter().find(|z| z.key == p.key && z.until > now) {
+            p.snoozed_until = Some(z.until);
+            p.snoozed_wake = z.wake_on();
+        } else {
+            p.snoozed_until = None;
+            p.snoozed_wake = None;
+        }
     }
+}
+
+/// The PRs of `snoozed`, snoozed until an event (`Snooze::wake_on`) and not back yet, whose event
+/// has happened: pending CI checks finished, or new activity landed on the PR.
+pub fn review_snoozes_woken(prs: &[PrItem], snoozed: &[Snooze], now: i64) -> Vec<String> {
+    let woke = |z: &Snooze| -> bool {
+        let Some(wake) = z.wake_on() else { return false };
+        let Some(p) = prs.iter().find(|p| p.key == z.key) else { return false };
+        match wake {
+            SnoozeWake::ChecksDone => checks_finished(p.state, &p.checks),
+            SnoozeWake::PrActivity => !p.state.is_open() || p.updated_at > z.at,
+            SnoozeWake::Room | SnoozeWake::TurnDone => false,
+        }
+    };
+    snoozed.iter().filter(|z| z.until > now && woke(z)).map(|z| z.key.clone()).collect()
 }
 
 /// The repos whose PRs are read, one GitHub query each: those with a worktree on a branch other
@@ -464,7 +485,7 @@ pub(super) fn pr_item(lanes: &[Lane], owners: &HashMap<&Path, &[String]>, slug: 
         requested_by,
         requested_at,
         reviewers_asked: p.reviewers_asked.clone(),
-        snoozed_until: None,
+        snoozed_until: None, snoozed_wake: None,
         nudge,
         nudge_by_default: nudge && !by_hand,
         watched,

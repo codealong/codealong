@@ -5,13 +5,13 @@
 // (menus.ts `sessionsActions`), and each acts on the ones it applies to: a button says how many
 // where that's fewer than all.
 
-import { below, showContextMenu } from '../contextMenu';
 import { count } from '../format';
 import { CHORDS, chordSigns, type SessionsActions } from '../menus';
 import { FinishedChip } from './InsightBits';
 import { PickKeys, PickList, PickPanel, PickRow } from './PickPanel';
 import { AccountLabel, SessionGlyph, STATUS_WORD, WorktreeChip } from './primitives';
-import { Hotkey, snoozeKeys, snoozeRange } from './SessionPanel';
+import { autoSnoozeIn, AUTO_SNOOZE_CHORD } from '../snooze';
+import { Hotkey, SplitHotkey, snoozeKeys } from './SessionPanel';
 import type { SessionItem } from './SessionsView';
 
 interface SessionPickPanelProps {
@@ -56,13 +56,23 @@ export function SessionPickPanel({ items, actions, onShow, onLeaveOut, onMoreMen
             title={done ? `${done.label}: each closes where Codealong can close it, and is marked seen and archived` : 'They’re archived already'}
             run={done && (() => done.run())}
           />
-          {/* A menu that didn't pop up leaves nothing half done, and the snooze keys beside it still work. */}
-          <Hotkey
-            label={`Snooze${some('snooze')}`}
-            keys={snoozeRange()}
-            title={snooze ? `${snooze.label}: they wait apart until their time comes. ${snoozeKeys(snooze)}` : 'None of them can be snoozed'}
-            run={snooze && ((el) => void showContextMenu(snooze.items, below(el)).catch(() => {}))}
-          />
+          {/* Primary click auto-snoozes each selected session; chevron opens shared times. */}
+          {(() => {
+            const auto = autoSnoozeIn(snooze);
+            return auto && snooze ? (
+              <SplitHotkey
+                label={`Snooze${some('snooze')}`}
+                hint="auto"
+                keys={chordSigns(AUTO_SNOOZE_CHORD)}
+                title={`Auto snooze ${snooze.label.slice(7)}: each snoozes for its own best duration (${chordSigns(AUTO_SNOOZE_CHORD)})`}
+                menuTitle={`More snooze times. ${snoozeKeys(snooze)}`}
+                run={() => auto.run()}
+                menu={snooze.items}
+              />
+            ) : (
+              <Hotkey label={`Snooze${some('snooze')}`} keys={chordSigns(AUTO_SNOOZE_CHORD)} title="None of them can be snoozed" run={undefined} />
+            );
+          })()}
           <Hotkey label={`Close${some('close')}`} keys={sign('close')} title={close ? `${close.label}: the conversations stay, to go on with later` : 'None of them has a terminal of its own to close'} run={close && (() => close.run())} />
           <Hotkey
             label={`${archive?.label.startsWith('Unarchive') ? 'Unarchive' : 'Archive'}${some('archive')}`}

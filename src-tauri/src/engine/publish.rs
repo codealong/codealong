@@ -297,8 +297,9 @@ impl Engine {
         self.forget_spent_agent_seen(&board);
         self.forget_spent_aside(&board);
         self.wake_called_back(&board);
-        // Rare too: a session snoozed until its account has room, which has it again.
-        if self.wake_with_room(&board) {
+        // Rare too: a session or PR snoozed until an event (room back, CI finished, PR activity,
+        // turn ended) whose event has happened.
+        if self.wake_events(&board) {
             board = self.compose();
         }
         self.jev_look(&board);

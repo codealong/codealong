@@ -4,7 +4,7 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, Answers, AtLogin, Attachment, BarFeed, BarNote, Board, CalendarStatus, ChromeProfile, CloseOutcome, Config, ConfigView, DesktopFeed, DesktopPinned, DeviceFound, DevicesView, EditorIcon, ExperimentReport, FolderLook, FoundAccount, Harness, HarnessSchedule, Hearing, HearingStatus, HostedStream, KeptMeeting, MeetingAhead, MeetingFiles, IdlePlan, JevReport, LabelColor, Lane, LineageFeed, ListenAsk, ListeningTail, MarkdownRead, MergeBox, MergeOp, ModeSwitched, Notice, PathKind, PeekOpen, PeekShown, Pending, Profile, PointerProbe, PrAt, PrDetail, PrItem, ResetUsed, ResumeIn, Reviewed, Route, RouteNote, ScheduleOp, ScheduleTimes, Sent, SentState, Session, SessionSpent, Since, SetupView, ShortcutStatus, Side, SideKept, SkillsListed, StalePlan, StaleOutcome, Started, StartOptions, StartPlace, StartSpec, Talk, Talked, TerminalFrame, TerminalGlance, TerminalInput, TerminalSize, TerminalTheme, TextFound, Theme, TodoSuggested, TokenReport, Training, TranscriptPage, Unqueued, UpdateView, Verdict, Way, WrittenReview, YourReview } from './types';
+import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, Answers, AtLogin, Attachment, BarFeed, BarNote, Board, CalendarStatus, ChromeProfile, CloseOutcome, Config, ConfigView, DesktopFeed, DesktopPinned, DeviceFound, DevicesView, EditorIcon, ExperimentReport, FolderLook, FoundAccount, Harness, HarnessSchedule, Hearing, HearingStatus, HostedStream, KeptMeeting, MeetingAhead, MeetingFiles, IdlePlan, JevReport, LabelColor, Lane, LineageFeed, ListenAsk, ListeningTail, MarkdownRead, MergeBox, MergeOp, ModeSwitched, Notice, PathKind, PeekOpen, PeekShown, Pending, Profile, PointerProbe, PrAt, PrDetail, PrItem, ResetUsed, ResumeIn, Reviewed, Route, RouteNote, ScheduleOp, ScheduleTimes, Sent, SentState, Session, SessionSpent, Since, SetupView, ShortcutStatus, Side, SideKept, SkillsListed, SnoozeWake, StalePlan, StaleOutcome, Started, StartOptions, StartPlace, StartSpec, Talk, Talked, TerminalFrame, TerminalGlance, TerminalInput, TerminalSize, TerminalTheme, TextFound, Theme, TodoSuggested, TokenReport, Training, TranscriptPage, Unqueued, UpdateView, Verdict, Way, WrittenReview, YourReview } from './types';
 import type { PrTab } from './agentReview';
 import type { ListenAsked } from './listening';
 import type { AgentTask } from './agentTasks';
@@ -136,12 +136,14 @@ export async function markUnread(keys: string[]): Promise<number | null> {
 }
 
 /** Snoozes sessions until `until` (ms since the epoch), or wakes them now with null, each on the
- *  device it's on; with `room`, until each one's account has room again, `until` at the latest
- *  (board::room_back). Returns the time of the board that shows it, as `markSeen` does, and rejects
- *  with why when a device didn't; windows snooze through ahead.ts. */
-export async function snoozeSessions(keys: string[], until: number | null, room = false): Promise<number | null> {
+ *  device it's on; with `wake` (or legacy `room`), wakes early when that event happens, `until` at
+ *  the latest. Returns the time of the board that shows it, as `markSeen` does, and rejects with
+ *  why when a device didn't; windows snooze through ahead.ts. */
+export async function snoozeSessions(keys: string[], until: number | null, room = false, wake?: SnoozeWake): Promise<number | null> {
   if (!inTauri || keys.length === 0) return null;
-  return (await invoke<number | null>('snooze_sessions', { keys, until, ...(room && { room }) })) ?? null;
+  const wakeOn = wake ?? (room ? 'room' : undefined);
+  const forRoom = room || wakeOn === 'room';
+  return (await invoke<number | null>('snooze_sessions', { keys, until, ...(forRoom && { room: true }), ...(wakeOn && { wake: wakeOn }) })) ?? null;
 }
 
 /** Sets sessions that need you aside until their side conversations answer, each on the device
@@ -209,9 +211,9 @@ export async function setPrPrimary(key: string, session: string): Promise<void> 
   await invoke('set_pr_primary', { key, session });
 }
 
-export async function snoozeReviews(keys: string[], until: number | null): Promise<number | null> {
+export async function snoozeReviews(keys: string[], until: number | null, wake?: SnoozeWake): Promise<number | null> {
   if (!inTauri || keys.length === 0) return null;
-  return (await invoke<number | null>('snooze_reviews', { keys, until })) ?? null;
+  return (await invoke<number | null>('snooze_reviews', { keys, until, ...(wake && { wake }) })) ?? null;
 }
 
 export async function refresh(): Promise<void> {

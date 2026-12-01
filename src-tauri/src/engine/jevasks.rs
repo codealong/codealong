@@ -179,15 +179,15 @@ impl Engine {
             let Some((kind, signature)) = crate::insights::ask(s, now) else { continue };
             let id = format!("insight:{signature}|{}", s.key);
             if asks.len() < PER_BOARD && self.insights.wants(&s.key, &signature, now) && !self.jev_pending.contains(&id) {
-                let body = crate::insights::request(s, kind, decider.model(), None);
+                let body = crate::insights::request_with_pr(s, lane.pr.as_ref(), kind, decider.model(), None);
                 // An approval is judged by the whole call, which its harness may take a slow read
                 // to show (OpenCode's over HTTP): read on the worker's thread, never on this one.
                 let fill: Option<Box<dyn FnOnce(&mut serde_json::Value) + Send>> = match kind {
                     crate::insights::Kind::Approval => {
-                        let (s, account, model) = (s.clone(), self.cfg.accounts.iter().find(|a| a.name == s.account).cloned(), decider.model().to_string());
+                        let (s, pr, account, model) = (s.clone(), lane.pr.clone(), self.cfg.accounts.iter().find(|a| a.name == s.account).cloned(), decider.model().to_string());
                         Some(Box::new(move |body: &mut serde_json::Value| {
                             if let Some(waiting) = Self::waiting_call(&s, account.as_ref()) {
-                                *body = crate::insights::request(&s, crate::insights::Kind::Approval, &model, Some(&waiting));
+                                *body = crate::insights::request_with_pr(&s, pr.as_ref(), crate::insights::Kind::Approval, &model, Some(&waiting));
                             }
                         }))
                     }

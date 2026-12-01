@@ -5,7 +5,7 @@ import { CYCLE_VIEW_CHORDS, REORDER_CHORDS, VIEW_CHORDS } from './mainKeys';
 import { appKeyInTerminal, capsSaid, chordKeys, chordPressed, chordSigns, cmd, contextPress, ctrl, emacsCtrl, held, keysIn, keysSaid, parseChord, platform, platformChord, setPlatform, terminalClipboard, writeChord } from './platform';
 import { AWAY_CHORD, QUEUE_CHORDS } from './queue';
 import { RELOAD_CHORD } from './reload';
-import { SNOOZE_CHORDS, SUGGESTED_CHORD } from './snooze';
+import { AUTO_SNOOZE_CHORD, SNOOZE_CHORDS, SUGGESTED_CHORD } from './snooze';
 import { CALMER_CHORD } from './machineLoad';
 
 afterEach(() => setPlatform(null));
@@ -26,6 +26,7 @@ const APP_CHORDS = [
   ...SUGGESTION_CHORDS,
   ...PROJECT_CHORDS,
   ...SNOOZE_CHORDS,
+  AUTO_SNOOZE_CHORD,
   SUGGESTED_CHORD,
   ...Object.values(VIEW_CHORDS),
   AWAY_CHORD,

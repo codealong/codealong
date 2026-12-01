@@ -121,7 +121,7 @@ pub fn quiet_orchestrator(s: &mut Session) {
         s.excerpt = Some(NOTHING_NEW.to_string());
     }
     if let Some(i) = s.insight.as_mut() {
-        (i.asks_you, i.ending, i.landing, i.finished, i.waits_until) = (None, None, None, None, None);
+        (i.asks_you, i.ending, i.landing, i.finished, i.waits_until, i.snooze_for, i.snooze_for_p) = (None, None, None, None, None, None, None);
     }
     s.settle_need();
 }
@@ -410,8 +410,10 @@ pub fn apply_snooze(s: &mut Session, snooze: Option<&Snooze>, seen_at: i64, now:
         return;
     }
     if now < z.until {
+        let wake = z.wake_on();
         s.snoozed_until = Some(z.until);
-        s.snoozed_for_room = z.room;
+        s.snoozed_for_room = wake == Some(SnoozeWake::Room);
+        s.snoozed_wake = wake;
     } else if seen_at < z.until && matches!(s.status, Status::Idle | Status::Stopped) {
         s.status = Status::Unread;
         s.status_since = Some(z.until);
@@ -452,14 +454,43 @@ pub fn room_back(s: &Session, account: &[&Session], usage: Option<&Usage>, now: 
 /// The sessions of `snoozed`, snoozed until their accounts have room and not back yet, whose room
 /// is back on `board` (`room_back`), each read against its account's sessions and usage on this
 /// Mac: the engine wakes them, as their time coming would.
+#[cfg(test)]
 pub fn snoozes_with_room(board: &Board, snoozed: &[Snooze], now: i64) -> Vec<String> {
-    let here: Vec<&Session> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).collect();
-    let back = |z: &Snooze| {
-        let Some(s) = here.iter().find(|s| s.key == z.key) else { return false };
-        let account: Vec<&Session> = here.iter().copied().filter(|o| o.account == s.account && o.key != s.key).collect();
-        room_back(s, &account, board.usage.iter().find(|u| u.account == s.account), now)
+    snoozes_woken(board, snoozed, now).into_iter().filter(|k| snoozed.iter().any(|z| z.key == *k && z.wake_on() == Some(SnoozeWake::Room))).collect()
+}
+
+/// Whether `pr` has finished pending checks (no checks still pending, and at least one passed or
+/// failed, or the PR is no longer open).
+pub fn checks_finished(state: PrState, checks: &Checks) -> bool {
+    !state.is_open() || (checks.pending == 0 && (checks.passed > 0 || checks.failed > 0))
+}
+
+/// The sessions of `snoozed`, snoozed until an event (`Snooze::wake_on`) and not back yet, whose
+/// event has happened on `board`: room back on its account, pending CI checks finished on its PR,
+/// new activity on its PR, or its running turn ended. The engine wakes them, as their time coming
+/// would.
+pub fn snoozes_woken(board: &Board, snoozed: &[Snooze], now: i64) -> Vec<String> {
+    let here: Vec<(&Lane, &Session)> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| l.sessions.iter().map(move |s| (l, s))).collect();
+    let woke = |z: &Snooze| -> bool {
+        let Some(wake) = z.wake_on() else { return false };
+        let Some((lane, s)) = here.iter().find(|(_, s)| s.key == z.key).copied() else { return false };
+        let pr_info = board
+            .prs
+            .iter()
+            .find(|p| p.sessions.iter().any(|ps| ps.key == s.key))
+            .map(|p| (p.state, &p.checks, p.updated_at))
+            .or_else(|| lane.pr.as_ref().map(|p| (p.state, &p.checks, p.updated_at)));
+        match wake {
+            SnoozeWake::Room => {
+                let account: Vec<&Session> = here.iter().map(|(_, s)| *s).filter(|o| o.account == s.account && o.key != s.key).collect();
+                room_back(s, &account, board.usage.iter().find(|u| u.account == s.account), now)
+            }
+            SnoozeWake::ChecksDone => pr_info.is_some_and(|(state, checks, _)| checks_finished(state, checks)),
+            SnoozeWake::PrActivity => pr_info.is_some_and(|(state, _, updated)| !state.is_open() || updated > z.at),
+            SnoozeWake::TurnDone => s.status != Status::Working && (s.turn_ended.is_some_and(|t| t > z.at) || s.last_activity > z.at),
+        }
     };
-    snoozed.iter().filter(|z| z.room && z.until > now && back(z)).map(|z| z.key.clone()).collect()
+    snoozed.iter().filter(|z| z.until > now && woke(z)).map(|z| z.key.clone()).collect()
 }
 
 /// Whether a turn a session took without you since it was snoozed at `at` (a scheduled wakeup or
@@ -870,7 +901,7 @@ mod tests {
     fn a_snooze_keeps_a_session_off_until_its_time_then_brings_it_back() {
         const MIN: i64 = 60_000;
         let a = acct("claude2");
-        let z = Snooze { key: "k".into(), at: NOW - 10 * MIN, until: NOW + 50 * MIN, room: false };
+        let z = Snooze { key: "k".into(), at: NOW - 10 * MIN, until: NOW + 50 * MIN, room: false , wake: None};
         let unread = claude_session(&a, Some(&reg("idle", NOW - 20 * MIN)), Some(&tr()), NOW - 30 * MIN, NOW, &Quiet::default()).unwrap();
         assert_eq!(unread.status, Status::Unread);
         assert!(unread.last_prompt_at < z.at);
@@ -1037,7 +1068,7 @@ mod tests {
         apply_unread(&mut marked, Some(&UnreadMark { key: ended.key.clone(), at: NOW - 5 * MIN }), NOW - 30 * MIN);
         assert_eq!(marked.status, Status::Unread);
         let mut woke = quiet(&ended);
-        apply_snooze(&mut woke, Some(&Snooze { key: ended.key.clone(), at: NOW - 15 * MIN, until: NOW - MIN, room: false }), NOW - 30 * MIN, NOW);
+        apply_snooze(&mut woke, Some(&Snooze { key: ended.key.clone(), at: NOW - 15 * MIN, until: NOW - MIN, room: false , wake: None}), NOW - 30 * MIN, NOW);
         assert_eq!(woke.status, Status::Unread);
     }
 
@@ -1918,7 +1949,7 @@ mod tests {
         const MIN: i64 = 60_000;
         let limit = SessionLimit { meter: Some("week".into()), resets_at: Some(NOW + 180 * MIN), spend_capped: true, at: NOW - 10 * MIN, ..SessionLimit::default() };
         let limited = |key: &str| Session { status: Status::Error, limit: Some(limit.clone()), ..crate::fixtures::session(key) };
-        let snooze = |key: &str, room: bool| Snooze { key: key.into(), at: NOW - 5 * MIN, until: NOW + 180 * MIN, room };
+        let snooze = |key: &str, room: bool| Snooze { key: key.into(), at: NOW - 5 * MIN, until: NOW + 180 * MIN, room, wake: None };
         let snoozed = [snooze("a", true), snooze("b", false), Snooze { until: NOW - MIN, ..snooze("c", true) }];
         let board = |usage: Vec<Usage>| Board { lanes: vec![crate::fixtures::lane("/r", vec![limited("a"), limited("b"), limited("c")])], usage, ..Board::default() };
         let full = vec![meter("week", 100.0)];
@@ -1932,5 +1963,38 @@ mod tests {
         let mut timed = limited("b");
         apply_snooze(&mut timed, Some(&snoozed[1]), 0, NOW);
         assert_eq!((timed.snoozed_until, timed.snoozed_for_room), (Some(NOW + 180 * MIN), false));
+    }
+
+    #[test]
+    fn event_snoozes_wake_on_checks_pr_activity_and_turn_done() {
+        const MIN: i64 = 60_000;
+        let pr = |pending: u32, passed: u32, updated_at: i64| Pr {
+            number: 9, title: "Fix".into(), url: String::new(), state: PrState::Open,
+            checks: Checks { passed, failed: 0, pending, skipped: 0, failing: vec![] },
+            merge: Merge::Clean, updated_at, merged_at: None, closed_at: None, stale_approval: None,
+        };
+        let mut s_ci = crate::fixtures::session("ci");
+        s_ci.status = Status::Unread;
+        let mut s_pr = crate::fixtures::session("pr");
+        s_pr.status = Status::Unread;
+        let mut s_turn = crate::fixtures::session("turn");
+        s_turn.status = Status::Working;
+        let mut lane = crate::fixtures::lane("/r", vec![s_ci, s_pr, s_turn]);
+        lane.pr = Some(pr(1, 2, NOW - 10 * MIN));
+        let snoozed = [
+            Snooze { key: "ci".into(), at: NOW - 5 * MIN, until: NOW + 30 * MIN, room: false, wake: Some(SnoozeWake::ChecksDone) },
+            Snooze { key: "pr".into(), at: NOW - 5 * MIN, until: NOW + 180 * MIN, room: false, wake: Some(SnoozeWake::PrActivity) },
+            Snooze { key: "turn".into(), at: NOW - 5 * MIN, until: NOW + 30 * MIN, room: false, wake: Some(SnoozeWake::TurnDone) },
+        ];
+        // None has happened yet.
+        let b0 = Board { lanes: vec![lane.clone()], ..Board::default() };
+        assert!(snoozes_woken(&b0, &snoozed, NOW).is_empty());
+
+        // Checks finish, PR updates, and turn ends.
+        lane.pr = Some(pr(0, 3, NOW - MIN));
+        lane.sessions[2].status = Status::Unread;
+        lane.sessions[2].turn_ended = Some(NOW - MIN);
+        let b1 = Board { lanes: vec![lane], ..Board::default() };
+        assert_eq!(snoozes_woken(&b1, &snoozed, NOW), ["ci", "pr", "turn"]);
     }
 }

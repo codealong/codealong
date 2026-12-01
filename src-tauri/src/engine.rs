@@ -157,13 +157,13 @@ pub enum Msg {
     AgentSeen(String, AgentSeen, Sender<i64>),
     /// Sessions snoozed until then, or woken now with none. The reply is the time of the board
     /// that shows it, published at once.
-    Snooze(Vec<String>, Option<i64>, bool, Sender<i64>),
+    Snooze(Vec<String>, Option<i64>, Option<crate::model::SnoozeWake>, Sender<i64>),
     /// Sessions that need you set aside until their side conversations answer. The reply is the
     /// time of the board that shows it, published at once.
     Aside(Vec<String>, Sender<i64>),
     /// Reviews asked of you snoozed until then, by PR key, or woken now with none. The reply is
     /// the time of the board that shows it, published at once.
-    SnoozeReviews(Vec<String>, Option<i64>, Sender<i64>),
+    SnoozeReviews(Vec<String>, Option<i64>, Option<crate::model::SnoozeWake>, Sender<i64>),
     /// Sessions quieted, or made heard again. The reply is the time of the board that shows it,
     /// published at once.
     Quiet(Vec<String>, bool, Sender<i64>),
@@ -1194,17 +1194,13 @@ impl Engine {
                     self.publish_for("agent seen");
                     let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
                 }
-                Ok(Msg::Snooze(keys, until, room, reply)) => {
+                Ok(Msg::Snooze(keys, until, wake, reply)) => {
                     let now = now_ms();
                     for k in keys {
                         match until {
                             // Snoozed, it's no longer first: the two are opposites.
                             Some(until) if until > now => {
-                                if room {
-                                    self.seen.snooze_for_room(&k, now, until);
-                                } else {
-                                    self.seen.snooze(&k, now, until);
-                                }
+                                self.seen.snooze_with_wake(&k, now, until, wake);
                                 self.seen.lower(&k, now, true);
                             }
                             _ => self.seen.wake(&k, now),
@@ -1224,11 +1220,11 @@ impl Engine {
                     self.publish_for("set aside");
                     let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
                 }
-                Ok(Msg::SnoozeReviews(keys, until, reply)) => {
+                Ok(Msg::SnoozeReviews(keys, until, wake, reply)) => {
                     let now = now_ms();
                     for k in keys {
                         match until {
-                            Some(until) if until > now => self.seen.snooze_review(&k, now, until),
+                            Some(until) if until > now => self.seen.snooze_review_with_wake(&k, now, until, wake),
                             _ => self.seen.wake_review(&k, now),
                         }
                     }

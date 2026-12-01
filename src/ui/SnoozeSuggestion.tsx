@@ -12,7 +12,7 @@
 
 import type { MenuGroup } from '../contextMenu';
 import { chordKeys, chordSigns } from '../menus';
-import { SUGGESTED_CHORD, suggestedIn, suggestedSnooze, suggestedWhy, untilWords } from '../snooze';
+import { AUTO_SNOOZE_CHORD, suggestedIn, suggestedSnooze, suggestedWhy, untilWords } from '../snooze';
 import type { Session } from '../types';
 import { Icon, Kbd } from './primitives';
 
@@ -37,13 +37,13 @@ export function SnoozeSuggestion({ session, snooze, now }: Props) {
         <button
           type="button"
           className="ca-suggest-reply"
-          title={`Snooze it until ${when}, ${suggestedWhy(suggested)}: it leaves what waits on you until then (${chordSigns(SUGGESTED_CHORD)}).`}
-          aria-keyshortcuts={SUGGESTED_CHORD.replace('Cmd', 'Meta')}
+          title={`Snooze it until ${when}, ${suggestedWhy(suggested)}: it leaves what waits on you until then (${chordSigns(AUTO_SNOOZE_CHORD)}).`}
+          aria-keyshortcuts={AUTO_SNOOZE_CHORD.replace('Cmd', 'Meta')}
           onClick={() => action.run()}
         >
           <Icon name="zzz" size={13} />
           <span className="ca-suggest-text">Snooze until {when}</span>
-          <Kbd keys={chordKeys(SUGGESTED_CHORD)} />
+          <Kbd keys={chordKeys(AUTO_SNOOZE_CHORD)} />
         </button>
       </div>
     </div>

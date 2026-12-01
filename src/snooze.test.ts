@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { snoozeAhead } from './ahead';
-import { askWords, limitSnoozeTitle, reviewSnoozeMenu, snoozeChoices, snoozeChorded, snoozedWords, snoozeMenu, suggestedIn, suggestedSnooze, suggestedWhy, untilWords } from './snooze';
+import { askWords, AUTO_SNOOZE_CHORD, autoPrSnooze, autoSnooze, autoSnoozeIn, limitSnoozeTitle, reviewSnoozeMenu, snoozeChoices, snoozeChorded, snoozedWords, snoozeMenu, suggestedIn, suggestedSnooze, suggestedWhy, untilWords } from './snooze';
 import type { MenuAction, MenuGroup } from './contextMenu';
 
 // What a menu's time asks for, without an engine to ask.
@@ -149,10 +149,10 @@ describe('snooze', () => {
     expect(labels(menu)[0]).toBe('Until it has room');
     expect(snoozeChorded(menu, '8')?.label).toBe('Until it has room');
     snoozeChorded(menu, '8')?.run();
-    expect(snoozeAhead).toHaveBeenLastCalledWith(['k'], lifts, false, true);
+    expect(snoozeAhead).toHaveBeenLastCalledWith(['k'], lifts, false, true, 'room');
     // A time of the menu's own is a plain snooze.
     snoozeChorded(menu, '1')?.run();
-    expect(snoozeAhead).toHaveBeenLastCalledWith(['k'], at(28, 14, 25), false, false);
+    expect(snoozeAhead).toHaveBeenLastCalledWith(['k'], at(28, 14, 25), false, false, undefined);
     // Snoozed so, it says so in place of its time.
     expect(labels(snoozeMenu(['k'], NOW, { onDone: () => {}, until: lifts, forRoom: true }))).toContain('Wake now');
     expect(snoozeMenu(['k'], NOW, { onDone: () => {}, until: lifts, forRoom: true }).label).toBe('Snoozed until it has room');
@@ -171,9 +171,10 @@ describe('snooze', () => {
     expect(labels(menu).slice(0, 3)).toEqual(['Until Thu 9 AM, as Orchestrator read its reply', '-', 'For 15 minutes']);
     expect(labels(menu)).toHaveLength(10);
     const first = menu.items[0] as MenuAction;
-    expect(first.accelerator).toBe('Ctrl+Cmd+8');
+    expect(first.accelerator).toBe(AUTO_SNOOZE_CHORD);
     expect(snoozeChorded(menu, '8')).toBe(first);
     expect(suggestedIn(menu)).toBe(first);
+    expect(autoSnoozeIn(menu)).toBe(first);
     // The times keep their own chords.
     expect(snoozeChorded(menu, '1')?.label).toBe('For 15 minutes');
     // None suggested: its chord picks nothing, and there's nothing to offer by itself.
@@ -183,18 +184,62 @@ describe('snooze', () => {
     expect(suggestedIn(undefined)).toBeNull();
   });
 
-  it('names a review’s snooze as the review’s, with the same times', () => {
+  it('names a review’s snooze as the review’s, with Auto snooze first and the same times', () => {
     const onDone = () => {};
-    const pr = { key: 'o/r#12', reviewRequested: true, state: 'open' as const, snoozedUntil: null };
-    const fresh = reviewSnoozeMenu(pr, NOW, onDone);
+    const pr = { key: 'o/r#12', number: 12, reviewRequested: true, state: 'open' as const, snoozedUntil: null };
+    const fresh = reviewSnoozeMenu(pr, NOW, onDone, true);
     expect(fresh?.label).toBe('Snooze review');
-    expect(labels(fresh)).toHaveLength(8);
+    expect(labels(fresh).slice(0, 2)).toEqual(['Auto · For 1 hour', '-']);
+    expect((fresh?.items[0] as MenuAction).accelerator).toBe(AUTO_SNOOZE_CHORD);
+    expect(labels(fresh)).toHaveLength(10);
     const snoozed = reviewSnoozeMenu({ ...pr, snoozedUntil: at(29, 9) }, NOW, onDone);
     expect(snoozed?.label).toBe('Review snoozed until tomorrow 9 AM');
     expect(labels(snoozed).slice(-1)).toEqual(['Wake now']);
+    // Event-driven PR snooze words.
+    expect(reviewSnoozeMenu({ ...pr, snoozedUntil: at(28, 14, 40), snoozedWake: 'checks-done' }, NOW, onDone)?.label).toBe('Review snoozed until CI finishes');
     // Only a review that waits on you snoozes.
     expect(reviewSnoozeMenu({ ...pr, reviewRequested: false }, NOW, onDone)).toBeUndefined();
     expect(reviewSnoozeMenu({ ...pr, state: 'merged' }, NOW, onDone)).toBeUndefined();
+  });
+
+  it('autoSnooze picks across all three tiers and attaches event wakeups', () => {
+    const base = { status: 'unread' as const, archived: false, lastActivity: NOW - 5 * 60_000 };
+    const openPr = { number: 42, state: 'open' as const, checks: { passed: 3, failed: 0, pending: 0, skipped: 0, failing: [] } };
+    // Tier 1: pending CI checks -> CI event wakeup.
+    const ci = autoSnooze(base, { ...openPr, checks: { ...openPr.checks, pending: 2 } }, NOW);
+    expect(ci).toMatchObject({ tier: 1, wake: 'checks-done', short: 'CI', label: 'Until CI finishes' });
+    // Tier 1: working turn -> turn-done wakeup.
+    const working = autoSnooze({ ...base, status: 'working' }, null, NOW);
+    expect(working).toMatchObject({ tier: 1, wake: 'turn-done', short: 'done', label: 'Until turn ends' });
+    // Tier 2: decision model snoozeFor, with staleness guard on short waits.
+    const model15 = autoSnooze({ ...base, insight: { snoozeFor: '15m', snoozeForP: 0.8 } }, null, NOW);
+    expect(model15).toMatchObject({ tier: 2, short: '15m', until: at(28, 14, 25) });
+    const stale15 = autoSnooze({ ...base, lastActivity: NOW - 3 * 3_600_000, insight: { snoozeFor: '15m', snoozeForP: 0.8 } }, null, NOW);
+    expect(stale15).toMatchObject({ tier: 3, short: '3h' });
+    // Tier 2: 3h on an open PR attaches pr-activity wakeup.
+    const model3hPr = autoSnooze({ ...base, insight: { snoozeFor: '3h', snoozeForP: 0.75 } }, openPr, NOW);
+    expect(model3hPr).toMatchObject({ tier: 2, wake: 'pr-activity', short: '3h' });
+    // Late evening snaps 3h to next morning.
+    const late = at(28, 19, 0);
+    const snapped = autoSnooze({ ...base, lastActivity: late - 60_000, insight: { snoozeFor: '3h', snoozeForP: 0.9 } }, null, late);
+    expect(snapped).toMatchObject({ tier: 2, short: 'tmrw', until: at(29, 9) });
+    // Tier 3 fallback for Needs attention.
+    expect(autoSnooze({ ...base, status: 'needs' }, null, NOW)).toMatchObject({ tier: 3, short: '1h' });
+    // snoozedWords formats all wakeup events cleanly.
+    expect(snoozedWords({ snoozedUntil: at(28, 14, 40), snoozedWake: 'checks-done' }, NOW)).toBe('CI finishes');
+    expect(snoozedWords({ snoozedUntil: at(28, 14, 40), snoozedWake: 'turn-done' }, NOW)).toBe('turn ends');
+    expect(snoozedWords({ snoozedUntil: at(28, 17, 10), snoozedWake: 'pr-activity' }, NOW)).toBe('5:10 PM or PR activity');
+  });
+
+  it('autoPrSnooze picks CI, failing checks, large review, and ready-to-merge horizons', () => {
+    const base = { number: 7, state: 'open' as const, reviewRequested: true, checks: { passed: 2, failed: 0, pending: 0, skipped: 0, failing: [] }, additions: 20, deletions: 10, changedFiles: 2 };
+    expect(autoPrSnooze({ ...base, checks: { ...base.checks, pending: 1 } }, NOW)).toMatchObject({ wake: 'checks-done', short: 'CI' });
+    expect(autoPrSnooze({ ...base, checks: { ...base.checks, failed: 1 } }, NOW)).toMatchObject({ wake: 'pr-activity', short: '3h' });
+    expect(autoPrSnooze(base, NOW)).toMatchObject({ wake: 'pr-activity', short: '1h' });
+    expect(autoPrSnooze({ ...base, additions: 600 }, NOW)).toMatchObject({ wake: 'pr-activity', short: '3h' });
+    const merge = autoPrSnooze({ ...base, reviewRequested: false, waitsToMerge: true }, NOW);
+    expect(merge.short).toBe('1h');
+    expect(merge.wake).toBeUndefined();
   });
 
   it('names what Pick a time… snoozes', () => {

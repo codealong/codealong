@@ -73,7 +73,7 @@
         var group = find(menu, 'Snooze');
         check('a session pill has a Snooze submenu', !!group && group.items, JSON.stringify(texts(menu)));
         // 5 PM is offered until an hour before it.
-        check('with its times, and Pick a time…', group && /^For 15 minutes\|For 30 minutes\|For 1 hour\|For 3 hours\|(Until 5 PM\|)?Until [^|]+\|Until [^|]+\|Pick a time…$/.test(texts(group.items).join('|')), group && texts(group.items).join('|'));
+        check('with Auto snooze, its times, and Pick a time…', group && /^Auto · [^|]+\|-\|For 15 minutes\|For 30 minutes\|For 1 hour\|For 3 hours\|(Until 5 PM\|)?Until [^|]+\|Until [^|]+\|Pick a time…$/.test(texts(group.items).join('|')), group && texts(group.items).join('|'));
         pick(find(group.items, 'Pick a time…'));
         return wait(100).then(function () {
           var asked = calls('show_main').pop();

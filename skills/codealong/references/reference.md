@@ -3674,8 +3674,8 @@ Arguments:
           The session: its key, its id, a unique start of its id, or `me`
 
   [WHEN]...
-          When it comes back, in a word or a few: 30m, 2h, 5pm, tomorrow, tomorrow 2pm,
-          fri 17:00, next week, 2026-11-03 15:00
+          When it comes back, in a word or a few: auto (default), 30m, 2h, 5pm,
+          tomorrow, tomorrow 2pm, fri 17:00, next week, 2026-11-03 15:00
 
 Options:
       --json
@@ -4311,8 +4311,8 @@ Arguments:
           current folder's worktree
 
   [WHEN]...
-          When it comes back, in a word or a few: 30m, 2h, 5pm, tomorrow, tomorrow 2pm,
-          fri 17:00, next week, 2026-11-03 15:00
+          When it comes back, in a word or a few: auto (default), 30m, 2h, 5pm,
+          tomorrow, tomorrow 2pm, fri 17:00, next week, 2026-11-03 15:00
 
 Options:
       --json

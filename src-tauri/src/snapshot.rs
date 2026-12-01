@@ -89,6 +89,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--start-plan", takes: "<folder> <account> <terminal|background|claude-app|codex-app|codealong> [prompt] [--model <model>] [--effort <level>] [--worktree]", run: start_plan },
     Mode { flag: "--route", takes: "<text> [--project <name>] [--decider <name>]", run: route_text },
     Mode { flag: "--routes", takes: "[days] [--decider <name>] [--most <n>]", run: routes },
+    Mode { flag: "--auto-snooze", takes: "[how many] [--decider <name>]", run: auto_snooze },
     Mode { flag: "--config", takes: "", run: |_, _| Ok(pretty(&config::view())) },
     Mode { flag: "--setup", takes: "", run: |_, _| Ok(pretty(&crate::setup::view().map_err(|e| Stop::Failed(format!("{e:#}")))?)) },
     Mode { flag: "--found", takes: "", run: |_, _| Ok(pretty(&detect::unlisted().map_err(|e| Stop::Failed(format!("{e:#}")))?)) },
@@ -383,6 +384,63 @@ fn deciding(args: &Args) -> Result<(config::Config, Option<crate::decisions::Dec
         }
         None => Ok((cfg, None)),
     }
+}
+
+/// `codealong --snapshot --auto-snooze [how many] [--decider <name>]`: prints what auto-snooze
+/// picks for the newest active sessions on this Mac (15 unless given), and with `--decider` asks
+/// that decision model live for `snooze_for` and `waits_until` so the prompt wording can be
+/// calibrated against real sessions. Real with `--decider`: asks the provider.
+fn auto_snooze(args: &Args, rest: &[String]) -> Done {
+    let n: usize = match rest.first().filter(|d| !d.starts_with("--")) {
+        Some(d) => d.parse().map_err(|_| Stop::Usage)?,
+        None => 15,
+    };
+    let (_, trial) = deciding(args)?;
+    let board = board_now().board();
+    let now = crate::util::now_ms();
+    let cfg = match &trial {
+        Some(t) => crate::decisions::trying(&config::current().map_err(failed)?, t),
+        None => config::current().map_err(failed)?,
+    };
+    let mut rows: Vec<(&crate::model::Lane, &crate::model::Session)> = board
+        .lanes
+        .iter()
+        .filter(|l| l.device.is_none())
+        .flat_map(|l| l.sessions.iter().filter(|s| !s.archived && s.visitor.is_none() && s.orchestrator.is_none()).map(move |s| (l, s)))
+        .collect();
+    rows.sort_by(|a, b| b.1.last_activity.cmp(&a.1.last_activity));
+    rows.truncate(n);
+    let mut out = Vec::new();
+    for (lane, s) in rows {
+        let mut s = s.clone();
+        let mut model_probs: Option<Vec<(String, f64)>> = None;
+        if let Some(t) = &trial {
+            if let Some((kind, _)) = crate::insights::ask(&s, now) {
+                if let Some(decider) = crate::decisions::of_session(&cfg, &board.lanes, lane, &s).filter(|d| d.is(&t.models[0])) {
+                    let req = crate::insights::request_with_pr(&s, lane.pr.as_ref(), kind, decider.model(), None);
+                    if let Ok(answer) = crate::decisions::ask(crate::jev::Feature::Sessions, &decider, &req) {
+                        model_probs = Some(crate::jev::choice(&answer, "snooze_for"));
+                        let read = crate::insights::read(kind, &answer);
+                        s.insight = crate::insights::merged(Some(&read), crate::insights::landing_said(&s), None);
+                    }
+                }
+            }
+        }
+        let picked = crate::autosnooze::for_session(&s, lane.pr.as_ref(), now, &crate::schedules::rule::Local);
+        out.push(serde_json::json!({
+            "key": s.key,
+            "title": s.title,
+            "status": s.status,
+            "pr": lane.pr.as_ref().map(|p| format!("#{} ({:?}, pending={})", p.number, p.state, p.checks.pending)),
+            "replyHead": s.reply_head,
+            "replyTail": s.reply_tail.as_deref().map(|t| crate::jev::tail(t, 160)),
+            "snoozeFor": s.insight.as_ref().and_then(|i| i.snooze_for.as_deref()),
+            "snoozeForP": s.insight.as_ref().and_then(|i| i.snooze_for_p),
+            "probs": model_probs,
+            "auto": picked,
+        }));
+    }
+    Ok(pretty(&out))
 }
 
 /// `codealong --snapshot --stance [how many] --into <ledger file> [--decider <name>]`: reads the

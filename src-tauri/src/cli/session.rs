@@ -681,15 +681,26 @@ pub(super) fn snooze_said(until: Option<i64>) -> String {
 /// `session snooze`: through the app, which keeps snoozes (a board read here would drop it:
 /// `engine::Handle::over`) and brings the session back when its time comes.
 pub(super) fn session_snooze(c: &mut Client, key: &str, when: &SnoozeWhen, json: bool) -> Result<()> {
-    let until = when.until()?;
     if c.app.is_none() {
         bail!("Snoozing needs Codealong's server, which couldn't be started here (`codealong server start` says why): it keeps the snooze, and brings the session back when it ends.");
     }
     let key = resolve_any_session(c, key)?;
+    let (until, wake, said) = if when.is_auto() {
+        let board = c.board()?;
+        let (lane, s) = board.session(&key).ok_or_else(|| anyhow!("Codealong doesn't list {key}."))?;
+        let now = now_ms();
+        let auto = crate::autosnooze::for_session(s, lane.pr.as_ref(), now, &crate::schedules::rule::Local);
+        let words = crate::autosnooze::snoozed_words(auto.until, auto.wake, now, &crate::schedules::rule::Local);
+        (Some(auto.until), auto.wake, format!("Snoozed until {words} ({}).", auto.why))
+    } else {
+        let until = when.until()?;
+        (until, None, snooze_said(until))
+    };
     // Another device's session is snoozed there, by the key its Mac knows it by.
     let own = crate::peerfeed::split_remote(&key).map_or(key.as_str(), |(_, own)| own).to_string();
-    c.act(api::SESSION_SNOOZE, &key, params::Snooze { keys: vec![own], until, ..Default::default() }, None)?;
-    SnoozeOut { key, until, said: snooze_said(until) }.print(json)
+    let room = wake == Some(crate::model::SnoozeWake::Room);
+    c.act(api::SESSION_SNOOZE, &key, params::Snooze { keys: vec![own], until, room, wake }, None)?;
+    SnoozeOut { key, until, said }.print(json)
 }
 
 /// `session raise`: asked as the session running the command, which is named with it, through

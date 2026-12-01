@@ -25,7 +25,6 @@ use super::*;
 /// `pr snooze`: your review of a PR that asks for it, as its menu offers Snooze review only then.
 /// Waking one is fine whatever it asks now.
 pub(super) fn pr_snooze(c: &mut Client, pr: &str, when: &SnoozeWhen, json: bool) -> Result<()> {
-    let until = when.until()?;
     let key = resolve_pr(c, pr)?;
     if c.app.is_none() {
         bail!("Snoozing needs Codealong's server, which couldn't be started here (`codealong server start` says why): it keeps the snooze, and PRs come through it.");
@@ -33,11 +32,20 @@ pub(super) fn pr_snooze(c: &mut Client, pr: &str, when: &SnoozeWhen, json: bool)
     let board = c.board()?;
     let p = find_pr(board, &key).ok_or_else(|| anyhow!("Codealong doesn't read {key}: its repo isn't in a project and no session here worked on it, or it's closed and older than GitHub's recent list."))?;
     let key = p.key.clone();
+    let (until, wake, said) = if when.is_auto() {
+        let now = now_ms();
+        let auto = crate::autosnooze::for_pr(p, now, &crate::schedules::rule::Local);
+        let words = crate::autosnooze::snoozed_words(auto.until, auto.wake, now, &crate::schedules::rule::Local);
+        (Some(auto.until), auto.wake, format!("Snoozed until {words} ({}).", auto.why))
+    } else {
+        let until = when.until()?;
+        (until, None, snooze_said(until))
+    };
     if until.is_some() && (!(p.review_requested || p.waits_to_merge) || matches!(p.state, PrState::Merged | PrState::Closed)) {
         bail!("{key} doesn't ask for your review, nor wait on you to merge it, so there's nothing of it to snooze.");
     }
-    c.act(api::PR_SNOOZE, &key, params::Snooze { keys: vec![key.clone()], until, ..Default::default() }, None)?;
-    SnoozeOut { key, until, said: snooze_said(until) }.print(json)
+    c.act(api::PR_SNOOZE, &key, params::Snooze { keys: vec![key.clone()], until, room: false, wake }, None)?;
+    SnoozeOut { key, until, said }.print(json)
 }
 
 // ---- PRs ----

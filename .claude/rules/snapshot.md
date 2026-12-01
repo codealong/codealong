@@ -112,6 +112,10 @@ its words reach the model only where they chose it, and a prompt they keep from 
   model on today's board and its likeliest set beside what you did (`routelog::replay`); one
   typed in a project that chose another model is passed over, said as failed.
   **Real** then: a paid request each.
+- `--snapshot --auto-snooze [how many] [--decider <name>]`: what auto-snooze picks for the newest
+  active sessions on this Mac (15 unless given), and with `--decider` asks that decision model
+  live for `snooze_for` and `waits_until` (`autosnooze::for_session`, `insights::SNOOZE_FOR`).
+  **Real** with `--decider`: a paid request each.
 - `--snapshot --jev-usage [days]`: what Settings › Decisions says decision models' requests used
   each of the last days (30 unless given), by feature and by model, from the app's ledger.
 

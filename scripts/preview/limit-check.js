@@ -62,7 +62,7 @@
       var button = named(/^Move to /);
       var snooze = named(/^Snooze until it lifts$/);
       check('it offers a snooze until the limit lifts', !!snooze, all('button', line).map(function (b) { return b.textContent; }).join(' | '));
-      check('which says when that is, and its key', snooze && /until .*\d.*, when the limit lifts \((⌃⌘|Ctrl\+Alt\+)8\)$/.test(snooze.title), snooze ? snooze.title : 'no button');
+      check('which says when that is, and its key', snooze && /until .*\d.*, when the limit lifts \((⇧⌘|Ctrl\+Shift\+)H\)$/.test(snooze.title), snooze ? snooze.title : 'no button');
       check('it offers the move to the account with room', button && button.textContent === 'Move to ' + other + ' and go on', button ? button.textContent : 'no button');
       var more = document.querySelector('.ca-sessinsp-head [aria-label="More"]');
       if (more) {

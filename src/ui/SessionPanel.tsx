@@ -39,7 +39,7 @@ import { useKeptSessions } from '../kept';
 import { asideable, seenable } from '../lanes';
 import { CHORDS, chordSigns, doneTitle, type SessionActions } from '../menus';
 import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
-import { SNOOZE_CHORDS } from '../snooze';
+import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
 import type { Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
 import { besideOf, homeTerminalOf, idleRunnerOf, setDrawer, useSessionView } from '../terminals';
@@ -203,6 +203,8 @@ export function Hotkey({ label, icon, keys, title, run, room, className }: { lab
  *  item of its ⋯ menu where it hasn't (`fitFor`), which shows the same key beside it. */
 export interface StripAction {
   label: string;
+  /** Compact hint beside the label on a split button (e.g. `30m`, `CI`, `tmrw`). */
+  hint?: string;
   /** Its chord, as menus.ts keeps it: the button says it, and the ⋯ menu shows it. */
   chord?: string;
   /** What the button says in its place, for several chords: Snooze's ⌃⌘1–7. */
@@ -211,11 +213,40 @@ export interface StripAction {
   title: string;
   /** None where it doesn't apply to what's shown. */
   run?: () => void;
-  /** The menu it drops instead (Snooze's times), which is a submenu of ⋯. */
+  /** The menu it drops instead (Snooze's times), or beside `run` on a split button, and a submenu of ⋯. */
   menu?: MenuSpec;
+  /** Tooltip for the chevron half of a split button (when both `run` and `menu` are set). */
+  menuTitle?: string;
   /** It's there only at times (Merge and done…), and gives up its words and key before any of the
    *  rest go into ⋯, so its coming moves nothing else (`Room`). */
   roomy?: boolean;
+}
+
+/** A split strip button whose primary half runs the default action (Auto snooze) and whose chevron
+ *  half drops the full menu of choices (`Snooze · 30m [⇧⌘H] ▾`). Measured as a single foldable
+ *  child by `fitFor`. */
+export function SplitHotkey({ label, hint, icon, keys, title, menuTitle, run, menu, className }: { label: string; hint?: string; icon?: string; keys?: string; title: string; menuTitle?: string; run: (() => void) | undefined; menu: MenuSpec | undefined; className?: string }) {
+  return (
+    <span className={cx('ca-hotkey-split', className)}>
+      <button type="button" className="ca-hotkey is-split-main" title={title} disabled={!run} onClick={() => run?.()}>
+        {icon && <Icon name={icon} size={12} />}
+        <span>{label}</span>
+        {hint && <span className="ca-hotkey-hint">· {hint}</span>}
+        {keys && <kbd>{keysSaid(keys)}</kbd>}
+      </button>
+      <button
+        type="button"
+        className="ca-hotkey is-split-more"
+        title={menuTitle ?? `More ${label.toLowerCase()} options`}
+        aria-label={menuTitle ?? `More ${label.toLowerCase()} options`}
+        aria-haspopup="menu"
+        disabled={!menu}
+        onClick={(e) => menu && drop(menu)(e.currentTarget)}
+      >
+        <Icon name="chevron-down" size={10} />
+      </button>
+    </span>
+  );
 }
 
 /** An action that's in the strip's ⋯ menu, as it is there. */
@@ -323,7 +354,7 @@ function useFit(strip: RefObject<HTMLDivElement | null>, on: boolean, shape: str
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    el.querySelectorAll('.ca-hotkeys, .ca-hotkey').forEach((button) => observer.observe(button));
+    el.querySelectorAll('.ca-hotkeys, .ca-hotkey, .ca-hotkey-split').forEach((button) => observer.observe(button));
     return () => observer.disconnect();
   }, [strip, on, shape]);
   return fit;
@@ -364,6 +395,8 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   const aside = session && answering && asideable(session) ? (onSeen ?? actions?.aside?.run) : undefined;
   const seen = session && seenable(session) ? (onSeen ?? actions?.seen?.run) : aside;
   const snooze = actions?.snooze;
+  const autoSnoozeAction = autoSnoozeIn(snooze);
+  const autoSnoozeInfo = actions?.autoSnooze;
   const close = actions?.close;
   const done = actions?.done;
   const archive = actions?.archive;
@@ -390,14 +423,27 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
       run: seen && (() => seen()),
     },
     { label: session?.orchestrator ? 'Turn off' : 'Done', chord: CHORDS.done, title: done && session ? doneTitle(session) : 'It’s archived already', run: done && (() => done.run()) },
-    { label: 'Snooze', keys: snoozeRange(), title: snooze ? `Snooze: it waits apart until its time comes.${hotkeys?.noKeys ? '' : ` ${snoozeKeys(snooze)}`}` : 'It can’t be snoozed', menu: snooze?.items },
+    {
+      label: 'Snooze',
+      hint: autoSnoozeInfo?.short,
+      chord: AUTO_SNOOZE_CHORD,
+      title:
+        autoSnoozeAction && autoSnoozeInfo
+          ? `Auto snooze: ${autoSnoozeInfo.label[0].toLowerCase()}${autoSnoozeInfo.label.slice(1)} (${autoSnoozeInfo.why}).${hotkeys?.noKeys ? '' : ` ${chordSigns(AUTO_SNOOZE_CHORD)}`}`
+          : snooze
+            ? `Snooze: it waits apart until its time comes.${hotkeys?.noKeys ? '' : ` ${snoozeKeys(snooze)}`}`
+            : 'It can’t be snoozed',
+      menuTitle: snooze ? `More snooze times.${hotkeys?.noKeys ? '' : ` ${snoozeKeys(snooze)}`}` : 'It can’t be snoozed',
+      run: autoSnoozeAction ? () => autoSnoozeAction.run() : undefined,
+      menu: snooze?.items,
+    },
     // Short, as Done beside it is, so more of the strip shows before any goes into ⋯.
     { label: close?.label === 'End background job' ? 'End job' : 'Close', chord: CHORDS.close, title: close ? `${close.label}: the conversation stays, to go on with later` : 'It has no terminal of its own to close', run: close && (() => close.run()) },
     { label: archive?.label === 'Unarchive' ? 'Unarchive' : 'Archive', chord: CHORDS.archive, title: archive?.label ?? 'Archive', run: archive && (() => archive.run()) },
   ];
   // Where the window's keys aren't this session's, its buttons say none (`Hotkeys.noKeys`).
   const strip = hotkeys?.noKeys && !own ? listed.map((action) => ({ ...action, chord: undefined, keys: undefined })) : listed;
-  const fit = useFit(stripRef, !!hotkeys, strip.map((action) => action.label).join('|'));
+  const fit = useFit(stripRef, !!hotkeys, strip.map((action) => `${action.label}:${action.hint ?? ''}`).join('|'));
   if (!hotkeys) {
     if (!notice && !next) return null;
     return (
@@ -416,9 +462,24 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   const gap = <span className="ca-hotkeys-gap" aria-hidden="true" />;
   const buttons: ReactNode = (
     <div className="ca-hotkeys" role="toolbar" aria-label={`What’s commonly done to ${of}`}>
-      {strip.map((action, i) => (
-        <Hotkey key={action.label} label={action.label} icon={action.icon} keys={action.keys ?? (action.chord && chordSigns(action.chord))} title={action.title} run={action.menu ? drop(action.menu) : action.run} room={action.roomy ? fit.room : undefined} className={cx('is-foldable', i >= shown && 'is-folded')} />
-      ))}
+      {strip.map((action, i) =>
+        action.run && action.menu ? (
+          <SplitHotkey
+            key={action.label}
+            label={action.label}
+            hint={action.hint}
+            icon={action.icon}
+            keys={action.keys ?? (action.chord && chordSigns(action.chord))}
+            title={action.title}
+            menuTitle={action.menuTitle}
+            run={action.run}
+            menu={action.menu}
+            className={cx('is-foldable', i >= shown && 'is-folded')}
+          />
+        ) : (
+          <Hotkey key={action.label} label={action.label} icon={action.icon} keys={action.keys ?? (action.chord && chordSigns(action.chord))} title={action.title} run={action.menu ? drop(action.menu) : action.run} room={action.roomy ? fit.room : undefined} className={cx('is-foldable', i >= shown && 'is-folded')} />
+        ),
+      )}
       <Hotkey icon="dots" title={over.length ? `More: ${over.map((action) => action.label).join(', ')}` : 'More'} run={over.length ? drop(over.map(itemOf)) : undefined} className={cx('is-more', !over.length && 'is-folded')} />
       {(hotkeys.onBack !== undefined || hotkeys.next !== false) && gap}
       {hotkeys.onBack !== undefined && <Hotkey label="Back" keys={queueSigns('historyBack')[0]} title={`Back to the session you looked at before; ${queueSigns('historyForward')[0]} goes forward again`} run={hotkeys.onBack ?? undefined} />}

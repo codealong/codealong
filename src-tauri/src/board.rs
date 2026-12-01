@@ -1090,7 +1090,7 @@ mod tests {
         b.lanes[0].sessions.clear();
         b.prs[0].review_requested = true;
         let key = b.prs[0].key.clone();
-        let snooze = |until: i64| vec![Snooze { key: key.clone(), at: NOW - 1_000, until, room: false }];
+        let snooze = |until: i64| vec![Snooze { key: key.clone(), at: NOW - 1_000, until, room: false , wake: None}];
         apply_review_snoozes(&mut b.prs, &snooze(NOW + 60_000), NOW);
         assert_eq!(b.prs[0].snoozed_until, Some(NOW + 60_000));
         assert_eq!(logo_status(&b.lanes, &b.prs), LogoStatus::Idle);
