@@ -513,6 +513,10 @@ pub struct Run {
     pub main_worktree: String,
     pub base_sha: String,
     pub prompt: String,
+    /// Key of the session that ran `codealong exp run`, when launched from one: workers record
+    /// `OriginHow::Started` under it and judges link as its helpers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
     pub max_parallel: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gate: Option<Gate>,
@@ -929,7 +933,19 @@ fn compute_rank_recommendation(survivors: &[&Trial], rankings: &[RankJudge]) -> 
 }
 
 /// Creates a new `Run` struct with queued trials ready to be saved to `experiments.json`.
-pub fn make_run(experiment: String, repo: String, main_worktree: PathBuf, base_sha: String, prompt: String, arms: Vec<Arm>, gate: Option<Gate>, judge: Option<JudgeCfg>, max_parallel: usize) -> Run {
+#[allow(clippy::too_many_arguments)]
+pub fn make_run(
+    experiment: String,
+    repo: String,
+    main_worktree: PathBuf,
+    base_sha: String,
+    prompt: String,
+    from: Option<String>,
+    arms: Vec<Arm>,
+    gate: Option<Gate>,
+    judge: Option<JudgeCfg>,
+    max_parallel: usize,
+) -> Run {
     let now = now_ms();
     let id = new_id("exp");
     let trials = arms
@@ -950,6 +966,7 @@ pub fn make_run(experiment: String, repo: String, main_worktree: PathBuf, base_s
         main_worktree: main_worktree.to_string_lossy().into_owned(),
         base_sha,
         prompt,
+        from: from.filter(|s| !s.is_empty()),
         max_parallel: max_parallel.max(1),
         gate,
         base_gate_ok: None,
@@ -1157,5 +1174,37 @@ mod tests {
             PresetCfg { arms: vec!["claude".into(), "codex".into()], max_parallel: Some(0), ..Default::default() },
         );
         assert!(check_presets(&cfg).unwrap_err().contains("max_parallel"));
+    }
+
+    #[test]
+    fn make_run_records_launching_session_and_omits_empty_from() {
+        let arms = vec![
+            Arm { label: "a".into(), worker: Seat { account: "claude".into(), ..Default::default() }, ..Default::default() },
+            Arm { label: "b".into(), worker: Seat { account: "codex".into(), ..Default::default() }, ..Default::default() },
+        ];
+        let with_parent = make_run(
+            "bench".into(),
+            "codealong".into(),
+            PathBuf::from("/r"),
+            "abc1234".into(),
+            "Propose next steps".into(),
+            Some("antigravity:antigravity:boss".into()),
+            arms.clone(),
+            None,
+            None,
+            2,
+        );
+        assert_eq!(with_parent.from.as_deref(), Some("antigravity:antigravity:boss"));
+        let json = serde_json::to_string(&with_parent).unwrap();
+        let parsed: Run = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.from.as_deref(), Some("antigravity:antigravity:boss"));
+
+        // Shell-launched or blank `from` serializes without a `from` field and stays backward-compatible.
+        let standalone = make_run("bench".into(), "codealong".into(), PathBuf::from("/r"), "abc1234".into(), "Task".into(), Some(String::new()), arms, None, None, 2);
+        assert_eq!(standalone.from, None);
+        let standalone_json = serde_json::to_string(&standalone).unwrap();
+        assert!(!standalone_json.contains("\"from\""), "{standalone_json}");
+        let legacy: Run = serde_json::from_str(&standalone_json).unwrap();
+        assert_eq!(legacy.from, None);
     }
 }

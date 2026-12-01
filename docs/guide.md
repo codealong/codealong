@@ -5836,7 +5836,9 @@ the seats and the commit and prints the plan without starting anything.
 Codealong's server takes it from there, two arms at a time unless `--max-parallel` says otherwise.
 Each worker is told to work only in its worktree, run the repo's checks and commit on its branch,
 and not to push, open a pull request or stop to ask. Its sessions are on the board like any other,
-kept out of Your turn. A reviewer reads the worker's diff once, changes nothing and ends on a
+kept out of Your turn; when `codealong exp run` ran from a session, each worker is recorded as
+started by it (nesting under it when Started sessions is set to Under their session) and each blind
+judge as its helper. A reviewer reads the worker's diff once, changes nothing and ends on a
 verdict, showing as the worker's helper; when it asks for changes, the worker gets the review and
 fixes it once. Then `--eval`, a command of yours, runs through your login shell in the worktree and
 says whether the trial passes, within 10 minutes unless `--eval-timeout` says otherwise. It runs
