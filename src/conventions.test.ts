@@ -483,9 +483,7 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
   it('in the windows: 1,200 lines', () => {
     const allowed: Record<string, number> = {
       'src/App.tsx': 2400,
-      'src/ahead.ts': 1400,
       'src/api.ts': 2600,
-      'src/menus.ts': 2000,
       'src/ui/Quick.tsx': 2500,
     };
     expect(outgrown(windows, lines, 1200, allowed, 'lines', 'First move a cohesive part of this file that stands by itself into a file of its own (in its own PR), rather than peeling off a tiny file that holds only what you added.')).toEqual([]);
