@@ -7,8 +7,8 @@
 // and back. In Todo: the todo's are chips too, and its chevron beside Link makes them a tree.
 // A session's chip, there and on the PR's or todo's row (on two lines), says its title, with its
 // account on hover.
-//   scripts/preview.sh prs '' scripts/preview/panel-places-check.js
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/panel-places-check.js
+// @fixture-run: scripts/preview.sh prs '' scripts/preview/panel-places-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/panel-places-check.js
 (function () {
   localStorage.removeItem('codealong.prDetailsOpen');
   localStorage.removeItem('codealong.prPanelMax');

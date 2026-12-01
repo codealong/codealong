@@ -6,7 +6,7 @@
 // went in a toast. Cancel, a double-click on the button that asked, and moving to another
 // account's card spend nothing; one its provider only counts can't be used from here, and its card
 // says so.
-//   PREVIEW_USAGE=scripts/preview/resets-usage-sample.json PREVIEW_RESETS=scripts/preview/resets-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/resets-check.js
+// @fixture-run: PREVIEW_USAGE=scripts/preview/resets-usage-sample.json PREVIEW_RESETS=scripts/preview/resets-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/resets-check.js
 (function () {
   var chipOf = function (account) {
     return all('.ca-statusbar-accts .ca-uchip').filter(function (c) { return (q('.ca-uchip-name', c) || {}).textContent === account; })[0];

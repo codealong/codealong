@@ -10,7 +10,7 @@
 // part of the first while it's on, each saved without changing the others. Settings reads the
 // config back after each save, so get_config answers what was saved last. The loss is put on a
 // real Claude Code session, since a board rarely has one.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/network-error-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/network-error-check.js
 (function () {
   var key = null;
   var title = null;

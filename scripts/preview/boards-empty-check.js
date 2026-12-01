@@ -5,8 +5,8 @@
 // with its bar and listed under Board; deleted from its menu, the view says there are none again.
 // With boards to start from, it first deletes them from the canvas, everything on it selected: the
 // canvas's keys go with it, so Delete then takes nothing off a board that's gone.
-//   scripts/preview.sh kanban '' scripts/preview/boards-empty-check.js
-//   PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/boards-empty-check.js
+// @fixture-run: scripts/preview.sh kanban '' scripts/preview/boards-empty-check.js
+// @fixture-run: PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/boards-empty-check.js
 (function () {
   var empty = function () { return q('.ca-boardempty'); };
   var shown = function () { var m = q('main.ca-board'); return m ? m.getAttribute('aria-label') : ''; };

@@ -1,7 +1,7 @@
 // Checks the header's chip for the session that owns a todo this one is on too (PeerTalkBits.tsx
 // `OtherOwnerChips`): what it owns says itself whole, on the chip's one line, and the owner's long
 // title is the part cut short, inside the chip; its tooltip says who, and a click shows the owner.
-//   scripts/preview.sh sessions '' scripts/preview/owner-chips-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/owner-chips-check.js
 (function () {
   // This runs before the app's script: an open todo whose owner is listed on this Mac is given a
   // second session of the owner's worktree, and the owner a title too long for a chip.

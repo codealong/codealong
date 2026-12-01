@@ -7,7 +7,7 @@
 // its key, then ⇧⌘E again ends it too. The first and the working one hold worktrees their harness
 // made for them: Done's tooltip says the first exits its harness's way, removing the worktree or
 // asking about it, and that the working one's terminal only closes, leaving it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/done-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/done-check.js
 (function () {
   // This runs before the app's script: the board it gets has three sessions waiting on you and
   // one running, made from real ones on this device, and nothing else waiting.

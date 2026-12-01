@@ -4,7 +4,7 @@
 // finishes the name, Escape puts the list away without stopping anything; and a skill is sent
 // as the session's agent takes it (`$name` to Codex, `/name` to Claude Code). After other words
 // a slash lists the skills alone, and the name goes as typed.
-//   PREVIEW_WAIT=60000 PREVIEW_SKILLS=scripts/preview/skills-sample.json scripts/preview.sh peek '' scripts/preview/skills-reply-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SKILLS=scripts/preview/skills-sample.json scripts/preview.sh peek '' scripts/preview/skills-reply-check.js
 // The sample has `ship` for both agents, `shape-up` for Claude Code only, `probe` for Codex
 // only and `notes:tidy` as the account's own. A Codex session is used when the board has one.
 (function () {

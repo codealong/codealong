@@ -6,7 +6,7 @@
 // opens it at once, on the current session; a peek up elsewhere (a card's on the desktop) doesn't hold it open, since a docked bar
 // has none of its own; and Codealong's own word of the pointer (`notch-pointer`) works as the
 // page's events do. The session it shows under its pills has notch-session-check.js.
-//   PREVIEW_WAIT=40000 scripts/preview.sh notch '' scripts/preview/notch-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh notch '' scripts/preview/notch-check.js
 (function () {
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };

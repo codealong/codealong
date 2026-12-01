@@ -3,7 +3,7 @@
 // off saves the account with `disabled` and leaves the others as they were; and OpenCode's card
 // says what it's signed in to in place of an email, with no sign-in asked of it. The accounts are
 // made up here, so the check doesn't hang on this Mac's.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-off-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-off-check.js
 (function () {
   var info = function (name, harness, home, over) {
     return Object.assign({ name: name, harness: harness, home: home, command: null, start: null, acp: null, monthly: null, per_token: false, disabled: false, folderExists: true, signedIn: true, email: null, signInNote: null }, over);

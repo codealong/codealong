@@ -4,10 +4,10 @@
 // pinned row let go on the desktop leaves the list's pins. Grouped by worktree, a worktree's
 // heading is dragged the same way among the pinned worktrees. Todos reorder as before and go to
 // the desktop too.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/drag-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/drag-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/drag-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/drag-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/drag-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/drag-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/drag-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/drag-check.js
 // Sessions, worktrees' headings and PRs need three rows or more. The pins are the check's, whatever
 // this Mac has pinned.
 (function () {

@@ -8,7 +8,7 @@
 // that menu, AgentMenu.tsx `AgentFoot`, and → steps the place then), each saying what it is on
 // hover, and the agent chip says the place; Make default there keeps the one picked as the
 // account's start, and says in the panel when config.toml refuses it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/start-background-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/start-background-check.js
 // It needs a Claude Code account and one of another agent in config.toml; a missing one is
 // noted and its steps are skipped.
 (function () {

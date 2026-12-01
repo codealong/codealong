@@ -2,9 +2,9 @@
 // can change one: the Todo view has its status, waiting, due date with the panel's picker, labels,
 // project and delete; the quick panel's all but the picker and delete (it can't put a todo back);
 // a todo's card on the desktop its status and due date. Picking Done and a day sends the change.
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-menus-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh quick '' scripts/preview/todo-menus-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_PIN=todo scripts/preview.sh desktop '' scripts/preview/todo-menus-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-menus-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh quick '' scripts/preview/todo-menus-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_PIN=todo scripts/preview.sh desktop '' scripts/preview/todo-menus-check.js
 (function () {
   var where = window.__CODEALONG_DESKTOP__ ? 'desktop' : window.__CODEALONG_QUICK__ ? 'quick' : 'main';
   var target = { desktop: '.ca-desk', quick: '.ca-quick-row.is-todo', main: '.ca-todorow-title' }[where];

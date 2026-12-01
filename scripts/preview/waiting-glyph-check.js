@@ -3,7 +3,7 @@
 // on; that a session whose turn is running keeps its spinner; and that each one's worktree goes by
 // the same rule (`waitsInBackground`, `laneWaits` in lanes.ts). With the bar's feed, a waiting
 // item's pill draws the clock too.
-//   scripts/preview.sh sessions '' scripts/preview/waiting-glyph-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/waiting-glyph-check.js
 //   PREVIEW_SCHEME=dark PREVIEW_INIT=scripts/preview/waiting-glyph-check.js PREVIEW_NAME=waiting-glyph-dark scripts/preview.sh sessions
 (function () {
   // This runs before the app's script: the first two worktrees on the board each get one working

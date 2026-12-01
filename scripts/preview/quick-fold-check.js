@@ -5,7 +5,7 @@
 // click in the shadow round the card leaves a panel holding a prompt be; folded, ⌘Q puts it away
 // rather than reaching Codealong's menu; and × on the chip puts it away.
 //
-//   scripts/preview.sh quick '' scripts/preview/quick-fold-check.js
+// @fixture-run: scripts/preview.sh quick '' scripts/preview/quick-fold-check.js
 (function () {
   var input = function () { return q('.ca-quick-input textarea'); };
   var chip = function () { return q('.ca-quick-fold'); };

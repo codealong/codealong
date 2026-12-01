@@ -3,7 +3,7 @@
 // machine's own text search, `search_devices`), its row carries the machine's badge, ⏎ and ⌥⏎
 // both show it in Codealong (it opens where it lives only on that machine), and ⇥ answers it in
 // Waiting on you while that lists the machine's sessions.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh quick '' scripts/preview/quick-devices-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh quick '' scripts/preview/quick-devices-check.js
 (function () {
   // This runs before the app's script: a session on the Mac mini gets a title with a word
   // nothing else has, and another there is found only by what was said in it.

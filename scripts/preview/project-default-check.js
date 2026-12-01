@@ -2,7 +2,7 @@
 // Projects' Edit form offers Routing's rule and each group, saving one writes it as the project's
 // `default` and its card says so, and removing that group in Settings › Routing takes it off the
 // project too, back to Routing's. Made-up projects and groups, over whatever this Mac has.
-//   scripts/preview.sh sessions '' scripts/preview/project-default-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/project-default-check.js
 (function () {
   var button = function (label, within) { return all('button').filter(function (b) { return b.textContent.trim() === label && (!within || within.contains(b)); })[0]; };
   var card = function (name) { return all('.ca-ucard').filter(function (c) { var n = c.querySelector('.ca-ucard-name'); return n && n.textContent.trim() === name; })[0]; };

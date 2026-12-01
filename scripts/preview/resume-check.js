@@ -6,7 +6,7 @@
 // there saying where it goes on now; a model leaves only the places that take one, and a place whose app picks the model
 // leaves no models to pick; a send asks the engine to resume it there, on that model, and the
 // place is kept for the account's next one; and its menu has Resume in, with the same places.
-//   scripts/preview.sh peek '' scripts/preview/resume-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/resume-check.js
 (function () {
   // This runs before the app's script: pick a session on this Mac that isn't running, in a
   // terminal, whose account offers more than one place to go on in.

@@ -3,7 +3,7 @@
 // for its status glyph and said to be archived, and it isn't tagged primary. The check archives
 // one of a listed PR's sessions in every board the page gets, as the engine lists it once it's
 // archived (no longer the PR's primary).
-//   scripts/preview.sh prs '' scripts/preview/pr-archived-check.js
+// @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-archived-check.js
 (function () {
   localStorage.removeItem('codealong.prDetailsOpen');
   localStorage.setItem('codealong.prRows', 'two');

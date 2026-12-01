@@ -7,7 +7,7 @@
 // the arrows going through the rows in the order they're drawn, past the headings, and a press on
 // a worktree's heading showing its panel in the schedule's place, with the way back. Each choice
 // is remembered, and the View button says what isn't at its default.
-//   PREVIEW_WAIT=60000 PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-view-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-view-check.js
 (function () {
   ['codealong.scheduleSort', 'codealong.scheduleGroup', 'codealong.scheduleRows'].forEach(function (k) { localStorage.removeItem(k); });
   var list = function () { return q('.ca-schedlist'); };

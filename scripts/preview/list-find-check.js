@@ -10,8 +10,8 @@
 // itself; its × clears it and puts it away. With a session's panel taking the whole window, ⌥⌘F
 // gives the list its place back and opens the find over it; with a PR's, ⌥⌘F filters its files
 // (findKeys.ts), where it has them, and / gives the list its place back with the find.
-//   scripts/preview.sh sessions '' scripts/preview/list-find-check.js
-//   PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/list-find-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/list-find-check.js
+// @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/list-find-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

@@ -13,7 +13,7 @@
 // window has gone there, it's selected by itself, with no row for it (App.tsx `chosenLane`), in
 // a project with sessions listed and in one with none: its panel shows, and ⌘N starts there and
 // ⌃⌘P pins it, as on its heading.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/group-by-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/group-by-check.js
 // The check gives the latest worktree with a session six more, made from that session, so it has
 // a group to fold, and adds a worktree with no sessions beside it, in another project when there
 // is one, and another in a project of its own with nothing else in it.

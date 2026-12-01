@@ -13,7 +13,7 @@
 // panel: ⏎ on a session found that way asks the main window to show it with the words.
 //   scripts/preview.sh sessions '' scripts/preview/said-search-check.js
 //   PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/said-search-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/said-search-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/said-search-check.js
 // The board needs two sessions in worktrees that aren't hidden.
 (function () {
   localStorage.setItem('codealong.project', 'All projects');

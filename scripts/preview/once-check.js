@@ -2,7 +2,7 @@
 // `Pending.noOnce`): a session Codealong runs waits on a call whose agent offers to allow calls
 // like it from now on and not once, so the panel shows Deny and Always and no Allow, says why,
 // and ⌘⏎ from the box answers nothing.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/once-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/once-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

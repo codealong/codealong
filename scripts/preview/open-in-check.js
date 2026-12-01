@@ -7,7 +7,7 @@
 // session's header has the same under its Open button, the terminal's saying which folder.
 // Needs two or more editors installed, and a PREVIEW_BIN built with editors.rs if the shared
 // build predates it.
-//   scripts/preview.sh sessions '' scripts/preview/open-in-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/open-in-check.js
 (function () {
   var opens = function () { return window.__calls.filter(function (c) { return c[0] === 'open_target'; }).map(function (c) { return c[1].targetId; }); };
   var labels = menuLabels;

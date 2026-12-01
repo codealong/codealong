@@ -3,7 +3,7 @@
 // Send and ⌃⏎ (and ⌃⌥⏎, as it always has) send with `now`, ⏎ sends as usual, and the bolt's tooltip says the key, which the
 // peek, with no strip to say keys on, doesn't say under the box; with nothing typed there's no
 // bolt. sessions-says-check.js checks the strip saying it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/send-now-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/send-now-check.js
 (function () {
   // This runs before the app's script: pick a session that doesn't wait on you, with no draft,
   // and make it one whose turn runs and can take a message at once.

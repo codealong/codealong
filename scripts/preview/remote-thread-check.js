@@ -6,7 +6,7 @@
 // goes; a read whose Mac came back before it failed is read again; a read that lands asks for
 // what came while it was on its way; and one that fails with the Mac there all along is asked
 // for again only once, not with every feed.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-thread-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-thread-check.js
 (function () {
   // This runs before the app's script: the first session on the Mac mini is in Your turn.
   localStorage.setItem('codealong.project', 'All projects');

@@ -3,7 +3,7 @@
 // meter is at 100% (without usable extra usage): its header shows the warning banner naming the
 // account, limit and reset time, offers Snooze until it lifts and Move…, and hides the banner once
 // extra usage is usable or the session is snoozed (removing the snooze button).
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/account-limit-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/account-limit-check.js
 (function () {
   var get = function (file) {
     var xhr = new XMLHttpRequest();

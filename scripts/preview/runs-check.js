@@ -8,7 +8,7 @@
 // selected; a run no session on the board started is listed as a session of its own, with a chip
 // saying it's a headless run; and none of them counts as an agent at work, in the Working filter
 // or on this Mac's line.
-//   PREVIEW_INIT=scripts/preview/runs-init.js PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/runs-check.js
+// @fixture-run: PREVIEW_INIT=scripts/preview/runs-init.js PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/runs-check.js
 (function () {
   // By id: another device's copy of the worktree (PREVIEW_DEVICES) has rows with the same titles.
   var rowOf = function (title) {

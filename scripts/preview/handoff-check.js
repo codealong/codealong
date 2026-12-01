@@ -4,7 +4,7 @@
 // all models for every eligible account, and picking a model under another provider opens the
 // quick confirmation modal explaining how moving across accounts works, with Keep original open
 // and passing the chosen model to move_session.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/handoff-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/handoff-check.js
 (function () {
   var get = function (file) {
     var xhr = new XMLHttpRequest();

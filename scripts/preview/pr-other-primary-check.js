@@ -5,7 +5,7 @@
 // copies of the board's sessions are the primaries the board has; the check takes the PR's own
 // primary out of every board the page gets, as a Mac with none of its sessions has it, then puts
 // it back.
-//   PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh prs '' scripts/preview/pr-other-primary-check.js
+// @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh prs '' scripts/preview/pr-other-primary-check.js
 (function () {
   localStorage.removeItem('codealong.prDetailsOpen');
   localStorage.setItem('codealong.prRows', 'two');

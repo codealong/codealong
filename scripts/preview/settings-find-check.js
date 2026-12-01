@@ -5,8 +5,8 @@
 // saves and stays; nothing found says so; ⌘F comes back to the field, Escape from anywhere in
 // Settings clears it before it closes Settings, a project found by one of its repos keeps its
 // form when Edit opens it, and a section's name over its settings opens it.
-//   scripts/preview.sh sessions '' scripts/preview/settings-find-check.js
-//   PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-find-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-find-check.js
+// @fixture-run: PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-find-check.js
 (function () {
   var linux = window.__CODEALONG_PLATFORM__ === 'linux' || /\bLinux\b/.test(navigator.userAgent);
   var field = function () { return q('.ca-settings-find input'); };

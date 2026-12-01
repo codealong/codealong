@@ -565,11 +565,12 @@ echo "one by one: $?: $(count)"
   expect(lines).toEqual(['by the runner: 0: 308 passed, 0 failed. 308 notes.', 'one by one: 0: 308 passed, 0 failed.']);
 });
 
-test('the made-up Mac’s runs get nothing from whoever starts them, and the gate’s list holds only what it can run', { timeout: WAIT + 20_000 }, async () => {
+test('the made-up Mac’s runs get nothing from whoever starts them, and @fixture-run: holds only what it can run', { timeout: WAIT + 20_000 }, async () => {
   const lines = await said(
     `${CHECKS}
 says
-{ light alpha; dark alpha; } >scripts/preview/fixture-passes.txt
+printf '// @fixture-run: %s\n// @fixture-run: %s\n' "$(light alpha)" "$(dark alpha)" >scripts/preview/alpha-check.js
+echo "listed: $(scripts/checks.sh --list-fixture | tr '\n' ' ' | sed 's/ $//')"
 SEEN="$tmp/seen" PREVIEW_PREPARE=skip PREVIEW_PLATFORM=linux PREVIEW_SCHEME=dark PREVIEW_SCHEDULES=s.json PREVIEW_SETUP=u.json PREVIEW_ANALYTICS=1 PREVIEW_IMAGES=/pictures PREVIEW_DATE=2026-12-28 scripts/checks.sh --fixture >"$tmp/out" 2>&1
 echo "the gate: $?: $(tail -n 1 "$tmp/out")"
 cat "$tmp/seen"
@@ -583,15 +584,12 @@ echo "the gate, asked not to build: $?: $(count)"
 tail -n 1 "$tmp/out"
 cat "$tmp/seen"
 
-check zeta "PREVIEW_TRANSCRIPT=<key> scripts/preview.sh sessions '' scripts/preview/zeta-check.js"
-echo "PREVIEW_TRANSCRIPT=<key> scripts/preview.sh sessions '' scripts/preview/zeta-check.js" >>scripts/preview/fixture-passes.txt
+printf '// @fixture-run: %s\n' "PREVIEW_TRANSCRIPT=<key> scripts/preview.sh sessions '' scripts/preview/zeta-check.js" >scripts/preview/zeta-check.js
 scripts/checks.sh --fixture >"$tmp/out" 2>&1
-echo "a run made by hand, listed: $?: $(count) $(grep -c "lists a run that's made by hand" "$tmp/out") said so."
+echo "a run made by hand, tagged: $?: $(count) $(grep -c "tags a run that's made by hand" "$tmp/out") said so."
+rm -f scripts/preview/zeta-check.js
 
-# The run its check has lost is the list's last line, with no newline after it.
-printf '%s\n%s\n%s' "$(light alpha)" "$(light beta)" "PREVIEW_SCHEME=sepia scripts/preview.sh sessions '' scripts/preview/alpha-check.js" >scripts/preview/fixture-passes.txt
-scripts/checks.sh --fixture --listed alpha >"$tmp/out" 2>&1
-echo "a listed run its check has lost, the check named: $?: $(count) $(grep -c 'lists a run no check has' "$tmp/out") said so."
+printf '// @fixture-run: %s\n//   %s\n' "$(light beta)" "$(dark beta)" >scripts/preview/beta-check.js
 scripts/checks.sh --fixture --listed beta >"$tmp/out" 2>&1
 echo "another check named: $?: $(count)"
 
@@ -602,6 +600,7 @@ echo "--base on the made-up Mac: $?, $(grep -c 'not with --fixture' "$tmp/out") 
     checks,
   );
   expect(lines).toEqual([
+    'listed: alpha',
     'the gate: 0: 2 passed, 0 failed.',
     // In the made-up Mac's own folder, and with nothing but what a run's own line sets: the
     // platform would have had every run check Linux's keys, and the scheme run light in dark.
@@ -621,8 +620,7 @@ echo "--base on the made-up Mac: $?, $(grep -c 'not with --fixture' "$tmp/out") 
     'alpha sessions: PREVIEW_DIR=.preview/fixture PREVIEW_FIXTURE=1 PREVIEW_PREPARE=skip',
     'alpha sessions-dark: PREVIEW_DIR=.preview/fixture PREVIEW_FIXTURE=1 PREVIEW_PREPARE=skip PREVIEW_SCHEME=dark',
     // Not run, it would pass the gate every time.
-    'a run made by hand, listed: 1: 2 passed, 1 failed. 1 said so.',
-    'a listed run its check has lost, the check named: 1: 1 passed, 1 failed. 1 said so.',
+    'a run made by hand, tagged: 1: 2 passed, 1 failed. 1 said so.',
     'another check named: 0: 1 passed, 0 failed.',
     '--base on the made-up Mac: 2, 1 said so, 0 runs.',
   ]);

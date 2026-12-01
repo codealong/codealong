@@ -5,9 +5,9 @@
 // the key runs (Review with's ⌃⌘R), and picking one does what its button does. What it says keeps
 // room for a word and its ellipsis throughout. The third run has a PR's card in the waiting
 // window (PrCard.tsx), whose strip is its own five.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/strip-fold-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/strip-fold-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_INIT=scripts/preview/waiting-review-init.js scripts/preview.sh waiting '' scripts/preview/strip-fold-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/strip-fold-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/strip-fold-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_INIT=scripts/preview/waiting-review-init.js scripts/preview.sh waiting '' scripts/preview/strip-fold-check.js
 (function () {
   localStorage.removeItem('codealong.sessionPanelMax');
 

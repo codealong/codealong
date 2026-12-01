@@ -4,7 +4,7 @@
 // link to the address a server printed, and Stop asks the engine to stop it and says how it went.
 // A session with nothing running and one ended says so instead. Put on real sessions of this Mac,
 // since few have something running when the check runs.
-//   scripts/preview.sh sessions '' scripts/preview/background-tasks-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/background-tasks-check.js
 // It ends with the list open and the dev server's output shown, for a screenshot (light and dark):
 //   PREVIEW_INIT=scripts/preview/background-tasks-check.js PREVIEW_NAME=background-tasks scripts/preview.sh sessions
 (function () {

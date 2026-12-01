@@ -4,7 +4,7 @@
 // OpenAI once a model of its is there; a project's Edit form offers the default, each model and
 // none, saves its choice as the project's `decisions`, and the model's card names the project;
 // removing the model takes it off the project too. Made-up projects, over whatever this Mac has.
-//   scripts/preview.sh sessions '' scripts/preview/settings-decisions-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-decisions-check.js
 (function () {
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {

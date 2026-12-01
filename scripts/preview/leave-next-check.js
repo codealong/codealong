@@ -4,7 +4,7 @@
 // each from the box, with the cursor in the next one's box and the strip saying how the last one
 // went; the strip's Snooze button does too; ⌘E on the one that runs, which has nothing to mark
 // seen, goes on as ⌘] does; and archiving one that didn't wait on you goes on to nothing.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/leave-next-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/leave-next-check.js
 (function () {
   // This runs before the app's script: the board it gets has five sessions waiting on you and one
   // running, made from real ones on this device, and nothing else waiting. The third has a

@@ -4,7 +4,7 @@
 // the engine gave its key, with Deliver and Deny, and Deliver answers
 // `allow` for the held message's id. One it can't answer here (several held) still shows the
 // message, with only a way to open it where it runs.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/held-message-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/held-message-check.js
 // As PREVIEW_INIT, after a line setting `window.__held_screenshot = true`, it leaves the message
 // waiting for a screenshot.
 (function () {

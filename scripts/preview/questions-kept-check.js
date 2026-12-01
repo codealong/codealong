@@ -5,7 +5,7 @@
 // questions offering other choices, are taken over by newer picks after an answer that didn't go,
 // and go once the call is answered. That a question keeps its id through a server restart is
 // claude/asks.rs's (`request_id`).
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/questions-kept-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/questions-kept-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var picked = null;

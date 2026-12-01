@@ -2,7 +2,7 @@
 // another menu's button closes the open one and opens that one, with the keyboard in its filter,
 // even when the click comes before the next frame, when the closed menu hands focus back to the
 // prompt; and a press on its own button closes it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-menus-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-menus-check.js
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');
   var input = function () { return q('.ca-quick-input textarea'); };

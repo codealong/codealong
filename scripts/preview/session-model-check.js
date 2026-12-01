@@ -9,7 +9,7 @@
 // said as its harness names it, as the place beside it is ("Bypass", "Background"). Under the models are the account's levels, its own not among them, the session's
 // checked, and picking another switches that session's effort and closes the menu; there's no
 // row for where it runs, which a running session has already.
-//   scripts/preview.sh peek '' scripts/preview/session-model-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/session-model-check.js
 (function () {
   // This runs before the app's script: pick a session on this Mac that's running in a terminal,
   // between turns, whose account switches models.

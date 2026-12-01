@@ -1,7 +1,7 @@
 // Checks what picking a found PR in the quick panel does (Quick.tsx): ⏎, a click and its ⌘
 // number show it in Codealong and put the panel away with its search cleared, without opening it
 // on GitHub; ⌥⏎ opens it on GitHub, without showing it in Codealong.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-pr-pick-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-pr-pick-check.js
 // The board needs a PR.
 (function () {
   // This runs before the app's script: the board's first PR gets a title nothing else has, so a

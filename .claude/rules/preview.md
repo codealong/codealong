@@ -28,20 +28,19 @@ they don't say:
   `PREVIEW_PLATFORM` is unset or `mac` so macOS key checks hold on Ubuntu CI runners.
 - The engine the preview runs is this checkout's own: `scripts/engine.sh` builds it (debug) when
   src-tauri has changed and copies it to `.preview/engine/codealong`. `PREVIEW_BIN` runs another.
-- `scripts/checks.sh --fixture` is the gate: it runs the checks `scripts/preview/fixture-passes.txt`
-  lists against the engine's made-up Mac (`src-tauri/src/fixture.rs`, `codealong --snapshot
-  --fixture`), which is the same everywhere, so a failure there is the code's. GitHub runs it
-  on `main` after what lands (`.github/workflows/checks.yml`), where a failure is a red `main`;
-  before a change to the UI lands, run the checks that cover it (`scripts/checks.sh --fixture
-  <names>`) rather than the whole list, which loads a busy Mac for half an hour (`--jobs=6`
-  runs its sets side by side; `gh workflow run checks.yml --ref <branch>` runs it on a pushed
-  branch instead). A new check is
-  written to pass there (`scripts/checks.sh --fixture <name>`) and its run lines added to the
-  list; what it needs that the made-up Mac lacks (a session in some state, a PR, a todo) is
-  added to fixture.rs, whose own test says what the board must have, rather than left to chance
-  on a real board. A check the list doesn't have assumes something of a real board; it still
-  runs on real data. The list holds only runs the gate can run: one made by hand (`<key>`), or
-  one no check has any more, fails it.
+- `scripts/checks.sh --fixture` is the gate: it runs the `// @fixture-run:` lines declared in
+  each `scripts/preview/*-check.js` header against the engine's made-up Mac (`src-tauri/crates/engine/src/fixture.rs`,
+  `codealong --snapshot --fixture`), which is the same everywhere, so a failure there is the
+  code's. GitHub runs it on `main` after what lands (`.github/workflows/checks.yml`), where a
+  failure is a red `main`; before a change to the UI lands, run the checks that cover it
+  (`scripts/checks.sh --fixture <names>`) rather than the whole set, which loads a busy Mac for
+  half an hour (`--jobs=6` runs its sets side by side; `gh workflow run checks.yml --ref <branch>`
+  runs it on a pushed branch instead). A new check is written to pass there
+  (`scripts/checks.sh --fixture <name>`) with `// @fixture-run:` run lines in its header; what it
+  needs that the made-up Mac lacks (a session in some state, a PR, a todo) is added to fixture.rs,
+  whose own test says what the board must have, rather than left to chance on a real board. A
+  check without `@fixture-run:` assumes something of a real board; it still runs on real data.
+  Only runs the gate can run may be tagged `@fixture-run:`: one made by hand (`<key>`) fails it.
 - Nothing of this Mac's may reach the made-up Mac's page, and nothing of whoever runs the gate
   may change what it checks. Its build and snapshots are in `.preview/fixture`, apart from this
   Mac's in `.preview`; a folder says which Mac it's of (`snapshot-of`) only once every snapshot

@@ -7,9 +7,9 @@
 // name's. Zoomed with CSS `zoom` as chip-baseline-check.js
 // is, at 200% and 220% too, which round as a Retina screen does at 100% and 110%. A text's
 // baseline is its box's top plus its font's ascent as drawn, read off a probe in that font.
-//   PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/grouphead-baseline-check.js
-//   PREVIEW_GROUP=worktree scripts/preview.sh prs '' scripts/preview/grouphead-baseline-check.js
-//   PREVIEW_GROUP=worktree PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/grouphead-baseline-check.js
+// @fixture-run: PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/grouphead-baseline-check.js
+// @fixture-run: PREVIEW_GROUP=worktree scripts/preview.sh prs '' scripts/preview/grouphead-baseline-check.js
+// @fixture-run: PREVIEW_GROUP=worktree PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/grouphead-baseline-check.js
 (function () {
   var ZOOMS = [1, 1.1, 1.25, 2, 2.2];
   var ascents = {};

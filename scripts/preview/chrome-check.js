@@ -3,7 +3,7 @@
 // Chrome has more than one, and picking it opens `s|<key>|chrome`; its panel's Open menu lists it
 // apart from the ways to open the session. Needs a session on this Mac that used Claude in
 // Chrome, and a PREVIEW_BIN built with chrometabs.rs if the shared build predates it.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/chrome-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/chrome-check.js
 (function () {
   var labels = menuLabels;
   var opens = function () { return window.__calls.filter(function (c) { return c[0] === 'open_target'; }).map(function (c) { return c[1].targetId; }); };

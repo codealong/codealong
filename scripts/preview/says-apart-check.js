@@ -5,7 +5,7 @@
 // foot says what ⏎ does with it and the strip doesn't; then the first's message fails, and the
 // strip says so, in the alert color, while the foot still says what ⏎ does; then the box says
 // something new (what a `/` command typed whole does), and the strip still says what failed.
-//   PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/says-apart-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/says-apart-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

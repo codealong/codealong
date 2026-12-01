@@ -4,8 +4,8 @@
 // chip says the year: a run on today's date alone found that out only from December 20. That
 // run says what it expects in so many words, and that the page is on the day it asked for: what
 // it works out from the page's clock would be right for whatever day that clock was on.
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/due-check.js
-//   PREVIEW_DATE=2026-12-28 PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/due-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/due-check.js
+// @fixture-run: PREVIEW_DATE=2026-12-28 PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/due-check.js
 (function () {
   var day = function (n) {
     var d = new Date();

@@ -3,9 +3,9 @@
 // as config.toml sets it; Next tip goes through the place's tips, each once before any comes
 // round again, and each is kept as shown, for the next wait in any window. (That a shortcut
 // that's off leaves its tips out is tips.test.ts's.)
-//   PREVIEW_LOADING=1 PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/tips-check.js
-//   PREVIEW_LOADING=1 PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/tips-check.js
-//   PREVIEW_LOADING=1 PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/tips-check.js
+// @fixture-run: PREVIEW_LOADING=1 PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/tips-check.js
+// @fixture-run: PREVIEW_LOADING=1 PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/tips-check.js
+// @fixture-run: PREVIEW_LOADING=1 PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/tips-check.js
 (function () {
   var quick = !!window.__CODEALONG_QUICK__;
   var where = quick ? 'quick panel' : window.__CODEALONG_WAITING__ ? 'waiting window' : 'main window';

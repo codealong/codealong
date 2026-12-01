@@ -5,7 +5,7 @@
 // what only looks like one (a route, a skill, a command, a file that's gone) stays code, and every
 // path in the reply is asked about in one go. A file Codex cites has
 // the same menu. The conversation is a stand-in, on the first session:
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/path-links-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/path-links-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=path-links) it leaves the panel open on it, for a screenshot.
 (function () {
   localStorage.setItem('codealong.project', 'All projects');

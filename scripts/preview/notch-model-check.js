@@ -2,7 +2,7 @@
 // does: its account, model and effort as one chip beside Send (SessionAgent.tsx), for one that isn't
 // running with where it goes on in its menu and at the foot's left, and for one that's running
 // the model it's on, each inside the card's width.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-model-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-model-check.js
 (function () {
   var json = function (url) {
     var xhr = new XMLHttpRequest();

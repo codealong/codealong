@@ -5,7 +5,7 @@
 // the box gone; ⌃` there goes back to the conversation and its box; the server asking to show it
 // (a reveal of kind `terminal`, as Show in does) shows it again; and a terminal that's no
 // session's (a folder opened in Codealong's terminal) gets a window of its own instead.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/session-terminal-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/session-terminal-check.js
 (function () {
   (async function () {
     try {

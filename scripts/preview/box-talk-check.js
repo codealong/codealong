@@ -10,7 +10,7 @@
 // drops a press its microphone began, by the id the engine gave it, even before the engine has
 // said so, but not one begun by the key held; and what's heard is said at the window's foot only
 // when the engine says the window stands in for the bar.
-//   PREVIEW_VOICE=1 PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/box-talk-check.js
+// @fixture-run: PREVIEW_VOICE=1 PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/box-talk-check.js
 (function () {
   // This runs before the app's script: the peek shows a session that doesn't wait on you.
   var xhr = new XMLHttpRequest();

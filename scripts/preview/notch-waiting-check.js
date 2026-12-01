@@ -3,7 +3,7 @@
 // with the keyboard, as a click on the notch does; pressed again, it puts it away and gives the
 // keyboard back; and with nothing on the bar to show, the notch opens on the end of what waits,
 // not the waiting window (notch-end-check.js has the rest of it).
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-waiting-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-waiting-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };

@@ -2,7 +2,7 @@
 // `done_anyway`): its strip offers Done as it does for this Mac's, ⇧⌘E asks the engine to be done
 // with it by the key that names its Mac, it leaves the list at once, and when that Mac won't
 // close it (remote control off there) the toast says it's archived but still open there.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-done-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-done-check.js
 (function () {
   // This runs before the app's script: the first session on the Mac mini waits on you, and
   // nothing else does.

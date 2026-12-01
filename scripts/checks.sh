@@ -3,10 +3,11 @@
 # snapshots once, runs every check against that, prints a line for each with its result, and
 # exits 1 if any failed.
 #
-#   scripts/checks.sh --fixture       the gate: the runs scripts/preview/fixture-passes.txt lists,
-#                                     against the engine's made-up Mac, the same on every Mac and
-#                                     every day; a failure there is the code's
-#   scripts/checks.sh --fixture queue queue-check.js against the made-up Mac, listed or not
+#   scripts/checks.sh --fixture       the gate: the `// @fixture-run:` runs declared in each check's
+#                                     header, against the engine's made-up Mac, the same on every
+#                                     Mac and every day; a failure there is the code's
+#   scripts/checks.sh --list-fixture  prints the sorted check names declaring `@fixture-run:` runs
+#   scripts/checks.sh --fixture queue queue-check.js against the made-up Mac, gated or not
 #   scripts/checks.sh --fixture --all every check against it
 #   scripts/checks.sh                 every check, on this Mac's real data
 #   scripts/checks.sh queue rename    only queue-check.js and rename-check.js, on real data
@@ -41,23 +42,23 @@
 #
 # How a check runs is in its own header: each comment line there that is a whole preview.sh
 # command for that file,
+#   // @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/pr-chip-check.js
+# (for a run gated on the made-up Mac) or
 #   //   PREVIEW_WAIT=60000 PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/pr-chip-check.js
-# (three spaces in, any PREVIEW_* variables, the view, the project or '', the script) is one
-# run, with that view and those variables. A line with something left to fill in (<key>, <doc>)
-# is for running by hand, on data picked for it; it's listed as not run, and the gate fails on
-# one in its list, which would pass every time by not being run.
+# (for a real-data-only run: three spaces in, any PREVIEW_* variables, the view, the project or '',
+# the script) is one run, with that view and those variables. A line with something left to fill in
+# (<key>, <doc>) is for running by hand, on data picked for it; it's listed as not run, and the
+# gate fails on one tagged `@fixture-run:`, which would pass every time by not being run.
 #
 # On real data the checks read whatever this Mac has, so one can fail for want of data (no
 # session that used Chrome, nothing in Your turn): it says what it was missing, and --base tells
 # such a failure from one a change made. With --fixture they read the made-up Mac
-# (PREVIEW_FIXTURE in preview.sh, src-tauri/src/fixture.rs), where nothing is missing by chance.
-# scripts/preview/fixture-passes.txt lists the runs that pass there, by their run lines, and
-# --fixture alone runs exactly those. GitHub runs them on main after what lands
-# (.github/workflows/checks.yml); before a change to the UI lands, run the ones that cover it,
-# by name, rather than the list, which is half an hour of a busy Mac. A check
-# that isn't listed assumes something of a real board the made-up one doesn't have, and is still
-# real data's to run; the list's own header says how a run gets onto it. A listed run that no
-# check has any more fails, so the list can't go stale unseen.
+# (PREVIEW_FIXTURE in preview.sh, src-tauri/crates/engine/src/fixture.rs), where nothing is missing
+# by chance. `--fixture` alone runs every `// @fixture-run:` line across `scripts/preview/*-check.js`.
+# GitHub runs them on main after what lands (.github/workflows/checks.yml); before a change to the
+# UI lands, run the ones that cover it, by name, rather than the full set, which is half an hour of
+# a busy Mac. A check without `@fixture-run:` assumes something of a real board the made-up one
+# doesn't have, and is still real data's to run.
 #
 # On real data preview.sh's own variables carry through: PREVIEW_BIN for another engine than
 # this checkout's, PREVIEW_DIR, PREVIEW_SCHEME=dark. With --fixture only PREVIEW_BIN and
@@ -79,6 +80,7 @@ cd "$(dirname "$0")/.."
 
 verbose=0
 fixture=0
+list_fixture=0
 all=0
 only_listed=0
 jobs=1
@@ -90,6 +92,7 @@ for arg in "$@"; do
   case "$arg" in
     -v | --verbose) verbose=1 ;;
     --fixture) fixture=1 ;;
+    --list-fixture) list_fixture=1 ;;
     --all) all=1 ;;
     --listed) only_listed=1 ;;
     --jobs=*)
@@ -125,6 +128,16 @@ for arg in "$@"; do
       ;;
   esac
 done
+if [ $list_fixture -eq 1 ]; then
+  for file in scripts/preview/*-check.js; do
+    [ -f "$file" ] || continue
+    if awk '/^\/\//{ if ($0 ~ /^\/\/ @fixture-run: .*scripts\/preview\.sh /) { found = 1; exit 0 } next } { exit 1 } END { exit !found }' "$file"; then
+      name="$(basename "$file" .js)"
+      echo "${name%-check}"
+    fi
+  done | sort -u
+  exit 0
+fi
 # --base tells what this Mac's data makes fail from what a change does. On the made-up Mac there's
 # nothing to tell: a run that fails there fails for the code. And a base from before the made-up
 # Mac's page was kept apart would put this Mac's images and conversations in it.
@@ -132,17 +145,12 @@ if [ $fixture -eq 1 ] && [ -n "$base" ]; then
   echo "--base goes with this Mac's data, not with --fixture: what fails on the made-up Mac fails for the code." >&2
   exit 2
 fi
-# The gate: with --fixture and no checks named, only the runs listed as passing there; and
-# with --listed, only those of the checks named.
-passes=scripts/preview/fixture-passes.txt
+# The gate: with --fixture and no checks named, only the runs tagged `// @fixture-run:` in their
+# check headers; and with --listed, only those of the checks named.
 gate=0
 named=${#wanted[@]}
 if [ $fixture -eq 1 ] && [ $all -eq 0 ] && { [ $named -eq 0 ] || [ $only_listed -eq 1 ]; }; then
   gate=1
-  if [ ! -f "$passes" ]; then
-    echo "No $passes to say which runs pass on the made-up Mac; scripts/checks.sh --fixture --all runs every check there." >&2
-    exit 2
-  fi
 fi
 if [ ${#wanted[@]} -eq 0 ]; then
   for file in scripts/preview/*-check.js; do
@@ -152,10 +160,6 @@ if [ ${#wanted[@]} -eq 0 ]; then
 fi
 # The checks this run is of, whichever of them get another go later.
 asked_for=("${wanted[@]}")
-# Whether a run line is one the list has. The list is a run line to a line, `#` for a comment.
-listed() {
-  [ -f "$passes" ] && grep -qxF -- "$1" "$passes"
-}
 
 # The folder the build and the snapshots are in, as scripts/preview.sh has it: the made-up Mac's
 # apart from this Mac's.
@@ -274,21 +278,27 @@ run_here() {
     runs=0
     # The header is the comment the file starts with.
     while IFS= read -r line; do
+      gated=0
       case "$line" in
-        "//   "*"scripts/preview.sh "*"$file") ;;
+        "// @fixture-run: "*"scripts/preview.sh "*"$file")
+          gated=1
+          asked="${line#// @fixture-run: }"
+          ;;
+        "//   "*"scripts/preview.sh "*"$file")
+          asked="${line#//   }"
+          ;;
         *) continue ;;
       esac
       runs=$((runs + 1))
-      asked="${line#//   }"
-      if [ $gate -eq 1 ]; then
-        listed "$asked" || continue
+      if [ $gate -eq 1 ] && [ $gated -eq 0 ]; then
+        continue
       fi
       going_again "$name" "$asked" || continue
       case "$line" in
         *"<"*)
-          # Listed, it would pass the gate every time by not being run.
+          # Tagged @fixture-run, it would pass the gate every time by not being run.
           if [ $gate -eq 1 ]; then
-            printf 'FAIL  %-22s %s\n' "$name" "$passes lists a run that's made by hand, on data picked for it: $asked"
+            printf 'FAIL  %-22s %s\n' "$name" "@fixture-run tags a run that's made by hand, on data picked for it: $asked"
             failed=$((failed + 1))
             record FAIL "$name" "$asked" "" "listed, but made by hand"
             continue
@@ -489,17 +499,11 @@ run_cdp() {
 
   # Build the run plan JSON using the exact same header parsing and filtering rules as run_here,
   # and collect any static SKIP/FAIL rows (missing header, malformed line, <key> hand-run).
-  node - "$plan" "$out.static" "$gate" "$passes" "$out.again" "$out.runs" "${wanted[@]}" <<'EOF'
+  node - "$plan" "$out.static" "$gate" "$out.again" "$out.runs" "${wanted[@]}" <<'EOF'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { basename } from 'node:path';
 
-const [planPath, staticPath, gateStr, passesPath, againPath, runsPath, ...wanted] = process.argv.slice(2);
+const [planPath, staticPath, gateStr, againPath, runsPath, ...wanted] = process.argv.slice(2);
 const gate = gateStr === '1';
-const listedSet = new Set(
-  gate && existsSync(passesPath)
-    ? readFileSync(passesPath, 'utf8').split('\n').map((l) => l.replace(/\r$/, ''))
-    : [],
-);
 const againLines = existsSync(againPath) ? readFileSync(againPath, 'utf8').split('\n').filter(Boolean) : [];
 const hasAgain = againLines.length > 0;
 const againExact = new Set(againLines);
@@ -534,14 +538,22 @@ for (const name of wanted) {
   let runs = 0;
   for (const line of lines) {
     if (!line.startsWith('//')) break;
-    if (!line.startsWith('//   ') || !line.includes('scripts/preview.sh ') || !line.endsWith(file)) continue;
+    let gated = false;
+    let asked = '';
+    if (line.startsWith('// @fixture-run: ') && line.includes('scripts/preview.sh ') && line.endsWith(file)) {
+      gated = true;
+      asked = line.slice('// @fixture-run: '.length);
+    } else if (line.startsWith('//   ') && line.includes('scripts/preview.sh ') && line.endsWith(file)) {
+      asked = line.slice(5);
+    } else {
+      continue;
+    }
     runs++;
-    const asked = line.slice(5);
-    if (gate && !listedSet.has(asked)) continue;
+    if (gate && !gated) continue;
     if (!goingAgain(name, asked)) continue;
     if (line.includes('<')) {
       if (gate) {
-        staticRows.push({ kind: 'FAIL', name, asked, label: '', why: 'listed, but made by hand', print: `${passesPath} lists a run that's made by hand, on data picked for it: ${asked}` });
+        staticRows.push({ kind: 'FAIL', name, asked, label: '', why: 'listed, but made by hand', print: `@fixture-run tags a run that's made by hand, on data picked for it: ${asked}` });
       } else {
         staticRows.push({ kind: 'SKIP', name, asked, label: '', why: '', print: `by hand, on data picked for it: ${asked}` });
       }
@@ -732,20 +744,6 @@ if [ -s "$out.again" ] && [ -z "${CHECKS_SET:-}" ]; then
   fi
   skipped=$kept
 fi
-# The gate's list names runs: one no check has any more (its check renamed, its run line
-# changed) would otherwise stop being checked without a word. With checks named, their lines.
-if [ $gate -eq 1 ]; then
-  # (`read` fails at a last line with no newline after it, having read it.)
-  while IFS= read -r asked || [ -n "$asked" ]; do
-    case "$asked" in "" | "#"*) continue ;; esac
-    name="$(basename "${asked##* }" -check.js)"
-    [ $named -eq 0 ] || case " ${asked_for[*]} " in *" $name "*) ;; *) continue ;; esac
-    if ! has_row "$out.runs" 3 "$asked"; then
-      printf 'FAIL  %-22s %s\n' "$name" "$passes lists a run no check has: $asked"
-      record FAIL "$name" "$asked" "" "listed, but no check has it"
-    fi
-  done <"$passes"
-fi
 # Counted from what's recorded, whichever way they ran.
 passed=$(($(grep -c '^PASS' "$out.runs")))
 failed=$(($(grep -c -v '^PASS' "$out.runs")))
@@ -761,12 +759,20 @@ fi
 # belongs in fake-tauri.js.
 names="$(printf '%s' "$unanswered" | sed '/^$/d' | sort -u | tr '\n' ' ')"
 [ -z "$names" ] || echo "Commands the stub had no answer for: ${names% }"
-# Against the made-up Mac with more than the gate asked for: where the list and the runs differ.
-if [ $fixture -eq 1 ] && [ $gate -eq 0 ] && [ -f "$passes" ]; then
-  broke="$(awk -F'\t' '$1 != "PASS" { print $3 }' "$out.runs" | grep -xFf "$passes" | wc -l | tr -d ' ')"
-  fresh="$(awk -F'\t' '$1 == "PASS" { print $3 }' "$out.runs" | grep -vxFf "$passes" | wc -l | tr -d ' ')"
-  [ "$broke" -eq 0 ] || echo "$broke of the failures are runs $passes lists: they passed on the made-up Mac before."
-  [ "$fresh" -eq 0 ] || echo "$fresh of the passes are runs $passes doesn't list; one that passes every time belongs there."
+# Against the made-up Mac with more than the gate asked for: where `@fixture-run:` and the runs differ.
+if [ $fixture -eq 1 ] && [ $gate -eq 0 ]; then
+  gated_runs="$(mktemp)"
+  for file in scripts/preview/*-check.js; do
+    [ -f "$file" ] || continue
+    awk '/^\/\//{ if (sub(/^\/\/ @fixture-run: /, "")) print; next } { exit }' "$file"
+  done >"$gated_runs"
+  if [ -s "$gated_runs" ]; then
+    broke="$(awk -F'\t' '$1 != "PASS" { print $3 }' "$out.runs" | grep -xFf "$gated_runs" | wc -l | tr -d ' ')"
+    fresh="$(awk -F'\t' '$1 == "PASS" { print $3 }' "$out.runs" | grep -vxFf "$gated_runs" | wc -l | tr -d ' ')"
+    [ "$broke" -eq 0 ] || echo "$broke of the failures are @fixture-run: runs: they passed on the made-up Mac before."
+    [ "$fresh" -eq 0 ] || echo "$fresh of the passes are not yet tagged @fixture-run:; one that passes every time belongs there."
+  fi
+  rm -f "$gated_runs"
 fi
 [ -n "$base" ] || [ $failed -eq 0 ] || exit 1
 [ $failed -gt 0 ] || exit 0

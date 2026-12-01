@@ -8,9 +8,9 @@
 // call it waits on at the same time shows, and opens its own. In the main window the box stays
 // minimized as you go to another session and back, and the next call it waits on shows whole
 // though it asks the same. ⌘⏎ is Ctrl+Enter on Linux.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/questions-minimize-check.js
-//   PREVIEW_WAIT=30000 scripts/preview.sh waiting '' scripts/preview/questions-minimize-check.js
-//   PREVIEW_WAIT=30000 PREVIEW_PLATFORM=linux scripts/preview.sh waiting '' scripts/preview/questions-minimize-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/questions-minimize-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh waiting '' scripts/preview/questions-minimize-check.js
+// @fixture-run: PREVIEW_WAIT=30000 PREVIEW_PLATFORM=linux scripts/preview.sh waiting '' scripts/preview/questions-minimize-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=questions-minimized) it leaves the box minimized, for a
 // screenshot.
 (function () {

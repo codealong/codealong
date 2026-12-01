@@ -6,7 +6,7 @@
 // count beside the camera opens the first review; ⌃⌘1 snoozes the review and the notch goes on;
 // ⌘⏎ approves it with what's in the box and goes on; ⌃⌘G opens it on GitHub; and Escape puts
 // it away.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-review-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-review-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };

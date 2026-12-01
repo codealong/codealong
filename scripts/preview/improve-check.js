@@ -6,7 +6,7 @@
 // to clone one and starts nowhere, not in General chat's chats either; with it only on another
 // Mac the panel goes there and starts there with the pictures; and an ordinary open after is
 // itself again.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/improve-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/improve-check.js
 // The board needs a worktree in a project and an account that can start.
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');

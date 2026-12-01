@@ -5,10 +5,10 @@
 //   terminal screen, choices (`start_answer`), Show in its terminal (`open_target`), and Done
 //   (`start_stop`, ⇧⌘E);
 // - a stuck start's notice (Notices.tsx) still shows its screen as laid out.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/starting-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/starting-check.js
 // A window that shows a session as a card (`SessionCard`) has the line too, and clicking it opens
 // `StartingPanel` inside the card with choices, Show in its terminal, Done and Back:
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/starting-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/starting-check.js
 (function () {
   var MIN = 60000;
   var screen = '  Hooks need review\n  3 hooks are new or changed.\n\n› 1. Review hooks\n  2. Trust all and continue\n\n  enter confirm · esc skip';

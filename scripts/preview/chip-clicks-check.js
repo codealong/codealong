@@ -5,8 +5,8 @@
 // PR's, where a click selects the heading. A PR's chip takes its own clicks: a double-click opens
 // it on GitHub, not the session, and leaves the row and the view as they were (what a click does,
 // showing it in PRs, is pr-chip-check.js's).
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/chip-clicks-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/chip-clicks-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/chip-clicks-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/chip-clicks-check.js
 // A chip no row has is noted and skipped. Sessions is on two lines, where its agent and todo
 // chips are.
 (function () {

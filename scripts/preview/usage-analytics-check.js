@@ -5,8 +5,8 @@
 // and their cost by who began them, and lists them by account, project and session; Sessions
 // says how sessions began and how the ones you marked done stood, and lists the unfinished. The
 // days ask for both reports again. Off, the window is what it was: no views, no analytics asked.
-//   PREVIEW_ANALYTICS=1 scripts/preview.sh sessions '' scripts/preview/usage-analytics-check.js
-//   scripts/preview.sh sessions '' scripts/preview/usage-analytics-check.js
+// @fixture-run: PREVIEW_ANALYTICS=1 scripts/preview.sh sessions '' scripts/preview/usage-analytics-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/usage-analytics-check.js
 (function () {
   var on = !!window.__PREVIEW_ANALYTICS__;
   var dialog = function () { return q('.ca-usage'); };

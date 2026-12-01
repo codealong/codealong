@@ -4,7 +4,7 @@
 // session: it waits rather than say there's none, through both, and shows the session once it's
 // listed. The devices answer late here, as they do on a busy Mac, at first with every device
 // still reading and no worktrees, and the session is the first they list once they have.
-//   PREVIEW_WAIT=30000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/opened-link-devices-check.js
+// @fixture-run: PREVIEW_WAIT=30000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/opened-link-devices-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.age', 'all');

@@ -11,7 +11,7 @@
 // `scheduleSessions`); one picked there shows its own panel, with the way back to the schedule's.
 // One your machines share says which of them runs it next and where each run went, and its
 // dialog keeps which machines run it, and changes it.
-//   PREVIEW_WAIT=60000 PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-check.js
 (function () {
   var rows = function () { return Array.prototype.slice.call(document.querySelectorAll('.ca-schedrow')); };
   var named = function (name) { return rows().filter(function (r) { return r.querySelector('.ca-schedrow-name').textContent === name; })[0]; };

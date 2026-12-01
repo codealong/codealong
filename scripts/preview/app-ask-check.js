@@ -1,7 +1,7 @@
 // Checks the panel for an approval the Claude app asks for itself (claude/applog.rs: its built-in
 // browser's sites), which only the app can answer: its row says it needs approval, and the panel
 // says what it asks, why it's answered in the app, and offers only a way there.
-//   scripts/preview.sh sessions '' scripts/preview/app-ask-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/app-ask-check.js
 // As PREVIEW_INIT, after a line setting `window.__app_ask_screenshot = true`, it leaves the
 // approval up for a screenshot.
 (function () {

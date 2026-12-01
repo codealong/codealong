@@ -6,7 +6,7 @@
 // there; the session's menu says Show terminal
 // with ⌃`; the drawer folds to its tabs and opens again; it pops out into a window of its own and
 // back; and a tab's × closes its terminal.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/terminal-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/terminal-check.js
 (function () {
   (async function () {
     try {

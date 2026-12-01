@@ -4,7 +4,7 @@
 // board is read; told of another while it's up (a `link` reveal), it takes that one and shows its
 // todo; and one that names nothing it lists says so and leaves what's shown alone. The session is
 // one of this Mac's board, the todo one the check adds.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/opened-link-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/opened-link-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.age', 'all');

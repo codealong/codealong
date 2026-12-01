@@ -3,7 +3,7 @@
 // SessionReply.tsx `Approval`), and questions back with what you picked: one session waits on a
 // call, then on questions, and nothing else waits. The engine's answers are held until the check
 // lets them go.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/answer-ahead-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/answer-ahead-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

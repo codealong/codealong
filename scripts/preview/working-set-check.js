@@ -5,9 +5,9 @@
 // Canvas), the action hopper selects an actionable card, Action only fades quiet cards, clicking a
 // cluster opens the overview drawer, shelving removes a card through `board_op: remove`, switching
 // between multiple boards updates the map, and switching back to Canvas restores CanvasView cleanly.
-//   PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh sessions '' scripts/preview/working-set-check.js
-//   PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/working-set-check.js
-//   PREVIEW_BOARDS=scripts/preview/boards-sample.json scripts/preview.sh canvas '' scripts/preview/working-set-check.js
+// @fixture-run: PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh sessions '' scripts/preview/working-set-check.js
+// @fixture-run: PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/working-set-check.js
+// @fixture-run: PREVIEW_BOARDS=scripts/preview/boards-sample.json scripts/preview.sh canvas '' scripts/preview/working-set-check.js
 (function () {
   var layoutBtn = function (label) {
     return all('.ca-boardbar-layout button').filter(function (b) { return b.textContent.trim() === label; })[0];

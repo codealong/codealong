@@ -3,7 +3,7 @@
 // looking while the engine checks and installs; then the toast says a newer version is ready
 // (and the sidebar offers the restart), that this is the latest, why it failed, or that a
 // development build doesn't update. The engine's states are pushed as updates.rs would.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/updates-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/updates-check.js
 (function () {
   var settings = function () { return q('.ca-settings'); };
   var busy = function () { var t = q('.ca-toast.is-busy'); return t ? t.textContent : ''; };

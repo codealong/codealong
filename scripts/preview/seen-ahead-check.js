@@ -1,7 +1,7 @@
 // Checks that marking sessions seen shows at once, before the engine answers (ahead.ts): Mark as
 // seen, in the menu of a session in Your turn, takes it out of Your turn while mark_seen is still
 // on its way, and a mark_seen the engine turns down brings it back with why.
-//   scripts/preview.sh sessions '' scripts/preview/seen-ahead-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/seen-ahead-check.js
 // The project needs a session whose turn ended.
 (function () {
   // mark_seen waits until the check lets it answer, as it does behind a busy engine.

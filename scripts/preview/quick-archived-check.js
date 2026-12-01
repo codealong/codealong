@@ -4,7 +4,7 @@
 // titles have the words but before a session that only mentions them, each with an Archived chip,
 // for later searches too, and the keyboard stays in the box; unchecked, it leaves them out again. With only archived sessions matching, the heading is there all the same,
 // and the note says ⇧⌘A lists them.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-archived-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-archived-check.js
 (function () {
   // This runs before the app's script: two of the board's sessions get titles nothing else has,
   // one of them archived, so a search finds them alone by title, and a third mentions the word in

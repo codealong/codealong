@@ -2,7 +2,7 @@
 // (start.ts `startChoice`, StartControls.tsx `EffortFoot`): with one of its models chosen, the
 // row under the models runs Low to Ultra, fits the menu, and doesn't say Codex picks its own; →
 // steps to Ultra, the chip says it, and a start in the Codex app asks for the model and the level.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/codex-effort-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/codex-effort-check.js
 // It needs a Codex account that lists models (one Codex has run in); without one it's noted.
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');

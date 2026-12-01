@@ -5,7 +5,7 @@
 // the open failed; the same open failing again says so again. Cut short, what the strip says has
 // all of it to show under the pointer, down from the strip and no wider than the strip from where
 // its words start, clear of the window's buttons (primitives.tsx `OneLine`).
-//   PREVIEW_WAIT=40000 scripts/preview.sh waiting '' scripts/preview/waiting-strip-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh waiting '' scripts/preview/waiting-strip-check.js
 (function () {
   var picked = null;
   var real = window.__TAURI_INTERNALS__.invoke;

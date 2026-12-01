@@ -5,8 +5,8 @@
 // worktree path. The sidebar lists the Board view once, with the keys of the
 // layout a click on it shows, and shows each view's keys in its count's place while the pointer is
 // on it, and the rail it folds to says them.
-//   scripts/preview.sh sessions '' scripts/preview/view-keys-check.js
-//   PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/view-keys-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/view-keys-check.js
+// @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/view-keys-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

@@ -2,7 +2,7 @@
 // folder outside your projects holding a session you haven't archived is on the board, and under
 // All projects that session is listed in Sessions with Elsewhere said before its worktree, as a
 // session of any project is.
-//   scripts/preview.sh sessions '' scripts/preview/all-projects-elsewhere-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/all-projects-elsewhere-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

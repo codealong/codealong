@@ -4,7 +4,7 @@
 // checkout when this machine has one and in a chat of its own to clone one when it doesn't, never
 // on another Mac that has the source; Not now and Escape leave the panel as Improve opens it;
 // Don't suggest this again keeps it from asking; and a build of the source never asks.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/dev-setup-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/dev-setup-check.js
 // The board needs a worktree in a project and an account that can start.
 (function () {
   var NO_DEV_KEY = 'codealong.quick.no-dev-setup';

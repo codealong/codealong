@@ -6,9 +6,9 @@
 // takes it off the desktop, and once the board has lost it only Remove is left. On a
 // session's card, a click shows it in the peek. In the sessions view: a session's menu pins it,
 // and once it's pinned takes it off.
-//   PREVIEW_WAIT=60000 PREVIEW_PIN=worktree scripts/preview.sh desktop '' scripts/preview/desktop-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/desktop-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/desktop-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PIN=worktree scripts/preview.sh desktop '' scripts/preview/desktop-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/desktop-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/desktop-check.js
 (function () {
   var texts = function (items) { return items.map(function (i) { return i.item === 'Separator' ? '-' : i.text; }); };
   var find = function (items, text) { return items.filter(function (i) { return i.text === text; })[0]; };

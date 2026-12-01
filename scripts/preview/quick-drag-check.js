@@ -2,7 +2,7 @@
 // todo's row dragged tells the engine what its card would be (drag_to_desktop, which pins it
 // once the pointer leaves the panel), the click the drag ends in picks nothing, a plain click
 // still picks, and the row that starts a session can't be dragged.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-drag-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-drag-check.js
 // The board needs a session the panel lists.
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');

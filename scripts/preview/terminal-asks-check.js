@@ -3,7 +3,7 @@
 // the drawer on the terminal that asks, whose tab says so with the question in its tooltip, and the
 // session's box still writes to the session, with no Allow or Deny, since the answer is typed in
 // the terminal.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/terminal-asks-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/terminal-asks-check.js
 // As PREVIEW_INIT, after a line setting `window.__terminal_screenshot = true`, it stops once the
 // drawer shows, for a screenshot.
 (function () {

@@ -4,7 +4,7 @@
 // likely Jev thinks it is and ⏎ going to it when that start led; a start the start row wouldn't
 // make (a new worktree) kept; and Send to another session… under the suggestions, with ⌘F, the
 // rows below it keeping ⌘ digits in order.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-suggest-more-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-suggest-more-check.js
 // The board needs a worktree that isn't hidden and five sessions in such worktrees.
 (function () {
   // This runs before the app's script: one worktree is pinned, so the start row starts there,

@@ -217,17 +217,13 @@ describe('scripts/preview/runner.mjs', () => {
 
       writeFileSync(
         join(tmp, 'scripts/preview/alpha-check.js'),
-        "//   scripts/preview.sh sessions '' scripts/preview/alpha-check.js\n//   PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/alpha-check.js\n",
+        "// @fixture-run: scripts/preview.sh sessions '' scripts/preview/alpha-check.js\n//   PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/alpha-check.js\n",
       );
       writeFileSync(
         join(tmp, 'scripts/preview/hand-check.js'),
         "//   PREVIEW_TRANSCRIPT=<key> scripts/preview.sh sessions '' scripts/preview/hand-check.js\n",
       );
       writeFileSync(join(tmp, 'scripts/preview/noheader-check.js'), '// no run command\n');
-      writeFileSync(
-        join(tmp, 'scripts/preview/fixture-passes.txt'),
-        "scripts/preview.sh sessions '' scripts/preview/alpha-check.js\n",
-      );
 
       // Stub runner.mjs enforcing the real snapshot-of check and recording seen plans.
       const seenPlans = join(tmp, 'plans.ndjson');

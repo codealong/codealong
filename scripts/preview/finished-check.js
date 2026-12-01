@@ -5,7 +5,7 @@
 // the finished ones come after the turns that want something of you, however long they've waited;
 // the session's header has the same chip; and Your turn's heading picks the finished ones, which
 // the panel then lists, each saying it's finished, to mark as done together.
-//   scripts/preview.sh sessions '' scripts/preview/finished-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/finished-check.js
 (function () {
   // This runs before the app's script: the board it gets has five turns that ended, made from
   // real sessions on this device that aren't pinned (which list apart). The finished ones have

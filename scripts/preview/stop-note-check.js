@@ -2,7 +2,7 @@
 // note transcript.rs `stopped` makes): under the call it cut short, the note says who stopped it
 // when Codealong did (stops.rs `attribute`), with a stop sign, set apart in color from the other
 // notes, which keep their look; one Codealong didn't make just says the turn was stopped.
-//   scripts/preview.sh sessions '' scripts/preview/stop-note-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/stop-note-check.js
 // As PREVIEW_INIT, after a line setting `window.__stop_screenshot = true`, it leaves the notes in
 // view for a screenshot.
 (function () {

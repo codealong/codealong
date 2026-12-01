@@ -5,7 +5,7 @@
 // shows sessions of the check's own in place of the feed's: one that needs you, enough whose turn
 // it is to fold, and three snoozed. They're copies of a session of this Mac's board, added to its
 // lane, so a pill's menu (session_at) is the one a real session gets.
-//   PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/snooze-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/snooze-check.js
 (function () {
   var texts = function (items) { return items.map(function (i) { return i.item === 'Separator' ? '-' : i.text; }); };
   var find = function (items, text) { return items.filter(function (i) { return i.text && i.text.indexOf(text) === 0; })[0]; };

@@ -3,7 +3,7 @@
 // `pr_sessions_for_windows`): each under its worktree there, whose chip wears that Mac's badge. The
 // preview's devices stub has those Macs say their copies of the board's worktrees worked on the
 // PRs the board's sessions in them did.
-//   PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh prs '' scripts/preview/pr-other-machines-check.js
+// @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh prs '' scripts/preview/pr-other-machines-check.js
 (function () {
   localStorage.removeItem('codealong.prDetailsOpen');
   localStorage.setItem('codealong.prRows', 'two');

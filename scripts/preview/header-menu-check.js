@@ -2,7 +2,7 @@
 // gives the session's menu at the pointer, the same one ⋯ drops from its button; a PR and a
 // session the header names keep their own menus, one menu a click; and the conversation under
 // the header gives none.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/header-menu-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/header-menu-check.js
 // A step is noted as skipped where the session shown names no PR or session. The cards
 // (the peek, a kept session, the quick panel) have the same header: card-check.js.
 (function () {

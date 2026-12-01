@@ -6,8 +6,8 @@
 // taller in another window, takes at most half the card (half the room the peek has, which is as
 // tall as what's in it); ⌃` from the box gives the terminal the keyboard; Escape there is the
 // program's and leaves the card up; ⌃` hides the drawer and gives the box the keyboard back.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/card-terminal-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/card-terminal-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/card-terminal-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/card-terminal-check.js
 (function () {
   var peek = !!window.__CODEALONG_PEEK__;
   var notch = function () { return document.querySelector('.ca-notch'); };

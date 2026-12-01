@@ -5,12 +5,12 @@
 // window on it. A double-click on the name in the header makes it that field, in the main
 // window's panel (MainPanel.tsx `NamedSessionPanel`), the waiting window and the peek. Run it in
 // each:
-//   scripts/preview.sh sessions '' scripts/preview/rename-check.js
-//   scripts/preview.sh bar '' scripts/preview/rename-check.js
-//   PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/rename-check.js
-//   scripts/preview.sh quick '' scripts/preview/rename-check.js
-//   scripts/preview.sh waiting '' scripts/preview/rename-check.js
-//   scripts/preview.sh peek '' scripts/preview/rename-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/rename-check.js
+// @fixture-run: scripts/preview.sh bar '' scripts/preview/rename-check.js
+// @fixture-run: PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/rename-check.js
+// @fixture-run: scripts/preview.sh quick '' scripts/preview/rename-check.js
+// @fixture-run: scripts/preview.sh waiting '' scripts/preview/rename-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/rename-check.js
 // The board needs a Claude Code, Codex, OpenCode or Antigravity session.
 (function () {
   var calls = sent;

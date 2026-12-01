@@ -3,7 +3,7 @@
 // and the emblem isn't cut; a session without one shows none; and Jev's suggestion to send to a
 // session shows that session's emblem before what it says. Sessions are given emblems in turn, as
 // emblems-check.js gives them: an emoji, a picture (scripts/preview/emblems/), none.
-//   PREVIEW_EMBLEMS=drawn PREVIEW_ROUTE=scripts/preview/route-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-emblems-check.js
+// @fixture-run: PREVIEW_EMBLEMS=drawn PREVIEW_ROUTE=scripts/preview/route-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-emblems-check.js
 (function () {
   var GIVEN = [{ emoji: '🦖', name: 't rex' }, { picture: 'spool.png', name: 'spool' }, null];
   var byKey = {};

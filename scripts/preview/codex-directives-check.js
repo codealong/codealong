@@ -5,7 +5,7 @@
 // opens it; and a
 // follow-up puts its prompt in the session's box. The conversation is a stand-in, on the first
 // session:
-//   scripts/preview.sh sessions '' scripts/preview/codex-directives-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/codex-directives-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=codex-directives) it leaves the panel open on it, for a
 // screenshot.
 (function () {

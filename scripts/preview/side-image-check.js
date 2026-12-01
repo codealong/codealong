@@ -8,8 +8,8 @@
 // the conversation does with one (SessionThread.tsx `onImage` hears only a load). Each question
 // is a prompt of yours as the thread draws one (SessionThread.tsx `YourPrompt`): at the right, as
 // wide as what it says, and set off from the strip's ground.
-//   scripts/preview.sh peek '' scripts/preview/side-image-check.js
-//   scripts/preview.sh side '' scripts/preview/side-image-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/side-image-check.js
+// @fixture-run: scripts/preview.sh side '' scripts/preview/side-image-check.js
 (function () {
   var xhr = new XMLHttpRequest();
   xhr.open('GET', './board.json', false);

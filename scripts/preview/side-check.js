@@ -12,7 +12,7 @@
 // from the session's; what another window shows above the box (local storage) makes this box the
 // side conversation's too, so ⏎ there asks the copy; and while a question's copy starts, the box
 // stays the side conversation's, in every window. The account stays under the box throughout.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/side-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/side-check.js
 (function () {
   // A Claude Code session to peek at, idle and taking messages.
   var xhr = new XMLHttpRequest();

@@ -4,8 +4,8 @@
 // why; once it works, a PR row's menu reads it again and the notice goes; and a notice another
 // window hands on shows there too, until that window says it's over. In the quick panel, which
 // has no accounts bar, the same failure and one reading your other devices are handed on.
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/background-notices-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/background-notices-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/background-notices-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/background-notices-check.js
 (function () {
   // This runs before the page's own scripts, so the app asks through this from the start.
   var failing = { start_options: true, devices: true };

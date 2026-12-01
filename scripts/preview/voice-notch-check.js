@@ -4,7 +4,7 @@
 // listens the notch's own mark has its center red, closed too, and says which, and open, the
 // session has a pill of its own, the first, that shows it under the pills; and a coach's cue
 // opens the same way, is put away with a click, and stays away until the next one.
-//   PREVIEW_SIZE=1512,720 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/voice-notch-check.js
+// @fixture-run: PREVIEW_SIZE=1512,720 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/voice-notch-check.js
 (function () {
   var notch = function () { return document.querySelector('.ca-notch'); };
   var is = function (state) { return notch() && notch().classList.contains('is-' + state); };

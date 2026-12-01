@@ -7,7 +7,7 @@
 // drag the same. The group saves with its members in that order, each
 // with its model and effort, its card listing them with arrows. Use this group for says it's the
 // same setting as Auto routing and Automation's reviewers.
-//   scripts/preview.sh sessions '' scripts/preview/settings-routing-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-routing-check.js
 (function () {
   var button = function (label, within) { return all('button', within).filter(function (b) { return b.textContent.trim() === label; })[0]; };
   var nav = function (label) { return all('.ca-settings-nav button').filter(function (b) { return b.textContent.trim() === label; })[0]; };

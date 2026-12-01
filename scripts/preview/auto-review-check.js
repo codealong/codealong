@@ -37,7 +37,7 @@
 // Codealong's saves none. Each review goes to a draft first. Reviews of the PRs your sessions open
 // have a switch of their own, off by default, which saves `[reviews.own]` handing reviews back,
 // with a reviewer box of its own.
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/auto-review-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/auto-review-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var press = function (el) {

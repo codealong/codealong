@@ -5,7 +5,7 @@
 // opens it while the bar is open, closed or not. A file and an image it was sent with show as in a
 // prompt of yours. A short one shows whole with nothing to open, and the agent's reply after it
 // heads itself again.
-//   scripts/preview.sh sessions '' scripts/preview/peer-message-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/peer-message-check.js
 // As PREVIEW_INIT, after a line setting `window.__peer_screenshot = true`, it leaves the long
 // message cut and in view for a screenshot.
 (function () {

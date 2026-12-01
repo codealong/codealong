@@ -5,7 +5,7 @@
 // Changes, where a switch goes back to all of it; a PR whose commit you approved says so, and
 // Approve reads Approved, stepped back, the agent's suggestion gone; approving a PR shows that
 // at once; and a branch rewritten since your review says so, and Changes shows all of it.
-//   scripts/preview.sh prs '' scripts/preview/your-review-check.js
+// @fixture-run: scripts/preview.sh prs '' scripts/preview/your-review-check.js
 (function () {
   ['codealong.prPanelMax', 'codealong.prDetailsOpen'].forEach(function (k) { localStorage.removeItem(k); });
   var HEAD = 'c0ffee1c0ffee1c0ffee1c0ffee1c0ffee1c0ffe';

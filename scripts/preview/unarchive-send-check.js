@@ -3,7 +3,7 @@
 // a message from its box moves its row out of the fold into the list while it's on its way,
 // still selected, with its conversation still in the panel, and the board the engine publishes
 // before it answers keeps it there.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/unarchive-send-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/unarchive-send-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.age', 'all');

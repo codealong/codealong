@@ -9,8 +9,8 @@
 // and all its text, longer than a box takes, as a file attached. Popped out: the menu has the
 // same, and its right edge, bottom edge and the corner between them size its window
 // (kept_resize), clear of the terminal itself.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/terminal-box-check.js
-//   PREVIEW_WAIT=30000 scripts/preview.sh terminal '' scripts/preview/terminal-box-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/terminal-box-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh terminal '' scripts/preview/terminal-box-check.js
 (function () {
   // A move names no button (-1), as a browser's does: one that names a button is a press or a
   // release (TerminalController `pointer`).

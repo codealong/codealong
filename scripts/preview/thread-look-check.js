@@ -5,7 +5,7 @@
 // and long, keep their words clear of their Copy and Run; a table in a prompt wider than the
 // conversation scrolls in its box rather than pushing the conversation sideways or its prompt
 // into the room at its left.
-//   PREVIEW_WAIT=60000 PREVIEW_INIT=scripts/preview/thread-look-init.js scripts/preview.sh sessions '' scripts/preview/thread-look-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_INIT=scripts/preview/thread-look-init.js scripts/preview.sh sessions '' scripts/preview/thread-look-check.js
 (function () {
   var thread = function () { return q('.ca-sessinsp .ca-thread'); };
   var box = function (el) { return el.getBoundingClientRect(); };

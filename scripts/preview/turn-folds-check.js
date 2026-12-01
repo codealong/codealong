@@ -1,7 +1,7 @@
 // Checks completed-turn folding (default), compact tool summaries, detailed, and zen modes,
 // plus changing `[appearance] tools` in Settings › Appearance (turnFolds.ts, toolDisplay.ts,
 // SessionThread.tsx, SettingsDialog.tsx).
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/turn-folds-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/turn-folds-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

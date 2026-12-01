@@ -2,7 +2,7 @@
 // under Review requested, after the sessions that need you and before the finished turns; ⏎ on
 // it hands it to the waiting window to review, and the panel puts itself away; ⇥ on a session
 // hands that one over to answer. The window's side is waiting-review-check.js.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-review-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-review-check.js
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');
   var now = Date.now();

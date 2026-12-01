@@ -5,9 +5,9 @@
 // go on lines of their own rather than run over each other, and stay in the box; a name too long
 // for the chip is cut rather than push Send out. Every session here says its context is 30% full,
 // so the meter is there to stand beside.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/reply-account-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/reply-account-check.js
-//   scripts/preview.sh sessions '' scripts/preview/reply-account-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/reply-account-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/reply-account-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/reply-account-check.js
 (function () {
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {

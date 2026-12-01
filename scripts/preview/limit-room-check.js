@@ -5,7 +5,7 @@
 // the engine has it snoozed so (`Session.snoozedForRoom`), its header says until it has room in
 // place of a time. limit-check.js has a limit that only lifts. The limit is put on a real Claude
 // Code session, since a board rarely has one.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/limit-room-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/limit-room-check.js
 (function () {
   var get = function (file) {
     var xhr = new XMLHttpRequest();

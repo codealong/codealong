@@ -3,7 +3,7 @@
 // doesn't take; and ⌘⏎ starts on that Mac's worktree at that effort. ⌘D is pressed the moment
 // the machine chip is drawn, when the render that drew it may not have run its effects yet: the
 // panel's keys go by what's on screen (quickKeys.ts `useQuickKeys`).
-//   PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/start-effort-check.js
+// @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/start-effort-check.js
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');
   var MINI = '9f8e7d6c5b';

@@ -9,7 +9,7 @@
 // in a pill's menu shows it with its name ready to change. The strip over its header has the
 // common actions with their keys, ⌃⌘W closes its terminal, and its bottom corner drags it to a
 // size it keeps. ⌃⌘1 snoozes it.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-session-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-session-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };

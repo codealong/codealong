@@ -7,7 +7,7 @@
 // its own doesn't; and with the rest off, what no frame names comes off the board too, and the
 // window doesn't put it back meanwhile.
 // Each project has a board that takes in everything, boards-everything.json's.
-//   PREVIEW_WAIT=90000 PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/canvas-arrange-check.js
+// @fixture-run: PREVIEW_WAIT=90000 PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/canvas-arrange-check.js
 (function () {
   var asked = 100;
   // A project's board that takes in everything, by the project.

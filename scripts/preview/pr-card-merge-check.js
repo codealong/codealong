@@ -12,7 +12,7 @@
 // and the card stays, saying so; a key typed elsewhere then puts it away, and shown again it goes
 // as the pointer leaves. The session's PR is made an open one that's someone else's, whatever it is today, and
 // another PR lists the session too.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-card-merge-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-card-merge-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.age', '1d');

@@ -5,8 +5,8 @@
 // kind a place, the keyboard going with it, and one dragged by its row goes where it's let go.
 // Todos come due saves `due_within`. While Settings is searched, nothing has a grip or drags.
 // config.toml reads back as it was saved.
-//   scripts/preview.sh sessions '' scripts/preview/settings-queue-check.js
-//   PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-queue-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-queue-check.js
+// @fixture-run: PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-queue-check.js
 (function () {
   var mac = !window.__CODEALONG_PLATFORM__;
   // ⌃⌘↓, which Linux and Windows have as Ctrl+Shift+PageDown (platform.ts).

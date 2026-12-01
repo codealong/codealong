@@ -4,8 +4,8 @@
 // with the quick panel's key for a calm one, nothing covering it; it goes when the pointer leaves.
 // A Tab to the chip opens it too. A linked machine's tag in Settings › Devices, a dialog drawn
 // over the cards, has its numbers in a tooltip instead.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/load-card-check.js
 (function () {
   var strained = { level: 'strained', perCpu: 9, cpus: 10, memoryFree: 45, memoryShort: true };
   // This runs before the app's script: the board says this machine is strained.

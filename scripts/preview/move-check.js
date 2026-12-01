@@ -2,7 +2,7 @@
 // account has another signed-in Claude Code account here lists Move to that account; picking it
 // asks for move_session with the session and the account, and says what happened. And a session
 // forked from one on another account (a move, start.rs `move_to`) says Moved from over its title.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/move-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/move-check.js
 (function () {
   var get = function (file) {
     var xhr = new XMLHttpRequest();

@@ -10,8 +10,8 @@
 // stead. In the kept window: its Main window, and its menu, put the session back in the main
 // window, which comes forward on it, rather than showing it there too; and so does Show in
 // Codealong, where Codealong runs it.
-//   scripts/preview.sh sessions '' scripts/preview/session-window-check.js
-//   scripts/preview.sh kept '' scripts/preview/session-window-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/session-window-check.js
+// @fixture-run: scripts/preview.sh kept '' scripts/preview/session-window-check.js
 (function () {
   // Marks a session Codealong runs once a check asks (`window.__hostedKey`), as the board would.
   var real = window.__TAURI_INTERNALS__.invoke;

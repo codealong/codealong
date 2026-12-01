@@ -2,8 +2,8 @@
 // session it shows its words, in the peek, which is narrower, its icon alone; a click brings
 // Codealong's window forward on the session (show_main), and the ⋯ menu has the same as Open in
 // main window. Every session is one Codealong doesn't run here, whose Open button would go there.
-//   PREVIEW_SIZE=1512,720 scripts/preview.sh notch '' scripts/preview/card-main-window-check.js
-//   scripts/preview.sh peek '' scripts/preview/card-main-window-check.js
+// @fixture-run: PREVIEW_SIZE=1512,720 scripts/preview.sh notch '' scripts/preview/card-main-window-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/card-main-window-check.js
 (function () {
   var peek = window.__CODEALONG_PEEK__ === true;
   // The board's and your other devices' alike: the notch reads its session from either

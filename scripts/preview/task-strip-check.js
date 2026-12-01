@@ -10,8 +10,8 @@
 // Each of those three strips is flush with its panel's top edge, over nothing of the header, and
 // stays there as the panel scrolls. Two open PRs are made ones waiting on your review, and the
 // sample todos stand in for yours.
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json PREVIEW_SIZE=1920,1100 PREVIEW_WAIT=90000 scripts/preview.sh todo '' scripts/preview/task-strip-check.js
-//   PREVIEW_PLATFORM=linux PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json PREVIEW_SIZE=1920,1100 PREVIEW_WAIT=90000 scripts/preview.sh todo '' scripts/preview/task-strip-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json PREVIEW_SIZE=1920,1100 PREVIEW_WAIT=90000 scripts/preview.sh todo '' scripts/preview/task-strip-check.js
+// @fixture-run: PREVIEW_PLATFORM=linux PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json PREVIEW_SIZE=1920,1100 PREVIEW_WAIT=90000 scripts/preview.sh todo '' scripts/preview/task-strip-check.js
 (function () {
   var real = window.__TAURI_INTERNALS__.invoke;
   var asked = [];

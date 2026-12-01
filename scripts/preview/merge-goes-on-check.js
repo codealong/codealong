@@ -4,7 +4,7 @@
 // (the stub refuses a commit titled "fail") comes back round, the strip saying why. The commit is
 // written in a dialog over the card, not the window, and ⌥⌘F there doesn't go to the PR's files
 // behind it, nor ⌘F to the window's find. A session needs you and two PRs ask for your review; nothing else waits.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/merge-goes-on-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/merge-goes-on-check.js
 (function () {
   localStorage.removeItem('codealong.merge.methods');
   var now = Date.now();

@@ -5,7 +5,7 @@
 // account signed in to them, and a Chrome with one profile is just Open in Chrome. The rest of a
 // reply keeps its own menu, and the page a session made, in its header, has the link's. The
 // conversation and the profiles are stand-ins, on the first session:
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/link-menu-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/link-menu-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var PAGE = 'https://claude.ai/artifact/ExampleArtifactId00002';

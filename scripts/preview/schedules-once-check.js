@@ -9,7 +9,7 @@
 // on its row and in its panel, and its Open in Codex opens it on its own page.
 // It looks under All projects, where a harness's schedule whose place can't be told (a heartbeat
 // whose session isn't on the board) is listed too.
-//   PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-once-check.js
+// @fixture-run: PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedules-once-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var rows = function () { return all('.ca-schedrow'); };

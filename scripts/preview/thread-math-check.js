@@ -2,7 +2,7 @@
 // display $$…$$ render as native MathML once Temml loads lazily; wide display equations scroll
 // sideways inside the reply rather than widening the thread; currency, shell variables and code
 // spans stay untouched. The conversation is a stand-in, on the first session:
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-math-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-math-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=thread-math) it leaves the panel open on it, for a
 // screenshot.
 (function () {

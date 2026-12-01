@@ -4,7 +4,7 @@
 // emptied and on the next open; that the open says the same height every time; and that the bar's
 // menus open within the card, over the list.
 //
-//   scripts/preview.sh quick '' scripts/preview/quick-size-check.js
+// @fixture-run: scripts/preview.sh quick '' scripts/preview/quick-size-check.js
 (function () {
   var card = function () { return q('.ca-quick'); };
   var input = function () { return q('.ca-quick-input textarea'); };

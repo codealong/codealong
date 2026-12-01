@@ -1,7 +1,7 @@
 // Checks switching where a running or Codealong-hosted session runs from its box's place chip
 // (SessionAgent.tsx `BoxPlace`, switchPlace.ts) and its menu (`Run in`), in both directions:
 // Codealong -> terminal, terminal -> Codealong, and disabled while mid-turn.
-//   scripts/preview.sh peek '' scripts/preview/place-switch-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/place-switch-check.js
 (function () {
   var read = function (url) {
     var xhr = new XMLHttpRequest();

@@ -3,7 +3,7 @@
 // behind the dialog neither allow nor deny it (focusTrap.ts `dialogUp`), Escape closes the dialog
 // and not the window, and ⌘⏎ allows again once it's gone. The dialog covers the card, not the
 // window (the notch's window is taller than its card).
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/move-keys-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/move-keys-check.js
 (function () {
   var get = function (file) {
     var xhr = new XMLHttpRequest();

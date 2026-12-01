@@ -5,7 +5,7 @@
 // another closes it; a click on its link goes where the link does and leaves it closed. ⌘F
 // finding a word only the whole message has opens it while the bar is open. One without a line
 // from the engine (an older one's) is a card too, headed Codealong, its words under it.
-//   scripts/preview.sh sessions '' scripts/preview/message-card-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/message-card-check.js
 // As PREVIEW_INIT, after a line setting `window.__card_screenshot = true`, it leaves the cards as
 // they are, the PR's open, for a screenshot.
 (function () {

@@ -5,7 +5,7 @@
 // with the prompt's cursor as `from` and your edit, the image with it, as the prompt) and closes
 // the dialog. The image alone can be sent; with it taken out too, nothing can, and Escape asks
 // for nothing. The conversation is a stand-in of two prompts for the first Claude Code session.
-//   scripts/preview.sh sessions '' scripts/preview/edit-from-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/edit-from-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var xhr = new XMLHttpRequest();

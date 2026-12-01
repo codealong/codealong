@@ -4,7 +4,7 @@
 // and snoozes sessions, or your review of a PR, until the day and time picked; and the window it
 // was asked from goes on to the next that waits on you, as a time from the menu does (ahead.ts
 // `snoozedFrom`). Two sessions of the board wait on you here, Queue A and Queue B, and no other.
-//   scripts/preview.sh sessions '' scripts/preview/snooze-pick-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/snooze-pick-check.js
 (function () {
   localStorage.setItem('codealong.age', 'all');
   localStorage.setItem('codealong.project', 'All projects');

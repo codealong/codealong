@@ -9,7 +9,7 @@
 // before an add's answer comes stays picked, and starts there, and another project picked then
 // drops the add. The disk is fake-tauri.js's:
 // ~/projects with atlas and atlas-web in it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-new-folder-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-new-folder-check.js
 // The board needs a project with a worktree in it.
 (function () {
   var input = function () { return q('.ca-quick-input textarea'); };

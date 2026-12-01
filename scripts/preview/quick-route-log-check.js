@@ -3,7 +3,7 @@
 // listed, what you did and how you got to it. ⏎ on the first suggestion, ⌘2 on the second, a
 // start from the new session's row (⌘⏎) and Send this prompt to it from a suggestion's menu are
 // each noted; a search too short to go to Jev isn't.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-route-log-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-route-log-check.js
 // The board needs a worktree that isn't hidden and two sessions in such worktrees.
 (function () {
   // This runs before the app's script: one worktree is pinned, so the start row starts there;

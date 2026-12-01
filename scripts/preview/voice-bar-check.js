@@ -6,7 +6,7 @@
 // heard ahead of its session (Listen now), which is still starting, has the light and a pill
 // under its own name, with nothing to show for a click. The bar shows sessions of the check's
 // own in place of the feed's, which need be on no board.
-//   PREVIEW_WAIT=30000 scripts/preview.sh bar '' scripts/preview/voice-bar-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh bar '' scripts/preview/voice-bar-check.js
 (function () {
   var now = Date.now();
   var made = function (n, group) {

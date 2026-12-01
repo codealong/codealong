@@ -4,7 +4,7 @@
 // longest wait, with the rest to go through; ⌘] goes on to the next. Brought up again while it's
 // up, it stays where you were; put away and brought up again, it starts afresh on the longest
 // wait; asked for a session, it shows that one. With nothing waiting it says so.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/waiting-open-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/waiting-open-check.js
 (function () {
   var now = Date.now();
   var plan = [

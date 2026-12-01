@@ -2,7 +2,7 @@
 // pills shift as sessions change groups, the one that slides under a still pointer doesn't open
 // the peek, and a move on it does. The bar shows three sessions of the check's own in place of
 // the feed's, so it has pills to try whatever this Mac's agents are doing.
-//   PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/bar-slide-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/bar-slide-check.js
 (function () {
   // Hovering asks nothing of the engine but the peek, so the sessions need be on no board.
   var made = ['needs', 'unread', 'unread'].map(function (group, n) {

@@ -4,9 +4,9 @@
 // its Open button goes to the main window (a session Codealong runs); the ⋯ button and a right-click give that menu, with the
 // Sessions list's shortcuts beside what they run; and the shortcuts run them (⌃⌘P pins, ⌃⌘R
 // renames, ⌘E marks seen, ⌃⌘A archives).
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/card-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/card-check.js
 //   PREVIEW_WAIT=60000 scripts/preview.sh kept '' scripts/preview/card-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/card-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/card-check.js
 // Marking seen is checked where the session shown waits on you.
 (function () {
   var head = function () { return document.querySelector('.ca-reply .ca-sessinsp-head'); };

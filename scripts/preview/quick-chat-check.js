@@ -8,7 +8,7 @@
 // pressed there puts the panel away (quick.rs `toggle_chat`). The project menu offers General chat
 // too, after All projects, with that shortcut beside it: picked, it lists only the chats, starts in
 // Codealong's with ⏎ alone, and a project picked after it starts in that project's repos again.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-chat-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-chat-check.js
 // The board needs Codealong's chats lane, which an engine of this build always has.
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');

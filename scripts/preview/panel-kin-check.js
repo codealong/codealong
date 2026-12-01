@@ -2,7 +2,7 @@
 // the one it came from is a line over the title, the ones that came of it are rows under it, each
 // with its status; a right-click on one gives that session's menu, and a click shows its panel.
 // A session that started several lists the latest and "+N more" beside it, which lists the rest.
-//   PREVIEW_WAIT=90000 scripts/preview.sh sessions '' scripts/preview/panel-kin-check.js
+// @fixture-run: PREVIEW_WAIT=90000 scripts/preview.sh sessions '' scripts/preview/panel-kin-check.js
 // The bar's peek has the same header (SessionHeader.tsx); there a click on one opens it in the peek:
 //   PREVIEW_TRANSCRIPT=<key of a session with kin> PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/panel-kin-check.js
 // A step is noted as skipped where the board has no such session.

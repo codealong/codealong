@@ -3,7 +3,7 @@
 // hover, takes it with the caret at the end of the draft, where the key goes on writing, not at the
 // start, where WebKit puts it; and one that had it and lost it gets the caret back where it was
 // left. The notch and the waiting window send keys to their box the same way.
-//   scripts/preview.sh peek '' scripts/preview/box-caret-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/box-caret-check.js
 (function () {
   // This runs before the app's script: the peek shows a session with a draft in its box.
   var xhr = new XMLHttpRequest();

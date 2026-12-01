@@ -5,7 +5,7 @@
 // (other accounts may still be listed to move or hand off to). Cursor's name for the model is the
 // one its account lists it by (start-options.json), which the chip says once the window has read
 // the account's models; for the moment before that it says the name the chat's record has.
-//   scripts/preview.sh peek '' scripts/preview/cursor-model-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/cursor-model-check.js
 (function () {
   // This runs before the app's script: pick a Cursor app chat on this Mac that says its model.
   var read = function (url) {

@@ -6,7 +6,7 @@
 // dialog; ⌘⏎ as it opens forks with them as they were; a question left with no answer has Next
 // take you to it, while Fork and answer forks without it. The conversation is a stand-in for the
 // first Claude Code session.
-//   scripts/preview.sh sessions '' scripts/preview/rewind-question-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/rewind-question-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var xhr = new XMLHttpRequest();

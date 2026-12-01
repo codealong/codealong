@@ -3,7 +3,7 @@
 // engine to snooze it by the key that names its Mac, a Mac that didn't snooze it (from before it
 // could be asked) has the toast say so and leaves it as it was, and one that did shows it snoozed
 // at once.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-snooze-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/remote-snooze-check.js
 (function () {
   // This runs before the app's script: the first session on the Mac mini is Your turn, and
   // nothing else waits on you.

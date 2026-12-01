@@ -5,8 +5,8 @@
 // it and the box at its foot, the strip counting the ready todos apart from what waits; ⌘⏎ in the
 // box starts a session on it in its worktree, told the todo, linked to it, and the notch goes on
 // to the ready todo; and ⇧⌘E marks that one done.
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SIZE=1512,980 PREVIEW_WAIT=90000 scripts/preview.sh notch '' scripts/preview/notch-todo-check.js
-//   PREVIEW_PLATFORM=linux PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SIZE=1512,980 PREVIEW_WAIT=90000 scripts/preview.sh notch '' scripts/preview/notch-todo-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SIZE=1512,980 PREVIEW_WAIT=90000 scripts/preview.sh notch '' scripts/preview/notch-todo-check.js
+// @fixture-run: PREVIEW_PLATFORM=linux PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_SIZE=1512,980 PREVIEW_WAIT=90000 scripts/preview.sh notch '' scripts/preview/notch-todo-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };

@@ -4,7 +4,7 @@
 // them, which names the rest on hover, shows them all as chips beside the others. The shown
 // project's sessions keep their own where they made more than three, and the others are given
 // five made up, so the session the window selects first has some past the three.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/artifacts-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/artifacts-check.js
 (function () {
   var SHOWN = 3;
   var byKey = {};

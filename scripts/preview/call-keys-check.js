@@ -4,7 +4,7 @@
 // empty box allows, and with nothing after it to go on to, stays; ⏎ with words in the box denies
 // the call with them as what to do instead, typing nothing at the prompt, as ⌘⏎ does then, and has
 // them back in the box when that doesn't go.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/call-keys-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/call-keys-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

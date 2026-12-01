@@ -2,7 +2,7 @@
 // projects… at the menu's foot, and opens Settings › Projects with a new project's form up and
 // its name field taking the keyboard; Add project there saves config.toml with the new project
 // after the others. Edit projects… opens the same section with no form up.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/project-add-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/project-add-check.js
 (function () {
   var item = function (label) { return all('.ca-projswitch-menu .ca-menu-item').filter(function (b) { return b.textContent.trim() === label; })[0]; };
   var button = function (label, within) { return all('button', within).filter(function (b) { return b.textContent.trim() === label; })[0]; };

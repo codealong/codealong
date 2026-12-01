@@ -4,7 +4,7 @@
 // arrows going up a column and across, R marking a todo ready for review, and dragging: a todo
 // to In review marks it so, one to Validating does nothing (its PR's to say), a session to Done
 // marks it done, and a session dropped on a todo's card joins it.
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh kanban '' scripts/preview/kanban-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh kanban '' scripts/preview/kanban-check.js
 // It needs a session card on the board, one running or waiting on you on no todo; the sample
 // todos give it its todos, and the board that takes in everything shows them.
 (function () {

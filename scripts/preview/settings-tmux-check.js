@@ -3,8 +3,8 @@
 // and a pick saved to config.toml. With a terminal that holds sessions itself (Rex) as
 // config.toml's, the choice says tmux isn't used instead. On Linux, where a terminal is tmux
 // already, it isn't there.
-//   scripts/preview.sh sessions '' scripts/preview/settings-tmux-check.js
-//   PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-tmux-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-tmux-check.js
+// @fixture-run: PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-tmux-check.js
 (function () {
   var linux = window.__CODEALONG_PLATFORM__ === 'linux' || /\bLinux\b/.test(navigator.userAgent);
   var field = function () {

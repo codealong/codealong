@@ -8,7 +8,7 @@
 // menu, a ⌘-click opens it where it runs, and a click shows it in the panel, with Back to the
 // session the link was in. A todo's link shows the todo. A message from another session names
 // its sender as a link to it, and one from a session the board doesn't list by its name alone.
-//   PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/session-links-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/session-links-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=session-links) it leaves the panel open on the stand-in
 // with a link's card up, for a screenshot.
 (function () {

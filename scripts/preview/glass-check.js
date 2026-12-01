@@ -15,14 +15,14 @@
 // chips are translucent glass pills, and in Send to, which has no bar, the part at the foot has
 // the card's corners. On Linux there's no glass to let through, so neither page is see-through
 // anywhere.
-//   PREVIEW_GLASS=1 scripts/preview.sh sessions '' scripts/preview/glass-check.js
-//   PREVIEW_GLASS=1 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/glass-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_GLASS=1 scripts/preview.sh quick '' scripts/preview/glass-check.js
-//   PREVIEW_GLASS=1 scripts/preview.sh bar '' scripts/preview/glass-check.js
-//   PREVIEW_GLASS=1 PREVIEW_SCHEME=dark scripts/preview.sh bar '' scripts/preview/glass-check.js
-//   PREVIEW_GLASS=1 PREVIEW_PLATFORM=linux scripts/preview.sh bar '' scripts/preview/glass-check.js
-//   PREVIEW_GLASS=1 scripts/preview.sh notch '' scripts/preview/glass-check.js
-//   PREVIEW_GLASS=1 PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/glass-check.js
+// @fixture-run: PREVIEW_GLASS=1 scripts/preview.sh sessions '' scripts/preview/glass-check.js
+// @fixture-run: PREVIEW_GLASS=1 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/glass-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_GLASS=1 scripts/preview.sh quick '' scripts/preview/glass-check.js
+// @fixture-run: PREVIEW_GLASS=1 scripts/preview.sh bar '' scripts/preview/glass-check.js
+// @fixture-run: PREVIEW_GLASS=1 PREVIEW_SCHEME=dark scripts/preview.sh bar '' scripts/preview/glass-check.js
+// @fixture-run: PREVIEW_GLASS=1 PREVIEW_PLATFORM=linux scripts/preview.sh bar '' scripts/preview/glass-check.js
+// @fixture-run: PREVIEW_GLASS=1 scripts/preview.sh notch '' scripts/preview/glass-check.js
+// @fixture-run: PREVIEW_GLASS=1 PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/glass-check.js
 (function () {
   var linux = window.__CODEALONG_PLATFORM__ === 'linux';
   // The quick panel's and bar's pages, as their windows say (quick.rs, bar.rs).

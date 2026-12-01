@@ -5,7 +5,7 @@
 // what a meeting's session starts on, how long before a meeting it's offered, and every calendar
 // under its account, to untick the ones whose meetings shouldn't be. Speakers or headphones
 // isn't asked: it's heard (echo.rs).
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-meeting-settings-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-meeting-settings-check.js
 (function () {
   // This runs before the app's script: config.toml reads back as it was saved, with voice on.
   var latest = null;

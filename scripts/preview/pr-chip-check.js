@@ -15,11 +15,11 @@
 // key, without the peek or opening the card's session, a double-click opens it on GitHub once, a
 // click opens on GitHub a PR the board doesn't list, and the card's menu has Open PR, and on a
 // worktree's Open preview.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-chip-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/pr-chip-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh todo '' scripts/preview/pr-chip-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/pr-chip-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_PIN=worktree scripts/preview.sh desktop '' scripts/preview/pr-chip-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-chip-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/pr-chip-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh todo '' scripts/preview/pr-chip-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/pr-chip-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PIN=worktree scripts/preview.sh desktop '' scripts/preview/pr-chip-check.js
 (function () {
   var texts = function (items) { return items.map(function (i) { return i.item === 'Separator' ? '-' : i.text; }); };
   var find = function (items, text) { return items.filter(function (i) { return i.text === text; })[0]; };

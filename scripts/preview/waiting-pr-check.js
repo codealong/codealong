@@ -5,7 +5,7 @@
 // ⌃⇧- forward to the PR, which still leads back; a review started from it with ⌃⌘R that starts
 // after ⌘[ went elsewhere leaves the window where it went; and ⌘⏎ approves it and goes back to the
 // session rather than on to the next that waits, the strip saying there how the PR went.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/waiting-pr-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/waiting-pr-check.js
 (function () {
   var now = Date.now();
   var pr = null;

@@ -2,7 +2,7 @@
 // the start of the name lists /fork with what it does, and the send button shows a fork; ⏎ on `/fork <prompt>` asks for a background fork
 // with the prompt, clears the box, leaves the peek open and says what happened; a fork that fails
 // puts what was typed back with why; and any other `/…` is sent to the session as typed.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/fork-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/fork-check.js
 (function () {
   // A Claude Code session to peek at, idle and taking messages.
   var xhr = new XMLHttpRequest();

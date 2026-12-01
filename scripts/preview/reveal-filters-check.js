@@ -2,7 +2,7 @@
 // the quick panel asks for one it found: in another project than the window shows, it goes to
 // that project; on a machine the sidebar's devices leave out, this Mac's or another's, they're
 // cleared, rather than nothing happening.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/reveal-filters-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/reveal-filters-check.js
 (function () {
   // This runs before the app's script: the board's sessions are read here, so the window can open
   // on one session's project with another's to show.

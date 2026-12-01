@@ -1,7 +1,7 @@
 // Checks a session of another device's kept on the desktop (Peek.tsx's kept window, which finds it
 // among your devices' worktrees, useDevices.ts): it shows, with its header saying the device, and
 // isn't taken for gone.
-//   PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh kept '' scripts/preview/kept-devices-check.js
+// @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh kept '' scripts/preview/kept-devices-check.js
 (function () {
   // A connected device's first session (Peek.tsx `previewKey`).
   localStorage.setItem('codealong.preview.peek', '@');

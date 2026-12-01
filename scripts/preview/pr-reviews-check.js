@@ -9,8 +9,8 @@
 // short, without its HTML, until Show all, and Codealong's hidden mark never shows. The tab
 // counts what's still open from others. A PR of yours someone asked for changes to opens on
 // Reviews, without a review-of-yours section; one nobody has looked at says so.
-//   scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
-//   PREVIEW_SCHEME=dark scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
+// @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
+// @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh prs '' scripts/preview/pr-reviews-check.js
 (function () {
   ['codealong.prPanelMax', 'codealong.prDetailsOpen'].forEach(function (k) { localStorage.removeItem(k); });
   var now = Date.now();

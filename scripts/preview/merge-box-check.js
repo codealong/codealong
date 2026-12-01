@@ -16,7 +16,7 @@
 // offers Ready for review; and a merged PR whose branch is still there, deleting it, what was
 // done staying said once there's nothing left to do. In each project the latest open PR is made
 // someone else's that doesn't ask for your review.
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/merge-box-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/merge-box-check.js
 (function () {
   localStorage.removeItem('codealong.merge.methods');
   localStorage.removeItem('codealong.merge.deleteBranch');

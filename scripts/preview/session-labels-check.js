@@ -4,7 +4,7 @@
 // each with a ✕ that takes it off, and a chip whose picker puts one on or makes a new one; and its
 // menu has Labels ›, each checked while it wears it. Each change asks the engine by name and shows
 // at once.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/session-labels-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/session-labels-check.js
 (function () {
   // This runs before the app's script: the board it gets has three sessions made from real ones
   // on this device, two of them labelled, and the labels todos wear.

@@ -6,8 +6,8 @@
 // line level with the window's, what it hasn't room for in its ⋯ menu rather than run past its
 // end. With a PR shown its card's strip is one too (the second run). The window's buttons
 // themselves are native, so not here.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/waiting-titlebar-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_INIT=scripts/preview/waiting-review-init.js scripts/preview.sh waiting '' scripts/preview/waiting-titlebar-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/waiting-titlebar-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_INIT=scripts/preview/waiting-review-init.js scripts/preview.sh waiting '' scripts/preview/waiting-titlebar-check.js
 (function () {
   var latest = null;
   var real = window.__TAURI_INTERNALS__.invoke;

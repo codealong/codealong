@@ -4,7 +4,7 @@
 // the first; Escape closes the one that's up from wherever the keyboard is and is taken, so the
 // window's own Escape (leaving several picked todos) doesn't run too; and the project menu
 // closes the same two ways.
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh todo '' scripts/preview/dismiss-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh todo '' scripts/preview/dismiss-check.js
 (function () {
   // A press as WebKit sends it: the pointer event, then the mouse event it stands for.
   var press = function (el) {

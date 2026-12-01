@@ -21,7 +21,7 @@ Check every pull request against Codealong's architecture and hygiene standards:
 - Flag any unexplained increase to `src/conventions.test.ts` allowlists.
 - Flag render-time `setState`, unbounded module-level `Map`/cache growth, or duplicate `followBoard` subscriptions.
 - Flag `.is-glass` overrides leaking outside `src/styles/glass.css`, raw `<button className="ca-btn ca-btn--*">` outside `primitives.tsx`, or raw numeric `z-index` / hex colors outside `tokens.css`.
-- Flag fixed `wait(ms)` sleeps in `scripts/preview/*-check.js` where a condition wait works, or new `*-check.js` files omitted from `scripts/preview/fixture-passes.txt`.
+- Flag fixed `wait(ms)` sleeps in `scripts/preview/*-check.js` where a condition wait works, or new `*-check.js` files missing `// @fixture-run:` header lines.
 
 ## 5. Multi-agent PR scope
 - Many agents land PRs concurrently. Flag unrelated drive-by rewrites mixed into a feature or bugfix PR — refactors belong in dedicated, behavior-preserving PRs.

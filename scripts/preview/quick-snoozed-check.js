@@ -3,7 +3,7 @@
 // wherever it still lists it: with nothing typed it's in Last 24 hours, not Needs you, and a
 // search ranks it as any other, by how lately it was active, each time with the snooze chip
 // (LaneRow.tsx `SnoozeChip`) that the main window's rows have.
-//   scripts/preview.sh quick '' scripts/preview/quick-snoozed-check.js
+// @fixture-run: scripts/preview.sh quick '' scripts/preview/quick-snoozed-check.js
 (function () {
   // This runs before the app's script: two of the board's sessions get titles nothing else has
   // and both need you, one of them snoozed for an hour and active the later, and the rest are

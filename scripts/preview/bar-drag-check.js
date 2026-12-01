@@ -2,7 +2,7 @@
 // moves a little is still a click, one that moves far enough hands the drag to the engine
 // (drag_to_desktop, which moves the card with the pointer), the click it ends in does nothing, and
 // the pill looks lifted until the engine says the drag is over. And the pill's menu pins it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/bar-drag-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/bar-drag-check.js
 (function () {
   var find = function (items, text) { return items.filter(function (i) { return i.text === text; })[0]; };
   var pointer = function (el, type, x, y, buttons) {

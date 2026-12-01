@@ -9,7 +9,7 @@
 // half a pixel past the end's pixel is a scroll up, with a batch after each. A side
 // conversation's answer (SideStrip.tsx) follows its end the same way: a few pixels up holds,
 // before its scroll is heard too. Runs on the real clock, since scroll events come with frames:
-//   PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/thread-follow-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/thread-follow-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');
