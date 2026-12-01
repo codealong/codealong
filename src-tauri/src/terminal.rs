@@ -706,17 +706,10 @@ const OWN_LINE: &str = "exec sh \"$CODEALONG_RUN/run.sh\"";
 /// A run's `terminal` when it runs in a terminal of Codealong's own.
 pub const OWN: &str = "Codealong";
 
-/// Writes `run.json` atomically via a temporary file and rename so concurrent `status()`/`list()`
-/// readers never observe a truncated file or a stale `shell_started_at`.
+/// Writes `run.json` atomically via `store::write_private` (unique temp file + rename, mode 0o600)
+/// so concurrent writers or `status()`/`list()` readers never collide or observe a truncated file.
 fn write_record(d: &Path, run: &Run) -> Result<()> {
-    let tmp = d.join(format!("{RECORD}.new"));
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    let mut f = os::files::create_mode(&mut opts, 0o600).open(&tmp)?;
-    f.write_all(serde_json::to_string_pretty(run)?.as_bytes())?;
-    drop(f);
-    std::fs::rename(&tmp, d.join(RECORD))?;
-    Ok(())
+    crate::store::write_private(&d.join(RECORD), serde_json::to_vec_pretty(run)?)
 }
 
 /// A run's folder, its wrapper closing the tab `closes_after` the command ends (zero: never).
@@ -1426,18 +1419,17 @@ pub fn close(id: &str) -> Result<String> {
     if s.state == State::Starting {
         bail!("It hasn't started in its tab yet, so its tab stays.");
     }
-    // A persistent runner tab is shared across runs: never hang up the live shell for a run that
-    // has already ended or while a different run is executing in it.
-    if let Some(own) = s.run.own_terminal.as_deref() {
-        match crate::terminals::runner_tab(own) {
-            crate::terminals::RunnerTab::Idle => bail!("That command already ended in your session's runner terminal, which stays open for later commands."),
-            crate::terminals::RunnerTab::Busy(active) if active != id => bail!("Another command is running in that terminal now, so it stays open."),
-            crate::terminals::RunnerTab::Busy(_) | crate::terminals::RunnerTab::Exited => {
-                crate::terminals::close(own).map_err(|e| anyhow!("{e}"))?;
-                return Ok("Closed its terminal in Codealong.".to_string());
-            }
-            crate::terminals::RunnerTab::NotRunner => {}
-        }
+    // A persistent runner tab is shared across runs (recorded via `shell_started_at`): check and
+    // remove it atomically under the server's terminal registry, and never fall through to the
+    // PID-based SIGHUP (e.g. from a server-less CLI fallback whose registry is empty), which could
+    // kill a live shared shell or a newer run in it.
+    if s.run.shell_started_at.is_some() {
+        return match s.run.own_terminal.as_deref().map(|own| crate::terminals::close_runner_run(own, id)) {
+            Some(crate::terminals::RunnerClose::Closed) => Ok("Closed its terminal in Codealong.".to_string()),
+            Some(crate::terminals::RunnerClose::Idle) => bail!("That command already ended in your session's runner terminal, which stays open for later commands."),
+            Some(crate::terminals::RunnerClose::BusyOther) => bail!("Another command is running in that terminal now, so it stays open."),
+            Some(crate::terminals::RunnerClose::NotRunner) | None => bail!("That command ran in Codealong's persistent runner terminal, which can only be closed through Codealong's server while that command is running."),
+        };
     }
     let d = run_folder(id)?;
     if taken(&d) {
@@ -2435,6 +2427,104 @@ mod tests {
         }
         let g3 = crate::terminals::glances().remove(session).and_then(|l| l.into_iter().find(|t| t.id == term3)).expect("ended runner tab stays visible");
         assert!(!g3.running && g3.exit == Some(5));
+
+        crate::terminals::close_session(session);
+        TEST_RUNS.with(|r| *r.borrow_mut() = None);
+    }
+
+    /// A CLI fallback without a server has an empty terminal registry: closing a persistent runner
+    /// run (identified by `shell_started_at`) must refuse rather than falling through to PID-based
+    /// SIGHUP.
+    #[test]
+    fn close_refuses_pid_fallback_for_persistent_runner_when_not_in_registry() {
+        let scratch = crate::fixtures::scratch("terminal-close-cli-fallback");
+        TEST_RUNS.with(|r| *r.borrow_mut() = Some(scratch.join("runs")));
+        let id = "run-cli-fallback";
+        let d = dir(id);
+        std::fs::create_dir_all(&d).unwrap();
+        let me = std::process::id();
+        let started = procs::proc_start_ms(me).unwrap_or_else(now_ms);
+        let run = Run {
+            id: id.into(),
+            session: "test:cli:fallback".into(),
+            command: "echo hi".into(),
+            cwd: scratch.to_path_buf(),
+            terminal: OWN.into(),
+            own_terminal: Some("term-not-in-local-registry".into()),
+            shell_started_at: Some(started),
+            allowed_at: started + 10_000,
+            reports: true,
+            ..Default::default()
+        };
+        write_record(&d, &run).unwrap();
+        std::fs::write(d.join(PIDS), format!("{me} 1\n")).unwrap();
+        let err = close(id).unwrap_err().to_string();
+        assert!(err.contains("persistent runner terminal"), "{err}");
+        TEST_RUNS.with(|r| *r.borrow_mut() = None);
+    }
+
+    /// Persistent runner isolates fd 9 from commands, disables `set -x` before runner bookkeeping
+    /// so the private marker token never leaks into captured output, and reports non-duplicate
+    /// `mkdir started` failures as a failed run instead of wedging in `Starting`.
+    #[test]
+    #[cfg_attr(windows, ignore = "Codealong's own terminals aren't on Windows yet")]
+    fn persistent_runner_isolates_fd9_set_x_and_mkdir_failures() {
+        let scratch = crate::fixtures::scratch("terminal-runner-hardening");
+        TEST_RUNS.with(|r| *r.borrow_mut() = Some(scratch.join("runs")));
+        let session = "test:own:hardening";
+        let wait_exited = |id: &str| {
+            let waited = Instant::now();
+            while !status(id).is_ok_and(|s| s.state == State::Exited) && waited.elapsed() < Duration::from_secs(30) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            status(id).unwrap()
+        };
+        let wait_idle = |term_id: &str| {
+            let waited = Instant::now();
+            while !crate::terminals::glances().get(session).is_some_and(|l| l.iter().any(|t| t.id == term_id && !t.busy)) && waited.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        };
+
+        // Run 1: clobbers + closes fd 9 and enables `set -x`.
+        let (id1, at1) = new_id();
+        let ask1 = Asked { id: id1, ask: Ask { session: session.into(), command: "exec 9>/dev/null\necho fd9-ok >&9\nexec 9>&-\nset -x\necho traced-ok".into(), cwd: scratch.to_path_buf(), token: None }, at: at1 };
+        let run1 = start(&ask1, &AppNames::default(), &[], "Hardening", true).expect("run 1");
+        let term1 = run1.own_terminal.clone().expect("runner terminal");
+        let s1 = wait_exited(&run1.id);
+        assert_eq!((s1.state, s1.exit_code), (State::Exited, Some(0)));
+        let raw1 = std::fs::read_to_string(dir(&run1.id).join(OUTPUT)).unwrap();
+        assert!(raw1.contains("traced-ok"), "{raw1:?}");
+        assert!(!raw1.contains("ca-end") && !raw1.contains("7777;"), "marker token must not leak via set -x trace: {raw1:?}");
+        wait_idle(&term1);
+
+        // Run 2: still reaches the same runner despite Run 1 closing fd 9, proves `set -x` was
+        // reset, and clears `PATH=""` — runner bookkeeping must still emit `ca-end` cleanly!
+        let (id2, at2) = new_id();
+        let ask2 = Asked { id: id2, ask: Ask { session: session.into(), command: "echo after-fd9-and-x\nPATH=\"\"".into(), cwd: scratch.to_path_buf(), token: None }, at: at2 };
+        let run2 = start(&ask2, &AppNames::default(), &[], "Hardening", true).expect("run 2");
+        assert_eq!(run2.own_terminal.as_deref(), Some(term1.as_str()), "fd 9 was restored for Run 2");
+        let s2 = wait_exited(&run2.id);
+        assert_eq!((s2.state, s2.exit_code), (State::Exited, Some(0)));
+        let raw2 = std::fs::read_to_string(dir(&run2.id).join(OUTPUT)).unwrap();
+        assert!(raw2.contains("after-fd9-and-x"), "{raw2:?}");
+        assert!(!raw2.contains("+ echo"), "set -x was reset after Run 1: {raw2:?}");
+        wait_idle(&term1);
+
+        // Run 3: pre-create a regular file (not a directory) at `d3/started` so `mkdir started`
+        // fails without `[ -d started ]` being true; runner must emit exit 1 instead of wedging in Starting.
+        let (id3, at3) = new_id();
+        let d3 = dir(&id3);
+        std::fs::create_dir_all(&d3).unwrap();
+        let run3 = Run { id: id3.clone(), session: session.into(), command: "echo unreachable".into(), cwd: scratch.to_path_buf(), terminal: OWN.into(), allowed_at: at3, asked_at: at3, reports: true, ..Default::default() };
+        write_record(&d3, &run3).unwrap();
+        std::fs::write(d3.join(COMMAND), "echo unreachable\n").unwrap();
+        crate::terminal_runner::write_header(&d3, "Header").unwrap();
+        std::fs::write(d3.join(STARTED), "not-a-dir").unwrap();
+        let dispatched = crate::terminals::dispatch_run(session, &id3, &d3, "echo unreachable", |_, _, _| Ok(()));
+        assert_eq!(dispatched.as_ref().map(|(t, _, _)| t.as_str()), Some(term1.as_str()));
+        let s3 = wait_exited(&id3);
+        assert_eq!((s3.state, s3.exit_code), (State::Exited, Some(1)), "non-duplicate mkdir failure finishes with exit 1");
 
         crate::terminals::close_session(session);
         TEST_RUNS.with(|r| *r.borrow_mut() = None);

@@ -60,4 +60,23 @@ describe('RunButton and CodeBlock click behavior', () => {
     expect(spy).toHaveBeenLastCalledWith('echo hi', '/p/other-repo', true, true);
     unmount();
   });
+
+  it('preserves explicit run.folder as fallback even when it matches the idle runner folder', async () => {
+    const spy = vi.fn<RunPlace['run']>(async () => 'Running');
+    const place: RunPlace = { folder: '/p/other-repo', freshFolder: '/p/worktree', own: true, reusing: true, terminal: 'Ghostty', run: spy };
+    const { btn, unmount } = mount(place, { folder: '/p/other-repo' });
+
+    act(() => {
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: false }));
+    });
+    await settle();
+    expect(spy).toHaveBeenLastCalledWith('echo hi', '/p/other-repo', true, false);
+
+    act(() => {
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }));
+    });
+    await settle();
+    expect(spy).toHaveBeenLastCalledWith('echo hi', '/p/other-repo', true, true);
+    unmount();
+  });
 });

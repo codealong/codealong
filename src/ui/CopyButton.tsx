@@ -60,8 +60,10 @@ export function CodeBlock({ text, className, run, children }: { text: string; cl
   const runs = !!run && (!run.ifCommands || (!!commands && isCommandBlock(text, commands)));
   const target: RunPlace | null = !runs || !place
     ? null
-    : run.folder && run.folder !== place.folder
-      ? { ...place, folder: run.folder, freshFolder: run.folder, reusing: false, forceFresh: true }
+    : run.folder
+      ? run.folder !== place.folder
+        ? { ...place, folder: run.folder, freshFolder: run.folder, reusing: false, forceFresh: true }
+        : { ...place, freshFolder: run.folder }
       : place;
   const [failed, setFailed] = useState<string | null>(null);
   return (
