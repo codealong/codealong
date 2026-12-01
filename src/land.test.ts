@@ -84,7 +84,7 @@ test('the words the engine’s tests hold run them, and the notes checked in vit
 });
 
 test('what the bundle carries of the skill and the plugin runs the engine’s checks and needs a review', { timeout: SEVERAL }, async () => {
-  for (const path of ['.claude-plugin/marketplace.json', 'plugin/bin/codealong', 'plugin/hooks/hooks.json']) {
+  for (const path of ['.claude-plugin/marketplace.json', 'plugin/bin/codealong', 'plugin/hooks/hooks.json', '.codealong/config.toml', '.codealong/review.md']) {
     expect(await plan(path), path).toBe('engine code');
   }
 });

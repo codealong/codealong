@@ -502,7 +502,7 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
       'src/ui/SessionThread.tsx': 1600,
       'src/ui/SettingsDialog.tsx': 2900,
     };
-    expect(outgrown(windows, lines, 1200, allowed, 'lines', "Put what you're adding in a file of its own (a hook, a component, pure functions with a test) and call it from here.")).toEqual([]);
+    expect(outgrown(windows, lines, 1200, allowed, 'lines', 'First move a cohesive part of this file that stands by itself into a file of its own (in its own PR), rather than peeling off a tiny file that holds only what you added.')).toEqual([]);
   });
 
   it('in the engine: 2,000 lines outside a file’s tests', () => {
@@ -516,6 +516,6 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
       'src-tauri/src/cursor.rs': 2700,
       'src-tauri/src/github.rs': 2400,
     };
-    expect(outgrown(engine, (text) => lines(untested(text)), 2000, allowed, 'lines outside its tests', "Put what you're adding in a module of its own (a subsystem is a struct with on_* methods, as ghpoll.rs is) and call it from here.")).toEqual([]);
+    expect(outgrown(engine, (text) => lines(untested(text)), 2000, allowed, 'lines outside its tests', 'First move a cohesive part of this module that stands by itself into a module of its own (in its own PR; a subsystem is a struct with on_* methods, as ghpoll.rs is), rather than peeling off a tiny file that holds only what you added.')).toEqual([]);
   });
 });
