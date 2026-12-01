@@ -1747,17 +1747,6 @@ pub fn glass() -> bool {
     current().map_or_else(|_| default_glass(), |c| c.appearance.glass)
 }
 
-/// Whether keyboard shortcuts show all the time (`[appearance] show_keys`), as the settings in use
-/// say: the last good ones while a save doesn't parse.
-pub fn show_keys() -> bool {
-    current().map_or_else(|_| default_show_keys(), |c| c.appearance.show_keys)
-}
-
-/// How tool calls appear in a session's conversation (`[appearance] tools`).
-pub fn tools() -> ToolDisplay {
-    current().map_or_else(|_| ToolDisplay::default(), |c| c.appearance.tools)
-}
-
 /// The experiments turned on: none when there's no file yet or it has an error.
 pub fn experimental() -> ExperimentalCfg {
     current().map(|c| c.experimental).unwrap_or_default()
