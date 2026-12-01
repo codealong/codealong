@@ -26,6 +26,7 @@ PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/p
 PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh kept '' scripts/preview/remote-approval-check.js
 PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/start-effort-check.js
 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh prs '' scripts/preview/pr-other-machines-check.js
+PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh prs '' scripts/preview/pr-other-primary-check.js
 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/sidebar-check.js
 PREVIEW_EMBLEMS=drawn PREVIEW_ROUTE=scripts/preview/route-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-emblems-check.js
 PREVIEW_EMBLEMS=drawn scripts/preview.sh sessions '' scripts/preview/emblems-check.js
@@ -240,6 +241,7 @@ PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/peek-drag-check.js
 PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/peek-send-check.js
 PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/reply-account-check.js
 PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/send-now-check.js
+PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/side-check.js
 PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/side-fork-check.js
 PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/starting-check.js
 PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/stop-check.js
@@ -374,6 +376,7 @@ scripts/preview.sh prs '' scripts/preview/your-review-check.js
 scripts/preview.sh quick '' scripts/preview/quick-draft-check.js
 scripts/preview.sh quick '' scripts/preview/quick-drop-check.js
 scripts/preview.sh quick '' scripts/preview/quick-fold-check.js
+scripts/preview.sh quick '' scripts/preview/quick-scroll-check.js
 scripts/preview.sh quick '' scripts/preview/quick-size-check.js
 scripts/preview.sh quick '' scripts/preview/quick-snoozed-check.js
 scripts/preview.sh quick '' scripts/preview/rename-check.js
@@ -387,6 +390,7 @@ scripts/preview.sh sessions '' scripts/preview/claude-app-open-check.js
 scripts/preview.sh sessions '' scripts/preview/codex-directives-check.js
 scripts/preview.sh sessions '' scripts/preview/context-check.js
 scripts/preview.sh sessions '' scripts/preview/copy-message-check.js
+scripts/preview.sh sessions '' scripts/preview/edit-from-check.js
 scripts/preview.sh sessions '' scripts/preview/finished-check.js
 scripts/preview.sh sessions '' scripts/preview/hosted-open-check.js
 scripts/preview.sh sessions '' scripts/preview/jev-usage-check.js

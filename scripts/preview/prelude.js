@@ -67,6 +67,15 @@
       })();
     });
   };
+  // Shorthand for `until`: accepts either a CSS selector string (resolves with `q(target)`) or a
+  // predicate function, defaulting to a 10s deadline.
+  window.waitFor = function (target, ms, what) {
+    var deadline = ms == null ? 10000 : ms;
+    if (typeof target === 'string') {
+      return window.until(function () { return window.q(target); }, deadline, what || target);
+    }
+    return window.until(target, deadline, what);
+  };
 
   var results = [];
   var notes = [];
@@ -139,6 +148,39 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
   };
   window.key = function (el, init) { el.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true }, init))); };
+  // Dispatches a keydown event for `keyName` (with optional modifier flags) on `el` (or the
+  // focused element / document body).
+  window.press = function (el, keyName, extra) {
+    var target = el || document.activeElement || document.body;
+    window.key(target, Object.assign({ key: keyName }, extra || {}));
+  };
+  // Wraps `window.__TAURI_INTERNALS__.invoke` so check scripts override individual commands
+  // cleanly without hand-rolling wrapper boilerplate. Each handler receives `(args, next, options)`
+  // where `next()` calls the underlying invoke; handled calls are recorded in `window.__calls`
+  // automatically (unless `next()` is returned, which records via the underlying stub). Returns
+  // a `restore()` function.
+  var MOCK_PASS = {};
+  window.mockInvoke = function (handlers) {
+    var tauri = window.__TAURI_INTERNALS__;
+    var prev = tauri.invoke;
+    tauri.invoke = function (cmd, args, options) {
+      if (Object.prototype.hasOwnProperty.call(handlers, cmd)) {
+        var calledNext = false;
+        var next = function () {
+          calledNext = true;
+          return prev(cmd, args, options);
+        };
+        var handler = handlers[cmd];
+        var out = typeof handler === 'function' ? handler(args, next, options) : handler;
+        if (out === MOCK_PASS) return prev(cmd, args, options);
+        if (!calledNext && Array.isArray(window.__calls)) window.__calls.push([cmd, args, options]);
+        return Promise.resolve(out);
+      }
+      return prev(cmd, args, options);
+    };
+    return function restore() { tauri.invoke = prev; };
+  };
+  window.mockInvoke.PASS = MOCK_PASS;
   // Moves the pointer onto an element, as a hand does before it clicks: the quick panel does a
   // row only when the pointer was moved onto it (src/aim.ts), so a bare click() there only
   // selects. Each call is a move to somewhere new on the screen, which it returns as {x, y}.
