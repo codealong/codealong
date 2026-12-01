@@ -15,10 +15,11 @@ import {
 import type { BoardDoc } from '../boards/model';
 import { showContextMenu, type MenuSpec } from '../contextMenu';
 import { arrowhead, connector, pathOf } from '../lineage';
-import { chordMod, keysIn, pinch, zoomWheel } from '../platform';
+import { chordMod, keysIn } from '../platform';
 import { useStored } from '../stored';
 import type { Label, Pr, PrItem, ScheduleItem, Todo } from '../types';
 import type { Camera, CanvasDoc, Entities, OnBoard, Rect, RefItem } from '../canvas/model';
+import { clampZoom as clampViewportZoom, tryPointerCapture, useCanvasWheel, useSpacePan, useToWorld, zoomCameraAt } from '../canvas/useViewport';
 import {
   finishSelectionClick,
   isAdditiveSelect,
@@ -56,7 +57,7 @@ import { EMPTY_MAP, mapToPrefs, nodeMenuSpec, PREFS_BY_PROJECT, prefsToMap, pull
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.2;
-const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+const clampZoom = (z: number) => clampViewportZoom(z, MIN_ZOOM, MAX_ZOOM);
 
 type DragState =
   | { kind: 'pan'; sx: number; sy: number; cam: Camera }
@@ -183,7 +184,7 @@ export function WorkingSetCanvas({
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [actionOnly, setActionOnly] = useState(false);
   const [editingCluster, setEditingCluster] = useState<string | null>(null);
-  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [spaceHeld, setSpaceHeld] = useSpacePan();
   const [dragDelta, setDragDelta] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
   const [dropTarget, setDropTarget] = useState<{ kind: 'node' | 'cluster'; id: string } | null>(null);
   const [actionIdx, setActionIdx] = useState(0);
@@ -275,11 +276,7 @@ export function WorkingSetCanvas({
 
   const zoomAt = useCallback(
     (sx: number, sy: number, nextZ: number) => {
-      const c = cam.current;
-      const z = clampZoom(nextZ);
-      const wx = (sx - c.x) / c.zoom;
-      const wy = (sy - c.y) / c.zoom;
-      cam.current = { x: sx - wx * z, y: sy - wy * z, zoom: z };
+      cam.current = zoomCameraAt(cam.current, sx, sy, nextZ, MIN_ZOOM, MAX_ZOOM);
       applyCamera();
     },
     [applyCamera],
@@ -408,33 +405,16 @@ export function WorkingSetCanvas({
   }, [selectedClusterId, nodeById, clusterById]);
 
   // Wheel pan & pinch zoom (matching CanvasView).
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement).closest('.ca-ws-panel')) return;
-      e.preventDefault();
-      const line = e.deltaMode === 1 ? 16 : 1;
-      if (zoomWheel(e)) {
-        const rect = el.getBoundingClientRect();
-        const z = cam.current.zoom * Math.exp(-e.deltaY * line * (pinch(e) ? 0.01 : 0.0025));
-        zoomAt(e.clientX - rect.left, e.clientY - rect.top, z);
-        return;
-      }
-      cam.current = { ...cam.current, x: cam.current.x - e.deltaX * line, y: cam.current.y - e.deltaY * line };
+  const onWheelPan = useCallback(
+    (next: Camera) => {
+      cam.current = next;
       applyCamera();
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [zoomAt, applyCamera]);
+    },
+    [applyCamera],
+  );
+  useCanvasWheel({ rootRef, camRef: cam, ignoreSelector: '.ca-ws-panel', zoomAt, onPan: onWheelPan });
 
-  const toWorld = useCallback((clientX: number, clientY: number) => {
-    const rect = rootRef.current?.getBoundingClientRect();
-    const sx = clientX - (rect?.left ?? 0);
-    const sy = clientY - (rect?.top ?? 0);
-    const c = cam.current;
-    return { x: (sx - c.x) / c.zoom, y: (sy - c.y) / c.zoom };
-  }, []);
+  const toWorld = useToWorld(rootRef, cam);
 
   const handleShelveMany = useCallback(
     (ids: string[]) => {
@@ -563,33 +543,13 @@ export function WorkingSetCanvas({
     return false;
   };
 
-  useEffect(() => {
-    const up = (e: KeyboardEvent) => {
-      if (e.key === ' ') setSpaceHeld(false);
-    };
-    const blur = () => setSpaceHeld(false);
-    window.addEventListener('keyup', up);
-    window.addEventListener('blur', blur);
-    return () => {
-      window.removeEventListener('keyup', up);
-      window.removeEventListener('blur', blur);
-    };
-  }, []);
-
   /* ---- Pointer dragging (marquee select, Space/middle pan, node drag-to-group/pin/detach, cluster drag) ---- */
 
   const onCanvasPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as HTMLElement).closest('button, input, .ca-ws-panel, .ca-ws-hud, .ca-ws-toolbar')) return;
     rootRef.current?.focus({ preventScroll: true });
-    // Synthetic pointer events in tests have no active pointer id, so capture ignores NotFoundError.
-    const capture = () => {
-      try {
-        e.currentTarget.setPointerCapture?.(e.pointerId);
-      } catch {
-        // Not an active pointer (e.g. synthetic PointerEvent in checks).
-      }
-    };
+    const capture = () => tryPointerCapture(e.currentTarget, e.pointerId);
 
     if (e.button === 1 || spaceHeld) {
       drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam: { ...cam.current } };
