@@ -175,6 +175,8 @@ export interface Config {
   experimental?: ExperimentalCfg;
   /** Voice's settings, which matter once `experimental.voice` is on. Older files have none. */
   voice?: VoiceCfg;
+  /** Aside Browser integration (`[aside]`): tracks Aside sessions outside `[[accounts]]`. */
+  aside?: AsideCfg;
   debug: { perf_log: boolean };
   /** `[prices."<model>"]`: API prices for models Codealong has none or the wrong ones for
    *  (prices.rs `Price`). Settings leaves them as config.toml has them. */
@@ -460,6 +462,26 @@ export interface ConfigView {
    *  locked by themselves (Rex), for which `[apps] tmux` matters only when it says always.
    *  Missing from older engines. */
   holdsSessions?: string[];
+  /** Whether Aside Browser is installed on this machine. Missing from older engines. */
+  asideInstalled?: boolean;
+  /** Active Aside accounts from `~/.aside/accounts.json`, for Settings › General. */
+  asideProfiles?: AsideProfile[];
+}
+
+/** `[aside]` in config.toml (config.rs `AsideCfg`). */
+export interface AsideCfg {
+  enabled: boolean;
+  /** Aside account IDs (`u/0`, `u/1`, ...) to leave out; empty includes every active profile. */
+  exclude?: number[];
+  /** Override for the `aside` CLI command. */
+  command?: string | null;
+}
+
+/** One Aside Browser account from `~/.aside/accounts.json` (config.rs `AsideProfile`). */
+export interface AsideProfile {
+  id: number;
+  name: string;
+  email: string | null;
 }
 
 /** A Chrome profile (src-tauri/src/chrome.rs). */

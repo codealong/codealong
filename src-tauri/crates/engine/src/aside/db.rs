@@ -98,6 +98,15 @@ pub struct AccountMeta {
     pub profiles: Vec<(String, PathBuf)>,
 }
 
+impl AccountMeta {
+    /// Whether this account is signed in / active in Aside. Real `accounts.json` omits
+    /// `hasSession` for cloud accounts (leaving only `authStatus: "active"` and `email`),
+    /// whereas local-only accounts have neither `email` nor `hasSession`.
+    pub fn is_signed_in(&self) -> bool {
+        self.auth_status == "active" && (self.email.is_some() || self.has_session)
+    }
+}
+
 /// Normalizes Unix seconds or milliseconds into milliseconds.
 pub fn to_ms(ts: i64) -> i64 {
     if ts > 0 && ts < 10_000_000_000 { ts * 1000 } else { ts }

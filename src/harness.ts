@@ -6,6 +6,10 @@ import type { Harness, Session, Usage } from './types';
 
 export const HARNESSES: Harness[] = ['claude', 'codex', 'opencode', 'antigravity', 'cursor', 'aside'];
 
+/** The coding-agent harnesses configured under Settings › Accounts (`[[accounts]]`). Aside is a
+ *  browser-app integration managed under Settings › General (`[aside]`). */
+export const ACCOUNT_HARNESSES: Harness[] = ['claude', 'codex', 'opencode', 'antigravity', 'cursor'];
+
 /** The harness's name as the UI says it. */
 export const HARNESS_WORD: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor', aside: 'Aside' };
 

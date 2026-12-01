@@ -803,6 +803,11 @@ pub fn config_view() -> ConfigView {
         default_shortcuts: Default::default(),
         tmux_installed: true,
         holds_sessions: crate::launch::profiles().filter(|(_, t)| t.holds_sessions()).map(|(id, _)| id.to_string()).collect(),
+        aside_installed: true,
+        aside_profiles: vec![
+            config::AsideProfile { id: 0, name: "Work".into(), email: Some("sam@northwind.example".into()) },
+            config::AsideProfile { id: 1, name: "Personal".into(), email: Some("sam@home.example".into()) },
+        ],
     }
 }
 

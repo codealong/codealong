@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import { ACCOUNT_HARNESSES, HARNESSES } from '../harness';
 import type { FoundAccount } from '../types';
 import { chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, startPlaces } from './AccountsSection';
+
+describe('ACCOUNT_HARNESSES', () => {
+  it('excludes Aside browser integration from coding-subscription accounts', () => {
+    expect(HARNESSES).toContain('aside');
+    expect(ACCOUNT_HARNESSES).not.toContain('aside');
+  });
+});
 
 describe('monthlyOf', () => {
   it('reads a plan price as typed, a dollar sign and commas too, and nothing for one it can’t', () => {

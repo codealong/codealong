@@ -358,7 +358,7 @@ pub(super) fn session_show(c: &mut Client, key: &str, json: bool) -> Result<()> 
     let row = session_row(s, lane, &board.todos);
     // Another Mac's session: its records, and where it moved to, are that Mac's to say.
     let here = crate::peerfeed::split_remote(&key).is_none();
-    let account = cfg.accounts.iter().find(|a| here && a.name == s.account);
+    let account = here.then(|| crate::harness::account_of(&cfg, s)).flatten();
     let out = SessionDetail {
         detail: s.detail.clone(),
         name: s.name.clone(),
@@ -369,7 +369,7 @@ pub(super) fn session_show(c: &mut Client, key: &str, json: bool) -> Result<()> 
         repo: lane.repo.clone(),
         pr_title: lane.pr.as_ref().map(|p| p.title.clone()),
         pr_state: lane.pr.as_ref().map(|p| lower_debug(&p.state)),
-        records: account.map(|a| records_for(a, s)).unwrap_or_default(),
+        records: account.as_deref().map(|a| records_for(a, s)).unwrap_or_default(),
         linked_todos: board.todos.iter().filter(|t| t.sessions.contains(&s.key)).map(|t| todo_row(t, &store_of(board), &board.lanes, false)).collect(),
         prs: board.prs.iter().filter(|p| p.sessions.iter().any(|x| x.key == s.key)).map(|p| p.key.clone()).collect(),
         moved_to: if here { crate::origins::current().moved_to(&s.key, |k| board.session(k).is_some()) } else { None },

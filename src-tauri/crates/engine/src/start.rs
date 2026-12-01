@@ -1661,7 +1661,8 @@ pub fn note(engine: &Handle, spec: &StartSpec) {
 /// A session to fork, move or resume, with its account, the worktree it's in and the folder it
 /// goes on in: the session's own, or its worktree's when that's gone.
 fn to_fork<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a crate::model::Session, &'a AccountCfg, &'a crate::model::Lane, PathBuf)> {
-    let (s, account) = crate::harness::find(board, cfg, key)?;
+    let (_, s) = board.session(key).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
+    let account = cfg.accounts.iter().find(|a| a.name == s.account).ok_or_else(|| anyhow!("{} can't be forked or resumed this way.", crate::send::quoted(&s.title)))?;
     account.ensure_on()?;
     // The id is typed into a shell, and the harnesses' ids are letters, digits, - and _.
     if s.id.is_empty() || !s.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -1868,13 +1869,13 @@ pub fn move_to_folder(board: &Board, cfg: &Config, key: &str, lane_id: &str) -> 
     let keep = (from.starts_with(config::chats_dir()) && from.is_dir()).then_some(from.as_path());
     let prompt = moved_prompt(to, &folder, &from, keep.is_some());
     let adapter = crate::harness::adapter(s.harness);
-    let ctx = crate::harness::Ctx { account };
+    let ctx = crate::harness::Ctx { account: &account };
     // Asked before anything is closed, as it says whether the harness can move a session at all.
     let typed = adapter.move_folder(&ctx, s, keep, &prompt)?;
     if to.starts_chats {
         make_chat_folder(&folder)?;
     }
-    adapter.before_start(account, &folder);
+    adapter.before_start(&account, &folder);
     let in_background = s.live && s.attach_command.is_some();
     // Claim before closing the old process so an automatic wake doesn't resume it in the gap
     // before the new terminal or job registers.

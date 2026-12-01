@@ -553,7 +553,7 @@ impl Handle {
     pub fn rename(&self, key: &str, name: &str) -> Result<Option<i64>> {
         let name = harness::session_name(name)?;
         let cfg = config::current()?;
-        let (session, account) = self.read(|b| harness::find(b, &cfg, key).map(|(s, a)| (s.clone(), a.clone())))?;
+        let (session, account) = self.read(|b| harness::find(b, &cfg, key).map(|(s, a)| (s.clone(), a.into_owned())))?;
         let changed = harness::adapter(session.harness).rename(&harness::Ctx { account: &account }, &session, &name)?;
         let (tx, rx) = channel();
         if self.tx.send(Msg::Reread(changed, tx)).is_err() {
@@ -695,7 +695,8 @@ pub(super) fn archive_in_harness(key: &str, archived: bool) -> Result<Option<Str
     };
     if let Some(adapter) = harness::named(harness) {
         let cfg = config::current()?;
-        let a = cfg.accounts.iter().find(|a| a.name == account).ok_or_else(|| anyhow!("There's no account named {account}."))?;
+        let accounts = harness::accounts_of(&cfg, adapter.harness());
+        let a = accounts.iter().find(|a| a.name == account).ok_or_else(|| anyhow!("There's no account named {account}."))?;
         return adapter.archive(a, id, archived);
     }
     Ok(None)

@@ -87,6 +87,8 @@ pub struct Config {
     #[serde(default)]
     pub voice: VoiceCfg,
     #[serde(default)]
+    pub aside: AsideCfg,
+    #[serde(default)]
     pub debug: DebugCfg,
     /// API prices for models prices.json doesn't have or has wrong, `[prices."<model>"]`, in
     /// dollars per million tokens (prices.rs).
@@ -123,6 +125,7 @@ impl Default for Config {
             sounds: SoundsCfg::default(),
             experimental: ExperimentalCfg::default(),
             voice: VoiceCfg::default(),
+            aside: AsideCfg::default(),
             debug: DebugCfg::default(),
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),
@@ -810,6 +813,42 @@ fn default_tell_every() -> u32 {
 /// queues what it's told.
 pub const TELL_EVERY_MIN: u32 = 5;
 
+fn default_aside_enabled() -> bool {
+    true
+}
+
+/// Aside Browser integration (`[aside]` in config.toml): tracks Aside sessions from
+/// `~/.aside/accounts.json` outside coding-agent subscriptions (`[[accounts]]`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct AsideCfg {
+    /// Track Aside sessions when Aside is installed on this machine (on by default).
+    #[serde(default = "default_aside_enabled")]
+    pub enabled: bool,
+    /// Aside account IDs (`u/0`, `u/1`, ...) to leave out; empty includes every active profile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<u64>,
+    /// Override for the `aside` CLI command; omitted uses `"aside"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+impl Default for AsideCfg {
+    fn default() -> Self {
+        AsideCfg { enabled: true, exclude: Vec::new(), command: None }
+    }
+}
+
+/// One Aside Browser account from `~/.aside/accounts.json`, for Settings › General.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct AsideProfile {
+    pub id: u64,
+    pub name: String,
+    pub email: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct DebugCfg {
     /// Appends timings to ~/Library/Logs/Codealong/perf.log (see perf.rs).
@@ -1385,6 +1424,10 @@ pub struct ConfigView {
     /// locked by themselves (`Terminal::holds_sessions`), for which `[apps] tmux` matters only
     /// when it says always.
     pub holds_sessions: Vec<String>,
+    /// Whether Aside Browser (`Aside.app`, `aside` CLI, or `~/.aside/accounts.json`) is on this machine.
+    pub aside_installed: bool,
+    /// Active Aside accounts from `~/.aside/accounts.json`, for Settings › General's profile switches.
+    pub aside_profiles: Vec<AsideProfile>,
 }
 
 pub fn view() -> ConfigView {
@@ -1398,7 +1441,7 @@ fn view_of(text: &str, path: &str) -> ConfigView {
         Ok(c) => (c, None),
         Err(e) => (Config::default(), Some(e.to_string().trim().to_string())),
     };
-    ConfigView { config, text: text.to_string(), path: path.to_string(), error, terminals: terminal_profiles(), editors: editor_profiles(), chrome_profiles: crate::chrome::profiles(), review_prompt: crate::autoreview::INSTRUCTIONS.to_string(), sounds: crate::sounds::names(), default_shortcuts: ShortcutsCfg::default(), tmux_installed: crate::launch::tmux_installed(), holds_sessions: crate::launch::profiles().filter(|(_, t)| t.holds_sessions()).map(|(id, _)| id.to_string()).collect() }
+    ConfigView { config, text: text.to_string(), path: path.to_string(), error, terminals: terminal_profiles(), editors: editor_profiles(), chrome_profiles: crate::chrome::profiles(), review_prompt: crate::autoreview::INSTRUCTIONS.to_string(), sounds: crate::sounds::names(), default_shortcuts: ShortcutsCfg::default(), tmux_installed: crate::launch::tmux_installed(), holds_sessions: crate::launch::profiles().filter(|(_, t)| t.holds_sessions()).map(|(id, _)| id.to_string()).collect(), aside_installed: crate::aside::is_installed(), aside_profiles: crate::aside::profiles() }
 }
 
 /// The settings in `text`, or why it can't be saved.
@@ -1526,6 +1569,7 @@ mod tests {
             sounds: SoundsCfg { needs_you: "Tink".into(), your_turn: String::new(), review_requested: "Purr".into(), meeting: "Glass".into(), volume: 35 },
             experimental: ExperimentalCfg { boards: true, voice: true, analytics: true, experiments: true, glass: false },
             voice: VoiceCfg { locale: "en-GB".into(), send_on_release: true, tell_every: 45, meetings: true, meetings_folder: "~/Meetings".into(), meeting_account: String::new(), meeting_model: "haiku".into(), meeting_lead: 2, meeting_countdown: 10, meeting_calendars_off: vec!["C1".into(), "C2".into()] },
+            aside: AsideCfg { enabled: true, exclude: vec![1], command: None },
             debug: DebugCfg::default(),
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),
@@ -1873,6 +1917,7 @@ mod tests {
             sounds: SoundsCfg::default(),
             experimental: ExperimentalCfg::default(),
             voice: VoiceCfg::default(),
+            aside: AsideCfg::default(),
             debug: DebugCfg { perf_log: true },
             prices: BTreeMap::new(),
             experiments: BTreeMap::new(),

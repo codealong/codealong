@@ -269,7 +269,7 @@ pub fn close(board: &Board, cfg: &crate::config::Config, keys: &[String], after_
         ended.insert(&c.key, result.map_err(words));
     }
     for c in chosen.iter().filter(|c| c.ends == Ends::Job) {
-        let stopped = crate::harness::find(board, cfg, &c.key).and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account }, s));
+        let stopped = crate::harness::find(board, cfg, &c.key).and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s));
         ended.insert(&c.key, stopped.map(|_| ()).map_err(words));
     }
     for c in chosen.iter().filter(|c| c.ends == Ends::Hosted) {
@@ -354,7 +354,7 @@ pub fn close_one(board: &Board, cfg: &crate::config::Config, key: &str) -> anyho
     let (s, account) = crate::harness::find(board, cfg, key)?;
     let pid = match s.runs() {
         Runs::Nowhere => bail!("It isn't running."),
-        Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account }, s),
+        Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s),
         Runs::Tab(pid) => pid,
         Runs::Hosted => {
             if !crate::acp::can_close(key, s.harness) {

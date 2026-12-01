@@ -830,7 +830,7 @@ fn pending_of(engine: &Handle, key: &str) -> Result<Option<api::Pending>, String
     }
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    Ok(harness::adapter(s.harness).pending(&harness::Ctx { account }, s))
+    Ok(harness::adapter(s.harness).pending(&harness::Ctx { account: &account }, s))
 }
 
 /// How a message sent to it would reach it (send.rs `way_in`).
@@ -975,7 +975,7 @@ fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
     }
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let ctx = harness::Ctx { account };
+    let ctx = harness::Ctx { account: &account };
     let adapter = harness::adapter(s.harness);
     let stops_it = answer == api::Answer::Deny && adapter.deny_stops(&id);
     if let Some(m) = saying {
@@ -1343,7 +1343,7 @@ fn cancel(engine: &Handle, c: &Call) -> Result<Value, String> {
     if !harness::turn_running(s) {
         return Err("Its turn has already ended.".into());
     }
-    stops::noted(Stop::Stop, key, &s.title, &who, || harness::adapter(s.harness).interrupt(&harness::Ctx { account }, s)).map(Value::String).map_err(words)
+    stops::noted(Stop::Stop, key, &s.title, &who, || harness::adapter(s.harness).interrupt(&harness::Ctx { account: &account }, s)).map(Value::String).map_err(words)
 }
 
 /// Sends a message its harness holds until the turn ends into the turn it's taking now
@@ -1361,7 +1361,7 @@ fn steer(engine: &Handle, c: &Call) -> Result<Value, String> {
             return Err("Its turn has already ended, so it takes what's held next.".into());
         }
         let adapter = harness::adapter(s.harness);
-        let steer = || adapter.steer_queued(&harness::Ctx { account }, s, &p.id);
+        let steer = || adapter.steer_queued(&harness::Ctx { account: &account }, s, &p.id);
         let said = if adapter.steer_queued_stops() { stops::noted(Stop::SendNow, &s.key, &s.title, &stops::who(&board, c.from), steer) } else { steer() };
         said.map(Value::String).map_err(words)
     })
@@ -1377,7 +1377,7 @@ fn unqueue(engine: &Handle, c: &Call) -> Result<Value, String> {
     crate::send::at_the_box(key, || {
         let (cfg, board) = (cfg()?, engine.board());
         let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-        let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx { account }, s, &p.id).map_err(words)?;
+        let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx { account: &account }, s, &p.id).map_err(words)?;
         serde_json::to_value(removed).map_err(words)
     })
 }
@@ -1388,7 +1388,7 @@ fn with_task<T>(engine: &Handle, key: &str, id: &str, act: impl FnOnce(&dyn harn
     let (cfg, board) = (cfg()?, engine.board());
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
     let task = s.tasks.iter().find(|t| t.id == id).ok_or("That command isn't on the session's list any more.")?;
-    act(harness::adapter(s.harness), &harness::Ctx { account }, s, task).map_err(words)
+    act(harness::adapter(s.harness), &harness::Ctx { account: &account }, s, task).map_err(words)
 }
 
 /// The last of what a command a session left running in the background printed
@@ -1719,7 +1719,7 @@ fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Chosen, by:
     let who = stops::who(&board, c.from);
     // How it stands now, before anything of it is ended (dismissed.rs): noted once it's archived.
     let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, c.from);
-    let Ended { what: ended, note, left_worktree } = end(engine, s, account, ends, &who, true, leaving.clone());
+    let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, &who, true, leaving.clone());
     // Its harness asks first, something Codealong couldn't answer: it stays where you'll see the
     // question, and is archived once it has exited (`end`, `idle::finish_when_ended`). Archived
     // now, a terminal of Codealong's own would close with it (`Handle::archive`), hanging the
@@ -1828,12 +1828,12 @@ fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, chosen: Chos
                 kept.push(helper);
                 continue;
             }
-            let Some(account) = cfg.accounts.iter().find(|a| a.name == h.account) else { continue };
+            let Some(account) = harness::account_of(cfg, h) else { continue };
             let unfinished = h.unfinished();
             match crate::idle::ending(&board, h, unfinished) {
                 Ok(ends) => {
                     let exits = matches!(ends, crate::idle::Ending::Exit(_));
-                    let Ended { what: ended, note, left_worktree } = end(engine, h, account, ends, who, true, None);
+                    let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, true, None);
                     // What didn't go for one whose work was over is left unsaid: it's archived
                     // either way, and its own panel says how it stands. Work that goes on isn't:
                     // an app's thread or a job that didn't stop, and a command you ran for it in
@@ -2040,7 +2040,7 @@ pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<Strin
     // Its own agent asked, and a turn that has ended has nothing to stop.
     let who = "its own agent, with the codealong command";
     let leaving = crate::dismissed::leaving(&board, s, crate::dismissed::What::Done, &From::Command(Some(key.to_string())));
-    let Ended { what: ended, note, left_worktree } = end(engine, s, account, ends, who, archive, leaving.clone());
+    let Ended { what: ended, note, left_worktree } = end(engine, s, &account, ends, who, archive, leaving.clone());
     let worktree = own_worktree_after(engine, &cfg, s, left_worktree);
     let went_wrong = (can_end && note.is_some()) || worktree.as_ref().is_some_and(|(_, partly)| *partly);
     let mut said: Vec<String> = [ended.map(|e| format!("“{}”: {e}.", s.title)), note, worktree.map(|(words, _)| words)].into_iter().flatten().collect();

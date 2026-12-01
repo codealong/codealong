@@ -321,7 +321,7 @@ pub fn resolve_place(target: &AccountCfg, asked: Option<Place>, home: &Path) -> 
 /// `codealong session handoff --dry-run`).
 pub fn preview(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<PlanPreview> {
     let (s, account, lane, cwd) = session_home(board, cfg, key)?;
-    let target = resolve_target(cfg, s, account, &ask.account)?;
+    let target = resolve_target(cfg, s, &account, &ask.account)?;
     let target_harness = of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str());
     let home = crate::util::home();
 
@@ -398,7 +398,7 @@ pub fn preview(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Plan
 /// packet + full transcript file + target launch. Closes the source session when `!ask.keep`.
 pub fn execute(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Outcome> {
     let (s, account, lane, cwd) = session_home(board, cfg, key)?;
-    let target = resolve_target(cfg, s, account, &ask.account)?;
+    let target = resolve_target(cfg, s, &account, &ask.account)?;
 
     if uses_native_move(s, target, ask) {
         let home = crate::util::home();
@@ -567,7 +567,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
             &board,
             &cfg,
             s,
-            source_acct,
+            &source_acct,
             Some(lane.project.as_str()),
             mcp_query,
             p.model.as_deref(),
@@ -579,7 +579,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         .map_err(words)?;
         (pick.account, pick.model, Some(pick.service))
     } else {
-        let target = resolve_target(&cfg, s, source_acct, &p.account).map_err(words)?;
+        let target = resolve_target(&cfg, s, &source_acct, &p.account).map_err(words)?;
         if check_boundary {
             let qualifies = crate::signin::current(target, now, crate::signin::Ask::IfStale).qualifies();
             if !crate::boundary::may_send(&cfg, &source_acct.name, &target.name, qualifies) {
@@ -600,7 +600,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         return serde_json::to_value(preview(&board, &cfg, key, &ask).map_err(words)?).map_err(|e| format!("{e:#}"));
     }
     if self_move {
-        let target = resolve_target(&cfg, s, source_acct, &ask.account).map_err(words)?;
+        let target = resolve_target(&cfg, s, &source_acct, &ask.account).map_err(words)?;
         let home = crate::util::home();
         let native = uses_native_move(s, target, &ask);
         let resolved_place = if native {
@@ -609,7 +609,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
             resolve_place(target, ask.place, &home).map_err(words)?
         };
         let target_harness = of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str()).to_string();
-        let escalates = crate::agentmove::escalates_to(s, source_acct, target, &cwd, resolved_place);
+        let escalates = crate::agentmove::escalates_to(s, &source_acct, target, &cwd, resolved_place);
         let needs_confirm = crate::agentmove::needs_confirmation(cfg.sessions.agent_move, escalates);
         let (id, at) = crate::agentmove::new_id();
         let for_mcp = mcp_service.as_deref().map(|svc| format!(" for {svc}")).unwrap_or_default();
@@ -802,10 +802,10 @@ fn stop_to_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, who: &s
     }
     let board = engine.board();
     let (s, account) = find(&board, cfg, key).map_err(words)?;
-    if !crate::harness::stoppable(s, Some(account)) {
+    if !crate::harness::stoppable(s, Some(&account)) {
         return Err(format!("“{}” is in the middle of a turn Codealong can't stop. Stop it where it runs, then move it.", s.title));
     }
-    crate::stops::noted(crate::stops::Stop::Move, key, &s.title, who, || if crate::acp::hosts(key) { crate::acp::cancel(key) } else { adapter(s.harness).interrupt(&crate::harness::Ctx { account }, s).map(|_| ()) }).map_err(words)?;
+    crate::stops::noted(crate::stops::Stop::Move, key, &s.title, who, || if crate::acp::hosts(key) { crate::acp::cancel(key) } else { adapter(s.harness).interrupt(&crate::harness::Ctx { account: &account }, s).map(|_| ()) }).map_err(words)?;
     let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while running() {
         if std::time::Instant::now() > until {
@@ -818,7 +818,7 @@ fn stop_to_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, who: &s
 
 /// Finds a session, its account, its own lane, and working directory without requiring its ID to
 /// be shell-safe (unlike native `--resume <id>`, generic handoffs never pass the source ID to a shell).
-fn session_home<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a Session, &'a AccountCfg, &'a Lane, PathBuf)> {
+fn session_home<'a>(board: &'a Board, cfg: &'a Config, key: &str) -> Result<(&'a Session, std::borrow::Cow<'a, AccountCfg>, &'a Lane, PathBuf)> {
     let (s, account) = find(board, cfg, key)?;
     account.ensure_on()?;
     let own = |l: &&Lane| l.sessions.iter().any(|x| x.key == key && x.visitor.is_none());

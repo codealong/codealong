@@ -12,9 +12,13 @@ Windows. Paths are under `src-tauri/src/`.
   with Chromium's `scripting.sdef` (`NSAppleScriptEnabled = true`). `CFBundleURLTypes` only
   registers `http`, `https` and `file` — there is no `aside://` OS deep link.
 - **Accounts and folders:** `~/.aside/accounts.json` lists accounts (`id: 0, 1, 2, …`, `name`,
-  `email`, `authStatus`, `hasSession`, `profileBindings: [{ profileId, profilePath }]`). Each
-  account keeps its own state under `~/.aside/u/<id>/`, so each maps to its own Codealong account
-  (`Adapter::extra_dirs`). `u/0` is the default (`~/.aside/u/0`).
+  `email`, `authStatus`, `mode`). Real `accounts.json` omits `hasSession` on signed-in cloud
+  accounts (`authStatus == "active"` with an `email`), while unused local-only accounts have
+  neither `email` nor sessions. Aside is an auto-discovered integration (`[aside]` in
+  `config.toml`, Settings › General) rather than a coding-subscription entry in `[[accounts]]`
+  (`Adapter::is_account() -> false`, `Adapter::managed_accounts`), so active `u/<id>` folders
+  are synthesized in memory for readers, helper linking, search, `harness::find`, and the token
+  ledger without appearing in Settings › Accounts, Routing, Reviews, Usage, or Setup.
 - **Database (`state.db`, WAL mode):** `<home>/state.db` holds `sessions`, `session_turns`,
   `projects` (`workspace_path`), `session_tabs` (`target_id`, `url`) and `routines_v1`. Open with
   `harness::open_database` (never `?immutable=1`, which misses WAL writes and ephemeral deletes)

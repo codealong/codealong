@@ -12,7 +12,7 @@ import { useEffect, useState } from 'react';
 import { installCliTask } from '../agentTasks';
 import { agentsStatus, askAgent, chromeProfiles, copyAccountSettings, foundAccounts, getAccounts, installAgents, openUrl, saveAccounts, signIn, stopTraining } from '../api';
 import { agoPhrase } from '../format';
-import { HARNESSES, HARNESS_WORD } from '../harness';
+import { ACCOUNT_HARNESSES, HARNESS_WORD } from '../harness';
 import { afterStop, flagged, readNote, trainingOf, trainingTag } from '../training';
 import type { AccountCfg, AccountInfo, ChromeProfile, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
 import { ChromeProfileSelect, findChromeProfile } from './PreviewBits';
@@ -480,7 +480,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
         <span className="ca-ucard-name">{draft.original ? `Edit ${draft.original}` : 'New account'}</span>
         <Seg
           label="Harness"
-          options={HARNESSES.map((h) => ({ id: h, label: HARNESS_WORD[h] }))}
+          options={ACCOUNT_HARNESSES.map((h) => ({ id: h, label: HARNESS_WORD[h] }))}
           value={draft.harness}
           onPick={(h) => {
             if (draft.original) {
@@ -760,7 +760,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
       )}
       {!draft && accounts !== null && (
         <div className="ca-acct-add">
-          {HARNESSES.map((h) => (
+          {ACCOUNT_HARNESSES.map((h) => (
             <Button key={h} icon="plus" onClick={() => startAdd(h)}>
               Add {HARNESS_WORD[h]} account
             </Button>
