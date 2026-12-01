@@ -282,11 +282,7 @@ pub fn pending(a: &Asked, terminal: &str) -> api::Pending {
 /// on as one request gives way to the next, or to what its harness asks.
 pub fn overlay(s: &mut Session) {
     let Some(a) = of_session(&s.key) else { return };
-    s.status = Status::Needs;
-    s.status_since = Some(a.at);
-    s.excerpt = Some(label(&a));
-    s.stalled_since = None;
-    s.asks = false;
+    crate::board::apply_terminal_ask(s, a.at, label(&a));
 }
 
 /// How long a run counts as waited on after its command last asked where it stands. The command
@@ -351,23 +347,13 @@ pub fn running_label(run: &Run) -> String {
 /// agent that waits on the run in the background ends its turn asking you to allow it, and once
 /// you have, its next turn is the one on what the run prints, not your answer.
 pub fn overlay_running(s: &mut Session, now: i64) {
-    use crate::model::Need;
     if matches!(s.status, Status::Stopped | Status::Error) {
         return;
     }
     let Some(run) = waited_on(&s.key, now) else { return };
-    let answered = s.need() == Some(Need::Reply) && s.status_since.is_none_or(|t| t <= run.allowed_at);
-    if s.status == Status::Needs && s.need() != Some(Need::Stuck) && !answered {
-        return;
-    }
-    if s.status != Status::Working {
-        s.status = Status::Working;
-        s.status_since = Some(run.allowed_at);
-    }
-    s.stalled_since = None;
-    s.asks = false;
-    s.excerpt = Some(running_label(&run));
-    s.running = Some(RunningIn { terminal: run.terminal.clone(), command: without_cd(run.command.trim()).to_string(), yours: false });
+    let excerpt = running_label(&run);
+    let running = RunningIn { terminal: run.terminal.clone(), command: without_cd(run.command.trim()).to_string(), yours: false };
+    crate::board::apply_terminal_running(s, run.allowed_at, excerpt, running);
 }
 
 /// The line the windows show for a session waiting on a command you ran for it. Where it runs is
@@ -390,11 +376,9 @@ pub fn overlay_yours(s: &mut Session, now: i64) {
         return;
     }
     let Some(run) = yours_going(&s.key, s.last_prompt_at, now) else { return };
-    s.status = Status::Working;
-    s.status_since = Some(run.allowed_at);
-    s.asks = false;
-    s.excerpt = Some(yours_label(&run));
-    s.running = Some(RunningIn { terminal: run.terminal.clone(), command: without_cd(run.command.trim()).to_string(), yours: true });
+    let excerpt = yours_label(&run);
+    let running = RunningIn { terminal: run.terminal.clone(), command: without_cd(run.command.trim()).to_string(), yours: true };
+    crate::board::apply_terminal_yours(s, run.allowed_at, excerpt, running);
 }
 
 /// The line the windows show for a session whose command waits for you to type something: what
@@ -418,11 +402,7 @@ pub fn overlay_input(s: &mut Session, now: i64, asking: impl Fn(&str) -> Option<
     }
     let runs = yours_runs(&s.key, s.last_prompt_at, now).into_iter().chain(waited_runs(&s.key, now));
     let Some((asks, since)) = runs.filter_map(|r| r.own_terminal).filter_map(|id| asking(&id)).min_by_key(|(_, since)| *since) else { return };
-    s.status = Status::Needs;
-    s.status_since = Some(since);
-    s.excerpt = Some(input_label(&asks));
-    s.stalled_since = None;
-    s.asks = false;
+    crate::board::apply_terminal_input(s, since, input_label(&asks));
 }
 
 /// Holds a request as a connection would, for other modules' tests; the receiver hears its answer.

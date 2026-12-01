@@ -414,12 +414,7 @@ describe('the engine', { timeout: 300_000 }, () => {
   it('sets a session’s status in board’s rules', () => {
     // An assignment to a `status` whose value names a `Status`, however it's worked out
     // (`s.status = if … { Status::Unread } else { … }`).
-    const allowed: Record<string, number> = {
-      'src-tauri/crates/engine/src/acp.rs': 5,
-      'src-tauri/crates/engine/src/claude/asks.rs': 1,
-      'src-tauri/crates/engine/src/starting.rs': 1,
-      'src-tauri/crates/engine/src/terminal.rs': 4,
-    };
+    const allowed: Record<string, number> = {};
     const found = inEngine(STATUS, (file) => moduleOf(file) === 'src-tauri/crates/engine/src/board');
     expect(drift(found, allowed, "A session's status is one of the model's rules, which board.rs and board/ hold as pure functions with tests: give the rule what it needs to decide, rather than setting the status after it.")).toEqual([]);
   });

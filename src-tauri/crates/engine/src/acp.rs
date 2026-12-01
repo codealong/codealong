@@ -55,7 +55,7 @@ use serde_json::{json, Value};
 
 use crate::config::{self, AccountCfg};
 use crate::harness::{Answer, Pending, Switch};
-use crate::model::{Harness, ModeKind, Need, Session, SessionMode, Status};
+use crate::model::{Harness, ModeKind, Session, SessionMode, Status};
 use crate::rpc::{self, Failure};
 use crate::store;
 use crate::util::{now_ms, truncate};
@@ -1932,62 +1932,22 @@ pub fn overlay(s: &mut Session, seen_at: i64) {
     if let Some(m) = current_option(&h.options, "mode").and_then(|m| s.modes.iter().find(|o| o.id == m)) {
         s.mode = Some(m.clone());
     }
-    // Clear a harness-inferred `s.cut_off` (e.g. open Codex rollout) only for a turn that paused
-    // on a permission/form or was cancelled, preserving any later untracked cut-off.
-    let stale_cut = !s.live && h.cut_off.is_none() && h.not_cut_off.is_some_and(|at| s.last_prompt_at <= at + CUT_OFF_PROMPT_MS) && s.cut_off.take().is_some();
-    if let Some(p) = h.permissions.first() {
-        s.status = Status::Needs;
-        s.status_since = Some(p.asked_at);
-        s.excerpt = Some(p.label.clone());
-        s.stalled_since = None;
-        s.asks = false;
-    } else if s.status == Status::Needs && s.need() == Some(Need::Question) && crate::harness::adapter(s.harness).asks_aside() {
-        // Questions its agent asked without waiting on them, open as its record says
-        // (`Adapter::asks_aside`): it asks you, whether its turn runs on or has ended.
-        s.stalled_since = None;
-    } else if h.running {
-        s.status = Status::Working;
-        s.status_since = Some(h.since);
-        s.stalled_since = None;
-        s.asks = false;
-        if let Some(t) = &h.tool {
-            s.excerpt = Some(format!("`{}`", t.replace('`', "")));
-        }
-    } else if h.cut_off.is_some_and(|at| !s.live && s.last_prompt_at <= at + CUT_OFF_PROMPT_MS) {
-        // As its harness's reader says of a turn that what ran it left open (board.rs
-        // `codex_session`): its agent's record ended this one as stopped.
-        s.cut_off = Some(s.last_activity);
-        s.status = if s.last_activity > seen_at { Status::Error } else { Status::Idle };
-        s.status_since = Some(s.last_activity);
-        s.stalled_since = None;
-        s.asks = false;
-    } else if alive && (s.status == Status::Working || s.stalled_since.is_some()) && s.status_since.unwrap_or(0).max(s.last_activity) > h.since {
-        // A turn its agent took by itself after Codealong's last one ended: a background
-        // command's or monitor's notification woke it, or another session's message. Its adapter
-        // streams that turn here too but answers no prompt for it, so only its records say it
-        // runs, and when it ends (claude-agent-acp 0.81.2's `claude` says `busy` from its start,
-        // 2026-10-29). Without this it showed as your turn while it worked. Its records may say
-        // it has been at it since Codealong's prompt, a notification having come as that turn
-        // ended (Claude Code from 2.1.270 may go on to it without going idle between, by
-        // claude-agent-acp's notes), and its answer is heard here only after the turn it answers
-        // has ended: what it wrote since counts too.
-    } else if let Some(e) = &h.error {
-        s.status = Status::Error;
-        s.excerpt = Some(e.clone());
-    } else if (matches!(s.status, Status::Stopped | Status::Working | Status::Needs)
-        || (stale_cut && s.status == Status::Error && s.limit.is_none() && s.api_error.is_none() && s.connection_lost.is_none() && s.signed_out.is_none()))
-        && !s.waits_in_background()
-    {
-        // Its records can't say whether a process holds it, and a turn they say runs is the one
-        // Codealong ran, which has ended (or its process has): read and quiet, or with something
-        // new since you looked. One whose turn left a command running in the background waits on
-        // it, as its reader saw in the process table (board.rs `untold_shell`), and the command
-        // wakes it as it ends.
-        let ended = h.since.max(s.last_activity);
-        s.status = if ended > seen_at { Status::Unread } else { Status::Idle };
-        s.status_since = Some(ended);
-        s.stalled_since = None;
-    }
+    crate::board::apply_hosted_status(
+        s,
+        crate::board::HostedStatus {
+            permission: h.permissions.first().map(|p| (p.asked_at, p.label.as_str())),
+            asks_aside: crate::harness::adapter(s.harness).asks_aside(),
+            running: h.running,
+            since: h.since,
+            tool: h.tool.as_deref(),
+            cut_off_at: h.cut_off,
+            not_cut_off_at: h.not_cut_off,
+            cut_off_prompt_ms: CUT_OFF_PROMPT_MS,
+            alive,
+            error: h.error.as_deref(),
+            seen_at,
+        },
+    );
 }
 
 #[cfg(test)]

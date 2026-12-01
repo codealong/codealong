@@ -184,6 +184,143 @@ pub fn apply_move_ask(s: &mut Session, at: i64, ready_at: i64, label: String) {
     s.asks = false;
 }
 
+/// Lays a start that waits on you (`starting.rs`) over the session that asked for it, unless the
+/// session is archived, already needs you, failed, or is actively taking a turn.
+pub fn apply_start_waits(s: &mut Session, since: i64, excerpt: String) {
+    if s.archived || matches!(s.status, Status::Needs | Status::Error | Status::Working) {
+        return;
+    }
+    s.status = Status::Needs;
+    s.status_since = Some(since);
+    s.excerpt = Some(excerpt);
+    s.stalled_since = None;
+    s.asks = false;
+}
+
+/// Lays a held Claude hook approval/question request (`claude/asks.rs`) over its session.
+pub fn apply_held_ask(s: &mut Session, at: i64, excerpt: String) {
+    let since = if s.status == Status::Needs { s.status_since.unwrap_or(0).max(at) } else { at };
+    s.status = Status::Needs;
+    s.status_since = Some(since);
+    s.excerpt = Some(excerpt);
+    s.stalled_since = None;
+    s.asks = false;
+    s.background = None;
+}
+
+/// Lays a held terminal-command approval request (`terminal.rs`) over the session that asked.
+pub fn apply_terminal_ask(s: &mut Session, at: i64, excerpt: String) {
+    s.status = Status::Needs;
+    s.status_since = Some(at);
+    s.excerpt = Some(excerpt);
+    s.stalled_since = None;
+    s.asks = false;
+}
+
+/// Lays an agent-awaited terminal run (`terminal.rs::overlay_running`) over its session unless the
+/// session is stopped, errored, or waiting on an unanswered non-stuck need.
+pub fn apply_terminal_running(s: &mut Session, allowed_at: i64, excerpt: String, running: RunningIn) {
+    if matches!(s.status, Status::Stopped | Status::Error) {
+        return;
+    }
+    let answered = s.need() == Some(Need::Reply) && s.status_since.is_none_or(|t| t <= allowed_at);
+    if s.status == Status::Needs && s.need() != Some(Need::Stuck) && !answered {
+        return;
+    }
+    if s.status != Status::Working {
+        s.status = Status::Working;
+        s.status_since = Some(allowed_at);
+    }
+    s.stalled_since = None;
+    s.asks = false;
+    s.excerpt = Some(excerpt);
+    s.running = Some(running);
+}
+
+/// Lays a user-initiated command run (`terminal.rs::overlay_yours`) over a session waiting on the
+/// next user prompt or reply.
+pub fn apply_terminal_yours(s: &mut Session, allowed_at: i64, excerpt: String, running: RunningIn) {
+    let next = s.stalled_since.is_none() && (matches!(s.status, Status::Idle | Status::Unread) || s.need() == Some(Need::Reply));
+    if !next {
+        return;
+    }
+    s.status = Status::Working;
+    s.status_since = Some(allowed_at);
+    s.asks = false;
+    s.excerpt = Some(excerpt);
+    s.running = Some(running);
+}
+
+/// Lays a terminal-input prompt (`terminal.rs::overlay_input`) over a session waiting on a run.
+pub fn apply_terminal_input(s: &mut Session, since: i64, excerpt: String) {
+    s.status = Status::Needs;
+    s.status_since = Some(since);
+    s.excerpt = Some(excerpt);
+    s.stalled_since = None;
+    s.asks = false;
+}
+
+/// What a hosted (ACP) session reports about its current turn, for `apply_hosted_status`.
+pub struct HostedStatus<'a> {
+    pub permission: Option<(i64, &'a str)>,
+    pub asks_aside: bool,
+    pub running: bool,
+    pub since: i64,
+    pub tool: Option<&'a str>,
+    pub cut_off_at: Option<i64>,
+    pub not_cut_off_at: Option<i64>,
+    pub cut_off_prompt_ms: i64,
+    pub alive: bool,
+    pub error: Option<&'a str>,
+    pub seen_at: i64,
+}
+
+/// Lays a hosted ACP worker's live state (`acp.rs::overlay`) onto its session's status.
+pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
+    // Clear a harness-inferred `s.cut_off` (e.g. open Codex rollout) only for a turn that paused
+    // on a permission/form or was cancelled, preserving any later untracked cut-off.
+    let stale_cut = !s.live
+        && h.cut_off_at.is_none()
+        && h.not_cut_off_at.is_some_and(|at| s.last_prompt_at <= at + h.cut_off_prompt_ms)
+        && s.cut_off.take().is_some();
+    if let Some((asked_at, label)) = h.permission {
+        s.status = Status::Needs;
+        s.status_since = Some(asked_at);
+        s.excerpt = Some(label.to_string());
+        s.stalled_since = None;
+        s.asks = false;
+    } else if s.status == Status::Needs && s.need() == Some(Need::Question) && h.asks_aside {
+        s.stalled_since = None;
+    } else if h.running {
+        s.status = Status::Working;
+        s.status_since = Some(h.since);
+        s.stalled_since = None;
+        s.asks = false;
+        if let Some(t) = h.tool {
+            s.excerpt = Some(format!("`{}`", t.replace('`', "")));
+        }
+    } else if h.cut_off_at.is_some_and(|at| !s.live && s.last_prompt_at <= at + h.cut_off_prompt_ms) {
+        s.cut_off = Some(s.last_activity);
+        s.status = if s.last_activity > h.seen_at { Status::Error } else { Status::Idle };
+        s.status_since = Some(s.last_activity);
+        s.stalled_since = None;
+        s.asks = false;
+    } else if h.alive && (s.status == Status::Working || s.stalled_since.is_some()) && s.status_since.unwrap_or(0).max(s.last_activity) > h.since {
+        // Turn taken by the agent itself after Codealong's last turn ended; keep its status.
+    } else if let Some(e) = h.error {
+        s.status = Status::Error;
+        s.excerpt = Some(e.to_string());
+    } else if (matches!(s.status, Status::Stopped | Status::Working | Status::Needs)
+        || (stale_cut && s.status == Status::Error && s.limit.is_none() && s.api_error.is_none() && s.connection_lost.is_none() && s.signed_out.is_none()))
+        && !s.waits_in_background()
+    {
+        let ended = h.since.max(s.last_activity);
+        s.status = if ended > h.seen_at { Status::Unread } else { Status::Idle };
+        s.status_since = Some(ended);
+        s.stalled_since = None;
+    }
+}
+
 /// What a session helps (`Session::helper`): the session whose agent started it as a helper
 /// (origins.json, with whether that session is told what it does), while the board has that
 /// session, or the PR whose automatic review it is (reviews.json). A helper whose session is gone
@@ -1996,5 +2133,67 @@ mod tests {
         lane.sessions[2].turn_ended = Some(NOW - MIN);
         let b1 = Board { lanes: vec![lane], ..Board::default() };
         assert_eq!(snoozes_woken(&b1, &snoozed, NOW), ["ci", "pr", "turn"]);
+    }
+
+    #[test]
+    fn start_held_terminal_and_hosted_overlays_follow_board_rules() {
+        let mut s = crate::fixtures::session("a");
+        s.status = Status::Idle;
+        apply_start_waits(&mut s, 100, "Waiting on helper".into());
+        assert_eq!(s.status, Status::Needs);
+        assert_eq!(s.status_since, Some(100));
+
+        // Working sessions are left alone by start waits.
+        let mut w = crate::fixtures::session("w");
+        w.status = Status::Working;
+        apply_start_waits(&mut w, 100, "Waiting".into());
+        assert_eq!(w.status, Status::Working);
+
+        // Held Claude ask advances status_since when already Needs and clears background.
+        s.background = Some("sleep 1".into());
+        apply_held_ask(&mut s, 200, "Allow Bash".into());
+        assert_eq!(s.status, Status::Needs);
+        assert_eq!(s.status_since, Some(200));
+        assert!(s.background.is_none());
+
+        // Terminal running overlays Idle -> Working; terminal input overlays Working -> Needs.
+        let mut t = crate::fixtures::session("t");
+        t.status = Status::Idle;
+        apply_terminal_running(&mut t, 300, "Running in Ghostty · `npm test`".into(), RunningIn { terminal: "Ghostty".into(), command: "npm test".into(), yours: false });
+        assert_eq!(t.status, Status::Working);
+        assert_eq!(t.status_since, Some(300));
+        apply_terminal_input(&mut t, 350, "Needs input: `Continue?`".into());
+        assert_eq!(t.status, Status::Needs);
+        assert_eq!(t.status_since, Some(350));
+
+        // Terminal yours only overlays Idle/Unread/Reply (not Needs approval).
+        apply_terminal_yours(&mut t, 400, "Waiting on your command · `ls`".into(), RunningIn { terminal: "Ghostty".into(), command: "ls".into(), yours: true });
+        assert_eq!(t.status, Status::Needs);
+        t.status = Status::Idle;
+        apply_terminal_yours(&mut t, 400, "Waiting on your command · `ls`".into(), RunningIn { terminal: "Ghostty".into(), command: "ls".into(), yours: true });
+        assert_eq!(t.status, Status::Working);
+        assert!(t.running.as_ref().is_some_and(|r| r.yours));
+
+        // Hosted status: permission -> Needs, running -> Working, ended after seen -> Unread, error -> Error.
+        let mut h = crate::fixtures::session("h");
+        h.last_activity = 500;
+        apply_hosted_status(
+            &mut h,
+            HostedStatus { permission: Some((510, "Allow Read")), asks_aside: false, running: true, since: 500, tool: Some("Read"), cut_off_at: None, not_cut_off_at: None, cut_off_prompt_ms: 0, alive: true, error: None, seen_at: 400 },
+        );
+        assert_eq!(h.status, Status::Needs);
+        assert_eq!(h.excerpt.as_deref(), Some("Allow Read"));
+        apply_hosted_status(
+            &mut h,
+            HostedStatus { permission: None, asks_aside: false, running: true, since: 520, tool: Some("Bash"), cut_off_at: None, not_cut_off_at: None, cut_off_prompt_ms: 0, alive: true, error: None, seen_at: 400 },
+        );
+        assert_eq!(h.status, Status::Working);
+        assert_eq!(h.excerpt.as_deref(), Some("`Bash`"));
+        apply_hosted_status(
+            &mut h,
+            HostedStatus { permission: None, asks_aside: false, running: false, since: 530, tool: None, cut_off_at: None, not_cut_off_at: None, cut_off_prompt_ms: 0, alive: false, error: None, seen_at: 400 },
+        );
+        assert_eq!(h.status, Status::Unread);
+        assert_eq!(h.status_since, Some(530));
     }
 }
