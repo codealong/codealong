@@ -1,6 +1,5 @@
 ---
 paths:
-  - "src-tauri/crates/engine/src/antigravity.rs"
   - "src-tauri/crates/engine/src/antigravity/**"
 ---
 
