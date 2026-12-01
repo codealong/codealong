@@ -357,9 +357,11 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   no `thought_level`), and the session is on no model: each prompt ends `end_turn` with the agent
   message `⚠ failed to construct executor: plan model not specified; you must specify a valid
   model`, and goes on doing so once it reaches Google again (it fetches the models then, but
-  says nothing of them), until a `session/set_config_option` sets `model` or `thought_level`.
-  Any `session/set_config_option`, the mode set to the one it's in among them, is answered with
-  every option once it can list them. Codealong sets it on a model before its next prompt:
+  says nothing of them by itself), until a `session/set_config_option` sets `model` or
+  `thought_level`. Any `session/set_config_option`, the mode set to the one it's in among them,
+  is answered with every option once it can list them, and followed by a `config_option_update`
+  listing them too, the session still on no model: what it lists doesn't say whether it's on one.
+  Codealong marks such a session and sets it on a model before its next prompt:
   `acp/modelless.rs`.
 - Every `agy`, print runs too, runs its agent as a language server inside its own process, on
   two random ports on localhost: HTTPS for gRPC and plain HTTP, both ConnectRPC, named in its
