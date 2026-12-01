@@ -49,6 +49,7 @@ describe('scripts/preview/runner.mjs', () => {
     expect(page.html).toContain('<script src="./clock.js"></script>');
     expect(page.html).toContain('window.__CODEALONG_BAR__=true;');
     expect(page.html).toContain('window.__PREVIEW_GLASS__=true;');
+    expect(page.html).toContain('html.is-glass.is-quick .ca-quick::before,html.is-glass.is-bar .ca-hud::before');
     expect(page.html).toContain('window.__CODEALONG_PLATFORM__="linux";');
     expect(page.html).toContain("window.__PREVIEW_BOARDS_OFF__=true;localStorage.setItem('codealong.boardsOn','0');");
     expect(page.html).toContain('<script src="./prelude.js"></script><script src="./check.js"></script></body>');
@@ -173,20 +174,26 @@ describe('scripts/preview/runner.mjs', () => {
     const missing = [...previewVars].filter((v) => !runnerJs.includes(v)).sort();
     expect(missing, 'add new PREVIEW_* variables to scripts/preview/runner.mjs too').toEqual([]);
 
-    // Default viewport sizes per view must also match scripts/preview.sh.
+    // scripts/preview.sh delegates page assembly directly to buildPreviewPage so the two cannot drift.
+    expect(previewSh).toContain('buildPreviewPage');
     const base = '<html><head></head><body></body></html>';
-    const viewSizes = new Map<string, string>();
-    let currentView = 'sessions';
-    for (const line of previewSh.split('\n')) {
-      const vm = /^\s*(?:el)?if \[ "\$view" = ([a-z]+) \]; then/.exec(line);
-      if (vm) currentView = vm[1];
-      const sm = /^\s*size="\$\{PREVIEW_SIZE:-(\d+,\d+)\}"/.exec(line);
-      if (sm) viewSizes.set(currentView, sm[1]);
-    }
-    expect(viewSizes.size).toBeGreaterThanOrEqual(8);
-    for (const [view, expected] of viewSizes) {
+    const expectedSizes: Record<string, string> = {
+      sessions: '1440,900',
+      bar: '1200,64',
+      notch: '1512,320',
+      quick: '760,640',
+      waiting: '820,760',
+      desktop: '360,300',
+      lineage: '1440,420',
+      peek: '520,640',
+      kept: '640,720',
+      side: '520,640',
+      terminal: '720,460',
+    };
+    for (const [view, expected] of Object.entries(expectedSizes)) {
       const page = buildPreviewPage(base, { view, project: '', check: '', vars: {} });
       expect(`${page.width},${page.height}`, `default viewport for view=${view}`).toBe(expected);
+      expect(page.html).not.toContain('./prelude.js');
     }
   });
 

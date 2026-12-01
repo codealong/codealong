@@ -68,7 +68,7 @@ const MIME = {
 const BACKDROP = 'linear-gradient(135deg,rgb(93,111,134),rgb(169,182,196))';
 const GLASS_STYLE =
   'html.is-glass{background:linear-gradient(135deg,color-mix(in srgb,var(--surface) 82%,rgb(120,150,60)),color-mix(in srgb,var(--surface) 82%,rgb(60,120,200)))!important}' +
-  "html.is-glass.is-quick .ca-quick::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(135deg,color-mix(in srgb,var(--surface) 82%,rgb(120,150,60)),color-mix(in srgb,var(--surface) 82%,rgb(60,120,200)))}";
+  "html.is-glass.is-quick .ca-quick::before,html.is-glass.is-bar .ca-hud::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(135deg,color-mix(in srgb,var(--surface) 82%,rgb(120,150,60)),color-mix(in srgb,var(--surface) 82%,rgb(60,120,200)))}";
 
 /** Checks that `$dir` holds the expected Mac's snapshots, matching preview.sh's PREVIEW_PREPARE=skip guard. */
 export function assertSnapshotDir(dir, fixture) {
@@ -205,7 +205,7 @@ export function buildPreviewPage(indexHtml, run) {
   const styleTag = styles.length ? `<style>${styles.join('')}</style>` : '';
   const headInject = `${clock}<script src="./fake-tauri.js"></script><script>${parts.join('')}</script>${styleTag}${extraHeadScripts}`;
 
-  let tail = '<script src="./prelude.js"></script>';
+  let tail = run.check || vars.PREVIEW_INIT ? '<script src="./prelude.js"></script>' : '';
   if (vars.PREVIEW_INIT) tail += '<script src="./init.js"></script>';
   if (run.check) tail += '<script src="./check.js"></script>';
 

@@ -5,6 +5,7 @@ import type { Facets, FacetId } from './boardLists';
 import type { MenuSpec } from './contextMenu';
 import type { DeviceFilter } from './devices';
 import type { Filter } from './lanes';
+import { readStored, writeStored, type Codec } from './stored';
 
 /** What a window shows: its view, project, devices, how recently active, statuses, and the
  *  sidebar's other picks (agents, repos, labels). A view saved before those were has none. */
@@ -49,20 +50,17 @@ export function parseSaved(raw: string | null): SavedView[] {
   });
 }
 
+const SAVED_VIEWS: Codec<SavedView[]> = {
+  parse: parseSaved,
+  format: (views) => JSON.stringify(views),
+};
+
 export function loadSaved(): SavedView[] {
-  try {
-    return parseSaved(window.localStorage.getItem(KEY));
-  } catch {
-    return [];
-  }
+  return readStored(KEY, SAVED_VIEWS, []);
 }
 
 export function storeSaved(views: SavedView[]): void {
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(views));
-  } catch {
-    // Storage can be unavailable; the views then last until the window closes.
-  }
+  writeStored(KEY, SAVED_VIEWS, views);
 }
 
 /** Calls back with the saved views when another window changes them. */

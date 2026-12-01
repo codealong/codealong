@@ -370,14 +370,11 @@ describe('the windows', { timeout: 300_000 }, () => {
   const files = () => Object.keys(inWindows());
 
   it('match keys through platform.ts, not by reading metaKey or ctrlKey', () => {
-    // The shortcut recorder and the terminal's own keys read what was pressed as it was pressed;
-    // the rest are from before the rule was held.
+    // Only the physical global-shortcut recorder (shortcutRecord.ts) and the terminal's raw VT
+    // modifier encoding (terminal/keys.ts `modsOf`) read physical modifier flags directly.
     const allowed: Record<string, number> = {
-      'src/keysShown.ts': 2,
-      'src/quick.ts': 18,
-      'src/typingTrace.ts': 2,
-      'src/ui/terminal/controller.ts': 1,
-      'src/ui/terminal/keys.ts': 6,
+      'src/shortcutRecord.ts': 18,
+      'src/ui/terminal/keys.ts': 2,
     };
     const found = counted(files(), within('src/platform.ts'), (file) => inWindows()[file].keys);
     expect(drift(found, allowed, 'A key is matched with chordPressed, held or cmd (src/platform.ts), which press it as the platform has it: ⌘ on macOS is Ctrl on Linux.')).toEqual([]);
@@ -388,25 +385,13 @@ describe('the windows', { timeout: 300_000 }, () => {
     // of its own. Nothing holds it to the table the menus, the strip and the other windows show
     // and press that chord from, so the two can drift apart, and a chord that's nowhere else
     // isn't in platform.test.ts's list of the ones that must stay apart on Linux.
-    const allowed: Record<string, number> = {
-      'src/history.ts': 2,
-      'src/mainKeys.ts': 5,
-      'src/quickKeys.ts': 1,
-      'src/ui/EditFrom.tsx': 1,
-      'src/ui/PrBox.tsx': 2,
-      'src/ui/QuestionList.tsx': 1,
-      'src/ui/SessionReply.tsx': 5,
-    };
+    const allowed: Record<string, number> = {};
     const found = counted(files(), within('src/platform.ts'), (file) => inWindows()[file].chords);
     expect(drift(found, allowed, "An action's chord goes in menus.ts `CHORDS` (a PR's in `PR_CHORDS`, the queue's in queue.ts `QUEUE_CHORDS`) and is matched by its name there; a new one also goes in platform.test.ts's list.")).toEqual([]);
   });
 
   it('remember things through stored.ts', () => {
-    const allowed: Record<string, number> = {
-      'src/drafts.ts': 1,
-      'src/savedViews.ts': 2,
-      'src/ui/Peek.tsx': 1,
-    };
+    const allowed: Record<string, number> = {};
     const found = counted(files(), within('src/stored.ts'), (file) => inWindows()[file].storage);
     expect(drift(found, allowed, 'What a window remembers goes through src/stored.ts (`useStored`, `readStored`, `writeStored`), which reads a value that can be missing or unreadable and keeps each key written one way.')).toEqual([]);
   });

@@ -3,6 +3,8 @@
 // session's panel show the same draft. It outlasts the peek closing or moving to another session,
 // the session changing its place on the bar, and a restart. Sending it clears it.
 
+import { browserStorage } from './stored';
+
 /** Each session's draft is its own item, so windows writing drafts for different sessions never
  *  write over each other's. */
 const PREFIX = 'codealong.draft.';
@@ -28,11 +30,7 @@ const unstored = new Map<string, string>();
 let pruned = false;
 
 function storage(): DraftStorage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
+  return browserStorage();
 }
 
 function parse(raw: string | null): Stored | null {

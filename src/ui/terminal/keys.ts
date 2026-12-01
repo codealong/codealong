@@ -5,7 +5,7 @@
 // told exactly which were held; whether a key is the app's goes by platform.ts.
 
 import { TERMINAL_CHORD } from '../../menus';
-import { appKeyInTerminal, chordPressed, platform, terminalClipboard } from '../../platform';
+import { appKeyInTerminal, chordMod, chordPressed, held, platform, terminalClipboard } from '../../platform';
 import type { TerminalInput, TerminalMods } from '../../types';
 
 export type KeyLike = Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat' | 'isComposing'>;
@@ -37,14 +37,14 @@ export function routeKey(e: KeyLike, down: boolean): KeyRoute {
   if (chordPressed(TERMINAL_CHORD, e)) return { to: 'app' };
   const clip = terminalClipboard(e);
   if (clip) return { to: clip };
-  if (platform() === 'mac' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.code === 'KeyA') return { to: 'selectAll' };
+  if (platform() === 'mac' && held(e, 'Cmd') && e.code === 'KeyA') return { to: 'selectAll' };
   if (appKeyInTerminal(e)) return { to: 'app' };
   const mods = modsOf(e);
   const char = e.key !== 'Unidentified' && !NAMED.test(e.key) ? e.key : undefined;
   // A release names the key as its press did, for a program that pairs them.
   if (!down) return { to: 'terminal', input: { kind: 'key', code: e.code, unshifted: unshiftedOf(e, char), mods, action: 'release' } };
   // What the key typed goes with it; with Ctrl the program goes by the key alone.
-  const text = !e.ctrlKey && !e.metaKey ? char : undefined;
+  const text = !chordMod(e) ? char : undefined;
   return { to: 'terminal', input: { kind: 'key', code: e.code, text, unshifted: unshiftedOf(e, char), mods, action: e.repeat ? 'repeat' : 'press' } };
 }
 

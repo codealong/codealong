@@ -30,7 +30,8 @@ import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
 import { reviewChange, STATUSES, STATUS_WORD, todosPrompt, waitingChange, type TodoOp } from './todos';
 import type { AccountInfo, ChromeProfile, DesktopPinned, Label, Lane, PathKind, Pr, PrItem, Profile, Schedule, Session, StartAccount, StartPlace, Started, Todo } from './types';
-import { chordKeys as platformKeys, chordSigns as platformSigns, held as modsHeld } from './platform';
+import { held as modsHeld } from './platform';
+export { chordKeys, chordSigns } from './platform';
 import type { MergeForm } from './merge';
 import { mayApprove, prReady } from './prStatus';
 import { errorText, type Report } from './report';
@@ -1469,6 +1470,20 @@ export const CHORDS: typeof KEYS = { seen: QUEUE_CHORDS.seen[0], done: 'Shift+Cm
  *  `MOST`). */
 export const SUGGESTION_CHORDS = ['Cmd+1', 'Cmd+2', 'Cmd+3', 'Cmd+4', 'Cmd+5', 'Cmd+6'] as const;
 
+/** A session reply box's chords (SessionReply.tsx, QuestionList.tsx, EditFrom.tsx): ⌘⏎ sends or
+ *  answers, ⌃⏎ sends now into a running turn, ⌥⏎ hands a `!` command to the session's shell,
+ *  ⌘. stops a running turn, and ⌘⌫ denies a waiting call when nothing is typed. */
+export const REPLY_CHORDS = { send: 'Cmd+Enter', sendNow: 'Ctrl+Enter', queue: 'Alt+Enter', stop: 'Cmd+.', deny: 'Cmd+Backspace' } as const;
+
+/** ⌥⌘0 to ⌥⌘9 switch projects, in the main window and the quick panel alike. */
+export const PROJECT_CHORDS = ['Alt+Cmd+0', 'Alt+Cmd+1', 'Alt+Cmd+2', 'Alt+Cmd+3', 'Alt+Cmd+4', 'Alt+Cmd+5', 'Alt+Cmd+6', 'Alt+Cmd+7', 'Alt+Cmd+8', 'Alt+Cmd+9'] as const;
+
+/** The project digit pressed by `PROJECT_CHORDS` (0–9), or null. */
+export function projectChordDigit(e: Key): number | null {
+  const index = PROJECT_CHORDS.findIndex((chord) => chordPressed(chord, e));
+  return index >= 0 ? index : null;
+}
+
 /** Which suggested reply a key sends (its place in the list), or none for any other key. */
 export function suggestionChord(e: Key): number | null {
   const index = SUGGESTION_CHORDS.findIndex((chord) => chordPressed(chord, e));
@@ -1501,17 +1516,6 @@ export function chordLetter(key: string): boolean {
 function snoozeChorded(actions: SessionActions | SessionsActions | LaneActions | LanesActions | PrActions | PrsActions, key: string): MenuAction | null {
   const snooze = 'snooze' in actions ? actions.snooze : undefined;
   return snooze ? timeChorded(snooze, key) : null;
-}
-
-/** A chord as the keys' own signs, for a button that says it: `Ctrl+Cmd+W` is ⌃⌘W, and
- *  `Alt+Shift+Down` ⌥⇧↓ (on Linux in its keys' names, platform.ts). */
-export function chordSigns(chord: string): string {
-  return platformSigns(chord);
-}
-
-/** A chord's signs one key at a time, as a list of places to open says its keys (`Target.kbd`). */
-export function chordKeys(chord: string): string[] {
-  return platformKeys(chord);
 }
 
 /** The action a key runs among a session's or worktree's (or several sessions'), by the key as

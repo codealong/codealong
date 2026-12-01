@@ -17,6 +17,7 @@ import { expect, test } from 'vitest';
 // Decoded, for a checkout whose path has a space in it: a URL's pathname keeps it as %20.
 const checks: string = fileURLToPath(new URL('../scripts/checks.sh', import.meta.url));
 const preview: string = fileURLToPath(new URL('../scripts/preview.sh', import.meta.url));
+const runner: string = fileURLToPath(new URL('../scripts/preview/runner.mjs', import.meta.url));
 const clock: string = fileURLToPath(new URL('../scripts/preview/clock.js', import.meta.url));
 const prelude: string = fileURLToPath(new URL('../scripts/preview/prelude.js', import.meta.url));
 const text = (file: string): string => readFileSync(file, 'utf8');
@@ -201,6 +202,7 @@ test('nothing of this Mac’s is shown as the made-up Mac’s', { timeout: WAIT 
 // it) and a curl that answers as that other server would. No socket is opened for it either.
 const SERVED = `${FOLDER}
 step cp "$1" scripts/preview.sh
+step cp "$2" scripts/preview/runner.mjs
 REAL_PYTHON="$(command -v python3)" || exit 9
 export REAL_PYTHON
 cat >"$tmp/bin/python3" <<'EOF'
@@ -236,7 +238,7 @@ echo "left in the folder: $(ls .preview/fixture | grep -c '^served-')"
 `;
 
 test('a page is opened only from this run’s own server', { timeout: WAIT + 20_000 }, async () => {
-  expect(await said(SERVED, preview)).toEqual([
+  expect(await said(SERVED, preview, runner)).toEqual([
     // The other server's page says PASS: read for this run's, it would be this check's result,
     // and on the made-up Mac's run it could be a page of this Mac's.
     'a free port another server had first: 1, refused 1, said 0 bytes of a result',
@@ -258,6 +260,7 @@ test('a page is opened only from this run’s own server', { timeout: WAIT + 20_
 // has ended holds none, reaped or not), and ends by itself once the test's folder is gone.
 const LEFT = `${FOLDER}
 step cp "$1" scripts/preview.sh
+step cp "$2" scripts/preview/runner.mjs
 REAL_PYTHON="$(command -v python3)" || exit 9
 export REAL_PYTHON FAKE="$tmp"
 cat >"$tmp/bin/python3" <<'EOF'
@@ -421,7 +424,7 @@ echo "what else names the run's profile is left alone: $there of 4"
 `;
 
 test('Chrome’s helpers go once a run is over, however it ends, and nothing else does', { timeout: WAIT + 20_000 }, async () => {
-  expect(await said(LEFT, preview)).toEqual([
+  expect(await said(LEFT, preview, runner)).toEqual([
     'a check: PASS 1/1, with 0 of 2 left, 1 asked first',
     'a check on the real clock: PASS 1/1, with 0 of 2 left, 1 asked first',
     'a screenshot: 7, with 0 of 2 left, 1 asked first',

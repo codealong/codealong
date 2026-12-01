@@ -17,7 +17,8 @@ import { copyText } from '../../clipboard';
 import { errorText } from '../../report';
 import { hasKeys, onKeysHere, rememberSize, themeOf } from '../../terminals';
 import type { TerminalInput, TerminalTheme } from '../../types';
-import { cmd, contextPress } from '../../platform';
+import { TERMINAL_CHORD } from '../../menus';
+import { chordPressed, cmd, contextPress } from '../../platform';
 import { scaleOf } from '../../zoom';
 import { apply, emptyGrid, linkAt, type GridState } from './grid';
 import { modsOf, routeKey } from './keys';
@@ -306,7 +307,7 @@ export class TerminalController {
       case 'compose':
         return false;
       case 'app':
-        if (down && e.key === '`' && e.ctrlKey) {
+        if (down && chordPressed(TERMINAL_CHORD, e)) {
           this.hooks.onLeave();
           return true;
         }

@@ -6,6 +6,7 @@
 // hidden by a style (a placeholder) asks `useKeysAlways`.
 
 import { useEffect, useSyncExternalStore } from 'react';
+import { chordMod } from './platform';
 
 /** How long ⌘ or ⌃ is held alone before the keys show: a chord pressed at once shows nothing. */
 export const HOLD_MS = 450;
@@ -88,7 +89,7 @@ export function useKeysShown(on: boolean | undefined) {
     };
     const up = (e: KeyboardEvent) => {
       if (!SHOWS.has(e.key)) return;
-      const still = e.metaKey || e.ctrlKey;
+      const still = chordMod(e);
       hold.up(e.key, still);
       if (still) return;
       wait();

@@ -98,11 +98,14 @@ export function parseHistory(text: string | null): History {
 /** How a window's history is kept: as JSON, read back by `parseHistory`. */
 const HISTORY_STORED: Codec<History> = { parse: parseHistory, format: (h) => JSON.stringify(h) };
 
+/** Back and forward through the sessions you looked at, as VS Code has them. */
+export const HISTORY_CHORDS = { back: 'Ctrl+-', forward: 'Ctrl+Shift+-' } as const;
+
 /** ⌃- and ⌃⇧-, back and forward through the sessions you looked at, as VS Code has them (Alt and
  *  - on Linux, platform.ts). The key goes by what it types or where it is, so a layout that puts -
  *  elsewhere has it too. */
 export function historyChord(e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>): boolean {
-  return chordPressed('Ctrl+-', e) || chordPressed('Ctrl+Shift+-', e);
+  return chordPressed(HISTORY_CHORDS.back, e) || chordPressed(HISTORY_CHORDS.forward, e);
 }
 
 export interface SessionHistory {

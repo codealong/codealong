@@ -11,6 +11,7 @@
 
 import { useEffect } from 'react';
 import { perfMark } from './api';
+import { chordMod } from './platform';
 
 /** The last caret seen in a box, and its text's length then. */
 interface Seen {
@@ -96,7 +97,7 @@ function traceTyping(on: boolean): void {
   }
   const navKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
   const onKey = (e: KeyboardEvent) => {
-    if (navKeys.has(e.key) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a')) yoursAt = performance.now();
+    if (navKeys.has(e.key) || (chordMod(e) && e.key.toLowerCase() === 'a')) yoursAt = performance.now();
   };
   const onPointer = () => {
     yoursAt = performance.now();

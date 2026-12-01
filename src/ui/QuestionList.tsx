@@ -7,6 +7,7 @@
 // on them (SessionReply.tsx), and Rewind to this question answers them again (EditFrom.tsx).
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { REPLY_CHORDS } from '../menus';
 import { bare, chordPressed, cmd } from '../platform';
 import type { Answers, Question, Suggestions } from '../types';
 import { Chip, cx, Icon, Rich, Seg } from './primitives';
@@ -342,7 +343,7 @@ export function QuestionSteps({ questions, picks: p, busy, choicesOnly = false, 
             disabled={busy}
             onChange={(e) => p.type(q, e.target.value)}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !(bare(e) || chordPressed('Cmd+Enter', e))) return;
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !(bare(e) || chordPressed(REPLY_CHORDS.send, e))) return;
               if (cmd(e)) {
                 // ⌘⏎ from an answer you typed, in every window: on to the next question, or, with
                 // none left, it answers and goes on.
