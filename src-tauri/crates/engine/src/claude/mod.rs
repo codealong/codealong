@@ -1514,8 +1514,12 @@ impl crate::harness::Reader for Reader {
                             // window has them, unchanged, wherever its session was as it started
                             // each (`helper_logs`). Only what they write after is handed on.
                             for log in helper_logs(&home, &parsed.1.session_id) {
-                                if let Ok(len) = std::fs::metadata(&log).map(|m| m.len()) {
-                                    self.subagent_offsets.entry(log.clone()).or_insert(len);
+                                if let Ok(mut f) = std::fs::File::open(&log) {
+                                    if let Ok(len) = f.metadata().map(|m| m.len()) {
+                                        if let Ok(end) = crate::util::whole_end(&mut f, 0, len) {
+                                            self.subagent_offsets.entry(log.clone()).or_insert(end);
+                                        }
+                                    }
                                 }
                                 out.found.push((log, key.clone()));
                             }
@@ -1531,11 +1535,19 @@ impl crate::harness::Reader for Reader {
             } else if p.parent().map(file_name).as_deref() == Some("subagents") {
                 // `<session>/subagents/agent-*.jsonl`: a subagent's lines count for its session.
                 let Some(id) = p.parent().and_then(Path::parent).map(file_name) else { continue };
-                let Ok(len) = std::fs::metadata(p).map(|m| m.len()) else { continue };
+                let Ok(mut f) = std::fs::File::open(p) else { continue };
+                let Ok(len) = f.metadata().map(|m| m.len()) else { continue };
                 // A log first seen now is new, or its earlier lines were read by the last full search.
-                let from = self.subagent_offsets.get(p).copied().unwrap_or(len.saturating_sub(1 << 20));
-                out.lines.push(NewLines { path: p.clone(), from, to: len, key: Session::key_for(Harness::Claude, &account.name, &id) });
-                self.subagent_offsets.insert(p.clone(), len);
+                let from = match self.subagent_offsets.get(p).copied() {
+                    Some(prev) if len >= prev => prev,
+                    Some(_) => 0,
+                    None => len.saturating_sub(1 << 20),
+                };
+                let Ok(end) = crate::util::whole_end(&mut f, from, len) else { continue };
+                if end > from {
+                    out.lines.push(NewLines { path: p.clone(), from, to: end, key: Session::key_for(Harness::Claude, &account.name, &id) });
+                }
+                self.subagent_offsets.insert(p.clone(), end);
             }
         }
         out
@@ -2979,5 +2991,43 @@ mod tests {
         later_ids.sort();
         assert_eq!(later_ids, ["old-live", "old-pinned"]);
         let _ = recent;
+    }
+
+    #[test]
+    fn subagent_logs_wait_for_whole_lines_before_advancing() {
+        use crate::harness::Reader as _;
+        use std::io::Write;
+
+        let home = crate::fixtures::scratch("claude-subagent-whole-lines");
+        let project = home.join("projects").join("-Users-me-app");
+        let sub_dir = project.join("s1/subagents");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+        let account = AccountCfg { name: "claude9".into(), harness: "claude".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let seen = crate::state::SeenState::default();
+        let now = parse_rfc3339_ms("2026-09-23T16:00:00.000Z").unwrap();
+        let look = Look { seen: &seen, since: 0, now, ps: Default::default() };
+        let mut reader = Reader::default();
+
+        // A partial first line emits nothing until its newline lands.
+        let log = sub_dir.join("agent-a.jsonl");
+        std::fs::write(&log, "{\"a\":1}\n{\"b\":").unwrap();
+        let first = reader.apply(&account, std::slice::from_ref(&log), &look);
+        assert_eq!(first.lines.iter().map(|l| (l.from, l.to)).collect::<Vec<_>>(), [(0, 8)]);
+
+        // Further bytes without a newline still wait.
+        write!(std::fs::OpenOptions::new().append(true).open(&log).unwrap(), "2").unwrap();
+        assert!(reader.apply(&account, std::slice::from_ref(&log), &look).lines.is_empty());
+
+        // Completing the line delivers it whole in one NewLines range.
+        writeln!(std::fs::OpenOptions::new().append(true).open(&log).unwrap(), "}}").unwrap();
+        let done = reader.apply(&account, std::slice::from_ref(&log), &look);
+        assert_eq!(done.lines.iter().map(|l| (l.from, l.to)).collect::<Vec<_>>(), [(8, std::fs::metadata(&log).unwrap().len())]);
+
+        // Truncation resets cleanly without emitting an inverted range.
+        std::fs::write(&log, "{\"c\":3").unwrap();
+        assert!(reader.apply(&account, std::slice::from_ref(&log), &look).lines.is_empty());
+        writeln!(std::fs::OpenOptions::new().append(true).open(&log).unwrap(), "}}").unwrap();
+        let reset = reader.apply(&account, std::slice::from_ref(&log), &look);
+        assert_eq!(reset.lines.iter().map(|l| (l.from, l.to)).collect::<Vec<_>>(), [(0, std::fs::metadata(&log).unwrap().len())]);
     }
 }

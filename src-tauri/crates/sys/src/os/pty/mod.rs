@@ -21,7 +21,14 @@ pub use windows::*;
 use std::path::Path;
 use std::process::Child;
 
-pub use codealong_vt::Size;
+/// A terminal's dimensions in cells and pixels (for `TIOCSWINSZ` on POSIX).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+}
 
 /// What runs on the terminal, and where. Windows' side starts nothing yet, so reads none of it.
 #[cfg_attr(windows, allow(dead_code))]

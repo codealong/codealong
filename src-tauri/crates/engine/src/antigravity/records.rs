@@ -688,20 +688,28 @@ impl LogTracker {
     }
 
     fn advance(&mut self, path: PathBuf, key: String, lines: &mut Vec<NewLines>, found: &mut Vec<(PathBuf, String)>) {
-        let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) else { return };
+        let Ok(mut f) = std::fs::File::open(&path) else { return };
+        let Ok(len) = f.metadata().map(|m| m.len()) else { return };
         match self.offsets.get(&path).copied() {
             Some(from) if len > from => {
-                lines.push(NewLines { path: path.clone(), from, to: len, key });
-                self.offsets.insert(path, len);
+                let Ok(end) = crate::util::whole_end(&mut f, from, len) else { return };
+                if end > from {
+                    lines.push(NewLines { path: path.clone(), from, to: end, key });
+                    self.offsets.insert(path, end);
+                }
             }
             Some(from) if len < from => {
-                lines.push(NewLines { path: path.clone(), from: 0, to: len, key });
-                self.offsets.insert(path, len);
+                let Ok(end) = crate::util::whole_end(&mut f, 0, len) else { return };
+                if end > 0 {
+                    lines.push(NewLines { path: path.clone(), from: 0, to: end, key });
+                }
+                self.offsets.insert(path, end);
             }
             Some(_) => {}
             None => {
+                let Ok(end) = crate::util::whole_end(&mut f, 0, len) else { return };
                 found.push((path.clone(), key));
-                self.offsets.insert(path, len);
+                self.offsets.insert(path, end);
             }
         }
     }
@@ -988,5 +996,52 @@ mod tests {
         assert!(found.is_empty());
         assert_eq!(lines.len(), 1);
         assert_eq!((&lines[0].path, lines[0].from, lines[0].to, lines[0].key.as_str()), (&parent_log, before, std::fs::metadata(&parent_log).unwrap().len(), key));
+    }
+
+    #[test]
+    fn tracker_waits_for_whole_lines_before_advancing() {
+        use std::io::Write;
+
+        let dir = crate::fixtures::scratch("agy-log-whole-lines");
+        let path = dir.join("brain/p1/.system_generated/logs/transcript_full.jsonl");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let line1 = "{\"type\":\"USER_INPUT\"}\n";
+        let half = "{\"type\":\"GEN";
+        std::fs::write(&path, format!("{line1}{half}")).unwrap();
+
+        let convs = vec![Conversation { id: "p1".into(), dir: dir.clone(), ..Default::default() }];
+        let active: Vec<&Conversation> = convs.iter().collect();
+        let mut tracker = LogTracker::default();
+        let (mut lines, mut found) = (Vec::new(), Vec::new());
+
+        // First read holds offset at the last complete newline, leaving the partial tail pending.
+        tracker.note_read("antigravity", &convs, &[], &mut lines, &mut found);
+        assert_eq!(found.len(), 1);
+        assert!(lines.is_empty());
+        assert!(tracker.changed_for("antigravity", &active));
+
+        // Another partial write without a newline still emits nothing.
+        write!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "ERIC\"").unwrap();
+        found.clear();
+        tracker.note_read("antigravity", &convs, &[], &mut lines, &mut found);
+        assert!(lines.is_empty());
+
+        // Finishing the line emits the whole line from line1.len() to the new newline.
+        writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "}}").unwrap();
+        tracker.note_read("antigravity", &convs, &[], &mut lines, &mut found);
+        let full_len = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(lines.len(), 1);
+        assert_eq!((lines[0].from, lines[0].to), (line1.len() as u64, full_len));
+        assert!(!tracker.changed_for("antigravity", &active));
+
+        // Truncating to a partial line resets offset to 0 without emitting a fragment.
+        std::fs::write(&path, "{\"part\":").unwrap();
+        lines.clear();
+        tracker.note_read("antigravity", &convs, &[], &mut lines, &mut found);
+        assert!(lines.is_empty());
+        writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "1}}").unwrap();
+        tracker.note_read("antigravity", &convs, &[], &mut lines, &mut found);
+        assert_eq!(lines.len(), 1);
+        assert_eq!((lines[0].from, lines[0].to), (0, std::fs::metadata(&path).unwrap().len()));
     }
 }

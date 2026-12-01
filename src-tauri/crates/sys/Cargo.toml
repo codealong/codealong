@@ -19,7 +19,6 @@ in-tests = []
 
 [dependencies]
 anyhow = "1"
-codealong-vt = { path = "../../vt" }
 dirs = "7"
 dunce = "1"
 libc = "0.2"
