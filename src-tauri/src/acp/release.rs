@@ -122,7 +122,8 @@ mod tests {
     fn fake_agent(account: &str, caps: serde_json::Value, script: &str) -> Arc<Agent> {
         let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
         cmd.args(["-c", script]);
-        let log = std::fs::File::create(store::test_dir("acp-release-log").join("log")).unwrap();
+        // A folder each: `test_dir` empties its folder, under another test writing its log there.
+        let log = std::fs::File::create(store::test_dir(&format!("acp-release-log-{account}")).join("log")).unwrap();
         let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
         Arc::new(Agent { account: account.into(), who: None, packages: None, client, caps: Mutex::new(caps) })
     }
