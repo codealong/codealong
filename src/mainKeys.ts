@@ -39,15 +39,21 @@ function listChord(e: KeyboardEvent): boolean {
   return viewTab(e);
 }
 
+/** Reordering chords for pinned rows and todos (Ctrl+Cmd+Up/Down on macOS). */
+export const REORDER_CHORDS = { up: 'Ctrl+Cmd+Up', down: 'Ctrl+Cmd+Down' } as const;
+
+/** View-cycling chords (Ctrl+Tab / Ctrl+Shift+Tab). */
+export const CYCLE_VIEW_CHORDS = { next: 'Ctrl+Tab', prev: 'Ctrl+Shift+Tab' } as const;
+
 /** ⌃⌘↑ (-1) or ⌃⌘↓ (1), which move a row among the pins or the todos, as this platform has them;
  *  0 for any other key. */
 export function reorderKey(e: KeyboardEvent): -1 | 0 | 1 {
-  return chordPressed('Ctrl+Cmd+Up', e) ? -1 : chordPressed('Ctrl+Cmd+Down', e) ? 1 : 0;
+  return chordPressed(REORDER_CHORDS.up, e) ? -1 : chordPressed(REORDER_CHORDS.down, e) ? 1 : 0;
 }
 
 /** ⌃Tab and ⌃⇧Tab, through the views as through tabs. */
 function viewTab(e: KeyboardEvent): boolean {
-  return chordPressed('Ctrl+Tab', e) || chordPressed('Ctrl+Shift+Tab', e);
+  return chordPressed(CYCLE_VIEW_CHORDS.next, e) || chordPressed(CYCLE_VIEW_CHORDS.prev, e);
 }
 
 /** Each view's chord: ⇧⌘ and the view's first letter, from any view and any field. Canvas has B
@@ -238,7 +244,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   // ⌥⌘ digits switch projects. ⌥ changes the character, so they go by the key's code. Not with ⌃
   // as well, as in the quick panel.
   const digit = /^Digit(\d)$/.exec(e.code);
-  const projectKey = !!digit && chordPressed(`Alt+Cmd+${digit[1]}`, e);
+  const projectKey = menus.projectChordDigit(e) !== null;
   // What gets past a text field with a digit: on macOS ⌥⌘ and it with ⌃ or ⇧ as well, as it always
   // has, which open a row's places further on.
   const fieldDigit = platform() === 'mac' ? mod && e.altKey && !!digit : projectKey;

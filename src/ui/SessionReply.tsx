@@ -133,7 +133,7 @@ import { useVoice } from '../listening';
 import { shortcutLabel } from '../quick';
 import { dropBegunIn, goingNow, talkedInto, talkInto, talksHere, useGoing } from '../talk';
 import { Level } from './Said';
-import { signInTo, type AccountMoves } from '../menus';
+import { REPLY_CHORDS, signInTo, type AccountMoves } from '../menus';
 import { errorText } from '../report';
 import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platform';
 import { useKeysAlways } from '../keysShown';
@@ -633,7 +633,7 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
   useEffect(() => {
     if (!canStop) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!chordPressed('Cmd+.', e) || e.defaultPrevented || dialogUp()) return;
+      if (!chordPressed(REPLY_CHORDS.stop, e) || e.defaultPrevented || dialogUp()) return;
       e.preventDefault();
       stopNow.current();
     };
@@ -1139,17 +1139,17 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
             }
             // ⌘⌫ with nothing written denies the call it waits on; with words, it deletes them as
             // it does in any box.
-            if (chordPressed('Cmd+Backspace', e) && onDeny && !aside && empty) {
+            if (chordPressed(REPLY_CHORDS.deny, e) && onDeny && !aside && empty) {
               e.preventDefault();
               onDeny();
               return;
             }
             // ⌃⏎ is Ctrl+Shift+Enter on Linux (platform.ts), so ⇧ stops only the rest.
             // macOS takes ⌃⌥⏎ for it too, as it always has.
-            const sendNow = chordPressed('Ctrl+Enter', e) || (platform() === 'mac' && held(e, 'Ctrl', 'Alt'));
+            const sendNow = chordPressed(REPLY_CHORDS.sendNow, e) || (platform() === 'mac' && held(e, 'Ctrl', 'Alt'));
             if (e.key !== 'Enter' || (e.shiftKey && !sendNow) || e.nativeEvent.isComposing) return;
             // ⌥⏎ hands a command led by `!` to the session's own shell instead (`handOver`).
-            if (runs && chordPressed('Alt+Enter', e)) {
+            if (runs && chordPressed(REPLY_CHORDS.queue, e)) {
               e.preventDefault();
               handOver();
               return;
@@ -1817,7 +1817,7 @@ function Questions({ questions, draft, call, keys, busy, note, given, onAnswer, 
   useEffect(() => {
     if (!keys) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || !chordPressed('Cmd+Enter', e) || dialogUp()) return;
+      if (e.defaultPrevented || !chordPressed(REPLY_CHORDS.send, e) || dialogUp()) return;
       // Not from words being written elsewhere (the message box below): that's a message, and
       // answering would send whatever was left half typed here instead. An answer box of its own
       // takes ⌘⏎ before it gets here.

@@ -42,10 +42,19 @@ export const textByName: Codec<Record<string, string>> = {
   format: (value) => JSON.stringify(value),
 };
 
+/** The browser's local storage, or null when storage is disabled or unavailable. */
+export function browserStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 /** The value kept under `key`, or `fallback` when there's none, it doesn't read, or storage is off. */
 export function readStored<T, F = T>(key: string, codec: Codec<T>, fallback: F): T | F {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = browserStorage()?.getItem(key) ?? null;
     if (raw === null) return fallback;
     const value = codec.parse(raw);
     return value === undefined ? fallback : value;
@@ -57,9 +66,11 @@ export function readStored<T, F = T>(key: string, codec: Codec<T>, fallback: F):
 /** Keeps `value` under `key`, or takes the key out when the codec says so. */
 export function writeStored<T>(key: string, codec: Codec<T>, value: T): void {
   try {
+    const store = browserStorage();
+    if (!store) return;
     const raw = codec.format(value);
-    if (raw === null) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, raw);
+    if (raw === null) store.removeItem(key);
+    else store.setItem(key, raw);
   } catch {
     // Storage can be off or full: the value lasts as long as the window.
   }

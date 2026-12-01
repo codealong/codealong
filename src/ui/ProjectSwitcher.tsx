@@ -8,7 +8,8 @@ import { useDismiss } from './useDismiss';
 import { LOGO_LABEL } from '../logo';
 import { keysIn, keysSaid } from '../platform';
 
-export const ALL_PROJECTS = 'All projects';
+import { ALL_PROJECTS } from '../quick';
+export { ALL_PROJECTS };
 
 /** ⌥⌘1 to ⌥⌘9 pick the menu's first nine projects and ⌥⌘0 all of them. Plain ⌘ digits open the
  * selected worktree, and ⌘⇧3 to ⌘⇧5 are macOS's screenshots. */

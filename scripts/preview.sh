@@ -370,128 +370,28 @@ fi
 cp "${PREVIEW_FOUND:-$dir/found-here.json}" "$dir/found.json"
 cp "${PREVIEW_SETUP:-$dir/setup-here.json}" "$dir/setup.json"
 
-# The sidebar opens, though it starts folded in the app: the checks find the views and filters
-# by their labels there (sidebar-check.js folds it). `canvas` opens the manual Canvas layout and
-# `map` opens the dynamic Working Set Map (the app's own default for new Board views).
-if [ "$view" = map ]; then
-  setup="localStorage.setItem('codealong.view','canvas');localStorage.setItem('codealong:canvas-mode','working-set');localStorage.setItem('codealong.age','all');localStorage.setItem('codealong.sidebarCollapsed','0');"
-elif [ "$view" = canvas ]; then
-  setup="localStorage.setItem('codealong.view','canvas');localStorage.setItem('codealong:canvas-mode','board');localStorage.setItem('codealong.age','all');localStorage.setItem('codealong.sidebarCollapsed','0');"
-else
-  setup="localStorage.setItem('codealong.view','$view');localStorage.setItem('codealong.age','all');localStorage.setItem('codealong.sidebarCollapsed','0');"
-fi
-[ -n "$project" ] && setup="$setup localStorage.setItem('codealong.project','$project');"
-[ -n "${PREVIEW_GROUP:-}" ] && setup="$setup localStorage.setItem('codealong.sessionGroup','$PREVIEW_GROUP'); localStorage.setItem('codealong.prGroup','$PREVIEW_GROUP'); localStorage.setItem('codealong.todoGroup','$PREVIEW_GROUP'); localStorage.setItem('codealong.scheduleGroup','$PREVIEW_GROUP');"
-[ -n "${PREVIEW_LOADING:-}" ] && setup="$setup window.__PREVIEW_LOADING__=true;"
-[ -n "${PREVIEW_EMBLEMS:-}" ] && setup="$setup window.__PREVIEW_EMBLEMS__='$PREVIEW_EMBLEMS';"
-[ -n "${PREVIEW_ANALYTICS:-}" ] && setup="$setup window.__PREVIEW_ANALYTICS__=true;"
-[ -n "${PREVIEW_EXPERIMENTS:-}" ] && setup="$setup window.__PREVIEW_EXPERIMENTS__=true;"
-[ -n "${PREVIEW_GLASS:-}" ] && setup="$setup window.__PREVIEW_GLASS__=true;"
-[ "${PREVIEW_KEYS:-}" = held ] && setup="$setup window.__PREVIEW_KEYS_HELD__=true;"
-# The window remembers whether boards were on, for before the board comes: as the stub has them.
-if [ -n "${PREVIEW_BOARDS_OFF:-}" ]; then
-  setup="$setup window.__PREVIEW_BOARDS_OFF__=true; localStorage.setItem('codealong.boardsOn','0');"
-else
-  setup="$setup localStorage.setItem('codealong.boardsOn','1');"
-fi
-[ -n "${PREVIEW_PLATFORM:-}" ] && setup="$setup window.__CODEALONG_PLATFORM__='$PREVIEW_PLATFORM';"
-if [ -n "${PREVIEW_VOICE:-}" ]; then
-  setup="$setup window.__PREVIEW_VOICE__=true;"
-  [ "$PREVIEW_VOICE" = 1 ] || setup="$setup window.__LISTENS__='$PREVIEW_VOICE';"
-fi
-size="${PREVIEW_SIZE:-1440,900}"
-# The windows that float over the desktop render on a stand-in for it: `on_desktop <the page's
-# class> [a layer over it]`.
-backdrop="linear-gradient(135deg,rgb(93,111,134),rgb(169,182,196))"
-on_desktop() {
-  setup="$setup</script><style>html.$1{background:${2:-}$backdrop!important}</style><script>"
-}
-[ -n "${PREVIEW_GLASS:-}" ] && setup="$setup</script><style>html.is-glass{background:linear-gradient(135deg,color-mix(in srgb,var(--surface) 82%,rgb(120,150,60)),color-mix(in srgb,var(--surface) 82%,rgb(60,120,200)))!important}html.is-glass.is-quick .ca-quick::before,html.is-glass.is-bar .ca-hud::before{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(135deg,color-mix(in srgb,var(--surface) 82%,rgb(120,150,60)),color-mix(in srgb,var(--surface) 82%,rgb(60,120,200)))}</style><script>"
-if [ "$view" = bar ]; then
-  size="${PREVIEW_SIZE:-1200,64}"
-  # Headless Chrome's screen is 800 wide whatever the window; the bar fits itself to the screen.
-  setup="$setup window.__CODEALONG_BAR__=true;Object.defineProperty(screen,'availWidth',{value:${size%%,*}});"
-  on_desktop is-bar
-fi
-if [ "$view" = notch ]; then
-  size="${PREVIEW_SIZE:-1512,320}"
-  width="${size%%,*}"
-  if [ "${PREVIEW_NOTCH:-}" = drawn ]; then
-    notch="{x:$((width / 2)),top:1440,width:180,height:25,real:false}"
-    menu=25
-    screen=1440
-  else
-    notch="{x:$((width / 2)),top:982,width:185,height:32,real:true}"
-    menu=32
-    screen=982
-  fi
-  # Headless Chrome's screen is 800 by 600 whatever the window; the bar fits itself to the screen.
-  setup="$setup window.__CODEALONG_BAR__=true; window.__BAR_MODE__={mode:'notch',notch:$notch};Object.defineProperty(screen,'availWidth',{value:$width});Object.defineProperty(screen,'height',{value:$screen});"
-  on_desktop is-bar "linear-gradient(rgba(236,236,238,0.82) 0 ${menu}px,transparent ${menu}px),"
-fi
-if [ "$view" = quick ]; then
-  size="${PREVIEW_SIZE:-760,640}"
-  setup="$setup window.__CODEALONG_QUICK__=true;"
-  on_desktop is-quick
-fi
-if [ "$view" = waiting ]; then
-  size="${PREVIEW_SIZE:-820,760}"
-  setup="$setup window.__CODEALONG_WAITING__=true;"
-  [ -n "${PREVIEW_TRANSCRIPT:-}" ] && setup="$setup window.__WAITING_ASKED__={key:'$PREVIEW_TRANSCRIPT'};"
-fi
-if [ "$view" = desktop ]; then
-  size="${PREVIEW_SIZE:-360,300}"
-  setup="$setup window.__CODEALONG_DESKTOP__=true; window.__CODEALONG_PIN__='${PREVIEW_PIN:-session}';"
-  on_desktop is-desktop
-fi
-if [ "$view" = lineage ]; then
-  size="${PREVIEW_SIZE:-1440,420}"
-  cp scripts/preview/lineage-desk.js "$dir/"
-  setup="$setup</script><script src=\"./lineage-desk.js\"></script><script>"
-fi
-if [ "$view" = peek ]; then
-  size="${PREVIEW_SIZE:-520,640}"
-  setup="$setup localStorage.setItem('codealong.preview.peek','${PREVIEW_TRANSCRIPT:-}'); window.__CODEALONG_PEEK__=true;"
-  on_desktop is-peek
-fi
-if [ "$view" = kept ]; then
-  size="${PREVIEW_SIZE:-640,720}"
-  setup="$setup localStorage.setItem('codealong.preview.peek','${PREVIEW_TRANSCRIPT:-}'); window.__CODEALONG_KEPT__=true;"
-  on_desktop is-peek
-fi
-if [ "$view" = side ]; then
-  size="${PREVIEW_SIZE:-520,640}"
-  setup="$setup localStorage.setItem('codealong.preview.peek','${PREVIEW_TRANSCRIPT:-}'); window.__CODEALONG_KEPT__=true; window.__CODEALONG_SIDE__=true;"
-  on_desktop is-peek
-fi
-if [ "$view" = terminal ]; then
-  size="${PREVIEW_SIZE:-720,460}"
-  setup="$setup window.__CODEALONG_KEPT__=true; window.__CODEALONG_TERMINAL__=true;"
-  on_desktop is-peek
-fi
-tail=""
-# A check starts from prelude.js, and so may a PREVIEW_INIT script (a check can be one).
+# Stage any extra scripts the page loads, then assemble preview.html and its default viewport
+# through runner.mjs's `buildPreviewPage` so preview.sh and checks.sh share one implementation.
+[ "$view" = lineage ] && cp scripts/preview/lineage-desk.js "$dir/"
 if [ -n "${PREVIEW_INIT:-}" ] || [ -n "$check" ]; then
   cp scripts/preview/prelude.js "$dir/"
-  tail='<script src="./prelude.js"></script>'
 fi
-if [ -n "${PREVIEW_INIT:-}" ]; then
-  cp "$PREVIEW_INIT" "$dir/init.js"
-  tail="$tail"'<script src="./init.js"></script>'
-fi
-if [ -n "$check" ]; then
-  cp "$check" "$dir/check.js"
-  tail="$tail"'<script src="./check.js"></script>'
-  setup="$setup window.__PREVIEW_SIZE__='$size';"
-fi
-# The page's clock on another day (PREVIEW_DATE), before anything in it reads the time
-# (scripts/preview/clock.js). The page is told the day, for a check to hold it to.
-clock=""
-if [ -n "${PREVIEW_DATE:-}" ]; then
-  cp scripts/preview/clock.js "$dir/"
-  clock="<script>window.__PREVIEW_DATE__='$PREVIEW_DATE';</script><script src=\"./clock.js\"></script>"
-fi
-sed -e "s#<head>#<head>$clock<script src=\"./fake-tauri.js\"></script><script>$setup</script>#" -e "s#</body>#$tail</body>#" "$dir/index.html" >"$dir/preview.html"
+[ -n "${PREVIEW_INIT:-}" ] && cp "$PREVIEW_INIT" "$dir/init.js"
+[ -n "$check" ] && cp "$check" "$dir/check.js"
+[ -n "${PREVIEW_DATE:-}" ] && cp scripts/preview/clock.js "$dir/"
+size=$(node --input-type=module -e '
+  import { readFileSync, writeFileSync } from "node:fs";
+  import { buildPreviewPage } from "./scripts/preview/runner.mjs";
+  const [, dir, view, project, check] = process.argv;
+  const page = buildPreviewPage(readFileSync(`${dir}/index.html`, "utf8"), {
+    view,
+    project,
+    check,
+    vars: process.env,
+  });
+  writeFileSync(`${dir}/preview.html`, page.html);
+  process.stdout.write(`${page.width},${page.height}`);
+' "$dir" "$view" "$project" "$check")
 
 server=""
 browser=""

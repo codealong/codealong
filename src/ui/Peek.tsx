@@ -75,12 +75,7 @@ const PREVIEW_KEY = 'codealong.preview.peek';
 /** The session a preview names for the peek or a kept window, else the first one that needs you;
  *  `@` names a connected device's first session (PREVIEW_DEVICES). */
 async function previewKey(board: Board): Promise<string | null> {
-  let key: string | null = null;
-  try {
-    key = window.localStorage.getItem(PREVIEW_KEY);
-  } catch {
-    // No storage: the first session that needs you.
-  }
+  const key = readStored(PREVIEW_KEY, asText, null);
   if (key === '@') return (await getDevices())?.lanes.find((l) => l.device?.online)?.sessions.find((s) => !s.visitor)?.key ?? null;
   // Every row: reviews can come ahead of the sessions (`[pull_requests] reviews_first`).
   return key || attentionRows(board, ALL_PROJECTS, Infinity).rows.find((r) => r.kind === 'session')?.key || null;

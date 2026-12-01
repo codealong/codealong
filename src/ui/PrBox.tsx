@@ -53,6 +53,7 @@ import { AgentMenu, type AgentPick } from './AgentMenu';
 import { prIsOpen } from './PrsView';
 import { BoxText, Button, cx, Icon, Seg } from './primitives';
 import { prSides, SideStrip } from './SideStrip';
+import { PR_CHORDS } from '../menus';
 import { bare, chordPressed, keysIn } from '../platform';
 
 /** What's written for each PR, kept while the window goes from one to the next and back: the
@@ -456,8 +457,8 @@ export function PrBoxView({ pr, box: b, keys, ownKeys = false, after, onShow, ta
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
               // ⌘⏎ and ⌥⌘⏎ are the window's chords, or the box's own where it has none.
-              const approve = chordPressed('Cmd+Enter', e);
-              if (approve || chordPressed('Alt+Cmd+Enter', e)) {
+              const approve = chordPressed(PR_CHORDS.approve ?? '', e);
+              if (approve || chordPressed(PR_CHORDS.comment ?? '', e)) {
                 if (!ownKeys) return;
                 e.preventDefault();
                 b.review(reviewable && approve ? 'approve' : 'comment');

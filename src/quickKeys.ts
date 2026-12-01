@@ -14,6 +14,7 @@ import { useEffect, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { hideQuick, talkTo } from './api';
 import { useLatest } from './latest';
 import { CALMER_CHORD, type Calmer } from './machineLoad';
+import { projectChordDigit } from './menus';
 import { bare, chordPressed, cmd, emacsCtrl, held as modsHeld } from './platform';
 import type { Row } from './quickRows';
 import { errorText } from './report';
@@ -228,10 +229,10 @@ export function onQuickKey(e: KeyboardEvent, panel: QuickKeys): void {
   if (hearingHere) return;
   // ⌥⌘ digits switch projects, as in the main window. ⌥ changes the character, so they go by
   // the key's code.
-  const digit = /^Digit(\d)$/.exec(e.code);
-  if (digit && chordPressed(`Alt+Cmd+${digit[1]}`, e)) {
+  const projectDigit = projectChordDigit(e);
+  if (projectDigit !== null) {
     e.preventDefault();
-    const name = projectForDigit(Number(digit[1]), projects);
+    const name = projectForDigit(projectDigit, projects);
     if (name) pickProject(name);
     return;
   }

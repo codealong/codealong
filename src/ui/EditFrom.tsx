@@ -8,6 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useLatest } from '../latest';
+import { REPLY_CHORDS } from '../menus';
 import { chordPressed, cmd, keysIn } from '../platform';
 import { splitAttachments, withAttachments } from '../todos';
 import type { Answers, Question, Session, TranscriptItem } from '../types';
@@ -148,7 +149,7 @@ export function RewindDialog({ session: s, answered, questions, onRewind, onClos
   // own answer takes ⌘⏎ first, and leaves it to the input method while it composes.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || !chordPressed('Cmd+Enter', e)) return;
+      if (e.defaultPrevented || e.isComposing || !chordPressed(REPLY_CHORDS.send, e)) return;
       e.preventDefault();
       latest.current();
     };

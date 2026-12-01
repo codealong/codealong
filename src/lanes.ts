@@ -382,7 +382,7 @@ export function branchLabel(lane: Pick<Lane, 'branch' | 'detached'>): string | n
 /** A worktree's name beside its repo: `main` for the repo's main worktree, as git calls it, else
  *  its callsign. Where the repo isn't beside it, the callsign (the repo's own name, for the main
  *  worktree) says more. */
-export function worktreeName(lane: Lane): string {
+export function worktreeName(lane: Pick<Lane, 'origin' | 'callsign'>): string {
   return lane.origin === 'main' ? 'main' : lane.callsign;
 }
 
