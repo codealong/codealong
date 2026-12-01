@@ -2,7 +2,7 @@
 // while the window around it can't (base.css): its description, as GitHub renders it; a diff's
 // code, without the numbers and signs beside it, and side by side only the side the selection
 // began on (PrFiles.tsx `Patch`), a press on the other side letting go of what was selected and
-// a right-click changing nothing; and what a reviewer wrote, with the lines it's on, a comment
+// a right-click or a Shift-click changing nothing; and what a reviewer wrote, with the lines it's on, a comment
 // shortened or resolved as well, but its Show all.
 // @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/pr-select-check.js
 (function () {
@@ -36,7 +36,7 @@
   };
   var tab = function (name) { return all('.ca-prinsp .ca-tab').filter(function (t) { return t.firstChild && t.firstChild.textContent === name; })[0]; };
   // Where a drag across the diff begins: a press on that line's code.
-  var downOn = function (el, button) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: button || 0 })); };
+  var downOn = function (el, button, shift) { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: button || 0, shiftKey: !!shift })); };
   // Selects everything in `el` and leaves it selected, as a drag that ended there does.
   var keep = function (el) {
     var range = document.createRange();
@@ -91,6 +91,9 @@
       check('a press on the same side keeps what’s selected, for a double-click', getSelection().toString().indexOf('route.send(text)') >= 0 && patch.dataset.from === 'before', JSON.stringify(getSelection().toString()));
       downOn(q('.ca-patch-code', halves[1]), 2);
       check('a right-click on the other side changes nothing', getSelection().toString().indexOf('route.send(text)') >= 0 && patch.dataset.from === 'before', patch.dataset.from + ' ' + JSON.stringify(getSelection().toString()));
+      downOn(q('.ca-patch-code', halves[1]), 0, true);
+      downOn(q('.ca-patch-row.is-hunk .ca-patch-across', patch), 0, true);
+      check('nor a Shift-click there or on a hunk’s header, which takes the selection on, on its side', getSelection().toString().indexOf('route.send(text)') >= 0 && patch.dataset.from === 'before', patch.dataset.from + ' ' + JSON.stringify(getSelection().toString()));
       downOn(q('.ca-patch-code', halves[1]));
       check('a press on the other side lets go of what was selected, so it begins a selection there', getSelection().toString() === '' && patch.dataset.from === 'after', patch.dataset.from + ' ' + JSON.stringify(getSelection().toString()));
       downOn(q('.ca-patch-row.is-hunk .ca-patch-across', patch));
