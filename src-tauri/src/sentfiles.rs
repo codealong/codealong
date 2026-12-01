@@ -62,6 +62,8 @@ fn asks_first(real: &Path) -> bool {
 /// What a window can do with a file a session sent you, found by looking it up, never reading it,
 /// which macOS doesn't hold (held.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "SentState"))]
 #[serde(rename_all = "camelCase")]
 pub enum State {
     /// Show it.
@@ -194,6 +196,7 @@ fn respond(path: &str, you_asked: bool, range: Option<&str>) -> Result<Response<
 
 /// What reading a Markdown file to preview it inside Codealong gives back (`read_markdown`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MarkdownRead {
     /// Its contents, UTF-8.

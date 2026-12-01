@@ -612,6 +612,7 @@ pub struct Item {
     pub when_words: String,
     /// Why it can't run as it is, when it can't.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub problem: Option<String>,
     /// When it runs next, for a time or a watch's check.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1473,11 +1474,14 @@ pub fn resumed(t: &mut Track, now: i64) {
 /// A schedule's time as the Schedules view previews it while it's written: in words, and its
 /// next few times; or why it can't be read.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleTimes"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Times {
     pub words: String,
     pub next: Vec<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub problem: Option<String>,
 }
 

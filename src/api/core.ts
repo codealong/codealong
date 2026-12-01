@@ -5,7 +5,7 @@
 import { invoke as tauriInvoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import type { AppCommandName, AppEventName, AppEvents, ServerCommandName, ServerCommands } from '../testing/generated/commands';
+import type { AppCommandName, AppCommands, AppEventName, AppEvents, ServerCommandName, ServerCommands } from '../testing/generated/commands';
 import type { FieldOk } from '../testing/wireCompat';
 import type { Notice, PointerProbe } from '../types';
 import { pageZoom } from '../zoom';
@@ -25,9 +25,22 @@ export function serverCall<K extends ServerCommandName, R = ServerCommands[K]['r
   return tauriInvoke<R>(cmd, args[0] as InvokeArgs | undefined);
 }
 
-/** Calls an app-side Tauri command registered in `src-tauri/src/lib.rs` (`app_commands!`). */
-export function appCall<R = void>(cmd: AppCommandName, args?: InvokeArgs, options?: InvokeOptions): Promise<R> {
-  return tauriInvoke<R>(cmd, args, options);
+type AppArgs<K extends AppCommandName> = [AppCommands[K]['args']] extends [Record<string, never>]
+  ? []
+  : [AppCommands[K]['args']] extends [Uint8Array]
+    ? [args: Uint8Array, options?: InvokeOptions]
+    : [args: AppCommands[K]['args'], options?: InvokeOptions];
+
+type AppWireResult<K extends AppCommandName, R> = [unknown] extends [AppCommands[K]['result']]
+  ? R
+  : FieldOk<AppCommands[K]['result'], R> extends true
+    ? R
+    : { readonly __wireMismatch: FieldOk<AppCommands[K]['result'], R> };
+
+/** Calls an app-side Tauri command registered in `src-tauri/src/app_commands.rs` (`app_commands!`),
+ *  checking its name, arguments, and return shape against `AppCommands` in `commands.ts`. */
+export function appCall<K extends AppCommandName, R = AppCommands[K]['result']>(cmd: K, ...args: AppArgs<K>): Promise<R | AppWireResult<K, R>> {
+  return tauriInvoke<R>(cmd, args[0] as InvokeArgs | undefined, args[1]);
 }
 
 type EventPayloadOk<K extends AppEventName, T> = [unknown] extends [AppEvents[K]] ? true : FieldOk<AppEvents[K], T>;
@@ -112,7 +125,7 @@ export async function popupMenu(rid: number, at?: { x: number; y: number }): Pro
 
 /** Whether this window has the keyboard, as the OS has it (lib.rs `window_keys`). */
 export async function windowKeys(): Promise<boolean> {
-  return appCall<boolean>('window_keys');
+  return appCall('window_keys');
 }
 
 /** Calls `cb` as this window gets the keyboard and as it loses it, as macOS says: Tauri's focus

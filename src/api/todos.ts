@@ -46,26 +46,26 @@ export async function openHarnessLink(harness: Harness, url: string): Promise<vo
 /** A schedule's time as it's being written: in words, its next few times, or why it can't be read. */
 export async function scheduleTimes(rule: string): Promise<ScheduleTimes> {
   if (!inTauri) return { words: rule, next: [] };
-  return appCall<ScheduleTimes>('schedule_times', { rule });
+  return appCall('schedule_times', { rule });
 }
 
 /** Keeps a pasted or picked file and says how text refers to it. The bytes go as they are,
  *  not as JSON, and the name in a header. */
 export async function saveAttachment(file: Blob, name: string): Promise<Attachment> {
   if (!inTauri) throw new Error('Attachments need the app.');
-  return appCall<Attachment>('save_attachment', new Uint8Array(await file.arrayBuffer()), { headers: { 'x-name': encodeURIComponent(name) } });
+  return appCall('save_attachment', new Uint8Array(await file.arrayBuffer()), { headers: { 'x-name': encodeURIComponent(name) } });
 }
 
 /** Keeps a copy of a file dropped from the Finder. */
 export async function importAttachment(path: string): Promise<Attachment> {
   if (!inTauri) throw new Error('Attachments need the app.');
-  return appCall<Attachment>('import_attachment', { path });
+  return appCall('import_attachment', { path });
 }
 
 /** The text with each attachment as its full path, for pasting into an agent. */
 export async function expandAttachments(text: string): Promise<string> {
   if (!inTauri) return text;
-  return appCall<string>('expand_attachments', { text });
+  return appCall('expand_attachments', { text });
 }
 
 /** Opens a kept attachment in the app that opens its kind (Preview for an image, say). */
@@ -96,13 +96,13 @@ export async function editFile(path: string, line: number | null): Promise<void>
 /** Your editor, as a file's menu names it in Open in. */
 export async function yourEditor(): Promise<Profile> {
   if (!inTauri) return { id: 'cursor', name: 'Cursor' };
-  return appCall<Profile>('your_editor');
+  return appCall('your_editor');
 }
 
 /** What each path is on this Mac, a file, a folder or nothing (launch.rs `path_kinds`). */
 export async function pathKinds(paths: string[]): Promise<(PathKind | null)[]> {
   if (!inTauri) return paths.map(() => null);
-  return appCall<Array<PathKind | null>>('path_kinds', { paths });
+  return appCall('path_kinds', { paths });
 }
 
 /** Where a window loads a kept image from. One a session on another device refers to is that
@@ -117,14 +117,14 @@ export function imageUrl(name: string, from: string | null = null, again = 0): s
 /** What each file a session sent you is on this Mac (sentfiles.rs `states`), each only looked up. */
 export async function sentFiles(paths: string[]): Promise<SentState[]> {
   if (!inTauri) return paths.map(() => 'here');
-  return appCall<SentState[]>('sent_files', { paths });
+  return appCall('sent_files', { paths });
 }
 
 /** Reads a local Markdown file for an in-app preview (sentfiles.rs `read_markdown`), waiting for
  *  `asked` when macOS asks permission for its folder. */
 export async function readMarkdown(path: string, asked = false): Promise<MarkdownRead> {
   if (!inTauri) return { kind: 'text', text: '' };
-  return appCall<MarkdownRead>('read_markdown', { path, asked });
+  return appCall('read_markdown', { path, asked });
 }
 
 /** Where a window loads a picture, film or recording a session sent you, to show it in place

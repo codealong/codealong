@@ -92,7 +92,7 @@ rfd = { version = "0.18", default-features = false }
 [dev-dependencies]
 codealong-engine = { path = "crates/engine", features = ["in-tests", "ts-bindings"] }
 codealong-peer = { path = "peer", features = ["ts-bindings"] }
-codealong-sys = { path = "crates/sys", features = ["in-tests"] }
+codealong-sys = { path = "crates/sys", features = ["in-tests", "ts-bindings"] }
 tauri = { version = "~2.13", features = ["test"] }
 ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
 

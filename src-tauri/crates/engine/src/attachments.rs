@@ -59,6 +59,8 @@ pub fn files_dir() -> PathBuf {
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AttachmentKind"))]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// Shown in place.
@@ -68,6 +70,7 @@ pub enum Kind {
 
 /// A kept attachment, as a window writes it into text.
 #[derive(Serialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub kind: Kind,

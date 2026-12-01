@@ -71,7 +71,7 @@ export async function sideWindow(key: string, keys: boolean): Promise<void> {
 /** The sessions whose side conversations have windows of their own. */
 export async function sideWindows(): Promise<string[]> {
   if (!inTauri) return [];
-  return appCall<string[]>('side_windows');
+  return appCall('side_windows');
 }
 
 /** Calls `cb` with the sessions whose side conversations have windows of their own, as a window

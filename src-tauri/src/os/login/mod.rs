@@ -25,6 +25,7 @@ pub use windows::*;
 
 /// Whether the app opens at login.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum AtLogin {
     Off,

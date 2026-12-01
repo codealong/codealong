@@ -109,7 +109,7 @@ export function onTalk(cb: (talk: Talk) => void): () => void {
  *  otherwise; rejects with why when it can't: voice is off. */
 export async function talkTo(on: boolean, drop?: number): Promise<number | null> {
   if (!inTauri) return null;
-  return (await appCall<number | null>('talk', { on, drop: drop ?? null })) ?? null;
+  return (await appCall('talk', { on, drop: drop ?? null })) ?? null;
 }
 
 /** What was said for this window to put where its caret is (talk.ts). */

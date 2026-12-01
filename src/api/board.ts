@@ -10,14 +10,14 @@ import { appCall, serverCall, inTauri, onWindowEvent } from './core';
  *  (boardPush.ts): one listener for every `onBoard` here, so each push is put together once. */
 const boardTakers = new Set<(board: Board) => void>();
 const boardPushes = new Pushes(
-  () => appCall<Board>('get_board'),
+  () => appCall('get_board'),
   (board) => boardTakers.forEach((take) => take(board)),
 );
 let boardListener: Promise<(() => void) | null> | null = null;
 
 export async function getBoard(): Promise<Board> {
   if (inTauri) {
-    const board = await appCall<Board>('get_board');
+    const board: Board = await appCall('get_board');
     boardPushes.saw(board);
     return board;
   }
@@ -65,7 +65,7 @@ export async function refresh(): Promise<void> {
 /** The installed editors' app icons (editors.rs), drawn once a run. */
 export async function editorIcons(): Promise<EditorIcon[]> {
   if (!inTauri) return [];
-  return appCall<EditorIcon[]>('editor_icons');
+  return appCall('editor_icons');
 }
 
 export async function openTarget(laneId: string, targetId: string): Promise<void> {

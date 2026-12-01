@@ -241,6 +241,8 @@ pub(crate) const ICON_PX: usize = 36;
 /// An installed editor's app icon, `size` pixels square: straight (not premultiplied) RGBA, top
 /// row first, as native menus take it and a page's canvas does.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "EditorIcon"))]
 pub struct Icon {
     pub id: String,
     pub size: usize,

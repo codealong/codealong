@@ -76,6 +76,7 @@ impl Rect {
 /// of its window, the host, y growing down. A pill in the bar, the shape the docked bar shows, a
 /// card in the window of lines between cards.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct PageRect {
     pub x: f64,
     pub y: f64,

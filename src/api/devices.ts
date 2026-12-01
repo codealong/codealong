@@ -39,7 +39,7 @@ export async function deviceLinkCode(): Promise<string> {
 
 /** A link code as a QR code (SVG) of the link the phone app opens, so a phone's camera links it. */
 export async function linkCodeQr(code: string): Promise<string> {
-  return appCall<string>('link_code_qr', { code });
+  return appCall('link_code_qr', { code });
 }
 
 /** Links with the device that made this code. Resolves to its name. */
