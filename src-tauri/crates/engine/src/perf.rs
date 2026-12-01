@@ -270,7 +270,7 @@ pub fn sample_handover(pid: u32, why: String) {
     crate::automate::spawn_worker("handover sample", move || {
         let dir = stalls_dir();
         let read = |program: &str, args: &[&str]| crate::procs::run(program, args, None, HANDOVER_READ_WAIT);
-        let line = match handover_report(pid, &why, &dir, &file_stamp(), &read) {
+        let line = match handover_report(pid, &why, &dir, (&stamp(), &file_stamp()), &read) {
             Ok(file) => {
                 prune(&dir, "handover-", KEEP_HANDOVERS);
                 format!("{why}: what its threads were doing is in {}", crate::util::tilde(&file))
@@ -286,9 +286,11 @@ pub fn sample_handover(pid: u32, why: String) {
 /// `procs::stand_in` since that holds for one thread and the reads run on threads of their own.
 type ThreadRead<'a> = &'a (dyn Fn(&str, &[&str]) -> anyhow::Result<String> + Sync);
 
-/// Writes what reading `pid`'s threads found (`thread_readers`), under `why` and the time, into
-/// `handover-<file_stamp>.txt` in `dir`, and says where, or why it couldn't.
-fn handover_report(pid: u32, why: &str, dir: &Path, file_stamp: &str, read: ThreadRead) -> anyhow::Result<PathBuf> {
+/// Writes what reading `pid`'s threads found (`thread_readers`), under `why` and the time it was
+/// noticed (`at`, as the log and a file name write it), into `handover-<file_stamp>.txt` in
+/// `dir`, and says where, or why it couldn't. The time is the caller's, not the end of the reads,
+/// which a `ps` held up by the stuck process can put off by minutes.
+fn handover_report(pid: u32, why: &str, dir: &Path, (at, file_stamp): (&str, &str), read: ThreadRead) -> anyhow::Result<PathBuf> {
     use anyhow::Context;
     std::fs::create_dir_all(dir).with_context(|| format!("couldn't make {}", dir.display()))?;
     let file = dir.join(format!("handover-{file_stamp}.txt"));
@@ -314,7 +316,7 @@ fn handover_report(pid: u32, why: &str, dir: &Path, file_stamp: &str, read: Thre
             })
             .collect()
     });
-    let mut text = format!("{why}, at {}.\n", stamp());
+    let mut text = format!("{why}, at {at}.\n");
     if readers.is_empty() {
         // Windows can't replace a running program in place, so no server there is asked to.
         text.push_str("Nothing here reads what a process's threads are doing.\n");
@@ -717,14 +719,14 @@ Total number in stack (recursive counted multiple, when >=5):
             sample_started.lock().unwrap().recv_timeout(Duration::from_secs(60)).map_err(|_| anyhow::anyhow!("sample hadn't started"))?;
             Ok("USER PID STAT\nme   981 U\n".into())
         };
-        let file = crate::os::as_if(crate::os::Os::MacOs, || handover_report(981, "Codealong's server (pid 981) hadn't become this build 15 s after it was asked", &dir, "2026-12-01-103117", &read)).unwrap();
+        let file = crate::os::as_if(crate::os::Os::MacOs, || handover_report(981, "Codealong's server (pid 981) hadn't become this build 15 s after it was asked", &dir, ("2026-12-01 10:31:17.402", "2026-12-01-103117"), &read)).unwrap();
         assert_eq!(file, dir.join("handover-2026-12-01-103117.txt"));
         let sampled = dir.join("handover-2026-12-01-103117.sample");
         let mut ran = ran.into_inner().unwrap();
         ran.sort();
         assert_eq!(ran, vec!["/bin/ps -M -p 981".to_string(), format!("/usr/bin/sample 981 2 5 -mayDie -file {}", sampled.display())]);
         let report = std::fs::read_to_string(&file).unwrap();
-        assert!(report.starts_with("Codealong's server (pid 981) hadn't become this build 15 s after it was asked, at "), "{report}");
+        assert!(report.starts_with("Codealong's server (pid 981) hadn't become this build 15 s after it was asked, at 2026-12-01 10:31:17.402.\n"), "the time it was noticed, not the reads' end: {report}");
         assert!(report.contains("\n$ /bin/ps -M -p 981\nUSER PID STAT\nme   981 U\n"), "{report}");
         assert!(report.contains("Sampling process 981 for 2 seconds\nCall graph:\n"), "sample's stacks follow what it printed: {report}");
         assert!(report.contains("+ 200 __posix_spawn"), "sample's stacks are in it: {report}");
@@ -741,7 +743,7 @@ Total number in stack (recursive counted multiple, when >=5):
         // A read that fails says so in the report rather than leaving it out.
         let dir = crate::fixtures::scratch("handover-failed");
         let failed = |_: &str, _: &[&str]| -> anyhow::Result<String> { Err(anyhow::anyhow!("ps timed out")) };
-        let file = crate::os::as_if(crate::os::Os::Linux, || handover_report(981, "slow", &dir, "t", &failed)).unwrap();
+        let file = crate::os::as_if(crate::os::Os::Linux, || handover_report(981, "slow", &dir, ("t", "t"), &failed)).unwrap();
         assert!(std::fs::read_to_string(file).unwrap().contains("It failed: ps timed out"));
     }
 
@@ -753,7 +755,7 @@ Total number in stack (recursive counted multiple, when >=5):
         let not_a_folder = dir.join("stalls");
         std::fs::write(&not_a_folder, "").unwrap();
         let read = |_: &str, _: &[&str]| -> anyhow::Result<String> { Ok(String::new()) };
-        let e = crate::os::as_if(crate::os::Os::Linux, || handover_report(981, "slow", &not_a_folder, "t", &read)).unwrap_err();
+        let e = crate::os::as_if(crate::os::Os::Linux, || handover_report(981, "slow", &not_a_folder, ("t", "t"), &read)).unwrap_err();
         assert!(format!("{e:#}").starts_with(&format!("couldn't make {}", not_a_folder.display())), "{e:#}");
     }
 
