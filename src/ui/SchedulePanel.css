@@ -144,3 +144,22 @@
   color: var(--ink-3);
   overflow-wrap: anywhere;
 }
+
+/* What the panel says can be selected, to copy what it's told, a command or what a run said. Its
+   buttons, tags and labels can't be, as no control in the app can (base.css). */
+.ca-schedinsp-when,
+.ca-schedinsp-name,
+.ca-schedinsp-meta,
+.ca-schedinsp-line,
+.ca-schedinsp-note,
+.ca-schedinsp-code,
+.ca-schedinsp-check,
+.ca-schedinsp-settings,
+.ca-schedinsp-prompt,
+.ca-schedinsp .ca-schedproblem,
+.ca-schedrun-line,
+.ca-schedrun-said {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
