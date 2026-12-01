@@ -166,7 +166,11 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   answered 200 (2026-10-13). A workspace's switch is hidden in ChatGPT unless
   `GET /accounts/data_usage_for_training` (with `ChatGPT-Account-Id`) says `permitted`; a personal
   Pro account said `permitted`. The plan is the token's `chatgpt_plan_type` claim, which reads
-  `business` for Enterprise too.
+  `business` for Enterprise too, and `self_serve_business_prolite` for a self-serve Business
+  workspace (2026-12-01). Codex's own list of plan ids, their aliases and which are workspaces is
+  `KnownPlan` (`is_workspace_account`) in openai/codex `codex-rs/protocol/src/auth.rs`; the model
+  catalog in its binary (`available_in_plans`) names more it doesn't know (`finserv`, `law`,
+  `quorum`, `free_workspace`).
 - Who an account is signed in as and on what plan, for `codealong account check` and boundary
   groups: the access token's claims (`chatgpt_account_id`, `chatgpt_plan_type`, the profile's
   `email`), and `GET chatgpt.com/backend-api/accounts/check/v4-2023-04-27`, which answered 200 over

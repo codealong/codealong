@@ -63,7 +63,23 @@ fn plan_of(token: &str) -> Option<String> {
 
 /// Workspace plans, which OpenAI doesn't train on. Enterprise can read as `business`.
 pub(super) fn workspace(plan: &str) -> bool {
-    matches!(plan, "team" | "business" | "enterprise" | "edu")
+    workspace_name(plan).is_some()
+}
+
+/// The kind of ChatGPT workspace a plan id is, for what the user reads. The ids and their aliases
+/// are Codex's own (`KnownPlan::is_workspace_account`, codex-rs/protocol/src/auth.rs, read
+/// 2026-12-01), compared lowercased as Codex does. Left out though Codex counts them as
+/// workspaces: `sci` and `sci_plus` (its "Academic Researchers"), which aren't a Business,
+/// Enterprise or Edu plan. An id Codex doesn't know (`finserv`, `free_workspace`…) is none:
+/// unknown is never commercial.
+fn workspace_name(plan: &str) -> Option<&'static str> {
+    match plan.to_ascii_lowercase().as_str() {
+        "team" => Some("Team"),
+        "business" | "self_serve_business_prolite" | "self_serve_business_usage_based" => Some("Business"),
+        "enterprise" | "hc" | "ent26" | "enterprise_cbp_automation" | "enterprise_cbp_usage_based" => Some("Enterprise"),
+        "edu" | "education" | "edu_plus" | "edu_pro" => Some("Edu"),
+        _ => None,
+    }
 }
 
 fn call(sign_in: &SignIn, method: &str, url: &str) -> Result<Value, String> {
@@ -84,8 +100,8 @@ pub fn read(account: &AccountCfg) -> Training {
         Some(Auth::ApiKey) => return Training::unknown(account, "Signed in with an API key: OpenAI doesn't train on API calls unless your organization opts in to share them, which Codealong can't read."),
         Some(Auth::ChatGpt(s)) => s,
     };
-    if let Some(plan) = sign_in.plan.as_deref().filter(|p| workspace(p)) {
-        return Training::new(account, State::Off, format!("ChatGPT {} workspaces aren't trained on.", crate::usage::title(plan)));
+    if let Some(name) = sign_in.plan.as_deref().and_then(workspace_name) {
+        return Training::new(account, State::Off, format!("ChatGPT {name} workspaces aren't trained on."));
     }
     match call(&sign_in, "GET", &format!("{SETTINGS}/user")) {
         Ok(v) => from_settings(account, &v),
@@ -151,5 +167,28 @@ mod tests {
         assert_eq!(plan_of(&format!("e30.{claims}.sig")).as_deref(), Some("business"));
         assert_eq!(plan_of("not a token"), None);
         assert!(workspace("business") && workspace("enterprise") && !workspace("pro") && !workspace("plus"));
+    }
+
+    /// Codex's workspace plans (codex-rs/protocol/src/auth.rs `KnownPlan`), each named by its kind.
+    #[test]
+    fn workspace_plans_are_codexs_business_enterprise_and_edu_ones() {
+        for (plan, name) in [
+            ("team", "Team"),
+            ("business", "Business"), ("self_serve_business_prolite", "Business"), ("self_serve_business_usage_based", "Business"),
+            ("enterprise", "Enterprise"), ("hc", "Enterprise"), ("ent26", "Enterprise"), ("enterprise_cbp_automation", "Enterprise"), ("enterprise_cbp_usage_based", "Enterprise"),
+            ("edu", "Edu"), ("education", "Edu"), ("edu_plus", "Edu"), ("edu_pro", "Edu"),
+            ("Self_Serve_Business_ProLite", "Business"),
+        ] {
+            assert_eq!(workspace_name(plan), Some(name), "{plan}");
+            assert!(workspace(plan), "{plan}");
+        }
+        // Consumer plans, whatever their names hold, and Codex's academic researchers' plans.
+        for plan in ["free", "go", "plus", "pro", "prolite", "promax", "sci", "sci_plus"] {
+            assert!(!workspace(plan), "{plan}");
+        }
+        // Unknown is never commercial: ids Codex doesn't know, and ones that only look like a workspace's.
+        for plan in ["finserv", "free_workspace", "quorum", "business_trial", "", "mystery-tier"] {
+            assert!(!workspace(plan), "{plan}");
+        }
     }
 }
