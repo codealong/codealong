@@ -18,6 +18,39 @@ use crate::util::{expand, now_ms, tilde};
 
 use super::*;
 
+#[derive(Subcommand, Debug)]
+pub(super) enum ConfigCmd {
+    /// The settings as the app reads them, the file's path and text, its error if it doesn't parse, the terminal and editor profiles, and accounts found on this machine that aren't configured.
+    Show,
+    /// Whether a config.toml parses and passes the app's checks: the live one, or FILE. With --repo, a repo's team settings instead (.codealong/config.toml, as FOLDER's working tree has them; they go for the team once merged into the branch its pull requests merge into).
+    Check {
+        file: Option<String>,
+        /// A checkout whose .codealong/config.toml to check.
+        #[arg(long, value_name = "FOLDER")]
+        repo: Option<String>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub(super) struct InstallArgs {
+    /// Only the command: a symlink on PATH to this binary.
+    #[arg(long)]
+    pub(super) command: bool,
+    /// Only Codealong for the accounts' agents: the plugin in a Claude Code account (replacing a skill copy Codealong put there before), the skill in the others' skills folders.
+    #[arg(long, alias = "plugin")]
+    pub(super) skill: bool,
+    /// Only the Agent Client Protocol adapters that let Codealong run Claude Code and Codex sessions itself (npm packages, in Codealong's folder).
+    #[arg(long)]
+    pub(super) acp: bool,
+    /// Only these accounts (by name). Every configured one by default.
+    #[arg(long)]
+    pub(super) account: Vec<String>,
+    /// Where the symlink goes. /usr/local/bin when writable, else ~/.local/bin.
+    #[arg(long, value_name = "DIR")]
+    pub(super) bin: Option<String>,
+}
+
+
 pub(super) fn server_cmd(cmd: ServerCmd, json: bool) -> Result<()> {
     match cmd {
         ServerCmd::Start => {

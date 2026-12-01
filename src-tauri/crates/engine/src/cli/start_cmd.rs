@@ -18,6 +18,56 @@ use crate::util::{self, now_ms, tilde};
 
 use super::*;
 
+#[derive(Args, Debug)]
+pub(super) struct StartArgs {
+    /// The todo to start: its title and description become the prompt, and the session is linked to it. Give it more than once to start several todos in one session, on one prompt that has each of them.
+    #[arg(long, conflicts_with_all = ["prompt", "prompt_file"])]
+    pub(super) todo: Vec<String>,
+    /// The prompt, when not starting a todo. Or --prompt-file.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) prompt: Option<String>,
+    /// Read the prompt from a file, or from stdin with `-`: for a long one, or one whose words a guard on your commands would refuse (an isolated Claude Code worktree turns down a command that names git).
+    #[arg(long, value_name = "FILE", conflicts_with = "prompt")]
+    pub(super) prompt_file: Option<String>,
+    /// Start it on a todo whose primary session is running, and make the new session the primary one. Without it, a session running this command that isn't that one is turned down; one started from a terminal works alongside it.
+    #[arg(long, conflicts_with_all = ["prompt", "prompt_file"])]
+    pub(super) take: bool,
+    /// The account or routing group to run it on. `auto` picks as the quick panel does: from `[routing] auto` when set, else an account of the first account's harness with room under its `usage_cap`, and among those the one whose weekly limit resets soonest.
+    #[arg(long, default_value = "auto")]
+    pub(super) account: String,
+    /// The worktree to run in: a path, or `.` (the default). With --device, a folder on that device, where a path under your home here is the same path under its home, and `.` is this repo's main checkout there.
+    #[arg(long, default_value = ".")]
+    pub(super) worktree: String,
+    /// Start it on another of your machines, by name or short id (`codealong devices` lists them), which needs remote control on there. That machine picks the worktree, account, model and place as `codealong start` run there would, from its own folders, accounts and settings; the session it starts is listed here as one of that device's.
+    #[arg(long, conflicts_with_all = ["todo", "take", "helper"])]
+    pub(super) device: Option<String>,
+    /// Start in a fresh git worktree (via the harness's `--worktree` flag when it has one, else Codealong creates it in `.codealong/worktrees/`).
+    #[arg(long)]
+    pub(super) new_worktree: bool,
+    /// Start it in no project: in a new folder of its own among Codealong's chats, for a question that belongs to none of your repos. The board lists it under Chats.
+    #[arg(long, conflicts_with_all = ["worktree", "new_worktree"])]
+    pub(super) chat: bool,
+    /// Where it runs. Without it, where the account's `start` setting says (Make default in the quick panel sets it), else in Codealong, or in a terminal for Cursor and where the account's adapter isn't installed (the Codex app for `~/.codex`).
+    #[arg(long = "in", value_enum)]
+    pub(super) place: Option<PlaceArg>,
+    /// A model for a terminal, background or Codealong start: fable, opus, sonnet, haiku, or a full name.
+    #[arg(long)]
+    pub(super) model: Option<String>,
+    /// How hard Claude Code thinks (`claude --effort`); without it, the account's own setting, which is your user's choice: leave it out unless they named a level. xhigh is what Claude Code's picker calls Extra.
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(start::effort_levels()))]
+    pub(super) effort: Option<String>,
+    /// Start it as a helper of the session running this command: work for that session's agent, not for your user (a review, a check, a second opinion on another account or model, a part of a piece of work it coordinates, in a worktree of its own). Its finished turns don't wait on your user: the app lists it under this session, out of their lists and queues, and shows it to them only when it needs them (a call to allow, a question, an error). Without --in it runs out of sight: Claude Code's background service, else in Codealong, else in Codealong's tmux with no window (a terminal behind their windows without tmux). `session wait <key>` waits for its turn to end and prints its reply; `session done <key>` once you have what you need from it.
+    #[arg(long, conflicts_with_all = ["todo", "take"])]
+    pub(super) helper: bool,
+    /// With --helper: this session is sent a message when the helper's turn ends, or when it waits on your user, saying so and how to read its reply (`session wait <key>`), so you can end your turn meanwhile, and once if its session hasn't shown up ten minutes after it started (its start likely failed). It's sent while this session runs and isn't itself waiting on your user; if this session has stopped meanwhile (Claude Code retires an idle background job after an hour), Codealong resumes it out of sight for an ended turn, a start that never showed up, or a usage limit on another account (`[sessions] resume_for_sessions_it_started` or `resume_for_any_session`). Without it, wait for the helper with `session wait`.
+    #[arg(long, requires = "helper")]
+    pub(super) report: bool,
+    /// Print what the start would do (the command and environment, or the link) without starting anything. With --device, where that device would start it and on what.
+    #[arg(long)]
+    pub(super) dry_run: bool,
+}
+
+
 // ---- start ----
 
 pub(super) fn place_of(p: PlaceArg) -> Place {
@@ -174,7 +224,7 @@ fn start_on_device(c: &mut Client, a: &StartArgs, prompt: Option<String>, device
     if c.app.is_none() {
         bail!("Starting a session on another device needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
-    let view: server::DevicesSummary = serde_json::from_value(ask_app(&Request::Devices)?).context("reading the app's devices")?;
+    let view = ask_devices_summary()?;
     if !view.enabled {
         bail!("Devices is off on this device: turn it on in Settings › Devices, or [devices] enabled = true in config.toml.");
     }

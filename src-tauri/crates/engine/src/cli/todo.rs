@@ -22,6 +22,226 @@ use crate::util::{self, base36, now_ms, one_line, tilde, truncate};
 
 use super::*;
 
+#[derive(Subcommand, Debug)]
+pub(super) enum TodoCmd {
+    /// Todos that aren't done or archived, in the app's order. --status all for every status, --archived for the archived ones.
+    List(TodoListArgs),
+    /// One todo in full, with attachments as full paths.
+    Show { id: String },
+    /// A new todo at the top of the list. Prints it.
+    Add(TodoAddArgs),
+    /// Change a todo's fields. Only the ones given change.
+    Update(TodoUpdateArgs),
+    /// Mark a todo in progress, and link the session running this command and its worktree to it. The first session on a todo is its primary one, where the work on it goes on; while another session is that and is running, this is turned down: send that session what you have instead (`codealong session send`), or take the todo over with --take.
+    Start {
+        id: String,
+        /// Make the session running this command the todo's primary one, though another is and runs: when your user asks, or that session is stuck.
+        #[arg(long)]
+        take: bool,
+    },
+    /// Mark a todo done, and link the session running this command to it: finishing a todo says you worked on it.
+    Done {
+        id: String,
+        /// Don't link the session running this command: closing a todo other sessions worked on, when your user asks you to close finished ones.
+        #[arg(long)]
+        no_link: bool,
+    },
+    /// Put a done or in-progress todo back to todo.
+    Reopen { id: String },
+    /// Mark a todo as waiting, on something outside the list: a person's answer, a release, a date. It stays under Waiting until `todo ready`, until it's started, or until it's done.
+    Wait(WaitArgs),
+    /// Say a todo marked as waiting is ready. One that waits on todos that aren't done stays under Waiting until they are.
+    Ready { id: String },
+    /// Mark a todo as ready for review: your part of its work is done, and it waits on your user's verdict (a look, a test, a merge). The app lists it under In review until it's done or started again, or until --off sends it back to In progress. A todo whose PR is open for review, or merged while the todo isn't done, is listed there already.
+    Review(ReviewArgs),
+    /// Move a todo in the list: to the top or bottom, or before or after another. The app shows todos in this order within each section.
+    Move(MoveArgs),
+    /// Link a session or a worktree to a todo.
+    Link(LinkArgs),
+    /// Unlink a session or a worktree from a todo.
+    Unlink(LinkArgs),
+    /// Archive a todo, done or not, when your user asks: the app lists it under Archived and in no other list, keeping its status, and no todo waits on it meanwhile. Reopening or starting it, or a session started from it, brings it back.
+    Archive { id: String },
+    /// Bring an archived todo back to where its status puts it.
+    Unarchive { id: String },
+    /// Delete a todo. The app can't undo this once its window's undo is gone, so ask first.
+    Delete { id: String },
+    /// The labels, or add and remove one.
+    Labels {
+        #[command(subcommand)]
+        cmd: Option<LabelCmd>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(super) enum LabelCmd {
+    /// Add a label. Color is one of gray, red, pink, purple, indigo, blue, teal, green; the next unused one when left out.
+    Add {
+        name: String,
+        #[arg(long)]
+        color: Option<String>,
+    },
+    /// Remove a label. Todos keep it until they change, so the app can undo.
+    Remove { name: String },
+}
+
+#[derive(Args, Debug)]
+pub(super) struct TodoListArgs {
+    /// todo, in-progress, done, open (todo and in-progress; the default) or all. With --archived, all is the default.
+    #[arg(long)]
+    pub(super) status: Option<String>,
+    /// Only archived todos, which are otherwise left out.
+    #[arg(long)]
+    pub(super) archived: bool,
+    /// Only todos of this project.
+    #[arg(long)]
+    pub(super) project: Option<String>,
+    /// Only todos with this label (by name).
+    #[arg(long)]
+    pub(super) label: Option<String>,
+    /// Only todos linked to this worktree (a path, or `.`).
+    #[arg(long)]
+    pub(super) worktree: Option<String>,
+    /// Only todos linked to the session running this command, or to its worktree.
+    #[arg(long)]
+    pub(super) mine: bool,
+    /// Only todos under Ready: not started, not marked as waiting, and waiting on no todo that isn't done. Pick work from these.
+    #[arg(long, conflicts_with_all = ["waiting", "review"])]
+    pub(super) ready: bool,
+    /// Only todos under Waiting: marked as waiting, or not started and waiting on a todo that isn't done.
+    #[arg(long, conflicts_with = "review")]
+    pub(super) waiting: bool,
+    /// Only todos under In review: marked as ready for review, or with a PR open for review or merged.
+    #[arg(long)]
+    pub(super) review: bool,
+    /// Only todos due by this day, overdue ones included: a date (2026-10-03), today, tomorrow, a weekday, next week, or 3d / 2w from today.
+    #[arg(long, value_name = "WHEN")]
+    pub(super) due_by: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct TodoAddArgs {
+    /// One line.
+    #[arg(allow_hyphen_values = true)]
+    pub(super) title: String,
+    /// Plain text. Markdown reads fine in the app.
+    #[arg(long, short = 'd', conflicts_with = "description_file", allow_hyphen_values = true)]
+    pub(super) description: Option<String>,
+    /// Read the description from a file, or from stdin with `-`.
+    #[arg(long, value_name = "FILE")]
+    pub(super) description_file: Option<String>,
+    /// The project it belongs to. Set from the worktree when one is linked.
+    #[arg(long)]
+    pub(super) project: Option<String>,
+    /// A label by name, made if it doesn't exist. Repeatable.
+    #[arg(long, short = 'l')]
+    pub(super) label: Vec<String>,
+    /// A file to attach: copied into Codealong's store and referenced from the description. Repeatable.
+    #[arg(long, value_name = "FILE")]
+    pub(super) attach: Vec<String>,
+    /// Link a worktree: a path, or `.` for the current folder's.
+    #[arg(long)]
+    pub(super) worktree: Option<String>,
+    /// Link a session: a key, an id, or `me`. A linked session is one working on it, so this marks it in progress; leave it out when noting work for later.
+    #[arg(long)]
+    pub(super) session: Option<String>,
+    /// A todo this one waits on: it's blocked until that one is done. Repeatable.
+    #[arg(long, value_name = "ID")]
+    pub(super) depends_on: Vec<String>,
+    /// Mark it as waiting from the start, on this: a person's answer, a release, a date.
+    #[arg(long, value_name = "WHAT", allow_hyphen_values = true)]
+    pub(super) wait_for: Option<String>,
+    /// The day it's due: a date (2026-10-03), today, tomorrow, a weekday (the next one), next week, or 3d / 2w from today.
+    #[arg(long, value_name = "WHEN")]
+    pub(super) due: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct TodoUpdateArgs {
+    pub(super) id: String,
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) title: Option<String>,
+    /// Replaces the description. Keep any attachment references you want to keep.
+    #[arg(long, short = 'd', conflicts_with = "description_file", allow_hyphen_values = true)]
+    pub(super) description: Option<String>,
+    /// Read the new description from a file, or stdin with `-`.
+    #[arg(long, value_name = "FILE")]
+    pub(super) description_file: Option<String>,
+    /// todo, in-progress or done. in-progress links the session running this command and its worktree, as `todo start` does; done links the session, as `todo done` does.
+    #[arg(long)]
+    pub(super) status: Option<String>,
+    /// With --status, link nothing: a status changed for todos other sessions work on.
+    #[arg(long, requires = "status")]
+    pub(super) no_link: bool,
+    #[arg(long)]
+    pub(super) project: Option<String>,
+    /// Add a label by name (made if new). Repeatable.
+    #[arg(long)]
+    pub(super) add_label: Vec<String>,
+    /// Remove a label by name. Repeatable.
+    #[arg(long)]
+    pub(super) remove_label: Vec<String>,
+    /// Wait on another todo too. Repeatable. Refused if that one already waits on this one.
+    #[arg(long, value_name = "ID")]
+    pub(super) add_dependency: Vec<String>,
+    /// Stop waiting on a todo. Repeatable.
+    #[arg(long, value_name = "ID")]
+    pub(super) remove_dependency: Vec<String>,
+    /// The day it's due: a date (2026-10-03), today, tomorrow, a weekday (the next one), next week, or 3d / 2w from today.
+    #[arg(long, value_name = "WHEN", conflicts_with = "no_due")]
+    pub(super) due: Option<String>,
+    /// Take its due date off.
+    #[arg(long)]
+    pub(super) no_due: bool,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct WaitArgs {
+    pub(super) id: String,
+    /// What it waits for, in a few words. Keeps the note it has when left out.
+    #[arg(long = "for", value_name = "WHAT", allow_hyphen_values = true)]
+    pub(super) what: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct ReviewArgs {
+    pub(super) id: String,
+    /// What to look at, in a few words. Keeps the note it has when left out.
+    #[arg(long, value_name = "WHAT", allow_hyphen_values = true, conflicts_with = "off")]
+    pub(super) note: Option<String>,
+    /// Send it back to In progress: there's more to do on it.
+    #[arg(long)]
+    pub(super) off: bool,
+}
+
+#[derive(Args, Debug)]
+#[command(group(clap::ArgGroup::new("to").required(true).multiple(false)))]
+pub(super) struct MoveArgs {
+    pub(super) id: String,
+    #[arg(long, group = "to")]
+    pub(super) top: bool,
+    #[arg(long, group = "to")]
+    pub(super) bottom: bool,
+    /// Just before this todo.
+    #[arg(long, value_name = "ID", group = "to")]
+    pub(super) before: Option<String>,
+    /// Just after this todo.
+    #[arg(long, value_name = "ID", group = "to")]
+    pub(super) after: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct LinkArgs {
+    pub(super) id: String,
+    /// A session key, id, or `me`.
+    #[arg(long)]
+    pub(super) session: Option<String>,
+    /// A worktree path, or `.`.
+    #[arg(long)]
+    pub(super) worktree: Option<String>,
+}
+
+
 /// A todo's status for a line of text, with what it's marked as waiting for and when it's due.
 pub(super) fn status_text(r: &TodoRow) -> String {
     let status = match (&r.waiting, &r.review) {

@@ -9,16 +9,252 @@
 //! not ask for, in the commands that ask without saying who does (a start, a fork, removing a
 //! worktree): a new one of those calls it.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, Result};
 use clap::ValueEnum;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::server::{self, Request};
 use crate::start::lane_for_path;
 use crate::util::{expand, now_ms, one_line, tilde};
 
 use super::*;
+
+#[derive(Subcommand, Debug)]
+pub(super) enum OrchestratorCmd {
+    /// Every orchestrator: what it keeps watch over, whether it's on, its session, and how its last run went.
+    List,
+    /// Start an orchestrator for a project, or for All projects without one: the one there is goes on (resumed, if it was turned off), else one's made. It takes its first look at once. Spends usage only when something it keeps watch over needs a look.
+    Start(OrchestratorStartArgs),
+    /// Turn an orchestrator off: nothing runs it, and its session is marked done, so it leaves Sessions. Its notes are kept for when it's started again; what it kept watch over goes to All projects' orchestrator, if that one's on.
+    Stop(OrchestratorScope),
+    /// Have an orchestrator look now, as something needing a look would.
+    Look(OrchestratorScope),
+    /// Start an orchestrator's session afresh: the one it has is marked done, and a new one takes its first look now, going on from its notes. Its session is started afresh each day anyway.
+    Fresh(OrchestratorScope),
+}
+
+#[derive(Args, Debug)]
+pub(super) struct OrchestratorScope {
+    /// The project, by its name in Settings › Projects; without it, All projects' orchestrator.
+    pub(super) project: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct OrchestratorStartArgs {
+    #[command(flatten)]
+    pub(super) scope: OrchestratorScope,
+    /// The account its session starts on, or a routing group; without it, Auto (an account with room), picked again each time it starts afresh.
+    #[arg(long)]
+    pub(super) account: Option<String>,
+    /// A model for its session: fable, opus, sonnet, haiku, or a full name.
+    #[arg(long)]
+    pub(super) model: Option<String>,
+    /// Let it message sessions (`session send`) or not (`=no`). Without it, an orchestrator only reads, tags, suggests replies and moves what's urgent to the top; it never merges, reviews or approves a PR, or removes a worktree, whatever it's let do.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) may_send: Option<bool>,
+    /// Let it start sessions (`codealong start`, a helper) or not (`=no`).
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) may_start: Option<bool>,
+}
+
+#[derive(Subcommand, Debug)]
+pub(super) enum ScheduleCmd {
+    /// Every schedule: when it runs, what it does, when it runs next, and how its last run went.
+    List,
+    /// One schedule in full, with its latest runs: when, why, how each went, and the session it started or sent to.
+    Show { schedule: String },
+    /// A new schedule. Say when it runs (--at, --watch, --on or --when-fired) and what it's told (--prompt). Made by an agent, what it sends goes as Codealong's, not as your user's, and its sessions are the agent's own (`Started by`). Prints it.
+    Add(ScheduleAddArgs),
+    /// Change a schedule in place: it keeps its id, its runs and its notes, which removing it and adding it again would lose. It takes what `schedule add` does, and only what's given changes: --at, --watch, --on or --when-fired says anew when it runs, --every or --value changes its watch, and --repo, --mine or --label its event; told to run at other times or on something else, it goes on as a new one would, from now. A yes-or-no option is turned off with `=no` (`--quiet=no`), a text one taken off with an empty value (`--only-if ""`). Prints it.
+    Edit(ScheduleEditArgs),
+    /// Remove a schedule, and what's noted of its runs.
+    Remove { schedule: String },
+    /// Pause a schedule: nothing runs it until it's resumed, and its times that pass meanwhile aren't run then.
+    Pause { schedule: String },
+    /// Resume a paused schedule.
+    Resume { schedule: String },
+    /// Run a schedule now, as its time coming would, paused or not. Codealong's server runs it within a few seconds.
+    Run { schedule: String },
+    /// Ask a schedule to run because something happened: the last step of a deploy script, a git hook, another program. --key says what it's for (a deploy's id), so it runs once for each, however often it's fired; --title and --text go to the session as what happened, as data. Codealong's server runs it within a few seconds.
+    Fire(ScheduleFireArgs),
+    /// What a time like `weekdays 9:00` reads as, and when it comes next. Times are written `weekdays 9:00`, `mon,thu 10:30`, `daily 6pm`, `every 2h`, `every 30m weekdays 09:00-18:00`, `monthly 1 9:00`, `monthly last 17:00`, `once 2026-10-21 15:00`, or `cron 0 9 * * 1-5`.
+    Times { rule: Vec<String> },
+}
+
+#[derive(Args, Debug)]
+pub(super) struct ScheduleAddArgs {
+    /// Its name, which `schedule show`, `edit`, `run` and `fire` take as well as its id.
+    pub(super) name: String,
+    #[command(flatten)]
+    pub(super) options: ScheduleOptions,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct ScheduleEditArgs {
+    /// The schedule: its id, or its name.
+    pub(super) schedule: String,
+    /// A new name for it.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) name: Option<String>,
+    #[command(flatten)]
+    pub(super) options: ScheduleOptions,
+}
+
+/// What `schedule add` says of a new schedule and `schedule edit` changes of one (`with_options`):
+/// to `edit`, each given changes what it names and the rest stay as they are. A yes-or-no one is
+/// turned off with `=no` (`--quiet=no`), and a text one taken off with an empty value
+/// (`--only-if ""`).
+#[derive(Args, Debug, Default)]
+pub(super) struct ScheduleOptions {
+    /// At these times (see `schedule times`): `weekdays 9:00`, `every 2h`, `cron 0 9 * * 1-5`.
+    #[arg(long, conflicts_with_all = ["watch", "on", "when_fired"])]
+    pub(super) at: Option<String>,
+    /// When this command, run every --every through your login shell in the schedule's worktree, prints a line it hasn't printed before (each line is one thing, by its words, or a JSON object with an `id`, and `title`, `url`, `text`). Its first run only notes what's there. It's told `CODEALONG_SINCE` (its last good look, ISO 8601) and `CODEALONG_STATE_DIR` (a folder of its own). A command that fails looks less often until it works.
+    #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["on", "when_fired"])]
+    pub(super) watch: Option<String>,
+    /// How often its watch looks: `5m` (a new watch's), `1h`; at most once a minute.
+    #[arg(long, conflicts_with_all = ["at", "on", "when_fired"])]
+    pub(super) every: Option<String>,
+    /// Its watch's whole output is one value (the latest deploy's id), run for whenever it changes, rather than each line.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no, conflicts_with_all = ["at", "on", "when_fired"])]
+    pub(super) value: Option<bool>,
+    /// When this happens on the board, from when it's said to.
+    #[arg(long, value_enum, conflicts_with = "when_fired")]
+    pub(super) on: Option<ScheduleEventArg>,
+    /// With --on pr-merged or checks-failed: only in this repo (owner/name).
+    #[arg(long, conflicts_with_all = ["at", "watch", "when_fired"])]
+    pub(super) repo: Option<String>,
+    /// With --on pr-merged or checks-failed: only your own PRs.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no, conflicts_with_all = ["at", "watch", "when_fired"])]
+    pub(super) mine: Option<bool>,
+    /// With --on todo-ready: only a todo with this label. A new session is linked to the todo and told it.
+    #[arg(long, conflicts_with_all = ["at", "watch", "when_fired"])]
+    pub(super) label: Option<String>,
+    /// Only when it's fired (`schedule fire`, or Run now in the app).
+    #[arg(long)]
+    pub(super) when_fired: bool,
+    /// What it's told each run.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) prompt: Option<String>,
+    /// The prompt from a file, or from stdin with `-`.
+    #[arg(long, conflicts_with = "prompt")]
+    pub(super) prompt_file: Option<String>,
+    /// Keep one session going: the first run starts it, and each later one is sent to it (once its turn ends, if it's at work), going on out of sight with it if it stopped. Once its session is archived (Mark as done, `session done`), the next run starts a new one. `--thread=no` starts a new session each run.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no, conflicts_with = "to")]
+    pub(super) thread: Option<bool>,
+    /// With --thread: start a new session once its session started this long ago (`1d`, `12h`), so it doesn't carry weeks of runs.
+    #[arg(long)]
+    pub(super) fresh_after: Option<String>,
+    /// Send each run to this session instead of starting one: its key, or `me` for the session running this command.
+    #[arg(long)]
+    pub(super) to: Option<String>,
+    /// The worktree its sessions start in: a path, or `.` (a new schedule's).
+    #[arg(long)]
+    pub(super) worktree: Option<String>,
+    /// Start each session in a fresh git worktree (via the harness's `--worktree` flag when it has one, else Codealong creates it in `.codealong/worktrees/`).
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) new_worktree: Option<bool>,
+    /// Start its sessions in no project, each in a folder of its own among Codealong's chats.
+    #[arg(long, conflicts_with_all = ["new_worktree", "worktree"])]
+    pub(super) chat: bool,
+    /// The account or routing group its sessions start on, picked again at each run; `auto` (a new schedule's) picks as the quick panel does.
+    #[arg(long)]
+    pub(super) account: Option<String>,
+    /// A model to start on.
+    #[arg(long)]
+    pub(super) model: Option<String>,
+    /// How hard Claude Code thinks; an empty one for the account's own.
+    #[arg(long, value_parser = OrNone(clap::builder::PossibleValuesParser::new(start::effort_levels())))]
+    pub(super) effort: Option<String>,
+    /// Where its sessions run. Without it, or empty, out of sight: Claude Code's background service, else in Codealong, else in Codealong's tmux with no window (a terminal behind your windows without tmux).
+    #[arg(long = "in", value_parser = OrNone(clap::builder::PossibleValuesParser::new(PlaceArg::value_variants().iter().filter_map(ValueEnum::to_possible_value))))]
+    pub(super) place: Option<String>,
+    /// Only when this command, run first in its worktree, succeeds and prints something; what it printed goes to the session with the rest.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) only_if: Option<String>,
+    /// Its sessions are quiet: a turn they end isn't Your turn, and they wait on your user only when they need them.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) quiet: Option<bool>,
+    /// Tell each run of a notes file in the schedule's own folder, to read first and add to, so a new session each time still knows what the last ones found.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) notes: Option<bool>,
+    /// Start another session while the last one is still at work or waiting on your user, rather than skip the run.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) allow_overlap: Option<bool>,
+    /// Skip a time missed while the machine slept or Codealong's server wasn't running, rather than run the latest one once it's back.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) skip_missed: Option<bool>,
+    /// The most runs a day.
+    #[arg(long, value_name = "N")]
+    pub(super) per_day: Option<String>,
+    /// Then stop: once a run goes (a session started or sent to), it's finished, and nothing runs it again but `schedule run`. For a one-off follow-up on any trigger: `--watch` for when a deploy goes out, `--at "daily 9:00" --only-if <check>` for the first day the check holds, with `--to me` to have it come back to you. `schedule run` doesn't use it up, so it can be tried. Told to run at other times or on something else, or `--once=no`, a finished one runs again.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) once: Option<bool>,
+    /// Paused: nothing runs it until it's resumed, and its times that pass meanwhile aren't run then.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) paused: Option<bool>,
+    /// Which of your machines run it (`codealong devices`): this one alone (a new schedule's); one of them each time (the one --prefer names while it's around and can run it, else the next that can, first choices before backups); or every one, each on its own. Those they share, each keeps a copy of, so one that's asleep or off misses nothing.
+    #[arg(long, value_enum)]
+    pub(super) runs_on: Option<RunsOnArg>,
+    /// With --runs-on one: the machine it prefers, by name or short id (`codealong devices`), or `this` for this one.
+    #[arg(long)]
+    pub(super) prefer: Option<String>,
+}
+
+/// One of a choice's values, or an empty one for none: how `schedule edit` takes an --effort or an
+/// --in off, with the values listed in its help as they'd be without it.
+#[derive(Clone)]
+pub(super) struct OrNone(clap::builder::PossibleValuesParser);
+
+impl clap::builder::TypedValueParser for OrNone {
+    type Value = String;
+
+    fn parse_ref(&self, cmd: &clap::Command, arg: Option<&clap::Arg>, value: &std::ffi::OsStr) -> std::result::Result<String, clap::Error> {
+        if value.is_empty() {
+            return Ok(String::new());
+        }
+        self.0.parse_ref(cmd, arg, value)
+    }
+
+    fn possible_values(&self) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>> {
+        self.0.possible_values()
+    }
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq)]
+pub(super) enum RunsOnArg {
+    /// This machine alone.
+    This,
+    /// One of your machines each time.
+    One,
+    /// Every one of your machines, each on its own.
+    Every,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct ScheduleFireArgs {
+    pub(super) schedule: String,
+    /// What it's for, so it runs once for it however often it's fired: a deploy's id, a commit.
+    #[arg(long)]
+    pub(super) key: Option<String>,
+    /// What happened, in a line.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) title: Option<String>,
+    /// More of what happened, for the session to read: the text, or `-` for stdin.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) text: Option<String>,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq)]
+pub(super) enum ScheduleEventArg {
+    /// A PR the board lists merges.
+    PrMerged,
+    /// An open PR's checks fail at a commit.
+    ChecksFailed,
+    /// A todo is ready to start: not started, and waiting on nothing.
+    TodoReady,
+}
+
 
 // ---- schedule ----
 
@@ -489,7 +725,7 @@ fn with_options(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOp
 
 /// The device key of the machine `--prefer` names: one of your linked machines, or this one.
 fn preferred_machine(named: &str) -> Result<String> {
-    let view: server::DevicesSummary = serde_json::from_value(ask_app(&Request::Devices)?).context("reading the app's devices")?;
+    let view = ask_devices_summary()?;
     if !view.enabled {
         bail!("Your devices are off: turn them on in Settings › Devices, and link your other machines, for a schedule to run on them.");
     }

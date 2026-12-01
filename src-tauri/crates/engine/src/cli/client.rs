@@ -17,6 +17,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{anyhow, bail, Context, Result};
+use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -57,6 +58,20 @@ fn loaded_within(within: std::time::Duration, mut ask: impl FnMut(std::time::Dur
             status => return Some(status),
         }
     }
+}
+
+/// Sends `req` to Codealong's server and decodes its JSON reply into `T`.
+pub(super) fn ask_typed<T: DeserializeOwned>(req: &Request) -> Result<T> {
+    match server::ask(req) {
+        Some(Ok(v)) => serde_json::from_value(v).context("reading the app's reply"),
+        Some(Err(e)) => bail!("{e}"),
+        None => bail!("The app stopped answering."),
+    }
+}
+
+/// Invokes a server call (`calls.rs`) and decodes its JSON reply into `T`.
+pub(super) fn call_typed<T: DeserializeOwned>(name: &str, args: Value) -> Result<T> {
+    ask_typed(&Request::call(name, args))
 }
 
 /// Where answers come from: Codealong's server over its socket, or the files.
@@ -361,11 +376,7 @@ impl Client {
     pub(super) fn start(&mut self, spec: &StartSpec) -> Result<start::Started> {
         self.note();
         if self.app.is_some() {
-            return match server::ask(&Request::Start { spec: spec.clone() }) {
-                Some(Ok(v)) => serde_json::from_value(v).context("reading the app's reply"),
-                Some(Err(e)) => Err(anyhow!("{e}")),
-                None => bail!("The app stopped answering."),
-            };
+            return ask_typed(&Request::Start { spec: spec.clone() });
         }
         if spec.place == Place::Codealong {
             // The session would run in this command's process and end with it.

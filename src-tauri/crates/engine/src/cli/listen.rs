@@ -13,6 +13,49 @@ use crate::util::{self, now_ms};
 
 use super::*;
 
+#[derive(Subcommand, Debug)]
+pub(super) enum ListenCmd {
+    /// The listenings, the latest first: the session each is for, whether it's still hearing or when and why it ended, how many lines its transcript has and how many its session has been told of, and where the transcript and the session's notes are (`transcript` and `notes` in the JSON, with the session's `title`). One that ended is listed for a week at least; its transcript and notes stay where they are until its user removes them.
+    List,
+    /// Has a session hear a recording: a sound file (anything macOS plays: m4a, mp3, wav, aiff), transcribed on this Mac as fast as it can be, or with --at-speed at the speed it plays, its words filed as Them's. The session is told what's going on and then what was heard, as it would be of a meeting as it's said, and that it's over when the recording runs out.
+    Start {
+        /// The session's key, or `me` for the one running this command.
+        session: String,
+        /// The recording to hear.
+        #[arg(long, value_name = "PATH")]
+        file: String,
+        /// Hear it at the speed it plays, as a meeting is heard, the session told as it goes: for trying a coach on a meeting you recorded. Without it the recording is read some twenty-five times faster, the session still told as it goes when that takes a while.
+        #[arg(long)]
+        at_speed: bool,
+        /// What the session makes of it: notes it keeps in a file, a few lines of coaching each time it's told what was heard, or a todo for each thing asked for (a bug, a fix, a feature).
+        #[arg(long = "as", value_enum, default_value_t = RoleArg::Notes)]
+        role: RoleArg,
+        /// With `--as requests`: a session is started on each todo as it's filed, in a worktree of its own, as the listening session's helper.
+        #[arg(long, requires = "role")]
+        start_sessions: bool,
+        /// Something to add to what the session is asked to do, or with `--as custom` all of it.
+        #[arg(long)]
+        prompt: Option<String>,
+    },
+    /// Ends a session's listening. Its session is told the last lines and that it's over.
+    Stop {
+        /// The session's key, or `me` for the one running this command.
+        session: String,
+    },
+    /// What this Mac can hear with: whether it can transcribe speech and in which language, whether that language's model is on it yet, whether Codealong may use the microphone and hear what this Mac plays, the apps that record or play right now, and, with meetings offered (`[voice] meetings`), whether it may read your calendar, the accounts it has calendars from and how many meetings are in the day ahead (never their names); and where the meetings Codealong took are kept, a folder each (`meetingsFolder`). Codealong's server answers (`answeredBy: server` in the JSON); with no server it's this command's own shell that's asked, whose answers on the two are its terminal's (`shell`). Asks the user for nothing.
+    Status,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq)]
+pub(super) enum RoleArg {
+    Notes,
+    Coach,
+    Requests,
+    /// What `--prompt` says, and nothing else.
+    Custom,
+}
+
+
 /// What `codealong listen status` says of your calendar: nothing while meetings aren't offered.
 fn calendar_said(c: &crate::meetings::Status) -> Option<String> {
     if !c.on {

@@ -126,19 +126,6 @@ pub enum Request {
         #[serde(default)]
         group: Option<String>,
     },
-    /// What closing idle sessions would close, and with `archive` only archive (idle.rs).
-    IdleSessions {
-        after_ms: i64,
-        #[serde(default)]
-        archive: bool,
-    },
-    /// Closes these sessions, each checked again first, and with `archive` archives them.
-    CloseIdle {
-        keys: Vec<String>,
-        after_ms: i64,
-        #[serde(default)]
-        archive: bool,
-    },
     /// Your other devices (peers.rs) as Settings › Devices shows them, with how many worktrees and
     /// sessions each has in place of the worktrees themselves.
     Devices,
@@ -147,15 +134,6 @@ pub enum Request {
     /// as it was last seen. The command names their sessions by them (cli/lookup.rs
     /// `resolve_any_session`), and what it asks of one goes to its Mac (actions.rs `On::Key`).
     Elsewhere,
-    /// Asks one of your devices on your tailnet to link; the reply is the code both show.
-    DeviceLink { key: String },
-    /// Says yes, or no, to a device asking to link.
-    DeviceAnswer { key: String, accept: bool },
-    DeviceUnlink { key: String },
-    /// A link code for a device that isn't on your tailnet.
-    DeviceCode,
-    /// Links with the device that made this link code; the reply is its name.
-    DeviceUseCode { code: String },
     /// Runs a request on a linked device, as this device's windows do, by its short id: what the
     /// command may ask for (`actions::command_may_ask`).
     DeviceAsk { device: String, request: String, params: Value },
@@ -178,8 +156,6 @@ pub enum Request {
     /// it runs outside a bundle: macOS may not let an app come forward when nobody clicked in it,
     /// so the command opens it by that ID too.
     Show { reveal: Value },
-    /// A change to a board (boards.rs `BoardOp`); the reply is the board as it is now.
-    BoardApply { op: crate::boards::BoardOp },
     /// What a board holds, moving a card on its Kanban, or arranging its canvas (boards.rs `Ask`):
     /// the main window works it out, and the reply is its answer.
     BoardAsk { board: String, project: String, ask: crate::boards::Ask },
@@ -229,6 +205,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waiting: Option<String>,
     },
+}
+
+impl Request {
+    /// Invokes a server call (`calls.rs`) from the CLI without checking a GUI build hash.
+    pub fn call(name: impl Into<String>, args: Value) -> Self {
+        Self::Call { name: name.into(), args, engine: None, exe: None }
+    }
 }
 
 /// How a reply starts when the app doesn't know the request: it's older than the command.
@@ -630,8 +613,6 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::Accounts => answered(engine.accounts_as_kept().map_err(crate::util::words)),
         // `connection` answers it by the socket's own process; this is for an asker with none.
         Request::AccountCheck { pid, args, session_var, group } => answered(crate::cli::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref())),
-        Request::IdleSessions { after_ms, archive } => Reply::ok(crate::idle::plan_now(&engine.board(), after_ms, archive)),
-        Request::CloseIdle { keys, after_ms, archive } => answered(crate::idle::close_on(engine, &keys, after_ms, archive)),
         Request::Start { spec } => answered(crate::start::start_here(engine, &spec).map_err(crate::util::words)),
         Request::PrReview { pr, account } => answered(crate::autoreview::review_now(engine, &ctx.reviews, &pr, account.as_deref()).map(|()| crate::autoreview::begun(&ctx.reviews, &pr))),
         Request::ExperimentOp { op } => answered(crate::experiments::report::apply_op(Some(engine), op).map_err(crate::util::words)),
@@ -641,11 +622,6 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             Reply::ok(view)
         }
         Request::Elsewhere => Reply::ok(peers.view().lanes),
-        Request::DeviceLink { key } => answered(peers.link(&key)),
-        Request::DeviceAnswer { key, accept } => answered(peers.answer_link(&key, accept)),
-        Request::DeviceUnlink { key } => answered(peers.unlink(&key)),
-        Request::DeviceCode => answered(peers.link_code()),
-        Request::DeviceUseCode { code } => answered(peers.link_with_code(&code)),
         Request::DeviceAsk { device, request, params } => answered(crate::actions::command_may_ask(&request, &params).and_then(|_| peers.ask(&device, &request, params, Duration::from_secs(40)))),
         Request::Run { name, key, params, from } => {
             let was_archived = name == codealong_peer::api::SESSION_ARCHIVE && engine.read(|b| b.session(&key).is_some_and(|(_, s)| s.archived));
@@ -683,13 +659,6 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             Some(bundle) => Reply::ok(bundle),
             None => Reply::ok(own_bundle()),
         },
-        Request::BoardApply { op } => {
-            let applied = crate::boards::apply(op, crate::util::now_ms());
-            if let Ok(a) = &applied {
-                crate::boards::changed(a, None);
-            }
-            answered(applied.map_err(crate::util::words))
-        }
         Request::BoardAsk { board, project, ask } => answered(crate::views::ask("board-ask", serde_json::json!({ "board": board, "project": project, "ask": ask }), crate::boards::WAIT + Duration::from_secs(5))),
         Request::MessageShown { hook, home } => {
             message_shown(&hook, &home);
@@ -1176,6 +1145,8 @@ mod tests {
         let exe = crate::serve::this_binary().map(|p| p.to_string_lossy().into_owned());
         assert!(handle_request(&ctx, Ok(call(Some(crate::serve::ENGINE), exe))).ok);
         assert!(handle_request(&ctx, Ok(call(None, None))).ok);
+        let idle = handle_request(&ctx, Ok(Request::call("idle_sessions", serde_json::json!({ "afterMs": 60_000, "archive": false }))));
+        assert!(idle.ok, "{idle:?}");
     }
 
     #[test]
@@ -1221,8 +1192,8 @@ mod tests {
         assert!(matches!(status, Request::Status));
         let ask: Request = serde_json::from_str(r#"{"method":"device-ask","device":"a1b2c3d4e5","request":"search","params":{"words":["x"]}}"#).unwrap();
         assert!(matches!(ask, Request::DeviceAsk { ref request, .. } if request == "search"));
-        let answer = serde_json::to_string(&Request::DeviceAnswer { key: "k".into(), accept: true }).unwrap();
-        assert!(answer.contains(r#""method":"device-answer""#), "{answer}");
+        let answer = serde_json::to_string(&Request::call("answer_link", serde_json::json!({ "key": "k", "accept": true }))).unwrap();
+        assert!(answer.contains(r#""method":"call""#) && answer.contains(r#""name":"answer_link""#), "{answer}");
         let run = serde_json::to_string(&Request::Run { name: "session-send".into(), key: "claude:claude:abc".into(), params: serde_json::json!({ "text": "hi" }), from: None }).unwrap();
         assert_eq!(run, r#"{"method":"run","name":"session-send","key":"claude:claude:abc","params":{"text":"hi"},"from":null}"#);
         let stop: Request = serde_json::from_str(r#"{"method":"run","name":"session-cancel","key":"claude:claude:abc"}"#).unwrap();
