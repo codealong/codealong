@@ -260,66 +260,7 @@ pub fn request_review(slug: &str, number: u64, reviewer: &str) -> Result<()> {
 }
 
 
-/// What a review of a PR says: approved, a comment, or changes asked for. A comment or a request
-/// for changes needs something written; an approval's text is optional.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[serde(rename_all = "kebab-case")]
-pub enum Verdict {
-    Approve,
-    Comment,
-    RequestChanges,
-}
-
-/// A verdict as other devices are told it (codealong-peer's `pr::Verdict`), and back.
-impl From<Verdict> for codealong_peer::pr::Verdict {
-    fn from(v: Verdict) -> Self {
-        match v {
-            Verdict::Approve => codealong_peer::pr::Verdict::Approve,
-            Verdict::Comment => codealong_peer::pr::Verdict::Comment,
-            Verdict::RequestChanges => codealong_peer::pr::Verdict::RequestChanges,
-        }
-    }
-}
-
-impl From<codealong_peer::pr::Verdict> for Verdict {
-    fn from(v: codealong_peer::pr::Verdict) -> Self {
-        match v {
-            codealong_peer::pr::Verdict::Approve => Verdict::Approve,
-            codealong_peer::pr::Verdict::Comment => Verdict::Comment,
-            codealong_peer::pr::Verdict::RequestChanges => Verdict::RequestChanges,
-        }
-    }
-}
-
-impl Verdict {
-    /// `gh pr review`'s flag for it.
-    fn flag(self) -> &'static str {
-        match self {
-            Verdict::Approve => "--approve",
-            Verdict::Comment => "--comment",
-            Verdict::RequestChanges => "--request-changes",
-        }
-    }
-
-    /// What was done, for a message: "approve" in "Couldn't approve #12".
-    pub fn verb(self) -> &'static str {
-        match self {
-            Verdict::Approve => "approve",
-            Verdict::Comment => "comment on",
-            Verdict::RequestChanges => "request changes on",
-        }
-    }
-
-    /// GraphQL's `PullRequestReviewEvent` for it.
-    fn event(self) -> &'static str {
-        match self {
-            Verdict::Approve => "APPROVE",
-            Verdict::Comment => "COMMENT",
-            Verdict::RequestChanges => "REQUEST_CHANGES",
-        }
-    }
-}
+pub use crate::config_types::Verdict;
 
 /// What a review did: submitted your draft review, with this many comments, or a review of its
 /// own. `commit` is the draft's, which the review is of: it can be older than the PR's head, where

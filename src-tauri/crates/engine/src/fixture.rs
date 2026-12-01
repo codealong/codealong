@@ -634,7 +634,7 @@ pub fn board(now: i64) -> Board {
     // The session that made the hero worked in the forms' worktree too.
     let visitors = HashMap::from([(PathBuf::from(FORMS), vec![c.key("claude", "kestrel-hero")])]);
     let previews = Previews { set: vec![crate::previews::Entry { worktree: ONBOARDING.into(), url: "http://localhost:5173".into(), port: None, chrome_profile: None, at: c.ago(300) }], ..Default::default() };
-    let mut board = board::compose(Inputs {
+    let mut board = board::compose_with(Inputs {
         now,
         apps: &apps,
         seeds: &seeds,
@@ -662,7 +662,7 @@ pub fn board(now: i64) -> Board {
         at_merged: &HashSet::from([PathBuf::from(FLAGS)]),
         working_elsewhere: &Default::default(),
         repo_names: &HashMap::new(),
-    });
+    }, &crate::harness::board_hooks());
     // Where a worktree's new terminal opens is written under this Mac's home (`~/projects/…`):
     // the board's rule shortens it by the home of the machine it runs on (board/headlines.rs
     // `targets`), which isn't /Users/me.

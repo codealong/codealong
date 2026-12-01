@@ -136,7 +136,7 @@ impl Engine {
         let listenings = crate::listen::glances();
         let merged = self.github.merged_heads();
         let at_merged: HashSet<PathBuf> = self.heads_now().into_iter().filter(|(_, head)| merged.contains(head)).map(|(path, _)| path).collect();
-        let mut board = board::compose(board::Inputs {
+        let mut board = board::compose_with(board::Inputs {
             now,
             apps: &apps,
             seeds: &self.seeds,
@@ -162,7 +162,7 @@ impl Engine {
             at_merged: &at_merged,
             working_elsewhere: &self.working_elsewhere,
             repo_names: self.github.repo_names(),
-        });
+        }, &crate::harness::board_hooks());
         // Starts whose sessions aren't here yet: a line under the session that asked for each, and
         // a notice for one in a terminal that never made its session, with what its tab shows.
         let word_of = |account: &str| self.harness_word(account);

@@ -34,7 +34,6 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::config::Config;
@@ -94,75 +93,7 @@ pub fn adapter(provider: &str) -> Option<&'static dyn Adapter> {
 
 /* ---- What config.toml may say ---- */
 
-/// The decision models Codealong asks narrow questions of (decisions.rs), feature by feature, and
-/// the one a request goes to when nothing chose another for it. Every feature is off until you
-/// turn it on; each provider's API key lives in the login keychain, not here.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-pub struct DecisionsCfg {
-    /// The model whatever names none goes to: a project without `decisions`, a session outside
-    /// any boundary group. A name from `models` (Jev, `jev`, is always there), or `none`.
-    #[serde(default = "default_decider")]
-    pub default: String,
-    /// The quick panel suggests where what you type goes, warns about work already under way and
-    /// suggests a model for it.
-    #[serde(default)]
-    pub quick_panel: bool,
-    /// Reads how each session's turn ended: a question for you, stuck or just slow, how far the
-    /// work landed, whether it's finished, how risky a waiting command looks.
-    #[serde(default)]
-    pub sessions: bool,
-    /// Links new sessions to the todo they're for, says when a todo looks done, and suggests a
-    /// new todo's project, labels and what it waits on.
-    #[serde(default)]
-    pub todos: bool,
-    /// Marks the review comments on a pull request that ask for a change.
-    #[serde(default)]
-    pub pull_requests: bool,
-    /// Reads what each prompt you typed did with what its agent had last said: set out new work,
-    /// agreed, steered, redirected or asked (stance.rs). It does nothing until `[experimental]
-    /// analytics` is on.
-    #[serde(default)]
-    pub prompts: bool,
-    /// The models a project, a boundary group or `default` can name, `[[decisions.models]]`. Jev
-    /// is there without one, as `jev` on `jev-preview` (`decisions::models`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub models: Vec<DecisionModelCfg>,
-}
-
-impl Default for DecisionsCfg {
-    fn default() -> Self {
-        DecisionsCfg { default: default_decider(), quick_panel: false, sessions: false, todos: false, pull_requests: false, prompts: false, models: Vec::new() }
-    }
-}
-
-impl DecisionsCfg {
-    pub fn any(&self) -> bool {
-        self.quick_panel || self.sessions || self.todos || self.pull_requests || self.prompts
-    }
-}
-
-/// A decision model, `[[decisions.models]]`: a provider's model under a name of your own, which
-/// `[decisions] default`, a project's `decisions` and a boundary group's name it by.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-pub struct DecisionModelCfg {
-    pub name: String,
-    /// Who answers: `typesafe`, `openai` or `gemini` (`decisions::PROVIDERS`).
-    pub provider: String,
-    /// The provider's model: `jev-preview`, `gpt-6-luna`, `gemini-decision-1`.
-    pub model: String,
-    /// The model a request goes on to when this one fails for now (rate limited, overloaded,
-    /// unreachable), for what goes by `[decisions] default` only: what a project or boundary
-    /// group chose goes to that model or nowhere.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fallback: Option<String>,
-}
-
-/// `[decisions] default` unless set: Jev.
-pub fn default_decider() -> String {
-    "jev".to_string()
-}
+use crate::config_types::DecisionModelCfg;
 
 /// Why the decision models, and what names them, can't be saved, in words. `jev` is TypeSafe's
 /// whatever else changes, since a boundary group that names no model is Jev's (boundary.rs), and
