@@ -382,6 +382,16 @@ interface SessionsViewProps {
   desktop: (row: SessionItem) => DesktopPinned | null;
   /** Archived sessions, listed under a fold at the end. */
   archived: SessionItem[];
+  /** Total archived sessions matching the current view/filters (shown on the section badge even
+   *  while folded and before all pages have been loaded). Defaults to `archived.length`. */
+  archivedCount?: number;
+  /** Whether more archived pages can be fetched via `onLoadMoreArchived`. */
+  archivedHasMore?: boolean;
+  /** True while the first page of archived sessions is loading. */
+  archivedLoading?: boolean;
+  /** True while the next page of archived sessions is loading. */
+  archivedLoadingMore?: boolean;
+  onLoadMoreArchived?: () => void;
   /** Whether a section (`orchestrators`, `listening`, `pinned`, `pinnedGroups`, a status/day id,
    *  or `archived`) is folded, and its header toggle handler (undefined when non-toggleable, e.g.
    *  active sections while searching). */
@@ -430,7 +440,9 @@ interface SessionsViewProps {
 const NO_KEYS: ReadonlySet<string> = new Set();
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, onLoadMoreArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const archivedTotal = archivedCount ?? archived.length;
+  const archivedRemaining = Math.max(0, archivedTotal - archived.length);
   const isFolded = (id: string) => !!sectionFolded?.(id);
   const toggleSection = (id: string) => sectionToggle?.(id);
   const shown = helpersShown ?? NO_KEYS;
@@ -634,10 +646,25 @@ export function SessionsView(props: SessionsViewProps) {
           )}
         </div>
       )}
-      {archived.length > 0 && (
+      {archivedTotal > 0 && (
         <section className="ca-bayblock ca-archived">
-          <SectionHeader icon="archive" label="Archived" count={archived.length} folded={isFolded('archived')} onToggle={toggleSection('archived')} />
-          {!isFolded('archived') && <div className="ca-bay-lanes">{archived.map((r) => family(r, [], null, () => undefined))}</div>}
+          <SectionHeader icon="archive" label="Archived" count={archivedTotal} folded={isFolded('archived')} onToggle={toggleSection('archived')} />
+          {!isFolded('archived') && (
+            <div className="ca-bay-lanes">
+              {archivedLoading && archived.length === 0 ? (
+                <div className="ca-archived-loading">Loading archived sessions…</div>
+              ) : (
+                archived.map((r) => family(r, [], null, () => undefined))
+              )}
+              {archivedHasMore && onLoadMoreArchived && (
+                <div className="ca-archived-foot">
+                  <button type="button" className="ca-btn ca-archived-more" disabled={archivedLoadingMore} onClick={onLoadMoreArchived}>
+                    {archivedLoadingMore ? 'Loading…' : archivedRemaining > 0 ? `Show more (${archivedRemaining} more)` : 'Show more'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
       {drag.ghost}

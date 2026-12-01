@@ -21,6 +21,7 @@ mod analytics;
 mod agentdone;
 mod agentmove;
 mod antigravity;
+pub mod archived;
 mod artifacts;
 mod aside;
 pub mod attachments;

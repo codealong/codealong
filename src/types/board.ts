@@ -7,6 +7,7 @@ import type { Improve } from './app';
 import type { DecisionsCfg, DevicesCfg, ExperimentalCfg, NewTerminal, NudgeAbout, Profile, QueueCfg, RepoCfg, ReviewsCfg, SessionsCfg, TeamFile, Theme, ToolDisplay, WhenLimited } from './config';
 import type { TodoQueue } from './feeds';
 import type { Lane } from './lane';
+import type { Session } from './session';
 import type { PrItem, PrStopped } from './pr';
 import type { ScheduleItem } from './schedules';
 import type { SideGlance } from './side';
@@ -220,4 +221,35 @@ export interface Board {
   repos?: Record<string, RepoCfg>;
   /** The repos' team files read from their branches. Missing on older boards. */
   teamFiles?: TeamFile[];
+  /** Per-project count of archived own sessions kept off `lanes` and loaded on demand
+   *  (`archived.rs`). Missing on older boards or when there are none. */
+  archivedCounts?: Record<string, number>;
+  /** Monotonic revision of the on-demand archived session index (`archived.rs`), bumped only
+   *  when archived sessions change so open Archived views refresh without polling live ticks. */
+  archivedRev?: number;
+}
+
+/** One archived session paired with lightweight metadata of its worktree (`archived.rs`). */
+export interface ArchivedEntry {
+  lane: Lane;
+  session: Session;
+}
+
+/** Filter, search, hydration, and cursor-pagination inputs for `archived_sessions`. */
+export interface ArchivedQuery {
+  project?: string;
+  query?: string;
+  saidKeys?: string[];
+  agents?: string[];
+  labels?: string[];
+  keys?: string[];
+  cursor?: string;
+  limit?: number;
+}
+
+/** One cursor-paginated page returned by `archived_sessions`. */
+export interface ArchivedPage {
+  items: ArchivedEntry[];
+  total: number;
+  nextCursor?: string;
 }

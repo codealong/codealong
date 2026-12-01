@@ -348,10 +348,12 @@ fn starting_board_from(cfg: &Config) -> Board {
 pub fn start(emit: impl Fn(&Board) + Send + 'static) -> Handle {
     let (tx, rx) = channel();
     let board = Arc::new(RwLock::new(Arc::new(starting_board())));
+    let archived = Arc::new(RwLock::new(Arc::new(crate::archived::ArchivedIndex::default())));
     let terminal_use = crate::stale::lists_tabs().then(|| Arc::new(Mutex::new(crate::stale::Uses::load())));
     let handle = Handle {
         tx: tx.clone(),
         board: board.clone(),
+        archived: archived.clone(),
         terminal_use: terminal_use.clone(),
         #[cfg(test)]
         in_memory: false,
@@ -377,6 +379,7 @@ pub fn start(emit: impl Fn(&Board) + Send + 'static) -> Handle {
             // engine to carry on with, so it's the host's to act on at once.
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                 let mut engine = Engine::new(Box::new(emit), tx, board);
+                engine.archived = archived;
                 engine.terminal_use = terminal_use;
                 engine.github.keep_heads_in(github::heads_file());
                 engine.servers = previews::watch(move |servers| back.send(Msg::Servers(servers)).is_ok());
@@ -434,6 +437,11 @@ struct Engine {
     emit: Box<dyn Fn(&Board) + Send>,
     tx: Sender<Msg>,
     board: Arc<RwLock<Arc<Board>>>,
+    /// On-demand archived session index kept beside the live board (`archived.rs`).
+    archived: Arc<RwLock<Arc<crate::archived::ArchivedIndex>>>,
+    /// Hash and monotonic revision of `archived`, bumped only when archived sessions change.
+    last_archived_hash: u64,
+    archived_rev: u64,
     cfg: Config,
     /// config.toml as last read or written (`None` when there was none or it didn't read), so an
     /// edit the watcher didn't hear can be told from what's loaded.
@@ -654,6 +662,9 @@ impl Engine {
             emit,
             tx,
             board,
+            archived: Arc::new(RwLock::new(Arc::new(crate::archived::ArchivedIndex::default()))),
+            last_archived_hash: 0,
+            archived_rev: 0,
             cfg: Config::default(),
             config_text: None,
             troubles: BTreeMap::new(),

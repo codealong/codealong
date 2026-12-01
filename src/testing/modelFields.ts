@@ -275,6 +275,21 @@ export type Todo = [
   Holds<SameShape<Wire.Todo, Types.Todo>>,
 ];
 
+export type ArchivedEntry = [
+  Holds<SameNames<Names<Wire.ArchivedEntry>, Names<Types.ArchivedEntry>>>,
+  Holds<SameShape<Wire.ArchivedEntry, Types.ArchivedEntry>>,
+];
+
+export type ArchivedQuery = [
+  Holds<SameNames<Names<Wire.ArchivedQuery>, Names<Types.ArchivedQuery>>>,
+  Holds<SameShape<Wire.ArchivedQuery, Types.ArchivedQuery>>,
+];
+
+export type ArchivedPage = [
+  Holds<SameNames<Names<Wire.ArchivedPage>, Names<Types.ArchivedPage>>>,
+  Holds<SameShape<Wire.ArchivedPage, Types.ArchivedPage>>,
+];
+
 export type Schedule = [
   Holds<SameNames<Names<Wire.Schedule>, Names<Types.Schedule>>>,
   Holds<SameShape<Wire.Schedule, Types.Schedule>>,

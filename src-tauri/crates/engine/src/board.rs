@@ -755,6 +755,8 @@ pub fn compose(inp: Inputs) -> Board {
         generated_at: now,
         // The engine numbers it once it's published.
         rev: 0,
+        archived_counts: Default::default(),
+        archived_rev: 0,
         logo_status: logo_status(&lanes, &pr_list),
         apps: apps.clone(),
         projects,

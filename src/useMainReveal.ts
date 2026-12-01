@@ -17,7 +17,7 @@ import type { usePins } from './pins';
 import { scheduleProject } from './schedules';
 import type { SnoozeAsk } from './snooze';
 import type { TodoItem, useTodoStore } from './todos';
-import type { Board, Lane } from './types';
+import type { ArchivedEntry, Board, Lane } from './types';
 import type { Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
@@ -44,6 +44,7 @@ export interface MainRevealDeps {
   loading: boolean;
   prefs: ReturnType<typeof useMainPrefs>;
   lists: ReturnType<typeof useBoardLists>;
+  archivedByKey: ReadonlyMap<string, ArchivedEntry>;
   boards: ReturnType<typeof useBoards>;
   schedView: ReturnType<typeof useSchedulesView>;
   todoStore: ReturnType<typeof useTodoStore>;
@@ -86,6 +87,7 @@ export function useMainReveal(deps: MainRevealDeps) {
       deviceLanes,
       prefs,
       lists,
+      archivedByKey,
       boards,
       schedView,
       todoStore,
@@ -182,8 +184,9 @@ export function useMainReveal(deps: MainRevealDeps) {
     const listed = offMachine ? unarchived(everyLane) : lanes;
     const lane = listed.find((l) => l.id === laneId);
     const session = lane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : ''));
-    const archivedLane = r.kind === 'session' && !session ? everyLane.find((l) => l.id === r.laneId) : undefined;
-    const archived = archivedLane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : '') && s.archived);
+    const archivedHit = r.kind === 'session' && !session ? archivedByKey.get(r.key) : undefined;
+    const archivedLane = archivedHit?.lane ?? (r.kind === 'session' && !session ? everyLane.find((l) => l.id === r.laneId) : undefined);
+    const archived = archivedHit?.session ?? archivedLane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : '') && s.archived);
     const pr = r.kind === 'pr' ? board?.prs.find((p) => p.key === r.key) : undefined;
     const home = lane?.project ?? archivedLane?.project ?? pr?.project;
     if (!home) return;

@@ -1681,6 +1681,13 @@ pub fn find<'a>(board: &'a crate::model::Board, cfg: &'a Config, key: &str) -> R
     Ok((s, account))
 }
 
+/// Like `find`, falling back to the on-demand archived session index when `key` is archived.
+pub fn find_with<'a>(board: &'a crate::model::Board, archived: &'a crate::archived::ArchivedIndex, cfg: &'a Config, key: &str) -> Result<(&'a Session, Cow<'a, AccountCfg>)> {
+    let (_, s) = board.session(key).or_else(|| archived.get(key)).ok_or_else(|| anyhow::anyhow!("That session isn't on the board any more."))?;
+    let account = account_of(cfg, s).ok_or_else(|| anyhow::anyhow!("There's no account named {} in config.toml.", s.account))?;
+    Ok((s, account))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
