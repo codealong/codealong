@@ -166,25 +166,22 @@ pub struct LegacyRouter {
 /// `[appearance]`.
 fn from_text(text: &str) -> std::result::Result<Config, toml::de::Error> {
     let mut cfg: Config = toml::from_str(text)?;
+    let doc = text.parse::<toml_edit::DocumentMut>().ok();
+    let has = |table: &str, key: &str| doc.as_ref().is_some_and(|d| d.get(table).and_then(|t| t.get(key)).is_some());
+    let has_table = |name: &str| doc.as_ref().is_some_and(|d| d.get(name).is_some());
     if let Some(first) = cfg.reviews.reviewers.first().cloned() {
-        let doc = text.parse::<toml_edit::DocumentMut>().ok();
-        let has = |key: &str| doc.as_ref().is_some_and(|d| d.get("reviews").and_then(|r| r.get(key)).is_some());
-        if !has("account") {
+        if !has("reviews", "account") {
             cfg.reviews.account = first.account;
         }
-        if !has("model") {
+        if !has("reviews", "model") {
             cfg.reviews.model = first.model.unwrap_or_default();
         }
     }
     cfg.reviews.reviewers.clear();
-    if cfg.reviews.auto_approve && cfg.reviews.submit == ReviewSubmit::Never {
-        let doc = text.parse::<toml_edit::DocumentMut>().ok();
-        if !doc.as_ref().is_some_and(|d| d.get("reviews").and_then(|r| r.get("submit")).is_some()) {
-            cfg.reviews.submit = ReviewSubmit::Approve;
-        }
+    if cfg.reviews.auto_approve && cfg.reviews.submit == ReviewSubmit::Never && !has("reviews", "submit") {
+        cfg.reviews.submit = ReviewSubmit::Approve;
     }
     cfg.reviews.auto_approve = false;
-    let has_table = |name: &str| text.parse::<toml_edit::DocumentMut>().is_ok_and(|d| d.get(name).is_some());
     if cfg.jev.as_ref().is_some_and(|j| j.emblems) && !has_table("emblems") {
         cfg.emblems.kind = EmblemKind::Emoji;
     }
@@ -199,8 +196,8 @@ fn from_text(text: &str) -> std::result::Result<Config, toml::de::Error> {
     }
     // As the old file has it, on or off: glass turned off as an experiment stays off now it's on by
     // default.
-    if let Ok(doc) = text.parse::<toml_edit::DocumentMut>() {
-        let said = |table: &str| doc.get(table).and_then(|t| t.get("glass"));
+    if let Some(d) = doc.as_ref() {
+        let said = |table: &str| d.get(table).and_then(|t| t.get("glass"));
         if let (Some(old), None) = (said("experimental").and_then(toml_edit::Item::as_bool), said("appearance")) {
             cfg.appearance.glass = old;
         }
@@ -1724,33 +1721,30 @@ pub fn load_text(text: &str) -> Result<Config> {
     from_text(text).with_context(|| format!("{} has an error", crate::util::tilde(&config_path())))
 }
 
-/// The theme config.toml asks for: `system` when there's no file yet or it has an error.
+/// The theme the app runs on: `system` when there's no file yet or it has an error.
 pub fn theme() -> Theme {
-    load().ok().flatten().map(|c| c.appearance.theme).unwrap_or_default()
+    current().map(|c| c.appearance.theme).unwrap_or_default()
 }
 
-/// The zoom config.toml asks for: actual size when there's no file yet or it has an error.
+/// The zoom the app runs on: actual size when there's no file yet or it has an error.
 pub fn zoom() -> u32 {
-    load().ok().flatten().map_or(crate::zoom::ACTUAL, |c| c.appearance.zoom)
+    current().map_or(crate::zoom::ACTUAL, |c| c.appearance.zoom)
 }
 
-/// The shortcuts config.toml asks for: the defaults when there's no file yet or it has an error,
-/// as the theme is, since the app registers them before its engine has read the settings.
+/// The shortcuts the app runs on: the defaults when there's no file yet or it has an error.
 pub fn shortcuts() -> ShortcutsCfg {
-    load().ok().flatten().unwrap_or_default().shortcuts_in_use()
+    current().unwrap_or_default().shortcuts_in_use()
 }
 
-/// Whether config.toml lets Codealong look for updates by itself: yes when there's no file yet or
-/// it has an error.
+/// Whether Codealong may look for updates by itself: yes when there's no file yet or it has an
+/// error.
 pub fn updates_check() -> bool {
-    load().ok().flatten().map(|c| c.updates.check).unwrap_or(true)
+    current().map(|c| c.updates.check).unwrap_or(true)
 }
 
-/// The experiments config.toml turns on: none when there's no file yet or it has an error, as
-/// with the theme, so the windows open with them before the engine has read the settings.
 /// Whether the board's windows have glass (`[appearance] glass`, glass.rs).
 pub fn glass() -> bool {
-    load().ok().flatten().map_or_else(default_glass, |c| c.appearance.glass)
+    current().map_or_else(|_| default_glass(), |c| c.appearance.glass)
 }
 
 /// Whether keyboard shortcuts show all the time (`[appearance] show_keys`), as the settings in use
@@ -1764,8 +1758,9 @@ pub fn tools() -> ToolDisplay {
     current().map_or_else(|_| ToolDisplay::default(), |c| c.appearance.tools)
 }
 
+/// The experiments turned on: none when there's no file yet or it has an error.
 pub fn experimental() -> ExperimentalCfg {
-    load().ok().flatten().map(|c| c.experimental).unwrap_or_default()
+    current().map(|c| c.experimental).unwrap_or_default()
 }
 
 /// Writes a new config.toml, for the first launch. Returns the text written, or the file's own
@@ -5325,5 +5320,36 @@ rubric = \"Prefer small diffs that reuse existing helpers.\"
         let saved = with_config(text, &edited).unwrap();
         assert!(saved.contains("[experiments.review-bakeoff]"), "{saved}");
         assert_eq!(parse(&saved).unwrap().experiments.get("review-bakeoff"), Some(preset));
+    }
+
+    #[test]
+    fn from_text_folds_all_legacy_sections_in_one_document_pass() {
+        let text = "\
+[reviews]
+auto_approve = true
+[[reviews.reviewers]]
+account = \"codex\"
+model = \"gpt-5\"
+
+[jev]
+emblems = true
+quick_panel = true
+model = \"jev-custom\"
+
+[experimental]
+glass = false
+";
+        let cfg = from_text(text).unwrap();
+        assert_eq!(cfg.reviews.account, "codex");
+        assert_eq!(cfg.reviews.model, "gpt-5");
+        assert!(cfg.reviews.reviewers.is_empty());
+        assert_eq!(cfg.reviews.submit, ReviewSubmit::Approve);
+        assert!(!cfg.reviews.auto_approve);
+        assert_eq!(cfg.emblems.kind, EmblemKind::Emoji);
+        assert!(cfg.decisions.quick_panel);
+        assert_eq!(cfg.decisions.models.len(), 1);
+        assert_eq!(cfg.decisions.models[0].model, "jev-custom");
+        assert!(!cfg.appearance.glass);
+        assert!(!cfg.experimental.glass);
     }
 }

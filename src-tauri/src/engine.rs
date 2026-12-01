@@ -317,15 +317,19 @@ pub enum Msg {
 /// and experiments config.toml has, so windows open in them. The app's copy starts from it too, until
 /// the server's first board comes (view.rs).
 pub fn starting_board() -> Board {
-    let shortcuts = config::shortcuts();
+    starting_board_from(config::current().unwrap_or_default())
+}
+
+fn starting_board_from(cfg: Config) -> Board {
+    let shortcuts = cfg.shortcuts_in_use();
     Board {
         loading: true,
-        theme: config::theme(),
-        zoom: config::zoom(),
-        glass: config::glass(),
-        show_keys: config::show_keys(),
-        tools: config::tools(),
-        experimental: config::experimental(),
+        theme: cfg.appearance.theme,
+        zoom: cfg.appearance.zoom,
+        glass: cfg.appearance.glass,
+        show_keys: cfg.appearance.show_keys,
+        tools: cfg.appearance.tools,
+        experimental: cfg.experimental,
         quick_shortcut: shortcuts.quick_panel,
         chat_shortcut: shortcuts.chat,
         waiting_shortcut: shortcuts.waiting,
@@ -1712,5 +1716,25 @@ mod tests {
             e.apply_fs(paths.clone());
         }
         eprintln!("fs batch of {} paths {:.1} ms, over {batches} runs", paths.len(), ms(t) / batches as f64);
+    }
+
+    #[test]
+    fn starting_board_reads_all_appearance_and_shortcut_fields_from_one_config() {
+        use super::*;
+        let mut cfg = Config::default();
+        cfg.appearance.theme = config::Theme::Dark;
+        cfg.appearance.zoom = 110;
+        cfg.appearance.glass = false;
+        cfg.appearance.show_keys = true;
+        cfg.experimental.voice = true;
+        cfg.shortcuts.quick_panel = "Ctrl+Shift+K".into();
+        let b = starting_board_from(cfg);
+        assert!(b.loading);
+        assert_eq!(b.theme, config::Theme::Dark);
+        assert_eq!(b.zoom, 110);
+        assert!(!b.glass);
+        assert!(b.show_keys);
+        assert!(b.experimental.voice);
+        assert_eq!(b.quick_shortcut, "Ctrl+Shift+K");
     }
 }
