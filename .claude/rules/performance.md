@@ -36,7 +36,10 @@ paths:
   watcher leaves out a wait a menu was open in (lib.rs `MENU_LOOP`, perf.rs `Modal`). Before
   2026-12-01 it didn't, and a sample whose main thread is in `-[NSMenu
   popUpMenuPositioningItem:…]` is a menu held open, not a stall. The menu bar's menus run such a
-  loop too and aren't left out.
+  loop too and aren't left out. A server asked to become a new build that hasn't come back
+  after 15 s and 45 s is read the same way, the perf log on or off: `ps -M`'s thread states (`U`
+  is a wait in the kernel) and `sample`'s stacks, into `stalls/handover-<time>.txt`, the last 10
+  kept, each named in `server.log` (perf.rs `sample_handover`).
 - `node scripts/perf-summary.mjs` sums up the app's latest run (its header has the options). A
   window that can't be seen holds pushes and renders the latest when it's shown, so its push
   times are for boards someone saw. A window still counted as shown while the display sleeps

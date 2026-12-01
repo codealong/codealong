@@ -5,7 +5,8 @@
 //! of the repos: `took`), and what each window reports through `perf_mark`. Every line carries the
 //! wall-clock time and the one-minute load average, so a slow moment can be matched to what
 //! the Mac was doing. A main thread stuck for a second is sampled while it's stuck
-//! (`sample_stall`), into `stalls/` beside the log. Off, nothing here costs more than an atomic
+//! (`sample_stall`), into `stalls/` beside the log, and so is a server slow to become a new build
+//! (`sample_handover`), that one with the log off too. Off, nothing here costs more than an atomic
 //! load. The log is cut as it passes `CUT_AT` (`keep_bounded`).
 
 use std::collections::HashMap;
@@ -243,15 +244,99 @@ pub fn sample_stall(why: String) {
             (None, Ok(_)) => "the sample has no main thread".to_string(),
         };
         log(&format!("{why}: {found}; every thread in stalls/{name}"));
-        prune_stalls(&dir);
+        prune(&dir, "stall-", KEEP_STALLS);
     });
 }
 
-fn prune_stalls(dir: &std::path::Path) {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("stall-"))).collect();
+/// Reports of a server slow to become a new build kept; the oldest go as new ones come.
+const KEEP_HANDOVERS: usize = 10;
+
+/// How long a read of a stuck server's threads may take: `sample` symbolicates after it samples,
+/// which takes a while at the loads hand-overs have got stuck under.
+const HANDOVER_READ_WAIT: Duration = Duration::from_secs(120);
+
+/// Records what a server asked to become a new build in place (serve.rs `hand_over_from`) is
+/// doing while it takes far longer than one does, `why` saying how long: each of its threads'
+/// state, and on macOS what each was running, into `stalls/handover-<time>.txt`, and a line in
+/// the server's log (and this one) saying where. Whether or not the perf log is on, since a slow
+/// one is rare and can't be read once it's over; off the calling thread, since a process held up
+/// in the kernel may hold up what reads it. On 2026-12-01 one sat in its exec for some 150 s,
+/// where they take 0.3 to 7 s, and launchd couldn't end it, which only a wait in the kernel holds
+/// out against; nothing said what it waited on.
+pub fn sample_handover(pid: u32, why: String) {
+    std::thread::spawn(move || {
+        let dir = stalls_dir();
+        let file = handover_report(pid, &why, &dir, &file_stamp());
+        let line = format!("{why}: what its threads were doing is in {}", crate::util::tilde(&file));
+        append_line(&crate::os::background::log_path(), &format!("{} {line}", stamp()));
+        log(&line);
+        prune(&dir, "handover-", KEEP_HANDOVERS);
+    });
+}
+
+/// Writes what reading `pid`'s threads found (`thread_readers`), under `why` and the time, into
+/// `handover-<file_stamp>.txt` in `dir`, and says where.
+fn handover_report(pid: u32, why: &str, dir: &Path, file_stamp: &str) -> PathBuf {
+    let _ = std::fs::create_dir_all(dir);
+    let file = dir.join(format!("handover-{file_stamp}.txt"));
+    let sampled = dir.join(format!("handover-{file_stamp}.sample"));
+    let mut text = format!("{why}, at {}.\n", stamp());
+    let readers = thread_readers(crate::os::current(), pid, &sampled);
+    if readers.is_empty() {
+        // Windows can't replace a running program in place, so no server there is asked to.
+        text.push_str("Nothing here reads what a process's threads are doing.\n");
+    }
+    for (program, args) in readers {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        text.push_str(&format!("\n$ {program} {}\n", args.join(" ")));
+        match crate::procs::run(program, &args, None, HANDOVER_READ_WAIT) {
+            Ok(out) => text.push_str(&out),
+            Err(e) => text.push_str(&format!("It failed: {e:#}\n")),
+        }
+        // `sample` writes its report to the file it's given.
+        if let Ok(report) = std::fs::read_to_string(&sampled) {
+            text.push_str(&report);
+            let _ = std::fs::remove_file(&sampled);
+        }
+    }
+    if let Err(e) = std::fs::write(&file, text) {
+        eprintln!("Couldn't write {}: {e}", file.display());
+    }
+    file
+}
+
+/// What's run, in turn, to read what a process's threads are doing: each one's state (`U` in
+/// macOS's `ps -M`, `D` in Linux's, is a wait in the kernel, which no signal ends; Linux's
+/// `wchan` names the kernel's function it waits in), and on macOS each one's stack, from
+/// `sample`, into `sampled`.
+fn thread_readers(os: crate::os::Os, pid: u32, sampled: &Path) -> Vec<(&'static str, Vec<String>)> {
+    let pid = pid.to_string();
+    match os {
+        crate::os::Os::MacOs => vec![
+            ("/bin/ps", vec!["-M".into(), "-p".into(), pid.clone()]),
+            ("/usr/bin/sample", vec![pid, "2".into(), "5".into(), "-mayDie".into(), "-file".into(), sampled.to_string_lossy().into_owned()]),
+        ],
+        crate::os::Os::Linux => vec![("/bin/ps", vec!["-L".into(), "-o".into(), "tid,stat,wchan:32,comm".into(), "-p".into(), pid])],
+        crate::os::Os::Windows => Vec::new(),
+    }
+}
+
+/// Appends one line to a log another process writes too, in one write.
+fn append_line(path: &Path, line: &str) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+/// Keeps the last `keep` of the files in `dir` whose names start with `prefix`.
+fn prune(dir: &Path, prefix: &str, keep: usize) {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(prefix))).collect();
     // Their names start with the time, so they sort oldest first.
     files.sort();
-    for old in files.iter().take(files.len().saturating_sub(KEEP_STALLS)) {
+    for old in files.iter().take(files.len().saturating_sub(keep)) {
         let _ = std::fs::remove_file(old);
     }
 }
@@ -579,6 +664,62 @@ Total number in stack (recursive counted multiple, when >=5):
         let d = main_thread_path(idle).unwrap().describe();
         assert!(d.starts_with("100% of 200 samples in mach_msg2_trap < _BlockUntilNextEventMatchingListInMode"), "{d}");
         assert!(d.ends_with("(waiting in its event loop)"), "{d}");
+    }
+
+    /// A stuck server's report on macOS: its threads' states from `ps -M`, then `sample`'s
+    /// stacks, which it wrote to the file it was given, taken into the report and that file gone.
+    #[test]
+    fn a_stuck_servers_report_has_its_threads_states_and_stacks() {
+        let dir = crate::fixtures::scratch("handover-report");
+        let ran = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let log = ran.clone();
+        crate::procs::stand_in::set(Some(Box::new(move |program, args, _, _| {
+            log.borrow_mut().push(format!("{program} {}", args.join(" ")));
+            if program.ends_with("sample") {
+                let file = args.iter().skip_while(|a| **a != "-file").nth(1).expect("a file to write to");
+                std::fs::write(file, "Call graph:\n    200 Thread_1: peers-feeder\n    + 200 __posix_spawn\n").unwrap();
+                return Ok("Sampling process 981 for 2 seconds\n".into());
+            }
+            Ok("USER PID STAT\nme   981 U\n".into())
+        })));
+        let file = crate::os::as_if(crate::os::Os::MacOs, || handover_report(981, "Codealong's server (pid 981) hadn't become this build 15 s after it was asked", &dir, "2026-12-01-103117"));
+        crate::procs::stand_in::set(None);
+        assert_eq!(file, dir.join("handover-2026-12-01-103117.txt"));
+        let sampled = dir.join("handover-2026-12-01-103117.sample");
+        assert_eq!(*ran.borrow(), vec!["/bin/ps -M -p 981".to_string(), format!("/usr/bin/sample 981 2 5 -mayDie -file {}", sampled.display())]);
+        let report = std::fs::read_to_string(&file).unwrap();
+        assert!(report.starts_with("Codealong's server (pid 981) hadn't become this build 15 s after it was asked, at "), "{report}");
+        assert!(report.contains("\n$ /bin/ps -M -p 981\nUSER PID STAT\nme   981 U\n"), "{report}");
+        assert!(report.contains("+ 200 __posix_spawn"), "sample's stacks are in it: {report}");
+        assert!(!sampled.exists(), "sample's own file is taken into the report");
+    }
+
+    /// Linux has no `sample`: its `ps` says each thread's state and the kernel's function it
+    /// waits in. Windows asks no server to become a new build, and reads nothing.
+    #[test]
+    fn other_systems_read_what_they_can_of_a_stuck_server() {
+        let sampled = Path::new("/tmp/x.sample");
+        assert_eq!(thread_readers(crate::os::Os::Linux, 981, sampled), vec![("/bin/ps", ["-L", "-o", "tid,stat,wchan:32,comm", "-p", "981"].map(String::from).to_vec())]);
+        assert!(thread_readers(crate::os::Os::Windows, 981, sampled).is_empty());
+        // A read that fails says so in the report rather than leaving it out.
+        let dir = crate::fixtures::scratch("handover-failed");
+        crate::procs::stand_in::set(Some(Box::new(|_, _, _, _| Err(anyhow::anyhow!("ps timed out")))));
+        let file = crate::os::as_if(crate::os::Os::Linux, || handover_report(981, "slow", &dir, "t"));
+        crate::procs::stand_in::set(None);
+        assert!(std::fs::read_to_string(file).unwrap().contains("It failed: ps timed out"));
+    }
+
+    /// Each kind of report keeps its own last few, and leaves the other's be.
+    #[test]
+    fn pruning_keeps_each_kinds_last_few() {
+        let dir = crate::fixtures::scratch("prune-stalls");
+        for name in ["stall-1.txt", "stall-2.txt", "handover-1.txt", "handover-2.txt", "handover-3.txt"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        prune(&dir, "handover-", 2);
+        let mut left: Vec<String> = std::fs::read_dir(&*dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["handover-2.txt", "handover-3.txt", "stall-1.txt", "stall-2.txt"]);
     }
 
     /// Samples this test process with the real `sample` and reads its main thread back, so the

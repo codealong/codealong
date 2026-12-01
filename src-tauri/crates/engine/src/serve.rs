@@ -547,7 +547,9 @@ fn hand_over_from(s: &Status) -> Option<Status> {
     eprintln!("Codealong's server (pid {}) becomes this build, handing its terminals over.", s.pid);
     // Its apps quit first, then each terminal is handed over once what it read and what it was
     // writing are in (terminals.rs `hand_over`): seconds at most on a busy Mac.
-    let until = Instant::now() + HAND_OVER_WAIT;
+    let asked = Instant::now();
+    let until = asked + HAND_OVER_WAIT;
+    let mut sampled = 0;
     while Instant::now() < until {
         if let Some(now) = running_within(Duration::from_secs(2)).filter(|n| n.pid == s.pid && n.engine.as_deref() == Some(ENGINE)) {
             return Some(now);
@@ -555,9 +557,23 @@ fn hand_over_from(s: &Status) -> Option<Status> {
         if !crate::procs::pid_alive(s.pid) {
             return None;
         }
+        if let Some(at) = hand_over_sample_due(asked.elapsed(), sampled) {
+            sampled += 1;
+            perf::sample_handover(s.pid, format!("Codealong's server (pid {}) hadn't become this build {} s after it was asked", s.pid, at.as_secs()));
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
     None
+}
+
+/// When a server slow to become this build has what its threads are doing recorded (perf.rs
+/// `sample_handover`): well past the 0.3 to 7 s one takes, and again before `HAND_OVER_WAIT` gives
+/// up on it, to show whether it moved.
+const HAND_OVER_SAMPLES: [Duration; 2] = [Duration::from_secs(15), Duration::from_secs(45)];
+
+/// The mark of `HAND_OVER_SAMPLES` due once a hand-over has `waited`, with `taken` of them taken.
+fn hand_over_sample_due(waited: Duration, taken: usize) -> Option<Duration> {
+    HAND_OVER_SAMPLES.get(taken).copied().filter(|at| waited >= *at)
 }
 
 /// Keeps, for the life of the process, the lock one server for a folder of Codealong's files holds
@@ -772,6 +788,21 @@ mod tests {
     #[test]
     fn a_server_that_worked_ends_in_an_error_and_one_that_never_started_ends_done() {
         assert_eq!((last_exit(true), last_exit(false)), (70, 0));
+    }
+
+    /// A hand-over that hasn't come back is recorded once it's well past what one takes, and
+    /// again later, each mark once, and never before.
+    #[test]
+    fn a_slow_hand_over_is_recorded_at_each_mark_once() {
+        let s = Duration::from_secs;
+        assert_eq!(hand_over_sample_due(s(7), 0), None, "within what a hand-over takes");
+        assert_eq!(hand_over_sample_due(s(15), 0), Some(s(15)));
+        assert_eq!(hand_over_sample_due(s(20), 1), None, "the first taken, the second not yet due");
+        assert_eq!(hand_over_sample_due(s(45), 1), Some(s(45)));
+        assert_eq!(hand_over_sample_due(s(59), 2), None, "both taken");
+        // A wait that got past both marks between looks takes the first, then the second.
+        assert_eq!(hand_over_sample_due(s(50), 0), Some(s(15)));
+        assert!(HAND_OVER_SAMPLES.iter().all(|at| *at < HAND_OVER_WAIT), "each before the app gives up on it");
     }
 
     /// An app keeps a server only when it's this build's: its binary and its engine.
