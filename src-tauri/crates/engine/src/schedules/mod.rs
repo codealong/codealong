@@ -1170,10 +1170,25 @@ pub fn checkout_for(s: &Schedule, was: Option<&Schedule>, board: Option<&Board>)
     }
 }
 
+/// What `apply_op` came to, serialized in the exact untagged shape the Schedules view and
+/// `codealong schedule --json` expect.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum OpResult {
+    /// `Op::Save` and `Op::Pause`.
+    Schedule(Schedule),
+    /// `Op::Remove`.
+    Removed { removed: String },
+    /// `Op::Run`, `Op::Fresh` and `Op::Fire`.
+    Fired(Fired),
+    /// `Op::Orchestrate`.
+    Orchestrated { schedule: Schedule, added: bool },
+}
+
 /// Makes a change to the schedules. `by` is the session whose agent asked, from the command: a
 /// schedule it adds is its own. `board` says which worktree its folder is (`checkout_for`). What
 /// the change came to, for its window or command to show.
-pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<serde_json::Value> {
+pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<OpResult> {
     let found = |file: &File, id: &str| -> Result<String> {
         match file.find(id) {
             Some(s) => Ok(s.id.clone()),
@@ -1229,7 +1244,7 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
                 }
                 Ok(schedule)
             })?;
-            serde_json::to_value(saved)?
+            OpResult::Schedule(saved)
         }
         Op::Remove { id } => {
             let removed = change(|file| {
@@ -1245,7 +1260,7 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
                 r.of.remove(&removed);
                 r.fired.retain(|f| f.schedule != removed);
             })?;
-            serde_json::json!({ "removed": removed })
+            OpResult::Removed { removed }
         }
         Op::Pause { id, paused } => {
             // Resuming notes where its times go on from before it's let run, so the scheduler,
@@ -1266,19 +1281,19 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
                 s.updated_at = now;
                 Ok(s.clone())
             })?;
-            serde_json::to_value(s)?
+            OpResult::Schedule(s)
         }
         Op::Run { id } => {
             let id = found(&load()?, &id)?;
             let asked = Fired { id: fired_id(), schedule: id, at: now, by_hand: true, ..Fired::default() };
             change_runs(|r| r.fired.push(asked.clone()))?;
-            serde_json::to_value(asked)?
+            OpResult::Fired(asked)
         }
         Op::Fresh { id } => {
             let id = found(&load()?, &id)?;
             let asked = Fired { id: fired_id(), schedule: id, at: now, by_hand: true, fresh: true, ..Fired::default() };
             change_runs(|r| r.fired.push(asked.clone()))?;
-            serde_json::to_value(asked)?
+            OpResult::Fired(asked)
         }
         Op::Fire { id, key, title, text } => {
             let id = found(&load()?, &id)?;
@@ -1294,7 +1309,7 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
             if ran {
                 bail!("It has run for {key} already, or is about to.");
             }
-            serde_json::to_value(asked)?
+            OpResult::Fired(asked)
         }
         Op::Orchestrate { project, account, model, send, start } => {
             // As Settings › Projects spells it, so it's listed under that project.
@@ -1304,7 +1319,7 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
                 o.start = start.unwrap_or(o.start);
             };
             let file = load()?;
-            let (schedule, started) = match orchestrate::find(&file, &scope).cloned() {
+            let (schedule, added) = match orchestrate::find(&file, &scope).cloned() {
                 Some(mut s) => {
                     let was = s.clone();
                     s.paused = false;
@@ -1328,11 +1343,15 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
                     if let Some(o) = fresh.orchestrates.as_mut() {
                         may(o);
                     }
-                    (serde_json::from_value(apply_op(Op::Save { schedule: fresh }, None, board, cfg, now, zone)?)?, true)
+                    let saved = match apply_op(Op::Save { schedule: fresh }, None, board, cfg, now, zone)? {
+                        OpResult::Schedule(s) => s,
+                        _ => unreachable!("Op::Save always yields OpResult::Schedule"),
+                    };
+                    (saved, true)
                 }
             };
             apply_op(Op::Run { id: schedule.id.clone() }, None, board, cfg, now, zone)?;
-            serde_json::json!({ "schedule": schedule, "added": started })
+            OpResult::Orchestrated { schedule, added }
         }
     };
     runner::poke();

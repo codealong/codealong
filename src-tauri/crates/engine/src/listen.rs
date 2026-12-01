@@ -1045,15 +1045,25 @@ pub fn refusal(refused: ear::Refused) -> anyhow::Error {
     }
 }
 
+/// What this Mac can hear with, the apps that record or play now, and where your calendar stands
+/// (`hearing`).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HearingStatus {
+    pub status: ear::Status,
+    pub apps: Vec<ear::App>,
+    pub calendar: crate::meetings::Status,
+}
+
 /// What this Mac can hear with (ear.rs `status`), and the apps that record or play now. Asked
 /// of the server, which is what does the hearing: whether macOS lets the microphone be used, or
 /// what the Mac plays be heard, is answered for whoever asks, and a command's shell isn't
 /// Codealong. Asks the person nothing.
-pub fn hearing(cfg: &crate::config::Config) -> serde_json::Value {
+pub fn hearing(cfg: &crate::config::Config) -> HearingStatus {
     let status = ear::status(&cfg.voice.locale);
     let apps = if status.available { ear::apps().unwrap_or_default() } else { Vec::new() };
     // With where your calendar stands, as the meetings' thread last read it (meetings.rs).
-    serde_json::json!({ "status": status, "apps": apps, "calendar": crate::meetings::status(cfg) })
+    HearingStatus { status, apps, calendar: crate::meetings::status(cfg) }
 }
 
 /// That voice is turned on, or the words that say where to turn it on.

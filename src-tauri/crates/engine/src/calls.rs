@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, autoreview, boards, config, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, autoreview, boards, config, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
 
 /// What a call runs with: the server's engine, your other devices, and the automatic reviewer.
 #[derive(Clone)]
@@ -63,6 +63,19 @@ fn shown_at(v: Value) -> Option<i64> {
     v.as_i64()
 }
 
+/// What marking a session done came to (`actions.rs` `done`), for the window that asked: the
+/// cross-device `api::Done` outcome plus the board timestamp that shows it on this device.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DoneOutcome {
+    #[serde(flatten)]
+    pub inner: api::Done,
+    /// The time of the board that shows it archived here; none when nothing moved yet or the
+    /// session is on another device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+}
+
 /// What the merge box's act did, for the window that asked.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,7 +87,7 @@ pub struct MergeDone {
     /// Merge and done…: what marking its session done said (actions.rs `done`), or why that
     /// wasn't done (`done_error`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    done: Option<Value>,
+    done: Option<DoneOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     done_error: Option<String>,
 }
@@ -137,8 +150,8 @@ calls! {
     /// archived (`actions::done`). `stop` ends work under way too; `end_helpers` and
     /// `keep_helpers` are what you chose for its helpers whose work isn't over. Returns whether
     /// it was done, what happened in a sentence, and the time of the board that shows it.
-    fn session_done(c, key: String, stop: bool, end_helpers: Vec<String>, keep_helpers: Vec<String>) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_DONE, &key, actions::params::Done { stop, end_helpers, keep_helpers, ..Default::default() })
+    fn session_done(c, key: String, stop: bool, end_helpers: Vec<String>, keep_helpers: Vec<String>) -> Result<DoneOutcome, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_DONE, &key, actions::params::Done { stop, end_helpers, keep_helpers, ..Default::default() })?)
     }
 
     /// Marks sessions seen, each on the device it's on: its status changes there, and so on every
@@ -265,8 +278,8 @@ calls! {
 
     /// Removes a worktree when nothing in it would be lost, or with `dry_run` says whether it can
     /// go and what would run (cleanup.rs), on the device it's on.
-    fn remove_worktree(c, lane_id: String, dry_run: bool) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::WORKTREE_REMOVE, &lane_id, api::params::Remove { dry_run, ..Default::default() })
+    fn remove_worktree(c, lane_id: String, dry_run: bool) -> Result<api::Removal, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::WORKTREE_REMOVE, &lane_id, api::params::Remove { dry_run, ..Default::default() })?)
     }
 
     fn set_pinned_worktrees(c, ids: Vec<String>) -> Result<(), String> {
@@ -297,8 +310,8 @@ calls! {
 
     /// A page of a session's conversation, from its own record (transcript.rs): the newest when
     /// `before` is none, else what came before it.
-    fn session_page(c, key: String, before: Option<u64>) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_PAGE, &key, actions::params::Page { before, ..Default::default() })
+    fn session_page(c, key: String, before: Option<u64>) -> Result<transcript::WirePage, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_PAGE, &key, actions::params::Page { before, ..Default::default() })?)
     }
 
     /// The terminal tab a session shown in a window runs in, for Improve Codealong to picture
@@ -310,8 +323,8 @@ calls! {
 
     /// What a session waiting on you wants to do, when it's a tool call Codealong can answer for
     /// it (`harness::Adapter::pending`).
-    fn session_pending(c, key: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_PENDING, &key, actions::params::Session::default())
+    fn session_pending(c, key: String) -> Result<Option<api::Pending>, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_PENDING, &key, actions::params::Session::default())?)
     }
 
     /// The skills a session in each of `folders` could be asked to run by name, and each of
@@ -323,13 +336,13 @@ calls! {
 
     /// The skills a session could be asked to run by name, for its reply box's `/` list, read on
     /// the device it runs on (`api::SESSION_SKILLS`).
-    fn session_skills(c, key: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_SKILLS, &key, actions::params::Session::default())
+    fn session_skills(c, key: String) -> Result<skills::Listed, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_SKILLS, &key, actions::params::Session::default())?)
     }
 
     /// How a message sent to a session would reach it, for its box's placeholder (send.rs `way_in`).
-    fn session_way(c, key: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_WAY, &key, actions::params::Session::default())
+    fn session_way(c, key: String) -> Result<Option<api::Way>, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_WAY, &key, actions::params::Session::default())?)
     }
 
     /// How a command of yours led by `!` would reach a session to run in its own shell, for what
@@ -349,8 +362,8 @@ calls! {
     }
 
     /// What a session said and did after `after`, as it goes on.
-    fn session_newer(c, key: String, after: u64) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_NEWER, &key, actions::params::Newer { after, ..Default::default() })
+    fn session_newer(c, key: String, after: u64) -> Result<transcript::WirePage, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_NEWER, &key, actions::params::Newer { after, ..Default::default() })?)
     }
 
     /// The reply a session is writing that its record doesn't have yet (actions.rs `stream`), for
@@ -388,42 +401,42 @@ calls! {
     }
 
     /// Takes a message a session's harness holds until its turn ends out of what it holds.
-    fn session_unqueue(c, key: String, id: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_UNQUEUE, &key, actions::params::Steer { id, ..Default::default() })
+    fn session_unqueue(c, key: String, id: String) -> Result<api::Unqueued, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_UNQUEUE, &key, actions::params::Steer { id, ..Default::default() })?)
     }
 
     /// Sends a prompt to a session that's already going, where it runs (send.rs); `now` sends it
     /// into the turn it's taking at once (Send now). Only Codealong's windows call this, so what
     /// it sends is what you typed.
-    fn send_to_session(c, key: String, text: String, now: Option<bool>) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_SEND, &key, actions::params::Send { text, now: now.unwrap_or(false), ..Default::default() })
+    fn send_to_session(c, key: String, text: String, now: Option<bool>) -> Result<api::Sent, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_SEND, &key, actions::params::Send { text, now: now.unwrap_or(false), ..Default::default() })?)
     }
 
     /// Goes on with a session that isn't running where `resume` says (`start::resume`), on
     /// `prompt` when there's one, answering how it went as a send does.
-    fn resume_session(c, key: String, resume: start::ResumeIn, prompt: Option<String>) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_RESUME, &key, actions::params::Resume { resume, prompt: prompt.unwrap_or_default(), ..Default::default() })
+    fn resume_session(c, key: String, resume: start::ResumeIn, prompt: Option<String>) -> Result<api::Sent, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_RESUME, &key, actions::params::Resume { resume, prompt: prompt.unwrap_or_default(), ..Default::default() })?)
     }
 
     /// Moves a session to another place (`start::switch_place`): releasing Codealong or closing
     /// its terminal/background job and resuming it at `place`.
-    fn switch_session_place(c, key: String, place: start::Place) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, actions::SWITCH_PLACE, &key, actions::params::Place { place })
+    fn switch_session_place(c, key: String, place: start::Place) -> Result<api::Sent, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, actions::SWITCH_PLACE, &key, actions::params::Place { place })?)
     }
 
     /// Switches a running session to another of its account's models, for that session alone.
-    fn switch_session_model(c, key: String, model: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_MODEL, &key, actions::params::Model { model, ..Default::default() })
+    fn switch_session_model(c, key: String, model: String) -> Result<String, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_MODEL, &key, actions::params::Model { model, ..Default::default() })?)
     }
 
     /// Switches a running session to another of its account's effort levels.
-    fn switch_session_effort(c, key: String, effort: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_EFFORT, &key, actions::params::Effort { effort, ..Default::default() })
+    fn switch_session_effort(c, key: String, effort: String) -> Result<String, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_EFFORT, &key, actions::params::Effort { effort, ..Default::default() })?)
     }
 
     /// Switches a session Codealong runs to another of the modes its agent offers.
-    fn switch_session_mode(c, key: String, mode: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SESSION_MODE, &key, actions::params::Mode { mode, ..Default::default() })
+    fn switch_session_mode(c, key: String, mode: String) -> Result<api::ModeSwitched, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_MODE, &key, actions::params::Mode { mode, ..Default::default() })?)
     }
 
     /// What Jev suggests for a todo being written: its project, labels and the todos it waits on
@@ -540,7 +553,7 @@ calls! {
             None
         };
         let (done, done_error) = match done {
-            Some(key) if acted.merged => match actions::run(&c.engine, &c.peers, api::SESSION_DONE, &key, actions::params::Done { stop: true, end_helpers: end_helpers.unwrap_or_default(), keep_helpers: keep_helpers.unwrap_or_default(), ..Default::default() }) {
+            Some(key) if acted.merged => match actions::run(&c.engine, &c.peers, api::SESSION_DONE, &key, actions::params::Done { stop: true, end_helpers: end_helpers.unwrap_or_default(), keep_helpers: keep_helpers.unwrap_or_default(), ..Default::default() }).and_then(actions::typed) {
                 Ok(answer) => (Some(answer), None),
                 Err(e) => (None, Some(e)),
             },
@@ -846,18 +859,18 @@ calls! {
 
     /// Asks something about a session on the side (side.rs). Returns the side conversation with
     /// the question in it; the answer comes as `side` events.
-    fn side_ask(c, key: String, text: String, from: Option<String>, seen: Option<bool>) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SIDE_ASK, &key, actions::params::Side { text, from, seen: seen.unwrap_or(false), ..Default::default() })
+    fn side_ask(c, key: String, text: String, from: Option<String>, seen: Option<bool>) -> Result<api::Side, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_ASK, &key, actions::params::Side { text, from, seen: seen.unwrap_or(false), ..Default::default() })?)
     }
 
     /// A session's side conversation, for a window that starts showing the session.
-    fn side_get(c, key: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SIDE_GET, &key, actions::params::Session::default())
+    fn side_get(c, key: String) -> Result<Option<api::Side>, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_GET, &key, actions::params::Session::default())?)
     }
 
     /// The side conversations kept for a session, the latest first.
-    fn side_past(c, key: String) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, api::SIDE_PAST, &key, actions::params::Session::default())
+    fn side_past(c, key: String) -> Result<Vec<api::SideKept>, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, api::SIDE_PAST, &key, actions::params::Session::default())?)
     }
 
     /// Forgets one of a session's kept side conversations, on its device.
@@ -961,8 +974,8 @@ calls! {
 
     /// Has a session listen (listen.rs) to what `ask` names, or with `on` false ends its
     /// listening: the listening as it is now.
-    fn listen(c, key: String, on: bool, ask: Option<crate::listen::Ask>) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, actions::LISTEN, &key, actions::params::Listen { on, ask: ask.unwrap_or_default() })
+    fn listen(c, key: String, on: bool, ask: Option<crate::listen::Ask>) -> Result<crate::listen::Listening, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, actions::LISTEN, &key, actions::params::Listen { on, ask: ask.unwrap_or_default() })?)
     }
 
     /// Where a session's listening stands (listen.rs `tail`): the listening, what its session
@@ -974,22 +987,22 @@ calls! {
 
     /// What this Mac can hear with (ear.rs `status`), and the apps that record or play now, for
     /// the window that sets a listening up. Nothing here asks the person for anything.
-    fn hearing(c) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, actions::HEARING, "", Value::Null)
+    fn hearing(c) -> Result<crate::listen::HearingStatus, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, actions::HEARING, "", Value::Null)?)
     }
 
     /// Takes the meeting on offer (meetings.rs), by its id, with a session that listens as
     /// `role`, or with `take` false passes on it. It answers once the session is hearing.
-    fn meeting(c, id: String, take: bool, role: Option<crate::listen::Role>) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, actions::MEETING, "", actions::params::Meeting { id, take, role: role.unwrap_or_default() })
+    fn meeting(c, id: String, take: bool, role: Option<crate::listen::Role>) -> Result<Option<crate::listen::Listening>, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, actions::MEETING, "", actions::params::Meeting { id, take, role: role.unwrap_or_default() })?)
     }
 
     /// Listen now (meetings.rs `now`): Codealong hears a meeting from this moment, with a session
     /// started for it in `lane` (a chat of its own when that's empty). `meeting` is the one in
     /// your calendar it is, when it's one; `ask` what to hear and make of it. It answers once the
     /// session has the listening.
-    fn listen_now(c, meeting: Option<String>, lane: Option<String>, ask: Option<crate::listen::Ask>) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, actions::LISTEN_NOW, "", actions::params::ListenNow { meeting, lane: lane.unwrap_or_default(), ask: ask.unwrap_or_default() })
+    fn listen_now(c, meeting: Option<String>, lane: Option<String>, ask: Option<crate::listen::Ask>) -> Result<crate::listen::Listening, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, actions::LISTEN_NOW, "", actions::params::ListenNow { meeting, lane: lane.unwrap_or_default(), ask: ask.unwrap_or_default() })?)
     }
 
     /// Your meetings, the latest first (meetings.rs `yours`): the folders that say which meeting
@@ -1014,8 +1027,8 @@ calls! {
 
     /// Has macOS ask whether Codealong may read your calendar, when it hasn't yet, and says where
     /// the calendar stands (meetings.rs `Status`). It waits on your answer.
-    fn calendar_access(c) -> Result<Value, String> {
-        actions::run(&c.engine, &c.peers, actions::CALENDAR, "", Value::Null)
+    fn calendar_access(c) -> Result<crate::meetings::Status, String> {
+        actions::typed(actions::run(&c.engine, &c.peers, actions::CALENDAR, "", Value::Null)?)
     }
 
     /// The session to talk to as your orchestrator (board.rs `orchestrator`): its key and title,
@@ -1031,7 +1044,7 @@ calls! {
     }
 
     /// A change to the schedules (schedules/mod.rs `Op`): what it came to.
-    fn schedule_op(c, op: schedules::Op) -> Result<Value, String> {
+    fn schedule_op(c, op: schedules::Op) -> Result<schedules::OpResult, String> {
         let cfg = config::current().map_err(words)?;
         let board = c.engine.board();
         schedules::apply_op(op, None, Some(&board), &cfg, util::now_ms(), &schedules::rule::Local).map_err(words)
@@ -1088,5 +1101,43 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), NAMES.len());
+    }
+
+    #[test]
+    fn typed_call_outcomes_match_wire_json_shapes() {
+        // DoneOutcome flattens api::Done and keeps optional board timestamp `at`.
+        let with_at: DoneOutcome = serde_json::from_value(serde_json::json!({ "done": true, "message": "Done.", "noted": false, "at": 42 })).unwrap();
+        assert_eq!(serde_json::to_value(&with_at).unwrap(), serde_json::json!({ "done": true, "message": "Done.", "noted": false, "at": 42 }));
+        let without_at: DoneOutcome = serde_json::from_value(serde_json::json!({ "done": false, "message": "Busy.", "at": null })).unwrap();
+        assert_eq!(without_at.at, None);
+        assert_eq!(serde_json::to_value(&without_at).unwrap(), serde_json::json!({ "done": false, "message": "Busy.", "noted": false }));
+
+        // listen::HearingStatus carries status, apps, and calendar at top level.
+        let hearing = crate::listen::HearingStatus::default();
+        let hearing_json = serde_json::to_value(&hearing).unwrap();
+        assert!(hearing_json.get("status").is_some() && hearing_json.get("apps").is_some() && hearing_json.get("calendar").is_some(), "{hearing_json}");
+        assert_eq!(serde_json::from_value::<crate::listen::HearingStatus>(hearing_json).unwrap(), hearing);
+
+        // schedules::OpResult serializes untagged, matching every variant's legacy wire shape.
+        let removed = serde_json::to_value(schedules::OpResult::Removed { removed: "s1".into() }).unwrap();
+        assert_eq!(removed, serde_json::json!({ "removed": "s1" }));
+        let sched = schedules::Schedule { id: "s1".into(), name: "Daily".into(), ..schedules::Schedule::default() };
+        let saved = serde_json::to_value(schedules::OpResult::Schedule(sched.clone())).unwrap();
+        assert_eq!(saved["id"], "s1");
+        assert_eq!(saved["name"], "Daily");
+        let orch = serde_json::to_value(schedules::OpResult::Orchestrated { schedule: sched, added: true }).unwrap();
+        assert_eq!(orch["added"], true);
+        assert_eq!(orch["schedule"]["id"], "s1");
+        let fired = serde_json::to_value(schedules::OpResult::Fired(schedules::Fired { id: "f1".into(), schedule: "s1".into(), at: 9, ..schedules::Fired::default() })).unwrap();
+        assert_eq!((&fired["id"], &fired["schedule"]), (&serde_json::json!("f1"), &serde_json::json!("s1")));
+
+        // skills::Listed reads older remote payloads missing newer fields like `uses`/`lastUsed`.
+        let listed: skills::Listed = serde_json::from_value(serde_json::json!({
+            "folders": [{ "folder": "/repo", "skills": [{ "name": "review", "description": "Review", "typed": true, "byModel": false, "written": { "claude": "/review" } }] }],
+            "accounts": []
+        }))
+        .unwrap();
+        assert_eq!(listed.folders[0].skills[0].name, "review");
+        assert_eq!(listed.folders[0].skills[0].uses, 0);
     }
 }
