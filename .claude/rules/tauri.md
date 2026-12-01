@@ -29,7 +29,7 @@ read it before changing a command, an event or a menu in `lib.rs`. A bare file n
   `windowWillEnterFullScreen`, before its animation, and clears that before the last resize on
   the way out, so `is_fullscreen` keeps the animation's frames from being noted.
 - A plain JS `listen()` hears events sent to any window, and a window's own `emit` goes to every
-  window: `src/api.ts` (`onWindowEvent`), and `lib.rs` beside the Settings menu's `emit_to`.
+  window: `src/api/core.ts` (`onWindowEvent`), and `lib.rs` beside the Settings menu's `emit_to`.
 - A window's label must be listed in `src-tauri/capabilities/default.json` (a `*` at the end
   matches the rest), or its page's `listen` is refused and it never hears an event (2026-09-30):
   `lib.rs` (`every_window_may_listen_for_events`, whose list a new window's label goes in too).

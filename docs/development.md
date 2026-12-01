@@ -5,13 +5,15 @@ How to build Codealong from source, how it's checked, and where things are in th
 alike: the commands, the conventions, how a change is checked and how it lands. What Codealong
 does, feature by feature, is in the [guide](guide.md).
 
-Codealong is a [Tauri 2](https://tauri.app) app: an engine in Rust (`src-tauri/`) that reads what
-every harness records, watches git and GitHub, and publishes a board, and a React UI (`src/`) that
-draws it in the main window, the floating bar, the quick panel and the rest. The engine runs in
-Codealong's server, a process of its own that the app is a view of (*The server and the app*,
-below). What goes between
-devices is its own crate, codealong-peer (`src-tauri/peer/`), which the
-[iPhone app](https://github.com/codealong/codealong-ios) builds on too.
+Codealong is a [Tauri 2](https://tauri.app) app: a Rust workspace (`src-tauri/`) whose crates
+separate low-level OS/HTTP/storage primitives (`codealong-sys` in `src-tauri/crates/sys/`),
+peer sync (`codealong-peer` in `src-tauri/peer/`, which the
+[iPhone app](https://github.com/codealong/codealong-ios) builds on too), terminal emulation
+(`codealong-vt` in `src-tauri/vt/`), the headless engine/server/CLI/adapters (`codealong-engine`
+in `src-tauri/crates/engine/`), and the Tauri desktop shell (`src-tauri/src/`), paired with a
+React UI (`src/`) that draws the main window, the floating bar, the quick panel and the rest.
+The engine runs in Codealong's server, a process of its own that the app is a view of (*The
+server and the app*, below).
 
 ## Requirements
 
@@ -53,11 +55,11 @@ Applications, so the Dock doesn't show the app as a question mark.
 
 Builds go to `codealong-target` next to the main checkout, one directory shared by every
 checkout and worktree (`.cargo/config.toml`); `scripts/target-dir.sh` prints it and has
-worktrees inside the checkout build there too. The workspace's own crates (`codealong`,
-`codealong-peer`, `codealong-vt`) build to the same files from every checkout, which cargo would
-take for fresh by their times alone and link another checkout's copy; so `.cargo/config.toml`
-names the checkout (`CODEALONG_CHECKOUT`) and all three crates read it, and cargo rebuilds them
-whenever another checkout built them last (lib.rs `CHECKOUT`). Installing [`sccache`](https://github.com/mozilla/sccache) (`brew install sccache`) and setting
+worktrees inside the checkout build there too. The workspace's own crates (`codealong`, `codealong-sys`, `codealong-engine`, `codealong-peer`,
+`codealong-vt`) build to the same files from every checkout, which cargo would take for fresh by
+their times alone and link another checkout's copy; so `.cargo/config.toml` names the checkout
+(`CODEALONG_CHECKOUT`) and every workspace crate reads it, and cargo rebuilds them whenever
+another checkout built them last (lib.rs `CHECKOUT`). Installing [`sccache`](https://github.com/mozilla/sccache) (`brew install sccache`) and setting
 `rustc-wrapper = "sccache"` in `~/.cargo/config.toml` (not the repo's) caches compiled
 non-incremental dependency crates (registry/git rlibs, C/C++ and assembly; not incremental
 workspace crates, proc-macros, or build scripts such as `libghostty-vt-sys`'s Zig build) on disk
@@ -518,8 +520,13 @@ as the engine always was.
 
 ## Code map
 
+Rust files in the headless engine live under `src-tauri/crates/engine/src/`, shared OS/HTTP/storage/utility primitives under `src-tauri/crates/sys/src/`, peer protocol/model under `src-tauri/peer/src/`, terminal emulation under `src-tauri/vt/src/`, and the Tauri desktop shell under `src-tauri/src/`.
+
 | Path | What |
 | --- | --- |
+| `src-tauri/crates/sys/src/` | `codealong-sys`: OS abstraction (`os/`, the only place `cfg(target_os)`/`cfg(unix)`/`cfg(windows)` and `os::in_tests()` live), HTTP/curl helpers (`http.rs`), atomic JSON storage (`store.rs`), `throttle::background` (`throttle.rs`), process/shell utilities (`procs.rs`, `util.rs`, `url.rs`) |
+| `src-tauri/crates/engine/src/automate.rs` | Shared automation primitives used across schedules, auto-review, and experiments: backoff/retry, wake-on-idle, copy hand-over, and bounded background runners |
+| `src-tauri/crates/engine/src/config.rs`, `config/` | `config.toml` parsing and defaults (`config.rs`), review settings (`config/reviews.rs`), validation (`config/check.rs`), and in-place locked edits (`config/edit.rs`) |
 | `src-tauri/src/engine.rs`, `engine/`, `carryon.rs`, `throttle.rs` | The engine's one thread, which owns every cache: its messages, its fields, the first scan and the loop that takes what GitHub, git and the watcher bring (`engine.rs`), and its parts, a file a subject: the handle everything else reaches it through (`handle.rs`), the harnesses' readers and the process table they look at (`readers.rs`), the repo scan (`reposcan.rs`), git workers, spaced per worktree (`gitruns.rs`), file watching (FSEvents) and what a batch of changed paths calls for (`watch.rs`), what sessions' records show of worktrees, PRs, pages and Chrome tabs (`records.rs`), usage and the other reads on a clock of their own (`polls.rs`), state.json and todos.json (`seen.rs`, `todofile.rs`), what's asked of the decision models and the emblems (`jevasks.rs`, `emblems.rs`), the sessions with all the engine knows laid over them (`sessions.rs`), composing the board and publishing it, git's results in batches (`publish.rs`), what goes wrong in the background as notices (`trouble.rs`), opening things where they live (`open.rs`), one pass for `--snapshot` (`pass.rs`), and the guard that carries its thread on through a panic (`guard.rs`, over `carryon.rs`) |
 | `src-tauri/src/windowfeed.rs`, `src/boardPush.ts` | What the windows are sent of each board: the first whole, then the fields, lanes, sessions and PRs that changed, put back together in each window, which reads the board whole when it misses one (`api.ts` `onBoard`) |
 | `src-tauri/src/board.rs`, `board/` | The model's rules, pure and tested, a file a kind: what a board is made from, composing it, where a session is listed and in what order (`board.rs`), a session's status from what each harness recorded (`sessions.rs`), what Codealong lays over it, from Jev's read to a snooze (`overlays.rs`), where its work stands (`standing.rs`), PRs with their worktrees and sessions (`prs.rs`), a worktree's reuse and cleanup (`worktrees.rs`), bays, headlines and open targets (`headlines.rs`), and what their tests share (`fixtures.rs`) |
@@ -590,7 +597,8 @@ as the engine always was.
 | `src-tauri/src/peers.rs`, `peerfeed.rs` | Your other devices: links, connections, and the feed of worktrees and sessions sent a change at a time; `design/plans/devices.md` has the reasoning |
 | `src-tauri/src/shared.rs` | The automations your machines share, so one of them runs each: where each stands (`[devices] automations`) and whether it's around; `autoreview.rs` `reviewer_of` picks which reviews a PR, `schedules/machines.rs` `line` which runs a schedule |
 | `src-tauri/peer/` | codealong-peer, what goes between devices: the protocol (each side proves its device key), link codes and iroh, feeds, the requests and their answers, the worktree and session model, conversation message glances (`glance.rs`), the schedules your machines share, and a device that only watches. The iPhone app ([codealong-ios](https://github.com/codealong/codealong-ios)) builds on it; `design/plans/ios.md` has the plan |
-| `src-tauri/src/wiretypes.rs`, `src/testing/modelFields.ts` | Holds the windows' `src/types.ts` to the engine's model by name: the names each struct is written by go into `modelFields.ts`, which `npm run typecheck` holds each interface to; what differs on purpose is listed with why (`APART`) |
+| `src-tauri/src/wiretypes.rs`, `src/testing/generated/{wire,commands}.ts`, `src/testing/modelFields.ts`, `src/testing/wireCompat.ts` | Generates TypeScript wire definitions and the `calls!`/`APP_COMMANDS` command manifest from Rust via `ts-rs` (`CODEALONG_WRITE_FIXTURES=1 cargo test -p codealong --lib wiretypes`), and holds `src/types/` and `src/api/` structurally to them during `npm run typecheck` |
+| `src/api.ts`, `src/api/` | The only place the windows talk to Rust, split by domain (`core.ts`, `board.ts`, `sessions.ts`, `side.ts`, `prs.ts`, `settings.ts`, `todos.ts`, `devices.ts`, `terminals.ts`, `voice.ts`, `windows.ts`) and re-exported from `src/api.ts`; uses typed `serverCall` (against `calls.rs`) and `appCall` (against `lib.rs`) |
 | `src/testing/` | What only the tests import: `fixtures.ts` builds whole sessions, worktrees, PRs and boards from what a test says of them; `dom.ts` mounts a hook on a jsdom page and presses keys on it, for the test files that ask for one, `tauri.ts` stands in for the engine under `src/api.ts` there, and `menus.ts` reads the native menus the page asked for and picks from one |
 | `src/App.tsx`, `src/main*.ts`, `src/sideLists.ts`, `src/sectionFolds.ts`, `src/viewQueue.ts`, `src/keysShown.ts`, `src/ui/MainBar.tsx`, `src/ui/DoneHelpers.tsx`, `src/use*.ts` | The main window. `App.tsx` holds its state and wires its views, panels and dialogs together; what isn't state is beside it, each with a test: `mainViews.ts` the views and ages, `boardLists.ts` what each view lists, `sideLists.ts` what the sidebar lists and which filters are on, `sectionFolds.ts` collapsible Sessions sections, `viewQueue.ts` each view's Next queue, `keysShown.ts` shortcut visibility (`[appearance] show_keys`), `mainSelection.ts` what's selected and which panel shows, `mainKeys.ts` its keys, `mainCan.ts` what it can do to a session or a worktree, `mainGroups.ts` and `mainHelpers.ts` what a group's heading and a helpers chip do, `canvas/cardActs.ts` a canvas card, `accountActs.ts` an account, `ui/MainBar.tsx` its title bar, and `ui/DoneHelpers.tsx` asking what becomes of unfinished helpers on Mark as done. State that keeps to itself is a hook a cluster, with its effects: `useListFind.ts`, `useNewSession.ts`, `usePrMenus.ts`, `useSchedulesView.ts`, `boards/useBoardEdits.ts`, `useRevealAsks.ts`, `useShownTerminal.ts`, `useShownNotices.ts`, `useSettingsAt.ts`, `useZoomReload.ts`, `useBarPlace.ts`, `useRevealFind.ts`, `useSavedViews.ts`, beside `useTodoView.ts`, `useListPicks.ts` and `useViewQueues.ts` |
 | `src/groups.ts`, `src/groupPrefs.ts`, `src/ui/Groups.tsx`, `src/rowSignal.ts` | The lists grouped by project, repo or worktree (Sessions, PRs, Todo, Schedules): the groups and what folds in them (pure, tested), their order and which are folded, kept for each kind of group and each list, the headings; and what a row leaves out so it says what's new (its worktree chip, the helper, run and side chips shown only while one is active, and the menu items that list them) |
