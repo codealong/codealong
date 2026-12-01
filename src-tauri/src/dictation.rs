@@ -62,6 +62,7 @@ pub enum To {
 
 /// What the notch is told of a key held to talk (the `talk` event).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Talk {
     pub id: u64,
@@ -73,6 +74,7 @@ pub struct Talk {
     pub to: &'static str,
     /// The session it's for, by title, where one is known.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub title: Option<String>,
     /// What's been heard so far.
     pub text: String,
@@ -80,27 +82,32 @@ pub struct Talk {
     pub level: f64,
     /// What went wrong, or what to know: no orchestrator runs, the microphone isn't allowed.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub message: Option<String>,
     /// Told to the window the words are for, where there's no bar to show them: it says them at
     /// its foot instead (src/talk.ts `hear`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub stands_in: bool,
 }
 
 /// What a window is handed to put where its caret is (the `talked` event).
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
-struct Talked {
+pub(crate) struct Talked {
     /// The press it was said in (`Talk::id`): the quick panel puts it where that press was
     /// heard, and starts nothing for a press it didn't show.
     id: u64,
     text: String,
     /// The session whose box it's for, when it's for one whatever the window shows.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     key: Option<String>,
     /// For the quick panel: Shift was down as the key came up, so it starts a session with what
     /// was said at once, as ⌘⏎ would. The text says it was dictated (`dictated`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     start: bool,
 }
 

@@ -84,7 +84,7 @@ export async function pickFolders(): Promise<string[]> {
 
 /** Calls `cb` when the app menu's Set up Codealong… asks the main window for the wizard. */
 export function onSetupMenu(cb: () => void): () => void {
-  return onWindowEvent<null>('setup', () => cb());
+  return onWindowEvent('setup', () => cb());
 }
 
 /** The settings as parsed and config.toml as written. */
@@ -187,7 +187,7 @@ export async function setTerminalAwake(terminal: string, awake: boolean): Promis
 /** Calls `cb` whenever where updates stand changes, and `listening` once it hears them, so a
  *  read made then misses no change after it. */
 export function onUpdateStatus(cb: (view: UpdateView) => void, listening?: () => void): () => void {
-  return onServerEvent<UpdateView>('update-status', cb, listening);
+  return onServerEvent('update-status', cb, listening);
 }
 
 /** Calls `cb` when the app menu's Check for updates… asks this window to show how it goes. */
@@ -204,7 +204,7 @@ export async function zoomWindows(step: ZoomStep): Promise<number> {
 
 /** Calls `cb` when View's Zoom in, Zoom out or Actual size asks this window to zoom. */
 export function onZoomMenu(cb: (step: ZoomStep) => void): () => void {
-  return onWindowEvent<ZoomStep>('zoom', cb);
+  return onWindowEvent('zoom', cb);
 }
 
 /** View › Reload (⌘R), sent to the front board window or the waiting window (lib.rs

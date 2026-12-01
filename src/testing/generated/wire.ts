@@ -513,6 +513,254 @@ status?: string | null, exitCode?: number | null,
  */
 output?: string | null, };
 
+export type BarFeed = { 
+/**
+ * True until the engine's first full scan has finished.
+ */
+loading: boolean, 
+/**
+ * The board's time: a change the bar shows ahead of the engine goes once a feed this new
+ * arrives (src/ahead.ts).
+ */
+generatedAt: number, theme: Theme, 
+/**
+ * Whether the floating bar shows what's behind it through macOS's glass (`[appearance] glass`,
+ * glass.rs, `src/glass.ts`). Docked in the notch it stays opaque black.
+ */
+glass: boolean, 
+/**
+ * The zoom, in percent: the session or PR the notch shows draws at it (zoom.rs).
+ */
+zoom: number, 
+/**
+ * Whether keyboard shortcuts show all the time (`[appearance] show_keys`, src/keysShown.ts).
+ */
+showKeys: boolean, 
+/**
+ * How tool calls appear in conversations (`[appearance] tools`, src/toolDisplay.ts).
+ */
+tools: ToolDisplay, 
+/**
+ * What the mark's colors say, as on the board, with your other devices' sessions it lists.
+ */
+logoStatus: LogoStatus, perfLog: boolean, 
+/**
+ * The terminal app's name, for menu items such as "Show in Ghostty".
+ */
+terminal: string, 
+/**
+ * The projects, in your order, for the bar's project menu.
+ */
+projects: Array<string>, 
+/**
+ * Cached GitHub org avatars by project name, for All projects badges in the notch.
+ */
+projectIcons?: { [key in string]: string }, 
+/**
+ * In bar order: by group, then each the longest first. The notch, the quick panel and the
+ * waiting window work through what waits on you in this order (src/queue.ts `byPlace`).
+ */
+items: Array<Omit<BarItem, 'group'> & { group: 'needs' | 'unread' | 'working' }>, 
+/**
+ * The other sessions started in the last day (by their last activity when the start isn't
+ * known), the newest status first, as the quick panel lists them.
+ */
+recent: Array<Omit<BarItem, 'group'> & { group: 'recent' }>, 
+/**
+ * Sessions you snoozed, out of Needs you and Your turn until their time comes (running ones
+ * stay in Working), the soonest back first.
+ */
+snoozed: Array<Omit<BarItem, 'group' | 'snoozedUntil'> & { group: 'snoozed'; snoozedUntil: number }>, 
+/**
+ * Open PRs that ask for your review, and yours that wait on you to merge them, the longest
+ * wait first, as Needs you is: the notch and the quick panel work through them in this order.
+ */
+reviews: Array<BarReview>, 
+/**
+ * Unassigned todos ready to start (not started, no session assigned, and waiting on
+ * nothing), in your order, but the ones in `due` and the ones snoozed.
+ */
+todos: Array<BarTodo>, 
+/**
+ * Unassigned todos that wait on you by their due date (`todo_lists`): the most overdue
+ * first. Both lists are the board's (`Board::todo_queue`).
+ */
+due: Array<BarTodo>, 
+/**
+ * What waits on you, in the order the queue goes to it (`[queue] order`, config.rs
+ * `QueueCfg::kinds`): the notch works through its rows and draws its count by it. The
+ * reviews and todos of a kind left out aren't on the feed at all.
+ */
+queueOrder: Array<string>, 
+/**
+ * The other devices whose sessions it lists, by short id: those connected now. One that
+ * wasn't on the feed before has just come back, and what it brings isn't news to sound or
+ * knock for (sounds.rs, src/mark.ts).
+ */
+devices: Array<string>, 
+/**
+ * The sessions that are listening (listen.rs), each with its title: the bar shows that one
+ * is, for as long as it is, and what it last said that wasn't nothing (`Glance::cue`).
+ */
+listenings?: Array<BarListening>, 
+/**
+ * The meeting on offer (`Board::meeting`): the bar asks whether to take its notes.
+ */
+meeting?: MeetingOffer, 
+/**
+ * The meeting counted down to before its offer (`Board::meeting_soon`).
+ */
+meetingSoon?: Meeting, 
+/**
+ * Voice is turned on (`[experimental] voice`): the menu bar item's menu has Listen now.
+ */
+voice?: boolean, };
+
+export type BarGroup = "needs" | "unread" | "working" | "recent" | "snoozed";
+
+export type BarItem = { key: string, group: BarGroup, status: Status, 
+/**
+ * Working only in that it waits on a command left running in the background
+ * (`Session::waits_in_background`): its pill draws a clock, not a spinner.
+ */
+waiting: boolean, 
+/**
+ * Needs you only because its last reply asks you something: marking it seen settles it.
+ */
+asks: boolean, 
+/**
+ * Its last turn was cut off (`Session::cut_off`): marking it seen settles it too.
+ */
+cutOff?: number, title: string, account: string, laneId: string, callsign: string, project: string, 
+/**
+ * In a worktree the board keeps out of sight (Elsewhere's, while it holds no session you
+ * haven't archived): the bar shows it only with Elsewhere picked, as the quick panel does.
+ */
+hidden: boolean, detail: string | null, 
+/**
+ * When its status began (its last activity when that isn't known), for its age.
+ */
+since: number, openTarget: string, 
+/**
+ * The lane's own entry for `open_target`, when it lists one: lanes list their first few
+ * sessions' targets only.
+ */
+target: BarTarget | null, 
+/**
+ * The terminal app it runs in (`Session::terminal`), for its words where `target` is None.
+ */
+terminal?: string, 
+/**
+ * When it's back, while it's snoozed.
+ */
+snoozedUntil: number | null, 
+/**
+ * Its snooze is until its account has room (`Session::snoozed_for_room`), `snoozed_until`
+ * the latest.
+ */
+snoozedForRoom?: boolean, 
+/**
+ * What wakes the snooze early before `snoozed_until`, when snoozed until an event.
+ */
+snoozedWake?: SnoozeWake, 
+/**
+ * Quieted: its turns don't wait on you (`board::apply_quiet`).
+ */
+quiet?: boolean, 
+/**
+ * Moved to the top of what waits on you (`Session::raised`): first in its group, and in the
+ * notch's queue.
+ */
+raised?: Raised, 
+/**
+ * Your turn only to be read, its work being finished (`Session::waits_finished`): last in
+ * its group, and in the notch's queue.
+ */
+finished?: boolean, 
+/**
+ * Its turn is running and Codealong can stop it: its menu offers Stop.
+ */
+stoppable: boolean, 
+/**
+ * Its emblem (`Session::emblem`), drawn on its pill beside its title.
+ */
+emblem?: Emblem, 
+/**
+ * The device it's on, when that's another of yours: its key starts `@<short>:`.
+ */
+device?: DeviceTag, };
+
+export type BarListening = { key: string, 
+/**
+ * The worktree its session is in, to show it there.
+ */
+laneId: string, title: string, id: string, startedAt: number, role: ListeningRole, 
+/**
+ * What it hears: the microphone, the Mac's audio, and the apps when it's only some.
+ */
+mic: boolean, playback: boolean, apps: Array<string>, 
+/**
+ * You're on speakers, as it was heard to be (echo.rs): the microphone hears the others too,
+ * and what of You's repeats Them's is left out of the transcript (`Repeats`).
+ */
+speakers: boolean, transcript: string, notes: string, problem?: string, waiting?: string, 
+/**
+ * The latest thing its session said that wasn't nothing (`says_nothing`), and when: what a
+ * coach wants you to see now.
+ */
+cue?: string, cueAt: number, 
+/**
+ * It was started ahead of its session (`start_ahead`), which is still on its way: what it's
+ * called until then, its meeting's name. The board lists it under no session's key (an
+ * empty one), since it has none yet, and the windows show it as hearing all the same.
+ */
+starting?: string, };
+
+export type BarMode = "off" | "floating" | "notch" | "menubar";
+
+export type BarModeView = { mode: BarMode, notch: BarNotch | null, 
+/**
+ * Docked, it stays open.
+ */
+keepOpen: boolean, };
+
+export type BarNotch = { x: number, top: number, width: number, height: number, real: boolean, };
+
+export type BarReview = { key: string, number: number, title: string, repo: string, 
+/**
+ * `owner/name`, for asking GitHub about it.
+ */
+repoSlug: string, url: string, project: string, 
+/**
+ * Who asked for your review, when GitHub says.
+ */
+requestedBy: string | null, 
+/**
+ * Since when it waits on you: the latest request to you, else the PR's last update. The
+ * queue in the notch and the quick panel keeps one you dealt with out until this moves on.
+ */
+since: number, 
+/**
+ * The PR's last update, which a card showing it refetches on.
+ */
+updatedAt: number, 
+/**
+ * Codealong's agent approves the commit it's at (autoreview.rs `approved`): what's asked of
+ * you is a sign-off.
+ */
+approves?: boolean, 
+/**
+ * It goes ahead of the sessions that need you in the notch's queue (`PrItem::review_first`).
+ */
+first?: boolean, 
+/**
+ * It's yours, and waits on you to merge it rather than on your review
+ * (`PrItem::waits_on_merge`).
+ */
+merge?: boolean, };
+
+export type BarTarget = { label: string, detail: string | null, disabled: boolean, };
+
 export type BarTodo = { id: string, title: string, 
 /**
  * Empty until you pick one or link a worktree.
@@ -1125,6 +1373,61 @@ prompts: boolean,
  * is there without one, as `jev` on `jev-preview` (`decisions::models`).
  */
 models?: Array<DecisionModelCfg>, };
+
+export type DesktopDragEnd = { 
+/**
+ * The card stayed on the desktop; false for a drag let go back over its window.
+ */
+kept: boolean, };
+
+export type DesktopFeed = { pin: DesktopPinned, 
+/**
+ * Its title now, or when last seen once the board no longer has it.
+ */
+title: string | null, 
+/**
+ * True until the engine's first full scan has finished: a card not found yet may still be.
+ */
+loading: boolean, 
+/**
+ * The board's time, for settling changes the windows show ahead of the engine (ahead.ts).
+ */
+generatedAt: number, theme: Theme, 
+/**
+ * Whether keyboard shortcuts show all the time (`[appearance] show_keys`, src/keysShown.ts).
+ */
+showKeys: boolean, 
+/**
+ * The terminal app's name, for menu items such as "Show in Ghostty".
+ */
+terminal: string, 
+/**
+ * Your editor and the others installed, as the board has them, for the Open in menus.
+ */
+editor: string, editorId: string, editors: Array<Profile>, 
+/**
+ * The worktree's own lane; the session's; the todo's linked worktrees and its sessions'; the
+ * worktrees that hold the PR and its sessions'. A worktree keeps all its sessions, the
+ * others only the ones the card shows.
+ */
+lanes: Array<Lane>, 
+/**
+ * The PR, for a PR's card; for a worktree's or a session's, its worktree's PR when the board
+ * lists it, which a click on its chip shows in Codealong (`listed_pr`).
+ */
+prs: Array<PrItem>, 
+/**
+ * The todo, for a todo's card.
+ */
+todos: Array<Todo>, 
+/**
+ * The todo's labels.
+ */
+labels: Array<Label>, };
+
+export type DesktopKind = "session" | "worktree" | "todo" | "pr";
+
+export type DesktopPinned = { ref: DesktopKind, key: string, };
 
 export type DetectState = "active" | "signedIn" | "idle";
 
@@ -1841,6 +2144,8 @@ lasts: string,
  */
 problem?: string, };
 
+export type Hearing = { session: string, who?: string, text?: string, gone?: boolean, line?: number, said?: string, told?: number, };
+
 export type HearingStatus = { status: EarStatus, apps: Array<EarApp>, calendar: CalendarStatus, };
 
 export type Helper = { 
@@ -2132,6 +2437,22 @@ export type LimitsCfg = { when_hit: WhenLimited,
 continue_when_lifted: boolean, };
 
 export type LineComment = { path: string, line: number, body: string, };
+
+export type LineageFeed = { theme: Theme, lines: Array<LineageLine>, };
+
+export type LineageLine = { 
+/**
+ * The card of the session the other came from.
+ */
+from: { x: number; y: number; w: number; h: number }, 
+/**
+ * The card of the session that came of it.
+ */
+to: { x: number; y: number; w: number; h: number }, 
+/**
+ * Where the line bows out when the cards are one over the other.
+ */
+side: string, };
 
 export type Link = { url: string, 
 /**
@@ -2741,6 +3062,55 @@ drafts: boolean, };
 export type OwnReviewsPatch = { auto?: boolean | null, account?: string | null, model?: string | null, effort?: string | null, other_harness?: boolean | null, prompt?: string | null, send?: boolean | null, send_comments?: boolean | null, max_rounds?: number | null, drafts?: boolean | null, };
 
 export type PartState = "reviewing" | "done" | "skipped" | "failed";
+
+export type PeekOpen = { id: number, lane: Lane, session: Session, terminal: string, 
+/**
+ * The editors installed here, for the session menu's Open folder in (menus.ts).
+ */
+apps: AppNames, theme: Theme, 
+/**
+ * The zoom the card draws at, in percent (zoom.rs).
+ */
+zoom: number, 
+/**
+ * The tallest the window can be where it opens.
+ */
+room: number, 
+/**
+ * Under the bar, so the card sits at the window's top; over it, at its bottom.
+ */
+below: boolean, 
+/**
+ * It takes the keyboard as it shows (Reply here in the pill's menu), not on a click.
+ */
+focus: boolean, 
+/**
+ * Its name is ready to change (Rename in the pill's menu).
+ */
+rename: boolean, 
+/**
+ * The words its conversation's find bar opens on.
+ */
+find: string | null, 
+/**
+ * The window it opens beside (`Inner::beside`), which says what goes wrong as a toast: the
+ * bar may not be up to say it by a pill.
+ */
+beside: string | null, 
+/**
+ * `[debug] perf_log` is on, so the page reports its timings.
+ */
+perfLog: boolean, };
+
+export type PeekShown = { 
+/**
+ * The session it shows, while it's up.
+ */
+key: string | null, 
+/**
+ * It has the keyboard.
+ */
+engaged: boolean, };
 
 export type PeerTalk = { 
 /**
@@ -4760,6 +5130,18 @@ folders: Array<SetupFolder>, };
 
 export type Severity = "normal" | "warning" | "critical";
 
+export type ShortcutKeys = "quick" | "chat" | "waiting" | "improve" | "main" | "talk" | "talkorchestrator" | "listen";
+
+export type ShortcutStatus = { which: ShortcutKeys, 
+/**
+ * As config.toml has it; empty when it's off.
+ */
+shortcut: string, 
+/**
+ * Why it isn't working, when it isn't.
+ */
+error: string | null, };
+
 export type ShortcutsCfg = { 
 /**
  * Opens the quick panel: find a session, or start one.
@@ -5363,6 +5745,55 @@ promptAt?: number | null, };
 
 export type Surface = "cli" | "app";
 
+export type Talk = { id: number, 
+/**
+ * `listening` while the key is down; then `settling` until the last words are in; then one
+ * of `typed` (it went to a window's caret or a session's box), `sent`, `asked` (the quick
+ * panel has it), `nothing` (nothing was said) or `failed`.
+ */
+phase: string, 
+/**
+ * `looking` or `orchestrator`.
+ */
+to: string, 
+/**
+ * The session it's for, by title, where one is known.
+ */
+title?: string, 
+/**
+ * What's been heard so far.
+ */
+text: string, 
+/**
+ * How loud the microphone is, 0 to 1.
+ */
+level: number, 
+/**
+ * What went wrong, or what to know: no orchestrator runs, the microphone isn't allowed.
+ */
+message?: string, 
+/**
+ * Told to the window the words are for, where there's no bar to show them: it says them at
+ * its foot instead (src/talk.ts `hear`).
+ */
+standsIn?: boolean, };
+
+export type Talked = { 
+/**
+ * The press it was said in (`Talk::id`): the quick panel puts it where that press was
+ * heard, and starts nothing for a press it didn't show.
+ */
+id: number, text: string, 
+/**
+ * The session whose box it's for, when it's for one whatever the window shows.
+ */
+key?: string, 
+/**
+ * For the quick panel: Shift was down as the key came up, so it starts a session with what
+ * was said at once, as ⌘⏎ would. The text says it was dictated (`dictated`).
+ */
+start?: boolean, };
+
 export type Target = { id: string, icon: string, label: string, detail: string | null, kbd: Array<string> | null, disabled: boolean, 
 /**
  * `session`, `lane` or `pr`.
@@ -5866,6 +6297,33 @@ message: string,
  * window to go on showing one it sent as held (`Sent::queued`).
  */
 requeued?: Array<Requeued>, };
+
+export type UpdateBehind = { 
+/**
+ * The commit the build was built from (`built_commit`).
+ */
+built: string, 
+/**
+ * How many commits origin/main has past it.
+ */
+commits: number, 
+/**
+ * The checkout of Codealong's source it was looked at in (the board's `improve`): the
+ * worktree Improve Codealong starts its sessions in, or the source found in a folder
+ * Codealong searches but in none of your projects.
+ */
+source: string, 
+/**
+ * That worktree, where the session that updates it starts; None for a source in no project,
+ * whose session starts in a chat of its own and goes there.
+ */
+laneId: string | null, checkedAt: number, };
+
+export type UpdateView = { current: string, 
+/**
+ * In a development build, what origin/main has that it hasn't, once there's any.
+ */
+behind?: UpdateBehind, } & ({ "state": "off" } | { "state": "idle" } | { "state": "checking" } | { "state": "upToDate", checkedAt: number, } | { "state": "installing", version: string, } | { "state": "ready", version: string, notes: string | null, inPlace: boolean, } | { "state": "failed", error: string, at: number, });
 
 export type UpdatesCfg = { 
 /**

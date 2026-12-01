@@ -30,7 +30,8 @@ const FILES: [(&str, &str); 2] = [("peer/src/model.rs", include_str!("../peer/sr
 /// Generated TypeScript definitions for every Rust wire type and its transitive dependencies.
 const WIRE_FILE: &str = "../src/testing/generated/wire.ts";
 
-/// Generated TypeScript command manifest for all server `calls!` and app `APP_COMMANDS`.
+/// Generated TypeScript command and event manifest for server `calls!`, app `APP_COMMANDS`, and
+/// Tauri `AppEvents`.
 const COMMANDS_FILE: &str = "../src/testing/generated/commands.ts";
 
 /// Structural type checks holding `src/types/` against `src/testing/generated/wire.ts`.
@@ -214,6 +215,73 @@ fn used_idents(text: &str) -> BTreeSet<String> {
     out
 }
 
+/// Every Tauri event emitted by the app, engine, or windows, with its TypeScript wire payload
+/// shape. Dynamic JSON / window-to-window events use `unknown` until a shared Rust struct owns
+/// them; Rust-typed events collect their exact `ts-rs` shape into `wire.ts`.
+fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
+    let _ = collector.collect::<crate::barfeed::BarItem>();
+    let mut events = vec![
+        ("agent-done", "{ key: string; keys?: Array<string>; title: string; message: string }".to_string()),
+        ("ahead", "unknown".to_string()),
+        ("bar-feed", collector.collect::<crate::barfeed::BarFeed>()),
+        ("bar-mode", collector.collect::<crate::bar::ModeView>()),
+        ("bar-note", "unknown".to_string()),
+        ("board", "unknown".to_string()),
+        ("board-ask", "{ id: number; board: string; project: string; ask: unknown }".to_string()),
+        ("boards-changed", "{ project: string; id: string; from: string | null }".to_string()),
+        ("canvas-saved", "{ board: string; from: string }".to_string()),
+        ("check-updates", "null".to_string()),
+        ("close-idle", "null".to_string()),
+        ("close-stale", "null".to_string()),
+        ("desktop-drag-away", "boolean".to_string()),
+        ("desktop-drag-end", collector.collect::<crate::desktop::DragEnd>()),
+        ("desktop-feed", collector.collect::<crate::desktop::Feed>()),
+        ("desktop-pins", format!("Array<{}>", collector.collect::<crate::desktop::Pinned>())),
+        ("devices", collector.collect::<crate::peers::DevicesView>()),
+        ("hearing", collector.collect::<crate::listen::Hearing>()),
+        // Collected into `wire.ts` via `calls!::session_stream` (`acp::Stream`).
+        ("hosted-stream", "Stream".to_string()),
+        ("kept-keys", "boolean".to_string()),
+        ("kept-session", "string".to_string()),
+        ("lineage-feed", collector.collect::<crate::lineage::Feed>()),
+        ("listen-ask", "unknown".to_string()),
+        ("listening-notes", "{ session: string }".to_string()),
+        ("new-window", "null".to_string()),
+        ("notch-drag-end", "null".to_string()),
+        ("notch-keys", "boolean".to_string()),
+        ("notch-pointer", "boolean".to_string()),
+        ("peek", collector.collect::<crate::peek::Shown>()),
+        ("peek-hidden", "null".to_string()),
+        ("peek-open", collector.collect::<crate::peek::Opening>()),
+        ("quick-chat", "null".to_string()),
+        ("quick-hidden", "null".to_string()),
+        ("quick-shortcut", collector.collect::<crate::quick::ShortcutStatus>()),
+        ("quick-start", "unknown".to_string()),
+        ("reload", "null".to_string()),
+        ("reveal", "unknown".to_string()),
+        ("session-windows", "Array<string>".to_string()),
+        ("settings", "null".to_string()),
+        ("setup", "null".to_string()),
+        ("side", collector.collect::<codealong_peer::api::Side>()),
+        ("side-windows", "Array<string>".to_string()),
+        ("talk", collector.collect::<crate::dictation::Talk>()),
+        ("talked", collector.collect::<crate::dictation::Talked>()),
+        ("terminal-frame", "unknown".to_string()),
+        ("terminal-windows", "Array<string>".to_string()),
+        ("toast", "string".to_string()),
+        ("update-status", collector.collect::<crate::updates::View>()),
+        ("usage", "null".to_string()),
+        ("waiting-hidden", "null".to_string()),
+        ("waiting-open", "unknown".to_string()),
+        ("waiting-shortcut", "null".to_string()),
+        ("website", "null".to_string()),
+        ("window-notice", "unknown".to_string()),
+        ("zoom", "string".to_string()),
+    ];
+    events.sort_by_key(|(name, _)| *name);
+    events
+}
+
 /// Generates `src/testing/generated/wire.ts`, `src/testing/generated/commands.ts`, and `src/testing/modelFields.ts`.
 fn generate() -> (String, String, String) {
     let cfg = ts_config();
@@ -222,6 +290,7 @@ fn generate() -> (String, String, String) {
     let collected: Vec<(&Pair, String)> = pairs.iter().map(|p| (p, (p.collect)(&mut collector))).collect();
     let mut server_calls = crate::calls::manifest(&cfg, &mut collector);
     server_calls.sort_by_key(|c| c.name);
+    let events = app_events(&mut collector);
 
     let mut wire = String::from(
         "// Generated by src-tauri/src/wiretypes.rs via ts-rs; do not edit by hand.\n\
@@ -257,12 +326,16 @@ fn generate() -> (String, String, String) {
     for name in app_names {
         cmd_body.push_str(&format!("  | {}\n", literal(name)));
     }
-    cmd_body.push_str(";\n\nexport type CommandName = ServerCommandName | AppCommandName;\n");
+    cmd_body.push_str(";\n\nexport type CommandName = ServerCommandName | AppCommandName;\n\nexport interface AppEvents {\n");
+    for (name, ty) in &events {
+        cmd_body.push_str(&format!("  {}: {ty};\n", literal(name)));
+    }
+    cmd_body.push_str("}\n\nexport type AppEventName = keyof AppEvents;\n");
 
     let body_idents = used_idents(&cmd_body);
     let imports: Vec<&str> = collector.decls.keys().filter(|name| body_idents.contains(name.as_str())).map(String::as_str).collect();
     let mut commands = String::from(
-        "// Generated by src-tauri/src/wiretypes.rs from `calls!` and `APP_COMMANDS`; do not edit by hand.\n\
+        "// Generated by src-tauri/src/wiretypes.rs from `calls!`, `APP_COMMANDS`, and `app_events`; do not edit by hand.\n\
          // Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`.\n",
     );
     if !imports.is_empty() {
@@ -449,4 +522,110 @@ fn ts_rs_collector_respects_serde_attributes_and_large_ints() {
     assert!(choice_decl.contains("\"first-step\""), "{choice_decl}");
     assert!(choice_decl.contains("at: number"), "{choice_decl}");
     assert_eq!(structs("pub struct One {\n    pub a: u8,\n}\npub struct Two;\nstruct Private;\n"), ["One", "Two"]);
+}
+
+fn collect_files(dir: &std::path::Path, ext: &str, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, ext, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some(ext) {
+            out.push(path);
+        }
+    }
+}
+
+fn quoted_after(mut s: &str, quote: char) -> Option<&str> {
+    s = s.trim_start();
+    let rest = s.strip_prefix(quote)?;
+    let end = rest.find(quote)?;
+    Some(&rest[..end])
+}
+
+/// Scans Rust sources and `src/api/*.ts` for every Tauri event literal emitted or listened to,
+/// holding `app_events` complete and free of dead entries.
+#[test]
+fn every_emitted_event_is_registered() {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cfg = ts_config();
+    let mut collector = Collector::new(&cfg);
+    let registered_vec = app_events(&mut collector);
+    let mut registered = BTreeSet::new();
+    for (name, _) in &registered_vec {
+        assert!(registered.insert(*name), "duplicate event in app_events: {name}");
+    }
+
+    let mut found = BTreeSet::<String>::new();
+
+    // Rust sources: `.emit("x",`, `.emit_to(target, "x",`, `views::emit("x",`.
+    let mut rs_files = Vec::new();
+    collect_files(&manifest.join("src"), "rs", &mut rs_files);
+    collect_files(&manifest.join("crates/engine/src"), "rs", &mut rs_files);
+    for path in rs_files {
+        if path.file_name().and_then(|n| n.to_str()) == Some("wiretypes.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            for pat in [".emit(", "views::emit("] {
+                if let Some(idx) = trimmed.find(pat) {
+                    if let Some(ev) = quoted_after(&trimmed[idx + pat.len()..], '"') {
+                        found.insert(ev.to_string());
+                    }
+                }
+            }
+            if let Some(idx) = trimmed.find(".emit_to(") {
+                let after = &trimmed[idx + ".emit_to(".len()..];
+                if let Some(comma) = after.find(',') {
+                    if let Some(ev) = quoted_after(&after[comma + 1..], '"') {
+                        found.insert(ev.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    // Frontend `src/api/*.ts`: `onWindowEvent(`, `onServerEvent(`, `emit(`, `emitTo(`, `listen(`.
+    let mut ts_files = Vec::new();
+    collect_files(&manifest.join("../src/api"), "ts", &mut ts_files);
+    for path in ts_files {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("import ") || trimmed.starts_with("export function onWindowEvent") || trimmed.starts_with("export function onServerEvent") {
+                continue;
+            }
+            for pat in ["onWindowEvent(", "onWindowEvent<", "onServerEvent(", "onServerEvent<", "emit(", "listen<", "listen("] {
+                if let Some(idx) = trimmed.find(pat) {
+                    let after = &trimmed[idx + pat.len()..];
+                    let args = if pat.ends_with('<') {
+                        after.find('(').map(|p| &after[p + 1..]).unwrap_or("")
+                    } else {
+                        after
+                    };
+                    if let Some(ev) = quoted_after(args, '\'') {
+                        found.insert(ev.to_string());
+                    }
+                }
+            }
+            if let Some(idx) = trimmed.find("emitTo(") {
+                let after = &trimmed[idx + "emitTo(".len()..];
+                if let Some(comma) = after.find(',') {
+                    if let Some(ev) = quoted_after(&after[comma + 1..], '\'') {
+                        found.insert(ev.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let missing: Vec<&str> = found.iter().map(String::as_str).filter(|e| !registered.contains(e)).collect();
+    assert!(missing.is_empty(), "Events emitted or listened to without an entry in wiretypes.rs `app_events`: {missing:?}");
+    let stale: Vec<&str> = registered.iter().copied().filter(|e| !found.contains(*e)).collect();
+    assert!(stale.is_empty(), "Events registered in wiretypes.rs `app_events` but neither emitted nor listened to: {stale:?}");
 }

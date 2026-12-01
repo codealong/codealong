@@ -5,7 +5,7 @@
 import { invoke as tauriInvoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import type { AppCommandName, ServerCommandName, ServerCommands } from '../testing/generated/commands';
+import type { AppCommandName, AppEventName, AppEvents, ServerCommandName, ServerCommands } from '../testing/generated/commands';
 import type { FieldOk } from '../testing/wireCompat';
 import type { Notice, PointerProbe } from '../types';
 import { pageZoom } from '../zoom';
@@ -30,9 +30,14 @@ export function appCall<R = void>(cmd: AppCommandName, args?: InvokeArgs, option
   return tauriInvoke<R>(cmd, args, options);
 }
 
+type EventPayloadOk<K extends AppEventName, T> = [unknown] extends [AppEvents[K]] ? true : FieldOk<AppEvents[K], T>;
+
+type EventRest<K extends AppEventName, T> = EventPayloadOk<K, T> extends true ? [listening?: () => void] : [__wireMismatch: EventPayloadOk<K, T>];
+
 /** Listens for an event sent to this window only (`emit_to` or `emitTo`); a plain `listen`
  *  would hear ones sent to any window. Returns an unsubscribe function. */
-export function onWindowEvent<T>(name: string, cb: (payload: T) => void, listening?: () => void): () => void {
+export function onWindowEvent<K extends AppEventName, T = AppEvents[K]>(name: K, cb: (payload: T) => void, ...rest: EventRest<K, T>): () => void {
+  const listening = rest[0] as (() => void) | undefined;
   if (!inTauri) return () => {};
   let cancelled = false;
   let unlisten: (() => void) | undefined;
@@ -52,7 +57,8 @@ export function onWindowEvent<T>(name: string, cb: (payload: T) => void, listeni
 /** Listens for an event broadcast to every window (views.rs `emit`). When `listening` is given,
  *  it runs once the listener is attached (or immediately outside Tauri / on listener failure) so
  *  an initial read made then cannot miss subsequent events. */
-export function onServerEvent<T>(name: string, cb: (payload: T) => void, listening?: () => void): () => void {
+export function onServerEvent<K extends AppEventName, T = AppEvents[K]>(name: K, cb: (payload: T) => void, ...rest: EventRest<K, T>): () => void {
+  const listening = rest[0] as (() => void) | undefined;
   if (!inTauri) {
     listening?.();
     return () => {};
@@ -149,7 +155,7 @@ export function emitAhead<T>(event: T): void {
 
 /** Calls `cb` with what other windows say about their changes shown ahead of the engine. */
 export function onAhead<T>(cb: (event: T) => void): () => void {
-  return onServerEvent<T>('ahead', cb);
+  return onServerEvent('ahead', cb);
 }
 
 /** A notice from a window that doesn't draw them (the bar, the quick panel, the peek…), or its
@@ -163,7 +169,7 @@ export function emitNotice(m: WindowNotice): void {
 
 /** Calls `cb` with the notices other windows hand on, and their ends. */
 export function onWindowNotice(cb: (m: WindowNotice) => void): () => void {
-  return onServerEvent<WindowNotice>('window-notice', cb);
+  return onServerEvent('window-notice', cb);
 }
 
 /** Codealong's website, which Help › Codealong Website opens. */

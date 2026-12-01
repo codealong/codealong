@@ -44,6 +44,8 @@ const MENU_CHECK: &str = "Check for updates…";
 
 /// Where updates stand, as Settings and the sidebar show it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "UpdateStatus"))]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum Status {
     /// A build that doesn't update itself: one from relaunch.sh or `tauri dev`.
@@ -66,6 +68,8 @@ pub enum Status {
 
 /// What origin/main has that a development build hasn't (`dev_check`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "UpdateBehind"))]
 #[serde(rename_all = "camelCase")]
 pub struct Behind {
     /// The commit the build was built from (`built_commit`).
@@ -84,12 +88,15 @@ pub struct Behind {
 
 /// What the windows get: this copy's version, and where updates stand.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "UpdateView"))]
 pub struct View {
     pub current: String,
     #[serde(flatten)]
     pub status: Status,
     /// In a development build, what origin/main has that it hasn't, once there's any.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub behind: Option<Behind>,
 }
 

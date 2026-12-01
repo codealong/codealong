@@ -67,7 +67,7 @@ export async function terminalWindows(): Promise<string[]> {
 
 /** Calls `cb` with the terminals that have windows of their own, as that changes. */
 export function onTerminalWindows(cb: (ids: string[]) => void): () => void {
-  return onServerEvent<string[]>('terminal-windows', cb);
+  return onServerEvent('terminal-windows', cb);
 }
 
 /** The terminal a kept window shows, for its page. */
@@ -90,5 +90,5 @@ export async function terminalClose(id: string): Promise<void> {
 
 /** Calls `cb` with each frame of the terminals this window shows. */
 export function onTerminalFrame(cb: (frame: TerminalFrame) => void): () => void {
-  return onServerEvent<TerminalFrame>('terminal-frame', cb);
+  return onServerEvent('terminal-frame', cb);
 }

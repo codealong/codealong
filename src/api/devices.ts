@@ -11,7 +11,7 @@ export async function getDevices(): Promise<DevicesView | null> {
 
 /** Calls `cb` with every change to your other devices: linking, connecting, and their boards. */
 export function onDevices(cb: (view: DevicesView) => void): () => void {
-  return onServerEvent<DevicesView>('devices', cb);
+  return onServerEvent('devices', cb);
 }
 
 /** Asks one of your devices on your tailnet to link. Resolves to the code both devices show. */

@@ -188,6 +188,8 @@ pub fn over(p: (f64, f64), peek: Rect, pill: Option<Rect>) -> bool {
 
 /// What the bar and the page hear about the peek.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "PeekShown"))]
 #[serde(rename_all = "camelCase")]
 pub struct Shown {
     /// The session it shows, while it's up.
@@ -198,8 +200,10 @@ pub struct Shown {
 
 /// What an open tells the page.
 #[derive(Serialize, Clone)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "PeekOpen"))]
 #[serde(rename_all = "camelCase")]
-struct Opening {
+pub(crate) struct Opening {
     id: u64,
     lane: Lane,
     session: Session,
