@@ -1,0 +1,20 @@
+[package]
+name = "codealong-model"
+version = "0.1.0"
+description = "Shared board core model, configuration serde schema, and page zoom scale for Codealong."
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.96"
+publish = false
+
+[lib]
+doctest = false
+
+[features]
+ts-bindings = ["dep:ts-rs", "codealong-peer/ts-bindings"]
+
+[dependencies]
+codealong-peer = { path = "../../peer" }
+codealong-sys = { path = "../sys" }
+serde = { version = "1", features = ["derive"] }
+ts-rs = { version = "12.0.1", optional = true, features = ["serde-json-impl", "no-serde-warnings"] }

@@ -158,11 +158,11 @@ pub fn default_show_keys() -> bool {
 }
 
 /// Glass is on unless config.toml turns it off, on macOS; elsewhere there's none to turn on.
-pub(crate) fn default_glass() -> bool {
-    crate::os::is_macos()
+pub fn default_glass() -> bool {
+    codealong_sys::os::is_macos()
 }
 
-pub(crate) fn default_zoom() -> u32 {
+pub fn default_zoom() -> u32 {
     crate::zoom_scale::ACTUAL
 }
 
@@ -350,7 +350,7 @@ impl Default for ReviewsCfg {
     }
 }
 
-pub(crate) fn default_own_max_rounds() -> u32 {
+pub fn default_own_max_rounds() -> u32 {
     2
 }
 

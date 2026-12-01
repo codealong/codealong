@@ -602,7 +602,6 @@ pub struct DebugCfg {
 
 mod sessions;
 pub use sessions::save_show_started;
-use crate::config_types::default_glass;
 
 /// Keyboard shortcuts that work whichever app is in front. An empty one is off.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
