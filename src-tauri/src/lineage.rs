@@ -34,10 +34,14 @@ const PANEL: panel::Config = panel::Config { keys: panel::Keys::WhenAsked, level
 
 /// A line as the page gets it, its cards in the window's points, from its top left, y down.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "LineageLine"))]
 pub struct Line {
     /// The card of the session the other came from.
+    #[cfg_attr(test, ts(type = "{ x: number; y: number; w: number; h: number }"))]
     pub from: PageRect,
     /// The card of the session that came of it.
+    #[cfg_attr(test, ts(type = "{ x: number; y: number; w: number; h: number }"))]
     pub to: PageRect,
     /// Where the line bows out when the cards are one over the other.
     pub side: &'static str,
@@ -45,6 +49,8 @@ pub struct Line {
 
 /// What the page draws.
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "LineageFeed"))]
 pub struct Feed {
     pub theme: Theme,
     pub lines: Vec<Line>,

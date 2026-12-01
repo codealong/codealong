@@ -42,6 +42,8 @@ const GRAB: (f64, f64) = (36.0, 26.0);
 
 /// What a card shows.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DesktopKind"))]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Session,
@@ -53,6 +55,8 @@ pub enum Kind {
 /// A thing pinned to the desktop: a session's key, a worktree's lane id, a todo's id, or a PR's
 /// key (`owner/name#number`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DesktopPinned"))]
 pub struct Pinned {
     #[serde(rename = "ref")]
     pub kind: Kind,
@@ -126,7 +130,9 @@ struct Drag {
 
 /// What the window a drag came from hears when the button comes up (`desktop-drag-end`).
 #[derive(Serialize, Clone, Copy, Debug)]
-struct DragEnd {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DesktopDragEnd"))]
+pub(crate) struct DragEnd {
     /// The card stayed on the desktop; false for a drag let go back over its window.
     kept: bool,
 }
@@ -160,6 +166,8 @@ impl Inner {
 
 /// What a card's page gets: the thing it shows and the lanes it's in, as the board has them.
 #[derive(Serialize, Clone, Debug)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "DesktopFeed"))]
 #[serde(rename_all = "camelCase")]
 pub struct Feed {
     pub pin: Pinned,

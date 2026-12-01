@@ -149,7 +149,7 @@ export async function boardOp(op: BoardOp): Promise<BoardApplied | null> {
 /** Calls `cb` when a board changed (boards.rs `changed`): from another window, the command, or
  *  this window (`from` names it; null for the command). */
 export function onBoardsChanged(cb: (changed: { project: string; id: string; from: string | null }) => void): () => void {
-  return onWindowEvent<{ project: string; id: string; from: string | null }>('boards-changed', cb);
+  return onWindowEvent('boards-changed', cb);
 }
 
 /** A board's canvas as last saved (src/canvas/model.ts), or null when it has none yet. */
@@ -167,7 +167,7 @@ export async function canvasSave(board: string, doc: unknown): Promise<void> {
 /** Calls `cb` when another window saved a board's canvas (calls.rs `canvas_save`), so one showing
  *  the same board reads it again. */
 export function onCanvasSaved(cb: (saved: { board: string; from: string }) => void): () => void {
-  return onWindowEvent<{ board: string; from: string }>('canvas-saved', cb);
+  return onWindowEvent('canvas-saved', cb);
 }
 
 /** A `codealong board show|move|arrange` request, which the engine hands the main window
@@ -181,7 +181,7 @@ export interface BoardAsk {
 
 /** Calls `cb` with each `codealong board …` request the engine hands this window. */
 export function onBoardAsk(cb: (ask: BoardAsk) => void): () => void {
-  return onWindowEvent<BoardAsk>('board-ask', cb);
+  return onWindowEvent('board-ask', cb);
 }
 
 /** Answers a `codealong board …` request: its result, or why there's none. */

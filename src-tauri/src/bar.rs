@@ -76,6 +76,8 @@ const PANEL: panel::Config = panel::Config { keys: panel::Keys::WhenAsked, level
 /// Where the bar shows: floating where you put it, docked in the notch, as an item in the menu
 /// bar in place of its window (menubar.rs), or not at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BarMode"))]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Off,
@@ -94,6 +96,8 @@ impl Mode {
 /// The notch the bar docks into, in screen points: its center, the top of its screen, its size,
 /// and whether the screen has one or the bar draws it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BarNotch"))]
 #[serde(rename_all = "camelCase")]
 pub struct Notch {
     pub x: f64,
@@ -105,6 +109,8 @@ pub struct Notch {
 
 /// What the bar's page is told: where it shows, and the notch it docks into.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BarModeView"))]
 #[serde(rename_all = "camelCase")]
 pub struct ModeView {
     pub mode: Mode,

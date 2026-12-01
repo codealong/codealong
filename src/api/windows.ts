@@ -43,7 +43,7 @@ export async function sessionWindows(): Promise<string[]> {
 /** Calls `cb` with the sessions kept in windows of their own, as one pops out or closes;
  *  `listening` once it's heard, so a read made then misses no change (as `onBoard`). */
 export function onSessionWindows(cb: (keys: string[]) => void, listening?: () => void): () => void {
-  return onServerEvent<string[]>('session-windows', cb, listening);
+  return onServerEvent('session-windows', cb, listening);
 }
 
 /** What the floating bar, the quick panel or a card on the desktop asks the main window to show.
@@ -74,7 +74,7 @@ export async function showMain(reveal: Reveal | null = null): Promise<void> {
  *  once it hears them, for what came before to be asked for then (`takeOpenedLink`): asked for
  *  sooner, one that came in between would be neither taken nor heard of. */
 export function onReveal(cb: (r: Reveal) => void, listening?: () => void): () => void {
-  return onWindowEvent<Reveal>('reveal', cb, listening);
+  return onWindowEvent('reveal', cb, listening);
 }
 
 /** The floating bar measured itself; its window takes that size. */
@@ -114,7 +114,7 @@ export async function getBarFeed(): Promise<BarFeed> {
 
 /** Calls `cb` with each new bar feed; the engine sends one only when it changed. */
 export function onBarFeed(cb: (feed: BarFeed) => void): () => void {
-  return onServerEvent<BarFeed>('bar-feed', cb);
+  return onServerEvent('bar-feed', cb);
 }
 
 /* ---- Cards pinned to the desktop (src-tauri/src/desktop.rs) ---- */
@@ -127,7 +127,7 @@ export async function desktopPins(): Promise<DesktopPinned[]> {
 
 /** Calls `cb` with what's pinned whenever a card is pinned or taken off, from any window. */
 export function onDesktopPins(cb: (pins: DesktopPinned[]) => void): () => void {
-  return onServerEvent<DesktopPinned[]>('desktop-pins', cb);
+  return onServerEvent('desktop-pins', cb);
 }
 
 /** Pins a session, worktree or todo to the desktop, or brings its card up if it's there. */
@@ -147,13 +147,13 @@ export async function dragToDesktop(pin: DesktopPinned): Promise<void> {
 /** Calls `cb` when the pointer of a drag this window started leaves the window (true) or comes
  *  back over it: a page may hear nothing of a pointer outside its window. */
 export function onDesktopDragAway(cb: (away: boolean) => void): () => void {
-  return onWindowEvent<boolean>('desktop-drag-away', cb);
+  return onWindowEvent('desktop-drag-away', cb);
 }
 
 /** Calls `cb` when a drag this window started is over: `kept` when its card stayed on the
  *  desktop, not when the button came up back over this window. */
 export function onDesktopDragEnd(cb: (kept: boolean) => void): () => void {
-  return onWindowEvent<{ kept: boolean }>('desktop-drag-end', (e) => cb(e.kept));
+  return onWindowEvent('desktop-drag-end', (e) => cb(e.kept));
 }
 
 /** Takes a card off the desktop. */
@@ -169,7 +169,7 @@ export async function getDesktopFeed(): Promise<DesktopFeed | null> {
 
 /** Calls `cb` with each new feed for this window's card; the engine sends one only when it changed. */
 export function onDesktopFeed(cb: (feed: DesktopFeed) => void): () => void {
-  return onWindowEvent<DesktopFeed>('desktop-feed', cb);
+  return onWindowEvent('desktop-feed', cb);
 }
 
 /** A card on the desktop measured itself; its window takes that size. */
@@ -193,7 +193,7 @@ export async function getLineageFeed(): Promise<LineageFeed | null> {
 
 /** Calls `cb` with what the window of lines between desktop cards draws, as it changes. */
 export function onLineageFeed(cb: (feed: LineageFeed) => void): () => void {
-  return onWindowEvent<LineageFeed>('lineage-feed', cb);
+  return onWindowEvent('lineage-feed', cb);
 }
 
 /* ---- Floating bar / notch mode (src-tauri/src/bar.rs) ---- */
@@ -241,7 +241,7 @@ export async function setBarMode(mode: BarMode): Promise<void> {
 /** Calls `cb` whenever the bar moves between floating, the notch, the menu bar and off, or the
  *  notch it docks into changes (a display plugged in or out). */
 export function onBarMode(cb: (view: BarModeView) => void): () => void {
-  return onServerEvent<BarModeView>('bar-mode', cb);
+  return onServerEvent('bar-mode', cb);
 }
 
 /** Tells Codealong the shape the docked bar shows, in its window's points from the top left:
@@ -254,7 +254,7 @@ export async function notchShape(x: number, y: number, w: number, h: number): Pr
 /** Calls `cb` when the pointer comes onto the docked bar's shape or leaves it: its window lets the
  *  pointer through elsewhere, so the page hears nothing of it itself. */
 export function onNotchPointer(cb: (on: boolean) => void): () => void {
-  return onWindowEvent<boolean>('notch-pointer', cb);
+  return onWindowEvent('notch-pointer', cb);
 }
 
 /** The notch itself is being dragged, `dx` across since the button went down: Codealong takes the
@@ -267,7 +267,7 @@ export async function notchDrag(dx: number): Promise<boolean> {
 
 /** Calls `cb` once a drag of the notch is over, docked on the screen it was let go on. */
 export function onNotchDragEnd(cb: () => void): () => void {
-  return onWindowEvent<null>('notch-drag-end', () => cb());
+  return onWindowEvent('notch-drag-end', () => cb());
 }
 
 /** The bar docked in the notch shows a session under its pills and takes the keyboard for it, or
@@ -280,13 +280,13 @@ export async function notchKeys(on: boolean): Promise<void> {
 /** Calls `cb` when the docked bar loses the keyboard without having given it up: a click
  *  somewhere else, or another window or app taking it. */
 export function onNotchKeys(cb: (has: boolean) => void): () => void {
-  return onWindowEvent<boolean>('notch-keys', cb);
+  return onWindowEvent('notch-keys', cb);
 }
 
 /** Calls `cb` when the shortcut that goes through what waits on you is pressed while the bar is
  *  docked in the notch (quick.rs `work_through`). */
 export function onWaitingShortcut(cb: () => void): () => void {
-  return onWindowEvent<null>('waiting-shortcut', () => cb());
+  return onWindowEvent('waiting-shortcut', () => cb());
 }
 
 /** Keeps the session the docked bar shows on the desktop, in a window of its own where its card
@@ -406,27 +406,27 @@ export async function keptClose(): Promise<void> {
 
 /** Calls `cb` when this kept session's window takes the keyboard (true) or loses it. */
 export function onKeptKeys(cb: (has: boolean) => void): () => void {
-  return onWindowEvent<boolean>('kept-keys', cb);
+  return onWindowEvent('kept-keys', cb);
 }
 
 /** Calls `cb` when this kept session's window follows a moved session to its copy in place. */
 export function onKeptSession(cb: (key: string) => void): () => void {
-  return onWindowEvent<string>('kept-session', cb);
+  return onWindowEvent('kept-session', cb);
 }
 
 /** Calls `cb` when the peek is asked to show a session. */
 export function onPeekOpen(cb: (open: PeekOpen) => void): () => void {
-  return onWindowEvent<PeekOpen>('peek-open', cb);
+  return onWindowEvent('peek-open', cb);
 }
 
 /** Calls `cb` when the peek has hidden. */
 export function onPeekHidden(cb: () => void): () => void {
-  return onWindowEvent<null>('peek-hidden', () => cb());
+  return onWindowEvent('peek-hidden', () => cb());
 }
 
 /** Calls `cb` with what the peek shows whenever that changes; the bar marks the pill with it. */
 export function onPeekShown(cb: (shown: PeekShown) => void): () => void {
-  return onWindowEvent<PeekShown>('peek', cb);
+  return onWindowEvent('peek', cb);
 }
 
 /** Asks the floating bar to show a note in the place of a session's pill. */
@@ -444,12 +444,12 @@ export async function windowToast(label: string, message: string): Promise<void>
 
 /** Calls `cb` with what another window asks this one to say as a toast. */
 export function onWindowToast(cb: (message: string) => void): () => void {
-  return onWindowEvent<string>('toast', cb);
+  return onWindowEvent('toast', cb);
 }
 
 /** Calls `cb` with notes other windows ask the bar to show. */
 export function onBarNote(cb: (note: BarNote) => void): () => void {
-  return onWindowEvent<BarNote>('bar-note', cb);
+  return onWindowEvent('bar-note', cb);
 }
 
 /* ---- Quick panel and waiting window (quick.rs, waiting.rs) ---- */
@@ -521,13 +521,13 @@ export async function quickReady(height: number): Promise<void> {
 
 /** Calls `cb` when the quick panel has hidden, by Escape, a click elsewhere or its shortcut. */
 export function onQuickHidden(cb: () => void): () => void {
-  return onWindowEvent<null>('quick-hidden', () => cb());
+  return onWindowEvent('quick-hidden', () => cb());
 }
 
 /** Calls `cb` when the chat shortcut is pressed while the quick panel is up (quick.rs
  *  `toggle_chat`): the page goes to General chat, or puts the panel away when it's there. */
 export function onQuickChat(cb: () => void): () => void {
-  return onWindowEvent<null>('quick-chat', () => cb());
+  return onWindowEvent('quick-chat', () => cb());
 }
 
 /** What the waiting window opens for (waiting.rs). With nothing, it shows the session it shows
@@ -553,12 +553,12 @@ export async function waitingAsked(): Promise<WaitingOpen | null> {
 
 /** Calls `cb` as the waiting window is brought up again, with what for. */
 export function onWaitingOpen(cb: (context: WaitingOpen | null) => void): () => void {
-  return onWindowEvent<WaitingOpen | null>('waiting-open', cb);
+  return onWindowEvent('waiting-open', cb);
 }
 
 /** Calls `cb` when the waiting window is put away. */
 export function onWaitingHidden(cb: () => void): () => void {
-  return onWindowEvent<null>('waiting-hidden', () => cb());
+  return onWindowEvent('waiting-hidden', () => cb());
 }
 
 /** Starts a session from the quick panel and brings the app it started in forward. */
@@ -579,7 +579,7 @@ export async function tellOpener(label: string, event: QuickStart): Promise<void
 
 /** Calls `cb` as starts this window asked the quick panel for go. */
 export function onQuickStart(cb: (event: QuickStart) => void): () => void {
-  return onWindowEvent<QuickStart>('quick-start', cb);
+  return onWindowEvent('quick-start', cb);
 }
 
 /** One of the shortcuts that work in every app, the quick panel's unless `which` says, and
@@ -598,5 +598,5 @@ export async function pauseQuickShortcut(paused: boolean): Promise<void> {
 
 /** Calls `cb` when one of the shortcuts changes or stops working; the status says which. */
 export function onQuickShortcut(cb: (status: ShortcutStatus) => void): () => void {
-  return onServerEvent<ShortcutStatus>('quick-shortcut', cb);
+  return onServerEvent('quick-shortcut', cb);
 }

@@ -332,7 +332,7 @@ export async function sessionAnswer(key: string, id: string, answer: 'allow' | '
 /** Replies as sessions write them, ahead of their records: from sessions Codealong runs, and
  *  from Claude Code sessions whose plugin hands their replies over. */
 export function onHostedStream(cb: (s: HostedStream) => void): () => void {
-  return onServerEvent<HostedStream>('hosted-stream', cb);
+  return onServerEvent('hosted-stream', cb);
 }
 
 /** Runs a command for a session in Codealong's terminal (reusing its idle runner unless `fresh`)
@@ -421,5 +421,5 @@ export interface AgentDone {
 
 /** Calls `cb` as an agent marks a session done, which no window of yours did. */
 export function onAgentDone(cb: (event: AgentDone) => void): () => void {
-  return onWindowEvent<AgentDone>('agent-done', cb);
+  return onWindowEvent('agent-done', cb);
 }

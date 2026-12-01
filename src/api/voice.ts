@@ -83,23 +83,23 @@ export async function askMainToListen(asked: ListenAsked): Promise<void> {
 
 /** Calls `cb` when another window hands this one a session's Listen…. */
 export function onListenAsk(cb: (asked: ListenAsked) => void): () => void {
-  return onWindowEvent<ListenAsked>('listen-ask', cb);
+  return onWindowEvent('listen-ask', cb);
 }
 
 /** What the listenings hear, as they hear it: every session's, so a window takes its own. */
 export function onHearing(cb: (h: Hearing) => void): () => void {
-  return onServerEvent<Hearing>('hearing', cb);
+  return onServerEvent('hearing', cb);
 }
 
 /** Calls `cb` with a session's key when the notes its listening keeps were written. */
 export function onListeningNotes(cb: (session: string) => void): () => void {
-  return onServerEvent<{ session: string }>('listening-notes', (p) => cb(p.session));
+  return onServerEvent('listening-notes', (p) => cb(p.session));
 }
 
 /** What a key held to talk hears and where it went: for the bar, and for the window its words
  *  are for, which shows them where they'll land (talk.ts). */
 export function onTalk(cb: (talk: Talk) => void): () => void {
-  return onWindowEvent<Talk>('talk', cb);
+  return onWindowEvent('talk', cb);
 }
 
 /** Talks to what you're looking at without the key held (the quick panel's microphone, a
@@ -114,5 +114,5 @@ export async function talkTo(on: boolean, drop?: number): Promise<number | null>
 
 /** What was said for this window to put where its caret is (talk.ts). */
 export function onTalked(cb: (talked: Talked) => void): () => void {
-  return onWindowEvent<Talked>('talked', cb);
+  return onWindowEvent('talked', cb);
 }

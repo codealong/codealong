@@ -106,6 +106,8 @@ struct Quick {
 /// (dictation.rs), and the one that opens the quick panel set to listen to a meeting; voice's
 /// three are off until voice is turned on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ShortcutKeys"))]
 #[serde(rename_all = "lowercase")]
 pub enum Keys {
     Quick,
@@ -190,6 +192,7 @@ struct ShortcutState {
 
 /// A shortcut as Settings shows it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ShortcutStatus {
     pub which: Keys,

@@ -58,7 +58,7 @@ export async function prSideClose(key: string): Promise<void> {
 /** Calls `cb` as a side conversation changes: a question, more of its answer, its end (one with
  *  no turns). */
 export function onSide(cb: (side: Side) => void): () => void {
-  return onServerEvent<Side>('side', cb);
+  return onServerEvent('side', cb);
 }
 
 /** Pops a session's side conversation out into a window of its own beside this one (kept.rs
@@ -77,5 +77,5 @@ export async function sideWindows(): Promise<string[]> {
 /** Calls `cb` with the sessions whose side conversations have windows of their own, as a window
  *  pops out or closes. */
 export function onSideWindows(cb: (keys: string[]) => void): () => void {
-  return onServerEvent<string[]>('side-windows', cb);
+  return onServerEvent('side-windows', cb);
 }
