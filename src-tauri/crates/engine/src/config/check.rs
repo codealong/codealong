@@ -177,6 +177,10 @@ pub fn check(cfg: &Config) -> std::result::Result<(), String> {
     if cfg.scan.iter().any(|s| s.trim().is_empty()) {
         return Err("A scan folder is empty.".into());
     }
+    let browser = cfg.apps.browser.trim();
+    if !browser.is_empty() && crate::chrome::Browser::from_id(browser).is_none() {
+        return Err(format!("[apps] browser is {browser:?}; use \"aside\", \"chrome\", or \"\" for the system default."));
+    }
     if cfg.search.days > MAX_SEARCH_DAYS {
         return Err(format!("[search] days is {}; the board goes back {MAX_SEARCH_DAYS} days, so that's the most.", cfg.search.days));
     }

@@ -831,20 +831,25 @@ fn web_link(url: &str) -> Result<(), String> {
     }
 }
 
-/// Chrome's profiles, in its picker's order, for a link's menu (src/menus.ts `linkMenu`): none when
-/// Chrome isn't set up here. It reads Chrome's own file, which is small.
+/// Chrome and Aside Browser profiles, ordered with `[apps] browser` first, for a link's menu
+/// (src/menus.ts `linkMenu`) and browser profile pickers.
 #[tauri::command]
 async fn chrome_profiles() -> Result<Vec<chrome::Profile>, String> {
-    blocking(|| Ok(chrome::profiles())).await?
+    blocking(|| {
+        let preferred = config::current().ok().and_then(|c| chrome::Browser::from_id(&c.apps.browser));
+        Ok(chrome::all_profiles(preferred))
+    })
+    .await?
 }
 
-/// Opens a web link in one of Chrome's profiles, by its folder (`chrome::Profile::dir`), as a
-/// link's menu offers. It can wait on Chrome to start.
+/// Opens a web link in one of Chrome's or Aside's profiles, by its folder (`chrome::Profile::dir`)
+/// and browser (`chrome::Profile::browser`, defaulting to Chrome), as a link's menu offers.
 #[tauri::command]
-async fn open_in_chrome(url: String, dir: String) -> Result<(), String> {
+async fn open_in_chrome(url: String, dir: String, browser: Option<chrome::Browser>) -> Result<(), String> {
     blocking(move || {
         web_link(&url)?;
-        let profile = chrome::profiles().into_iter().find(|p| p.dir == dir).ok_or_else(|| format!("Chrome no longer has the profile in {dir}."))?;
+        let which = browser.unwrap_or_default();
+        let profile = chrome::profiles_of(which).into_iter().find(|p| p.dir == dir).ok_or_else(|| format!("{} no longer has the profile in {dir}.", which.word()))?;
         chrome::open(&url, &profile).map_err(words)
     })
     .await?

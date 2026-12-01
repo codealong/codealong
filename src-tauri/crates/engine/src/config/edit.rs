@@ -185,7 +185,7 @@ fn set_accounts(doc: &mut toml_edit::DocumentMut, accounts: &[AccountCfg]) {
     set_tables(doc, "accounts", rows);
 }
 
-pub(super) const APPS_COMMENT: &str = "# Where Codealong opens things. terminal: \"ghostty\", \"iterm2\", \"terminal\" or \"rex\". editor: \"vscode\", \"cursor\", \"zed\", \"xcode\" and the others\n# Settings lists, or any app's name. Picking another editor from an Open in menu sets it here.\n# new_terminal: \"window\", \"tab\" (in the front window), or \"project\" (a tab beside the same repo or project).\n# move_pointer: move the pointer to a terminal Codealong brings forward on another screen.\n# close_command_tabs_after: minutes after a command Codealong runs in your terminal ends that its tab\n# closes, unless you pressed Return for a shell there; 0 keeps it open.\n# tmux: when the sessions Codealong starts run in tmux, shown in your terminal: \"always\", \"when-locked\"\n# (only while the screen is locked, when Ghostty can't start a terminal) or \"never\".\n# run_in: where a session's new terminals (⌃`) and the commands you run from it open: \"codealong\", in a\n# terminal of Codealong's own under the session, or \"terminal\", in a tab of your terminal app.\n";
+pub(super) const APPS_COMMENT: &str = "# Where Codealong opens things. terminal: \"ghostty\", \"iterm2\", \"terminal\" or \"rex\". editor: \"vscode\", \"cursor\", \"zed\", \"xcode\" and the others\n# Settings lists, or any app's name. Picking another editor from an Open in menu sets it here.\n# browser: \"\" (system default), \"aside\", or \"chrome\"; links without a picked profile open there, and its profiles list first in link menus.\n# new_terminal: \"window\", \"tab\" (in the front window), or \"project\" (a tab beside the same repo or project).\n# move_pointer: move the pointer to a terminal Codealong brings forward on another screen.\n# close_command_tabs_after: minutes after a command Codealong runs in your terminal ends that its tab\n# closes, unless you pressed Return for a shell there; 0 keeps it open.\n# tmux: when the sessions Codealong starts run in tmux, shown in your terminal: \"always\", \"when-locked\"\n# (only while the screen is locked, when Ghostty can't start a terminal) or \"never\".\n# run_in: where a session's new terminals (⌃`) and the commands you run from it open: \"codealong\", in a\n# terminal of Codealong's own under the session, or \"terminal\", in a tab of your terminal app.\n";
 pub(super) const APPEARANCE_COMMENT: &str = "# Light or dark. \"system\" follows macOS. The buttons at the foot of the sidebar set this too.\n# zoom: how big the windows draw, in percent, 50 to 200. View › Zoom in and Zoom out (⌘= and ⌘-) set it.\n# glass: the main and the project windows show what's behind them through macOS's glass; on by default.\n# show_keys: keyboard shortcuts show beside what they do; on by default. Off, they show while you hold ⌘ or ⌃.\n# tools: how tool calls appear in conversations: \"folded\" (default), \"compact\", \"detailed\", or \"zen\".\n";
 pub(super) const DECISIONS_COMMENT: &str = "# What Codealong asks a decision model (TypeSafe's Jev unless you add others), feature by feature;\n# Settings › Decisions says what each one sends. default: the model a project or boundary group that\n# names none goes to (`decisions = \"<name>\"` or \"none\" on [[projects]]). Each provider's API key is\n# kept in the login keychain; set it in Settings.\n";
 pub(super) const EMBLEMS_COMMENT: &str = "# Something to know each session by beside its title (Settings › Appearance): an emoji Jev picks\n# (`kind = \"emoji\"`), or a picture an account draws (`\"drawn\"`), as `prompt` says.\n";
@@ -443,6 +443,12 @@ pub fn with_config(text: &str, cfg: &Config) -> Result<String> {
     ensure_table(&mut doc, "apps", APPS_COMMENT);
     set_value(&mut doc["apps"]["terminal"], Value::from(cfg.apps.terminal.trim()));
     set_value(&mut doc["apps"]["editor"], Value::from(cfg.apps.editor.trim()));
+    let browser = cfg.apps.browser.trim();
+    if !browser.is_empty() {
+        set_value(&mut doc["apps"]["browser"], Value::from(browser));
+    } else if let Some(t) = doc["apps"].as_table_like_mut() {
+        t.remove("browser");
+    }
     set_value(&mut doc["apps"]["new_terminal"], Value::from(cfg.apps.new_terminal.as_str()));
     // Opt-in: only a file that turns it on, or has it already, gets the key.
     if cfg.apps.move_pointer || doc["apps"].get("move_pointer").is_some() {
@@ -1155,6 +1161,9 @@ pub fn render(cfg: &Config) -> String {
     s.push_str("[apps]\n");
     s.push_str(&format!("terminal = {}\n", q(&cfg.apps.terminal)));
     s.push_str(&format!("editor = {}\n", q(&cfg.apps.editor)));
+    if !cfg.apps.browser.trim().is_empty() {
+        s.push_str(&format!("browser = {}\n", q(cfg.apps.browser.trim())));
+    }
     s.push_str(&format!("new_terminal = {}\n", q(cfg.apps.new_terminal.as_str())));
     if cfg.apps.move_pointer {
         s.push_str("move_pointer = true\n");

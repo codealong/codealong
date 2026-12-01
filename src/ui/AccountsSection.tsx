@@ -15,7 +15,7 @@ import { agoPhrase } from '../format';
 import { ACCOUNT_HARNESSES, HARNESS_WORD } from '../harness';
 import { afterStop, flagged, readNote, trainingOf, trainingTag } from '../training';
 import type { AccountCfg, AccountInfo, ChromeProfile, FoundAccount, Harness, Mcp, StartPlace, Training, Usage } from '../types';
-import { ChromeProfileSelect, findChromeProfile } from './PreviewBits';
+import { browserWord, ChromeProfileSelect, findChromeProfile, parseBrowserWanted } from './PreviewBits';
 import { Button, CheckBox, Chip, cx, Icon, Rich, Seg } from './primitives';
 import { asOfPhrase, UsageMeter } from './StatusBar';
 
@@ -225,12 +225,16 @@ export function suggestAccount(harness: Harness, taken: AccountCfg[]): Omit<Draf
   return { harness, name, start: null, monthly: '', perToken: false, usageCap: '', chromeProfile: '', ...defaultsFor(harness, name) };
 }
 
-/** Where an account's pages open, as its card says: Chrome's profile by the name its picker
- *  shows, or the setting as written, saying so where Chrome has no such profile. */
+/** Where an account's pages open, as its card says: the browser profile by the name its picker
+ *  shows, or the setting as written, saying so where that browser has no such profile. */
 export function chromeWords(wanted: string, profiles: ChromeProfile[]): string {
   const p = findChromeProfile(profiles, wanted);
-  if (p) return `Chrome’s ${p.name} profile`;
-  return profiles.length > 0 ? `Chrome’s ${wanted} profile, which Chrome doesn’t have` : `Chrome’s ${wanted} profile`;
+  if (p) return `${browserWord(p.browser)}’s ${p.name} profile`;
+  const { browser, query } = parseBrowserWanted(wanted);
+  const kind = browser ?? 'chrome';
+  const word = browserWord(kind);
+  const hasAny = profiles.some((x) => (x.browser ?? 'chrome') === kind);
+  return hasAny ? `${word}’s ${query} profile, which ${word} doesn’t have` : `${word}’s ${query} profile`;
 }
 
 /** A plan price as typed: dollars a month, or none for an empty or unreadable one. */
@@ -564,7 +568,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
       </div>
       {draftEdits?.makesPages && (profiles.length > 0 || draft.chromeProfile) && (
         <div className="ca-field">
-          <span>Chrome profile</span>
+          <span>Browser profile</span>
           <ChromeProfileSelect value={draft.chromeProfile} profiles={profiles} none="None: the default browser" onChange={(chromeProfile) => setDraft({ ...draft, chromeProfile })} />
           <small>The pages its sessions make, such as Claude’s artifacts, open in this profile: pick the one signed in to this account. A right-click on a link offers every profile.</small>
         </div>

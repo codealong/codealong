@@ -166,15 +166,23 @@ pub fn parse_accounts(text: &str) -> Vec<AccountMeta> {
 }
 
 /// The Chromium profile folder name (`Default`, `Profile 1`) bound to this Aside account,
-/// preferring `profile_id` when given.
+/// preferring `profile_id` when given, then falling back to matching Aside's Chromium `Local State`
+/// profiles by email.
 pub fn profile_dir(home: &Path, profile_id: Option<&str>) -> Option<String> {
     let id = account_id(home)?;
     let root = aside_root(home)?;
     let acct = read_accounts(&root).into_iter().find(|a| a.id == id)?;
-    let chosen = profile_id
+    if let Some(chosen) = profile_id
         .and_then(|pid| acct.profiles.iter().find(|(id, _)| id == pid))
-        .or_else(|| acct.profiles.first())?;
-    chosen.1.file_name().map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| acct.profiles.first())
+    {
+        return chosen.1.file_name().map(|n| n.to_string_lossy().into_owned());
+    }
+    let email = acct.email.as_deref()?;
+    crate::chrome::profiles_of(crate::chrome::Browser::Aside)
+        .into_iter()
+        .find(|p| p.email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(email)))
+        .map(|p| p.dir)
 }
 
 /// Reads an account's sessions from `<home>/state.db` (WAL-aware), updated since `since_ms`

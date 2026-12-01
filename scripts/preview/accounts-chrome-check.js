@@ -48,13 +48,13 @@
 
       button('Edit', card('codex')).click();
       await until(function () { return q('.ca-acct-form'); }, 3000, 'Edit showed no form');
-      check('an account whose harness makes no pages isn’t offered a profile', !field('Chrome profile'));
+      check('an account whose harness makes no pages isn’t offered a profile', !field('Browser profile'));
       button('Cancel', q('.ca-acct-form')).click();
 
       await until(function () { return card('claude2') && button('Edit', card('claude2')); }, 3000, 'the form didn’t close');
       button('Edit', card('claude2')).click();
-      await until(function () { return field('Chrome profile'); }, 3000, 'an account that makes pages wasn’t offered a profile');
-      var select = field('Chrome profile').querySelector('select');
+      await until(function () { return field('Browser profile'); }, 3000, 'an account that makes pages wasn’t offered a profile');
+      var select = field('Browser profile').querySelector('select');
       var options = all('option', select).map(function (o) { return o.textContent; });
       check('it lists none, then Chrome’s profiles', options.join(' | ') === 'None: the default browser | Personal · ana@example.com | Work · ana@work.example', options.join(' | '));
       var setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;

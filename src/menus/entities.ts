@@ -253,16 +253,30 @@ export function fileMenu(path: string, kind: PathKind, can: FileCan): MenuSpec {
 
 /** A web link's menu, wherever a window shows one (Markdown.tsx `Link`, a session's pages in its
  *  header): Open link does what a click does (engine/open.rs `open_link`: a worktree's app in its
- *  preview's Chrome profile, a page a session made in its account's), then an item for each of
- *  Chrome's profiles, then the link copied. A profile is named as Chrome's picker names it, with
- *  the account signed in to it where two share a name. */
+ *  preview's browser profile, a page a session made in its account's), then a section for each
+ *  browser's profiles in the order received (`[apps] browser` first), then the link copied. A
+ *  profile is named as its browser's picker names it, with the account signed in to it where two
+ *  in the same browser share a name. */
 export function linkMenu(url: string, profiles: ChromeProfile[], can: { report: Report }): MenuSpec {
   const tried = (work: Promise<void>) => void work.catch((e: unknown) => can.report.error(errorText(e)));
-  const shared = (p: ChromeProfile) => profiles.filter((o) => o.name.toLowerCase() === p.name.toLowerCase()).length > 1;
-  const named = (p: ChromeProfile) => (shared(p) ? `${p.name} · ${p.email ?? p.dir}` : p.name);
-  const chrome: MenuAction[] = profiles.map((p) => ({ label: profiles.length === 1 ? 'Open in Chrome' : `Open in Chrome (${named(p)})`, run: () => tried(openInChrome(url, p)) }));
+  const groups: { browser: 'chrome' | 'aside'; list: ChromeProfile[] }[] = [];
+  for (const p of profiles) {
+    const browser = p.browser ?? 'chrome';
+    let group = groups.find((g) => g.browser === browser);
+    if (!group) {
+      group = { browser, list: [] };
+      groups.push(group);
+    }
+    group.list.push(p);
+  }
+  const browserSections: MenuAction[][] = groups.map(({ browser, list }) => {
+    const word = browser === 'aside' ? 'Aside' : 'Chrome';
+    const shared = (p: ChromeProfile) => list.filter((o) => o.name.toLowerCase() === p.name.toLowerCase()).length > 1;
+    const named = (p: ChromeProfile) => (shared(p) ? `${p.name} · ${p.email ?? p.dir}` : p.name);
+    return list.map((p) => ({ label: list.length === 1 ? `Open in ${word}` : `Open in ${word} (${named(p)})`, run: () => tried(openInChrome(url, p)) }));
+  });
   const copy = copyItem('Copy link', url, 'link', can.report);
-  return sections([{ label: 'Open link', run: () => tried(openUrl(url)) }], chrome, copy ? [copy] : []);
+  return sections([{ label: 'Open link', run: () => tried(openUrl(url)) }], ...browserSections, copy ? [copy] : []);
 }
 
 /** Shows a web link's menu (`linkMenu`) for a right-click on it, once Chrome's profiles are read.
