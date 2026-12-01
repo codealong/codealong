@@ -572,10 +572,12 @@ fn let_go(st: &mut State, account: &str) {
         h.loaded = false;
         h.held = false;
         h.close_after_turn = false;
+        let waiting = !h.permissions.is_empty();
         if h.running {
-            // Its prompt went, so the agent was at it: cut off partway. One whose prompt never
-            // went just didn't go.
-            if h.turn.take().is_some_and(|turn| !turn.stop()) {
+            // Its prompt went, so the agent was at it: cut off partway, unless it was waiting on
+            // you to answer a permission or form (a turn waiting on you isn't carried on). One
+            // whose prompt never went just didn't go.
+            if h.turn.take().is_some_and(|turn| !turn.stop()) && !waiting {
                 h.cut_off = Some(h.since);
             }
             h.prompt_id = None;
@@ -697,6 +699,12 @@ fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
         None if plan => (PLAN.to_string(), input.map(|i| crate::transcript::clip_input(&i))),
         None => (label, input.map(|i| crate::transcript::clip_input(&i))),
     };
+    // While waiting on your answer, the turn isn't actively working: clear hosted.json's turn
+    // before exposing the permission so a restart doesn't treat a waited-on prompt as cut off.
+    let pause_turn = state().sessions.get(&key).filter(|h| h.running && h.permissions.is_empty()).map(|h| h.since);
+    if let Some(began) = pause_turn {
+        note_turn(&key, began, false);
+    }
     {
         let mut st = state();
         let Some(h) = st.sessions.get_mut(&key) else { return };
@@ -724,6 +732,10 @@ fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
             return;
         }
     };
+    let pause_turn = state().sessions.get(&key).filter(|h| h.running && h.permissions.is_empty()).map(|h| h.since);
+    if let Some(began) = pause_turn {
+        note_turn(&key, began, false);
+    }
     {
         let mut st = state();
         let Some(h) = st.sessions.get_mut(&key) else { return };
@@ -738,15 +750,20 @@ fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
 /// call it asked about is aborted): it no longer waits on that answer, so the request goes, and
 /// is answered as cancelled, since JSON-RPC answers every request.
 fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
-    let withdrawn = {
+    let (withdrawn, resume_turn) = {
         let mut st = state();
         if !current(&st, account, link) {
             return;
         }
-        let Some(h) = st.sessions.values_mut().find(|h| h.account == account && h.permissions.iter().any(|p| &p.rpc == rpc)) else { return };
+        let Some((key, h)) = st.sessions.iter_mut().find(|(_, h)| h.account == account && h.permissions.iter().any(|p| &p.rpc == rpc)) else { return };
         let Some(at) = h.permissions.iter().position(|p| &p.rpc == rpc) else { return };
-        h.permissions.remove(at)
+        let withdrawn = h.permissions.remove(at);
+        let resume = (h.running && h.permissions.is_empty()).then(|| (key.clone(), h.since));
+        (withdrawn, resume)
     };
+    if let Some((key, began)) = resume_turn {
+        note_turn(&key, began, true);
+    }
     let _ = link.respond(rpc, withdrawn.called_off());
     notify(Change::Board);
 }
@@ -1471,11 +1488,14 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             // If the server is handing adapters over right as this turn's response arrived, finish
             // recording this turn's result and leave any queued switches/prompts for the new server.
             if HANDING_OVER.load(Ordering::SeqCst) {
-                {
+                let cut_mid_work = {
                     let mut st = state();
                     let Some(h) = st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else { return };
-                    if cut {
+                    let cut_mid_work = cut && h.permissions.is_empty();
+                    if cut_mid_work {
                         h.cut_off = began;
+                    }
+                    if cut {
                         h.pending_model = None;
                         h.pending_effort = None;
                     }
@@ -1500,8 +1520,9 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     h.running = false;
                     h.turn = None;
                     h.since = now_ms();
-                }
-                if let (false, Some(b)) = (cut, began) {
+                    cut_mid_work
+                };
+                if let (false, Some(b)) = (cut_mid_work, began) {
                     note_turn(&key, b, false);
                 }
                 return;
@@ -1509,7 +1530,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             // Apply any model/effort switches queued during the turn while `h.running` is still
             // true, before either starting the next queued prompt or returning to idle.
             let mut switch_err: Option<String> = None;
-            let (next, deferred_close) = loop {
+            let (next, deferred_close, cut_mid_work) = loop {
                 let pending = if cut {
                     None
                 } else {
@@ -1528,8 +1549,11 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                 if !cut && (h.pending_model.is_some() || h.pending_effort.is_some()) {
                     continue;
                 }
-                if cut {
+                let cut_mid_work = cut && h.permissions.is_empty();
+                if cut_mid_work {
                     h.cut_off = began;
+                }
+                if cut {
                     h.pending_model = None;
                     h.pending_effort = None;
                 }
@@ -1563,7 +1587,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                         e.push_str(" What was sent while it ran wasn't sent: send it again if it's still wanted.");
                     }
                 }
-                break if h.queue.is_empty() {
+                let (next, deferred_close) = if h.queue.is_empty() {
                     h.running = false;
                     h.turn = None;
                     h.since = now_ms();
@@ -1576,10 +1600,11 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     h.turn = Some(next.clone());
                     (Some((h.queue.remove(0), next)), None)
                 };
+                break (next, deferred_close, cut_mid_work);
             };
             // Its end is noted whether or not a queued prompt follows: that one notes its own
             // turn, and a Stop before it begins leaves nothing to.
-            if let (false, Some(b)) = (cut, began) {
+            if let (false, Some(b)) = (cut_mid_work, began) {
                 note_turn(&key, b, false);
             }
             notify(Change::Stream(Stream { key: key.clone(), text: String::new(), tool: None }));
@@ -1617,13 +1642,16 @@ pub fn cancel(key: &str) -> Result<()> {
             h.since = now_ms();
             None
         } else {
-            Some((h.account.clone(), h.id.clone(), std::mem::take(&mut h.permissions)))
+            Some((h.account.clone(), h.id.clone(), std::mem::take(&mut h.permissions), h.running.then_some(h.since)))
         }
     };
-    let Some((account, id, permissions)) = asked else {
+    let Some((account, id, permissions, began)) = asked else {
         notify(Change::Board);
         return Ok(());
     };
+    if let Some(b) = began {
+        note_turn(key, b, false);
+    }
     let ag = state().agents.get(&account).cloned().ok_or_else(|| anyhow!("That session isn't running."))?;
     for p in permissions {
         ag.client.respond(&p.rpc, p.called_off())?;
@@ -1633,6 +1661,24 @@ pub fn cancel(key: &str) -> Result<()> {
     Ok(())
 }
 
+/// Stops a running hosted turn (or one waiting on a permission/form) and waits briefly for the
+/// adapter to finish cancelling it, so any interrupt lines its harness writes to the transcript
+/// land before the caller archives the session.
+pub fn cancel_and_wait(key: &str) -> Result<()> {
+    let active = state().sessions.get(key).is_some_and(|h| h.running || !h.permissions.is_empty());
+    if !active {
+        return Ok(());
+    }
+    cancel(key)?;
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < until {
+        if !state().sessions.get(key).is_some_and(|h| h.running) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
 /// What a hosted session waits on you to allow: the first it asked of those waiting.
 pub fn pending(key: &str) -> Option<Pending> {
     let st = state();
@@ -1687,7 +1733,7 @@ pub fn answer_form(key: &str, id: &str, answers: &Value) -> Result<String> {
 /// one that couldn't be is answered again.
 fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value>) -> Result<bool> {
     check_not_handing_over()?;
-    let (ag, rpc, value, form) = {
+    let (ag, rpc, value, form, resume_turn) = {
         let mut guard = state();
         let st = &mut *guard;
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
@@ -1698,18 +1744,34 @@ fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value
         let value = reply(p)?;
         let ag = st.agents.get(&h.account).cloned().ok_or_else(|| anyhow!("That session's agent stopped."))?;
         p.answering = true;
-        (ag, p.rpc.clone(), value, p.form.is_some())
+        let (rpc, form) = (p.rpc.clone(), p.form.is_some());
+        let resume = (h.running && h.permissions.iter().all(|q| q.answering)).then_some(h.since);
+        (ag, rpc, value, form, resume)
     };
+    if let Some(began) = resume_turn {
+        note_turn(key, began, true);
+    }
     let written = ag.client.respond(&rpc, value);
-    {
+    let rollback = {
         let mut st = state();
         // What else it asked stays, the next of them shown.
         if let Some(h) = st.sessions.get_mut(key) {
             match &written {
-                Ok(()) => h.permissions.retain(|p| p.rpc != rpc),
-                Err(_) => h.permissions.iter_mut().filter(|p| p.rpc == rpc).for_each(|p| p.answering = false),
+                Ok(()) => {
+                    h.permissions.retain(|p| p.rpc != rpc);
+                    None
+                }
+                Err(_) => {
+                    h.permissions.iter_mut().filter(|p| p.rpc == rpc).for_each(|p| p.answering = false);
+                    resume_turn.filter(|_| !h.permissions.is_empty())
+                }
             }
+        } else {
+            None
         }
+    };
+    if let Some(began) = rollback {
+        note_turn(key, began, false);
     }
     written?;
     notify(Change::Board);
@@ -2121,6 +2183,88 @@ mod tests {
         assert_eq!(send(&a, &key, "Review it").unwrap(), "Sent.");
         wait_until("the turn to end", 10, || !state().sessions[&key].running);
         assert!(state().sessions[&key].cut_off.is_some());
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A hosted turn waiting on the user to answer a permission or form (such as Claude Code's
+    /// `AskUserQuestion`) isn't cut off partway if its adapter exits: a restart must not carry it
+    /// on and re-ask the question days later.
+    #[test]
+    fn a_turn_waiting_on_the_user_is_not_cut_off_when_its_process_ends() {
+        let account = "test-adapter-wait-not-cut";
+        let key = key_of(Harness::Claude, account, "s1");
+        let sent = Claim::default();
+        assert!(sent.send());
+        let perm = Permission { rpc: json!("f1"), tool_call: "call-1".into(), label: "Asks you · Consolidate".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 1_500, form: None };
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, since: 1_000, turn: Some(sent), permissions: vec![perm], ..Default::default() });
+        let_go(&mut state(), account);
+        assert_eq!(state().sessions.remove(&key).unwrap().cut_off, None);
+
+        // Live stand-in adapter: asks a form mid-turn, then exits before any answer arrives.
+        init(|_| {});
+        let dir = store::test_dir("acp-wait-cut");
+        let form = r#"{"jsonrpc":"2.0","id":"f1","method":"elicitation/create","params":{"sessionId":"s2","toolCallId":"toolu_1","mode":"form","message":"Pick one.","requestedSchema":{"type":"object","properties":{"q":{"type":"string","title":"Consolidate","oneOf":[{"const":"Yes","title":"Yes"}]}}}}}"#;
+        let script = format!(
+            r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in *'"method":"session/prompt"'*)
+  printf '%s\n' '{form}'
+  sleep 0.1
+  exit 0
+;; esac
+done"#
+        );
+        let key2 = key_of(Harness::Claude, account, "s2");
+        state().sessions.insert(key2.clone(), Hosted { account: account.into(), id: "s2".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
+        stand_in(account, &script, &dir);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        assert_eq!(send(&a, &key2, "Audit schedules").unwrap(), "Sent.");
+        wait_until("the form to arrive", 10, || !state().sessions[&key2].permissions.is_empty() || !state().sessions[&key2].running);
+        wait_until("the turn to end", 10, || !state().sessions[&key2].running);
+        assert_eq!(state().sessions[&key2].cut_off, None, "a turn waiting on a form must not be marked cut off");
+        state().sessions.remove(&key2);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `cancel_and_wait` calls off pending forms/permissions, sends `session/cancel`, and waits
+    /// until the adapter finishes ending the turn so transcript writes land before archiving.
+    #[test]
+    fn cancel_and_wait_stops_a_pending_form_and_waits_for_the_turn_to_end() {
+        init(|_| {});
+        let account = "test-cancel-and-wait";
+        let dir = store::test_dir("acp-cancel-wait");
+        let form = r#"{"jsonrpc":"2.0","id":"f9","method":"elicitation/create","params":{"sessionId":"s1","toolCallId":"toolu_9","mode":"form","message":"Pick one.","requestedSchema":{"type":"object","properties":{"q":{"type":"string","title":"Consolidate","oneOf":[{"const":"Yes","title":"Yes"}]}}}}}"#;
+        let script = format!(
+            r#"pid=""
+while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in
+  *'"method":"session/prompt"'*)
+    pid=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    printf '%s\n' '{form}'
+    ;;
+  *'"method":"session/cancel"'*)
+    sleep 0.08
+    printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"cancelled"}}}}\n' "$pid"
+    ;;
+esac
+done"#
+        );
+        let key = key_of(Harness::Claude, account, "s1");
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
+        stand_in(account, &script, &dir);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        assert_eq!(send(&a, &key, "Audit schedules").unwrap(), "Sent.");
+        wait_until("the form to arrive", 10, || !state().sessions[&key].permissions.is_empty());
+        cancel_and_wait(&key).unwrap();
+        assert!(!state().sessions[&key].running, "cancel_and_wait must wait until the turn ends");
+        assert!(state().sessions[&key].permissions.is_empty());
+        assert_eq!(state().sessions[&key].cut_off, None);
+        // Already idle: succeeds as a no-op.
+        cancel_and_wait(&key).unwrap();
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);

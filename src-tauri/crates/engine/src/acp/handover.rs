@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{client_capabilities, flush_queued, hear, notify, package_stamp, resume_turn, state, stopped, Agent, Change, Claim, Hosted, Permission, State, HANDING_OVER};
+use super::{client_capabilities, flush_queued, hear, note_turn, notify, package_stamp, resume_turn, state, stopped, Agent, Change, Claim, Hosted, Permission, State, HANDING_OVER};
 use crate::model::Harness;
 use crate::os::procs::Fd;
 use crate::rpc;
@@ -310,11 +310,13 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         let ag = Arc::new(Agent { account: h.account.clone(), who: h.who, packages: h.packages, client, caps: Mutex::new(h.caps) });
         let mut to_resume = Vec::new();
         let mut to_flush = Vec::new();
+        let mut to_pause_turn = Vec::new();
         {
             let mut st = state();
             st.agents.insert(h.account.clone(), ag.clone());
             for s in h.sessions {
                 if s.running {
+                    let waiting = !s.permissions.is_empty();
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
                         let turn = Claim::already_sent();
                         st.sessions.insert(
@@ -345,8 +347,14 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 cut_off: None,
                             },
                         );
+                        if waiting {
+                            to_pause_turn.push((s.key.clone(), s.since));
+                        }
                         to_resume.push((s.key, turn, req_id, rx, s.since));
                     } else {
+                        if waiting {
+                            to_pause_turn.push((s.key.clone(), s.since));
+                        }
                         st.sessions.insert(
                             s.key,
                             Hosted {
@@ -372,7 +380,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 options: s.options,
                                 no_model: s.no_model,
                                 remembered: s.remembered,
-                                cut_off: Some(s.since),
+                                cut_off: (!waiting).then_some(s.since),
                             },
                         );
                     }
@@ -412,6 +420,9 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                     }
                 }
             }
+        }
+        for (key, began) in to_pause_turn {
+            note_turn(&key, began, false);
         }
         for (key, turn, req_id, rx, began) in to_resume {
             resume_turn(ag.clone(), key, turn, req_id, rx, began);

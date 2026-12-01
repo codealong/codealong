@@ -10,7 +10,7 @@ use super::ClaudeCode;
 use super::asks::REFUSED_SAYING;
 use super::peer::{FROM_CODEALONG, FROM_YOU};
 use super::registry::session_entry;
-use super::transcript::{comment_in, comment_quote, prompt_words, ran_a_turn, tool_request, typed_text, unmarked_command, without_context, you_typed, INTERRUPTED, SEND_FILE};
+use super::transcript::{comment_in, comment_quote, is_synthetic_placeholder, prompt_words, ran_a_turn, tool_request, typed_text, unmarked_command, without_context, you_typed, INTERRUPTED, SEND_FILE};
 use crate::harness::Link;
 use crate::transcript::{clip_input, clip_output, item, kept_whole, stopped, text_of, Image, Item};
 use crate::util::{one_line, parse_rfc3339_ms, read_line_at, read_range, scan_lines_back, unescape_html};
@@ -94,6 +94,9 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
             vec![Item { images: images_of(v.pointer("/attachment/prompt"), v.pointer("/attachment/imagePasteIds")), link: artifact_about(&said), ..item(at, "you", &t) }]
         }
         Some("assistant") => {
+            if is_synthetic_placeholder(v) {
+                return Vec::new();
+            }
             let Some(parts) = v.pointer("/message/content").and_then(Value::as_array) else { return Vec::new() };
             let mut out = Vec::new();
             for p in parts {
@@ -318,7 +321,7 @@ fn fate_of<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<(Fate, i64)> 
             Some(_) => {}
         }
         match v.get("type").and_then(Value::as_str) {
-            Some("assistant") => return Some((Fate::Kept, at)),
+            Some("assistant") if !is_synthetic_placeholder(&v) => return Some((Fate::Kept, at)),
             // Escape with text in the box interrupts instead, keeping the prompt.
             Some("user") if text_of(v.pointer("/message/content").unwrap_or(&Value::Null)).trim_start().starts_with(INTERRUPTED) => return Some((Fate::Kept, at)),
             // A session's first prompt taken back leaves nothing before it to go on from, so the
@@ -1213,5 +1216,34 @@ mod tests {
         name_commands(&path, &mut newer.items);
         assert_eq!((newer.items[0].text.as_str(), newer.items[0].cursor), ("/goal the parser's tests pass", page.items[1].cursor));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn synthetic_no_response_requested_placeholder_is_omitted() {
+        let placeholder = serde_json::json!({
+            "type": "assistant",
+            "isSidechain": false,
+            "isApiErrorMessage": false,
+            "message": {
+                "model": "<synthetic>",
+                "role": "assistant",
+                "stop_reason": "stop_sequence",
+                "content": [{ "type": "text", "text": "No response requested." }]
+            }
+        });
+        assert!(conversation_items(&placeholder, 10).is_empty());
+        // Synthetic API errors and genuine model replies with the same text are still shown.
+        let api_err = serde_json::json!({
+            "type": "assistant",
+            "isApiErrorMessage": true,
+            "message": { "model": "<synthetic>", "content": [{ "type": "text", "text": "API Error: 529 Overloaded." }] }
+        });
+        assert_eq!(conversation_items(&api_err, 10).len(), 1);
+        let real = serde_json::json!({
+            "type": "assistant",
+            "isApiErrorMessage": false,
+            "message": { "model": "claude-opus-5-5", "content": [{ "type": "text", "text": "No response requested." }] }
+        });
+        assert_eq!(conversation_items(&real, 10).len(), 1);
     }
 }
