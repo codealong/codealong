@@ -21,8 +21,9 @@
 //! answer a prompt isn't sent anything (what's typed would answer it) and is told once it isn't;
 //! what's owed to one session goes in one message, gathered for up to `GATHER_MS` while another of
 //! its reporting helpers is at work (serve.rs wakes it then, though no board comes); a wait on its
-//! user that's over by the time it goes is no news; a send that fails is tried again a little
-//! later, a few times.
+//! user that's over by the time it goes is no news, nor is an ended turn once the helper has
+//! started another turn, nor any report on a helper its user has taken over (`Helper::yours`); a
+//! send that fails is tried again a little later, a few times.
 //!
 //! A turn that ended with a message from the helper to its session (`codealong session send`,
 //! kept in chatter.rs) isn't told of: that message was its report. Helpers aren't told that their
@@ -472,10 +473,17 @@ impl Reporter {
         let cfg = self.load_cfg.as_ref().map_or_else(|| crate::config::current().ok(), |f| f());
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
-                let Some(parent_raw) = s.helper.as_ref().filter(|h| h.report).and_then(|h| h.parent.as_deref()) else { continue };
+                let Some(helper) = s.helper.as_ref().filter(|h| h.report) else { continue };
+                let Some(parent_raw) = helper.parent.as_deref() else { continue };
                 let parent = parent_of(parent_raw);
                 let at = stand(s);
                 seen_now.insert(s.key.clone(), at);
+                // While the user is talking to a helper themselves (`Helper::yours`), keep
+                // tracking its stand so its own turns aren't reported later if an agent takes
+                // it back, without reporting turns or waits to its parent meanwhile.
+                if helper.yours {
+                    continue;
+                }
                 let Some(was) = self.seen.get(&s.key).copied() else { continue };
                 let news = match (was, at) {
                     (Stand::Working | Stand::OnUser(_), Stand::Still(_)) => Some(News::Ended),
@@ -537,17 +545,27 @@ impl Reporter {
             board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).any(|s| {
                 !s.archived
                     && s.status == Status::Working
-                    && s.helper.as_ref().is_some_and(|h| h.report && h.parent.as_deref().is_some_and(|p| parent_of(p) == k))
+                    && s.helper.as_ref().is_some_and(|h| h.report && !h.yours && h.parent.as_deref().is_some_and(|p| parent_of(p) == k))
             })
         };
         let seen = &self.seen;
         let mut gathering = None;
         let mut out = Vec::new();
         for (k, o) in self.owed.iter_mut() {
+            // A helper the user took over (`Helper::yours`) is theirs to talk to, not reporting
+            // to its parent; drop any queued turn/wait news for it.
+            o.notes.retain(|_, n| {
+                !matches!(n.news, News::Ended | News::OnUser(_) | News::Limited { .. })
+                    || board.session(&n.helper).is_some_and(|(_, s)| !s.archived && s.helps_an_agent())
+            });
             // A wait on its user answered while its news was held (gathered, or its session
             // waiting on you) is no news: it would have its session tell your user of a question
             // they've answered.
             o.notes.retain(|_, n| !matches!(n.news, News::OnUser(_) | News::Limited { .. }) || matches!(seen.get(&n.helper), Some(Stand::OnUser(_))));
+            // An ended turn is no longer news once the helper has started another turn (or left
+            // the board): telling its session then would point `session wait` at a turn that's
+            // still running.
+            o.notes.retain(|_, n| !matches!(n.news, News::Ended) || matches!(seen.get(&n.helper), Some(Stand::Still(_))));
             // Nor is a session that hadn't shown once it has.
             o.notes.retain(|_, n| !matches!(n.news, News::Unseen { .. }) || board.session(&n.helper).is_none());
             if o.sending.is_some() || o.notes.is_empty() || now < o.next_at || waits(k) || board.session(k).is_none() {
@@ -804,6 +822,21 @@ fn plan_delivery(origins: &Store, board: &Board, cfg: Option<&crate::config::Con
         }
         (false, job.notes.iter().filter(|n| wakes_stopped(&n.news, s)).cloned().collect())
     };
+    if kept_notes.is_empty() {
+        return DeliveryPlan::Skip;
+    }
+    // Re-check live helpers against the current board right before send so a helper that moved
+    // on, archived, or was taken over by the user between `due` and `deliver` isn't reported
+    // with stale news.
+    kept_notes.retain(|n| match board.session(&n.helper) {
+        Some((_, h)) => match n.news {
+            News::Ended => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::Still(_)),
+            News::OnUser(_) | News::Limited { .. } => !h.archived && h.helps_an_agent() && matches!(stand(h), Stand::OnUser(_)),
+            News::Unseen { .. } => false,
+            News::Unstarted { .. } => true,
+        },
+        None => true,
+    });
     if kept_notes.is_empty() {
         return DeliveryPlan::Skip;
     }
@@ -1931,5 +1964,78 @@ mod tests {
         assert!(r.due(&starts(&[]), &board(vec![stopped.clone(), rev(Status::Needs, 50, 60), other(Status::Working)]), NOW + 20_000).is_empty());
         // When `GATHER_MS` elapses, nothing wakes the stopped parent with the stale `Ended`.
         assert!(r.due(&starts(&[]), &board(vec![stopped, rev(Status::Needs, 50, 60), other(Status::Working)]), NOW + GATHER_MS).is_empty());
+    }
+
+    #[test]
+    fn a_queued_ended_note_is_dropped_when_the_helper_starts_another_turn() {
+        let mut r = Reporter::default();
+        // Parent waits on the user while helper finishes turn 1.
+        r.due(&starts(&[]), &board(vec![boss(Status::Needs), rev(Status::Working, 10, 20)]), NOW);
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Needs), rev(Status::Idle, 10, 40)]), NOW + 1_000).is_empty());
+        // Helper starts turn 2 before the parent is free.
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Needs), rev(Status::Working, 50, 55)]), NOW + 2_000).is_empty());
+        // Parent becomes free while helper is working on turn 2: stale turn-1 `Ended` is dropped
+        // instead of pointing `session wait` at the live turn.
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 50, 55)]), NOW + 3_000).is_empty());
+        // Once turn 2 ends, the fresh `Ended` is delivered.
+        let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Idle, 50, 80)]), NOW + 4_000);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Ended)]);
+    }
+
+    #[test]
+    fn a_helper_taken_over_by_the_user_stops_reporting_until_taken_back() {
+        let yours = |s: Session| Session {
+            helper: s.helper.map(|h| Helper { yours: true, ..h }),
+            ..s
+        };
+        let other = |status: Status| Session { key: "codex:codex:other".into(), title: "Other".into(), ..rev(status, 10, 20) };
+
+        // 1. Taken over while working: neither its turn end nor a wait on the user reports, and
+        //    its working state doesn't delay gathering for a sibling reporting helper.
+        let mut r = Reporter::default();
+        r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 10, 20), other(Status::Working)]), NOW);
+        let jobs = r.due(&starts(&[]), &board(vec![boss(Status::Idle), yours(rev(Status::Working, 10, 25)), other(Status::Idle)]), NOW + 1_000);
+        assert_eq!(news(&jobs), [(BOSS.to_string(), News::Ended)], "sibling reports at once without waiting on taken-over helper");
+        r.told(&jobs[0], true, NOW + 1_000);
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), yours(rev(Status::Idle, 10, 40)), other(Status::Idle)]), NOW + 2_000).is_empty());
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), yours(rev(Status::Needs, 50, 60)), other(Status::Idle)]), NOW + 3_000).is_empty());
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), yours(rev(Status::Idle, 50, 70)), other(Status::Idle)]), NOW + 4_000).is_empty());
+
+        // When an agent takes it back without starting a new turn, the user's finished turn isn't
+        // reported; once a new turn runs and finishes, reporting resumes.
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Idle, 50, 70), other(Status::Idle)]), NOW + 5_000).is_empty());
+        assert!(r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Working, 80, 85), other(Status::Idle)]), NOW + 6_000).is_empty());
+        let resumed = r.due(&starts(&[]), &board(vec![boss(Status::Idle), rev(Status::Idle, 80, 95), other(Status::Idle)]), NOW + 7_000);
+        assert_eq!(news(&resumed), [(BOSS.to_string(), News::Ended)]);
+
+        // 2. A queued `Ended` note is dropped if the user takes over the helper before delivery.
+        let mut r2 = Reporter::default();
+        r2.due(&starts(&[]), &board(vec![boss(Status::Needs), rev(Status::Working, 10, 20)]), NOW);
+        assert!(r2.due(&starts(&[]), &board(vec![boss(Status::Needs), rev(Status::Idle, 10, 40)]), NOW + 1_000).is_empty());
+        assert!(r2.due(&starts(&[]), &board(vec![boss(Status::Idle), yours(rev(Status::Idle, 10, 40))]), NOW + 2_000).is_empty());
+    }
+
+    #[test]
+    fn plan_delivery_skips_stale_notes_when_helper_resumed_or_was_taken_over() {
+        let store = Store::default();
+        let ended_job = Job { session: BOSS.into(), notes: vec![Note { helper: REV.into(), title: "Review".into(), news: News::Ended }], stopped: false };
+        let on_user_job = Job { session: BOSS.into(), notes: vec![Note { helper: REV.into(), title: "Review".into(), news: News::OnUser(Some("Allow?".into())) }], stopped: false };
+
+        // Helper moved on to Working before deliver ran: skip both Ended and OnUser.
+        let working_board = board(vec![boss(Status::Idle), rev(Status::Working, 50, 55)]);
+        assert_eq!(plan_delivery(&store, &working_board, None, &ended_job, NOW), DeliveryPlan::Skip);
+        assert_eq!(plan_delivery(&store, &working_board, None, &on_user_job, NOW), DeliveryPlan::Skip);
+
+        // User took over the helper before deliver ran: skip.
+        let mut taken = rev(Status::Idle, 10, 40);
+        taken.helper.as_mut().unwrap().yours = true;
+        assert_eq!(plan_delivery(&store, &board(vec![boss(Status::Idle), taken]), None, &ended_job, NOW), DeliveryPlan::Skip);
+
+        // Helper is still Still and helping the parent: send.
+        let still_board = board(vec![boss(Status::Idle), rev(Status::Idle, 10, 40)]);
+        assert_eq!(
+            plan_delivery(&store, &still_board, None, &ended_job, NOW),
+            DeliveryPlan::Send { target: BOSS.into(), live_or_hosted: true, notes: ended_job.notes }
+        );
     }
 }
