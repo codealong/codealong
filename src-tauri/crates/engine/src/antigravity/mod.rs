@@ -1150,6 +1150,10 @@ impl crate::harness::Adapter for Antigravity {
         &SPEC
     }
 
+    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
+        lower.contains("antigravity") || (email_domains && lower.contains("gemini"))
+    }
+
     /// The sign-in is in the keychain, or from before, a token file under ~/.gemini; only
     /// whether it's there is read.
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {

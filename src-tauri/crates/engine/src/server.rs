@@ -719,7 +719,8 @@ fn message_shown(hook: &Value, home: &str) {
     let Ok(cfg) = crate::config::current() else { return };
     let Some(account) = crate::claude::asks::account_for(&cfg, std::path::Path::new(home)) else { return };
     let Some(id) = hook.get("session_id").and_then(Value::as_str) else { return };
-    let key = crate::model::Session::key_for(crate::model::Harness::Claude, &account.name, id);
+    let harness = crate::model::Harness::from_config(&account.harness);
+    let key = crate::model::Session::key_for(harness, &account.name, id);
     crate::claude::live::take(&key, hook, crate::util::now_ms(), &|text| {
         crate::views::emit("hosted-stream", &crate::acp::Stream { key: key.clone(), text, tool: None });
     });

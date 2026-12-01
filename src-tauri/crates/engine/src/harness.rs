@@ -65,6 +65,12 @@ pub trait Adapter: Sync {
         None
     }
 
+    /// Whether a lowercased `Co-Authored-By:` or `Generated with …` credit line names this
+    /// harness (`github::authored_by`). `email_domains` is true for `Co-Authored-By:` trailers.
+    fn matches_author_line(&self, _lower: &str, _email_domains: bool) -> bool {
+        false
+    }
+
     /// Additional account folders besides `spec().default_dir` and `spec().siblings`, each with
     /// an optional suggested account name, for harnesses that keep several accounts under one
     /// root (Aside's `~/.aside/accounts.json` → `~/.aside/u/<id>`).
@@ -103,6 +109,11 @@ pub trait Adapter: Sync {
     /// Its app, as a sentence names it, for a session that lives there.
     fn app(&self) -> &'static str {
         self.harness().word()
+    }
+
+    /// The verb phrase used in headlines when a session waits on an approval (`board/headlines.rs`).
+    fn approval_phrase(&self) -> &'static str {
+        "asks for approval"
     }
 
     /// The ways to open a session where it lives, the usual one first (`board::targets`).
@@ -1297,6 +1308,12 @@ pub fn scratch_owner(path: &Path) -> Option<(Harness, String)> {
     ADAPTERS.iter().find_map(|a| Some((a.harness(), a.scratch_owner(path)?)))
 }
 
+/// Which harness a `Co-Authored-By:` or `Generated with …` credit line names (`Adapter::matches_author_line`).
+pub fn author_of_line(line: &str, email_domains: bool) -> Option<Harness> {
+    let lower = line.to_ascii_lowercase();
+    ADAPTERS.iter().find(|a| a.matches_author_line(&lower, email_domains)).map(|a| a.harness())
+}
+
 /// The sessions a process's environment (`procs::environment`) says started it, by harness and
 /// ID (`Adapter::session_var`), in the adapters' order. It can name more than one: a harness
 /// passes on what it was started with, so a Codex thread's commands carry the
@@ -1626,6 +1643,15 @@ pub fn all() -> impl Iterator<Item = &'static dyn Adapter> {
 
 pub fn adapter(h: Harness) -> &'static dyn Adapter {
     *ADAPTERS.iter().find(|a| a.harness() == h).expect("every harness has an adapter")
+}
+
+/// Legacy top-level Claude model and effort lists included in `StartOptions` for older devices
+/// that read them before each account carried its own lists (`start.rs::options`).
+pub fn legacy_claude_lists(accounts: &[AccountCfg]) -> (Vec<codealong_peer::api::ModelOption>, Vec<codealong_peer::api::ModelOption>) {
+    let claude = adapter(Harness::Claude);
+    let models = accounts.iter().find(|a| Harness::from_config(&a.harness) == Harness::Claude).map(|a| claude.models(a)).unwrap_or_default();
+    let efforts = claude.efforts().iter().map(|&(id, label)| codealong_peer::api::ModelOption { id: id.into(), label: label.into() }).collect();
+    (models, efforts)
 }
 
 /// The adapter for a harness as config.toml names it (`claude`, `codex`…); None for a name

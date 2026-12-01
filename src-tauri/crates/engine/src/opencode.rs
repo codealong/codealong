@@ -1222,6 +1222,10 @@ impl crate::harness::Adapter for OpenCode {
         &SPEC
     }
 
+    fn matches_author_line(&self, lower: &str, _email_domains: bool) -> bool {
+        lower.contains("opencode")
+    }
+
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
         crate::opencode::signed_in(home)
     }

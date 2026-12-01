@@ -72,16 +72,15 @@ pub fn session_headline(s: &Session) -> (String, Option<String>) {
         // up front and leaves the question itself below.
         // Set aside, it waits on its side conversation before it waits on you (`apply_aside`).
         Status::Needs if s.aside.is_some() => (format!("{acct} waits on its side conversation · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix(ASKING_ON_THE_SIDE)).map(str::to_string)),
-        Status::Needs => match (s.need(), s.harness) {
-            (Some(Need::Reply | Need::Question), _) => (format!("{acct} asks you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix("Asks you · ")).map(str::to_string)),
-            (Some(Need::Message), _) => (format!("{acct} holds a message for you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix("Held message ")).map(str::to_string)),
+        Status::Needs => match s.need() {
+            Some(Need::Reply | Need::Question) => (format!("{acct} asks you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix("Asks you · ")).map(str::to_string)),
+            Some(Need::Message) => (format!("{acct} holds a message for you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix("Held message ")).map(str::to_string)),
             // A command it runs stopped at a question in its terminal: what it asks below.
-            (Some(Need::Input), _) => (format!("{acct}'s command asks you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix(TERMINAL_ASKS)).map(str::to_string)),
+            Some(Need::Input) => (format!("{acct}'s command asks you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix(TERMINAL_ASKS)).map(str::to_string)),
             // A helper it started waits in its terminal before it starts: what that shows below.
-            (Some(Need::Start), _) => (format!("{acct}'s helper waits on you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix(START_WAITS)).map(str::to_string)),
-            (Some(Need::Approval), Harness::Claude) => (format!("{acct} is waiting for approval · {title}"), s.excerpt.clone()),
-            (Some(Need::Approval), _) => (format!("{acct} asks for approval · {title}"), s.excerpt.clone()),
-            (Some(Need::Stuck | Need::Other) | None, _) => (format!("{acct} needs you · {title}"), None),
+            Some(Need::Start) => (format!("{acct}'s helper waits on you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix(START_WAITS)).map(str::to_string)),
+            Some(Need::Approval) => (format!("{acct} {} · {title}", crate::harness::adapter(s.harness).approval_phrase()), s.excerpt.clone()),
+            Some(Need::Stuck | Need::Other) | None => (format!("{acct} needs you · {title}"), None),
         },
         Status::Error if s.limit.is_some() => (format!("{acct} hit its usage limit · {title}"), s.excerpt.clone()),
         Status::Error if s.cut_off.is_some() => (format!("{acct} was cut off · {title}"), s.excerpt.clone()),
