@@ -218,8 +218,8 @@ conversations, api.ts's board) is the next test's too, so a test gives it keys o
 `ui/Quick.test.ts` for a window's whole page, mounted and opened as the engine opens it.
 
 The browser checks (`scripts/preview/*-check.js`) click through the windows and say what the app
-would have done. `scripts/checks.sh --fixture` runs the ones listed in
-`scripts/preview/fixture-passes.txt` against a made-up Mac the engine prints (`codealong
+would have done. `scripts/checks.sh --fixture` runs the ones tagged `// @fixture-run:` in each
+check's header against a made-up Mac the engine prints (`codealong
 --snapshot --fixture`, `src-tauri/crates/engine/src/fixture.rs`: three projects under `/Users/me`, sessions in
 every state, PRs, todos), which is the same on every machine, so a failure there is the change's.
 GitHub runs the list on `main` after what lands (*Keeping main working*); before a UI change
@@ -666,7 +666,7 @@ Rust files in the headless engine live under `src-tauri/crates/engine/src/`, sha
 | `src/ui/useRowDrag.tsx` | Dragging rows in the lists and the quick panel: among the pinned ones (pin, reorder), down to the list (unpin), out of the window (the desktop) |
 | `src/` | The React UI, built from the design system's components and tokens; `lanes.ts` groups the board and mirrors the engine's status rules for the age filter; `pins.ts` keeps the pinned lists; `history.ts` the sessions you looked at, for going back and forward; `ahead.ts` shows sessions marked seen, archived, renamed or sent a message at once, in every window, until a board shows it; `prStatus.ts` and `ui/PrPills.tsx` say where a PR stands and which PRs are your move; `bar.ts`, `ui/Bar.tsx` and `ui/Notch.tsx` lay out the bar, floating or in the notch; `ui/Picker.tsx` is the quick panel's filterable menus, `ui/FieldPicker.tsx` one opened from a form's field, and `ui/pickerOptions.tsx` worktrees and sessions as their options; `ui/SettingsDialog.tsx` and `ui/AccountsSection.tsx` are Settings |
 | `scripts/preview.sh` | Headless preview against real data, or the made-up Mac's (`PREVIEW_FIXTURE=1`), for screenshots and scripted checks |
-| `scripts/checks.sh`, `scripts/preview/runner.mjs`, `scripts/preview/fixture-passes.txt` | Runs the browser checks over persistent headless Chrome workers (`runner.mjs`): the listed ones against the made-up Mac as a gate (`--fixture`), any on real data, and a real-data failure again on the base commit's UI to tell data from a change (`--base`). `src/checks.test.ts` and `src/runner.test.ts` test them over stand-ins |
+| `scripts/checks.sh`, `scripts/preview/runner.mjs` | Runs the browser checks over persistent headless Chrome workers (`runner.mjs`): the `// @fixture-run:` ones against the made-up Mac as a gate (`--fixture`), any on real data, and a real-data failure again on the base commit's UI to tell data from a change (`--base`). `src/checks.test.ts` and `src/runner.test.ts` test them over stand-ins |
 | `scripts/installers.sh`, `scripts/licenses.sh`, `.github/workflows/` | Multi-platform CI and releases: merge-queue CI gate (`ci.yml`), post-merge sharded fixture browser checks (`checks.yml`), macOS/Linux/Windows releases (`release.yml`, `installers.sh`), and `cargo-about` third-party license generation (`licenses.sh`) |
 | `src/styles/` | The stylesheets: `app.css` is the index, only `@import`s in cascade order with `tokens.css` first; the files several components share sit beside it (base elements, glyphs, cards, controls, chips, rows, nav, menus, trees, the dialog and panel shells), and each component's own styles next to it (`src/ui/Sidebar.css`). `styles.test.ts` keeps each class in one file, every styled class one the UI renders, and every file in the index once |
 | `scripts/preview/style-diff.mjs` | Records every scene's computed styles before and after a change to the stylesheets and compares them |

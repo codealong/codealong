@@ -6,7 +6,7 @@
 // cards are (zoom.ts), which rounds as the main window's page zoom does. A text's baseline is
 // its box's top plus its font's ascent as drawn, read off a probe in that font. The session
 // shown has a PR, so its header shows PR chips whole, with their state.
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh sessions '' scripts/preview/chip-baseline-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh sessions '' scripts/preview/chip-baseline-check.js
 (function () {
   var CHIPS = '.ca-chip, .ca-pr, .ca-labelchip, .ca-tag, .ca-pill';
   var ZOOMS = [1, 1.1, 1.25];

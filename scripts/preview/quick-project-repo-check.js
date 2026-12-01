@@ -4,7 +4,7 @@
 // back to All projects, which has every repo, leaves the repo picked where it is. And a project
 // picked while a skill has moved the start to its repo counts as a pick since: what the skill
 // replaced, a repo of another project, doesn't come back once the skill's gone from the input.
-//   PREVIEW_WAIT=60000 PREVIEW_SKILLS=scripts/preview/skills-sample.json scripts/preview.sh quick '' scripts/preview/quick-project-repo-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SKILLS=scripts/preview/skills-sample.json scripts/preview.sh quick '' scripts/preview/quick-project-repo-check.js
 // The board needs two projects with worktrees on this Mac, one with a repo the other hasn't.
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');

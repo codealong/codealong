@@ -5,8 +5,8 @@
 // it reads the details, the merge box and your review again, and with GitHub back what's read
 // takes the errors' place. A second ⌘R with GitHub gone again keeps what was read up beside the
 // error.
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/reload-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/reload-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/reload-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/reload-check.js
 (function () {
   var board = !window.__CODEALONG_WAITING__;
   var down = true;

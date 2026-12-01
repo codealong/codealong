@@ -5,7 +5,7 @@
 // and a list that starts afresh as what's typed changes, are still brought into view; and until
 // you scroll, the selected row is kept in view whatever changes it, as when the row you'd chosen
 // goes and the one that leads, out of view, takes its place.
-//   scripts/preview.sh quick '' scripts/preview/quick-scroll-check.js
+// @fixture-run: scripts/preview.sh quick '' scripts/preview/quick-scroll-check.js
 // The board needs a few sessions in worktrees that aren't hidden, and PRs.
 (function () {
   // This runs before the app's script: some of the board's sessions and PRs get words nothing

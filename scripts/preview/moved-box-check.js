@@ -3,7 +3,7 @@
 // and however long ago: the box under its conversation is its copy's (SessionPanel.tsx,
 // MovedNote.tsx), the line above it says where it went, its chip shows the copy, and what's
 // written there is sent to the copy, not to the session the engine won't send to.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/moved-box-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/moved-box-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.age', 'all');

@@ -3,7 +3,7 @@
 // latest of those reads says whether it's updating. A read asked before the reload that fails
 // after the reload's read came back raises no notice, and one that comes back after the reload's
 // failed doesn't take that notice away.
-//   PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/reload-thread-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/reload-thread-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

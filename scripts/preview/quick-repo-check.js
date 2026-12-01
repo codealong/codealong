@@ -7,7 +7,7 @@
 // the pinned ones, and the rest behind one row that says how many, which opens them under Work
 // under way and Other worktrees; New worktree, where the account makes one, and main each say so
 // on the chip and on the start row, and a start with New worktree goes from the main checkout.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-repo-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-repo-check.js
 // The board needs a repo with its main checkout and a worktree that isn't reusable.
 (function () {
   localStorage.setItem('codealong.quick.project', 'All projects');

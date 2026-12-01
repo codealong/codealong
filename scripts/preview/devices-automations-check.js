@@ -1,7 +1,7 @@
 // Checks where this machine stands for the automations your machines share, in Settings › Devices
 // (DevicesSection.tsx, `[devices] automations`): first choice to begin with, saying what that comes
 // to; a pick saved to config.toml; and each linked machine's own place on its card.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/devices-automations-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/devices-automations-check.js
 (function () {
   var nav = function (label) { return all('.ca-settings-nav button').filter(function (b) { return b.textContent.trim() === label; })[0]; };
   var field = function () {

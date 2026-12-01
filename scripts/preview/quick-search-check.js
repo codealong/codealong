@@ -2,7 +2,7 @@
 // nothing is suggested, the note says it looks like a search, Send to goes under the sessions
 // found, and ⏎ does the first thing the search found rather than opening Send to: a session, and
 // a PR when it finds only that.
-//   PREVIEW_ROUTE=scripts/preview/route-search-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-search-check.js
+// @fixture-run: PREVIEW_ROUTE=scripts/preview/route-search-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-search-check.js
 // The board needs a session in a worktree that isn't hidden, and a PR.
 (function () {
   // This runs before the app's script: one of the board's real sessions, and one of its PRs, get

@@ -7,7 +7,7 @@
 // from its box the same way. A second session whose newest page has no prompt, nor the one before
 // it, pins the prompt two pages back from the start, and a click on it reads up to it with the
 // pages already read; at the very top, with that prompt in view, nothing's pinned.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/prompt-jump-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/prompt-jump-check.js
 //   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/prompt-jump-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');

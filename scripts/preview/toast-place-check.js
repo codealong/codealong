@@ -10,7 +10,7 @@
 // its place under the pointer goes in its time, while one of the same kind is held as the one it
 // replaced was; and with a dialog up, its Undo is still a click
 // away, over the dialog's scrim.
-//   PREVIEW_SIZE=1200,900 PREVIEW_WAIT=120000 PREVIEW_USAGE=scripts/preview/usage-sample.json scripts/preview.sh sessions '' scripts/preview/toast-place-check.js
+// @fixture-run: PREVIEW_SIZE=1200,900 PREVIEW_WAIT=120000 PREVIEW_USAGE=scripts/preview/usage-sample.json scripts/preview.sh sessions '' scripts/preview/toast-place-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

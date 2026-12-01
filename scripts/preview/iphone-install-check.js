@@ -1,8 +1,8 @@
 // Checks Get the iPhone app in Settings › Devices (DevicesSection.tsx): on the card for linking a
 // phone, it opens the quick panel on a chat of its own with the prompt that installs the app with
 // you (agentTasks.ts `iphoneTask`). On Linux, which can't build it, there's no button.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/iphone-install-check.js
-//   PREVIEW_PLATFORM=linux PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/iphone-install-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/iphone-install-check.js
+// @fixture-run: PREVIEW_PLATFORM=linux PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/iphone-install-check.js
 (function () {
   var nav = function (label) { return all('.ca-settings-nav button').filter(function (b) { return b.textContent.trim() === label; })[0]; };
   var phoneCard = function () {

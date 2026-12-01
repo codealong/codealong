@@ -6,7 +6,7 @@
 // asked there with ⏎ is answering, sets B aside and goes on to C; the side box says what ⌘⏎ does.
 // Once the engine's board says A is set aside it stays so; once it no longer does, A needs you
 // again, back under Needs you.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/side-aside-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/side-aside-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

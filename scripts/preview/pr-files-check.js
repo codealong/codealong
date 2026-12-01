@@ -9,8 +9,8 @@
 // instead (findKeys.ts); and a filter nothing matches says so, with a way to clear it. Tree lists the
 // files in their folders, which a click or ⏎ shuts and opens, ↑ ↓ going over them too, and Open
 // all opens the folders of what it opens.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/pr-files-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/pr-files-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/pr-files-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/pr-files-check.js
 (function () {
   var file = function (path, patch, status) { return { path: path, status: status || 'modified', additions: 3, deletions: 1, patch: patch === undefined ? '@@ -1,2 +1,3 @@\n context\n-old\n+new' : patch }; };
   var FILES = [

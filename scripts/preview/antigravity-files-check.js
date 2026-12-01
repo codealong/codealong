@@ -3,7 +3,7 @@
 // interactive carousel), `[label](file:///…)` links open the preview for Markdown files or jump to
 // `#L` lines in your editor while missing ones stay plain text, and local Markdown images in
 // macOS-protected folders gate behind a Show image button.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/antigravity-files-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/antigravity-files-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var MD = '/Users/me/.gemini/antigravity-cli/brain/dd6aac2d/tool-rendering-mocks.md';

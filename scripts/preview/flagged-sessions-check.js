@@ -1,7 +1,7 @@
 // Provider flags show in session rows and the shared header. The Automation setting defaults
 // on even in older config files, and saves an explicit opt-out without removing the badge.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/flagged-sessions-check.js
-//   PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/flagged-sessions-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/flagged-sessions-check.js
+// @fixture-run: PREVIEW_PIN=session scripts/preview.sh desktop '' scripts/preview/flagged-sessions-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var picked = null;

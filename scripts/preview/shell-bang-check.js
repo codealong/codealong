@@ -4,7 +4,7 @@
 // the button says so too, and ⌥⏎ or ⌥-click sends it to the session as written, running nothing
 // here, the box clearing; where it doesn't (a Claude app session), the foot offers ⏎ alone, and ⌥⏎
 // says why, keeping what's in the box.
-//   PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/shell-bang-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh sessions '' scripts/preview/shell-bang-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

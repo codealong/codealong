@@ -5,7 +5,7 @@
 // since it was moved up while you were elsewhere; its header says it's at the top. One an agent
 // moved up says who and why in its chip's tooltip and header, and Back in line, in its menu, puts
 // it back, its chip gone at once.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/raise-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/raise-check.js
 (function () {
   // This runs before the app's script: the board it gets has two that need you, one an agent
   // moved to the top and a turn that ended, made from real sessions on this device that aren't

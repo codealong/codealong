@@ -3,7 +3,7 @@
 // picture drawn for it, loaded as a kept image, with what it is as its tooltip; a session without
 // one shows none, and a picture that doesn't load gives way to its emoji. Sessions are given
 // emblems in turn: an emoji, a picture (scripts/preview/emblems/), none.
-//   PREVIEW_EMBLEMS=drawn scripts/preview.sh sessions '' scripts/preview/emblems-check.js
+// @fixture-run: PREVIEW_EMBLEMS=drawn scripts/preview.sh sessions '' scripts/preview/emblems-check.js
 (function () {
   var GIVEN = [{ emoji: '🦖', name: 't rex' }, { picture: 'spool.png', name: 'spool' }, null, { picture: 'not-drawn.png', emoji: '🧵', name: 'spool' }];
   var byKey = {};

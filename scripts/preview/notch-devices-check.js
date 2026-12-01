@@ -5,7 +5,7 @@
 // (there's no Open button here), still so after going on to another of that
 // device's; a double-click, with nothing to open here, shows it in Codealong; and it can be kept on
 // the desktop and its pill dragged there, as this Mac's can.
-//   PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-devices-check.js
+// @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-devices-check.js
 (function () {
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };

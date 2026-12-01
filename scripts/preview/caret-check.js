@@ -1,7 +1,7 @@
 // Checks the watch for a lost text cursor (caret.ts): a key typed into a text field while the page
 // says it isn't focused asks Codealong to hand the page its focus again, then logs whether that
 // worked; once in a while at most, and never for a focused page or a key outside a text field.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/caret-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/caret-check.js
 (function () {
   var focused = true;
   document.hasFocus = function () { return focused; };

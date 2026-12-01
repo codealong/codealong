@@ -6,7 +6,7 @@
 // picked one is the menu for all of them; ⌃⌘P pins them, ⌃⌘A does nothing to them, ⌘E marks their
 // sessions seen and they stay picked; Esc goes back to one, and ⇧↑ ⇧↓ pick the worktree beside.
 // A session's ⌘-click picks sessions, never worktrees with them.
-//   scripts/preview.sh sessions '' scripts/preview/worktree-picks-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/worktree-picks-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

@@ -12,7 +12,7 @@
 // old, with the age filter at 24 hours, so Show in main window has to widen the filter to list it;
 // the session stays active in the last minute, so its row shows under that filter. The PR's panel
 // lists the session.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-link-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-link-check.js
 (function () {
   var texts = function (items) { return items.map(function (i) { return i.item === 'Separator' ? '-' : i.text; }); };
   var DAY = 86400e3;

@@ -3,7 +3,7 @@
 // offers it, and a click opens the quick panel on the source's checkout with agentTasks.ts's
 // prompt filled in (api.ts `askAgent`), as the other buttons that ask an agent do. A development
 // build that has them all offers nothing.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/dev-update-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/dev-update-check.js
 (function () {
   var status = function (s) { window.__emit('update-status', (window.__update = Object.assign({ current: '0.6.0' }, s))); };
   var update = function () { return q('.ca-side-update'); };

@@ -3,7 +3,7 @@
 // the same box with the same text as the session starts and stops waiting on you (Send waits
 // meanwhile, and ⏎ sends nothing), another window's change to the draft shows, and sending
 // clears it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/drafts-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/drafts-check.js
 (function () {
   // This runs before the app's script: pick a session that doesn't wait on you, and give it a
   // draft, as an earlier peek would have left it.

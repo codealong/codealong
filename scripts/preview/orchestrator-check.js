@@ -5,7 +5,7 @@
 // (orchestrators.ts `foldQuietRuns`), leaving the run that told you something; its menu looks now, starts it
 // afresh and turns it off in Mark as done's place, which pauses its schedule (its scheduler then
 // marks its session done: runner.rs `Job::Retire`), with no pin, snooze or archive.
-//   scripts/preview.sh sessions '' scripts/preview/orchestrator-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-check.js
 (function () {
   // The first project's, which the view shows.
   window.__ORCHESTRATES__ = { project: '$first' };

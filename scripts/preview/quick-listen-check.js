@@ -8,7 +8,7 @@
 // listen again even when it has been opened for something else since, a prompt written there
 // meanwhile kept as a draft; with nothing picked to hear it says so and asks for nothing; and an
 // ordinary open after lists and starts as before, with no draft made of a meeting's name.
-//   PREVIEW_VOICE=1 PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-listen-check.js
+// @fixture-run: PREVIEW_VOICE=1 PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-listen-check.js
 // The board needs a repo the picker lists.
 (function () {
   ['codealong.quick.listen', 'codealong.quick.draft', 'codealong.quick.history'].forEach(function (k) { localStorage.removeItem(k); });

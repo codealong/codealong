@@ -6,9 +6,9 @@
 // did before, which on a machine set to reduce motion is not at all (Notch.css). The board and the bar's feed here say
 // 125%; the stub's answers to a step are fake-tauri.js's. A peek's window opening bigger is the
 // engine's (peek.rs `place`), which the preview doesn't size.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/card-zoom-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/card-zoom-check.js
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=90000 scripts/preview.sh notch '' scripts/preview/card-zoom-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/card-zoom-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/card-zoom-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=90000 scripts/preview.sh notch '' scripts/preview/card-zoom-check.js
 (function () {
   var inNotch = window.__CODEALONG_BAR__ === true;
   var real = window.__TAURI_INTERNALS__.invoke;

@@ -5,7 +5,7 @@
 // hands it to the main window already sent (`show_main` with a new session whose `sent` is the
 // prompt), which shows it as it starts; on, the two swap. Flipping it keeps it in config.toml
 // (`keep_show_started`).
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-show-started-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-show-started-check.js
 // It needs an account that starts in the background and somewhere else; without one it's noted
 // and the steps are skipped.
 (function () {

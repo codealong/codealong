@@ -1,11 +1,11 @@
 // Right-clicks the first session (or card) in a view and notes its menu's items, to see that a
 // session's menu reads the same in every window (menus.ts):
-//   PREVIEW_WAIT=20000 scripts/preview.sh sessions '' scripts/preview/menus-check.js
-//   PREVIEW_WAIT=20000 scripts/preview.sh bar '' scripts/preview/menus-check.js
-//   PREVIEW_WAIT=20000 scripts/preview.sh peek '' scripts/preview/menus-check.js
-//   PREVIEW_WAIT=20000 scripts/preview.sh quick '' scripts/preview/menus-check.js
-//   PREVIEW_WAIT=20000 scripts/preview.sh waiting '' scripts/preview/menus-check.js
-//   PREVIEW_WAIT=20000 scripts/preview.sh desktop '' scripts/preview/menus-check.js
+// @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh sessions '' scripts/preview/menus-check.js
+// @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh bar '' scripts/preview/menus-check.js
+// @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh peek '' scripts/preview/menus-check.js
+// @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh quick '' scripts/preview/menus-check.js
+// @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh waiting '' scripts/preview/menus-check.js
+// @fixture-run: PREVIEW_WAIT=20000 scripts/preview.sh desktop '' scripts/preview/menus-check.js
 // The peek also drops its menu from the header's ⋯ button, which should list the same items.
 (function () {
   var targets = ['.ca-hud [data-key]', '.ca-reply .ca-sessinsp-head', '.ca-quick-scroll [role="option"]', '.ca-desk', '.ca-bay-lanes > *'];

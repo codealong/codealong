@@ -4,7 +4,7 @@
 // and one for each model that answered, named by its provider. Today sums only
 // today; 30 days reaches back past when counting started, and says since when. The Test button
 // reads the usage again.
-//   scripts/preview.sh sessions '' scripts/preview/jev-usage-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/jev-usage-check.js
 (function () {
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {

@@ -6,7 +6,7 @@
 // snooze it from anywhere in the window. Each project's two latest open PRs are made reviews
 // asked of you, the second snoozed for three hours, since a snapshot seldom has a snoozed one;
 // others may wait on your review already.
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/pr-snooze-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/pr-snooze-check.js
 (function () {
   var press = function (el) {
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));

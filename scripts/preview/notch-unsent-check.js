@@ -3,7 +3,7 @@
 // the bar; after the notch closed on it, the bar says why on its session's pill; and sent with ⏎
 // to the last one, then snoozed, which goes on to the end of what waits, the notch is back on it,
 // saying why, rather than on the end saying it was snoozed.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-unsent-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-unsent-check.js
 (function () {
   var notch = function () { return document.querySelector('.ca-notch'); };
   var shape = function () { return document.querySelector('.ca-notch-shape'); };

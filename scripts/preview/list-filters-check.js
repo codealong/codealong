@@ -3,7 +3,7 @@
 // with several, Clear, all of them in sight on the strip however many there are (a name gives way,
 // then they wrap), with the scrolling list starting right under the strip however tall they make
 // it; a × takes its own filter off, and Clear takes them all off.
-//   PREVIEW_WAIT=60000 PREVIEW_SIZE=860,640 scripts/preview.sh sessions '' scripts/preview/list-filters-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=860,640 scripts/preview.sh sessions '' scripts/preview/list-filters-check.js
 (function () {
   localStorage.setItem('codealong.age', '7d');
   var chips = function () { return all('.ca-listfilters .ca-listfilter'); };

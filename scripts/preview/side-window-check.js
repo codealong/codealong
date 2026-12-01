@@ -10,8 +10,8 @@
 // sends the session nothing; Put back closes the window and leaves the copy be; Close and ⌘W close
 // it and the window; Earlier lists the ones from before, the ones closed while their copies
 // answered still answering, and Back goes back.
-//   scripts/preview.sh peek '' scripts/preview/side-window-check.js
-//   scripts/preview.sh side '' scripts/preview/side-window-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/side-window-check.js
+// @fixture-run: scripts/preview.sh side '' scripts/preview/side-window-check.js
 (function () {
   // A Claude Code session, idle and taking messages.
   var xhr = new XMLHttpRequest();

@@ -9,8 +9,8 @@
 // team's PR, with no review yet, has the team's suggestions in its Reviews tab in place of what an
 // empty one says; Use them takes them, and the cross dismisses them for good (localStorage), the
 // empty tab's words back.
-//   PREVIEW_INIT=scripts/preview/team-init.js PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/team-settings-check.js
-//   PREVIEW_INIT=scripts/preview/team-init.js PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/team-settings-check.js
+// @fixture-run: PREVIEW_INIT=scripts/preview/team-init.js PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/team-settings-check.js
+// @fixture-run: PREVIEW_INIT=scripts/preview/team-init.js PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/team-settings-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.removeItem('codealong.teamOffers.dismissed');

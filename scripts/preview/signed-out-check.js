@@ -6,7 +6,7 @@
 // a session's box signs its account in too, sending the session nothing. And a notice of an account
 // signed out (board.rs `signed_out_notices`) offers Sign in. The sessions are real ones of this Mac,
 // since a board rarely has one signed out, and the notice is put on the board.
-//   scripts/preview.sh sessions '' scripts/preview/signed-out-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/signed-out-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

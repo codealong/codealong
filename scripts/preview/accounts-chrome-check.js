@@ -3,7 +3,7 @@
 // profiles, and saving it writes `chrome_profile`; its card then says where its pages open. An
 // account whose harness makes none isn't offered one. The accounts and profiles are made up here,
 // so the check doesn't hang on this Mac's.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-chrome-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-chrome-check.js
 (function () {
   var info = function (name, harness, home, over) {
     return Object.assign({ name: name, harness: harness, home: home, command: null, start: null, acp: null, monthly: null, per_token: false, disabled: false, makesPages: false, folderExists: true, signedIn: true, email: null, signInNote: null }, over);

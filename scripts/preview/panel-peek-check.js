@@ -10,9 +10,9 @@
 // toast. In the peek's own page, an open with a search's words opens its find bar on them, and
 // what goes wrong in a peek opened beside the main window is said there as a toast, where one
 // opened from a pill says it on the bar.
-//   scripts/preview.sh prs '' scripts/preview/panel-peek-check.js
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/panel-peek-check.js
-//   scripts/preview.sh peek '' scripts/preview/panel-peek-check.js
+// @fixture-run: scripts/preview.sh prs '' scripts/preview/panel-peek-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/panel-peek-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/panel-peek-check.js
 (function () {
   localStorage.removeItem('codealong.prDetailsOpen');
   localStorage.removeItem('codealong.todoPlacesOpen');

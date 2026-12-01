@@ -4,8 +4,8 @@
 // ⇧⌘D switches the start to the mini with the same repo, and the note goes, the mini not being
 // strained. Then the mini busy: no note, a busy machine only trading one wait for another. Calm
 // again, with a prompt typed, ⇧⌘D then ⏎ starts the session on the mini.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh quick '' scripts/preview/quick-calmer-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh quick '' scripts/preview/quick-calmer-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh quick '' scripts/preview/quick-calmer-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_PLATFORM=linux PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh quick '' scripts/preview/quick-calmer-check.js
 (function () {
   var MINI = '9f8e7d6c5b';
   var strained = { level: 'strained', perCpu: 27, cpus: 10, memoryFree: 40, memoryShort: false };

@@ -1,7 +1,7 @@
 // A session's menu in the todo panel says whether it's the todo's primary session, ticked when it
 // is, and the todo panel has no start button while that session runs, its chip showing it.
 //
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-primary-menu-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-primary-menu-check.js
 //
 // The sample's first todo names the project's latest session as its primary one; the check needs
 // that session to be running.

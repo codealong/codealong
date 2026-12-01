@@ -4,7 +4,7 @@
 // opens a quick confirmation modal, which Cancel closes without moving it; a usage limit with no
 // account said to have room offers Move… in its header's box, which opens the modal on the first
 // other account, and its Move asks for move_session with that account.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/move-account-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/move-account-check.js
 (function () {
   var get = function (file) {
     var xhr = new XMLHttpRequest();

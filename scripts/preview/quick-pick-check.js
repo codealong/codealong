@@ -1,7 +1,7 @@
 // Checks what picking a session in the quick panel does (Quick.tsx): ⏎, a click and ⌘1 show it
 // in Codealong and put the panel away with its search cleared, without opening it where it
 // lives; ⌥⏎ opens it where it lives, without showing it in Codealong.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-pick-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-pick-check.js
 // The board needs a session in a worktree that isn't hidden.
 (function () {
   // This runs before the app's script: one of the board's real sessions gets a title nothing

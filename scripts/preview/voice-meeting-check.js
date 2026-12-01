@@ -13,9 +13,9 @@
 // heard, the latest first (a taken meeting's and one a session was asked to listen to alike),
 // the one picked with its notes and its transcript, either of which Copy puts on the clipboard
 // as its file has it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-meeting-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/voice-meeting-check.js
-//   PREVIEW_SIZE=1512,720 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/voice-meeting-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-meeting-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/voice-meeting-check.js
+// @fixture-run: PREVIEW_SIZE=1512,720 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/voice-meeting-check.js
 (function () {
   // This runs before the app's script: the board and the bar's feed it gets have the meeting.
   window.__PREVIEW_VOICE__ = true;

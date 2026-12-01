@@ -3,7 +3,7 @@
 // unticked; the button counts what's ticked; another wait asks the engine again, and an answer
 // for an earlier wait that comes in late is let go; the engine is asked to close the ticked tabs;
 // a tab that didn't close is listed with why, and the toast counts the ones that did.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/close-stale-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/close-stale-check.js
 (function () {
   var now = Date.now();
   var tab = function (key, shows, title, ticked, why) {

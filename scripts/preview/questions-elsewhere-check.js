@@ -3,7 +3,7 @@
 // choices and their descriptions, no Answer, and Answer in the session's terminal; the thread names
 // a question call by its headers and, opened, shows an earlier call's questions with your picks,
 // and has no line for the call the reply area shows (questionsBox.ts).
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/questions-elsewhere-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/questions-elsewhere-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=questions-elsewhere) it leaves the panel open, the answered
 // call opened, for a screenshot. Then the session does something that leaves its line as it was
 // (a background job's report lets out the call its transcript held back) and can be answered

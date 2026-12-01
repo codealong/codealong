@@ -2,7 +2,7 @@
 // turned off, the compass is there and names what it keeps watch over, a click asks first, and
 // Start orchestrator asks the engine to start it (`orchestrate`, for the view's project) and puts
 // the dialog away; while it's off, nothing leads the list.
-//   scripts/preview.sh sessions '' scripts/preview/orchestrator-start-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-start-check.js
 (function () {
   window.__ORCHESTRATES__ = { project: '$first', off: true };
   var scope = null;

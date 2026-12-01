@@ -4,7 +4,7 @@
 // from there, `./` or not when its name is a script's; one of output or a path has Copy alone;
 // and every block in the window shares one ask for the list. The reply is made up here, on the
 // first session of this Mac's that the list shows:
-//   scripts/preview.sh sessions '' scripts/preview/run-untagged-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/run-untagged-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var picked = null;

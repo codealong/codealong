@@ -2,7 +2,7 @@
 // continue_when_lifted`, reconnect.rs): Settings › Automation has it under the choice of what's
 // done when a session hits its limit, on by default; turned off, it saves [limits] as config.toml
 // has it, keeping that choice; and picking another choice keeps it as it was.
-//   scripts/preview.sh sessions '' scripts/preview/limit-lifted-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/limit-lifted-check.js
 (function () {
   var nav = function (label) { return all('.ca-settings-nav button').filter(function (b) { return b.textContent.trim() === label; })[0]; };
   var box = function () { return all('.ca-settings-check').filter(function (l) { return /Carry on when the limit lifts/.test(l.textContent); })[0]; };

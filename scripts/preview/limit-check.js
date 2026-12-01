@@ -5,7 +5,7 @@
 // `suggestedSnooze`), as its Snooze menu's first line and ⌃⌘8 do (limit-room-check.js has one
 // out of credits, snoozed until its account has room). The limit is put on a real Claude Code
 // session, since a board rarely has one.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/limit-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/limit-check.js
 (function () {
   var get = function (file) {
     var xhr = new XMLHttpRequest();

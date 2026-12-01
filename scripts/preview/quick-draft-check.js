@@ -2,7 +2,7 @@
 // `nextDraft`, `draftCodec`): it's kept in storage as you type, as the next open would leave it,
 // and a page that comes up with one kept has it as the draft ↑ brings back, before past prompts.
 //
-//   scripts/preview.sh quick '' scripts/preview/quick-draft-check.js
+// @fixture-run: scripts/preview.sh quick '' scripts/preview/quick-draft-check.js
 (function () {
   // This runs before the app's script, so the page comes up as a relaunched one does, with a
   // draft kept from before.

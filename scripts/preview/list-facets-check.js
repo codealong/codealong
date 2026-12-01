@@ -5,7 +5,7 @@
 // repo's PRs and picks it in the sidebar, and again shows them all; the sidebar's Repos, Labels,
 // Authors (you first) and Agents narrow PRs, Todo and Sessions (archived ones too), each pick with
 // its count, Clear undoes them, the folded rail names them, and a saved view keeps them.
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/list-facets-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/list-facets-check.js
 (function () {
   localStorage.removeItem('codealong.prSort');
   localStorage.removeItem('codealong.todoSort');

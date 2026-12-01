@@ -3,7 +3,7 @@
 // it opens the waiting window asking for nothing in particular (where it was, else the first that
 // waits); open on a session, it opens the window on that session and puts the notch's away,
 // giving the keyboard up.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-popout-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-popout-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };

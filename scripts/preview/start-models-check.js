@@ -4,7 +4,7 @@
 // on one asks for it where it opens if that place takes a model (the Codex app, whose thread
 // Codealong makes, does), else in the terminal, with the worktree choice left to a harness that
 // makes one.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/start-models-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/start-models-check.js
 // It needs an account of each kind in config.toml; one that's missing is noted and its steps
 // are skipped.
 (function () {

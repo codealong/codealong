@@ -1,7 +1,7 @@
 // Checks orchestrators listed together under All projects read apart: each is called Orchestrator,
 // so each row's chip says what it keeps watch over, a project or All projects, with the compass
 // (LaneRow.tsx `PlaceChip`); a view with one lists it with no chip, as its section says it.
-//   scripts/preview.sh sessions '' scripts/preview/orchestrator-scope-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-scope-check.js
 (function () {
   // The first project's (the stub's), and All projects' on another session.
   window.__ORCHESTRATES__ = { project: '$first' };

@@ -5,7 +5,7 @@
 // that fails says so and leaves Codealong out, for adding it again to copy the rest. A Codex
 // account, whose harness copies none, isn't offered any, and None copies nothing. The accounts
 // are made up here, so the check doesn't hang on this Mac's.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-copy-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-copy-check.js
 (function () {
   var info = function (name, harness, home, over) {
     return Object.assign({ name: name, harness: harness, home: home, command: null, start: null, acp: null, monthly: null, per_token: false, disabled: false, makesPages: false, copiesSettings: false, folderExists: true, signedIn: true, email: null, signInNote: null }, over);

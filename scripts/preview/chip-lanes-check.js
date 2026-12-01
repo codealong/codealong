@@ -8,10 +8,10 @@
 // line and on the second line on two, after its worktree, which grouped by worktree is left to
 // the worktree's heading (whose chips are checked with the rest); and in every list that a
 // right-click (or ⌃-click) opens a row's menu without selecting it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/chip-lanes-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/chip-lanes-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/chip-lanes-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh todo '' scripts/preview/chip-lanes-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/chip-lanes-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/chip-lanes-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/chip-lanes-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh todo '' scripts/preview/chip-lanes-check.js
 // PREVIEW_SIZE=1290,800 checks a narrow list, where the lanes are shortest.
 (function () {
   var CHIPS = '.ca-chip, .ca-pr, .ca-tag, .ca-pill, .ca-labelchip';

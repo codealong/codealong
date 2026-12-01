@@ -2,7 +2,7 @@
 // `Pending.terminal`): a session waits on it under a heading that says so, the command shows as
 // code with no line above it repeating it, the note says which terminal and folder it runs in and
 // as whom, there's no Always (it's asked every time), and Allow answers `allow` for the run's id.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/terminal-run-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/terminal-run-check.js
 // As PREVIEW_INIT, after a line setting `window.__terminal_screenshot = true`, it leaves the
 // request waiting for a screenshot.
 (function () {

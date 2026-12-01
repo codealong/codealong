@@ -7,7 +7,7 @@
 // another session leaves you there; once the PR waits on your review and the queue goes on to it,
 // it leads back nowhere, ⌃- back to it too; and ⌘⏎ approves it and goes back to the session
 // rather than on to the one that waited longer, the strip saying there how the PR went.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-pr-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-pr-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };

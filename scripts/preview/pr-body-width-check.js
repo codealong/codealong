@@ -2,8 +2,8 @@
 // PRs view's panel and on its card in the waiting window: a long line of code wraps in its block,
 // so neither the block nor anything around it scrolls sideways; a table wider than the panel
 // scrolls in a box of its own, its words whole; and a narrow table keeps its own width.
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/pr-body-width-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/pr-body-width-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/pr-body-width-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/pr-body-width-check.js
 (function () {
   var press = function (el) {
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1 }));

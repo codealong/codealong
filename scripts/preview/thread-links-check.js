@@ -5,7 +5,7 @@
 // caption, each opening on a click, and one that's gone says so in place; a call that read a file
 // names it in its line, the name opening it and the line offering its menu. The conversation is a
 // stand-in, on the first session:
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-links-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-links-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=thread-links) it leaves the panel open on it, the publish's
 // output showing, for a screenshot.
 (function () {

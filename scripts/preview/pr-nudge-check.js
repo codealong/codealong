@@ -15,7 +15,7 @@
 // asking for a re-review once fixes are pushed, off by default, saves `[pull_requests]` too, as
 // putting reviews before the sessions that need you does; and resuming a stopped primary, on by
 // default, saves `[sessions]`.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-nudge-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-nudge-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var picked = null;

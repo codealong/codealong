@@ -2,8 +2,8 @@
 // `data-shows-session`), as Improve Codealong asks each window (improve.rs `SHOWN`, the same
 // script) to picture the terminal tab the session runs in: in Sessions, the panel of the row
 // picked; in the peek, its card.
-//   scripts/preview.sh sessions '' scripts/preview/shows-session-check.js
-//   scripts/preview.sh peek '' scripts/preview/shows-session-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/shows-session-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/shows-session-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.removeItem('codealong.sessionPanelMax');

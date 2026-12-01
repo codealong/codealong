@@ -9,7 +9,7 @@
 // the last step suggests for later leads with pull request reviews, and Set up reviews finishes it
 // and opens Settings at Automation, on its reviews. config.toml's accounts are the sample's listed
 // ones, with emblems off, so the check doesn't hang on this Mac's or start from its emblems.
-//   PREVIEW_WAIT=30000 PREVIEW_SETUP=scripts/preview/setup-sample.json scripts/preview.sh sessions '' scripts/preview/setup-check.js
+// @fixture-run: PREVIEW_WAIT=30000 PREVIEW_SETUP=scripts/preview/setup-sample.json scripts/preview.sh sessions '' scripts/preview/setup-check.js
 (function () {
   window.__setupNeeded = true;
   var listed = [

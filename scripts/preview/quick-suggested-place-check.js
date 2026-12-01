@@ -4,7 +4,7 @@
 // of the main checkout (a Claude Code account's Background), the start row starts there; Jev's
 // start on an account whose places don't goes where new work goes in the repo, a reusable worktree
 // ready for it, and ⌘1 starts it there.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-suggested-place-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-suggested-place-check.js
 // The board needs a repo whose main checkout holds work beside a reusable worktree ready for new
 // work, an account whose Background isolates there, and an account of another harness whose
 // places don't.

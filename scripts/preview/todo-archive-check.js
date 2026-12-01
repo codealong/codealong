@@ -2,7 +2,7 @@
 // Archived fold after Done, folded until Show, the latest archived first; Archive todo in a row's
 // menu sends the change, moves the row into the fold and says so with an Undo; A on an archived
 // row brings it back out; an archived todo's panel says Archived and offers Unarchive todo.
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-archive-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-archive-check.js
 (function () {
   var row = function (title, root) {
     return all('.ca-todorow', root).filter(function (r) { return r.querySelector('.ca-todorow-title').textContent.indexOf(title) === 0; })[0];

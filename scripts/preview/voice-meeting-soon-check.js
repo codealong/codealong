@@ -7,8 +7,8 @@
 // line; in the main window the Meetings button has the minutes, and its dialog opens on it. Take
 // notes on an offer asked for early takes it, and the countdown goes when the board has none.
 //   PREVIEW_SIZE=1512,720 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/voice-meeting-soon-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/voice-meeting-soon-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-meeting-soon-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/voice-meeting-soon-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/voice-meeting-soon-check.js
 (function () {
   // This runs before the app's script: the board and the bar's feed it gets have the meeting.
   window.__PREVIEW_VOICE__ = true;

@@ -9,7 +9,7 @@
 // open the row's places and the replies show their arrows; a reply's menu has Send (with its key),
 // Change before sending and Dismiss suggestions; and Dismiss asks the engine to take them away,
 // and they go at once.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/suggest-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/suggest-check.js
 (function () {
   // This runs before the app's script: the board it gets has one turn that ended, made from a
   // real session on this device that runs (a send to one that does not resumes it instead), with

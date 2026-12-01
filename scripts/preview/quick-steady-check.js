@@ -4,7 +4,7 @@
 // and the rows under them don't move, then or when the next answer comes; and a click on a row
 // that came under a pointer that stayed put only selects it, the next click doing it, while a
 // click on a row the pointer was moved onto, or that a scroll brought under it, does it at once.
-//   PREVIEW_ROUTE=scripts/preview/route-late-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-steady-check.js
+// @fixture-run: PREVIEW_ROUTE=scripts/preview/route-late-sample.json PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-steady-check.js
 // The board needs a session in a worktree that isn't hidden.
 (function () {
   // This runs before the app's script: one of the board's real sessions gets a title nothing

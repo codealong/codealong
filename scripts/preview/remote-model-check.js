@@ -3,7 +3,7 @@
 // that Mac's account's models, asked of that Mac (`device_start_options`), and picking one asks
 // the engine to switch the thread there, by its key from here; one that Mac runs through Codealong
 // switches its mode from here too.
-//   scripts/preview.sh peek '' scripts/preview/remote-model-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/remote-model-check.js
 (function () {
   // This runs before the app's script: pick a Codex app thread on this Mac that says its model,
   // and show a copy of it as if it were on another Mac, as that Mac's feed would.

@@ -6,8 +6,8 @@
 // the engine to end those two, by their keys (which holds the session here, for a command left
 // running, so it stays to be asked about again); asked a third time, the default button makes
 // them yours, naming them to keep.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/done-helpers-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/done-helpers-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/done-helpers-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SCHEME=dark scripts/preview.sh sessions '' scripts/preview/done-helpers-check.js
 (function () {
   // This runs before the app's script: the board it gets has one session waiting on you, made
   // from a real one on this device, and three of the next ones its helpers.

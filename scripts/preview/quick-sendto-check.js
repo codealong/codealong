@@ -4,7 +4,7 @@
 // typed in the box then finds a session; ⏎ sends the prompt to it and puts the panel away; ⌫ in
 // the empty box or Escape bring the prompt back to the box; and with nothing found, ⏎ neither
 // sends nor starts anything.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-sendto-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-sendto-check.js
 // The board needs two sessions in worktrees that aren't hidden.
 (function () {
   // This runs before the app's script: two of the board's sessions get titles nothing else has,

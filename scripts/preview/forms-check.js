@@ -4,7 +4,7 @@
 // secret hidden as it's typed, Answer held back while a field the form needs has no answer and
 // saying which, Decline saying its agent goes on, and Answer sending every answer keyed by its
 // question.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/forms-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/forms-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=forms, and `window.__questions_screenshot = true` before it)
 // it leaves the panel open on the email, the region picked, for a screenshot.
 (function () {

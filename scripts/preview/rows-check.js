@@ -8,8 +8,8 @@
 // push says the session lives; the arrow keys move the selection (in Sessions once Escape has
 // taken the keyboard from the box a click puts it in); and a hidden window catches up when it's
 // shown.
-//   PREVIEW_WAIT=120000 scripts/preview.sh sessions '' scripts/preview/rows-check.js
-//   PREVIEW_WAIT=120000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/rows-check.js
+// @fixture-run: PREVIEW_WAIT=120000 scripts/preview.sh sessions '' scripts/preview/rows-check.js
+// @fixture-run: PREVIEW_WAIT=120000 PREVIEW_GROUP=worktree scripts/preview.sh sessions '' scripts/preview/rows-check.js
 (function () {
   // Sessions on two lines, where a session's row shows its todo.
   localStorage.setItem('codealong.sessionRows', 'two');

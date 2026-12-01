@@ -5,7 +5,7 @@
 // call the card shows, though it keeps one for another call of the same tool waiting at once with
 // other input (an MCP tool's label is its name alone). A wait Codealong can read nothing of (its
 // Answer in … button) is the same card, as wide as the message box and over it.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/approval-card-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/approval-card-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

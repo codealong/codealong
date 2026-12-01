@@ -2,7 +2,7 @@
 // conversation's answer brought there with that side conversation above its box, as every window
 // that shows a session does (SessionReply.tsx `Reply`, side.ts `useSideAnswer`): one closed
 // while it answered, read there, the box going to it; and that ⌘E marks the session seen.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/side-answer-waiting-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/side-answer-waiting-check.js
 (function () {
   var xhr = new XMLHttpRequest();
   xhr.open('GET', './board.json', false);

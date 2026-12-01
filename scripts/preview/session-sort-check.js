@@ -4,7 +4,7 @@
 // switches between status and start and remembers it, and View says so while it's off its
 // default. The bar stays at the top as the list scrolls, inside the board's edge; its tools are
 // each view's own, so PRs has its own Group; the sidebar has no Sort or Rows.
-//   scripts/preview.sh sessions '' scripts/preview/session-sort-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/session-sort-check.js
 // It pins three of the shown project's latest sessions itself, in place of yours.
 (function () {
   // This runs before the app's script, so the first board the page reads has these pins.

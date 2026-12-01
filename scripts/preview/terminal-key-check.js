@@ -6,8 +6,8 @@
 // item in both menus; grouped by worktree, on a worktree's heading, one in the worktree
 // (`l|terminal`); in Todo from a todo's title, one in the todo's worktree; and in the peek from
 // its box, as in Sessions, a terminal under the session in the drawer under its box (SessionCard.tsx).
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh sessions '' scripts/preview/terminal-key-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/terminal-key-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh sessions '' scripts/preview/terminal-key-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/terminal-key-check.js
 (function () {
   var peek = !!window.__CODEALONG_PEEK__;
   // This runs before the app's script: a session on this Mac to show.

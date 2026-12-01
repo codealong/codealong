@@ -4,7 +4,7 @@
 // and the open side conversation's id, asks the copy nothing, clears the box and leaves the side
 // conversation showing; one from before being read is the one handed over; and with only the list
 // of them showing, none is.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/side-fork-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/side-fork-check.js
 (function () {
   // A Claude Code session to peek at, idle and taking messages.
   var xhr = new XMLHttpRequest();

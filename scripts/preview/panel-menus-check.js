@@ -5,7 +5,7 @@
 // you aren't typing in, which then lets go of the keyboard the right-click gave it, while one
 // you're typing in keeps its own menu. Several sessions picked together give the menu a picked
 // row gives, the one their ⋯ drops.
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh sessions '' scripts/preview/panel-menus-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh sessions '' scripts/preview/panel-menus-check.js
 // A step is noted as skipped where this Mac has no PR, or fewer than two sessions.
 (function () {
   localStorage.setItem('codealong.project', 'All projects');

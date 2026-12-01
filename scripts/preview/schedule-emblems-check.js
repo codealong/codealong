@@ -1,7 +1,7 @@
 // Checks a schedule's emblem (emblems.rs, SchedulesView.tsx, SchedulePanel.tsx): a schedule that
 // starts sessions shows the emblem its sessions take before its name on its row, and larger in its
 // panel; a session under it shows the same one; and one that only sends to a session shows none.
-//   PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedule-emblems-check.js
+// @fixture-run: PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/schedule-emblems-check.js
 (function () {
   var EMBLEM = { emoji: '🦉', name: 'owl' };
   var invoke = window.__TAURI_INTERNALS__.invoke;

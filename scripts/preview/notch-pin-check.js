@@ -2,7 +2,7 @@
 // on it asks Codealong to keep it open and the notch then stays open with the pointer gone, the
 // notch's menu says so with a check, and unpinning lets it close again. Codealong's word that it's
 // pinned (`bar-mode`) opens it at once.
-//   PREVIEW_WAIT=40000 scripts/preview.sh notch '' scripts/preview/notch-pin-check.js
+// @fixture-run: PREVIEW_WAIT=40000 scripts/preview.sh notch '' scripts/preview/notch-pin-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };

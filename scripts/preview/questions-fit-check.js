@@ -10,8 +10,8 @@
 // without choices (Antigravity's to write an answer to), whose words keep all their room.
 //   scripts/preview.sh peek '' scripts/preview/questions-fit-check.js
 //   PREVIEW_SIZE=820,520 scripts/preview.sh waiting '' scripts/preview/questions-fit-check.js
-//   PREVIEW_SIZE=520,340 scripts/preview.sh kept '' scripts/preview/questions-fit-check.js
-//   PREVIEW_SIZE=400,280 scripts/preview.sh kept '' scripts/preview/questions-fit-check.js
+// @fixture-run: PREVIEW_SIZE=520,340 scripts/preview.sh kept '' scripts/preview/questions-fit-check.js
+// @fixture-run: PREVIEW_SIZE=400,280 scripts/preview.sh kept '' scripts/preview/questions-fit-check.js
 (function () {
   var picked = null;
   var pending = {

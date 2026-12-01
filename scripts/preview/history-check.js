@@ -3,7 +3,7 @@
 // bar's buttons and what they say, a session passed over quickly left out, one only just come to
 // kept for Forward, the search left alone when the list has the session as it's filtered, and
 // one marked done (so archived) still a stop, shown in the Archived fold.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/history-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/history-check.js
 (function () {
   // This runs before the app's script: four of the board's real sessions get names to go by, and
   // the window starts with no history.

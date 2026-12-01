@@ -1,7 +1,7 @@
 // The quick panel ready to start a todo whose primary session is running: the start row leads
 // with that session, and the todo's strip names it, as a flag that shows it.
 //
-//   PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh quick '' scripts/preview/quick-todo-primary-check.js
+// @fixture-run: PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh quick '' scripts/preview/quick-todo-primary-check.js
 //
 // The sample's first todo names the project's latest session as its primary one; the check needs
 // that session to be running.

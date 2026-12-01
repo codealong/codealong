@@ -2,7 +2,7 @@
 // `selected`): with nothing clicked yet, a session that comes to the top later doesn't take the
 // panel; a session listed under another worktree once its commands move there stays selected;
 // and a session started from the quick panel isn't selected when it shows up.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/hold-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/hold-check.js
 (function () {
   // This runs before the app's script: four real sessions from different worktrees, A waiting on
   // you, C with a turn to read, B and D idle; every other session idle, and none pinned, since

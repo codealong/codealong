@@ -8,7 +8,7 @@
 // the last one went, until one comes to wait on you. The
 // other keys for getting about are the ones Sessions and the notch have (queue.ts): ⌥⇧↑ ⌥⇧↓,
 // ⌃- ⌃⇧- and ⌥↑ ⌥↓ along what waits.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/queue-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/queue-check.js
 (function () {
   // This runs before the app's script: the board it gets has four sessions waiting on you, made
   // from real ones, and nothing else waiting.

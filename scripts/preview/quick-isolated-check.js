@@ -4,7 +4,7 @@
 // picked starts in its main checkout, since the session joins none of that work; on one that
 // doesn't (the terminal), where new work goes, a reusable worktree ready for it. The repo picked
 // follows the place picked after it, both ways.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-isolated-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-isolated-check.js
 // The board needs a repo whose main checkout holds work beside a reusable worktree ready for new
 // work, and an account whose Background isolates there and that starts in a terminal too.
 (function () {

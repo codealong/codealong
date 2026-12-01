@@ -3,7 +3,7 @@
 // another app and bring the keyboard back once it lands, which the preview can't show): on the
 // list, not only the box; in the shadow round the card; and on the chip the panel folds to.
 //
-//   scripts/preview.sh quick '' scripts/preview/quick-drop-check.js
+// @fixture-run: scripts/preview.sh quick '' scripts/preview/quick-drop-check.js
 (function () {
   var input = function () { return q('.ca-quick-input textarea'); };
   var chip = function () { return q('.ca-quick-fold'); };

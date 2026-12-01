@@ -4,7 +4,7 @@
 // Decisions', a key saved in one shows in the other; Drawn offered with an account that draws (Codex), and once picked, a box for
 // how they're drawn that shows Codealong's own style until you write yours and saves yours as you
 // leave it. config.toml reads back as it was saved, as the engine's would.
-//   scripts/preview.sh sessions '' scripts/preview/settings-emblems-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-emblems-check.js
 (function () {
   var latest = null;
   var jevKey = '';

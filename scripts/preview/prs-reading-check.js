@@ -3,7 +3,7 @@
 // board taking the panel's room and the sidebar giving no count, rather than that there are none;
 // with GitHub's notice up it says
 // why instead, the panel back; and once they come it lists them.
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/prs-reading-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/prs-reading-check.js
 (function () {
   var text = function (sel) { var el = document.querySelector(sel); return el ? el.textContent : ''; };
   var json = function (file) { return fetch(file).then(function (r) { return r.json(); }); };

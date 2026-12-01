@@ -3,8 +3,8 @@
 // none of those, keeps its project and gives no counts, until the board comes, the board taking
 // the panel's room meanwhile with the mark at work and a tip under it (tips-check.js has more of
 // those); the floating bar says it's reading until its feed comes.
-//   PREVIEW_LOADING=1 PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/loading-check.js
-//   PREVIEW_LOADING=1 PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/loading-check.js
+// @fixture-run: PREVIEW_LOADING=1 PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/loading-check.js
+// @fixture-run: PREVIEW_LOADING=1 PREVIEW_WAIT=60000 scripts/preview.sh bar '' scripts/preview/loading-check.js
 (function () {
   var text = function (sel) { var el = document.querySelector(sel); return el ? el.textContent : ''; };
   var json = function (file) { return fetch(file).then(function (r) { return r.json(); }); };

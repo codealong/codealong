@@ -11,8 +11,8 @@
 // on, round from the last to the first, ⇧⏎ back; ⌘G and ⇧⌘G step from outside the bar. Past 1000
 // matches it marks 1000 and says 1000+. Escape closes it, clears the marks and gives the keyboard
 // back. ⌥⌘F and / open the list's own find instead, and in Settings ⌘F is Settings' search.
-//   PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/window-find-check.js
-//   PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json PREVIEW_PLATFORM=linux scripts/preview.sh schedules '' scripts/preview/window-find-check.js
+// @fixture-run: PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json scripts/preview.sh schedules '' scripts/preview/window-find-check.js
+// @fixture-run: PREVIEW_SCHEDULES=scripts/preview/schedules-sample.json PREVIEW_PLATFORM=linux scripts/preview.sh schedules '' scripts/preview/window-find-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'schedules');

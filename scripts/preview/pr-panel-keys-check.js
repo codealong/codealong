@@ -4,7 +4,7 @@
 // approves nothing (it's the list's there, and the box's in it). The main window's keys listen
 // from before the PR showed, so the strip's must go first. Every open PR is made one that waits
 // on your review, someone else's, so whichever a session shows can be snoozed.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-panel-keys-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/pr-panel-keys-check.js
 (function () {
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {

@@ -1,7 +1,7 @@
 // Checks a waiting session on another device (SessionReply.tsx `Approval`, `remoteAnswerWhere`):
 // when `session_pending` returns null or `cannot`, the panel names that device rather than
 // offering a broken button to open this Mac's configured terminal.
-//   PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh kept '' scripts/preview/remote-approval-check.js
+// @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json PREVIEW_WAIT=60000 scripts/preview.sh kept '' scripts/preview/remote-approval-check.js
 (function () {
   localStorage.setItem('codealong.preview.peek', '@');
   var picked = null;

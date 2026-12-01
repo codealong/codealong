@@ -2,7 +2,7 @@
 // Bring in panel; Tidy offers its two layouts, the last one ticked, and one picked lays the canvas
 // out at once and keeps that layout; the gear and a right-click's Board settings… open the
 // board's settings; and a right-click on the canvas has no Clear canvas.
-//   PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/canvas-tools-check.js
+// @fixture-run: PREVIEW_BOARDS=scripts/preview/boards-everything.json scripts/preview.sh canvas '' scripts/preview/canvas-tools-check.js
 (function () {
   var tool = function (label) {
     return all('.ca-cv-toolbar button').filter(function (b) { return b.textContent.trim() === label || b.getAttribute('aria-label') === label; })[0];

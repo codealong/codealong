@@ -1,8 +1,8 @@
 // Checks the Analytics window's Experiments tab (`ui/UsageExperiments.tsx`):
 // off, no Experiments button appears and `experiment_report` isn't called;
 // on (`PREVIEW_EXPERIMENTS=1`), the Experiments tab shows the leaderboard and run details.
-//   PREVIEW_EXPERIMENTS=1 scripts/preview.sh sessions '' scripts/preview/usage-experiments-check.js
-//   scripts/preview.sh sessions '' scripts/preview/usage-experiments-check.js
+// @fixture-run: PREVIEW_EXPERIMENTS=1 scripts/preview.sh sessions '' scripts/preview/usage-experiments-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/usage-experiments-check.js
 (function () {
   var on = !!window.__PREVIEW_EXPERIMENTS__;
   var dialog = function () { return q('.ca-usage'); };

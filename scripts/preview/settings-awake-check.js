@@ -2,8 +2,8 @@
 // named for the terminal picked, off as macOS has an app by default, ticking it asks the app to
 // keep that terminal awake and says the terminal takes it up as it opens, and a change made with
 // `defaults` meanwhile shows once the window is back. Linux naps nothing, so it isn't there.
-//   scripts/preview.sh sessions '' scripts/preview/settings-awake-check.js
-//   PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-awake-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-awake-check.js
+// @fixture-run: PREVIEW_PLATFORM=linux scripts/preview.sh sessions '' scripts/preview/settings-awake-check.js
 (function () {
   if (window.__CODEALONG_PLATFORM__ === 'linux' || /\bLinux\b/.test(navigator.userAgent)) {
     until(function () { return q('.ca-side-config'); }, 20000, 'the settings button')

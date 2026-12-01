@@ -5,7 +5,7 @@
 // box shows says so on the bar and in the next box, with the text back to send. The session runs
 // in its terminal, so a send types into it (one that isn't running goes on where its box says
 // instead: resume-check.js).
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/peek-send-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/peek-send-check.js
 (function () {
   // This runs before the app's script: pick a session that doesn't wait on you, with no draft,
   // and make it one that runs.

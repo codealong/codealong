@@ -2,7 +2,7 @@
 // devices toggle, several at once, and Clear unpicks them; the view saves under a name and comes back
 // when picked; ⌃⌘S folds the sidebar to a rail whose filter button counts the filters on and
 // opens it again, and ⌃⇧⌘S folds and opens it too; and a saved view's menu deletes it.
-//   PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/sidebar-check.js
+// @fixture-run: PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/sidebar-check.js
 (function () {
   var nav = function (label) {
     return Array.prototype.filter.call(document.querySelectorAll('.ca-side .ca-nav'), function (b) { var l = b.querySelector('.ca-nav-label'); return l && l.textContent === label; })[0];

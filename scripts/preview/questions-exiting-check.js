@@ -2,7 +2,7 @@
 // worktree it made (`Pending.exiting`, claude/exiting.rs): its one question with its choices and
 // what each does, no box for your own answer, Cancel in place of Decline (which calls the exit
 // off), and Answer sending the pick keyed by the question.
-//   scripts/preview.sh sessions '' scripts/preview/questions-exiting-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/questions-exiting-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=questions-exiting) it leaves the panel open, Remove picked,
 // for a screenshot.
 (function () {

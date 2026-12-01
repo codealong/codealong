@@ -1,7 +1,7 @@
 // Checks that the main window says when an agent marks a session done from the command
 // (agentdone.rs, server.rs, Toasts.tsx): the toast names the session that did it and what was
 // done, and its Undo takes the session out of the archive.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/agent-done-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/agent-done-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

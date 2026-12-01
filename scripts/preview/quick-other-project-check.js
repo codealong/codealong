@@ -1,7 +1,7 @@
 // Checks a search in the quick panel with a project picked (quick.ts `findSessions`): it still
 // finds a session in another project, whose row says that project before its worktree, and ⏎
 // shows it in Codealong; the picked project stays as it was.
-//   PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-other-project-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-other-project-check.js
 (function () {
   // This runs before the app's script: the panel opens on one project, and a session in another
   // gets a title with a word nothing else has.

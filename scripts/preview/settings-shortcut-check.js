@@ -1,7 +1,7 @@
 // Checks that Settings › General offers to put back the shortcuts this OS's engine defaults to
 // (`ConfigView.defaultShortcuts`), not macOS's: with Linux's defaults and the quick panel's moved
 // to F18, Use puts back Ctrl+Alt+/, and a shortcut left at its default offers nothing.
-//   scripts/preview.sh sessions '' scripts/preview/settings-shortcut-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/settings-shortcut-check.js
 (function () {
   var linux = { quick_panel: 'Ctrl+Alt+/', chat: "Ctrl+Alt+'", waiting: 'Ctrl+Alt+.', improve: 'Ctrl+Alt+,', main_window: 'Ctrl+Alt+;' };
   var real = window.__TAURI_INTERNALS__.invoke;

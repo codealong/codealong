@@ -7,7 +7,7 @@
 // its foot. Clicking a row puts the cursor in the box, and Escape
 // there gives the list its keys back. (A synthetic press doesn't focus the list first as a real
 // one does.)
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/panel-queue-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/panel-queue-check.js
 (function () {
   // This runs before the app's script: the board it gets has five sessions waiting on you, made
   // from real ones, and nothing else waiting. The second and third wait on a call to allow.

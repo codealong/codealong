@@ -2,7 +2,7 @@
 // `snake_case` name), and in a reply too narrow for it, the table scrolls sideways inside it
 // rather than squeezing its columns or widening the thread. The conversation is a stand-in, on
 // the first session:
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-table-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-table-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=thread-table) it leaves the panel open on it, for a screenshot.
 (function () {
   localStorage.setItem('codealong.project', 'All projects');

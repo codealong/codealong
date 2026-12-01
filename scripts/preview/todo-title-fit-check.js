@@ -3,7 +3,7 @@
 // to, as typed and when the field narrows with the words unchanged: the chevron comes in beside it
 // as the first worktree or session is linked, so the field fits itself to its width, not only to
 // what's typed. Narrowing stands in for the chevron here; it needs frames, so the real clock.
-//   PREVIEW_WAIT=30000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-title-fit-check.js
+// @fixture-run: PREVIEW_WAIT=30000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/todo-title-fit-check.js
 (function () {
   var LONG = 'Cut the board push size in half by sending only what changed since the last push, with the whole board again whenever a device asks for it or a push is refused';
   var row = function (title) {

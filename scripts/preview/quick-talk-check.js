@@ -14,7 +14,7 @@
 // press it was opened to hear once it's been opened for something else; and the panel put away
 // while it hears, or folded to its chip, drops that press, by its id, whichever of its fields
 // had the keyboard.
-//   PREVIEW_VOICE=1 PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-talk-check.js
+// @fixture-run: PREVIEW_VOICE=1 PREVIEW_WAIT=60000 scripts/preview.sh quick '' scripts/preview/quick-talk-check.js
 (function () {
   ['codealong.quick.draft', 'codealong.quick.history'].forEach(function (k) { localStorage.removeItem(k); });
   localStorage.setItem('codealong.quick.project', 'All projects');

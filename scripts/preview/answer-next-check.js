@@ -2,7 +2,7 @@
 // ⌘⏎ in the box does for a message or a call to allow (SessionReply.tsx `Questions`): two
 // sessions that ask you something and one whose turn ended. ⌘⏎ in the box for your own answer
 // sends it and goes on, the strip saying how it went; the Answer button answers and stays.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/answer-next-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/answer-next-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

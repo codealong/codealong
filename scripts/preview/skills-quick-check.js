@@ -4,7 +4,7 @@
 // accounts whose agent reads the skill are offered. An account's own skill starts where the
 // panel was set to, on the accounts that have it. A name after other words, and what starts with
 // a slash but names no skill, are words like any other.
-//   PREVIEW_WAIT=60000 PREVIEW_SKILLS=scripts/preview/skills-sample.json scripts/preview.sh quick '' scripts/preview/skills-quick-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SKILLS=scripts/preview/skills-sample.json scripts/preview.sh quick '' scripts/preview/skills-quick-check.js
 // The sample puts `ship` in every repo and `shape-up` (Claude Code's only) and `probe` (Codex's
 // only) in the first, `notes:tidy` in every account and `design` in the first account asked
 // about. The board needs a repo on this Mac in a project.

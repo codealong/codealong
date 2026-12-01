@@ -4,8 +4,8 @@
 // by its header); its × puts it away, as Escape does, and keeps nothing. In a kept session's window: it says
 // it's ready (kept_ready), a click takes the keyboard (kept_focus), its edges size it
 // (kept_resize), its header drags it, sending leaves it up, and its × closes it (kept_close).
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/keep-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh kept '' scripts/preview/keep-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/keep-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh kept '' scripts/preview/keep-check.js
 (function () {
   var kept = window.__CODEALONG_KEPT__ === true;
   var head = function () { return document.querySelector('.ca-peek .ca-sessinsp-head'); };

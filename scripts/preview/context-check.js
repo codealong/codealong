@@ -4,7 +4,7 @@
 // full; hovering it opens a card above it, ending at its right edge, with the tokens, the
 // model and what the session has cost, asked of the ledger for that session; and the side
 // conversation's box has none.
-//   scripts/preview.sh sessions '' scripts/preview/context-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/context-check.js
 (function () {
   var real = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {

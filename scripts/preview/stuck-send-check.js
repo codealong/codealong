@@ -3,7 +3,7 @@
 // open it, its placeholder says it takes the message once the step it's stuck on ends, and ⏎
 // sends what's typed while the thread still says what it's stuck on; one stuck on a command its
 // turn left running in the background (a sign-in waiting on a device code) sends as any prompt.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/stuck-send-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/stuck-send-check.js
 (function () {
   // This runs before the app's script: pick a Claude Code session to peek at, and have it stuck.
   var xhr = new XMLHttpRequest();

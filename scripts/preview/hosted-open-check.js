@@ -3,8 +3,8 @@
 // it leads with Open folder in your editor and opens the folder in it, and its menu has no Show in
 // main window. A session that runs elsewhere still leads with its own place. In the peek, the button
 // says Show in main window, which brings the panel up, so the header has no Main window beside it.
-//   scripts/preview.sh sessions '' scripts/preview/hosted-open-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/hosted-open-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/hosted-open-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/hosted-open-check.js
 (function () {
   var peek = !!window.__CODEALONG_PEEK__;
   localStorage.setItem('codealong.project', 'All projects');

@@ -6,8 +6,8 @@
 // would have shown; and one with no turn still saying Changes requested. The one whose author
 // wrote after you waits on you as the engine has it (autoreview.rs `asked_again`): under Review
 // requested, marked as your move at its left edge.
-//   scripts/preview.sh prs '' scripts/preview/pr-turn-check.js
-//   PREVIEW_SCHEME=dark scripts/preview.sh prs '' scripts/preview/pr-turn-check.js
+// @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-turn-check.js
+// @fixture-run: PREVIEW_SCHEME=dark scripts/preview.sh prs '' scripts/preview/pr-turn-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var at = Date.now() - 20 * 60e3;

@@ -2,7 +2,7 @@
 // the terminal with its name; it stays when its session moves to another account and the terminal
 // goes on under the copy's key (terminals.rs `follow`); it follows Codealong's theme; and it
 // closes once the board no longer lists the terminal.
-//   PREVIEW_WAIT=30000 scripts/preview.sh terminal '' scripts/preview/terminal-window-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh terminal '' scripts/preview/terminal-window-check.js
 (function () {
   (async function () {
     try {

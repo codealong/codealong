@@ -3,7 +3,7 @@
 // to quiet it, shows it idle with the Quiet chip at once and goes on to the next that waits on
 // you, the strip saying how the last one went; its header says it's quiet; and unchecking it on
 // one that's quiet makes it heard again, its chip gone at once.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/quiet-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/quiet-check.js
 (function () {
   // This runs before the app's script: the board it gets has two turns that ended, then one
   // that's quiet already, made from real sessions on this device, and nothing else waiting.

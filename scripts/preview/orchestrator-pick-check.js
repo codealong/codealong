@@ -1,7 +1,7 @@
 // Checks starting a project's orchestrator from All projects (StartOrchestrator.tsx): with the
 // first project's turned off, the compass offers All projects or one of your projects, the dialog
 // asks which, starting with All projects, and Start orchestrator starts the one picked.
-//   scripts/preview.sh sessions '' scripts/preview/orchestrator-pick-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-pick-check.js
 (function () {
   // All projects, as preview.sh would set it for a project named on its command line, which
   // checks.sh can't give one with a space in it.

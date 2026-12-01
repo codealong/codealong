@@ -3,7 +3,7 @@
 // shows whole rather than as `+1`; each chip says where it comes from and its tools on hover; an
 // account with none says so, one whose read missed some says why, and one not read yet has no
 // row. The accounts and their servers are made up here, so the check doesn't hang on this Mac's.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-mcp-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-mcp-check.js
 (function () {
   var info = function (name, harness, home) {
     return { name: name, harness: harness, home: home, command: null, start: null, acp: null, monthly: null, per_token: false, disabled: false, folderExists: true, signedIn: true, email: null, signInNote: null };

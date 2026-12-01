@@ -19,7 +19,7 @@
 // the quick panel. In the waiting window it works the same from the card's box, and Escape closes
 // only the bar.
 //   scripts/preview.sh sessions '' scripts/preview/thread-find-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/thread-find-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/thread-find-check.js
 //   scripts/preview.sh waiting '' scripts/preview/thread-find-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');

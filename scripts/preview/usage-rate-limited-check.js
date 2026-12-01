@@ -1,7 +1,7 @@
 // Checks what a usage chip says when the usage endpoint turned its read away: with no numbers to
 // show it says so rather than that usage is unavailable, why is on hover, and with numbers kept
 // from before it shows them dimmed. A read that failed some other way keeps its own words.
-//   PREVIEW_USAGE=scripts/preview/usage-rate-limited.json scripts/preview.sh sessions '' scripts/preview/usage-rate-limited-check.js
+// @fixture-run: PREVIEW_USAGE=scripts/preview/usage-rate-limited.json scripts/preview.sh sessions '' scripts/preview/usage-rate-limited-check.js
 (function () {
   var chip = function (name) {
     return all('.ca-uchip').find(function (c) { return q('.ca-uchip-name', c).textContent === name; });

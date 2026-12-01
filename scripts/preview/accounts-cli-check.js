@@ -4,7 +4,7 @@
 // iPhone app's button does, so you pick the agent that installs it. An account whose command line
 // is here says nothing of it. The accounts are made up here, so the check doesn't hang on this
 // Mac's.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-cli-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/accounts-cli-check.js
 (function () {
   var info = function (name, harness, home, over) {
     return Object.assign({ name: name, harness: harness, home: home, command: null, start: null, acp: null, monthly: null, per_token: false, disabled: false, folderExists: true, signedIn: true, email: null, signInNote: null }, over);

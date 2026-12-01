@@ -6,7 +6,7 @@
 // commenting, Comment is, and ⌥⌘⏎ in the box does the same; where it suggests approving, or its
 // review went into a draft that has gone from GitHub since, the box is as it always is, Request
 // changes needing something written.
-//   scripts/preview.sh prs '' scripts/preview/agent-submit-check.js
+// @fixture-run: scripts/preview.sh prs '' scripts/preview/agent-submit-check.js
 (function () {
   ['codealong.prPanelMax', 'codealong.prDetailsOpen'].forEach(function (k) { localStorage.removeItem(k); });
   var HEAD = '1234567890abcdef1234567890abcdef12345678';

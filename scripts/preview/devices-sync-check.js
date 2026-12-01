@@ -3,7 +3,7 @@
 // machine's projects listed in it as it names them (peers.rs `projects_there`, devices-sample.json
 // has the Mac mini's), so you pick the agent that matches this machine's to them. A machine that
 // hasn't sent its worktrees has nothing to match.
-//   PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/devices-sync-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_DEVICES=scripts/preview/devices-sample.json scripts/preview.sh sessions '' scripts/preview/devices-sync-check.js
 (function () {
   var nav = function (label) { return all('.ca-settings-nav button').filter(function (b) { return b.textContent.trim() === label; })[0]; };
   var card = function (name) {

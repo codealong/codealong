@@ -3,7 +3,7 @@
 // pointer has gone), which follows the pointer and keeps the session where it's let go, so the
 // page itself keeps nothing and sends no more; the card fills its window from then on; and a
 // button in the header drags nothing.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/peek-drag-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/peek-drag-check.js
 // keep-check.js has the rest of keeping a session.
 (function () {
   var head = function () { return document.querySelector('.ca-peek .ca-sessinsp-head'); };

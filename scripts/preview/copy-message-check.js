@@ -6,8 +6,8 @@
 // you'd selected in it. In a card (the waiting window) the session's own menu follows. With
 // PREVIEW_TRANSCRIPT it opens that session's real conversation, whose replies have formatting to
 // copy and runs of messages to head once; without, the first session's stand-in conversation.
-//   scripts/preview.sh sessions '' scripts/preview/copy-message-check.js
-//   scripts/preview.sh waiting '' scripts/preview/copy-message-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/copy-message-check.js
+// @fixture-run: scripts/preview.sh waiting '' scripts/preview/copy-message-check.js
 //   PREVIEW_TRANSCRIPT=<key> scripts/preview.sh sessions '' scripts/preview/copy-message-check.js
 (function () {
   // Every project's sessions are listed, so PREVIEW_TRANSCRIPT's is wherever it works.

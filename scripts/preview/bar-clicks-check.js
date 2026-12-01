@@ -6,7 +6,7 @@
 // work, so the bar shows sessions of the check's own in place of the feed's: one that needs you,
 // enough whose turn it is to fold, and three recent ones. Clicks and menu picks ask nothing of the
 // engine that reads the board, so the sessions need be on no board.
-//   PREVIEW_WAIT=30000 scripts/preview.sh bar '' scripts/preview/bar-clicks-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh bar '' scripts/preview/bar-clicks-check.js
 (function () {
   var UNREAD = 12;
   var RECENT = 3;

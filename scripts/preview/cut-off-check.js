@@ -4,7 +4,7 @@
 // with nothing to say, so the engine tells it to carry on (start.rs `CARRY_ON`), where its
 // account's sessions last went on from here, else a terminal; its menu's Resume in says Carry on
 // in. The cut-off turn is put on a real Claude Code session, since a board rarely has one.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/cut-off-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/cut-off-check.js
 (function () {
   var get = function (file) {
     var xhr = new XMLHttpRequest();

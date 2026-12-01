@@ -2,7 +2,7 @@
 // claude/dialog.rs), its offer to make auto mode the default: its title and what it says, its
 // choices, no box for your own answer, Cancel in place of Decline (which presses Escape there),
 // and Answer sending the pick keyed by the question.
-//   scripts/preview.sh sessions '' scripts/preview/questions-dialog-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/questions-dialog-check.js
 // As PREVIEW_INIT (with PREVIEW_NAME=questions-dialog) it leaves the panel open, No picked, for a
 // screenshot.
 (function () {

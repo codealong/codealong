@@ -9,7 +9,7 @@
 // and back without a second start, until the board lists the session, which then takes the panel's
 // place, selected, with the cursor in its box, and the kept words are gone. A start answered after
 // another new session opened there leaves that one, and what's written in it, as it is.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/new-session-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/new-session-check.js
 (function () {
   // This runs before the app's script: pick a worktree of this Mac's and an account that starts
   // in the background.

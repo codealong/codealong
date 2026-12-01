@@ -6,7 +6,7 @@
 // seen) the end says nothing else waits and how that one went; Escape puts it away. Under what it
 // says, a tip, which the shape makes room for though the session was dragged as short as it goes,
 // and another each time the end opens.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-end-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/notch-end-check.js
 (function () {
   // The session dragged as short as it goes (bar.ts `NOTCH.session.least`), shorter than the end
   // with its tip: read as the notch is first drawn, which is after this script.

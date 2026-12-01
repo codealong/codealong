@@ -5,7 +5,7 @@
 // first, apart from the rest, saying who read it; ⌃⌘8 snoozes it until then from the list, and a click on the line
 // does; a session whose reply names no time has no line, and ⌃⌘8 does nothing for it; and once
 // snoozed, the offer is gone.
-//   scripts/preview.sh sessions '' scripts/preview/snooze-suggested-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/snooze-suggested-check.js
 (function () {
   // This runs before the app's script: the board it gets has three turns that ended, made from
   // real sessions on this device that aren't pinned (which list apart). Two wait for a later

@@ -5,7 +5,7 @@
 // dialog back on it with the commit as it was written, its button not taking the keyboard. Merged
 // then, the window goes on and the dialog stays gone. One session waits on you, the primary of a
 // PR ready to merge; no PR asks for your review.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/merge-done-waiting-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/merge-done-waiting-check.js
 (function () {
   localStorage.removeItem('codealong.merge.methods');
   localStorage.removeItem('codealong.merge.deleteBranch');

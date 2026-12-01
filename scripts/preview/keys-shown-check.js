@@ -2,8 +2,8 @@
 // as a new config.toml has it, they show all along; off, the session strip's keys are hidden,
 // holding ⌘ alone a moment shows them, ⇧ pressed during the hold doesn't call it off, letting go
 // hides them, and a chord pressed at once shows nothing.
-//   scripts/preview.sh sessions '' scripts/preview/keys-shown-check.js
-//   PREVIEW_KEYS=held scripts/preview.sh sessions '' scripts/preview/keys-shown-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/keys-shown-check.js
+// @fixture-run: PREVIEW_KEYS=held scripts/preview.sh sessions '' scripts/preview/keys-shown-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   localStorage.setItem('codealong.view', 'sessions');

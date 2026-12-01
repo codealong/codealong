@@ -18,9 +18,9 @@
 // On the strip it says its words, then its key, wherever they fit, from a strip 420 to 1100px
 // wide, the buttons on one line and inside it, the rest going into ⋯ only once it says no more
 // than its icon (strip-fold-check.js has ⋯); in the notch only that is checked.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/merge-done-check.js
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/merge-done-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_SIZE=1512,720 scripts/preview.sh notch '' scripts/preview/merge-done-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/merge-done-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/merge-done-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_SIZE=1512,720 scripts/preview.sh notch '' scripts/preview/merge-done-check.js
 (function () {
   var linux = window.__CODEALONG_PLATFORM__ === 'linux' || /\bLinux\b/.test(navigator.userAgent);
   localStorage.setItem('codealong.project', 'All projects');

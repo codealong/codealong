@@ -1,5 +1,5 @@
-# The browser checks that hold on a made-up Mac (scripts/checks.sh --fixture: the runs listed in
-# scripts/preview/fixture-passes.txt, in headless Chrome over the engine's debug build), run on
+# The browser checks that hold on a made-up Mac (scripts/checks.sh --fixture: the runs tagged
+# `// @fixture-run:` in each check's header, in headless Chrome over the engine's debug build), run on
 # main after what lands there rather than before it.
 #
 # Not in the merge queue's run (ci.yml), though they're as much a check as the others: the full
@@ -201,7 +201,7 @@ jobs:
           SET: ${{ matrix.set }}
         run: |
           chmod +x .preview/engine/codealong
-          names="$(sed -n 's#.*scripts/preview/\(.*\)-check\.js.*#\1#p' scripts/preview/fixture-passes.txt | sort -u | awk -v set="$SET" 'NR % 4 == set % 4')"
+          names="$(scripts/checks.sh --list-fixture | awk -v set="$SET" 'NR % 4 == set % 4')"
           echo "This set: $(echo $names)"
           export PREVIEW_BIN="$PWD/.preview/engine/codealong"
           # shellcheck disable=SC2086

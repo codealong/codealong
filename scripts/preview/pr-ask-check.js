@@ -9,7 +9,7 @@
 // with why; one from before read while it's still answering says its own agent answers, and once
 // it has answered, a question asked as it's read goes on in it, on what's picked rather than the
 // open one's account; and ⌘⏎ on Ask approves with Review's text.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/pr-ask-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/pr-ask-check.js
 (function () {
   ['account', 'model', 'effort'].forEach(function (k) { localStorage.removeItem('codealong.prask.' + k); });
   var pr = null;

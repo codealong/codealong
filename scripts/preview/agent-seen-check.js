@@ -2,7 +2,7 @@
 // `AgentSeenChip`, ahead.ts): its row has the Seen by agent chip, whose tooltip has the agent's
 // note, and a row without the mark has none; its header says seen by its agent; and Mark as unread,
 // in its menu, asks the engine and makes it Your turn at once, its chip gone.
-//   scripts/preview.sh sessions '' scripts/preview/agent-seen-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/agent-seen-check.js
 (function () {
   // This runs before the app's script: the board it gets has two turns that ended and were seen,
   // one of them by its agent, made from real sessions on this device that aren't pinned (which

@@ -3,7 +3,7 @@
 // device's, two cut off and two idle, none running. Picked together, the panel leads with Carry on
 // for the two cut off, a right-click's menu has it too, and a click resumes each in turn, in the
 // list's order, with one toast for the lot. Without one cut off among them there's no Carry on.
-//   scripts/preview.sh sessions '' scripts/preview/session-carry-on-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/session-carry-on-check.js
 (function () {
   // This runs before the app's script: the board it gets has four sessions, made from real ones
   // on this device, and no other.

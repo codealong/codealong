@@ -8,7 +8,7 @@
 // forward takes an answer from before then that its board catches up with; opening a session
 // Codealong runs leaves the answer to read, where it would mark another seen; and one out in a
 // window of its own has that window come forward, whatever this window has heard of it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/side-answer-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/side-answer-check.js
 (function () {
   var xhr = new XMLHttpRequest();
   xhr.open('GET', './board.json', false);

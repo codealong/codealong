@@ -1,7 +1,7 @@
 // Checks the panel for a plan to approve (acp.rs `pending`, `Pending.plan`): a session Codealong
 // runs waits on its plan, which reads as Markdown rather than as a command, under a heading that
 // says it's a plan; Always says on hover what it does, in its agent's words, and answers `always`.
-//   PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/plan-check.js
+// @fixture-run: PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/plan-check.js
 // As PREVIEW_INIT, after a line setting `window.__plan_screenshot = true`, it leaves the plan
 // waiting for a screenshot.
 (function () {

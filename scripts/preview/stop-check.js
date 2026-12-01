@@ -6,7 +6,7 @@
 // says what happened; Escape then closes the peek as usual, and ⌘. asks nothing more; the button
 // goes once the session's turn has ended, and Escape leaves; and on the next turn the button
 // stops it.
-//   PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/stop-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh peek '' scripts/preview/stop-check.js
 (function () {
   // This runs before the app's script: pick a session to peek at, and have it working with a
   // turn Codealong can stop.

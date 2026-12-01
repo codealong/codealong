@@ -3,7 +3,7 @@
 // box's cursor and the strip saying what's left; ⌘] goes on to the session after the reviews and
 // ⌥⇧↑ back; ⌃⌘1 snoozes the review and goes on; ⌘⏎ approves it with what's in the box and goes
 // on at once, and a review GitHub refuses brings the PR back round with its text and why on the strip.
-//   PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/waiting-review-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh waiting '' scripts/preview/waiting-review-check.js
 (function () {
   var now = Date.now();
   var plan = [

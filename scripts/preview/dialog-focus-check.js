@@ -2,7 +2,7 @@
 // and on Rename session: it has the keyboard as it opens (the field that asks for it, else the
 // dialog itself), Tab and ⇧Tab go round its controls and never out to the window behind, a Tab
 // from outside comes in, Escape closes it, and what had the keyboard before has it again.
-//   PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/dialog-focus-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh sessions '' scripts/preview/dialog-focus-check.js
 // A scripted Tab moves nothing by itself, so where the page leaves the key alone the check moves
 // the focus to the next control in the page, as the browser would.
 (function () {

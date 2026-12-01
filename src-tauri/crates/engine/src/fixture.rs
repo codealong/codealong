@@ -1170,23 +1170,30 @@ mod tests {
         assert!(!ways("claude2", "billing-retries").is_empty() && ways("claude2", "billing-retries").iter().all(|w| !w.contains("Claude app")), "{:?}", ways("claude2", "billing-retries"));
     }
 
-    /// `scripts/checks.sh --fixture` runs the runs scripts/preview/fixture-passes.txt lists, each
-    /// named by a line of its check's own header. One whose check was renamed, or whose line
-    /// was changed there, would only fail the next time the gate ran: this says so sooner. And
-    /// a line that's run by hand on data picked for it (`<key>`) is never one the gate can run.
+    /// `scripts/checks.sh --fixture` runs the `// @fixture-run:` lines declared in each check's
+    /// header. None may be duplicated, refer to another script, or be a hand-run line (`<key>`).
     #[test]
     fn every_run_the_gate_lists_is_a_line_of_its_checks_header() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let list = std::fs::read_to_string(repo.join("scripts/preview/fixture-passes.txt")).expect("the gate's list");
-        let runs: Vec<&str> = list.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-        assert!(!runs.is_empty(), "the gate lists no run");
-        for (n, run) in runs.iter().enumerate() {
-            assert!(!runs[..n].contains(run), "listed twice: {run}");
-            assert!(!run.contains('<'), "scripts/preview/fixture-passes.txt lists a run that's made by hand, which the gate can't run: {run}");
-            let script = run.rsplit(' ').next().unwrap_or_default();
-            let check = std::fs::read_to_string(repo.join(script)).unwrap_or_default();
-            let said = check.lines().take_while(|l| l.starts_with("//")).any(|l| l.strip_prefix("//   ") == Some(*run));
-            assert!(said, "scripts/preview/fixture-passes.txt lists a run that isn't a line of {script}'s header: {run}");
+        let preview = repo.join("scripts/preview");
+        let mut runs = Vec::new();
+        for entry in std::fs::read_dir(&preview).expect("scripts/preview") {
+            let path = entry.unwrap().path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            if !name.ends_with("-check.js") {
+                continue;
+            }
+            let rel = format!("scripts/preview/{name}");
+            let check = std::fs::read_to_string(&path).unwrap_or_default();
+            for line in check.lines().take_while(|l| l.starts_with("//")) {
+                let Some(run) = line.strip_prefix("// @fixture-run: ") else { continue };
+                assert!(!run.contains('<'), "{rel} tags a hand-run line with @fixture-run:, which the gate can't run: {run}");
+                let script = run.rsplit(' ').next().unwrap_or_default();
+                assert_eq!(script, rel, "{rel} has @fixture-run: targeting another script: {run}");
+                assert!(!runs.contains(&run.to_string()), "duplicate @fixture-run: {run}");
+                runs.push(run.to_string());
+            }
         }
+        assert!(!runs.is_empty(), "no check declares any // @fixture-run: line");
     }
 }

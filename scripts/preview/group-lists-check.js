@@ -7,8 +7,8 @@
 // among the open sections, and a PR leaves out its repo's chip. PRs have no Working button: the
 // ones an agent is at work on are sections of their own (PrsView.tsx `prAgentWork`). Merged &
 // closed, and Done, stay folded until shown, grouped among themselves.
-//   PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/group-lists-check.js
-//   PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/group-lists-check.js
+// @fixture-run: PREVIEW_WAIT=60000 scripts/preview.sh prs '' scripts/preview/group-lists-check.js
+// @fixture-run: PREVIEW_WAIT=60000 PREVIEW_TODOS=scripts/preview/todos-sample.json scripts/preview.sh todo '' scripts/preview/group-lists-check.js
 (function () {
   localStorage.setItem('codealong.project', 'All projects');
   var view = localStorage.getItem('codealong.view');

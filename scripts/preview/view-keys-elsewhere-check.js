@@ -4,11 +4,11 @@
 // stays), from a field too, where the quick panel's ⇧⌘P and ⇧⌘T used to open its menus; ⌘P still
 // does. In the board's window, such an ask goes to the view, and one for a view it doesn't have
 // leaves it where it is.
-//   scripts/preview.sh quick '' scripts/preview/view-keys-elsewhere-check.js
-//   scripts/preview.sh waiting '' scripts/preview/view-keys-elsewhere-check.js
-//   scripts/preview.sh peek '' scripts/preview/view-keys-elsewhere-check.js
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/view-keys-elsewhere-check.js
-//   scripts/preview.sh sessions '' scripts/preview/view-keys-elsewhere-check.js
+// @fixture-run: scripts/preview.sh quick '' scripts/preview/view-keys-elsewhere-check.js
+// @fixture-run: scripts/preview.sh waiting '' scripts/preview/view-keys-elsewhere-check.js
+// @fixture-run: scripts/preview.sh peek '' scripts/preview/view-keys-elsewhere-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=60000 scripts/preview.sh notch '' scripts/preview/view-keys-elsewhere-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/view-keys-elsewhere-check.js
 (function () {
   // macOS reports a letter with ⇧ held as the capital.
   var press = function (el, letter, shift) {

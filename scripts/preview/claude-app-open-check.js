@@ -2,7 +2,7 @@
 // job (claude/mod.rs `targets`): with Remote Control it's offered under its panel's Open button
 // beside the terminal's way, and picking it opens `s|<key>|claude-app`; without, it says Remote
 // Control is needed. Needs a live session on the Claude app's account.
-//   scripts/preview.sh sessions '' scripts/preview/claude-app-open-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/claude-app-open-check.js
 (function () {
   var opens = function () { return window.__calls.filter(function (c) { return c[0] === 'open_target'; }).map(function (c) { return c[1].targetId; }); };
   var s, target;

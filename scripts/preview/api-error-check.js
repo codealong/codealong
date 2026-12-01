@@ -5,7 +5,7 @@
 // Codealong carries on by itself once its API can be reached (Session.connectionLost.continues): its
 // row says Network error, and its header says Codealong carries it on and offers Try now. Both are
 // put on real sessions of this Mac, since a board rarely has one.
-//   scripts/preview.sh sessions '' scripts/preview/api-error-check.js
+// @fixture-run: scripts/preview.sh sessions '' scripts/preview/api-error-check.js
 (function () {
   // This runs before the app's script: the board it gets has the two stand-ins, made from real
   // sessions on this device that aren't pinned (which list apart).

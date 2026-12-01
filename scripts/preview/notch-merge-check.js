@@ -5,7 +5,7 @@
 // pills, marking only the merges pill; ⌘[ steps back to the review PR (marking only the reviews
 // pill) and ⌘] steps forward to the merge PR; clicking the single-PR merges pill toggles it
 // closed and open; and ⌃⌘1 snoozes it and goes on, taking the merges pill off.
-//   PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-merge-check.js
+// @fixture-run: PREVIEW_SIZE=1512,980 PREVIEW_WAIT=150000 scripts/preview.sh notch '' scripts/preview/notch-merge-check.js
 (function () {
   var calls = sent;
   var notch = function () { return document.querySelector('.ca-notch'); };

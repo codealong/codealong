@@ -10,7 +10,7 @@
 // latest open PRs are made a review asked of you, a PR of yours ready to merge, and a review
 // Codealong's agent is still on, since a snapshot seldom has all three, with none of their
 // sessions, which working would put them under Fixing or Working.
-//   scripts/preview.sh prs '' scripts/preview/pr-tabs-check.js
+// @fixture-run: scripts/preview.sh prs '' scripts/preview/pr-tabs-check.js
 (function () {
   var made = { asked: [], ready: [], held: [] };
   var real = window.__TAURI_INTERNALS__.invoke;
