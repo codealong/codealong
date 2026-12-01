@@ -1,0 +1,377 @@
+// Routing pane: routing groups, strategy, buffer, account membership, and default model choices.
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { startOptions } from '../../api';
+import { outsideMembers } from '../../boundary';
+import { choices, decisionsOf, forGroup } from '../../decisions';
+import { reorderKey } from '../../mainKeys';
+import { reviewsEverywhere } from '../../repoSettings';
+import { BUFFER, modelName, withGroupRenamed, withLists } from '../../start';
+import type { GroupMemberCfg, Profile, RoutingCfg, RoutingGroupCfg, RoutingStrategy, SignIn, StartAccount, Usage } from '../../types';
+import { AgentMenu, type AgentPick } from '../AgentMenu';
+import { Button, CheckBox, cx, ReorderHint, Seg } from '../primitives';
+import { ProfileSelect } from '../ProfileSelect';
+import { useSort } from '../useSort';
+import type { PaneProps } from './shared';
+
+const ROUTING_STRATEGIES: { id: RoutingStrategy; label: string; says: string }[] = [
+  { id: 'usage', label: 'Most room', says: 'Picks the account whose weekly limit resets soonest, or that has the most room under its usage cap.' },
+  { id: 'alternate-harness', label: 'Alternate harnesses', says: 'Rotates across harnesses (Claude Code, Codex, OpenCode…), picking the least-recently-used harness and the account with the most room in it.' },
+  { id: 'round-robin', label: 'Round robin', says: 'Rotates evenly across every roomy account in the group, least-recently-used first.' },
+  { id: 'fallback', label: 'Fallback', says: 'Starts on the first account in the order below until it gets within the room kept for running sessions of its usage cap, then the next. Once every one is that close, the one with the most room.' },
+];
+
+/** `members` with the one at `at` moved `by` places in the order they're tried; as they are when
+ *  it can't go further. */
+export function movedMember(members: GroupMemberCfg[], at: number, by: -1 | 1): GroupMemberCfg[] {
+  if (at < 0 || at >= members.length || at + by < 0 || at + by >= members.length) return members;
+  const next = [...members];
+  [next[at], next[at + by]] = [next[at + by], next[at]];
+  return next;
+}
+
+/** A member on a group's card: its account, and the model and effort it names. */
+function memberWords(m: GroupMemberCfg, models: { id: string; label: string }[]): string {
+  const on = [m.model ? modelName(m.model, models) : null, m.effort ? `${m.effort} effort` : null].filter(Boolean);
+  return on.length > 0 ? `${m.account} (${on.join(', ')})` : m.account;
+}
+
+/** A member as config.toml has it: no model for Auto's, no effort for the account's own. */
+function memberOf(p: AgentPick): GroupMemberCfg {
+  return { account: p.account, model: p.model ?? '', effort: p.effort ?? '' };
+}
+
+/** The choices for the room kept below each usage cap, with a value typed in config.toml too. */
+function bufferOptions(current: number): Profile[] {
+  const pcts = [...new Set([0, 2, BUFFER, 10, 15, 20, current])].sort((a, b) => a - b);
+  return pcts.map((p) => ({ id: String(p), name: p === 0 ? 'None: up to the usage cap' : p === BUFFER ? `${p}% (default)` : `${p}%` }));
+}
+
+/** Settings › Routing (`[routing]`): routing groups (`[[routing.groups]]`) that Auto,
+ *  `codealong start`, and automatic reviews can pick from, which group `Auto` delegates to
+ *  when starting new sessions, and Jev's routing instructions (`[routing] prompt`). */
+export function RoutingPane({ cfg, disabled, onSave, usage, now, signIns }: PaneProps & { usage: Usage[]; now: number; signIns: SignIn[] }) {
+  const [all, setAll] = useState<StartAccount[]>([]);
+  useEffect(() => {
+    // Without them, members are added from config.toml's accounts, on Auto's model (`offered`).
+    startOptions()
+      .then((o) => setAll(withLists(o)))
+      .catch(() => {});
+  }, []);
+  // The accounts a member is added from: the start options' (where each starts, its models and
+  // efforts), else config.toml's that are on, with none of those.
+  const offered = useMemo<StartAccount[]>(
+    () => (all.length > 0 ? all : cfg.accounts.filter((a) => !a.disabled).map((a) => ({ name: a.name, harness: a.harness, chosen: null, defaultModel: null, places: [{ place: 'terminal', label: 'Terminal' }], unavailable: null }))),
+    [all, cfg.accounts],
+  );
+  const routing: RoutingCfg = cfg.routing ?? {};
+  const groups: RoutingGroupCfg[] = routing.groups ?? [];
+  const buffer = routing.buffer ?? BUFFER;
+  const reviews = reviewsEverywhere(cfg.reviews);
+  const allModels = useMemo(() => all.flatMap((a) => a.models ?? []).filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i), [all]);
+  const [draft, setDraft] = useState<{
+    original: string | null;
+    name: string;
+    strategy: RoutingStrategy;
+    members: GroupMemberCfg[];
+    useForAuto: boolean;
+    useForReviews: boolean;
+    useForOwnReviews: boolean;
+    /** A boundary's decision model, '' for Jev's (one that names none); null for a group that
+     *  isn't a boundary, which names none. */
+    decisions?: string | null;
+  } | null>(null);
+  const fallback = draft?.strategy === 'fallback';
+  // A member dragged up or down the group's list goes there, whatever the strategy: a fallback
+  // group tries them in that order.
+  const membersList = useRef<HTMLDivElement>(null);
+  const sort = useSort<GroupMemberCfg>(
+    membersList,
+    '.ca-routing-member',
+    'y',
+    () => {},
+    (members) => setDraft((d) => d && { ...d, members }),
+  );
+  const [promptDraft, setPromptDraft] = useState(routing.prompt ?? '');
+  useEffect(() => setPromptDraft(routing.prompt ?? ''), [routing.prompt]);
+  const saveRouting = (next: RoutingCfg) => void onSave({ ...cfg, routing: next });
+  const autoProfiles: Profile[] = [
+    { id: '', name: 'First harness with room (default)' },
+    ...groups.map((g) => ({ id: g.name, name: `Group: ${g.name}` })),
+  ];
+  const submitGroup = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft || !draft.name.trim()) return;
+    // What the form doesn't show (whether it's a boundary) stays as config.toml has it.
+    const was = groups.find((g) => g.name === draft.original);
+    const entry: RoutingGroupCfg = { ...was, name: draft.name.trim(), strategy: draft.strategy, members: draft.members, ...(draft.decisions != null ? { decisions: draft.decisions || null } : {}) };
+    const nextGroups = draft.original ? groups.map((g) => (g.name === draft.original ? entry : g)) : [...groups, entry];
+    const nextAuto = draft.useForAuto ? entry.name : draft.original && routing.auto === draft.original ? '' : routing.auto;
+    const wasReviewGroup = !!draft.original && reviews.account === draft.original;
+    const nextReviewAcct = draft.useForReviews ? entry.name : wasReviewGroup ? '' : reviews.account;
+    const nextReviewModel = draft.useForReviews ? (wasReviewGroup ? reviews.model : '') : wasReviewGroup ? '' : reviews.model;
+    // A group's members name their own effort.
+    const nextReviewEffort = draft.useForReviews || wasReviewGroup ? '' : reviews.effort;
+    const wasOwnGroup = !!draft.original && reviews.own.account === draft.original;
+    const nextOwnAcct = draft.useForOwnReviews ? entry.name : wasOwnGroup ? '' : reviews.own.account;
+    const nextOwnModel = draft.useForOwnReviews ? (wasOwnGroup ? reviews.own.model : '') : wasOwnGroup ? '' : reviews.own.model;
+    const nextOwnEffort = draft.useForOwnReviews || wasOwnGroup ? '' : reviews.own.effort;
+    void onSave({
+      ...cfg,
+      routing: { ...routing, auto: nextAuto, groups: nextGroups },
+      projects: draft.original ? withGroupRenamed(cfg.projects, draft.original, entry.name) : cfg.projects,
+      reviews: {
+        ...reviews,
+        account: nextReviewAcct,
+        model: nextReviewModel,
+        effort: nextReviewEffort,
+        own: { ...reviews.own, account: nextOwnAcct, model: nextOwnModel, effort: nextOwnEffort },
+      },
+    });
+    setDraft(null);
+  };
+  return (
+    <>
+      <div className="ca-settings-intro">
+        <h3>Routing</h3>
+        <p>How Codealong picks an account and model when starting new sessions on Auto, running automatic pull request reviews, or suggesting an agent in the quick panel.</p>
+      </div>
+      <fieldset className="ca-settings-fields" disabled={disabled}>
+        <label className="ca-field">
+          <span>Auto routing for new sessions</span>
+          <ProfileSelect value={routing.auto ?? ''} profiles={autoProfiles} onChange={(auto) => saveRouting({ ...routing, auto })} />
+          <small>Which rule Auto uses in the quick panel and in codealong start when no account or group is named (and for reviews left on Auto). To use a different routing group for reviews, check it on the group below, or pick that group on the reviewer in Automation.</small>
+        </label>
+        <label className="ca-field">
+          <span>Room kept for running sessions</span>
+          <ProfileSelect value={String(buffer)} profiles={bufferOptions(buffer)} onChange={(b) => saveRouting({ ...routing, buffer: Number(b) === BUFFER ? null : Number(b) })} />
+          <small>How close to its usage cap an account gets before Auto stops favoring it for its soonest weekly reset, and a fallback group moves on to its next account. What’s left is for the sessions already running there. Each account’s usage cap is in Accounts (90% when not set).</small>
+        </label>
+        <div className="ca-field">
+          <span>Routing groups</span>
+          <small>Named pools of accounts and models that can alternate between harnesses, rotate round-robin, pick by usage room, or go through them in order, while passing over accounts at their usage cap.</small>
+          {groups.length > 0 && (
+            <div className="ca-settings-cards">
+              {groups.map((g) => {
+                const strat = ROUTING_STRATEGIES.find((s) => s.id === (g.strategy ?? 'usage')) ?? ROUTING_STRATEGIES[0];
+                const membersWord =
+                  (g.members ?? []).length === 0
+                    ? 'All enabled accounts'
+                    : (g.members ?? []).map((m) => memberWords(m, allModels)).join(g.strategy === 'fallback' ? ' → ' : ', ');
+                return (
+                  <div key={g.name} className="ca-ucard">
+                    <div className="ca-ucard-head">
+                      <span className="ca-ucard-name">{g.name}</span>
+                      <span className="ca-ucard-plan">{strat.label} · {membersWord}</span>
+                      {g.boundary && <span className="ca-tag">Boundary · decisions: {forGroup(g) ?? 'none'}</span>}
+                      {routing.auto === g.name && <span className="ca-tag is-ok">New sessions (Auto)</span>}
+                      {reviews.account === g.name && <span className="ca-tag is-ok">PR reviews</span>}
+                      {reviews.own.account === g.name && <span className="ca-tag is-ok">Your PR reviews</span>}
+                    </div>
+                    {outsideMembers(g, signIns).map((o) => (
+                      <p key={o.account} className="ca-acct-note">
+                        {o.why}
+                      </p>
+                    ))}
+                    <div className="ca-acct-actions">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          setDraft({
+                            original: g.name,
+                            name: g.name,
+                            strategy: g.strategy ?? 'usage',
+                            members: g.members ?? [],
+                            useForAuto: routing.auto === g.name,
+                            useForReviews: reviews.account === g.name,
+                            useForOwnReviews: reviews.own.account === g.name,
+                            decisions: g.boundary ? (g.decisions?.trim() ?? '') : null,
+                          })
+                        }
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          const nextGroups = groups.filter((x) => x.name !== g.name);
+                          const nextAuto = routing.auto === g.name ? '' : routing.auto;
+                          const removingReviews = reviews.account === g.name;
+                          const removingOwn = reviews.own.account === g.name;
+                          void onSave({
+                            ...cfg,
+                            routing: { ...routing, auto: nextAuto, groups: nextGroups },
+                            projects: withGroupRenamed(cfg.projects, g.name, null),
+                            reviews: {
+                              ...reviews,
+                              account: removingReviews ? '' : reviews.account,
+                              model: removingReviews ? '' : reviews.model,
+                              own: {
+                                ...reviews.own,
+                                account: removingOwn ? '' : reviews.own.account,
+                                model: removingOwn ? '' : reviews.own.model,
+                              },
+                            },
+                          });
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {draft ? (
+            <form className="ca-ucard ca-acct-form" onSubmit={submitGroup}>
+              <div className="ca-acct-form-head">
+                <span className="ca-ucard-name">{draft.original ? `Edit ${draft.original}` : 'New routing group'}</span>
+              </div>
+              <label className="ca-field">
+                <span>Name</span>
+                <input value={draft.name} placeholder="reviewers" spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                <small>Shown in the quick panel’s agent menu and in the reviewer model select.</small>
+              </label>
+              <div className="ca-field">
+                <span>Strategy</span>
+                <Seg label="Strategy" options={ROUTING_STRATEGIES.map((s) => ({ id: s.id, label: s.label }))} value={draft.strategy} onPick={(strategy) => setDraft({ ...draft, strategy })} />
+                <small>{ROUTING_STRATEGIES.find((s) => s.id === draft.strategy)?.says}</small>
+              </div>
+              <div className="ca-field">
+                <span>Accounts in this group</span>
+                <small>
+                  {draft.members.length === 0 ? (
+                    'None added: every enabled account that can start a session, each on Auto’s model, in the order Accounts lists them.'
+                  ) : fallback ? (
+                    <>
+                      Tried in this order.{draft.members.length > 1 && <> <ReorderHint /></>}
+                    </>
+                  ) : (
+                    'An account can be here more than once, on different models.'
+                  )}
+                </small>
+                {draft.members.length > 0 && (
+                  <div ref={membersList} className={cx('ca-routing-members', sort.sorting && 'is-sorting')}>
+                    {draft.members.map((m, i) => {
+                      const drag = draft.members.length > 1 && !disabled ? sort.sortProps(i, draft.members) : null;
+                      // Its agent menu opens inside the row, and a press or a key there is the menu's.
+                      const inMenu = (target: EventTarget) => target instanceof Element && !!target.closest('.ca-picker');
+                      return (
+                        <div
+                          key={i}
+                          className={cx('ca-routing-member', drag?.className)}
+                          style={drag?.style}
+                          onPointerDown={drag ? (e) => !inMenu(e.target) && drag.onPointerDown(e) : undefined}
+                          onKeyDown={(e) => {
+                            // ⌃⌘↑ ⌃⌘↓ on any of its buttons.
+                            const by = drag ? reorderKey(e.nativeEvent) : 0;
+                            if (!by || inMenu(e.target)) return;
+                            const next = movedMember(draft.members, i, by);
+                            if (next === draft.members) return;
+                            e.preventDefault();
+                            // The keyboard goes with the member: the same button in its row at its new place.
+                            const at = Array.from(e.currentTarget.querySelectorAll('button')).indexOf(e.target as HTMLButtonElement);
+                            setDraft({ ...draft, members: next });
+                            requestAnimationFrame(() => membersList.current?.children[i + by]?.querySelectorAll('button')[at]?.focus());
+                          }}
+                        >
+                          <div className="ca-routing-member-start">
+                            <AgentMenu
+                              accounts={offered}
+                              usage={usage}
+                              now={now}
+                              value={{ account: m.account, model: m.model?.trim() || null, effort: m.effort?.trim() || null }}
+                              title={`What ${m.account} starts on in this group`}
+                              disabled={disabled}
+                              down
+                              onPick={(p) => setDraft({ ...draft, members: draft.members.map((x, j) => (j === i ? memberOf(p) : x)) })}
+                            />
+                          </div>
+                          <div className="ca-routing-member-end">
+                            <Button variant="ghost" size="sm" icon="x" aria-label={`Take ${m.account} out of the group`} title="Take out" onClick={() => setDraft({ ...draft, members: draft.members.filter((_, j) => j !== i) })} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="ca-routing-member">
+                  <AgentMenu accounts={offered} usage={usage} now={now} value={null} label="Add account" icon="plus" title="Add an account to the group, on a model" disabled={disabled || offered.length === 0} down onPick={(p) => setDraft({ ...draft, members: [...draft.members, memberOf(p)] })} />
+                </div>
+              </div>
+              {draft.decisions != null && (
+                <label className="ca-field">
+                  <span>Decision model</span>
+                  <ProfileSelect value={draft.decisions || 'jev'} profiles={choices(decisionsOf(cfg), false)} onChange={(id) => setDraft({ ...draft, decisions: id === 'jev' ? '' : id })} />
+                  <small>The one model its members’ sessions’ words may go to, whatever the default or their project says: Jev unless you pick another. Where their project chose another, they go to none.</small>
+                </label>
+              )}
+              <div className="ca-field">
+                <span>Use this group for</span>
+                <small>The same settings as Auto routing above and the reviewers in Automation: checking one here picks this group there.</small>
+                <label className="ca-check">
+                  <CheckBox checked={draft.useForAuto} onChange={(on) => setDraft({ ...draft, useForAuto: on })} />
+                  <span>New sessions on Auto</span>
+                </label>
+                <label className="ca-check">
+                  <CheckBox checked={draft.useForReviews} onChange={(on) => setDraft({ ...draft, useForReviews: on })} />
+                  <span>Reviews of pull requests that wait on your review</span>
+                </label>
+                <label className="ca-check">
+                  <CheckBox checked={draft.useForOwnReviews} onChange={(on) => setDraft({ ...draft, useForOwnReviews: on })} />
+                  <span>Reviews of pull requests your sessions open</span>
+                </label>
+              </div>
+              <div className="ca-acct-actions">
+                <Button variant="primary" size="sm" type="submit" disabled={!draft.name.trim()}>
+                  {draft.original ? 'Save group' : 'Add group'}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <div>
+              <Button
+                size="sm"
+                icon="plus"
+                onClick={() =>
+                  setDraft({
+                    original: null,
+                    name: '',
+                    strategy: 'alternate-harness',
+                    members: [],
+                    useForAuto: groups.length === 0 && !routing.auto,
+                    useForReviews: false,
+                    useForOwnReviews: false,
+                  })
+                }
+              >
+                Add routing group
+              </Button>
+            </div>
+          )}
+        </div>
+        <label className="ca-field">
+          <span>Jev routing instructions</span>
+          <textarea
+            rows={3}
+            value={promptDraft}
+            placeholder="Use Claude Opus for architecture and complex refactors; use Codex for quick fixes and tests."
+            disabled={disabled}
+            onChange={(e) => setPromptDraft(e.target.value)}
+            onBlur={() => {
+              if (promptDraft.trim() !== (routing.prompt ?? '').trim()) saveRouting({ ...routing, prompt: promptDraft.trim() });
+            }}
+          />
+          <small>When Quick panel suggestions are on in Jev, Jev suggests which agent, model or routing group to start new work on in the quick panel based on what you type and these instructions.</small>
+        </label>
+      </fieldset>
+    </>
+  );
+}
+
