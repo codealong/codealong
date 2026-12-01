@@ -1,0 +1,684 @@
+// The main window's center column: list toolbar (`ListBar`), device link banners, empty and
+// loading states, canvas host, schedules view, and the active list (`KanbanView`, `TodoView`,
+// `PrsView`, or `SessionsView`).
+
+import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
+import { answerLink, openUrl, type Reveal } from '../api';
+import type { KanbanColumn } from '../boardKanban';
+import { facetsOn, labelPick, onlyPick, scheduleSessions, type Facets } from '../boardLists';
+import { columnsOf } from '../boards/model';
+import type { useBoardEdits } from '../boards/useBoardEdits';
+import type { useBoards } from '../boards/useBoards';
+import type { RefItem } from '../canvas/model';
+import type { SelectionMultiBatch } from '../canvas/selection';
+import { showContextMenu, type MenuSpec } from '../contextMenu';
+import { applyKanbanDrop, kanbanCardId } from '../kanban';
+import { runsShownKey, sidesShownKey, type BoardRow, type Filter } from '../lanes';
+import type { useMainPrefs } from '../mainPrefs';
+import { AGES, FIND_IN, READING, VIEWS } from '../mainViews';
+import { compassTitle } from '../orchestrators';
+import type { SelectHow } from '../picks';
+import type { usePins } from '../pins';
+import { scheduleOf } from '../schedules';
+import type { useSectionFolds } from '../sectionFolds';
+import type { TodoItem, useTodoStore } from '../todos';
+import type { Board, DevicesView, Lane, Session, Theme } from '../types';
+import type { useBoardLists } from '../useBoardLists';
+import type { useListPicks } from '../useListPicks';
+import type { useMainActions } from '../useMainActions';
+import type { useMainCanvas } from '../useMainCanvas';
+import { domId } from '../useMainReveal';
+import type { usePrMenus } from '../usePrMenus';
+import type { useSchedulesView } from '../useSchedulesView';
+import type { useTodoView } from '../useTodoView';
+import { BoardBar, BoardPanelToggle } from './BoardBar';
+import { BoardEmpty } from './BoardEmpty';
+import { CanvasHost } from './CanvasHost';
+import type { GroupActs } from './Groups';
+import { KanbanView } from './KanbanView';
+import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting } from './ListBar';
+import type { Drill } from './MainPanel';
+import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
+import { Button, cx, Icon, Tabs } from './primitives';
+import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
+import { OrchestratorButton, SessionsBar, SessionsView } from './SessionsView';
+import { startingMenu } from './StartingPanel';
+import { Reading } from './Tip';
+import type { useToasts } from './Toasts';
+import { TODO_GROUPS, TODO_ROWS, TODO_SORTS, TodoView } from './TodoView';
+
+type Row = BoardRow | PrRowItem | TodoItem;
+
+export interface MainBoardListProps {
+  boardRef: RefObject<HTMLElement | null>;
+  listRef: RefObject<HTMLDivElement | null>;
+  searchRef: RefObject<HTMLInputElement | null>;
+  prefs: ReturnType<typeof useMainPrefs>;
+  lists: ReturnType<typeof useBoardLists>;
+  boards: ReturnType<typeof useBoards>;
+  boardEdits: ReturnType<typeof useBoardEdits>;
+  mainCanvas: ReturnType<typeof useMainCanvas>;
+  todoStore: ReturnType<typeof useTodoStore>;
+  todoView: ReturnType<typeof useTodoView>;
+  schedView: ReturnType<typeof useSchedulesView>;
+  prMenus: ReturnType<typeof usePrMenus>;
+  picks: ReturnType<typeof useListPicks>;
+  mainActs: ReturnType<typeof useMainActions>;
+  sectionFolds: ReturnType<typeof useSectionFolds>;
+  sessionPins: ReturnType<typeof usePins>;
+  prPins: ReturnType<typeof usePins>;
+  maxed: boolean;
+  loading: boolean;
+  reading: boolean;
+  prsComing: boolean;
+  loadError: string | null;
+  board: Board | null;
+  devices: DevicesView | null;
+  now: number;
+  theme: Theme;
+  cutoff: number;
+  query: string;
+  setQuery: (q: string) => void;
+  findShown: boolean;
+  setFindOpen: (open: boolean) => void;
+  textSearchBuilding: boolean;
+  bayFilter: readonly Filter[];
+  facets: Facets;
+  setFacets: Dispatch<SetStateAction<Facets>>;
+  filterChips: ReactNode;
+  selected: Row | null;
+  setSelectedKey: Dispatch<SetStateAction<string | null>>;
+  pressRow: (key: string, how: SelectHow) => void;
+  open: (lane: Lane | null, targetId: string | null | undefined) => void;
+  openRow: (row: Row | null) => void;
+  setToast: (msg: string) => void;
+  setTodoUndo: ReturnType<typeof useToasts>['setTodoUndo'];
+  reveal: MutableRefObject<(r: Reveal) => void>;
+  openCard: (it: RefItem) => void;
+  cardMenu: (it: RefItem) => MenuSpec;
+  multiCardMenu: (batch: SelectionMultiBatch) => MenuSpec;
+  columnOpen: (c: KanbanColumn) => boolean;
+  toggleColumn: (c: { id: string }) => void;
+  composerColumn: string | null;
+  todoComposer: ReactNode;
+  freeOrchestrators: (string | null)[];
+  setOrchestratorAsk: (a: { scopes: (string | null)[] } | null) => void;
+  groupActs: GroupActs;
+  prGroupActs: GroupActs;
+  todoGroupActs: GroupActs;
+  scheduleGroupActs: GroupActs;
+  focusBox: () => void;
+  drill: Drill | null;
+  setDrill: Dispatch<SetStateAction<Drill | null>>;
+  showSessionFromPanel: (lane: Lane, session: Session) => void;
+  showDonePrs: boolean;
+  setShowDonePrs: (v: boolean) => void;
+  showDoneTodos: boolean;
+  setShowDoneTodos: (v: boolean) => void;
+  showArchivedTodos: boolean;
+  setShowArchivedTodos: (v: boolean) => void;
+}
+
+export function MainBoardList(p: MainBoardListProps) {
+  const {
+    boardRef,
+    listRef,
+    searchRef,
+    prefs,
+    lists,
+    boards,
+    boardEdits,
+    mainCanvas,
+    todoStore,
+    todoView,
+    schedView,
+    prMenus,
+    picks,
+    mainActs,
+    sectionFolds,
+    sessionPins,
+    prPins,
+    maxed,
+    loading,
+    reading,
+    prsComing,
+    loadError,
+    board,
+    devices,
+    now,
+    theme,
+    cutoff,
+    query,
+    setQuery,
+    findShown,
+    setFindOpen,
+    textSearchBuilding,
+    bayFilter,
+    facets,
+    setFacets,
+    filterChips,
+    selected,
+    setSelectedKey,
+    pressRow,
+    open,
+    openRow,
+    setToast,
+    setTodoUndo,
+    reveal,
+    openCard,
+    cardMenu,
+    multiCardMenu,
+    columnOpen,
+    toggleColumn,
+    composerColumn,
+    todoComposer,
+    freeOrchestrators,
+    setOrchestratorAsk,
+    groupActs,
+    prGroupActs,
+    todoGroupActs,
+    scheduleGroupActs,
+    focusBox,
+    drill,
+    setDrill,
+    showSessionFromPanel,
+    showDonePrs,
+    setShowDonePrs,
+    showDoneTodos,
+    setShowDoneTodos,
+    showArchivedTodos,
+    setShowArchivedTodos,
+  } = p;
+
+  const {
+    view,
+    age,
+    canvasMode,
+    boardPanelHidden,
+    setBoardPanelHidden,
+    helpersShown,
+    toggleHelpers,
+    sessionSort,
+    setSessionSort,
+    sessionGroup,
+    setSessionGroup,
+    leftOnWorktrees,
+    sessionStarted,
+    setSessionStarted,
+    sessionLines,
+    setSessionLines,
+    prTab,
+    setPrTab,
+    prSort,
+    setPrSort,
+    prGroup,
+    setPrGroup,
+    prLines,
+    setPrLines,
+    todoSort,
+    setTodoSort,
+    todoGroup,
+    setTodoGroup,
+    todoLines,
+    setTodoLines,
+    scheduleSort,
+    setScheduleSort,
+    scheduleGroup,
+    setScheduleGroup,
+    scheduleLines,
+    setScheduleLines,
+  } = prefs;
+  const {
+    current,
+    hasSessions,
+    orchestratorRows,
+    listeningRows,
+    pinnedRows,
+    topHelpers,
+    sessionSecs,
+    groupedSecs,
+    archivedItems,
+    todosFor,
+    helpersOf,
+    runsOf,
+    sidesOf,
+    sideGlancesOf,
+    saidOf,
+    prRows,
+    githubPrs,
+    prCounts,
+    pinnedPrRows,
+    prSecs,
+    groupedPrs,
+    labelById,
+    projectTodos,
+    todoSecs,
+    groupedTodos,
+    kanbanCols,
+    subjects,
+    allHomes,
+  } = lists;
+  const shownBoard = boards.board;
+  const {
+    barLayout: boardBarLayout,
+    pickBoardLayout,
+    startWorkingSetBoard,
+    shown: canvasShown,
+    canvas,
+    entities: canvasEntities,
+    holds,
+    applyBoard,
+    focus: canvasFocus,
+    consumeFocus: consumeCanvasFocus,
+    keys: canvasKeys,
+    setSelection: setCanvasSelection,
+    selCtrl: canvasSelCtrl,
+    matches: canvasMatches,
+    fit: canvasFit,
+  } = mainCanvas;
+  const { boardMenu, setBoardEdit, columnMenu, setColumnEdit } = boardEdits;
+  const { sessionMenu, showPrOf, openLanePr, kanbanActs, showSideOf, helperActions, movedByKey } = mainActs;
+  const { pickedKeys, pickedRows, selectTodoRow, clearPick: clearTodoPick, pickMenu, todoMenu, moveTodo, showTodo } = todoView;
+  const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
+  const { prMenu, lanePrMenu } = prMenus;
+
+  return (
+    <main ref={boardRef} className={cx('ca-board', view === 'canvas' && 'is-canvas', view === 'kanban' && 'is-kanban')} aria-label={VIEWS.find((v) => v.id === view)?.label} data-find={maxed ? undefined : 'window'}>
+      {!loading && (view === 'sessions' || view === 'prs' || view === 'todo' || view === 'schedules' || ((view === 'kanban' || view === 'canvas') && shownBoard) || findShown) && (
+        <ListBar>
+          {(view === 'kanban' || view === 'canvas') && shownBoard && (
+            <BoardBar board={shownBoard} project={shownBoard.project !== current ? shownBoard.project : null} layout={boardBarLayout} labels={todoStore.labels} onLayout={pickBoardLayout} onMenu={() => boardMenu()} onEdit={() => setBoardEdit({ board: shownBoard })} />
+          )}
+          {(view === 'kanban' || view === 'canvas') && shownBoard && filterChips}
+          {view === 'sessions' && (
+            <SessionsBar
+              sort={sessionSort}
+              onSort={setSessionSort}
+              group={sessionGroup}
+              plainGroup={leftOnWorktrees ? 'worktree' : 'none'}
+              onGroup={setSessionGroup}
+              started={sessionStarted}
+              onStarted={setSessionStarted}
+              lines={sessionLines}
+              onLines={setSessionLines}
+              filters={filterChips}
+            />
+          )}
+          {view === 'prs' && (
+            <Tabs
+              className="ca-listtabs"
+              label="Whose PRs"
+              idBase="ca-prtabs"
+              tabs={PR_TABS.map((t) => ({ ...t, count: prCounts[t.id] || null, title: prCounts[t.id] ? `${t.title}. ${prCounts[t.id]} ${prCounts[t.id] === 1 ? 'needs' : 'need'} you` : t.title }))}
+              value={prTab}
+              onPick={setPrTab}
+            />
+          )}
+          {view === 'prs' && (
+            <ListTools label="How PRs are listed">
+              <ViewMenu
+                label="How PRs are listed"
+                settings={[viewSetting('Sort', PR_SORTS, prSort, 'status', setPrSort, byWords), viewSetting('Group', PR_GROUPS, prGroup, 'none', setPrGroup, byWords), rowsSetting(PR_ROWS, prLines, setPrLines)]}
+              />
+              {filterChips}
+            </ListTools>
+          )}
+          {view === 'todo' && (
+            <ListTools label="How Todo is listed">
+              <ViewMenu
+                label="How Todo is listed"
+                settings={[viewSetting('Sort', TODO_SORTS, todoSort, 'status', setTodoSort, byWords), viewSetting('Group', TODO_GROUPS, todoGroup, 'none', setTodoGroup, byWords), rowsSetting(TODO_ROWS, todoLines, setTodoLines)]}
+              />
+              {filterChips}
+            </ListTools>
+          )}
+          {view === 'schedules' && (
+            <ListTools label="How Schedules is listed">
+              <ViewMenu
+                label="How Schedules is listed"
+                settings={[viewSetting('Sort', SCHEDULE_SORTS, scheduleSort, 'next', setScheduleSort, byWords), viewSetting('Group', SCHEDULE_GROUPS, scheduleGroup, 'none', setScheduleGroup, byWords), rowsSetting(SCHEDULE_ROWS, scheduleLines, setScheduleLines)]}
+              />
+            </ListTools>
+          )}
+          {findShown && (
+            <ListFind
+              inputRef={searchRef}
+              value={query}
+              onChange={setQuery}
+              placeholder={FIND_IN[view]}
+              onLeave={() => setFindOpen(false)}
+              onClose={() => {
+                setQuery('');
+                setFindOpen(false);
+              }}
+            />
+          )}
+          {view === 'sessions' && freeOrchestrators.length > 0 && <OrchestratorButton title={compassTitle(freeOrchestrators)} run={() => setOrchestratorAsk({ scopes: freeOrchestrators })} />}
+          {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
+        </ListBar>
+      )}
+      <div className="ca-board-body">
+        {devices?.asks.map((a) => (
+          <div key={a.key} className="ca-device-banner" role="alert">
+            <Icon name="device-desktop" size={14} />
+            <span>
+              <b>{a.name}</b> wants to link with this device. Link only if it shows <span className="ca-device-code">{a.code}</span>.
+            </span>
+            <Button size="sm" variant="primary" onClick={() => void answerLink(a.key, true).catch((e: unknown) => setToast(String(e)))}>
+              Link
+            </Button>
+            <Button size="sm" onClick={() => void answerLink(a.key, false).catch((e: unknown) => setToast(String(e)))}>
+              Not now
+            </Button>
+          </div>
+        ))}
+        {board && !board.loading && view === 'prs' && prRows.length === 0 && !prsComing && (
+          <div className="ca-board-empty">
+            {query
+              ? `No PRs in ${current} match “${query}”.`
+              : githubPrs === 'failing'
+                ? `PRs can't be read: ${board.notices.find((n) => n.key === 'github')?.title ?? "GitHub didn't answer"}.`
+                : 'No PRs here right now.'}
+          </div>
+        )}
+        {loadError && <div className="ca-board-empty">{loadError}</div>}
+        {reading && <Reading what={loading ? READING[view] : 'Reading PRs from GitHub…'} place={view === 'prs' ? 'pr' : 'board'} className="ca-board-loading" />}
+        {board && !board.loading && view === 'sessions' && !hasSessions && (
+          <div className="ca-board-empty">
+            {query
+              ? `No sessions in ${current} match “${query}”${textSearchBuilding ? ' yet: Codealong is still reading what recent sessions said' : ''}.`
+              : bayFilter.length > 0 || facetsOn(facets, view).length > 0
+                ? 'No sessions here right now.'
+                : cutoff > 0
+                  ? `No sessions ${AGES.find((a) => a.id === age)?.title.toLowerCase()}.`
+                  : 'No sessions in the last 14 days.'}
+          </div>
+        )}
+        {(view === 'kanban' || view === 'canvas') && !loading && boards.read && !shownBoard && <BoardEmpty project={current} error={boards.error} onNew={() => setBoardEdit({ board: null })} onWorkingSet={startWorkingSetBoard} />}
+        {canvasShown && board && shownBoard && (
+          <CanvasHost
+            mode={canvasMode}
+            board={shownBoard}
+            doc={canvas.doc}
+            update={canvas.update}
+            entities={canvasEntities}
+            holds={holds}
+            schedules={board.schedules ?? []}
+            prs={board.prs}
+            onTakeOff={(cards) => void applyBoard({ op: 'remove', id: shownBoard.id, cards })}
+            onPutOn={(cards) => void applyBoard({ op: 'add', id: shownBoard.id, cards })}
+            onSettings={() => setBoardEdit({ board: shownBoard })}
+            labels={labelById}
+            todos={todoStore.todos}
+            now={now}
+            terminal={board.apps.terminal}
+            theme={theme}
+            project={current}
+            focus={canvasFocus}
+            onFocused={consumeCanvasFocus}
+            onOpen={openCard}
+            onShowPr={showPrOf}
+            onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })}
+            menuFor={cardMenu}
+            multiMenuFor={multiCardMenu}
+            onToast={setToast}
+            onUndo={(message, undo, icon) => setTodoUndo({ message, undo, icon })}
+            keys={canvasKeys}
+            onSelect={setCanvasSelection}
+            selectionControl={canvasSelCtrl}
+            query={query}
+            filtering={!!query.trim() || bayFilter.length > 0 || facetsOn(facets, 'canvas').length > 0}
+            matches={canvasMatches}
+            fitMatches={canvasFit}
+          />
+        )}
+        {view === 'schedules' && board && !loading && (
+          <SchedulesView
+            listing={scheduleListed}
+            groupActs={scheduleGroupActs}
+            sort={scheduleSort}
+            slim={scheduleLines === 'one'}
+            harnessItems={shownHarnessSchedules}
+            problem={board.schedulesProblem}
+            now={now}
+            selectedId={selectedHarness?.key ?? selectedSchedule?.id ?? null}
+            selectedSession={scheduleSessionShown?.session.key ?? null}
+            sessionTitle={sessionTitle}
+            sessionsOf={(x) => scheduleSessions(x, allHomes, schedulesAll.has(x.id))}
+            placed={(key) => allHomes.get(key) ?? null}
+            allShown={schedulesAll}
+            showFinished={showFinished}
+            onToggleFinished={() => setShowFinished(!showFinished)}
+            onToggleAll={(id) =>
+              setSchedulesAll((all) => {
+                const next = new Set(all);
+                if (!next.delete(id)) next.add(id);
+                return next;
+              })
+            }
+            onSelect={(id) => {
+              pressRow(`schedule:${id}`, 'one');
+              setScheduleId(id);
+              setScheduleSession(null);
+            }}
+            onSelectSession={(id, home) => {
+              pressRow(`schedule:${id}/${home.session.key}`, 'one');
+              setScheduleId(id);
+              setScheduleSession(home.session.key);
+            }}
+            onOpenSession={(home) => open(home.lane, home.session.openTarget)}
+            onSessionMenu={(home) => sessionMenu(home.lane, home.session, 'session')}
+            onOpenHarness={openHarness}
+            onEdit={(item) => setScheduleEdit(scheduleOf(item))}
+            onMenu={scheduleMenu}
+            onNew={newSchedule}
+          />
+        )}
+        {view !== 'canvas' && view !== 'schedules' && !(view === 'kanban' && !shownBoard) && !loading && (
+          <div
+            role="listbox"
+            id={view === 'prs' ? `ca-prtabs-${prTab}` : undefined}
+            aria-label={view === 'sessions' ? 'Sessions' : view === 'prs' ? 'Pull requests' : view === 'todo' ? 'Todos' : 'Todos and sessions'}
+            aria-activedescendant={selected ? domId(selected) : undefined}
+            aria-multiselectable
+            tabIndex={0}
+            ref={listRef}
+            className="ca-board-list"
+            data-drag-list
+          >
+            {view === 'kanban' && board && shownBoard && (
+              <KanbanView
+                columns={kanbanCols}
+                todos={todoStore.todos}
+                now={now}
+                selectedKey={selected?.key ?? null}
+                picked={picks.sessions.keys.size > 0 ? picks.sessions.keys : pickedKeys}
+                domId={domId}
+                open={columnOpen}
+                onFold={toggleColumn}
+                onColumnMenu={columnMenu}
+                onAddColumn={() => setColumnEdit({ column: null })}
+                onSelect={(c, how) => {
+                  pressRow(c.key, how);
+                  if (c.kind === 'todo') {
+                    picks.sessions.clear();
+                    return selectTodoRow(c, how);
+                  }
+                  clearTodoPick();
+                  picks.sessions.select(c, how);
+                }}
+                onOpen={(c) => {
+                  if (c.kind === 'todo') selectTodoRow(c, 'one');
+                  else picks.sessions.select(c, 'one');
+                  openRow(c);
+                }}
+                onContextMenu={(c) => {
+                  if (c.kind === 'todo' && pickedKeys.has(c.key)) pickMenu(pickedRows);
+                  else if (c.kind === 'agent' && picks.sessions.keys.has(c.key)) picks.sessions.menu();
+                  else if (c.kind === 'todo') todoMenu(c);
+                  else sessionMenu(c.lane, c.session, 'session');
+                }}
+                onShowPr={(pr, c) => showPrOf(pr, { key: c.key, select: () => setSelectedKey(c.key) })}
+                onOpenPr={(pr) => openUrl(pr.url).catch((e: unknown) => setToast(String(e)))}
+                onDrop={(c, drop) => applyKanbanDrop(c, drop, kanbanActs, shownBoard.placed?.[kanbanCardId(c)] ?? null)}
+                dropContext={{ columns: columnsOf(shownBoard), placed: shownBoard.placed, subjects, todos: todoStore.todos, prs: board.prs, now }}
+                canReorder
+                composerColumn={composerColumn}
+                hints={board.decisions?.todos ? board.todoHints : undefined}
+                composer={todoComposer}
+              />
+            )}
+            {view === 'todo' && board && (
+              <TodoView
+                sections={todoSecs}
+                groups={groupedTodos}
+                groupActs={todoGroupActs}
+                todos={todoStore.todos}
+                sort={todoSort}
+                lines={todoLines}
+                now={now}
+                selectedKey={selected?.key ?? null}
+                picked={pickedKeys}
+                domId={domId}
+                canReorder={todoSort === 'status' && todoGroup === 'none'}
+                onSelect={(r, how) => {
+                  pressRow(r.key, how);
+                  selectTodoRow(r, how);
+                }}
+                onOpen={(r) => {
+                  selectTodoRow(r, 'one');
+                  openRow(r);
+                }}
+                onContextMenu={(r) => {
+                  if (pickedKeys.has(r.key)) {
+                    pickMenu(pickedRows);
+                    return;
+                  }
+                  todoMenu(r);
+                }}
+                onOpenSession={(lane, session) => open(lane, session.openTarget)}
+                onShowPr={(pr, r) => showPrOf(pr, { key: r.key, select: () => selectTodoRow(r, 'one') })}
+                onOpenPr={(pr) => openUrl(pr.url).catch((e: unknown) => setToast(String(e)))}
+                onFilterLabel={(l) => setFacets((f) => onlyPick(f, 'labels', l.id))}
+                onMove={moveTodo}
+                hints={board.decisions?.todos ? board.todoHints : undefined}
+                showDone={showDoneTodos}
+                onToggleDone={() => setShowDoneTodos(!showDoneTodos)}
+                showArchived={showArchivedTodos}
+                onToggleArchived={() => setShowArchivedTodos(!showArchivedTodos)}
+                composer={todoComposer}
+                empty={
+                  projectTodos.length === 0
+                    ? 'No todos yet. Add work you mean to hand an agent: a title, labels, screenshots. When it’s time, start a session from it, and the session is linked to it.'
+                    : query
+                      ? `No todos in ${current} match “${query}”.`
+                      : 'No todos here right now.'
+                }
+              />
+            )}
+            {view === 'prs' && (
+              <PrsView
+                pinned={pinnedPrRows}
+                onPlacePinned={(key, index) => prPins.place(pinnedPrRows.map((r) => r.pr.key), key, index)}
+                onUnpin={prPins.remove}
+                sections={prSecs}
+                groups={groupedPrs}
+                groupActs={prGroupActs}
+                sort={prSort}
+                onShowRepo={(slug) => setFacets((f) => onlyPick(f, 'repos', slug))}
+                lines={prLines}
+                now={now}
+                selectedKey={selected?.key ?? null}
+                picked={picks.prs.keys}
+                domId={domId}
+                showDone={showDonePrs}
+                onToggleDone={() => setShowDonePrs(!showDonePrs)}
+                onSelect={(r, how) => {
+                  pressRow(r.key, how);
+                  picks.prs.select(r, how);
+                }}
+                onOpen={(r) => {
+                  picks.prs.select(r, 'one');
+                  openRow(r);
+                }}
+                onOpenSession={(lane, session) => open(lane, session.openTarget)}
+                onContextMenu={(r) => (picks.prs.keys.has(r.key) ? picks.prs.menu() : prMenu(r))}
+              />
+            )}
+            {view === 'sessions' && (
+              <SessionsView
+                orchestrators={orchestratorRows}
+                listening={listeningRows}
+                pinned={pinnedRows}
+                topHelpers={topHelpers}
+                sections={sessionSecs}
+                groups={groupedSecs}
+                groupActs={groupActs}
+                sort={sessionSort}
+                lines={sessionLines}
+                now={now}
+                selectedKey={selected?.key ?? null}
+                picked={picks.sessions.keys}
+                domId={domId}
+                onSelect={(r, how) => {
+                  pressRow(r.key, how);
+                  picks.worktrees.clear();
+                  picks.sessions.select(r, how);
+                  if (how === 'one') focusBox();
+                }}
+                onPickThese={(rows) => {
+                  picks.worktrees.clear();
+                  picks.sessions.these(rows.map((r) => r.key));
+                }}
+                onOpen={(r) => {
+                  picks.sessions.select(r, 'one');
+                  openRow(r);
+                }}
+                onContextMenu={(r) => {
+                  if (picks.sessions.keys.has(r.key)) picks.sessions.menu();
+                  else sessionMenu(r.lane, r.session, 'session');
+                }}
+                onPrMenu={(r) => lanePrMenu(r.lane)}
+                onPrShow={(r) => r.lane.pr && showPrOf(r.lane.pr, { key: r.key, select: () => picks.sessions.select(r, 'one') })}
+                onPrOpen={(r) => openLanePr(r.lane)}
+                onPlacePinned={(key, index) => sessionPins.place(pinnedRows.map((r) => r.session.key), key, index)}
+                pinnedKeys={sessionPins.set}
+                onUnpin={sessionPins.remove}
+                desktop={(r) => (r.lane.device || r.session.archived ? null : { ref: 'session', key: r.session.key })}
+                archived={archivedItems}
+                sectionFolded={sectionFolds.isFolded}
+                sectionToggle={sectionFolds.toggleFor}
+                todosFor={todosFor}
+                helpersOf={helpersOf}
+                helpersShown={helpersShown}
+                onToggleHelpers={toggleHelpers}
+                runsOf={runsOf}
+                onToggleRuns={(key) => toggleHelpers(runsShownKey(key))}
+                sidesOf={sidesOf}
+                sideGlancesOf={sideGlancesOf}
+                onToggleSides={(key) => toggleHelpers(sidesShownKey(key))}
+                onShowSide={showSideOf}
+                startingOf={(key) => board?.starting?.[key]}
+                selectedStarting={drill?.kind === 'starting' ? Number(drill.key) : null}
+                onShowStarting={(parent, st) => {
+                  picks.worktrees.clear();
+                  picks.sessions.select(parent, 'one');
+                  setDrill({ from: parent.key, key: String(st.at), kind: 'starting' });
+                }}
+                onStartingMenu={(_parent, st) =>
+                  void showContextMenu(startingMenu(st, () => setDrill((d) => (d?.kind === 'starting' && d.key === String(st.at) ? null : d)), setToast)).catch((e: unknown) => setToast(String(e)))
+                }
+                helperActions={helperActions}
+                onShowTodo={showTodo}
+                onFilterLabel={(l) => setFacets((f) => onlyPick(f, 'sessionLabels', labelPick(l)))}
+                saidOf={saidOf}
+                movedToOf={(key) => movedByKey.get(key)}
+                onShowSession={(home) => showSessionFromPanel(home.lane, home.session)}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
