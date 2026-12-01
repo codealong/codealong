@@ -231,7 +231,7 @@ mod tests {
         let mut c = client(Board { loading: true, ..listed });
         assert_eq!(resolve_session(&mut c, "claude:claude:abc123").unwrap(), "claude:claude:abc123");
         // `me` from the environment names a session the board doesn't list yet.
-        let mut c = Client { cfg: Some(Config::default()), me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), ..client(Board { loading: true, ..Board::default() }) };
+        let mut c = Client { cfg: Some(std::sync::Arc::new(Config::default())), me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), ..client(Board { loading: true, ..Board::default() }) };
         let said = session_show(&mut c, "me", true).unwrap_err().to_string();
         assert!(said.starts_with("Codealong is still reading its sessions") && said.contains("claude:claude:kestrel"), "{said}");
     }

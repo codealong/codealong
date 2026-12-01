@@ -1204,11 +1204,11 @@ pub fn load() -> Result<Option<Config>> {
 /// The settings the app runs on, which its engine sets each time it reads config.toml: while the
 /// file doesn't parse, the last good ones, as its notice says. None in a process with no app
 /// engine (the `codealong` command, `--snapshot`), which reads the file instead.
-static RUNNING: std::sync::RwLock<Option<Config>> = std::sync::RwLock::new(None);
+static RUNNING: std::sync::RwLock<Option<std::sync::Arc<Config>>> = std::sync::RwLock::new(None);
 
 /// Says which settings the app runs on (the engine, each time it reads config.toml).
 pub fn running_on(cfg: &Config) {
-    *RUNNING.write().unwrap_or_else(|e| e.into_inner()) = Some(cfg.clone());
+    *RUNNING.write().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(cfg.clone()));
 }
 
 /// For the app, which has no engine to read config.toml for it (view.rs): reads it again when it
@@ -1234,11 +1234,11 @@ pub fn follow_file() {
 /// doesn't read or parse, an error that says so and where to look, never the defaults in its
 /// place: those have no accounts, and whatever acted on them would act on settings that aren't
 /// yours.
-pub fn current() -> Result<Config> {
-    if let Some(cfg) = RUNNING.read().unwrap_or_else(|e| e.into_inner()).clone() {
+pub fn current() -> Result<std::sync::Arc<Config>> {
+    if let Some(cfg) = RUNNING.read().unwrap_or_else(|e| e.into_inner()).as_ref().map(std::sync::Arc::clone) {
         return Ok(cfg);
     }
-    from_file(load())
+    from_file(load()).map(std::sync::Arc::new)
 }
 
 /// The settings `load` read from the file: the defaults when there's no file yet, and when it
@@ -1292,7 +1292,7 @@ pub fn glass() -> bool {
 
 /// The experiments turned on: none when there's no file yet or it has an error.
 pub fn experimental() -> ExperimentalCfg {
-    current().map(|c| c.experimental).unwrap_or_default()
+    current().map(|c| c.experimental.clone()).unwrap_or_default()
 }
 
 /// Writes a new config.toml, for the first launch. Returns the text written, or the file's own
@@ -1354,7 +1354,7 @@ fn runs_on_written(path: &Path, text: &str) {
     let mut running = RUNNING.write().unwrap_or_else(|e| e.into_inner());
     if running.is_some() && path == config_path() {
         if let Ok(cfg) = load_text(text) {
-            *running = Some(cfg);
+            *running = Some(std::sync::Arc::new(cfg));
         }
     }
 }
@@ -1371,7 +1371,7 @@ pub fn with_prices<T>(f: impl FnOnce(&BTreeMap<String, crate::prices::Price>) ->
         return f(&BTreeMap::new());
     }
     static READ: std::sync::OnceLock<BTreeMap<String, crate::prices::Price>> = std::sync::OnceLock::new();
-    f(READ.get_or_init(|| current().map(|c| c.prices).unwrap_or_default()))
+    f(READ.get_or_init(|| current().map(|c| c.prices.clone()).unwrap_or_default()))
 }
 
 /// Whether the app's engine has read config.toml, or written a first run's: until then the

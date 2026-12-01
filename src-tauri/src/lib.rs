@@ -164,7 +164,7 @@ async fn answer_from<T: Send + 'static>(run: impl FnOnce(Box<dyn FnOnce() + Send
 /// copy and send. It's the app's copy of the server's (view.rs).
 #[tauri::command(async)]
 fn get_board(mirror: State<'_, view::Mirror>) -> model::Board {
-    mirror.board()
+    (*mirror.board()).clone()
 }
 
 /// Opens one of a worktree's or session's targets where it lives, from this app, the one you
@@ -864,8 +864,8 @@ async fn open_pr_file(mirror: State<'_, view::Mirror>, ask: prdiff::Ask) -> Resu
     let mirror = mirror.inner().clone();
     blocking(move || {
         let place = mirror.read(|b| prdiff::place(b, &ask.pr)).map_err(words)?;
-        let yours = config::current().map_err(words)?.apps.editor;
-        prdiff::open(place, &yours, &ask).map_err(words)
+        let cfg = config::current().map_err(words)?;
+        prdiff::open(place, &cfg.apps.editor, &ask).map_err(words)
     })
     .await?
 }

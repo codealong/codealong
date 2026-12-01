@@ -1137,7 +1137,7 @@ mod tests {
     #[test]
     fn a_call_from_another_build_is_turned_away_unrun() {
         let dir = crate::fixtures::scratch("server-call");
-        let hooks = crate::peers::Hooks { board: Box::new(crate::model::Board::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
+        let hooks = crate::peers::Hooks { board: Box::new(std::sync::Arc::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
         let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
         let call = |engine: Option<&str>, exe: Option<String>| Request::Call { name: "setup_needed".into(), args: serde_json::json!({}), engine: engine.map(String::from), exe };
         let other = handle_request(&ctx, Ok(call(Some("0000000000000000"), None)));

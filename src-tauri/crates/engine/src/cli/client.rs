@@ -78,7 +78,7 @@ pub(super) fn call_typed<T: DeserializeOwned>(name: &str, args: Value) -> Result
 pub(super) struct Client {
     pub(super) app: Option<server::Status>,
     pub(super) verbose: bool,
-    pub(super) cfg: Option<Config>,
+    pub(super) cfg: Option<std::sync::Arc<Config>>,
     pub(super) board: Option<Board>,
     /// The board is the app's, not a light one read from the files.
     pub(super) from_app: bool,
@@ -137,7 +137,7 @@ impl Client {
         if self.cfg.is_none() {
             self.cfg = Some(config::current()?);
         }
-        Ok(self.cfg.as_ref().unwrap())
+        Ok(self.cfg.as_deref().unwrap())
     }
 
     /// The board: the app's, or a light one from the files (no git, PRs or visitors), with what
@@ -518,7 +518,7 @@ mod tests {
         let member = Session { account: "claude-work".into(), excerpt: Some("SELECT * FROM customers".into()), ..crate::fixtures::session("claude:claude-work:k1") };
         let outside = Session { excerpt: Some("Fixing the parser".into()), ..crate::fixtures::session("claude:claude:k2") };
         let board = Board { lanes: vec![lane("/work/atlas", vec![member, outside])], ..Board::default() };
-        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(boundary_cfg()), board: Some(board.clone()), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), elsewhere: None, veiled: None };
+        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), elsewhere: None, veiled: None };
         let mut c = client(Some("claude:claude:k2"));
         let b = c.board().unwrap();
         let excerpts: Vec<Option<&str>> = b.lanes[0].sessions.iter().map(|s| s.excerpt.as_deref()).collect();

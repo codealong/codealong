@@ -319,10 +319,11 @@ pub enum Msg {
 /// and experiments config.toml has, so windows open in them. The app's copy starts from it too, until
 /// the server's first board comes (view.rs).
 pub fn starting_board() -> Board {
-    starting_board_from(config::current().unwrap_or_default())
+    let cfg = config::current().unwrap_or_default();
+    starting_board_from(&cfg)
 }
 
-fn starting_board_from(cfg: Config) -> Board {
+fn starting_board_from(cfg: &Config) -> Board {
     let shortcuts = cfg.shortcuts_in_use();
     Board {
         loading: true,
@@ -331,7 +332,7 @@ fn starting_board_from(cfg: Config) -> Board {
         glass: cfg.appearance.glass,
         show_keys: cfg.appearance.show_keys,
         tools: cfg.appearance.tools,
-        experimental: cfg.experimental,
+        experimental: cfg.experimental.clone(),
         quick_shortcut: shortcuts.quick_panel,
         chat_shortcut: shortcuts.chat,
         waiting_shortcut: shortcuts.waiting,
@@ -346,7 +347,7 @@ fn starting_board_from(cfg: Config) -> Board {
 
 pub fn start(emit: impl Fn(&Board) + Send + 'static) -> Handle {
     let (tx, rx) = channel();
-    let board = Arc::new(RwLock::new(starting_board()));
+    let board = Arc::new(RwLock::new(Arc::new(starting_board())));
     let terminal_use = crate::stale::lists_tabs().then(|| Arc::new(Mutex::new(crate::stale::Uses::load())));
     let handle = Handle {
         tx: tx.clone(),
@@ -432,7 +433,7 @@ use watch::is_noise;
 struct Engine {
     emit: Box<dyn Fn(&Board) + Send>,
     tx: Sender<Msg>,
-    board: Arc<RwLock<Board>>,
+    board: Arc<RwLock<Arc<Board>>>,
     cfg: Config,
     /// config.toml as last read or written (`None` when there was none or it didn't read), so an
     /// edit the watcher didn't hear can be told from what's loaded.
@@ -632,7 +633,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(emit: Box<dyn Fn(&Board) + Send>, tx: Sender<Msg>, board: Arc<RwLock<Board>>) -> Engine {
+    fn new(emit: Box<dyn Fn(&Board) + Send>, tx: Sender<Msg>, board: Arc<RwLock<Arc<Board>>>) -> Engine {
         let git_jobs = spawn_git_workers(tx.clone());
         let reads = RepoReads::new(&tx);
         let back = tx.clone();
@@ -1050,7 +1051,7 @@ impl Engine {
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
                 Ok(Msg::HandOver { from, copy, was_pinned, only_here, reply }) => {
-                    let board = self.board.read().map(|b| b.clone()).unwrap_or_default();
+                    let board = self.board.read().map(|b| Arc::clone(&b)).unwrap_or_default();
                     let lanes = todos::LaneIndex::of(&board.lanes);
                     self.hand_over_session(&board, &lanes, &from, &copy, was_pinned, only_here);
                     self.publish_for("handover");
@@ -1636,7 +1637,7 @@ mod tests {
             }
         };
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(emit), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(emit), tx, Arc::new(RwLock::new(Arc::default())));
         engine.full_scan();
         assert!(engine.cfg.devices.enabled);
         assert!(engine.compose().devices.enabled);
@@ -1734,7 +1735,7 @@ mod tests {
         cfg.appearance.show_keys = true;
         cfg.experimental.voice = true;
         cfg.shortcuts.quick_panel = "Ctrl+Shift+K".into();
-        let b = starting_board_from(cfg);
+        let b = starting_board_from(&cfg);
         assert!(b.loading);
         assert_eq!(b.theme, config::Theme::Dark);
         assert_eq!(b.zoom, 110);

@@ -226,7 +226,7 @@ mod tests {
         let said = |e: &Engine| e.notices().into_iter().find(|n| n.key == "state").map(|n| n.text);
         let engine = || {
             let (tx, _rx) = channel();
-            Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())))
+            Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())))
         };
 
         // A snooze as a later build might write it.
@@ -307,7 +307,7 @@ mod tests {
 
         config::write(&Config { scan: vec![], ..Config::default() }).unwrap();
         let (tx, _rx) = channel();
-        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         e.load_config();
         const MIN: i64 = 60_000;
         let now = now_ms();
@@ -351,7 +351,7 @@ mod tests {
 
         config::write(&Config { scan: vec![], ..Config::default() }).unwrap();
         let (tx, _rx) = channel();
-        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         e.load_config();
         e.load_todos();
         e.change_todos(TodoOp::Labels { labels: vec![todos::Label { id: "l1".into(), name: "Bug".into(), color: "red".into() }] }).unwrap();

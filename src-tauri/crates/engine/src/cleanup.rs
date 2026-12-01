@@ -504,7 +504,7 @@ pub struct Removed {
 /// planned once the removals ahead of it are done, on the board as it is then (`board`, read each
 /// time it's asked), and checked again just before it goes (`plan`, `carry_out`). `ending` is as
 /// `plan` has it. Err when it isn't a worktree here.
-pub fn remove(board: &dyn Fn() -> Board, cfg: &Config, lane_id: &str, ending: Option<&Session>) -> Result<Removed, String> {
+pub fn remove(board: &dyn Fn() -> std::sync::Arc<Board>, cfg: &Config, lane_id: &str, ending: Option<&Session>) -> Result<Removed, String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let plan = plan(&board(), cfg, lane_id, ending)?;
     let except = ending.map(|s| s.key.as_str());
@@ -593,9 +593,9 @@ fn carry_out(plan: &Plan, running: &dyn Fn() -> usize, marked_reusable: &dyn Fn(
 /// removed when nothing in it would be lost, a job's record with it (`claude rm`), else kept.
 /// None when it holds none on the board; Ok when it went, or Err with why it stays. `board`
 /// reads the board as it is, as `remove` does.
-pub fn after_end(board: &dyn Fn() -> Board, cfg: &Config, s: &Session) -> Option<Result<Gone, String>> {
-    let lanes = board().lanes;
-    let lane = own_lane(&lanes, s)?;
+pub fn after_end(board: &dyn Fn() -> std::sync::Arc<Board>, cfg: &Config, s: &Session) -> Option<Result<Gone, String>> {
+    let current = board();
+    let lane = own_lane(&current.lanes, s)?;
     let name = lane.callsign.clone();
     Some(match remove(board, cfg, &lane.id, Some(s)) {
         Ok(Removed { plan: Plan { kept: Some(why), .. }, .. }) => Err(format!("Its worktree, {name}, stays: {why}.")),

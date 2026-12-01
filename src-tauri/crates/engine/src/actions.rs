@@ -791,8 +791,8 @@ pub fn answer(engine: &Handle, name: &str, params: Value, watching: bool) -> Res
     (req.here)(engine, &Call { key: &key, params: &params, from: &from })
 }
 
-fn cfg() -> Result<config::Config, String> {
-    Ok(config::current().map_err(words)?)
+fn cfg() -> Result<std::sync::Arc<config::Config>, String> {
+    config::current().map_err(words)
 }
 
 fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
@@ -804,13 +804,13 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
 /// `before`, else what came before it.
 fn page(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Page = c.read()?;
-    to_value(transcript::page(&engine.board(), &cfg()?, c.session()?, p.before, 60).map_err(words)?)
+    to_value(transcript::page(&engine.board(), &*cfg()?, c.session()?, p.before, 60).map_err(words)?)
 }
 
 /// What it said and did after `after`, as it goes on.
 fn newer(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Newer = c.read()?;
-    to_value(transcript::newer(&engine.board(), &cfg()?, c.session()?, p.after).map_err(words)?)
+    to_value(transcript::newer(&engine.board(), &*cfg()?, c.session()?, p.after).map_err(words)?)
 }
 
 /// What it waits on you to allow, when Codealong can answer for it (`Adapter::pending`).
@@ -839,7 +839,7 @@ fn way(engine: &Handle, c: &Call) -> Result<Value, String> {
     if acp::hosts(key) {
         return Ok(Value::Null);
     }
-    to_value(send::way_in(&engine.board(), &cfg()?, key).map_err(words)?)
+    to_value(send::way_in(&engine.board(), &*cfg()?, key).map_err(words)?)
 }
 
 /// The reply a session is writing that its record doesn't have yet: one Codealong runs, or one
@@ -1020,7 +1020,7 @@ pub(crate) fn sent_after_with(
     key: &str,
     text: &str,
     said: &str,
-    load_cfg: impl Fn() -> Result<config::Config, String>,
+    load_cfg: impl Fn() -> Result<std::sync::Arc<config::Config>, String>,
     deliver: impl FnOnce(&str, &str, send::Sender) -> anyhow::Result<String>,
 ) -> Result<Value, String> {
     let until = std::time::Instant::now() + ANSWERED_WAIT;
@@ -1276,7 +1276,7 @@ fn resume(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Resume = c.read()?;
     unarchive_to_send(engine, c, key);
     let board = engine.board();
-    let resumed = crate::start::resume(&board, &cfg()?, key, &p.resume, &p.prompt, &sender_of(c.from)).map_err(words)?;
+    let resumed = crate::start::resume(&board, &*cfg()?, key, &p.resume, &p.prompt, &sender_of(c.from)).map_err(words)?;
     if !p.prompt.trim().is_empty() {
         note_talking(engine, c, resumed.key.as_deref().unwrap_or(key));
     }
@@ -1296,7 +1296,7 @@ fn switch_place(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Place = c.read()?;
     unarchive_to_send(engine, c, key);
     let board = engine.board();
-    let resumed = crate::start::switch_place(&board, &cfg()?, key, p.place, &sender_of(c.from)).map_err(words)?;
+    let resumed = crate::start::switch_place(&board, &*cfg()?, key, p.place, &sender_of(c.from)).map_err(words)?;
     engine.hosted_changed();
     if let Some(copy) = resumed.key.as_deref().filter(|k| *k != key) {
         hand_over(engine, key, copy);
@@ -1307,14 +1307,14 @@ fn switch_place(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// Switches a running session's model, for it alone (`send::switch_model`). Says what happened.
 fn switch_model(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Model = c.read()?;
-    to_value(send::switch_model(&engine.board(), &cfg()?, c.session()?, &p.model).map_err(words)?)
+    to_value(send::switch_model(&engine.board(), &*cfg()?, c.session()?, &p.model).map_err(words)?)
 }
 
 /// Switches a running session's effort level, for it alone (`send::switch_effort`). Says what
 /// happened.
 fn switch_effort(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Effort = c.read()?;
-    to_value(send::switch_effort(&engine.board(), &cfg()?, c.session()?, &p.effort).map_err(words)?)
+    to_value(send::switch_effort(&engine.board(), &*cfg()?, c.session()?, &p.effort).map_err(words)?)
 }
 
 /// Switches a session to another of the modes it offers, for it alone (`send::switch_mode`): one
@@ -1322,7 +1322,7 @@ fn switch_effort(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// happened, and the mode it's in now.
 fn switch_mode(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Mode = c.read()?;
-    let switched = send::switch_mode(&engine.board(), &cfg()?, c.session()?, &p.mode).map_err(words)?;
+    let switched = send::switch_mode(&engine.board(), &*cfg()?, c.session()?, &p.mode).map_err(words)?;
     // The mode a press in a terminal is expected to have led to shows from the next board.
     engine.hosted_changed();
     to_value(switched)
@@ -1523,7 +1523,7 @@ fn start_options(engine: &Handle, _: &Call) -> Result<Value, String> {
 /// Where `codealong start` run here would start what the command on another device was given.
 fn start_pick(engine: &Handle, c: &Call) -> Result<Value, String> {
     let asked: params::StartPick = c.read()?;
-    to_value(crate::start::picked(&engine.board(), &cfg()?, &asked, crate::util::now_ms(), &crate::util::home()).map_err(words)?)
+    to_value(crate::start::picked(&engine.board(), &*cfg()?, &asked, crate::util::now_ms(), &crate::util::home()).map_err(words)?)
 }
 
 /// Starts a session in a worktree here and links it to its todos.
@@ -1583,7 +1583,7 @@ fn fork(engine: &Handle, c: &Call) -> Result<Value, String> {
         Some(id) => crate::side::fork_prompt(key, id, &p.prompt).map_err(words)?,
         None => p.prompt,
     };
-    forked(engine, &board, key, crate::start::fork_background(&board, &cfg()?, key, &prompt).map_err(words)?)
+    forked(engine, &board, key, crate::start::fork_background(&board, &*cfg()?, key, &prompt).map_err(words)?)
 }
 
 /// What a fork started, its copy wearing the session's labels, when its harness said which
@@ -1613,7 +1613,7 @@ fn fork_from(engine: &Handle, c: &Call) -> Result<Value, String> {
     let board = engine.board();
     let key = c.session()?;
     ensure_fork_not_blocked(&board, key, c.from)?;
-    forked(engine, &board, key, crate::start::fork_from(&board, &cfg()?, key, p.cursor, &p.prompt).map_err(words)?)
+    forked(engine, &board, key, crate::start::fork_from(&board, &*cfg()?, key, p.cursor, &p.prompt).map_err(words)?)
 }
 
 /// Forks it into a new terminal in its folder (`start::fork`).
@@ -1621,13 +1621,13 @@ fn fork_terminal(engine: &Handle, c: &Call) -> Result<Value, String> {
     let board = engine.board();
     let key = c.session()?;
     ensure_fork_not_blocked(&board, key, c.from)?;
-    forked(engine, &board, key, crate::start::fork(&board, &cfg()?, key).map_err(words)?)
+    forked(engine, &board, key, crate::start::fork(&board, &*cfg()?, key).map_err(words)?)
 }
 
 /// Moves or hands off a session to another account (same harness or cross-provider,
 /// `handoff::run_move`), or with `lane` to that worktree.
 fn move_session(engine: &Handle, c: &Call) -> Result<Value, String> {
-    to_value(crate::handoff::run_move(engine, &cfg()?, c.session()?, c.read()?, c.from)?)
+    to_value(crate::handoff::run_move(engine, &*cfg()?, c.session()?, c.read()?, c.from)?)
 }
 
 /// CLI handoff (`codealong session handoff`, `handoff::run_handoff`).
@@ -1654,7 +1654,7 @@ pub(crate) fn archive_moved(engine: &Handle, key: &str) {
 
 /// Closes its terminal tab, or stops it when it's a background job (idle.rs). Says what happened.
 fn close(engine: &Handle, c: &Call) -> Result<Value, String> {
-    crate::idle::close_one(&engine.board(), &cfg()?, c.session()?).map(Value::String).map_err(words)
+    crate::idle::close_one(&engine.board(), &*cfg()?, c.session()?).map(Value::String).map_err(words)
 }
 
 /// Done with it, from its menu, its key or the strip: it ends as far as Codealong can end it
@@ -2116,7 +2116,7 @@ fn side_ask(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Side = c.read()?;
     let key = c.session()?;
     let asked_at = now_ms();
-    let side = crate::side::ask(&engine.board(), &cfg()?, key, &p.text, p.from.as_deref()).map_err(words)?;
+    let side = crate::side::ask(&engine.board(), &*cfg()?, key, &p.text, p.from.as_deref()).map_err(words)?;
     // Seen as of the question, once its copy has it: its answer comes after that, however late
     // the engine takes the mark, and brings the session back (board.rs `apply_side_answer`). One
     // that couldn't be asked isn't marked at all.
@@ -2185,7 +2185,7 @@ fn session_skills(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     let (cwd, account) = engine.read(|b| b.session(key).map(|(_, s)| (s.cwd.clone(), s.account.clone()))).ok_or("That session isn't on the board any more.")?;
     let folders: Vec<String> = Some(cwd).filter(|f| !f.is_empty()).into_iter().collect();
-    to_value(crate::skills::list(&folders, &[account], &cfg()?))
+    to_value(crate::skills::list(&folders, &[account], &*cfg()?))
 }
 
 /// Opens one of a worktree's targets (`target`), as a click does: a session's terminal, the
@@ -2475,7 +2475,7 @@ fn set_reusable(engine: &Handle, c: &Call) -> Result<Value, String> {
 fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Remove = c.read()?;
     if p.dry_run {
-        let plan = crate::cleanup::plan(&engine.board(), &cfg()?, c.key, None)?;
+        let plan = crate::cleanup::plan(&engine.board(), &*cfg()?, c.key, None)?;
         // What would run only for one that can go: listed for one that stays, the commands read
         // as something to run by hand.
         let steps = if plan.kept.is_none() { plan.steps() } else { Vec::new() };
@@ -2487,7 +2487,7 @@ fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String> {
         return to_value(api::Removal { removed: plan.kept.is_none(), message, steps, noted: false });
     }
     // What failed partway, as what stays, is said, not an error: the worktree is still there.
-    let done = crate::cleanup::remove(&|| engine.board(), &cfg()?, c.key, None)?;
+    let done = crate::cleanup::remove(&|| engine.board(), &*cfg()?, c.key, None)?;
     to_value(match done.result {
         Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.steps(), noted: gone.partly },
         Err(why) => api::Removal { removed: false, message: why, steps: Vec::new(), noted: false },
@@ -2650,7 +2650,7 @@ mod tests {
 
     fn no_devices() -> (Peers, crate::fixtures::Scratch) {
         let dir = crate::fixtures::scratch("actions");
-        let hooks = crate::peers::Hooks { board: Box::new(crate::model::Board::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
+        let hooks = crate::peers::Hooks { board: Box::new(std::sync::Arc::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
         (Peers::new(dir.to_path_buf(), hooks), dir)
     }
 

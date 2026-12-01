@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn hand_over_engine_state_transfers_todos_and_all_seen_marks_and_archives_source() {
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         let from = "claude:claude2:old";
         let copy = "claude:claude:new";
         let now = 1_800_000_000_000;

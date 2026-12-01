@@ -37,7 +37,7 @@ pub fn open_team_file(b: &Board, slug: &str) -> Result<()> {
 /// the default browser rather than not at all: a link's click has nowhere to say why, and the
 /// preview's own Open and `codealong config check` say it.
 pub fn open_link(b: &Board, url: &str) -> Result<()> {
-    let accounts = config::current().map(|c| c.accounts).unwrap_or_default();
+    let accounts = config::current().map(|c| c.accounts.clone()).unwrap_or_default();
     let opened = match link_opens(b, &accounts, url) {
         LinkOpens::Preview(lane) => open_as_preview(url, &lane),
         LinkOpens::Account { account, profile } => account_profile(&account, &profile).and_then(|p| chrome::open(url, &p)),
@@ -94,7 +94,7 @@ pub fn open_here(board: &Board, lane_id: &str, target_id: &str) -> Result<Option
 
 /// Opens a lane's target on `board`. Returns the key of the session it opened, if any.
 pub fn open_on(board: &Board, lane_id: &str, target_id: &str) -> Result<Option<String>> {
-    open_with(board, &config::current()?, lane_id, target_id)
+    open_with(board, &*config::current()?, lane_id, target_id)
 }
 
 fn open_with(board: &Board, cfg: &config::Config, lane_id: &str, target_id: &str) -> Result<Option<String>> {

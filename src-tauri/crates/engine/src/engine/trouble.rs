@@ -192,7 +192,7 @@ mod tests {
         use super::*;
 
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         let c = crate::clones::ToClone { slug: "acme/plugins".into(), into: vec![PathBuf::from("/code/plugins")] };
         engine.on_cloned(c, Some(Err("gh repo clone into ~/code/plugins failed: offline.".into())));
         assert!(engine.dirty, "the board says so");
@@ -208,7 +208,7 @@ mod tests {
         use super::*;
 
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         engine.set_trouble(Trouble::Config, Some("config.toml doesn't read.".into()));
         engine.set_trouble(Trouble::Watch, Some("Couldn't watch 2 folders; their lanes update every 10 seconds.".into()));
         let keys = |e: &Engine| e.notices().into_iter().map(|n| n.key).collect::<Vec<_>>();
@@ -234,7 +234,7 @@ mod tests {
         use super::*;
 
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         let keys = |e: &Engine| e.notices().into_iter().map(|n| n.key).collect::<Vec<_>>();
         assert!(keys(&engine).is_empty());
         for what in Trouble::ALL {
@@ -258,7 +258,7 @@ mod tests {
     fn each_fall_is_a_notice_of_its_own() {
         use super::*;
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         engine.fell_over("index out of bounds");
         let first = engine.notices().remove(0);
         assert_eq!((first.key.as_str(), first.title.as_str()), ("engine", "Codealong hit a problem and carried on"));
@@ -277,7 +277,7 @@ mod tests {
         use super::*;
 
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         assert!(engine.notices().is_empty());
         engine.store_warnings = vec![("origins.json".into(), "origins.json doesn't read as a list of where sessions came from.".into())];
         let said = engine.notices();
