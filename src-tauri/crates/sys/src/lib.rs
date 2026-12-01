@@ -20,5 +20,6 @@ pub mod os;
 pub mod procs;
 pub mod rpc;
 pub mod store;
+pub mod tailer;
 pub mod throttle;
 pub mod util;
