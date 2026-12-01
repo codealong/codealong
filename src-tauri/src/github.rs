@@ -1265,13 +1265,15 @@ pub fn parse_glance(json: &str, slugs: &[String]) -> Result<Glance> {
     })
 }
 
-/// A short mark of what a glance read. It's compared only with marks this build made: one
-/// from another build that differs costs a read.
+/// A short deterministic mark of what a glance read, stable across builds and Rust versions.
 fn mark(parts: &[&str]) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    parts.hash(&mut h);
-    format!("{:016x}", h.finish())
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update((p.len() as u64).to_le_bytes());
+        h.update(p.as_bytes());
+    }
+    h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Whether a repo's checks are running: an open PR with some pending that changed lately.
@@ -3406,5 +3408,14 @@ mod tests {
         assert_eq!(d.comments.iter().find(|c| c.id == "C1").unwrap().bot, true);
         assert_eq!(d.comments.iter().find(|c| c.id == "C2").unwrap().bot, true);
         assert_eq!(d.comments.iter().find(|c| c.id == "C3").unwrap().bot, false);
+    }
+
+    #[test]
+    fn mark_is_deterministic_and_separates_part_boundaries() {
+        let a = mark(&["a", "bc"]);
+        let b = mark(&["ab", "c"]);
+        assert_eq!(a.len(), 16);
+        assert_ne!(a, b);
+        assert_eq!(a, mark(&["a", "bc"]));
     }
 }

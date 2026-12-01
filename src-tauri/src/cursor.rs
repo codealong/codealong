@@ -1830,12 +1830,16 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// An id for it, the same for as long as it's up: what it asks and about what.
+    /// A stable id for it, the same across builds for as long as it's up: what it asks and about what.
     pub fn id(&self) -> String {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (&self.question, &self.what).hash(&mut h);
-        format!("cursor-prompt-{:016x}", h.finish())
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for p in [&self.question, &self.what] {
+            h.update((p.len() as u64).to_le_bytes());
+            h.update(p.as_bytes());
+        }
+        let hex: String = h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect();
+        format!("cursor-prompt-{hex}")
     }
 
     /// The call as a session's line names it: "Shell · `rm -rf build`", "Web search · rust
@@ -3609,4 +3613,13 @@ mod tests {
         assert_eq!(asked_on(""), None);
     }
 
+    #[test]
+    fn asked_id_is_deterministic_and_separates_fields() {
+        let mk = |q: &str, w: &str| Asked { question: q.into(), what: w.into(), why: None, always: None, tells: false, waiting: 1 };
+        let a = mk("Run?", "ls").id();
+        let b = mk("Run?l", "s").id();
+        assert!(a.starts_with("cursor-prompt-") && a.len() == "cursor-prompt-".len() + 16, "{a}");
+        assert_ne!(a, b);
+        assert_eq!(a, mk("Run?", "ls").id());
+    }
 }
