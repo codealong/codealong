@@ -13,7 +13,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 
@@ -24,6 +24,9 @@ use crate::util::{now_ms, DAY_MS};
 
 /// A message longer than this is cut: a paste can be hundreds of kilobytes.
 const MAX_TEXT: usize = 32 * 1024;
+/// A single JSONL line longer than this (e.g. a huge base64 tool output) is skipped in chunks
+/// rather than buffered whole in memory.
+const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 /// How long a list of files stands before a search lists them again.
 const RELIST_EVERY: Duration = Duration::from_secs(20);
 
@@ -34,6 +37,7 @@ pub struct Scope {
     pub days: u32,
 }
 
+#[derive(Clone)]
 struct Entry {
     at: i64,
     you: bool,
@@ -59,6 +63,7 @@ impl Entry {
 
 /// One session's record that's a file of lines (a transcript, a rollout): where reading
 /// stopped, and what it said up to there. Its harness reads its lines (`Adapter::prose`).
+#[derive(Clone)]
 struct FileText {
     key: String,
     harness: Harness,
@@ -68,7 +73,7 @@ struct FileText {
 
 /// What an account's sessions said where their harness keeps messages in a database
 /// (`Adapter::said`).
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct RowsText {
     /// The newest write read, so the next read takes only later ones.
     after: i64,
@@ -76,22 +81,133 @@ struct RowsText {
     sessions: HashMap<String, HashMap<String, Entry>>,
 }
 
+/// Immutable point-in-time search snapshot shared across concurrent readers with zero I/O or
+/// writer-lock contention. Individual unchanged segments are shared via `Arc`.
+#[derive(Default)]
+struct Snapshot {
+    days: u32,
+    ready: bool,
+    files: Vec<Arc<FileText>>,
+    rows: Vec<Arc<RowsText>>,
+}
+
 #[derive(Default)]
 struct Index {
     scope: Scope,
-    files: HashMap<PathBuf, FileText>,
-    rows: HashMap<String, RowsText>,
+    files: HashMap<PathBuf, Arc<FileText>>,
+    rows: HashMap<String, Arc<RowsText>>,
     listed: Vec<(PathBuf, String, Harness)>,
     listed_at: Option<Instant>,
     /// Every listed file has been read once.
     ready: bool,
 }
 
+/// Single-writer ingestion state paired with a lock-free reader `Snapshot` slot.
+#[derive(Default)]
+struct Store {
+    writer: Mutex<Index>,
+    snapshot: RwLock<Arc<Snapshot>>,
+}
+
+impl Store {
+    fn current(&self) -> Arc<Snapshot> {
+        self.snapshot.read().map(|s| Arc::clone(&s)).unwrap_or_default()
+    }
+
+    fn publish(&self, snap: Arc<Snapshot>) {
+        match self.snapshot.write() {
+            Ok(mut slot) => *slot = snap,
+            Err(poisoned) => *poisoned.into_inner() = snap,
+        }
+    }
+
+    fn configure(&self, scope: Scope) -> bool {
+        let (changed, snap) = {
+            let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+            let changed = ix.rescope(scope);
+            (changed, ix.snapshot())
+        };
+        self.publish(snap);
+        changed
+    }
+
+    /// Reads every file not read yet, one at a time, publishing immutable snapshots as files land
+    /// so concurrent readers never block on disk or SQLite I/O.
+    fn warm(&self) {
+        let pending: Vec<(PathBuf, String, Harness)> = {
+            let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+            ix.relist(true);
+            let snap = ix.snapshot();
+            self.publish(snap);
+            ix.listed.iter().filter(|(p, _, _)| !ix.files.contains_key(p)).cloned().collect()
+        };
+        let t = Instant::now();
+        let mut read = 0u64;
+        for (path, key, harness) in pending {
+            // Read outside the writer lock, then insert and publish: readers never wait on I/O.
+            let mut file = FileText { key, harness, offset: 0, entries: Vec::new() };
+            read += catch_up(&path, &mut file);
+            let snap = {
+                let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+                if ix.listed.iter().any(|(p, _, _)| *p == path) {
+                    ix.files.entry(path).or_insert_with(|| Arc::new(file));
+                }
+                ix.snapshot()
+            };
+            self.publish(snap);
+        }
+        let (snap, file_count) = {
+            let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+            ix.catch_up_rows();
+            ix.ready = ix.listed.iter().all(|(p, _, _)| ix.files.contains_key(p));
+            (ix.snapshot(), ix.files.len())
+        };
+        self.publish(snap);
+        crate::perf::log(&format!("search index: read {} MB in {:?}, {} files", read / (1024 * 1024), t.elapsed(), file_count));
+    }
+
+    /// Refreshes already-indexed files and DB rows if no writer is currently ingesting; never
+    /// blocks readers behind an active warmer or another reader's refresh.
+    fn try_refresh(&self) {
+        let Ok(mut ix) = self.writer.try_lock() else { return };
+        if ix.scope.days == 0 {
+            return;
+        }
+        ix.read_new();
+        let snap = ix.snapshot();
+        drop(ix);
+        self.publish(snap);
+    }
+
+    fn find(&self, words: &[String], limit: usize) -> Found {
+        self.try_refresh();
+        let snap = self.current();
+        if snap.days == 0 {
+            return Found { hits: Vec::new(), building: false, off: true };
+        }
+        let hits = snap.search(words, limit, now_ms());
+        Found { hits, building: !snap.ready, off: false }
+    }
+
+    fn related(&self, text: &str, limit: usize, wanted: impl Fn(&str) -> bool) -> Vec<Related> {
+        let words = keywords(text);
+        if words.is_empty() {
+            return Vec::new();
+        }
+        self.try_refresh();
+        let snap = self.current();
+        if snap.days == 0 {
+            return Vec::new();
+        }
+        snap.related(&words, limit, now_ms(), wanted)
+    }
+}
+
 pub use codealong_peer::api::{Found, Hit};
 
-fn index() -> &'static Mutex<Index> {
-    static INDEX: OnceLock<Mutex<Index>> = OnceLock::new();
-    INDEX.get_or_init(|| Mutex::new(Index::default()))
+fn store() -> &'static Store {
+    static STORE: OnceLock<Store> = OnceLock::new();
+    STORE.get_or_init(Store::default)
 }
 
 fn warmer() -> &'static Mutex<Option<Sender<()>>> {
@@ -102,7 +218,7 @@ fn warmer() -> &'static Mutex<Option<Sender<()>>> {
 /// Sets the accounts and days to search; a change starts the index over. The engine calls it
 /// whenever config.toml loads.
 pub fn configure(scope: Scope) {
-    let changed = index().lock().unwrap_or_else(|e| e.into_inner()).rescope(scope);
+    let changed = store().configure(scope);
     if changed {
         if let Some(tx) = warmer().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(());
@@ -132,37 +248,13 @@ pub fn spawn_warmer(delay: Duration) {
 
 /// Reads every file not read yet, one at a time, letting searches in between.
 fn warm() {
-    let pending: Vec<(PathBuf, String, Harness)> = {
-        let mut ix = index().lock().unwrap_or_else(|e| e.into_inner());
-        ix.relist(true);
-        ix.listed.iter().filter(|(p, _, _)| !ix.files.contains_key(p)).cloned().collect()
-    };
-    let t = Instant::now();
-    let mut read = 0u64;
-    for (path, key, harness) in pending {
-        // Read outside the lock, then put in: a search meanwhile goes without this file.
-        let mut file = FileText { key, harness, offset: 0, entries: Vec::new() };
-        read += catch_up(&path, &mut file);
-        let mut ix = index().lock().unwrap_or_else(|e| e.into_inner());
-        if ix.listed.iter().any(|(p, _, _)| *p == path) {
-            ix.files.entry(path).or_insert(file);
-        }
-    }
-    let mut ix = index().lock().unwrap_or_else(|e| e.into_inner());
-    ix.catch_up_rows();
-    ix.ready = ix.listed.iter().all(|(p, _, _)| ix.files.contains_key(p));
-    crate::perf::log(&format!("search index: read {} MB in {:?}, {} files", read / (1024 * 1024), t.elapsed(), ix.files.len()));
+    store().warm();
 }
 
-/// Searches the index as it stands, after reading what's been added to files already read.
+/// Searches the index as it stands, after reading what's been added to files already read (if no
+/// writer is already ingesting). Never blocks on a concurrent warmer or ingestion pass.
 pub fn find(words: &[String], limit: usize) -> Found {
-    let mut ix = index().lock().unwrap_or_else(|e| e.into_inner());
-    if ix.scope.days == 0 {
-        return Found { hits: Vec::new(), building: false, off: true };
-    }
-    ix.read_new();
-    let hits = ix.search(words, limit, now_ms());
-    Found { hits, building: !ix.ready, off: false }
+    store().find(words, limit)
 }
 
 /// A session whose prompts and replies share words with something typed, for Jev to weigh where
@@ -182,16 +274,7 @@ pub struct Related {
 /// typed to route is a sentence, and few messages have all of its words. Each message is weighed
 /// on its own, since a long conversation has nearly every word somewhere in it.
 pub fn related(text: &str, limit: usize, wanted: impl Fn(&str) -> bool) -> Vec<Related> {
-    let words = keywords(text);
-    if words.is_empty() {
-        return Vec::new();
-    }
-    let mut ix = index().lock().unwrap_or_else(|e| e.into_inner());
-    if ix.scope.days == 0 {
-        return Vec::new();
-    }
-    ix.read_new();
-    ix.related(&words, limit, now_ms(), wanted)
+    store().related(text, limit, wanted)
 }
 
 /// The most of a text's words `related` searches by, the first ones: a message's are bits of a `u32`
@@ -281,6 +364,16 @@ pub fn build_now(scope: Scope) {
 }
 
 impl Index {
+    /// Captures an immutable snapshot by cloning `Arc` pointers to each file and row segment.
+    fn snapshot(&self) -> Arc<Snapshot> {
+        Arc::new(Snapshot {
+            days: self.scope.days,
+            ready: self.ready,
+            files: self.files.values().cloned().collect(),
+            rows: self.rows.values().cloned().collect(),
+        })
+    }
+
     /// Searches `scope` from now on, and starts over unless it's what this one searched: the same
     /// accounts in another order (the usage bar's chips, dragged) keep everything read. Whether it
     /// started over.
@@ -317,13 +410,17 @@ impl Index {
     }
 
     /// Lists the files again when that's due, and reads what's been added to the ones read
-    /// already and to the rows.
+    /// already and to the rows. Only files whose length actually changed copy-on-write their
+    /// `Arc<FileText>` segment; unchanged files stay shared with existing snapshots.
     fn read_new(&mut self) {
         self.relist(false);
         let known: Vec<PathBuf> = self.listed.iter().map(|(p, _, _)| p.clone()).filter(|p| self.files.contains_key(p)).collect();
         for p in known {
-            if let Some(f) = self.files.get_mut(&p) {
-                catch_up(&p, f);
+            let changed = self.files.get(&p).is_some_and(|f| std::fs::metadata(&p).is_ok_and(|m| m.len() != f.offset));
+            if changed {
+                if let Some(f) = self.files.get_mut(&p) {
+                    catch_up(&p, Arc::make_mut(f));
+                }
             }
         }
         self.catch_up_rows();
@@ -339,7 +436,7 @@ impl Index {
             if said.is_empty() {
                 continue;
             }
-            let text = self.rows.entry(a.name.clone()).or_default();
+            let text = Arc::make_mut(self.rows.entry(a.name.clone()).or_default());
             for m in said {
                 text.after = text.after.max(m.updated);
                 let key = crate::model::Session::key_for(adapter.harness(), &a.name, &m.session);
@@ -348,6 +445,18 @@ impl Index {
         }
     }
 
+    #[cfg(test)]
+    fn search(&self, words: &[String], limit: usize, now: i64) -> Vec<Hit> {
+        self.snapshot().search(words, limit, now)
+    }
+
+    #[cfg(test)]
+    fn related(&self, words: &[String], limit: usize, now: i64, wanted: impl Fn(&str) -> bool) -> Vec<Related> {
+        self.snapshot().related(words, limit, now, wanted)
+    }
+}
+
+impl Snapshot {
     /// The sessions whose messages have every word, at most `limit` of them: the ones the windows
     /// rank first (`kept_first`), so a common word's hundreds of old mentions don't push out the
     /// session that said it an hour ago.
@@ -356,12 +465,12 @@ impl Index {
             return Vec::new();
         }
         let mut hits: Vec<(f64, Hit)> = Vec::new();
-        for f in self.files.values() {
+        for f in &self.files {
             if let Some(h) = hit(&f.key, f.entries.iter(), words) {
                 hits.push((kept_first(h.score, f.entries.iter().map(|e| e.at).max().unwrap_or(0), now), h));
             }
         }
-        for rows in self.rows.values() {
+        for rows in &self.rows {
             for (key, msgs) in &rows.sessions {
                 if let Some(h) = hit(key, msgs.values(), words) {
                     hits.push((kept_first(h.score, msgs.values().map(|e| e.at).max().unwrap_or(0), now), h));
@@ -385,9 +494,9 @@ impl Index {
         let Ok(ac) = aho_corasick::AhoCorasick::new(words) else { return Vec::new() };
         let sessions: Vec<(&str, Vec<&Entry>)> = self
             .files
-            .values()
+            .iter()
             .map(|f| (f.key.as_str(), f.entries.iter().collect()))
-            .chain(self.rows.values().flat_map(|r| r.sessions.iter().map(|(k, msgs)| (k.as_str(), msgs.values().collect()))))
+            .chain(self.rows.iter().flat_map(|r| r.sessions.iter().map(|(k, msgs)| (k.as_str(), msgs.values().collect()))))
             .collect();
         let has: Vec<Vec<u32>> = sessions.iter().map(|(_, msgs)| msgs.iter().map(|e| words_in(&e.lower, &ac)).collect()).collect();
         let n: usize = has.iter().map(Vec::len).sum();
@@ -534,8 +643,49 @@ pub fn snippet(text: &str, words: &[String]) -> String {
 }
 
 /// Reads a file from where the last read stopped to its last complete line. Returns how many
-/// bytes it read. A file that got shorter is read again from the top.
+/// bytes it read. A file that got shorter is read again from the top. Lines longer than
+/// `MAX_LINE_BYTES` are skipped in chunks without buffering them whole.
 fn catch_up(path: &Path, f: &mut FileText) -> u64 {
+    catch_up_capped(path, f, MAX_LINE_BYTES)
+}
+
+enum LineRead {
+    Complete(usize),
+    Oversized(u64),
+    Incomplete,
+}
+
+/// Reads up to `cap` bytes of the next `\n`-terminated line into `buf`. If the line exceeds `cap`,
+/// drains the remainder up to `\n` without growing `buf` and returns `Oversized(total_bytes)`.
+/// Returns `Incomplete` on EOF before `\n` (leaving a partial trailing line for the next read).
+fn read_line_capped<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, cap: usize) -> std::io::Result<LineRead> {
+    buf.clear();
+    let mut total: u64 = 0;
+    let mut oversized = false;
+    loop {
+        let avail = r.fill_buf()?;
+        if avail.is_empty() {
+            return Ok(LineRead::Incomplete);
+        }
+        let nl = memchr::memchr(b'\n', avail);
+        let take = nl.map_or(avail.len(), |i| i + 1);
+        total += take as u64;
+        if !oversized {
+            if buf.len() + take <= cap {
+                buf.extend_from_slice(&avail[..take]);
+            } else {
+                oversized = true;
+                buf.clear();
+            }
+        }
+        r.consume(take);
+        if nl.is_some() {
+            return Ok(if oversized { LineRead::Oversized(total) } else { LineRead::Complete(total as usize) });
+        }
+    }
+}
+
+fn catch_up_capped(path: &Path, f: &mut FileText, cap: usize) -> u64 {
     let Ok(meta) = std::fs::metadata(path) else { return 0 };
     let len = meta.len();
     if len < f.offset {
@@ -553,14 +703,8 @@ fn catch_up(path: &Path, f: &mut FileText) -> u64 {
     let start = f.offset;
     let mut buf = Vec::new();
     loop {
-        buf.clear();
-        match r.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                // A line still being written waits for the next read.
-                if buf.last() != Some(&b'\n') {
-                    break;
-                }
+        match read_line_capped(&mut r, &mut buf, cap) {
+            Ok(LineRead::Complete(n)) => {
                 f.offset += n as u64;
                 if let Some(e) = entry_of(&buf, f.harness) {
                     // Newer Codex versions record a message as an event and as an item.
@@ -570,6 +714,10 @@ fn catch_up(path: &Path, f: &mut FileText) -> u64 {
                     f.entries.push(e);
                 }
             }
+            Ok(LineRead::Oversized(n)) => {
+                f.offset += n;
+            }
+            Ok(LineRead::Incomplete) | Err(_) => break,
         }
     }
     f.offset - start
@@ -626,7 +774,7 @@ mod tests {
         let account = |name: &str| AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
         let scope = |names: &[&str], days: u32| Scope { accounts: names.iter().map(|n| account(n)).collect(), days };
         let mut ix = Index { scope: scope(&["a", "b"], 14), ready: true, ..Index::default() };
-        ix.files.insert(PathBuf::from("/s.jsonl"), FileText { key: "claude:a:s".into(), harness: Harness::Claude, offset: 10, entries: Vec::new() });
+        ix.files.insert(PathBuf::from("/s.jsonl"), Arc::new(FileText { key: "claude:a:s".into(), harness: Harness::Claude, offset: 10, entries: Vec::new() }));
         assert!(!ix.rescope(scope(&["b", "a"], 14)));
         assert!(ix.ready && ix.files.len() == 1);
         assert_eq!(ix.scope.accounts[0].name, "b", "it searches them in the new order");
@@ -672,7 +820,7 @@ mod tests {
     fn keeps_the_sessions_the_windows_rank_first() {
         const HOUR: i64 = 60 * 60 * 1000;
         let now = 1_790_200_000_000;
-        let file = |key: &str, ago: i64, you: bool, text: &str| FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: vec![Entry::new(now - ago, you, text.to_string())] };
+        let file = |key: &str, ago: i64, you: bool, text: &str| Arc::new(FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: vec![Entry::new(now - ago, you, text.to_string())] });
         let mut ix = Index::default();
         // Three weeks ago, the words as typed by you; an hour ago, by the agent among others.
         ix.files.insert(PathBuf::from("/old.jsonl"), file("old", 21 * 24 * HOUR, true, "the harbor watch"));
@@ -684,7 +832,7 @@ mod tests {
         ix.files.insert(PathBuf::from("/peer.jsonl"), file("peer", HOUR, true, "the harbor watch"));
         assert_eq!(keys(&ix, 2), vec!["peer", "new"]);
         // The session's last message counts, not when its best line was said.
-        ix.files.get_mut(Path::new("/old.jsonl")).unwrap().entries.push(Entry::new(now, false, "done".into()));
+        Arc::make_mut(ix.files.get_mut(Path::new("/old.jsonl")).unwrap()).entries.push(Entry::new(now, false, "done".into()));
         assert_eq!(keys(&ix, 1), vec!["old"]);
     }
 
@@ -699,7 +847,7 @@ mod tests {
     #[test]
     fn related_sessions_have_messages_with_the_telling_words_not_all_of_them() {
         let now = 1_790_200_000_000;
-        let file = |key: &str, said: &[(bool, &str)]| FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: said.iter().map(|(you, t)| Entry::new(now - 1_000, *you, t.to_string())).collect() };
+        let file = |key: &str, said: &[(bool, &str)]| Arc::new(FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: said.iter().map(|(you, t)| Entry::new(now - 1_000, *you, t.to_string())).collect() });
         let mut ix = Index::default();
         ix.files.insert(PathBuf::from("/webhook.jsonl"), file("webhook", &[(true, "The Stripe webhook retries twice"), (false, "Retrying with backoff in stripe.ts now.")]));
         ix.files.insert(PathBuf::from("/stripe.jsonl"), file("stripe", &[(true, "Update the stripe plan names, then retry the sync")]));
@@ -732,7 +880,7 @@ mod tests {
     #[test]
     fn a_long_conversation_with_every_word_apart_loses_to_a_message_with_them_together() {
         let now = 1_790_200_000_000;
-        let file = |key: &str, said: Vec<String>| FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: said.into_iter().map(|t| Entry::new(now - 1_000, true, t)).collect() };
+        let file = |key: &str, said: Vec<String>| Arc::new(FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: said.into_iter().map(|t| Entry::new(now - 1_000, true, t)).collect() });
         let mut ix = Index::default();
         let mut long: Vec<String> = (0..30).map(|i| format!("step {i} of the plan")).collect();
         long.extend(["the overflow is fine".into(), "chips are fine".into(), "the strip is fine".into()]);
@@ -750,5 +898,63 @@ mod tests {
         assert!(s.contains("the needle is here"));
         assert!(!s.starts_with("…ord"), "starts on a whole word: {s}");
         assert_eq!(snippet("Short   and\nsweet", &words("sweet")), "Short and sweet");
+    }
+
+    #[test]
+    fn readers_finish_while_writer_ingestion_is_held() {
+        use std::sync::Barrier;
+
+        let store = Arc::new(Store::default());
+        {
+            let mut ix = store.writer.lock().unwrap();
+            ix.scope.days = 14;
+            ix.ready = true;
+            ix.files.insert(
+                PathBuf::from("/live.jsonl"),
+                Arc::new(FileText {
+                    key: "claude:a:live".into(),
+                    harness: Harness::Claude,
+                    offset: 10,
+                    entries: vec![Entry::new(now_ms() - 1_000, true, "Webhook retry backoff strategy".into())],
+                }),
+            );
+            let snap = ix.snapshot();
+            store.publish(snap);
+        }
+
+        let writer_entered = Arc::new(Barrier::new(2));
+        let release_writer = Arc::new(Barrier::new(2));
+        let (s_writer, entered_w, release_w) = (Arc::clone(&store), Arc::clone(&writer_entered), Arc::clone(&release_writer));
+        let writer = std::thread::spawn(move || {
+            let _guard = s_writer.writer.lock().unwrap();
+            entered_w.wait();
+            // Hold the writer lock until the reader proves it finished without blocking.
+            release_w.wait();
+        });
+
+        writer_entered.wait();
+        let found = store.find(&words("webhook backoff"), 10);
+        assert_eq!(found.hits.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), ["claude:a:live"]);
+        assert!(!found.building && !found.off);
+        let rel = store.related("fix webhook retry backoff", 5, |_| true);
+        assert_eq!(rel.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), ["claude:a:live"]);
+
+        release_writer.wait();
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn catch_up_skips_oversized_line_without_losing_following_lines() {
+        let dir = crate::fixtures::scratch("search-oversized-line");
+        let path = dir.join("s.jsonl");
+        let small1 = r#"{"type":"user","timestamp":"2026-09-24T10:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"alpha signal"}}"#;
+        let huge = format!(r#"{{"type":"user","timestamp":"2026-09-24T10:01:00Z","message":{{"role":"user","content":"{}"}}}}"#, "x".repeat(400));
+        let small2 = r#"{"type":"user","timestamp":"2026-09-24T10:02:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"omega signal"}}"#;
+        std::fs::write(&path, format!("{small1}\n{huge}\n{small2}\n")).unwrap();
+
+        let mut f = FileText { key: "claude:claude:s".into(), harness: Harness::Claude, offset: 0, entries: Vec::new() };
+        let read = catch_up_capped(&path, &mut f, 256);
+        assert_eq!(read, std::fs::metadata(&path).unwrap().len());
+        assert_eq!(f.entries.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["alpha signal", "omega signal"]);
     }
 }
