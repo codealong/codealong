@@ -68,6 +68,27 @@ const SINGLE_TURN_MAX_CHARS: usize = 6_000;
 /// Maximum chars of error output kept inline for a failed tool call in recent turns.
 const FAILED_OUTPUT_MAX_CHARS: usize = 600;
 
+/// Parameters for `actions::HANDOFF` (`codealong session handoff`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HandoffParams {
+    pub account: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub prompt: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+}
+
 /// Parameters for a move or handoff request.
 #[derive(Debug, Clone, Default)]
 pub struct Ask {
@@ -534,13 +555,28 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         }
     }
     let cfg = load_cfg()?;
-    let (s, source_acct, _lane, cwd) = session_home(&board, &cfg, key).map_err(words)?;
+    let (s, source_acct, lane, cwd) = session_home(&board, &cfg, key).map_err(words)?;
     let check_boundary = matches!(from, crate::actions::From::Command(_) | crate::actions::From::Device);
-    let check_exhausted = !p.dry_run && matches!(from, crate::actions::From::Command(Some(_)));
+    let check_explicit_exhausted = matches!(from, crate::actions::From::Command(Some(_)));
     let now = now_ms();
 
     let (target_name, resolved_model, mcp_service) = if let Some(mcp_query) = p.mcp.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-        let pick = crate::agentmove::resolve_mcp_target(&board, &cfg, s, source_acct, mcp_query, p.model.as_deref(), check_boundary, check_exhausted, now).map_err(words)?;
+        // Always filter exhausted accounts for --mcp (in --dry-run, agent calls, and CLI calls
+        // alike) so preview and execution pick the exact same non-exhausted destination.
+        let pick = crate::agentmove::resolve_mcp_target(
+            &board,
+            &cfg,
+            s,
+            source_acct,
+            Some(lane.project.as_str()),
+            mcp_query,
+            p.model.as_deref(),
+            p.place,
+            check_boundary,
+            true,
+            now,
+        )
+        .map_err(words)?;
         (pick.account, pick.model, Some(pick.service))
     } else {
         let target = resolve_target(&cfg, s, source_acct, &p.account).map_err(words)?;
@@ -550,7 +586,7 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
                 return Err(format!("“{}” is in a boundary group that {} isn't in (or whose sign-in doesn't qualify), so its conversation can't be handed off there.", s.title, target.name));
             }
         }
-        if check_exhausted {
+        if check_explicit_exhausted {
             if let Some(out) = crate::exhausted::check(&board, &cfg, &target.name, p.model.as_deref(), now) {
                 let noun = crate::exhausted::limit_noun(out.meter.as_deref());
                 return Err(format!("{} is at its {noun} (resets in {}).", target.name, crate::exhausted::in_words(out.resets_at - now)));
@@ -625,8 +661,18 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
 }
 
 /// Executes a previously queued self-move (`agentmove.rs`), either automatically once the turn
-/// ended or after the user confirmed it in Codealong.
-pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, req: &crate::agentmove::MoveRequest, from: &crate::actions::From) -> std::result::Result<Started, String> {
+/// ended or after the user confirmed it in Codealong. Unlike interactive moves, this never calls
+/// `stop_to_move`: it rechecks `archived`, `agent_seen_spent`, `cut_short`, and `turn_running` on
+/// the current board and cancels a stale request cleanly rather than interrupting a newer turn.
+pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, req: &crate::agentmove::MoveRequest) -> std::result::Result<Started, String> {
+    let words = |e: anyhow::Error| format!("{e:#}");
+    let board = engine.board();
+    let Some((_, s)) = board.session(&req.session) else {
+        return Err("That session isn't on the board any more.".into());
+    };
+    if let Some(why) = deferred_stale_reason(s, req.at) {
+        return Err(why);
+    }
     let ask = Ask {
         account: req.target_account.clone(),
         model: req.model.clone(),
@@ -635,7 +681,38 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
         prompt: req.prompt.clone(),
         keep: false,
     };
-    run_move_or_handoff(engine, cfg, &req.session, ask, from)
+    let was_pinned = board.pinned.iter().any(|k| k == &req.session);
+    let seen_through = Some(s.last_activity);
+    let outcome = execute(&board, cfg, &req.session, &ask).map_err(words)?;
+    match &outcome.started.key {
+        Some(copy) => crate::actions::hand_over(engine, &req.session, copy),
+        None => {
+            if !outcome.native {
+                crate::origins::pending_handoff(&req.session, &outcome.lane_id, &outcome.target_account, outcome.opening, outcome.in_terminal, false, was_pinned, seen_through);
+            } else {
+                crate::actions::archive_moved(engine, &req.session);
+            }
+        }
+    }
+    Ok(outcome.started)
+}
+
+/// Why a deferred self-move queued at `at` must be cancelled instead of executed, when the session
+/// has moved on, been archived, been cut short, or started another turn.
+pub(crate) fn deferred_stale_reason(s: &Session, at: i64) -> Option<String> {
+    if s.archived {
+        return Some(format!("“{}” was archived before the move ran.", s.title));
+    }
+    if crate::board::agent_seen_spent(s, at) {
+        return Some(format!("“{}” moved on before the move ran, so the queued move was cancelled.", s.title));
+    }
+    if s.cut_short() {
+        return Some(format!("“{}” was interrupted before the move ran, so the queued move was cancelled.", s.title));
+    }
+    if turn_running(s) {
+        return Some(format!("“{}” is in the middle of a turn, so the queued move was cancelled instead of interrupting it.", s.title));
+    }
+    None
 }
 
 fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, ask: Ask, from: &crate::actions::From) -> std::result::Result<Started, String> {

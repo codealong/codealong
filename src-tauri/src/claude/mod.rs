@@ -270,8 +270,7 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 
     fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path) -> bool {
-        let cmd = account.command.as_deref().unwrap_or("");
-        mode::starting_mode(&account.home_path(), cwd, &mode::words(cmd)).as_deref() == Some("bypassPermissions")
+        mode::starts_skipping_permissions(&account.home_path(), cwd, &mode::words(account.command.as_deref().unwrap_or("")))
     }
 
     fn conversation_after(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, after: u64) -> anyhow::Result<Page> {

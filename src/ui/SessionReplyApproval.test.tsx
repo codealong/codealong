@@ -112,7 +112,7 @@ describe('Reply approval box on another device', () => {
   it('shows Move and Deny with an escalation warning for an agent self-move confirmation', async () => {
     const movePending: Pending = {
       id: 'move-1',
-      label: 'Move to work-claude for Slack',
+      label: 'Move to work-claude for Slack · skips permission prompts',
       input: 'Check #eng-ops in Slack for the outage thread',
       cannot: null,
       moveTo: { account: 'work-claude', harness: 'Claude Code', mcp: 'Slack', escalates: true, native: true },

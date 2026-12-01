@@ -33,6 +33,8 @@ pub enum Trouble {
     /// Why moving a session a usage limit stopped didn't work, when Codealong moved it itself
     /// (limits.rs).
     Limits,
+    /// Why an agent-requested self-move didn't work once its turn ended (agentmove.rs).
+    AgentMove,
     /// Why a session wasn't told its PR was approved, when Codealong sends that itself
     /// (nudges.rs).
     Nudges,
@@ -61,9 +63,9 @@ pub enum Trouble {
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 18] = {
+    const ALL: [Trouble; 19] = {
         use Trouble::*;
-        [Engine, Config, Watch, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, Emblems]
+        [Engine, Config, Watch, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, Emblems]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -79,6 +81,7 @@ impl Trouble {
             Trouble::Previews => ("previews", "Previews weren't read"),
             Trouble::Reusable => ("reusable", "Reusable worktrees weren't read"),
             Trouble::Limits => ("limits", "A session didn't move"),
+            Trouble::AgentMove => ("agent-move", "A session didn't move"),
             Trouble::Nudges => ("nudges", "A session wasn't told its PR was approved"),
             Trouble::TerminalRuns => ("terminal-runs", "A session wasn't told what a command printed"),
             Trouble::Reconnect => ("reconnect", "A session wasn't told to carry on"),
@@ -146,6 +149,7 @@ impl Engine {
             trouble(Trouble::Reusable),
             said("held", "Waiting to open a folder", held.as_ref()),
             trouble(Trouble::Limits),
+            trouble(Trouble::AgentMove),
             trouble(Trouble::Nudges),
             trouble(Trouble::TerminalRuns),
             trouble(Trouble::Reconnect),
@@ -246,7 +250,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "emblems"]
+            ["engine", "config", "watch", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "emblems"]
         );
     }
 

@@ -73,27 +73,8 @@ pub mod params {
         pub keep: bool,
     }
 
-    /// `session-handoff`: hand off a session to another account/provider from the CLI
-    /// (`codealong session handoff`), or preview the handoff packet without launching (`dry_run`).
-    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-    #[serde(default, rename_all = "camelCase")]
-    pub struct Handoff {
-        pub account: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub mcp: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub model: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub effort: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub place: Option<crate::start::Place>,
-        #[serde(skip_serializing_if = "String::is_empty")]
-        pub prompt: String,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub keep: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        pub dry_run: bool,
-    }
+    /// `session-handoff`: hand off a session to another account/provider (`handoff.rs`).
+    pub use crate::handoff::HandoffParams as Handoff;
 
     /// `open-target`: one of a worktree's open targets, as the board lists them.
     #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -824,17 +805,13 @@ fn pending(engine: &Handle, c: &Call) -> Result<Value, String> {
     to_value(pending_of(engine, c.session()?)?)
 }
 
-/// What the session `key` waits on you for, as `pending` says: a command its agent asks to run in
-/// your terminal first (terminal.rs), then a pending account-move confirmation (agentmove.rs),
-/// then what its harness asks.
+/// What the session `key` waits on you for: a terminal run, a move confirmation, or its harness.
 fn pending_of(engine: &Handle, key: &str) -> Result<Option<api::Pending>, String> {
     if let Some(asked) = crate::terminal::of_session(key) {
         let terminal = engine.read(|b| crate::launch::terminal_name(&b.apps.terminal_id));
         return Ok(Some(crate::terminal::pending(&asked, &terminal)));
     }
-    if let Some(asked) = crate::agentmove::pending_for(key) {
-        return Ok(Some(asked));
-    }
+    if let Some(asked) = crate::agentmove::pending_for(key) { return Ok(Some(asked)); }
     if acp::hosts(key) {
         return aside::hosted_pending(engine, key);
     }
@@ -959,12 +936,8 @@ fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
     let (answer, id) = (p.answer.ok_or("The request has no answer.")?, p.id);
     let answers = p.answers.filter(|a| !a.is_null());
     let saying = p.message.as_deref().map(str::trim).filter(|m| !m.is_empty() && answer == api::Answer::Deny && answers.is_none());
-    if crate::terminal::is_id(&id) {
-        return answer_run(engine, c, key, &id, answer, saying);
-    }
-    if crate::agentmove::is_id(&id) {
-        return crate::agentmove::answer(engine, c.from, key, &id, answer, saying);
-    }
+    if crate::terminal::is_id(&id) { return answer_run(engine, c, key, &id, answer, saying); }
+    if crate::agentmove::is_id(&id) { return crate::agentmove::answer(engine, c.from, key, &id, answer, saying); }
     if acp::hosts(key) {
         // What it asks of you there is a form (acp/forms.rs), answered with what you picked and
         // wrote, or questions its agent asked without waiting on them (actions/aside.rs).

@@ -43,6 +43,15 @@ pub(super) fn permission_mode(registry: Option<&RegistryEntry>, transcripts: &[P
 /// repo-controllable)"), else it starts in Manual. `args` are what it was started with
 /// (`started_in`; a background job's process is a spare's, which names no mode), `home` the
 /// account's folder and `cwd` the session's.
+/// Whether starting a session under `home` in `cwd` with `args` starts skipping permission
+/// prompts, or can't be determined because a settings file exists and fails to parse.
+pub(super) fn starts_skipping_permissions(home: &Path, cwd: &Path, args: &[&str]) -> bool {
+    let unreadable = settings_files(home, cwd).iter().any(|p| {
+        p.is_file() && std::fs::read(p).ok().is_some_and(|b| !b.iter().all(u8::is_ascii_whitespace) && serde_json::from_slice::<Value>(&b).is_err())
+    });
+    unreadable || starting_mode(home, cwd, args).as_deref() == Some("bypassPermissions")
+}
+
 pub(super) fn starting_mode(home: &Path, cwd: &Path, args: &[&str]) -> Option<String> {
     starting_by(&offers(&settings_files(home, cwd), &super::trust::state_file(home)), args)
 }
