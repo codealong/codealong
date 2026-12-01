@@ -1837,7 +1837,7 @@ pub fn read_by_the_app() -> bool {
     RUNNING.read().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
-pub const HARNESSES: [&str; 5] = ["claude", "codex", "opencode", "antigravity", "cursor"];
+pub const HARNESSES: [&str; 6] = ["claude", "codex", "opencode", "antigravity", "cursor", "aside"];
 
 /// Why a list of accounts can't be saved, in words.
 pub fn check_accounts(accounts: &[AccountCfg]) -> std::result::Result<(), String> {
@@ -1848,7 +1848,7 @@ pub fn check_accounts(accounts: &[AccountCfg]) -> std::result::Result<(), String
             return Err(format!("\"{}\" can't be an account name. Use letters, numbers, dots, dashes or underscores.", a.name));
         }
         if !HARNESSES.contains(&a.harness.as_str()) {
-            return Err(format!("{} needs a harness: claude, codex, opencode, antigravity or cursor.", a.name));
+            return Err(format!("{} needs a harness: claude, codex, opencode, antigravity, cursor or aside.", a.name));
         }
         if a.home.trim().is_empty() {
             return Err(format!("{} needs a config folder.", a.name));

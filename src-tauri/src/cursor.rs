@@ -2243,6 +2243,10 @@ impl crate::harness::Adapter for Cursor {
         Harness::Cursor
     }
 
+    fn peer_capability(&self) -> Option<&'static str> {
+        Some(codealong_peer::proto::CURSOR)
+    }
+
     /// Trusts the folder for the command line (`trust_folder`), and Codealong's folders of
     /// attachments, which a start adds (`--add-dir`): in a folder it doesn't trust, an added one
     /// too, `cursor-agent` asks first and writes no chat until it's answered, so a review

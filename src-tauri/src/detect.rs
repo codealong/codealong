@@ -278,6 +278,8 @@ pub struct Folder {
     pub default: bool,
     /// Wrappers, aliases and functions that run it.
     pub named: Vec<Named>,
+    /// Suggested account name from the harness's own registry (`Adapter::extra_dirs`).
+    pub suggested: Option<String>,
     /// It holds sessions or a sign-in: the harness has run here.
     pub has_data: bool,
     pub exists: bool,
@@ -320,6 +322,12 @@ fn naming(spec: &Spec, f: &Folder) -> (String, Option<String>, Option<String>) {
     named.sort_by(|a, b| (a.name != from_folder, !a.wrapper, a.name.len(), &a.name).cmp(&(b.name != from_folder, !b.wrapper, b.name.len(), &b.name)));
     if let Some(n) = named.first() {
         return (sanitize(&n.name), Some(n.name.clone()), Some(n.via.clone()));
+    }
+    if let Some(suggested) = f.suggested.as_deref() {
+        let name = sanitize(suggested);
+        if !name.is_empty() {
+            return (name, spec.default_command.map(str::to_string), None);
+        }
     }
     let command = match (spec.var, spec.program) {
         (Some((var, None)), Some(program)) => Some(format!("{var}={} {program}", shell_path(&f.dir))),
@@ -495,13 +503,16 @@ fn small_script(path: &Path) -> Option<String> {
 /// export moves it), sibling folders like `~/.claude2`, and folders your shell names.
 fn gather(h: &Path, decls: &[(Decl, Named)]) -> Vec<Folder> {
     let mut folders: Vec<Folder> = Vec::new();
-    let mut add = |harness: &'static str, dir: PathBuf, default: bool, named: Option<Named>| {
+    let mut add = |harness: &'static str, dir: PathBuf, default: bool, named: Option<Named>, suggested: Option<String>| {
         let key = folder_key(&dir.to_string_lossy());
         if let Some(f) = folders.iter_mut().find(|f| f.harness == harness && folder_key(&f.dir.to_string_lossy()) == key) {
             f.default |= default;
             f.named.extend(named);
+            if f.suggested.is_none() {
+                f.suggested = suggested;
+            }
         } else {
-            folders.push(Folder { harness, dir, default, named: named.into_iter().collect(), ..Folder::default() });
+            folders.push(Folder { harness, dir, default, named: named.into_iter().collect(), suggested, ..Folder::default() });
         }
     };
     for spec in specs() {
@@ -511,7 +522,12 @@ fn gather(h: &Path, decls: &[(Decl, Named)]) -> Vec<Folder> {
                 None => p,
             })
         });
-        add(spec.harness, moved.unwrap_or_else(|| expand(spec.default_dir)), true, None);
+        add(spec.harness, moved.unwrap_or_else(|| expand(spec.default_dir)), true, None, None);
+        if let Some(adapter) = crate::harness::named(spec.harness) {
+            for (dir, suggested) in adapter.extra_dirs(h) {
+                add(spec.harness, dir, false, None, suggested);
+            }
+        }
         if let Some(prefix) = spec.siblings {
             let mut names: Vec<String> = std::fs::read_dir(h)
                 .into_iter()
@@ -524,7 +540,7 @@ fn gather(h: &Path, decls: &[(Decl, Named)]) -> Vec<Folder> {
             for n in names {
                 let dir = h.join(&n);
                 if dir.is_dir() {
-                    add(spec.harness, dir, false, None);
+                    add(spec.harness, dir, false, None, None);
                 }
             }
         }
@@ -536,7 +552,7 @@ fn gather(h: &Path, decls: &[(Decl, Named)]) -> Vec<Folder> {
             Some(sub) => dir.join(sub),
             None => dir,
         };
-        add(spec.harness, dir, false, Some(named.clone()));
+        add(spec.harness, dir, false, Some(named.clone()), None);
     }
     for f in &mut folders {
         inspect(f);

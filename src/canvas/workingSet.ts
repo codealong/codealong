@@ -291,7 +291,7 @@ const STOP_WORDS = new Set([
   'today', 'tomorrow', 'yesterday', 'week', 'weekly', 'daily', 'morning', 'night', 'nightly', 'month', 'monthly',
   'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
   'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
-  'utc', 'pst', 'pdt', 'est', 'edt', 'gmt', 'claude', 'codex', 'cursor', 'antigravity', 'opencode', 'codealong',
+  'utc', 'pst', 'pdt', 'est', 'edt', 'gmt', 'claude', 'codex', 'cursor', 'antigravity', 'opencode', 'aside', 'codealong',
 ]);
 
 const HEX_8_RE = /\b[0-9a-f]{8}\b/gi;

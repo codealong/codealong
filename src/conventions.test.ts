@@ -400,17 +400,16 @@ describe('the windows', { timeout: 300_000 }, () => {
 describe('the engine', { timeout: 300_000 }, () => {
   // A harness's own module, and the one that hands out the adapters; codealong-peer only
   // defines the names.
-  const harnesses = (file: string) => /^src-tauri\/src\/(claude|codex|cursor|antigravity|opencode|acp|harness)$/.test(moduleOf(file)) || file.startsWith('src-tauri/peer/');
+  const harnesses = (file: string) => /^src-tauri\/src\/(claude|codex|cursor|antigravity|opencode|aside|acp|harness)$/.test(moduleOf(file)) || file.startsWith('src-tauri/peer/');
 
   it('asks the adapter instead of naming a harness outside its module', () => {
     // Every harness named, which is more than every decision made by one: what a branch looks
     // like depends on how it's laid out, and a name doesn't. The ones here that decide nothing
     // (a reader in board/ making its own harness's sessions) are in the list with the rest.
     const allowed: Record<string, number> = {
-      'src-tauri/src/board/headlines.rs': 5,
+      'src-tauri/src/board/headlines.rs': 1,
       'src-tauri/src/board/sessions.rs': 7,
       'src-tauri/src/github.rs': 5,
-      'src-tauri/src/peerfeed.rs': 1,
       'src-tauri/src/server.rs': 1,
       'src-tauri/src/start.rs': 2,
     };

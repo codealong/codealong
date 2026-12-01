@@ -43,9 +43,35 @@ pub struct Snapshot {
     usage_hash: u64,
     prs_hash: u64,
     schedules_hash: u64,
-    /// The same without what a device from before Cursor can't read (`reads_everywhere`), when
-    /// there's any.
+    /// Filtered views for devices that don't know newer harnesses: without Aside (knows Cursor),
+    /// and without any gated harness (before Cursor). Built only when the snapshot has such rows.
+    without_aside: Option<Box<Snapshot>>,
     older: Option<Box<Snapshot>>,
+}
+
+fn filter_snapshot(snap: &Snapshot, keep: impl Fn(Harness) -> bool) -> Option<Box<Snapshot>> {
+    let drops = snap.lanes.iter().any(|l| l.sessions.iter().any(|s| !keep(s.harness))) || snap.usage.iter().any(|u| !keep(u.harness));
+    drops.then(|| {
+        let lanes: Vec<Lane> = snap.lanes.iter().map(|l| Lane { sessions: l.sessions.iter().filter(|s| keep(s.harness)).cloned().collect(), ..l.clone() }).collect();
+        let usage: Vec<Usage> = snap.usage.iter().filter(|u| keep(u.harness)).cloned().collect();
+        let session_hashes = lanes.iter().map(|l| l.sessions.iter().map(hash_of).collect()).collect();
+        Box::new(Snapshot {
+            generated_at: snap.generated_at,
+            lane_hashes: lanes.iter().map(hash_of).collect(),
+            session_hashes,
+            device_hash: snap.device_hash,
+            usage_hash: hash_of(&usage),
+            device: snap.device.clone(),
+            lanes,
+            usage,
+            prs: snap.prs.clone(),
+            prs_hash: snap.prs_hash,
+            schedules: snap.schedules.clone(),
+            schedules_hash: snap.schedules_hash,
+            without_aside: None,
+            older: None,
+        })
+    })
 }
 
 pub fn snapshot(board: &Board, device: DeviceInfo) -> Snapshot {
@@ -59,14 +85,26 @@ pub fn snapshot(board: &Board, device: DeviceInfo) -> Snapshot {
     let prs_hash = hash_of(&prs);
     let schedules = board.shared_schedules.clone();
     let schedules_hash = hash_of(&schedules);
-    let newer = |h: Harness| !reads_everywhere(h);
-    let older = (lanes.iter().any(|l| l.sessions.iter().any(|s| newer(s.harness))) || usage.iter().any(|u| newer(u.harness))).then(|| {
-        let lanes: Vec<Lane> = lanes.iter().map(|l| Lane { sessions: l.sessions.iter().filter(|s| reads_everywhere(s.harness)).cloned().collect(), ..l.clone() }).collect();
-        let usage: Vec<Usage> = usage.iter().filter(|u| reads_everywhere(u.harness)).cloned().collect();
-        Box::new(Snapshot { generated_at: board.generated_at, lane_hashes: lanes.iter().map(hash_of).collect(), session_hashes: Vec::new(), device_hash: hash_of(&device), usage_hash: hash_of(&usage), device: device.clone(), lanes, usage, prs: prs.clone(), prs_hash, schedules: schedules.clone(), schedules_hash, older: None })
-    });
     let session_hashes = lanes.iter().map(|l| l.sessions.iter().map(hash_of).collect()).collect();
-    Snapshot { generated_at: board.generated_at, lane_hashes: lanes.iter().map(hash_of).collect(), session_hashes, device_hash: hash_of(&device), usage_hash: hash_of(&usage), device, lanes, usage, prs, prs_hash, schedules, schedules_hash, older }
+    let mut snap = Snapshot {
+        generated_at: board.generated_at,
+        lane_hashes: lanes.iter().map(hash_of).collect(),
+        session_hashes,
+        device_hash: hash_of(&device),
+        usage_hash: hash_of(&usage),
+        device,
+        lanes,
+        usage,
+        prs,
+        prs_hash,
+        schedules,
+        schedules_hash,
+        without_aside: None,
+        older: None,
+    };
+    snap.without_aside = filter_snapshot(&snap, |h| crate::harness::adapter(h).peer_capability() != Some(codealong_peer::proto::ASIDE));
+    snap.older = filter_snapshot(&snap, reads_everywhere);
+    snap
 }
 
 /// The PRs another device is told of: the open ones, and ones merged or closed in the last day,
@@ -136,31 +174,42 @@ fn auto_review_card(r: &crate::model::AutoReview) -> codealong_peer::pr::AutoRev
 }
 
 /// Whether every device's build reads the harness: the ones there were before a device's hello
-/// said which it knows (`proto::KNOWS`). A Cursor session or account goes only to a device that
-/// says `proto::CURSOR`: in a feed or an answer to one from before, it would lose that device the
+/// said which it knows (`proto::KNOWS`). A harness with a `peer_capability` goes only to a
+/// device that says it: in a feed or an answer to one from before, it would lose that device the
 /// whole message.
 pub fn reads_everywhere(h: Harness) -> bool {
-    !matches!(h, Harness::Cursor)
+    crate::harness::adapter(h).peer_capability().is_none()
+}
+
+/// Whether a device whose hello said `knows` reads harness `h`.
+pub fn harness_known(h: Harness, knows: &[String]) -> bool {
+    crate::harness::adapter(h).peer_capability().is_none_or(|cap| knows.iter().any(|k| k == cap))
 }
 
 /// Whether a device whose hello said `knows` reads every harness.
 pub fn knows_every_harness(knows: &[String]) -> bool {
-    knows.iter().any(|k| k == codealong_peer::proto::CURSOR)
+    crate::harness::all().all(|a| a.peer_capability().is_none_or(|cap| knows.iter().any(|k| k == cap)))
 }
 
-/// An answer for a device from before Cursor, without the Cursor sessions and accounts it can't
-/// read (`reads_everywhere`): whatever a list holds with a harness it doesn't know is left out.
-pub fn for_older(v: &mut serde_json::Value) {
+/// An answer for a device whose hello said `knows`, without the sessions and accounts of
+/// harnesses it can't read (`harness_known`).
+pub fn for_knows(v: &mut serde_json::Value, knows: &[String]) {
     use serde_json::Value;
-    let unknown = |v: &Value| v.get("harness").and_then(Value::as_str).is_some_and(|h| crate::config::HARNESSES.contains(&h) && !reads_everywhere(Harness::from_config(h)));
+    let unknown = |v: &Value| v.get("harness").and_then(Value::as_str).is_some_and(|h| crate::config::HARNESSES.contains(&h) && !harness_known(Harness::from_config(h), knows));
     match v {
         Value::Array(items) => {
             items.retain(|item| !unknown(item));
-            items.iter_mut().for_each(for_older);
+            items.iter_mut().for_each(|i| for_knows(i, knows));
         }
-        Value::Object(fields) => fields.values_mut().for_each(for_older),
+        Value::Object(fields) => fields.values_mut().for_each(|i| for_knows(i, knows)),
         _ => {}
     }
+}
+
+/// An answer for a device from before Cursor (`for_knows` with no gated harnesses known).
+#[cfg(test)]
+pub fn for_older(v: &mut serde_json::Value) {
+    for_knows(v, &[]);
 }
 
 /// A conversation's page for a device from before `proto::PEER_ITEMS`, which would show another
@@ -210,8 +259,10 @@ pub struct Outbox {
     usage: Option<u64>,
     prs: Option<u64>,
     schedules: Option<u64>,
-    /// The other device is from before Cursor: it gets the snapshot's `older` side.
-    older: bool,
+    /// The other device knows Cursor (`proto::CURSOR`) and Aside (`proto::ASIDE`): a device
+    /// lacking either gets the snapshot without the harnesses it can't read.
+    knows_cursor: bool,
+    knows_aside: bool,
     /// The other device knows PRs (`proto::PRS`): it gets the PR list.
     knows_prs: bool,
     /// The other device keeps the schedules your machines share (`proto::SCHEDULES`).
@@ -235,7 +286,8 @@ impl Outbox {
     pub fn for_device(knows: &[String]) -> Outbox {
         let says = |word: &str| knows.iter().any(|k| k == word);
         Outbox {
-            older: !knows_every_harness(knows),
+            knows_cursor: says(codealong_peer::proto::CURSOR),
+            knows_aside: says(codealong_peer::proto::ASIDE),
             knows_prs: says(codealong_peer::proto::PRS),
             knows_schedules: says(codealong_peer::proto::SCHEDULES),
             knows_once: says(codealong_peer::proto::SCHEDULES_ONCE),
@@ -247,7 +299,7 @@ impl Outbox {
 
     /// Starts over, so the next feed carries everything, for the same device.
     pub fn restart(&mut self) {
-        *self = Outbox { older: self.older, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_once: self.knows_once, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, ..Outbox::default() };
+        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_once: self.knows_once, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, ..Outbox::default() };
     }
 
     /// Picks up where the other device's copy leaves off (`Msg::Have`): the lanes it has, by the
@@ -263,9 +315,10 @@ impl Outbox {
 
     /// What to send for `snap`, or None when nothing changed since the last feed.
     pub fn next(&mut self, snap: &Snapshot) -> Option<FeedMsg> {
-        let snap = match &snap.older {
-            Some(older) if self.older => older,
-            _ => snap,
+        let snap = match (self.knows_cursor, self.knows_aside) {
+            (true, true) => snap,
+            (true, false) => snap.without_aside.as_deref().unwrap_or(snap),
+            (false, _) => snap.older.as_deref().unwrap_or(snap),
         };
         let full = self.rev == 0;
         let mut msg = FeedMsg { full, generated_at: snap.generated_at, ..Default::default() };
@@ -695,6 +748,36 @@ mod tests {
         let mut answer = serde_json::json!({ "accounts": [{ "name": "claude", "harness": "claude" }, { "name": "cursor", "harness": "cursor" }], "lane": { "sessions": [serde_json::to_value(&cursor).unwrap()] }, "harness": "cursor" });
         for_older(&mut answer);
         assert_eq!(answer, serde_json::json!({ "accounts": [{ "name": "claude", "harness": "claude" }], "lane": { "sessions": [] }, "harness": "cursor" }));
+    }
+
+    /// A build that knows Cursor but is from before Aside gets Cursor sessions and accounts,
+    /// without Aside's; a build that knows both gets everything.
+    #[test]
+    fn a_device_from_before_aside_gets_cursor_but_not_aside() {
+        let cursor = Session { harness: Harness::Cursor, ..session("cursor:cursor:c1", Status::Working) };
+        let aside = Session { harness: Harness::Aside, ..session("aside:aside:a1", Status::Working) };
+        let usage = |account: &str, harness| Usage { account: account.into(), harness, plan: None, meters: Vec::new(), as_of: None, error: None, needs_sign_in: false, loading: false, no_limits: false, preferred: false, rate_limited: false, extra_usable: None };
+        let mut b = board(vec![lane("/a", vec![session("s1", Status::Working), cursor.clone(), aside.clone()])]);
+        b.usage = vec![usage("claude", Harness::Claude), usage("cursor", Harness::Cursor), usage("aside", Harness::Aside)];
+        let snap = snapshot(&b, info("Mini"));
+
+        let before_aside: Vec<String> = codealong_peer::proto::KNOWS.iter().filter(|k| **k != codealong_peer::proto::ASIDE).map(|k| k.to_string()).collect();
+        let mut mid = Outbox::for_device(&before_aside);
+        let first = mid.next(&snap).unwrap();
+        assert_eq!(first.lanes[0].sessions.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["s1", "cursor:cursor:c1"]);
+        assert_eq!(first.usage.as_ref().unwrap().iter().map(|u| u.account.as_str()).collect::<Vec<_>>(), ["claude", "cursor"]);
+        // Only the Aside session changing is nothing to a device before Aside.
+        let mut b2 = b.clone();
+        b2.lanes[0].sessions[2].status = Status::Unread;
+        assert!(mid.next(&snapshot(&b2, info("Mini"))).is_none());
+
+        let mut all = Outbox::for_device(&codealong_peer::proto::KNOWS.map(String::from));
+        assert_eq!(all.next(&snap).unwrap().lanes[0].sessions.len(), 3);
+        assert!(all.next(&snapshot(&b2, info("Mini"))).is_some());
+
+        let mut answer = serde_json::json!({ "accounts": [{ "name": "cursor", "harness": "cursor" }, { "name": "aside", "harness": "aside" }] });
+        for_knows(&mut answer, &before_aside);
+        assert_eq!(answer, serde_json::json!({ "accounts": [{ "name": "cursor", "harness": "cursor" }] }));
     }
 
     /// A device from before `peer` items gets another session's message as the note it showed.

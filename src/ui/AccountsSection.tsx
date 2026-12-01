@@ -104,6 +104,12 @@ function defaultsFor(harness: Harness, name: string): { home: string; command: s
     case 'cursor':
       // The Cursor app's chats go with ~/.cursor; another folder is its command line's alone.
       return plain ? { home: '~/.cursor', command: 'cursor-agent' } : { home: `~/.${name}`, command: `CURSOR_CONFIG_DIR=~/.${name} cursor-agent` };
+    case 'aside': {
+      // Aside keeps each account under ~/.aside/u/<id> (0 for the first, 1 for the second…).
+      const m = /^aside(\d+)$/.exec(name);
+      const id = plain ? 0 : m ? Math.max(0, Number(m[1]) - 1) : name;
+      return { home: `~/.aside/u/${id}`, command: 'aside' };
+    }
   }
 }
 
@@ -125,6 +131,8 @@ export function startPlaces(harness: Harness, home: string): StartPlace[] {
       return ['codealong', 'terminal', 'background'];
     case 'cursor':
       return ['terminal', 'background'];
+    case 'aside':
+      return [];
   }
 }
 
@@ -161,13 +169,19 @@ function folderHelp(harness: Harness): React.ReactNode {
           Where Cursor's command line keeps its chats. The Cursor app's chats are read with ~/.cursor. The command line reads another from <code className="ca-ic">CURSOR_CONFIG_DIR</code>.
         </>
       );
+    case 'aside':
+      return (
+        <>
+          One Aside account folder under ~/.aside/u/ (0, 1, …), with its state.db and sessions. Run <code className="ca-ic">aside settings save-sessions enable</code> to keep CLI-run sessions on disk after they finish.
+        </>
+      );
   }
 }
 
 /** The command that starts an account's sessions, as Codealong runs it: config.toml's, else
  *  its harness's command line, else (Claude Code, Codex, OpenCode) its name. */
 export function commandOf(a: Pick<AccountCfg, 'name' | 'harness' | 'command'>): string {
-  return a.command ?? (a.harness === 'antigravity' ? 'agy' : a.harness === 'cursor' ? 'cursor-agent' : a.name);
+  return a.command ?? (a.harness === 'antigravity' ? 'agy' : a.harness === 'cursor' ? 'cursor-agent' : a.harness === 'aside' ? 'aside' : a.name);
 }
 
 /** What an account's card says when its command line isn't on this machine. */
@@ -189,6 +203,8 @@ function commandHelp(harness: Harness, terminal: string): string {
       return `Its command line, agy unless you give another, starts and resumes conversations in ${terminal}. The app's own conversations open in the app.`;
     case 'cursor':
       return `Its command line, cursor-agent unless you give another, starts and resumes chats in ${terminal}. The app's own chats open in the app.`;
+    case 'aside':
+      return 'Its command line, aside unless you give another, controls and replies to Aside sessions.';
   }
 }
 

@@ -4,7 +4,7 @@
 
 import type { Label } from './todos';
 
-export type Harness = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'cursor';
+export type Harness = 'claude' | 'codex' | 'opencode' | 'antigravity' | 'cursor' | 'aside';
 export type Surface = 'cli' | 'app';
 export type Status = 'needs' | 'error' | 'working' | 'unread' | 'idle' | 'stopped';
 

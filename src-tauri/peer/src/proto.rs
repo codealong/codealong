@@ -130,10 +130,12 @@ pub const TABLET: &str = "tablet";
 /// `SESSIONS`
 /// says its copy of a feed takes a changed lane with only the sessions that changed in it and
 /// every session's key in order (`FeedMsg::keys`); a device that doesn't say it gets the whole
-/// lane, as the builds before read it.
+/// lane, as the builds before read it. `ASIDE` says it reads Aside's sessions and accounts
+/// (`Harness::Aside`), which a build from before can't read.
 pub const HAVE: &str = "have";
 pub const WATCH: &str = "watch";
 pub const CURSOR: &str = "cursor";
+pub const ASIDE: &str = "aside";
 pub const PRS: &str = "prs";
 pub const PR_DRAFTS: &str = "pr-drafts";
 pub const EMBLEM_PICTURES: &str = "emblem-pictures";
@@ -144,7 +146,7 @@ pub const SIDE_FROM: &str = "side-from";
 pub const SIDE_FORK: &str = "side-fork";
 pub const SESSIONS: &str = "sessions";
 pub const SCHEDULES_ONCE: &str = "schedules-once";
-pub const KNOWS: [&str; 13] = [HAVE, WATCH, CURSOR, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE];
+pub const KNOWS: [&str; 14] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

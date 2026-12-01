@@ -58,6 +58,19 @@ pub trait Adapter: Sync {
     /// command wrappers and aliases are made of (detect.rs).
     fn spec(&self) -> &'static crate::detect::Spec;
 
+    /// The `codealong_peer::proto::KNOWS` capability a peer must advertise to read sessions and
+    /// accounts of this harness (`peerfeed.rs`). None for harnesses every build reads.
+    fn peer_capability(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Additional account folders besides `spec().default_dir` and `spec().siblings`, each with
+    /// an optional suggested account name, for harnesses that keep several accounts under one
+    /// root (Aside's `~/.aside/accounts.json` → `~/.aside/u/<id>`).
+    fn extra_dirs(&self, _home: &Path) -> Vec<(PathBuf, Option<String>)> {
+        Vec::new()
+    }
+
     /// The files or databases the harness keeps the session in, most specific first.
     fn records(&self, account: &AccountCfg, session: &Session) -> Vec<PathBuf>;
 
@@ -1558,7 +1571,7 @@ pub struct StartAsk<'a> {
     pub files_dir: &'a Path,
 }
 
-static ADAPTERS: [&dyn Adapter; 5] = [&crate::claude::ClaudeCode, &crate::codex::Codex, &crate::opencode::OpenCode, &crate::antigravity::Antigravity, &crate::cursor::Cursor];
+static ADAPTERS: [&dyn Adapter; 6] = [&crate::claude::ClaudeCode, &crate::codex::Codex, &crate::opencode::OpenCode, &crate::antigravity::Antigravity, &crate::cursor::Cursor, &crate::aside::Aside];
 
 /// Every harness's adapter, in the order the app lists them.
 pub fn all() -> impl Iterator<Item = &'static dyn Adapter> {

@@ -15,6 +15,7 @@ pub enum Harness {
     Opencode,
     Antigravity,
     Cursor,
+    Aside,
 }
 
 impl Harness {
@@ -26,6 +27,7 @@ impl Harness {
             "opencode" => Harness::Opencode,
             "antigravity" => Harness::Antigravity,
             "cursor" => Harness::Cursor,
+            "aside" => Harness::Aside,
             _ => Harness::Claude,
         }
     }
@@ -38,6 +40,7 @@ impl Harness {
             Harness::Opencode => "opencode",
             Harness::Antigravity => "antigravity",
             Harness::Cursor => "cursor",
+            Harness::Aside => "aside",
         }
     }
 
@@ -49,6 +52,7 @@ impl Harness {
             Harness::Opencode => "OpenCode",
             Harness::Antigravity => "Antigravity",
             Harness::Cursor => "Cursor",
+            Harness::Aside => "Aside",
         }
     }
 }

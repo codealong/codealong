@@ -58,6 +58,7 @@ describe('startPlaces', () => {
     expect(startPlaces('opencode', '~/.local/share/opencode')).toEqual(['codealong', 'terminal', 'background']);
     expect(startPlaces('antigravity', '~/.gemini/antigravity')).toEqual(['codealong', 'terminal', 'background']);
     expect(startPlaces('cursor', '~/.cursor')).toEqual(['terminal', 'background']);
+    expect(startPlaces('aside', '~/.aside/u/0')).toEqual([]);
   });
 });
 
