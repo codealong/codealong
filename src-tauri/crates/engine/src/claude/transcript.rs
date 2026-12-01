@@ -519,12 +519,30 @@ fn said(v: &Value) -> bool {
     compaction_step(v) == Some(false) || v.get("type").and_then(Value::as_str) == Some("system") && str_of(v, "subtype").as_deref() == Some("turn_duration")
 }
 
+/// Claude Code's SDK inserts a synthetic assistant placeholder (`model: "<synthetic>"`,
+/// `isApiErrorMessage: false`, text `"No response requested."`) when resuming a transcript that
+/// ended on an interrupted user message, ahead of the new prompt. It isn't a reply from the agent
+/// (unlike synthetic API errors, which set `isApiErrorMessage: true`).
+pub(super) fn is_synthetic_placeholder(v: &Value) -> bool {
+    if v.get("type").and_then(Value::as_str) != Some("assistant")
+        || v.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true)
+        || v.pointer("/message/model").and_then(Value::as_str) != Some("<synthetic>")
+    {
+        return false;
+    }
+    v.pointer("/message/content").and_then(Value::as_array).is_some_and(|parts| {
+        parts.len() == 1
+            && parts[0].get("type").and_then(Value::as_str) == Some("text")
+            && parts[0].get("text").and_then(Value::as_str).map(str::trim) == Some("No response requested.")
+    })
+}
+
 /// What a line says of a compaction (`TranscriptInfo::compacted`): Some(true) for its boundary,
 /// Some(false) for a reply or a message, which come only once it's over, None for the rest. After
 /// the boundary come the summary (a `user` line with `isCompactSummary`), the files, listings and
 /// hook output it attaches again, and with an idle one a `system` / `informational` notice.
 fn compaction_step(v: &Value) -> Option<bool> {
-    if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+    if v.get("isSidechain").and_then(Value::as_bool) == Some(true) || is_synthetic_placeholder(v) {
         return None;
     }
     match v.get("type").and_then(Value::as_str)? {
@@ -575,6 +593,9 @@ pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) 
     let open_tools = &mut state.open_tools;
     for line in tail.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        if is_synthetic_placeholder(&v) {
+            continue;
+        }
         info.flagged |= flagged(&v);
         let kind = v.get("type").and_then(Value::as_str);
         let ts = str_of(&v, "timestamp").as_deref().and_then(parse_rfc3339_ms);
@@ -3242,5 +3263,15 @@ pub(super) mod tests {
         assert_eq!(token_use(refused.as_bytes(), &mut st), None);
         let you = r#"{"type":"user","message":{"role":"user","content":"what's the \"usage\"?"}}"#;
         assert_eq!(token_use(you.as_bytes(), &mut st), None);
+    }
+
+    #[test]
+    fn synthetic_no_response_requested_placeholder_does_not_overwrite_excerpt_or_activity() {
+        let reply = r#"{"type":"assistant","timestamp":"2026-11-25T23:08:46.000Z","message":{"model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"Audit done."}]}}"#;
+        let placeholder = r#"{"type":"assistant","timestamp":"2026-12-01T18:33:54.918Z","isApiErrorMessage":false,"message":{"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}}"#;
+        let info = parse_lines(HEAD, &format!("{reply}\n{placeholder}\n"));
+        assert_eq!(info.last_text.as_deref(), Some("Audit done."));
+        assert_eq!(info.last_ts, parse_rfc3339_ms("2026-11-25T23:08:46.000Z").unwrap());
+        assert_eq!(info.ended_at, parse_rfc3339_ms("2026-11-25T23:08:46.000Z"));
     }
 }

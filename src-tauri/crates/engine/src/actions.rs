@@ -2004,7 +2004,7 @@ fn end(engine: &Handle, s: &crate::model::Session, account: &config::AccountCfg,
             Ok(false) => Ended { what: None, note: None, left_worktree: codealong_tree },
             Err(e) => Ended::said(None, Some(format!("Its session didn't close: {}", words(e)))),
         },
-        Ending::Turn => match stopping(s, who, || adapter.interrupt(&ctx, s)) {
+        Ending::Turn => match stopping(s, who, || if acp::hosts(&s.key) { acp::cancel_and_wait(&s.key).map(|()| String::new()) } else { adapter.interrupt(&ctx, s) }) {
             Ok(_) => Ended::said(Some("its turn is stopped".into()), None),
             Err(e) => Ended::said(None, Some(format!("Its turn didn't stop: {}", words(e)))),
         },
