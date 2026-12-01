@@ -27,22 +27,27 @@ use crate::{editors, procs};
 
 /// What a window asks to open.
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrFileAsk"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Ask {
     /// The PR, `owner/name#number`.
     pub pr: String,
     pub path: String,
     /// Its path before a rename.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub previous: Option<String>,
     /// GitHub's word for what the PR did to it: `added`, `removed`, `renamed`, `modified`…
     pub status: String,
     /// `diff`, or `file`.
     pub how: String,
     /// The line a file opens at.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub line: Option<u64>,
     /// The commit a diff's side before is read at in place of the merge base: the one your last
     /// review was of, where Changes shows what changed since (`path`, `previous` and `status` are
     /// then the comparison's, so a file the PR added before it reads as there).
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub since: Option<String>,
 }
 

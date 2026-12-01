@@ -79,7 +79,7 @@ export async function finishSetup(): Promise<void> {
  *  returns the folders picked as config.toml writes them (`~` for home); empty when cancelled. */
 export async function pickFolders(): Promise<string[]> {
   if (!inTauri) return [];
-  return (await appCall<string[] | null>('pick_folders')) ?? [];
+  return (await appCall('pick_folders')) ?? [];
 }
 
 /** Calls `cb` when the app menu's Set up Codealong… asks the main window for the wizard. */
@@ -145,7 +145,7 @@ export async function saveConfigText(text: string): Promise<void> {
 /** Where automatic updates stand; `null` outside the app. */
 export async function updateStatus(): Promise<UpdateView | null> {
   if (!inTauri) return null;
-  return appCall<UpdateView>('update_status');
+  return appCall('update_status');
 }
 
 /** Looks for a newer release now; `onUpdateStatus` hears how it goes. */
@@ -161,27 +161,27 @@ export async function restartToUpdate(): Promise<void> {
 /** Whether the app opens when you log in, as the system has it; `null` outside the app. */
 export async function openAtLogin(): Promise<AtLogin | null> {
   if (!inTauri) return null;
-  return appCall<AtLogin>('open_at_login');
+  return appCall('open_at_login');
 }
 
 /** Has the app open when you log in, or not; how it stands after. */
 export async function setOpenAtLogin(on: boolean): Promise<AtLogin> {
   if (!inTauri) throw new Error('Opening at login needs the app.');
-  return appCall<AtLogin>('set_open_at_login', { on });
+  return appCall('set_open_at_login', { on });
 }
 
 /** Whether a terminal's app is kept awake behind other windows, as the system has it (os/naps.rs);
  *  `null` for one macOS doesn't nap (tmux, or off macOS), or outside the app. */
 export async function terminalAwake(terminal: string): Promise<boolean | null> {
   if (!inTauri) return null;
-  return appCall<boolean | null>('terminal_awake', { terminal });
+  return appCall('terminal_awake', { terminal });
 }
 
 /** Keeps a terminal's app awake behind other windows, or lets macOS nap it again, from the next
  *  time it opens; how it stands after. */
 export async function setTerminalAwake(terminal: string, awake: boolean): Promise<boolean | null> {
   if (!inTauri) throw new Error('Keeping a terminal awake needs the app.');
-  return appCall<boolean | null>('set_terminal_awake', { terminal, awake });
+  return appCall('set_terminal_awake', { terminal, awake });
 }
 
 /** Calls `cb` whenever where updates stand changes, and `listening` once it hears them, so a
@@ -290,7 +290,7 @@ export async function setTheme(theme: Theme): Promise<void> {
 /** Chrome and Aside Browser profiles, in picker order with `[apps] browser`'s first. */
 export async function chromeProfiles(): Promise<ChromeProfile[]> {
   if (!inTauri) return [];
-  return appCall<ChromeProfile[]>('chrome_profiles');
+  return appCall('chrome_profiles');
 }
 
 /** Opens a web link in a Chrome or Aside Browser profile, by its folder. */

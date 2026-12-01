@@ -1575,6 +1575,7 @@ pub fn edit_file(id: &str, path: &Path, line: Option<u64>) -> Result<()> {
 
 /// What a path a conversation names is on this Mac.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum PathKind {
     File,

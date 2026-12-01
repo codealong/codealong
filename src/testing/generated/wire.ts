@@ -469,6 +469,20 @@ export type AsideProfile = { id: number, name: string, email: string | null, };
 
 export type AskView = { key: string, short: string, name: string, code: string, };
 
+export type AtLogin = "off" | "on" | "approve";
+
+export type Attachment = { kind: AttachmentKind, 
+/**
+ * How text refers to it: `images/<hash>.<ext>` or `files/<hash>/<name>`.
+ */
+path: string, 
+/**
+ * The file's own name, to show.
+ */
+name: string, };
+
+export type AttachmentKind = "image" | "file";
+
 export type AutoReview = { stage: ReviewStage, 
 /**
  * The commit it reviews, as GitHub names it.
@@ -1672,6 +1686,8 @@ locale?: string | null,
  */
 installed: boolean, };
 
+export type EditorIcon = { id: string, size: number, rgba: Array<number>, };
+
 export type Emblem = { 
 /**
  * The emoji, when it's one, or when it has one beside its picture, shown in place of a
@@ -2668,6 +2684,8 @@ export type LoadLevel = "calm" | "busy" | "strained";
 
 export type LogoStatus = "error" | "needs" | "unread" | "working" | "idle";
 
+export type MarkdownRead = { "kind": "text", text: string, } | { "kind": "asksFirst" };
+
 export type Mcp = { account: string, 
 /**
  * Connectors first, then its settings' servers, then its plugins', each once.
@@ -2833,6 +2851,8 @@ series?: string,
  * which has when it started and no end to go by.
  */
 unplanned: boolean, };
+
+export type MenuPosition = { "Logical": { x: number, y: number, } } | { "Physical": { x: number, y: number, } };
 
 export type Merge = "clean" | "conflicts" | "behind" | "blocked" | "unstable" | "unknown";
 
@@ -3140,7 +3160,25 @@ drafts: boolean, };
 
 export type OwnReviewsPatch = { auto?: boolean | null, account?: string | null, model?: string | null, effort?: string | null, other_harness?: boolean | null, prompt?: string | null, send?: boolean | null, send_comments?: boolean | null, max_rounds?: number | null, drafts?: boolean | null, };
 
+export type PageRect = { x: number, y: number, w: number, h: number, };
+
+export type PageScroller = { 
+/**
+ * Its first class name, to say which list it is.
+ */
+name: string, top: number, 
+/**
+ * Its content's height (`scrollHeight`) and the box it shows it in.
+ */
+height: number, viewW: number, viewH: number, 
+/**
+ * Its last scroll positions, newest last, each with how long ago.
+ */
+recent?: Array<string>, };
+
 export type PartState = "reviewing" | "done" | "skipped" | "failed";
+
+export type PathKind = "file" | "folder";
 
 export type PeekOpen = { id: number, lane: Lane, session: Session, terminal: string, 
 /**
@@ -3368,6 +3406,29 @@ disabled: boolean,
  */
 from: string | null, };
 
+export type PointerProbe = { 
+/**
+ * Where the page has the pointer: its last pointer event's, in CSS pixels.
+ */
+x: number, y: number, 
+/**
+ * How long ago that event was made, by macOS's clock, in ms: a page behind on its events
+ * has the pointer where it was.
+ */
+age: number, 
+/**
+ * The page's zoom: points per CSS pixel.
+ */
+zoom: number, 
+/**
+ * What the page finds at the pointer: a row's name, or the element.
+ */
+under: string, 
+/**
+ * The lists that hold it, innermost first.
+ */
+scrollers: Array<PageScroller>, };
+
 export type Pr = { number: number, title: string, url: string, state: PrState, checks: Checks, merge: Merge, updatedAt: number, mergedAt: number | null, closedAt: number | null, 
 /**
  * It's approved, but by approvals of an earlier commit than the one it's at, which GitHub
@@ -3376,9 +3437,39 @@ export type Pr = { number: number, title: string, url: string, state: PrState, c
  */
 staleApproval?: StaleApproval | null, };
 
+export type PrAt = { pr: PrItem, lanes: Array<Lane>, apps: AppNames, };
+
 export type PrAutoMerge = { method: PrMethod | null, by: string | null, at: number | null, };
 
 export type PrCommentIn = { id: string, author: string, body: string, path: string | null, };
+
+export type PrFileAsk = { 
+/**
+ * The PR, `owner/name#number`.
+ */
+pr: string, path: string, 
+/**
+ * Its path before a rename.
+ */
+previous?: string | null, 
+/**
+ * GitHub's word for what the PR did to it: `added`, `removed`, `renamed`, `modified`…
+ */
+status: string, 
+/**
+ * `diff`, or `file`.
+ */
+how: string, 
+/**
+ * The line a file opens at.
+ */
+line?: number | null, 
+/**
+ * The commit a diff's side before is read at in place of the merge base: the one your last
+ * review was of, where Changes shows what changed since (`path`, `previous` and `status` are
+ * then the comparison's, so a file the PR added before it reads as there).
+ */
+since?: string | null, };
 
 export type PrItem = { 
 /**
@@ -4477,6 +4568,8 @@ machine?: string, };
 
 export type ScheduleRunsOn = { "kind": "this" } | { "kind": "one", prefer?: string, } | { "kind": "every" };
 
+export type ScheduleTimes = { words: string, next: Array<number>, problem?: string, };
+
 export type ScheduleTo = "new" | "thread" | "session";
 
 export type ScheduleWatchMode = "lines" | "value";
@@ -4541,6 +4634,8 @@ files: Array<string>,
  * What the agent said with them.
  */
 caption?: string | null, };
+
+export type SentState = "here" | "asksFirst" | "gone";
 
 export type Session = { 
 /**
@@ -4931,6 +5026,8 @@ emblem?: Emblem | null,
  * Empty when there is no recent peer chatter, and from Macs before 2026-11-24.
  */
 peers?: Array<PeerTalk>, };
+
+export type SessionAt = { lane: Lane, session: Session, apps: AppNames, };
 
 export type SessionInsight = { 
 /**
@@ -5948,6 +6045,54 @@ skipped: Array<string>,
  */
 offers: RepoCfg, };
 
+export type TerminalCaret = { x: number, y: number, 
+/**
+ * "block", "bar", "underline" or "hollow".
+ */
+shape: string, blink: boolean, color?: number, 
+/**
+ * A password is being typed (the terminal's echo is off).
+ */
+password: boolean, };
+
+export type TerminalFrame = { 
+/**
+ * The terminal's id.
+ */
+id: string, 
+/**
+ * Counts up with every frame of the terminal: a window that misses one asks for the whole.
+ */
+seq: number, cols: number, rows: number, 
+/**
+ * Every row is here: a window starts from it rather than from what it showed.
+ */
+full: boolean, 
+/**
+ * The rows that changed. A window clears each to the background and draws its runs.
+ */
+lines: Array<TerminalLine>, 
+/**
+ * The looks the runs name, by index.
+ */
+looks: Array<TerminalLook>, 
+/**
+ * Where the cursor shows, when it does.
+ */
+cursor: TerminalCaret | null, 
+/**
+ * The default colors, as 0xRRGGBB.
+ */
+fg: number, bg: number, 
+/**
+ * Where the view is in the scrollback.
+ */
+scroll: TerminalScroll, 
+/**
+ * The program asks for the mouse: clicks and the wheel go to it (Shift selects anyway).
+ */
+mouse: boolean, };
+
 export type TerminalGlance = { id: string, 
 /**
  * The session it's for.
@@ -6025,6 +6170,18 @@ export type TerminalInput = { "kind": "key", code: string, text?: string | null,
  * (on AZERTY the key that is Q on a US keyboard gives a): what Ctrl and a letter go by.
  */
 unshifted?: string | null, mods: Mods4, action?: KeyAction, } | { "kind": "text", text: string, } | { "kind": "mouse", action: MouseAction, button?: MouseButton | null, x: number, y: number, mods: Mods4, } | { "kind": "wheel", rows: number, x: number, y: number, mods: Mods4, } | { "kind": "focus", on: boolean, } | { "kind": "scroll", to: ScrollTo, } | { "kind": "select", all: boolean, };
+
+export type TerminalLine = { y: number, runs: Array<TerminalRun>, };
+
+export type TerminalLook = { f?: number, b?: number, 
+/**
+ * The underline's own color, when it has one.
+ */
+u?: number, a?: number, };
+
+export type TerminalRun = { x: number, l: number, c: Array<string>, };
+
+export type TerminalScroll = { total: number, offset: number, len: number, };
 
 export type TerminalSize = { cols: number, rows: number, cellWidth: number, cellHeight: number, };
 

@@ -37,7 +37,7 @@ export async function sessionPutBack(key: string, reveal: Reveal | null = null):
 /** The sessions kept in windows of their own. */
 export async function sessionWindows(): Promise<string[]> {
   if (!inTauri) return [];
-  return appCall<string[]>('session_windows');
+  return appCall('session_windows');
 }
 
 /** Calls `cb` with the sessions kept in windows of their own, as one pops out or closes;
@@ -60,7 +60,7 @@ export type Reveal = { kind: 'session'; laneId: string; key: string; find?: stri
  *  one (a `link` reveal), and shows what it names. */
 export async function takeOpenedLink(): Promise<string | null> {
   if (!inTauri) return null;
-  return appCall<string | null>('take_opened_link');
+  return appCall('take_opened_link');
 }
 
 /** Brings the main window forward, showing a session, worktree, PR or todo if given. */
@@ -94,19 +94,19 @@ export async function openFromBar(laneId: string, targetId: string): Promise<voi
  *  board no longer lists it. */
 export async function prAt(key: string): Promise<PrAt | null> {
   if (!inTauri) return null;
-  return (await appCall<PrAt | null>('pr_at', { key })) ?? null;
+  return (await appCall('pr_at', { key })) ?? null;
 }
 
 /** A session with its worktree and the apps, for a window without the board to build the
  *  session's menu (menus.ts). Null once the board no longer has it. */
 export async function sessionAt(key: string): Promise<{ lane: Lane; session: Session; apps: Board['apps'] } | null> {
   if (!inTauri) return null;
-  return (await appCall<{ lane: Lane; session: Session; apps: Board['apps'] } | null>('session_at', { key })) ?? null;
+  return (await appCall('session_at', { key })) ?? null;
 }
 
 /** What the floating bar shows. Outside the app it comes from ./bar-feed.json. */
 export async function getBarFeed(): Promise<BarFeed> {
-  if (inTauri) return appCall<BarFeed>('bar_feed');
+  if (inTauri) return appCall('bar_feed');
   const res = await fetch('./bar-feed.json');
   if (!res.ok) throw new Error('No bar-feed.json next to the page.');
   return (await res.json()) as BarFeed;
@@ -122,7 +122,7 @@ export function onBarFeed(cb: (feed: BarFeed) => void): () => void {
 /** What's pinned to the desktop, in the order it was pinned. */
 export async function desktopPins(): Promise<DesktopPinned[]> {
   if (!inTauri) return [];
-  return appCall<DesktopPinned[]>('desktop_pins');
+  return appCall('desktop_pins');
 }
 
 /** Calls `cb` with what's pinned whenever a card is pinned or taken off, from any window. */
@@ -164,7 +164,7 @@ export async function unpinFromDesktop(pin: DesktopPinned): Promise<void> {
 
 /** What this window's card shows; null once it's no longer pinned. */
 export async function getDesktopFeed(): Promise<DesktopFeed | null> {
-  return appCall<DesktopFeed | null>('desktop_feed');
+  return appCall('desktop_feed');
 }
 
 /** Calls `cb` with each new feed for this window's card; the engine sends one only when it changed. */
@@ -188,7 +188,7 @@ export async function desktopHover(on: boolean): Promise<void> {
 /** What the window of lines between desktop cards draws now (lineage.rs). */
 export async function getLineageFeed(): Promise<LineageFeed | null> {
   if (!inTauri) return null;
-  return appCall<LineageFeed>('lineage_feed');
+  return appCall('lineage_feed');
 }
 
 /** Calls `cb` with what the window of lines between desktop cards draws, as it changes. */
@@ -223,7 +223,7 @@ export interface BarModeView {
  *  preview says otherwise (`window.__BAR_MODE__`). */
 export async function barMode(): Promise<BarModeView> {
   if (!inTauri) return (window as { __BAR_MODE__?: BarModeView }).__BAR_MODE__ ?? { mode: 'floating', notch: null };
-  return appCall<BarModeView>('bar_mode');
+  return appCall('bar_mode');
 }
 
 /** Keeps the bar docked in the notch open, or lets it close when the pointer leaves. */
@@ -262,7 +262,7 @@ export function onNotchPointer(cb: (on: boolean) => void): () => void {
  *  Whether it started: only a docked bar is dragged. */
 export async function notchDrag(dx: number): Promise<boolean> {
   if (!inTauri) return false;
-  return appCall<boolean>('notch_drag', { dx });
+  return appCall('notch_drag', { dx });
 }
 
 /** Calls `cb` once a drag of the notch is over, docked on the screen it was let go on. */
@@ -377,7 +377,7 @@ export async function keepSession(): Promise<void> {
 
 /** The session this window keeps on the desktop; null once it's no longer kept. */
 export async function keptSession(): Promise<string | null> {
-  return appCall<string | null>('kept_session');
+  return appCall('kept_session');
 }
 
 /** A kept session's page has laid it out: time to show its window. */
@@ -548,7 +548,7 @@ export async function showWaiting(context: WaitingOpen = {}): Promise<void> {
 /** What the latest open of the waiting window asked for, for its page as it comes up. */
 export async function waitingAsked(): Promise<WaitingOpen | null> {
   if (!inTauri) return null;
-  return appCall<WaitingOpen | null>('waiting_asked');
+  return appCall('waiting_asked');
 }
 
 /** Calls `cb` as the waiting window is brought up again, with what for. */
@@ -587,7 +587,7 @@ export function onQuickStart(cb: (event: QuickStart) => void): () => void {
 export async function quickShortcut(which: ShortcutStatus['which'] = 'quick'): Promise<ShortcutStatus> {
   const preview: ShortcutStatus = { which, shortcut: { quick: 'Option+Cmd+/', chat: "Option+Cmd+'", waiting: 'Option+Cmd+.', improve: 'Option+Cmd+,', main: 'Option+Cmd+;', talk: 'Option+Cmd+[', talkorchestrator: 'Option+Cmd+]', listen: 'Option+Cmd+=' }[which], error: null };
   if (!inTauri) return preview;
-  return (await appCall<ShortcutStatus | null>('quick_shortcut', { which })) ?? preview;
+  return (await appCall('quick_shortcut', { which })) ?? preview;
 }
 
 /** Turns the shortcuts off while Settings records a new one, and back on. */

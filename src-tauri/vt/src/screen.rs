@@ -55,6 +55,8 @@ const HOLD_MAX: Duration = Duration::from_secs(1);
 
 /// A screen as the windows draw it, or what changed of it since the last.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalFrame"))]
 #[serde(rename_all = "camelCase")]
 pub struct Frame {
     /// The terminal's id.
@@ -82,6 +84,8 @@ pub struct Frame {
 
 /// A row's cells that aren't blank, in runs drawn alike.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalLine"))]
 pub struct Line {
     pub y: u16,
     pub runs: Vec<Run>,
@@ -91,6 +95,8 @@ pub struct Line {
 /// for a blank one and "" for the second half of a wide character before it, or a wide one
 /// wrapped to the next line, neither of which is drawn.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalRun"))]
 pub struct Run {
     pub x: u16,
     #[serde(rename = "l")]
@@ -101,15 +107,21 @@ pub struct Run {
 
 /// How cells are drawn: colors as 0xRRGGBB (None for the default), and `flags` (`BOLD`…).
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalLook"))]
 pub struct Look {
     #[serde(rename = "f", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub fg: Option<u32>,
     #[serde(rename = "b", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub bg: Option<u32>,
     /// The underline's own color, when it has one.
     #[serde(rename = "u", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub ul: Option<u32>,
     #[serde(rename = "a", skip_serializing_if = "is_zero")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u16>", optional))]
     pub flags: u16,
 }
 
@@ -130,6 +142,8 @@ pub const UNDERLINE_SHIFT: u16 = 8;
 
 /// The cursor, where it shows.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalCaret"))]
 #[serde(rename_all = "camelCase")]
 pub struct Caret {
     pub x: u16,
@@ -138,6 +152,7 @@ pub struct Caret {
     pub shape: &'static str,
     pub blink: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub color: Option<u32>,
     /// A password is being typed (the terminal's echo is off).
     pub password: bool,
@@ -145,6 +160,8 @@ pub struct Caret {
 
 /// Where the view is in the scrollback, in rows: `offset` from the top of `total`, `len` shown.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalScroll"))]
 pub struct Scroll {
     pub total: u64,
     pub offset: u64,

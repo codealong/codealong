@@ -126,6 +126,7 @@ fn others() -> Vec<Pair> {
         of!(codealong_engine::archived: ArchivedEntry, ArchivedQuery, ArchivedPage),
         of!(crate::schedules: Schedule),
         of!(crate::ledger: JevReport, JevUsed, SessionSpent, Spent),
+        vec![pair::<codealong_engine::terminals::Frame>("TerminalFrame")],
         vec![
             pair::<crate::experiments::report::Report>("ExperimentReport"),
             pair::<crate::experiments::report::RunView>("ExperimentRunView"),
@@ -274,7 +275,7 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
         ("side-windows", "Array<string>".to_string()),
         ("talk", collector.collect::<crate::dictation::Talk>()),
         ("talked", collector.collect::<crate::dictation::Talked>()),
-        ("terminal-frame", "unknown".to_string()),
+        ("terminal-frame", collector.collect::<codealong_engine::terminals::Frame>()),
         ("terminal-windows", "Array<string>".to_string()),
         ("toast", "string".to_string()),
         ("update-status", collector.collect::<crate::updates::View>()),
@@ -298,6 +299,8 @@ fn generate() -> (String, String, String) {
     let collected: Vec<(&Pair, String)> = pairs.iter().map(|p| (p, (p.collect)(&mut collector))).collect();
     let mut server_calls = crate::calls::manifest(&cfg, &mut collector);
     server_calls.sort_by_key(|c| c.name);
+    let mut app_cmds = crate::app_commands::manifest(&cfg, &mut collector);
+    app_cmds.sort_by_key(|c| c.name);
     let events = app_events(&mut collector);
 
     let mut wire = String::from(
@@ -328,13 +331,26 @@ fn generate() -> (String, String, String) {
         };
         cmd_body.push_str(&format!("  {}: {{ args: {args}; result: {} }};\n", call.name, call.result));
     }
-    cmd_body.push_str("}\n\nexport type ServerCommandName = keyof ServerCommands;\n\nexport type AppCommandName =\n");
-    let mut app_names: Vec<&str> = crate::APP_COMMANDS.to_vec();
-    app_names.sort_unstable();
-    for name in app_names {
-        cmd_body.push_str(&format!("  | {}\n", literal(name)));
+    cmd_body.push_str("}\n\nexport type ServerCommandName = keyof ServerCommands;\n\nexport interface AppCommands {\n");
+    for cmd in &app_cmds {
+        let args = if cmd.raw_bytes {
+            "Uint8Array".to_string()
+        } else if cmd.args.is_empty() {
+            "Record<string, never>".to_string()
+        } else {
+            let fields: Vec<String> = cmd
+                .args
+                .iter()
+                .map(|(arg, ty, optional)| {
+                    let q = if *optional { "?" } else { "" };
+                    format!("{}{q}: {ty}", camel(arg))
+                })
+                .collect();
+            format!("{{ {} }}", fields.join("; "))
+        };
+        cmd_body.push_str(&format!("  {}: {{ args: {args}; result: {} }};\n", cmd.name, cmd.result));
     }
-    cmd_body.push_str(";\n\nexport type CommandName = ServerCommandName | AppCommandName;\n\nexport interface AppEvents {\n");
+    cmd_body.push_str("}\n\nexport type AppCommandName = keyof AppCommands;\n\nexport type CommandName = ServerCommandName | AppCommandName;\n\nexport interface AppEvents {\n");
     for (name, ty) in &events {
         cmd_body.push_str(&format!("  {}: {ty};\n", literal(name)));
     }

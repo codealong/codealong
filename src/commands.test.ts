@@ -5,7 +5,7 @@
 // as a rejected call in the running app, or as a command nobody can reach. This reads the files as
 // text and checks that they name the same commands.
 import { describe, expect, it } from 'vitest';
-import lib from '../src-tauri/src/lib.rs?raw';
+import appCmds from '../src-tauri/src/app_commands.rs?raw';
 import calls from '../src-tauri/crates/engine/src/calls.rs?raw';
 
 // src/api/ is the only place that calls the engine; every source file is read anyway, so a call
@@ -48,7 +48,7 @@ function invoked(text: string): { names: string[]; unnamed: number[] } {
 }
 
 describe('the commands the window invokes', () => {
-  const handlers = new Set([...appCommands(lib), ...serverCalls(calls)]);
+  const handlers = new Set([...appCommands(appCmds), ...serverCalls(calls)]);
   const callers = new Map<string, string>();
   // The server's calls the app makes itself, which no window invokes (an image from another
   // device, the terminal tab of a session a window shows, improve.rs).

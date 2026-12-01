@@ -315,6 +315,11 @@ export type Spent = [
   Holds<SameShape<Wire.Spent, Types.Spent>>,
 ];
 
+export type Frame = [
+  Holds<SameNames<Names<Wire.TerminalFrame>, Names<Types.TerminalFrame>>>,
+  Holds<SameShape<Wire.TerminalFrame, Types.TerminalFrame>>,
+];
+
 export type Report = [
   Holds<SameNames<Names<Wire.ExperimentReport>, Names<Types.ExperimentReport>>>,
   Holds<SameShape<Wire.ExperimentReport, Types.ExperimentReport>>,

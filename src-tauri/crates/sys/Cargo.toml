@@ -16,6 +16,7 @@ doctest = false
 # `geometry::shadow_reach`, `store::test_dir` and `os::files::set_modified` stay active when those
 # crates run `cargo test`, while compiling out of production builds.
 in-tests = []
+ts-bindings = ["dep:ts-rs"]
 
 [dependencies]
 anyhow = "1"
@@ -27,6 +28,7 @@ plist = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
+ts-rs = { version = "12.0.1", optional = true, features = ["serde-json-impl", "no-serde-warnings"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

@@ -26,6 +26,7 @@ use crate::{os, perf};
 
 /// A list on the page under the pointer: what it is and how far it's scrolled, in CSS pixels.
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PageScroller {
     /// Its first class name, to say which list it is.
@@ -37,11 +38,14 @@ pub struct PageScroller {
     pub view_h: f64,
     /// Its last scroll positions, newest last, each with how long ago.
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     pub recent: Vec<String>,
 }
 
 /// What a page reports when the pointer comes to rest over it.
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "PointerProbe"))]
 #[serde(rename_all = "camelCase")]
 pub struct PageProbe {
     /// Where the page has the pointer: its last pointer event's, in CSS pixels.

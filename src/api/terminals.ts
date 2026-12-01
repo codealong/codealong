@@ -62,7 +62,7 @@ export async function terminalPutBack(id: string): Promise<void> {
 /** The terminals that have windows of their own. */
 export async function terminalWindows(): Promise<string[]> {
   if (!inTauri) return [];
-  return appCall<string[]>('terminal_windows');
+  return appCall('terminal_windows');
 }
 
 /** Calls `cb` with the terminals that have windows of their own, as that changes. */
@@ -73,7 +73,7 @@ export function onTerminalWindows(cb: (ids: string[]) => void): () => void {
 /** The terminal a kept window shows, for its page. */
 export async function keptTerminal(): Promise<string | null> {
   if (!inTauri) return null;
-  return appCall<string | null>('kept_terminal');
+  return appCall('kept_terminal');
 }
 
 /** Everything a terminal holds as text, scrollback included. */
