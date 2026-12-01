@@ -39,6 +39,7 @@ import { PreviewDialog } from './ui/PreviewBits';
 import { RenameDialog } from './ui/RenameDialog';
 import { SnoozeDialog } from './ui/SnoozeDialog';
 import { useMergeDone } from './ui/MergeDone';
+import { focusAtEnd } from './ui/focusTrap';
 import { useDoneHelpers } from './ui/DoneHelpers';
 import { Button, cx, Icon, Tabs } from './ui/primitives';
 import { ALL_PROJECTS, ProjectSwitcher } from './ui/ProjectSwitcher';
@@ -1194,13 +1195,7 @@ export function App() {
   // once the click has given the list the keyboard, as a press does. The list's chords work from
   // the box too (`listChord`), and Escape in the box gives the list the keyboard back.
   const listRef = useRef<HTMLDivElement>(null);
-  const focusBox = () =>
-    window.setTimeout(() => {
-      const el = document.querySelector<HTMLTextAreaElement>('.ca-sessinsp .ca-composer textarea');
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
-    });
+  const focusBox = () => window.setTimeout(() => focusAtEnd('.ca-sessinsp .ca-composer textarea'));
 
   // Back and forward through the sessions you looked at (history.ts): the one whose conversation
   // the panel shows, in Sessions, under a schedule, or as the canvas's selected card. One a PR's or
