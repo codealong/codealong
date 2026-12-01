@@ -448,6 +448,51 @@ describe('the engine', { timeout: 300_000 }, () => {
     const found = inEngine(/(?:#\[\s*cfg\s*\(|cfg!\s*\()[^)]*\b(?:unix|windows|target_os|target_family)\b/g, (file) => /\/os\//.test(file));
     expect(drift(found, {}, 'Move platform-specific code into `os/` or branch on `crate::os::current()` so every OS path compiles and tests everywhere.')).toEqual([]);
   });
+
+  it('keeps crate::<harness>:: references inside harness modules', () => {
+    // Calling directly into a harness submodule bypasses `harness::Adapter` and blocks splitting
+    // harnesses into their own crate. Existing sites are pinned so they only burn down.
+    const allowed: Record<string, number> = {
+      'src-tauri/crates/engine/src/chrome.rs': 2,
+      'src-tauri/crates/engine/src/cli.rs': 11,
+      'src-tauri/crates/engine/src/config.rs': 2,
+      'src-tauri/crates/engine/src/detect.rs': 1,
+      'src-tauri/crates/engine/src/engine/records.rs': 4,
+      'src-tauri/crates/engine/src/engine/sessions.rs': 2,
+      'src-tauri/crates/engine/src/install.rs': 1,
+      'src-tauri/crates/engine/src/server.rs': 8,
+      'src-tauri/src/quick.rs': 2,
+    };
+    const found = inEngine(/\bcrate::(?:claude|codex|cursor|antigravity|opencode|aside)\b/g, harnesses);
+    expect(drift(found, allowed, 'Route through `crate::harness::Adapter` instead of importing a harness module directly (`crate::<harness>::`).')).toEqual([]);
+  });
+
+  it('keeps engine core layers (model -> config -> board -> harness) free of new upward edges', () => {
+    // Core layering target: `model` (0) -> `config` (1) -> `board` (2) -> `harness` (3).
+    // Upward references (`fromLayer < toLayer`) form the engine's SCC and are pinned so no new
+    // cycle edges are added while the remaining ones are severed.
+    const rank: Record<string, number> = { model: 0, config: 1, board: 2, harness: 3 };
+    const found: Record<string, number> = {};
+    for (const [path, text] of Object.entries(engine)) {
+      const file = named(path);
+      const m = /^src-tauri\/crates\/engine\/src\/(model|config|board|harness)(?:\.rs|\/)/.exec(file);
+      if (!m) continue;
+      const from = m[1];
+      const code = rustRead(untested(text), false);
+      for (const hit of code.matchAll(/\bcrate::(model|config|board|harness)\b/g)) {
+        const to = hit[1];
+        if (rank[from] < rank[to]) {
+          const edge = `${from} -> ${to}`;
+          found[edge] = (found[edge] ?? 0) + 1;
+        }
+      }
+    }
+    const allowed: Record<string, number> = {
+      'board -> harness': 2,
+      'config -> harness': 1,
+    };
+    expect(drift(found, allowed, 'Core engine layers flow downward only (`model` <- `config` <- `board` <- `harness`): move shared types down or pass callbacks/traits instead of adding an upward edge.')).toEqual([]);
+  });
 });
 
 describe('no source file outgrows what one reading can hold', { timeout: 300_000 }, () => {
