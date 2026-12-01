@@ -15,6 +15,20 @@ use crate::util::{self, expand, now_ms, tilde, truncate};
 
 use super::*;
 
+#[derive(Args, Debug)]
+pub(super) struct HygieneArgs {
+    /// How long a session, or a worktree's sessions, must have been quiet for what's left of them to go: 90m, 24h (the default), 3d.
+    #[arg(long, visible_alias = "kill-after", default_value = "24h")]
+    pub(super) after: String,
+    /// End what it lists, and log each.
+    #[arg(long)]
+    pub(super) kill: bool,
+    /// Where --kill logs what it ended, a line each; kills.log in Codealong's logs (~/Library/Logs/Codealong, or ~/.local/state/codealong on Linux) unless given.
+    #[arg(long, value_name = "FILE")]
+    pub(super) log: Option<String>,
+}
+
+
 // ---- hygiene ----
 
 #[derive(Serialize)]

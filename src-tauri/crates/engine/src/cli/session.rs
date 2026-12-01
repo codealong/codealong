@@ -24,7 +24,7 @@ use crate::config::AccountCfg;
 use crate::insights;
 use crate::model::{Lane, Session, Status};
 use crate::search;
-use crate::server::{self, Request};
+use crate::server;
 use crate::todos::Todo;
 use crate::util::{now_ms, one_line, tilde, truncate};
 
@@ -249,11 +249,7 @@ pub(super) fn close_idle(c: &mut Client, after: &str, archive: bool, dry_run: bo
         bail!("--archive needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
     let plan: idle::Plan = match via_app {
-        true => match server::ask(&Request::IdleSessions { after_ms, archive }) {
-            Some(Ok(v)) => serde_json::from_value(v).context("reading the app's reply")?,
-            Some(Err(e)) => bail!("{e}"),
-            None => bail!("The app stopped answering."),
-        },
+        true => call_typed("idle_sessions", json!({ "afterMs": after_ms, "archive": archive }))?,
         false => idle::plan_now(c.board()?, after_ms, false),
     };
     let now = now_ms();
@@ -279,11 +275,7 @@ pub(super) fn close_idle(c: &mut Client, after: &str, archive: bool, dry_run: bo
     let keys: Vec<String> = plan.close.iter().map(|i| i.key.clone()).collect();
     let closed = match (keys.is_empty(), via_app) {
         (true, _) => Vec::new(),
-        (false, true) => match server::ask(&Request::CloseIdle { keys, after_ms, archive }) {
-            Some(Ok(v)) => serde_json::from_value(v).context("reading the app's reply")?,
-            Some(Err(e)) => bail!("{e}"),
-            None => bail!("The app stopped answering."),
-        },
+        (false, true) => call_typed("close_idle_sessions", json!({ "keys": keys, "afterMs": after_ms, "archive": archive }))?,
         (false, false) => {
             let cfg = c.cfg()?.clone();
             idle::close(c.board()?, &cfg, &keys, after_ms, None)

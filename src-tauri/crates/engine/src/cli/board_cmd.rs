@@ -25,6 +25,229 @@ use crate::util::{now_ms, truncate};
 
 use super::*;
 
+#[derive(Subcommand, Debug)]
+pub(super) enum BoardCmd {
+    /// A project's boards as they were made, each with its id, its name, what its rule takes in, and how many cards were added and taken off by hand. With --project all, every project's boards after its own, as the app lists them under All projects.
+    List(BoardAt),
+    /// Make a board. Given no rule options it holds only what's added (`board add`); with them, what they take in too (as `board rule` says), and with --everything, everything in the project. Its Kanban starts with the stage columns (To do, In progress, Validating, In review, Ready to merge, Done), or with --columns labels one column per label its rule names (every label, for a rule that names none) and Other, or with --columns blank one column, Inbox, to make your own beside. Prints its id.
+    New(BoardNewArgs),
+    /// What a board holds, as its user sees it: its Kanban columns, each with its cards in their order (a todo with the sessions on it, or a session on no todo the board shows), or with --as canvas its canvas's frames in reading order, each with who made it (`by`: `you` drew it, a `tidy` made it, or `arrange` did), the cards in it (`gone` once the board no longer has one) and its notes. Without a board, the one the project has.
+    Show(BoardShowArgs),
+    /// Put cards on a board by hand. They stay on it whatever its rule says, until they're taken off, and come back if they were taken off. The board shows each, however old: an archived session in Done, a helper, a todo done long ago. One outside the board's project is put on it but doesn't show there, and it says which and why (`notShown` in its JSON).
+    Add(BoardCardsArgs),
+    /// Take cards off a board. They stay off whatever its rule says, until they're added again.
+    Remove(BoardCardsArgs),
+    /// Change what comes onto a board by itself. Each option given must hold, and one holds when a card has any of what it names: --label release --stage review takes in the todos labelled release that are in review, and the sessions on them. --everything takes in everything in the project; --hand-only nothing but what's added.
+    Rule(BoardRuleArgs),
+    /// Set a board's rule and its Kanban columns from JSON, in the shape `board show --json` prints them: {"rule": {…} | null, "columns": [{"id": "next", "name": "Next", "rule": {…}, "sort": "hand", "folded": false}] | null}. A field left out stays as it is; a rule of null takes in nothing but what's added, and columns of null are the stages. A rule is {"kinds": ["worktree", "session", "todo", "pr"], "stages": ["todo", "progress", "validating", "review", "ready", "done"], "statuses": ["needs", "unread", "working"], "labels": [names or ids], "repos": ["owner/name"], "accounts": [names], "active": "1d" | "3d" | "7d" | "30d", "text": "words in the title"}, each part optional, every part given holding; {} takes in everything. A card goes in the first column whose rule takes it, else in the column it was put in by hand, else in the first column without a rule; `sort` is `hand` (as they're put), `move` (what needs your user first) or `latest`.
+    Set(BoardSetArgs),
+    /// Move a card on a board's Kanban to a column, doing what dragging it there does in the app: in a stage column a todo is marked ready for review, done, or reopened, and a session marked done; in a label column a todo gets the label; in a column of your own the card is put there. Starting a todo from To do starts a session in the app, so it's turned down here: run `codealong todo start` in the session that takes it on. --dry-run says what it would do without doing it.
+    Move(BoardMoveArgs),
+    /// Lay a board's canvas out in frames you name, by what the work is for: a goal, a release, what waits on your user. Each frame's cards go in columns by worktree, in the order you give, its note across its top, and the frames go in rows in the order you give. Frames your user drew and notes stay where they are, with what's in them, unless a frame of yours names it. The frames and notes the last arrange made are replaced; a tidy leaves them as if your user drew them, and once they rename one it's theirs. The cards no frame names go below your frames, laid out by worktree, or come off the canvas and the board with `--rest off`. A card you name that isn't on the board is put on it.
+    ///
+    /// The plan is JSON: {"frames": [{"title": "Release 0.8", "color": "blue", "note": "Two PRs open; the docs one waits on review.", "worktrees": ["~/src/app-release"], "sessions": ["claude:claude2:<uuid>"], "todos": ["t-abc"], "prs": ["acme/app#12"]}]}. A frame has a title and at least one card or a note; color is optional (gray, red, pink, purple, indigo, blue, teal, green). Name a worktree by its path, a session by its key or id, a todo by its id, a PR by its URL or owner/name#number; ids take a unique prefix. A worktree you list heads its sessions' column. A card named twice goes in the first frame that names it; one the board's project doesn't have is left out and listed under `missing`. Prints each frame made with how many cards it holds (`frames`, with each frame's id) and how many other cards went below or came off (`rest`).
+    Arrange(BoardArrangeArgs),
+    /// Bring Codealong's main window forward on a board, as Kanban, or with --as canvas as Canvas.
+    Open(BoardShowArgs),
+    /// Rename a board.
+    Rename {
+        board: String,
+        #[arg(allow_hyphen_values = true)]
+        name: String,
+        #[command(flatten)]
+        at: BoardAt,
+    },
+    /// Move a board to another project, or with `all` to All projects. It shows that project's work from then on, and keeps what it has by hand: it says which of those cards won't show there (`notShown` in its JSON).
+    Project {
+        board: String,
+        /// The project to move it to, as the app names it, or `all`.
+        #[arg(allow_hyphen_values = true)]
+        to: String,
+        #[command(flatten)]
+        at: BoardAt,
+    },
+    /// Delete a board, and its canvas. What was on it stays as it is everywhere else.
+    Delete {
+        board: String,
+        #[command(flatten)]
+        at: BoardAt,
+    },
+}
+
+#[derive(Args, Debug, Default, Clone)]
+pub(super) struct BoardAt {
+    /// The project, as the app names it, or `all` for All projects. Without it, the project of the worktree the current folder is in.
+    #[arg(long)]
+    pub(super) project: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BoardNewArgs {
+    #[arg(allow_hyphen_values = true)]
+    pub(super) name: String,
+    #[command(flatten)]
+    pub(super) at: BoardAt,
+    #[command(flatten)]
+    pub(super) rule: RuleArgs,
+    /// The Kanban columns it starts with.
+    #[arg(long, value_enum, default_value_t = ColumnsPreset::Stages)]
+    pub(super) columns: ColumnsPreset,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(super) enum ColumnsPreset {
+    /// To do, In progress, Validating, In review, Ready to merge and Done, which follow the work.
+    Stages,
+    /// One column per label, and Other.
+    Labels,
+    /// One column, Inbox.
+    Blank,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BoardShowArgs {
+    /// The board: its id or its name. Without it, the one board the project has.
+    pub(super) board: Option<String>,
+    #[command(flatten)]
+    pub(super) at: BoardAt,
+    /// As Kanban or as Canvas.
+    #[arg(long = "as", value_enum, default_value_t = boards::Layout::Kanban)]
+    pub(super) layout: boards::Layout,
+}
+
+/// Cards, as the command names them. Each option takes any number.
+#[derive(Args, Debug, Default)]
+pub(super) struct CardArgs {
+    /// A todo's id, or a unique start of it.
+    #[arg(long = "todo")]
+    pub(super) todos: Vec<String>,
+    /// A session's key or id, a unique start of its id, or `me`.
+    #[arg(long = "session")]
+    pub(super) sessions: Vec<String>,
+    /// A worktree's folder, or `.` for the one the current folder is in.
+    #[arg(long = "worktree")]
+    pub(super) worktrees: Vec<String>,
+    /// A PR's URL or owner/name#number, or #number in this folder's repo.
+    #[arg(long = "pr")]
+    pub(super) prs: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BoardCardsArgs {
+    pub(super) board: String,
+    #[command(flatten)]
+    pub(super) cards: CardArgs,
+    #[command(flatten)]
+    pub(super) at: BoardAt,
+}
+
+/// What a rule takes in, as options. Each takes any number, but --active and --text.
+#[derive(Args, Debug, Default)]
+pub(super) struct RuleArgs {
+    /// Everything in the project.
+    #[arg(long, conflicts_with_all = ["kinds", "stages", "statuses", "labels", "repos", "accounts", "active", "text"])]
+    pub(super) everything: bool,
+    /// Cards of a kind.
+    #[arg(long = "kind", value_enum)]
+    pub(super) kinds: Vec<boards::Kind>,
+    /// Work at a stage: todo (not started), progress, validating (its PR's checks running or Codealong's agent reviewing it), review (its PR waiting on a person), ready (GitHub would merge its PR), done.
+    #[arg(long = "stage", value_enum)]
+    pub(super) stages: Vec<boards::Stage>,
+    /// Agents in a status: needs (needs you), unread (your turn), working; a todo or a worktree by its sessions.
+    #[arg(long = "status", value_enum)]
+    pub(super) statuses: Vec<boards::Status>,
+    /// A todo label's name: todos with it, and the sessions and worktrees on them.
+    #[arg(long = "label")]
+    pub(super) labels: Vec<String>,
+    /// A repo, as owner/name.
+    #[arg(long = "repo")]
+    pub(super) repos: Vec<String>,
+    /// An account's sessions, and the todos and worktrees they're on.
+    #[arg(long = "account")]
+    pub(super) accounts: Vec<String>,
+    /// Work that moved on in the last 1d, 3d, 7d or 30d.
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(boards::ACTIVE))]
+    pub(super) active: Option<String>,
+    /// Words in the title.
+    #[arg(long, allow_hyphen_values = true)]
+    pub(super) text: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BoardRuleArgs {
+    pub(super) board: String,
+    #[command(flatten)]
+    pub(super) rule: RuleArgs,
+    /// Nothing but what's added by hand.
+    #[arg(long, conflicts_with = "everything")]
+    pub(super) hand_only: bool,
+    #[command(flatten)]
+    pub(super) at: BoardAt,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BoardSetArgs {
+    pub(super) board: String,
+    /// The JSON: a file, or `-` to read it from stdin.
+    pub(super) spec: String,
+    #[command(flatten)]
+    pub(super) at: BoardAt,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BoardMoveArgs {
+    pub(super) board: String,
+    /// The card: one --todo, --session, --worktree or --pr.
+    #[command(flatten)]
+    pub(super) card: CardArgs,
+    /// The column, by its id or its name.
+    #[arg(long)]
+    pub(super) to: String,
+    /// Put it before this card in the column, as `board show` names it (todo:<id>, session:<key>), in a column in your order.
+    #[arg(long)]
+    pub(super) before: Option<String>,
+    /// Say what it would do, and don't.
+    #[arg(long)]
+    pub(super) dry_run: bool,
+    #[command(flatten)]
+    pub(super) at: BoardAt,
+}
+
+#[derive(Args, Debug)]
+pub(super) struct BoardArrangeArgs {
+    /// The board: its id or its name. Without it, the one board the project has.
+    #[arg(long)]
+    pub(super) board: Option<String>,
+    #[command(flatten)]
+    pub(super) at: BoardAt,
+    /// The plan: a JSON file, or `-` to read it from stdin.
+    pub(super) plan: String,
+    /// What becomes of the cards on the canvas no frame names: laid out by worktree below your frames, or taken off the canvas and the board, its Kanban too.
+    #[arg(long, value_enum, default_value_t = boards::Rest::Keep)]
+    pub(super) rest: boards::Rest,
+    /// Bring Codealong's main window forward on the canvas, with your frames in view.
+    #[arg(long)]
+    pub(super) show: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub(super) enum CanvasCmd {
+    Show(BoardAt),
+    Arrange(CanvasArrangeArgs),
+}
+
+#[derive(Args, Debug)]
+pub(super) struct CanvasArrangeArgs {
+    #[command(flatten)]
+    pub(super) at: BoardAt,
+    pub(super) plan: String,
+    #[arg(long, value_enum, default_value_t = boards::Rest::Keep)]
+    pub(super) rest: boards::Rest,
+    #[arg(long)]
+    pub(super) show: bool,
+}
+
+
 // ---- boards ----
 
 pub(super) fn board(cmd: BoardCmd, c: &mut Client, json: bool) -> Result<()> {
@@ -156,7 +379,7 @@ fn apply_board(c: &mut Client, op: BoardOp) -> Result<boards::Applied> {
     if c.app.is_none() {
         return boards::apply(op, now_ms());
     }
-    match server::ask(&Request::BoardApply { op }) {
+    match server::ask(&Request::call("board_op", serde_json::json!({ "op": op }))) {
         Some(Ok(v)) => serde_json::from_value(v).context("reading the app's reply"),
         Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) => bail!("The Codealong that's running is older than this command and has no boards. Update it, or quit it and open it again."),
         Some(Err(e)) => bail!("{e}"),

@@ -1,3 +1,6 @@
+// Recompile build-script-build itself whenever another checkout builds into shared target dir.
+const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
+
 fn main() {
     app_version();
     engine_id();

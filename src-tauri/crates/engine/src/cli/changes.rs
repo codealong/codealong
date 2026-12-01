@@ -12,6 +12,23 @@ use crate::util::{self, expand, now_ms, tilde, truncate};
 
 use super::*;
 
+#[derive(Args, Debug)]
+pub(super) struct ChangesArgs {
+    /// The `cursor` the last run printed. Or how far back to look, by times alone: 90m, 24h (the default), 3d.
+    #[arg(long)]
+    pub(super) since: Option<String>,
+    /// Read --since from this file, where an earlier run saved its cursor, and save this run's cursor there once it's done: for a loop, one command a tick. With no file yet it goes back 24h.
+    #[arg(long, value_name = "FILE", conflicts_with = "since")]
+    pub(super) cursor_file: Option<String>,
+    /// Only this project's sessions, PRs, todos and worktrees. Run by an orchestrator's session, what it keeps watch over unless this says otherwise: its project, or for All projects' every project without an orchestrator of its own.
+    #[arg(long)]
+    pub(super) project: Option<String>,
+    /// How many changed sessions to read the latest prompt and reply of, waiting ones first; each is a read of its conversation. 0 reads none.
+    #[arg(long, default_value_t = 12)]
+    pub(super) texts: usize,
+}
+
+
 // ---- changes ----
 
 /// How long `changes` spends reading changed sessions' conversations, all told and on each: a

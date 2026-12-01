@@ -11,6 +11,28 @@ use crate::util::now_ms;
 
 use super::*;
 
+#[derive(Subcommand, Debug)]
+pub(super) enum DevicesCmd {
+    /// Ask one of your devices on your tailnet to link, by name or short id. Prints the six digits both devices show; then say yes on that device (its app, or `codealong devices answer` there).
+    Link { device: String },
+    /// Say yes to a device asking to link, by name or short id, once it shows the same six digits (--no to say no).
+    Answer {
+        device: String,
+        #[arg(long)]
+        no: bool,
+    },
+    /// Unlink a device, here and on it.
+    Unlink { device: String },
+    /// A link code for a device that isn't on your tailnet; enter it there with `use-code`. It works once, for ten minutes.
+    Code,
+    /// Link with the device that made this link code.
+    UseCode { code: String },
+    /// Run a request on a linked device as this device's windows do (session-page, session-newer, session-pending, search, session-answer, mark-seen, start-options, start-pick), with its parameters as JSON, less what the command can't ask for (a prompt, which would arrive there as its user's own; an answer other than deny; a start, which `codealong start --device` makes). For checking a link by hand.
+    #[command(hide = true)]
+    Ask { device: String, method: String, params: Option<String> },
+}
+
+
 // ---- your other devices ----
 
 pub(super) fn ask_app(req: &Request) -> Result<Value> {
@@ -19,6 +41,10 @@ pub(super) fn ask_app(req: &Request) -> Result<Value> {
         Some(Err(e)) => Err(anyhow!("{e}")),
         None => bail!("Devices need Codealong's server, which couldn't be started here (`codealong server start` says why)."),
     }
+}
+
+pub(super) fn ask_devices_summary() -> Result<server::DevicesSummary> {
+    serde_json::from_value(ask_app(&Request::Devices)?).context("reading the app's devices")
 }
 
 /// A list in the devices view.
@@ -62,7 +88,7 @@ pub(super) fn devices_cmd(c: &mut Client, cmd: Option<DevicesCmd>, json: bool) -
     if c.app.is_none() {
         bail!("Devices need Codealong's server, which couldn't be started here (`codealong server start` says why).");
     }
-    let view: server::DevicesSummary = serde_json::from_value(ask_app(&Request::Devices)?).context("reading the app's devices")?;
+    let view = ask_devices_summary()?;
     let said = |text: String, v: Value| -> Result<()> {
         if json {
             print_json(&v)
@@ -75,27 +101,27 @@ pub(super) fn devices_cmd(c: &mut Client, cmd: Option<DevicesCmd>, json: bool) -
         None => devices_list(&view, json),
         Some(DevicesCmd::Link { device }) => {
             let (key, name) = which_device(&view, &device, &[Listed::Found])?;
-            let code = ask_app(&Request::DeviceLink { key })?;
+            let code = ask_app(&Request::call("link_device", json!({ "key": key })))?;
             let code = code.as_str().unwrap_or_default().to_string();
             said(format!("Asked {name}. Say yes there when it shows {code}."), json!({ "device": name, "code": code }))
         }
         Some(DevicesCmd::Answer { device, no }) => {
             let (key, name) = which_device(&view, &device, &[Listed::Asks])?;
-            ask_app(&Request::DeviceAnswer { key, accept: !no })?;
+            ask_app(&Request::call("answer_link", json!({ "key": key, "accept": !no })))?;
             said(if no { format!("Said no to {name}.") } else { format!("Linked with {name}.") }, json!({ "device": name, "linked": !no }))
         }
         Some(DevicesCmd::Unlink { device }) => {
             let (key, name) = which_device(&view, &device, &[Listed::Linked, Listed::Phones])?;
-            ask_app(&Request::DeviceUnlink { key })?;
+            ask_app(&Request::call("unlink_device", json!({ "key": key })))?;
             said(format!("Unlinked {name}."), json!({ "device": name, "linked": false }))
         }
         Some(DevicesCmd::Code) => {
-            let code = ask_app(&Request::DeviceCode)?;
+            let code = ask_app(&Request::call("device_link_code", json!({})))?;
             let code = code.as_str().unwrap_or_default().to_string();
             said(format!("{code}\nEnter it on the other device within ten minutes: codealong devices use-code <code>, or Settings › Devices."), json!({ "code": code }))
         }
         Some(DevicesCmd::UseCode { code }) => {
-            let name = ask_app(&Request::DeviceUseCode { code })?;
+            let name = ask_app(&Request::call("link_with_code", json!({ "code": code })))?;
             let name = name.as_str().unwrap_or_default().to_string();
             said(format!("Linked with {name}."), json!({ "device": name, "linked": true }))
         }
