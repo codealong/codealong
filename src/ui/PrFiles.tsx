@@ -179,9 +179,10 @@ function Patch({ path, text, words, seek, view, onLine }: { path: string; text: 
   // leaves alone when the diff renders again. A press on the other side lets go of what was
   // selected first: the lines go one side then the other, so a selection on one side spans the
   // other's in between, and a press inside a selection drags it rather than beginning a new one.
-  // A right-click changes nothing.
+  // A right-click changes nothing, nor a Shift-click, which takes the selection on to where it's
+  // pressed, on the side it began on.
   const from = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.shiftKey) return;
     const half = e.target instanceof Element ? e.target.closest('.ca-patch-half') : null;
     const side = half ? (half.previousElementSibling ? 'after' : 'before') : undefined;
     const el = e.currentTarget;
