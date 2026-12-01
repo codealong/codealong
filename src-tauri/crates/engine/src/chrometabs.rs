@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{anyhow, Result};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::chrome;
@@ -362,21 +362,10 @@ impl Clues {
     }
 }
 
-/// A profile's History, read in place: Chrome holds it locked while it runs, and `immutable`
-/// reads without taking locks.
+/// A profile's History, read in place via the shared read-only SQLite opener (`harness::open_database`):
+/// Chrome holds it locked while it runs, and `open_database` falls back to `?immutable=1`.
 fn open_history(path: &Path) -> Option<Connection> {
-    if !path.is_file() {
-        return None;
-    }
-    let mut uri = String::from("file:");
-    for b in path.to_string_lossy().bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => uri.push(b as char),
-            _ => uri.push_str(&format!("%{b:02X}")),
-        }
-    }
-    uri.push_str("?immutable=1");
-    Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()
+    crate::harness::open_database(path)
 }
 
 /// The first UUID in `b`, lowercase as the extension writes them.
