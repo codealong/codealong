@@ -596,12 +596,11 @@ fn sync(others: &crate::shared::Machines, now: i64) {
                 now_kept = Some(KeptNotes { text: cut(text, machines::MOST_NOTES), at: m, mtime: m });
             }
         }
-        // Written on another machine since: written here.
+        // Written on another machine since: written here atomically so a running agent never sees half-written notes.
         if let Some(theirs) = machines::their_notes(others, &s.id).filter(|n| now_kept.as_ref().is_none_or(|k| n.at > k.at)) {
-            let _ = std::fs::create_dir_all(folder(&s.id));
-            match std::fs::write(&path, &theirs.text) {
+            match crate::store::write(&path, &theirs.text) {
                 Ok(()) => now_kept = Some(KeptNotes { text: theirs.text.clone(), at: theirs.at, mtime: crate::util::mtime_ms(&path).unwrap_or(theirs.at) }),
-                Err(e) => eprintln!("codealong: couldn't write schedule {}'s notes from another machine: {e}", s.id),
+                Err(e) => eprintln!("codealong: couldn't write schedule {}'s notes from another machine: {e:#}", s.id),
             }
         }
         if now_kept != kept {
