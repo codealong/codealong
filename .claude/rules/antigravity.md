@@ -162,7 +162,13 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   transcript. Each throwaway run's `conversation_id` (from `init`) is recorded in memory and
   persisted to `antigravity-sides.json` so `Reader::reread`, `search_files`, `session_cwds` and
   `token_files_for` keep it off the board, while `side::runs(pid)` skips its process in `processes`.
-- A print run writes its summary row only as it ends. The terminal UI writes its row as a turn
+  A server that becomes a new build (serve.rs `hand_over`) doesn't hand its copies over: each
+  runs its turn out as a child the new build's `side::runs` doesn't know, so `reread` doesn't
+  bring a hidden id back from the process that holds it either (2026-12-01: a PR triage's copy
+  showed for a minute as a working session titled "<system-reminder>", and the new build ran
+  the triage again).
+- A print run writes its summary row only as it ends (1.2.14; 1.5.21 writes it running, at 0
+  steps, a couple of seconds in, seen once on 2026-12-01). The terminal UI writes its row as a turn
   starts (running, the time and step count as they were), when a step waits on you, as a
   command's step starts (running, counting that step; 1.3.5) and as the turn ends (idle, with
   the time and count of its latest step), not at each step: `antigravity.rs` (`started`),

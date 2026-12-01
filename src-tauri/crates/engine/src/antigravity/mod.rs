@@ -774,7 +774,9 @@ impl Reader {
         let mut rows = once_each(all_top, |c| keeps_record(&c.dir, &c.id));
         rows.retain(|c| !side::is_hidden(&c.id));
         let listed: HashSet<String> = rows.iter().map(|c| c.id.clone()).collect();
-        rows.extend(self.processes.iter().filter(|p| p.conversation.as_ref().is_some_and(|id| !listed.contains(id))).filter_map(|p| started(&dirs, p)));
+        // A side copy doesn't come back by its process either: one a server started before it
+        // became a new build (serve.rs `hand_over`) runs its turn out unknown to `side::runs`.
+        rows.extend(self.processes.iter().filter(|p| p.conversation.as_ref().is_some_and(|id| !listed.contains(id) && !side::is_hidden(id))).filter_map(|p| started(&dirs, p)));
         rows.sort_by(|x, y| y.last_modified.cmp(&x.last_modified));
         let mut added = false;
         for c in &mut rows {
@@ -3151,6 +3153,16 @@ mod tests {
         ];
         let (found, _) = processes_excluding(&listed, |pid| pid == 202);
         assert_eq!(found.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![101]);
+
+        // A copy a server started before it became a new build still runs, holding its
+        // conversation, and the new build's `side::runs` doesn't know its process: it's hidden
+        // by its id all the same (2026-12-01, a triage copy showed as "<system-reminder>").
+        std::fs::create_dir_all(dir.join("presence")).unwrap();
+        std::fs::write(dir.join("presence/side1.lock"), "").unwrap();
+        let mut reader = Reader { processes: vec![Process { pid: 202, conversation: Some("side1".into()), terminal: false, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
+        reader.reread(&account, &look);
+        let ids: Vec<&str> = reader.conversations.get(&account.name).unwrap().iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["keep1"]);
     }
 
     #[test]
