@@ -45,6 +45,7 @@ import {
   type TidyPlan,
 } from '../canvas/model';
 import { finishSelectionClick, isAdditiveSelect, marqueeHitIds, marqueeRect, pressSelection, resolveSelectionBatch, selectionBatchKey, type SelectionBatch, type SelectionControl, type SelectionMultiBatch } from '../canvas/selection';
+import { clampZoom, tryPointerCapture, useCanvasWheel, useSpacePan, useToWorld, zoomCameraAt } from '../canvas/useViewport';
 import { arrowhead, connector, polyline } from '../lineage';
 import { COLOR_WORD, newId } from '../todos';
 import { LABEL_COLORS, type Label, type LabelColor, type Pr, type Theme, type Todo } from '../types';
@@ -53,7 +54,7 @@ import { CardDetail, CardPopover } from './card/CardPopover';
 import { cardData, cardSig } from './card/data';
 import { cx, Icon } from './primitives';
 import { FIND_REVEAL } from './WindowFind';
-import { chordMod, cmd, keysIn, pinch, zoomWheel } from '../platform';
+import { chordMod, cmd, keysIn } from '../platform';
 import { scaleOf } from '../zoom';
 
 /** At or above this zoom, cards are HTML you can read; below it, blocks on the GPU. */
@@ -144,7 +145,7 @@ function readColors() {
   };
 }
 
-const clamp = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+const clamp = (z: number) => clampZoom(z, MIN_ZOOM, MAX_ZOOM);
 
 const KIND_WORDS: Record<RefKind, [string, string]> = { session: ['session', 'sessions'], todo: ['todo', 'todos'], worktree: ['worktree', 'worktrees'], pr: ['PR', 'PRs'] };
 
@@ -182,7 +183,7 @@ export function CanvasView(props: CanvasViewProps) {
   const [tool, setTool] = useState<Tool>('select');
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [spaceHeld, setSpaceHeld] = useSpacePan();
   const [moving, setMoving] = useState(false);
   const [glError, setGlError] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
@@ -190,7 +191,6 @@ export function CanvasView(props: CanvasViewProps) {
   // The popover going, once the pointer left its card and hasn't reached it.
   const leaveTimer = useRef(0);
   const idleTimer = useRef(0);
-  const gestureZoom = useRef<{ zoom: number; x: number; y: number } | null>(null);
 
   const items = doc.items;
   const byId = useMemo(() => new Map(items.map((it) => [itemId(it), it])), [items]);
@@ -276,11 +276,7 @@ export function CanvasView(props: CanvasViewProps) {
 
   const zoomAt = useCallback(
     (sx: number, sy: number, zoom: number) => {
-      const c = cam.current;
-      const z = clamp(zoom);
-      const wx = (sx - c.x) / c.zoom;
-      const wy = (sy - c.y) / c.zoom;
-      cam.current = { zoom: z, x: sx - wx * z, y: sy - wy * z };
+      cam.current = zoomCameraAt(cam.current, sx, sy, zoom, MIN_ZOOM, MAX_ZOOM);
       applyCamera();
     },
     [applyCamera],
@@ -455,13 +451,7 @@ export function CanvasView(props: CanvasViewProps) {
 
   /* ---- Hit testing ---- */
 
-  const toWorld = useCallback((clientX: number, clientY: number) => {
-    const box = rootRef.current?.getBoundingClientRect();
-    const c = cam.current;
-    const sx = clientX - (box?.left ?? 0);
-    const sy = clientY - (box?.top ?? 0);
-    return { sx, sy, x: (sx - c.x) / c.zoom, y: (sy - c.y) / c.zoom };
-  }, []);
+  const toWorld = useToWorld(rootRef, cam);
 
   /** The card or note under a point, topmost first. Frames are picked by their titles. */
   const hitAt = useCallback(
@@ -614,7 +604,7 @@ export function CanvasView(props: CanvasViewProps) {
     window.clearTimeout(hoverTimer.current);
     setPopover(null);
     if (editing) setEditing(null);
-    const capture = () => { try { rootRef.current?.setPointerCapture?.(e.pointerId); } catch { /* synthetic event */ } };
+    const capture = () => tryPointerCapture(rootRef.current, e.pointerId);
 
     if (e.button === 1 || spaceHeld) {
       drag.current = { mode: 'pan', sx: e.clientX, sy: e.clientY, cam: { ...cam.current } };
@@ -827,51 +817,14 @@ export function CanvasView(props: CanvasViewProps) {
   const removeOne = (id: string) => removeOneRef.current(id);
 
   // Wheel and pinch: listened to directly, since React's wheel listener can't prevent the page's own.
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement).closest('.ca-cv-popover, textarea')) return;
-      e.preventDefault();
-      const box = el.getBoundingClientRect();
-      const line = e.deltaMode === 1 ? 16 : 1;
-      if (zoomWheel(e)) {
-        if (gestureZoom.current) return;
-        const z = cam.current.zoom * Math.exp(-e.deltaY * line * (pinch(e) ? 0.01 : 0.0025));
-        zoomAt(e.clientX - box.left, e.clientY - box.top, z);
-      } else {
-        cam.current = { ...cam.current, x: cam.current.x - e.deltaX * line, y: cam.current.y - e.deltaY * line };
-        applyCamera();
-      }
-    };
-    // WebKit's pinch comes as gesture events.
-    type Gesture = Event & { scale: number; clientX: number; clientY: number };
-    const onGestureStart = (e: Event) => {
-      e.preventDefault();
-      const g = e as Gesture;
-      const box = el.getBoundingClientRect();
-      gestureZoom.current = { zoom: cam.current.zoom, x: g.clientX - box.left, y: g.clientY - box.top };
-    };
-    const onGestureChange = (e: Event) => {
-      e.preventDefault();
-      const g = gestureZoom.current;
-      if (g) zoomAt(g.x, g.y, g.zoom * (e as Gesture).scale);
-    };
-    const onGestureEnd = (e: Event) => {
-      e.preventDefault();
-      gestureZoom.current = null;
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    el.addEventListener('gesturestart', onGestureStart);
-    el.addEventListener('gesturechange', onGestureChange);
-    el.addEventListener('gestureend', onGestureEnd);
-    return () => {
-      el.removeEventListener('wheel', onWheel);
-      el.removeEventListener('gesturestart', onGestureStart);
-      el.removeEventListener('gesturechange', onGestureChange);
-      el.removeEventListener('gestureend', onGestureEnd);
-    };
-  }, [zoomAt, applyCamera]);
+  const onWheelPan = useCallback(
+    (next: Camera) => {
+      cam.current = next;
+      applyCamera();
+    },
+    [applyCamera],
+  );
+  useCanvasWheel({ rootRef, camRef: cam, ignoreSelector: '.ca-cv-popover, textarea', zoomAt, onPan: onWheelPan, webkitGestures: true });
 
   /* ---- Keys ---- */
 
@@ -968,18 +921,6 @@ export function CanvasView(props: CanvasViewProps) {
     // J and K walk the list in other views; here there's no list.
     return key === 'j' || key === 'k';
   };
-  useEffect(() => {
-    const up = (e: KeyboardEvent) => {
-      if (e.key === ' ') setSpaceHeld(false);
-    };
-    const blur = () => setSpaceHeld(false);
-    window.addEventListener('keyup', up);
-    window.addEventListener('blur', blur);
-    return () => {
-      window.removeEventListener('keyup', up);
-      window.removeEventListener('blur', blur);
-    };
-  }, []);
 
   // The window shows the selected card's panel, or PickPanel for a homogeneous multi-selection.
   const skipEmptySelect = useRef(false);
