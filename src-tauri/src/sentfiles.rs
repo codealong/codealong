@@ -29,26 +29,7 @@ const PART: u64 = 4 << 20;
 
 /// What a file is served as, by its name; `None` for anything that isn't a picture, a film or a
 /// recording a window can show, which isn't served at all.
-pub fn mime(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "heic" => "image/heic",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        "mp3" => "audio/mpeg",
-        "m4a" => "audio/mp4",
-        "aac" => "audio/aac",
-        "wav" => "audio/wav",
-        "flac" => "audio/flac",
-        _ => return None,
-    })
-}
+pub use crate::util::media_mime as mime;
 
 /// The file a request names: the full path its URL carries, percent-encoded as one piece.
 fn requested(path: &str) -> Option<PathBuf> {

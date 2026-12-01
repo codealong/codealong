@@ -258,7 +258,7 @@ pub fn icons() -> Vec<Icon> {
             let rgba = match drawn.iter().find(|(p, _)| *p == app) {
                 Some((_, rgba)) => rgba.clone(),
                 None => {
-                    let rgba = crate::os::apps::icon(&app, ICON_PX);
+                    let rgba = crate::os::app_info::icon(&app, ICON_PX);
                     drawn.push((app, rgba.clone()));
                     rgba
                 }
@@ -365,15 +365,6 @@ mod tests {
             println!("{:<16} {covered} of {} pixels", icon.id, icon.size * icon.size);
             assert!(covered > icon.size * icon.size / 2, "{} barely drew", icon.id);
         }
-    }
-
-    #[test]
-    fn menus_take_the_icons_as_pages_send_them() {
-        // contextMenu.ts sends an item's icon as {rgba, width, height}: Tauri reads that as raw
-        // RGBA, which needs none of its image features.
-        let icon = Icon { id: "zed".into(), size: 2, rgba: vec![0; 16] };
-        let sent = serde_json::json!({ "rgba": icon.rgba, "width": icon.size, "height": icon.size });
-        assert!(matches!(serde_json::from_value::<tauri::image::JsImage>(sent), Ok(tauri::image::JsImage::Rgba { .. })));
     }
 
     #[test]

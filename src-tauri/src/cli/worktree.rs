@@ -407,7 +407,7 @@ mod tests {
         assert!(my_todos(&b, Some("me"), Some(l)).is_empty(), "the worktree's todo may be theirs");
         // The worktree Improve Codealong starts in says so.
         assert!(!row.improve);
-        let improve = Board { improve: crate::improve::Improve { lane_id: Some("/r/long".into()), ..Default::default() }, ..b };
+        let improve = Board { improve: crate::improve_model::Improve { lane_id: Some("/r/long".into()), ..Default::default() }, ..b };
         assert!(lane_row(&improve.lanes[0], &improve).improve);
     }
 }

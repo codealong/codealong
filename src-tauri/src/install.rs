@@ -338,7 +338,7 @@ pub fn open_as_the_dock_does() -> Option<i32> {
     // LaunchServices knows the copy it opened from its first moment, before it has said it's
     // running, and nothing else: not one a shell started, nor one started in the background whose
     // starter quit, which launchd adopts with whatever environment it had (checked 2026-10-14).
-    let by_macos = crate::os::apps::opened_by_macos(pid);
+    let by_macos = crate::os::app_info::opened_by_macos(pid);
     let (ppid, me) = crate::procs::parent_and_name(pid)?;
     let parent = crate::procs::parent_and_name(ppid).map(|(_, name)| (ppid, name));
     if !opened_by_hand(by_macos, parent.as_ref().map(|(pid, name)| (*pid, name.as_str())), &me) {

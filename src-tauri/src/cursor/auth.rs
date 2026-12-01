@@ -17,6 +17,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::os::{self, Os};
+#[cfg(test)]
 use crate::procs;
 use crate::util::file_name;
 

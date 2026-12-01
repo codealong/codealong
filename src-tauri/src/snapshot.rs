@@ -108,7 +108,7 @@ const MODES: &[Mode] = &[
     Mode { flag: "--review-plan", takes: "<owner/name> <number> [--usage]", run: review_plan },
     Mode { flag: "--open", takes: "<lane id> <target id>", run: open },
     Mode { flag: "--link", takes: "<url>", run: link },
-    Mode { flag: "--checkout", takes: "", run: |_, _| Ok(crate::CHECKOUT.unwrap_or_default().to_string()) },
+    Mode { flag: "--checkout", takes: "", run: |_, _| Ok(crate::build_info::CHECKOUT.unwrap_or_default().to_string()) },
     Mode { flag: "--improve", takes: "", run: |_, _| Ok(pretty(&board_now().read(|b| b.improve.clone()))) },
     Mode { flag: "--tab-picture", takes: "<session key> <file>", run: tab_picture },
     Mode { flag: "--tokens", takes: "[days] [--account <name>] [--session <key>] [--into <ledger file>]", run: tokens },
@@ -180,15 +180,23 @@ fn fixture(_: &Args, _: &[String]) -> Done {
     Err(Stop::Failed("This build has no made-up board: `--snapshot --fixture` is a debug build's, which scripts/engine.sh builds.".into()))
 }
 
+static TAB_PNG: std::sync::OnceLock<fn(&crate::improve_model::Tab) -> Option<Vec<u8>>> = std::sync::OnceLock::new();
+
+/// Registers the desktop app's Screen Recording capture callback for `--tab-picture` so this
+/// headless module does not depend on `os::outline` or Tauri.
+pub fn register_tab_png(f: fn(&crate::improve_model::Tab) -> Option<Vec<u8>>) {
+    let _ = TAB_PNG.set(f);
+}
+
 /// `codealong --snapshot --tab-picture <session key> <file>`: the terminal tab a session runs in,
 /// as Improve Codealong finds it for a picture when a window shows the session (improve.rs), and
 /// the picture, written to the file. It's taken as the process that runs this, which macOS lets
 /// picture another app's window only with the Screen Recording permission of the app it runs in.
 fn tab_picture(_: &Args, rest: &[String]) -> Done {
     let [key, file] = rest else { return Err(Stop::Usage) };
-    let tab = crate::improve::tab_of(&engine::snapshot(false, false), key, crate::improve::TAB_FIND_WAIT).map_err(failed)?;
+    let tab = crate::improve_model::tab_of(&engine::snapshot(false, false), key, crate::improve_model::TAB_FIND_WAIT).map_err(failed)?;
     let Some(tab) = tab else { return Err(Stop::Failed("It isn't live in a terminal tab whose window Codealong can find.".into())) };
-    let Some(png) = crate::improve::tab_png(&tab) else {
+    let Some(png) = TAB_PNG.get().and_then(|f| f(&tab)) else {
         return Err(Stop::Failed(format!("Found its tab, {:?}, but no picture of it: Codealong may not record the screen, or another of {}'s windows has that title.", tab.window.title, tab.window.terminal)));
     };
     std::fs::write(file, png).map_err(|e| failed(e.into()))?;

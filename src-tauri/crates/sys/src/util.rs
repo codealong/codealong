@@ -417,6 +417,29 @@ pub fn local_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, second:
     crate::os::system::mktime(&mut tm).map(|secs| secs * 1000 + millis)
 }
 
+/// What a media file is served as, by its extension; `None` for anything that isn't a picture,
+/// a film or a recording a window can show.
+pub fn media_mime(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "heic" => "image/heic",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        _ => return None,
+    })
+}
+
 /// Names as a sentence lists them, the last after `last` ("and", "or"): "a", "a or b", "a, b
 /// or c".
 pub fn listed(names: &[String], last: &str) -> String {

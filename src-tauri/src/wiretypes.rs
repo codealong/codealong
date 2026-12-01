@@ -99,7 +99,7 @@ fn others() -> Vec<Pair> {
         of!(crate::listen: Listening),
         of!(crate::starting: Starting, Choice),
         of!(crate::mcp: Mcp),
-        of!(crate::improve: Improve),
+        of!(crate::improve_model: Improve),
         of!(crate::training: Training),
         of!(crate::resets: Resets, ResetCredit, ResetUsed),
         of!(crate::signin: SignIn),

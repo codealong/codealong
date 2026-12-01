@@ -298,7 +298,7 @@ pub struct Board {
     /// Where a session that improves Codealong goes: its project and worktree, or its source in
     /// no project yet (improve.rs).
     #[serde(default)]
-    pub improve: crate::improve::Improve,
+    pub improve: crate::improve_model::Improve,
     /// What Codealong asks decision models, from `[decisions]` in config.toml. Missing from an
     /// engine from before it (which sent `jev`): all off.
     #[serde(default)]

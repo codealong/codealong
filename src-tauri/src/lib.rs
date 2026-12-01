@@ -39,7 +39,9 @@ mod calls;
 pub(crate) use codealong_sys::{carryon, geometry, http, jsonedit, procs, rpc, store, throttle, util};
 mod windowfeed;
 mod board;
+mod board_ask;
 mod boards;
+mod build_info;
 mod boundary;
 mod changes;
 mod chatter;
@@ -100,6 +102,7 @@ mod hibernate;
 mod hygiene;
 mod idle;
 mod improve;
+mod improve_model;
 mod github;
 mod install;
 mod insights;
@@ -152,6 +155,7 @@ mod schedules;
 mod search;
 mod setup;
 mod shared;
+mod shortcut;
 mod shown;
 mod side;
 mod signin;
@@ -189,6 +193,7 @@ mod waiting;
 #[cfg(test)]
 mod wiretypes;
 mod zoom;
+mod zoom_scale;
 
 use tauri::{Emitter, Manager, State};
 use util::words;
@@ -201,7 +206,7 @@ use util::words;
 /// last. It's `None`
 /// in a build that didn't go through that config. `--snapshot --checkout` prints it, which is how
 /// scripts/engine.sh knows whose binary it copied.
-pub const CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
+pub use build_info::CHECKOUT;
 
 /// `Acme` → `project-acme-37036cd8`. Window labels allow letters, digits, `-`, `/`, `:` and `_`,
 /// so the name is cut down to those, and the start of a hash of the whole name keeps apart two
@@ -1270,7 +1275,7 @@ async fn move_session(
 /// The main window's answer to a `codealong board …` request (boards.rs `ask`).
 #[tauri::command]
 fn board_answer(id: u64, result: serde_json::Value, error: Option<String>) {
-    boards::answer(id, error.map_or(Ok(result), Err));
+    board_ask::answer(id, error.map_or(Ok(result), Err));
 }
 
 /// A schedule's time as it's being written: in words, and its next few times.
@@ -1816,7 +1821,7 @@ pub fn run() {
                             ask: boards::Ask,
                         }
                         let a: BoardAsk = serde_json::from_value(payload).map_err(|e| e.to_string())?;
-                        boards::ask(&asking, a.board, a.project, a.ask)
+                        board_ask::ask(&asking, a.board, a.project, a.ask)
                     }
                     other => Err(format!("This Codealong doesn't know how to answer {other}; update it.")),
                 }),
@@ -1990,6 +1995,7 @@ pub fn serve_main() -> i32 {
 
 /// `codealong --snapshot …`: the engine without a window, for checking what it does (snapshot.rs).
 pub fn snapshot_cli(args: &[String]) -> i32 {
+    snapshot::register_tab_png(improve::tab_png);
     snapshot::cli(args)
 }
 
@@ -2181,5 +2187,14 @@ mod tests {
         assert!(is_conversation_window(waiting::LABEL));
         assert!(is_conversation_window(&format!("{}1", kept::PREFIX)));
         assert!(!is_conversation_window("main"));
+    }
+
+    #[test]
+    fn menus_take_the_editor_icons_as_pages_send_them() {
+        // contextMenu.ts sends an item's icon as {rgba, width, height}: Tauri reads that as raw
+        // RGBA, which needs none of its image features.
+        let icon = editors::Icon { id: "zed".into(), size: 2, rgba: vec![0; 16] };
+        let sent = serde_json::json!({ "rgba": icon.rgba, "width": icon.size, "height": icon.size });
+        assert!(matches!(serde_json::from_value::<tauri::image::JsImage>(sent), Ok(tauri::image::JsImage::Rgba { .. })));
     }
 }

@@ -619,7 +619,7 @@ impl Handle {
 
     /// Steps the board windows' zoom in config.toml and publishes it at once, as the theme is;
     /// answers the zoom it's at.
-    pub fn zoom(&self, step: crate::zoom::Step) -> Result<u32> {
+    pub fn zoom(&self, step: crate::zoom_scale::Step) -> Result<u32> {
         let zoom = config::step_zoom(step)?;
         let _ = self.tx.send(Msg::SetZoom(zoom));
         Ok(zoom)

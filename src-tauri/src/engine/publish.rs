@@ -216,8 +216,8 @@ impl Engine {
         board.listen_shortcut = in_use.listen;
         // Codealong's own source's worktrees, and where a session that improves it goes.
         let sources: HashSet<PathBuf> = self.codealong_sources.iter().map(|(root, _)| root.clone()).collect();
-        crate::improve::mark(&mut board.lanes, &self.lane_checkout, &sources);
-        board.improve = crate::improve::Improve { installed: crate::updates::enabled(), ..crate::improve::target(&board.lanes, &self.codealong_sources) };
+        crate::improve_model::mark(&mut board.lanes, &self.lane_checkout, &sources);
+        board.improve = crate::improve_model::Improve { installed: crate::build_info::is_release_build(), ..crate::improve_model::target(&board.lanes, &self.codealong_sources) };
         board.decisions = self.cfg.decisions.clone();
         board.experimental = self.cfg.experimental.clone();
         board.queue = self.cfg.queue.settled();
