@@ -85,9 +85,11 @@ impl Saved {
         crate::store::load_whole(&support_dir().join("desktop.json"), "the cards pinned to the desktop")
     }
 
-    fn save(&self) {
+    fn save(self) {
         // A failure is a notice (`store::save_whole`); the cards stay up either way.
-        let _ = crate::store::save_whole(&support_dir().join("desktop.json"), self);
+        panel::save_later(move || {
+            let _ = crate::store::save_whole(&support_dir().join("desktop.json"), &self);
+        });
     }
 }
 
@@ -272,11 +274,6 @@ pub fn feed(shown: Shown, pin: &Pinned, last_title: Option<&str>) -> Feed {
     }
 }
 
-/// Whether two rectangles overlap.
-fn overlap(a: Rect, b: Rect) -> bool {
-    a.x < b.right() && b.x < a.right() && a.y < b.top() && b.y < a.top()
-}
-
 /// Where a new card goes: in the top right corner of the screen, under the cards already there,
 /// else at the top of the next column to the left. With no room anywhere, in the corner.
 pub fn new_frame(w: f64, h: f64, screen: Rect, others: &[Rect]) -> Rect {
@@ -288,7 +285,7 @@ pub fn new_frame(w: f64, h: f64, screen: Rect, others: &[Rect]) -> Rect {
             if r.y < screen.y {
                 break;
             }
-            match others.iter().filter(|o| overlap(**o, r)).map(|o| o.y).reduce(f64::min) {
+            match others.iter().filter(|o| o.overlaps(r)).map(|o| o.y).reduce(f64::min) {
                 Some(lowest) => top = lowest,
                 None => return r,
             }
@@ -298,7 +295,7 @@ pub fn new_frame(w: f64, h: f64, screen: Rect, others: &[Rect]) -> Rect {
     clamp(Rect { x: screen.right() - EDGE - w, y: screen.top() - TOP_GAP - h, w, h }, screen)
 }
 
-/// Makes a window for each card pinned before, and starts the loop that keeps them up.
+/// Makes a window for each card pinned before.
 pub fn setup(app: &AppHandle) -> Result<()> {
     app.manage(Desktop::default());
     let saved = Saved::load();
@@ -308,14 +305,6 @@ pub fn setup(app: &AppHandle) -> Result<()> {
             eprintln!("Couldn't put a card back on the desktop: {e:#}");
         }
     }
-    let handle = app.clone();
-    std::thread::Builder::new().name("codealong-desktop".into()).spawn(move || loop {
-        std::thread::sleep(panel::CHECK_EVERY);
-        let app = handle.clone();
-        if handle.run_on_main_thread(move || keep_up(&app)).is_err() {
-            break;
-        }
-    })?;
     Ok(())
 }
 
@@ -783,7 +772,7 @@ pub fn fit(app: &AppHandle, label: &str, width: f64, height: f64) {
 /// Puts back up a card macOS left off the Space in front, unless another card covers it (you put
 /// one on the other: showing it each time would swap them every second), and writes down where
 /// cards were moved to. On the main thread.
-fn keep_up(app: &AppHandle) {
+pub(crate) fn keep_up(app: &AppHandle) {
     let Some(state) = app.try_state::<Desktop>() else { return };
     let cards: Vec<(String, Option<Rect>)> = {
         let Ok(mut inner) = state.inner.lock() else { return };
@@ -794,7 +783,7 @@ fn keep_up(app: &AppHandle) {
     };
     for (label, frame) in &cards {
         let Some(window) = app.get_webview_window(label) else { continue };
-        let covered = frame.is_some_and(|f| cards.iter().any(|(l, o)| l != label && o.is_some_and(|o| overlap(f, o))));
+        let covered = frame.is_some_and(|f| cards.iter().any(|(l, o)| l != label && o.is_some_and(|o| f.overlaps(o))));
         if !covered && !panel::on_screen(&window) {
             panel::show(&window);
         }

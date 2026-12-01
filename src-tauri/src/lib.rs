@@ -1865,6 +1865,9 @@ pub fn run() {
             if let Err(e) = kept::setup(app.handle()) {
                 eprintln!("Couldn't put the sessions kept on the desktop back: {e:#}");
             }
+            if let Err(e) = panel::start_watchdog(app.handle(), &[bar::keep_up, desktop::keep_up, kept::keep_up]) {
+                eprintln!("Couldn't start the floating panels' watchdog: {e:#}");
+            }
             // Registering waits on the main thread, which this is.
             let handle = app.handle().clone();
             std::thread::spawn(move || {

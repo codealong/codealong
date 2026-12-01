@@ -35,7 +35,7 @@
 //! and whether it stays open there are kept in `bar.json` next to the config.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -252,7 +252,10 @@ impl Saved {
     }
 
     fn save(&self) {
-        let _ = crate::store::save(&support_dir().join("bar.json"), self);
+        let snapshot = self.clone();
+        panel::save_later(move || {
+            let _ = crate::store::save(&support_dir().join("bar.json"), &snapshot);
+        });
     }
 }
 
@@ -283,6 +286,8 @@ struct Bar {
     /// went down, and which drag it is, so the look left from an earlier one stops (`drag`).
     moving: Mutex<Option<(f64, u64)>>,
     drags: AtomicU64,
+    /// Parks `codealong-notch` while the bar is not docked in the notch instead of polling every 40ms.
+    notch_wake: Arc<(Mutex<()>, Condvar)>,
 }
 
 /// Counts the places picked for the bar, so a move to the menu bar whose desktop answers after
@@ -312,6 +317,7 @@ impl Bar {
 pub fn setup(app: &AppHandle) -> Result<()> {
     let saved = Saved::load();
     let (mode, frame) = (saved.mode(), saved.frame);
+    let notch_wake = Arc::new((Mutex::new(()), Condvar::new()));
     app.manage(Bar {
         saved: Mutex::new(saved),
         sent: Mutex::new(String::new()),
@@ -328,6 +334,7 @@ pub fn setup(app: &AppHandle) -> Result<()> {
         picks: Picks::default(),
         moving: Mutex::new(None),
         drags: AtomicU64::new(0),
+        notch_wake: notch_wake.clone(),
     });
 
     let page = panel::Page { title: "Codealong bar", script: "window.__CODEALONG_BAR__ = true;", size: START, focusable: false, first_mouse: true };
@@ -373,15 +380,14 @@ pub fn setup(app: &AppHandle) -> Result<()> {
     });
 
     let handle = app.clone();
-    std::thread::Builder::new().name("codealong-bar".into()).spawn(move || loop {
-        std::thread::sleep(panel::CHECK_EVERY);
-        let app = handle.clone();
-        if handle.run_on_main_thread(move || keep_up(&app)).is_err() {
-            break;
-        }
-    })?;
-    let handle = app.clone();
     std::thread::Builder::new().name("codealong-notch".into()).spawn(move || loop {
+        {
+            let (lock, cv) = &*notch_wake;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while mode_of(&handle) != Mode::Notch {
+                guard = cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+        }
         std::thread::sleep(POINTER_EVERY);
         if mode_of(&handle) != Mode::Notch {
             continue;
@@ -465,7 +471,7 @@ fn lost_keys(app: &AppHandle) {
 
 /// Puts the bar back up if it's on but not on screen, and writes down where it is after a move (a
 /// drag moves it many times a second). On the main thread.
-fn keep_up(app: &AppHandle) {
+pub(crate) fn keep_up(app: &AppHandle) {
     let (Some(bar), Some(state)) = (app.get_webview_window(LABEL), app.try_state::<Bar>()) else {
         return;
     };
@@ -628,6 +634,11 @@ pub fn set_mode(app: &AppHandle, mode: Mode) {
         let Ok(mut saved) = state.saved.lock() else { return };
         saved.set(mode);
         saved.save();
+    }
+    if mode == Mode::Notch {
+        let (lock, cv) = &*state.notch_wake;
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        cv.notify_one();
     }
     if mode == Mode::MenuBar {
         to_menu_bar(app, pick, 0);
