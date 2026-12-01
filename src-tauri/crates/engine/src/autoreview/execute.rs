@@ -357,6 +357,48 @@ pub(super) fn allow(engine: &Handle, session: &str) -> Went {
     }
 }
 
+/// Ends what was started at `at` for the review session `session` of `pr`, which never showed on
+/// the board (`Job::Close`): its harness's process, found by the session's id (`started_for`), and
+/// the tab it runs in, as reviewdone.rs ends a review's session: a tab Codealong opened for it,
+/// in tmux or Codealong's own terminals too, which can't say which tab you're in. One that has
+/// shown since is left to reviewdone.rs, as any review's session.
+pub(super) fn close_unseen(engine: &Handle, pr: &PrItem, session: &str, at: i64) {
+    let Some(id) = session.splitn(3, ':').nth(2) else { return };
+    if engine.read(|b| b.session(session).is_some()) {
+        return;
+    }
+    let listed = crate::procs::list(std::time::Duration::from_secs(10));
+    for pid in started_for(id, at, &listed.lines, crate::procs::proc_start_ms) {
+        let cwd = crate::procs::cwd_of(pid).unwrap_or_default();
+        let said = match crate::launch::close_session_terminals(&[(pid, &cwd)]).pop().unwrap_or(Ok(())) {
+            Ok(()) => "its terminal is closed".to_string(),
+            Err(e) => format!("its terminal stays open: {e:#}"),
+        };
+        eprintln!("codealong: the review {session} of {} never showed; {said}.", pr.key);
+    }
+}
+
+/// The processes on a terminal that run the session `id`, started at `at`: a start that names its
+/// session puts its id on its harness's command line (Claude Code's `--session-id`, Cursor's
+/// `--new-session-id`), here a word of its own or a flag's value (`--flag=<id>`), and they began
+/// (`began`) as it was started. One a terminal, the first there to begin: what it started runs
+/// under it. None for an id too short to be only this session's.
+pub(super) fn started_for(id: &str, at: i64, listed: &[crate::procs::PsLine], began: impl Fn(u32) -> Option<i64>) -> Vec<u32> {
+    if id.len() < 8 {
+        return Vec::new();
+    }
+    let names = |command: &str| command.split_whitespace().any(|w| w == id || w.split_once('=').is_some_and(|(flag, v)| flag.starts_with('-') && v == id));
+    let mut found: Vec<(&str, i64, u32)> = listed
+        .iter()
+        .filter(|l| crate::starting::on_terminal(&l.tty) && names(&l.command))
+        .filter_map(|l| began(l.pid).map(|t| (l.tty.as_str(), t, l.pid)))
+        .filter(|(_, t, _)| *t >= at - crate::origins::PENDING_SLACK_MS && *t <= at + crate::origins::LAUNCH_MS)
+        .collect();
+    found.sort();
+    found.dedup_by_key(|(tty, _, _)| *tty);
+    found.into_iter().map(|(_, _, pid)| pid).collect()
+}
+
 /// The commit a PR is at now, when that's no longer `head`, the one a review of it read: new
 /// commits came in while the review was written.
 pub(super) fn moved_to<'a>(pr: &'a PrItem, head: &str) -> Option<&'a str> {
@@ -867,8 +909,16 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
         Job::Send { .. } => send(engine, &job, false),
         Job::Submit { pr, head, verdict, text, .. } => submit(engine, pr, head, *verdict, text.as_deref()),
         Job::Allow { session, .. } => allow(engine, session),
+        Job::Close { pr, session, at } => {
+            close_unseen(engine, pr, session, *at);
+            Went::Later
+        }
     }))
     .unwrap_or_else(|_| Went::Failed("It stopped partway.".into()));
+    // Nothing waits on a close, and it says nothing of the reviews' notice.
+    if matches!(job, Job::Close { .. }) {
+        return;
+    }
     let said = reviewer.lock().unwrap_or_else(|e| e.into_inner()).told(&job, went, now_ms());
     engine.reviewed(said);
 }

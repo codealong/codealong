@@ -428,7 +428,7 @@ fn runs_it(command: &str, opens: Option<&str>) -> bool {
 }
 
 /// `ps` names a terminal (`ttys004`); `??` is none.
-fn on_terminal(tty: &str) -> bool {
+pub(crate) fn on_terminal(tty: &str) -> bool {
     !tty.is_empty() && tty != "??" && tty != "-"
 }
 
