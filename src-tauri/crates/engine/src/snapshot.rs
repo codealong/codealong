@@ -369,7 +369,7 @@ fn analytics(args: &Args, rest: &[String]) -> Done {
     board.read(|b| crate::began::note(crate::began::noted_on(b, &crate::schedules::own_sessions(&schedules, &runs, b))));
     crate::turns::pass_since(&db, &cfg.accounts, &mut caught, since);
     let report = board.read(|b| crate::analytics::report_in(&db, &cfg, Some(b), days, args.option("--account"), now)).map_err(failed)?;
-    let tokens = crate::ledger::report_in(&db, &config::Config { experimental: config::ExperimentalCfg { analytics: true, ..cfg.experimental.clone() }, ..cfg.clone() }, days, args.option("--account"), now).map_err(failed)?;
+    let tokens = crate::ledger::report_in(&db, &config::Config { experimental: config::ExperimentalCfg { analytics: true, ..cfg.experimental.clone() }, ..(*cfg).clone() }, days, args.option("--account"), now).map_err(failed)?;
     drop(db);
     if keep.is_none() {
         for suffix in ["", "-wal", "-shm"] {
@@ -390,7 +390,7 @@ fn deciding(args: &Args) -> Result<(config::Config, Option<crate::decisions::Dec
             let trial = crate::decisions::named(&cfg, spec).map_err(failed)?;
             Ok((crate::decisions::trying(&cfg, &trial), Some(trial)))
         }
-        None => Ok((cfg, None)),
+        None => Ok(((*cfg).clone(), None)),
     }
 }
 
@@ -407,8 +407,8 @@ fn auto_snooze(args: &Args, rest: &[String]) -> Done {
     let board = board_now().board();
     let now = crate::util::now_ms();
     let cfg = match &trial {
-        Some(t) => crate::decisions::trying(&config::current().map_err(failed)?, t),
-        None => config::current().map_err(failed)?,
+        Some(t) => crate::decisions::trying(&*config::current().map_err(failed)?, t),
+        None => (*config::current().map_err(failed)?).clone(),
     };
     let mut rows: Vec<(&crate::model::Lane, &crate::model::Session)> = board
         .lanes
@@ -471,8 +471,8 @@ fn stance(args: &Args, rest: &[String]) -> Done {
         // asks the model it names or nothing: a prompt whose project or boundary group chose
         // another goes to none here.
         let now = match &trial {
-            Some(t) => crate::decisions::trying(&config::current().map_err(failed)?, t),
-            None => config::current().map_err(failed)?,
+            Some(t) => crate::decisions::trying(&*config::current().map_err(failed)?, t),
+            None => (*config::current().map_err(failed)?).clone(),
         };
         let project_of = |key: &str| crate::decisions::session_projects(&now, &board.lanes, key);
         let decider = crate::stance::decider(&now, &u, &project_of).filter(|d| trial.as_ref().is_none_or(|t| d.is(&t.models[0])));
@@ -520,7 +520,7 @@ fn routes(args: &Args, rest: &[String]) -> Done {
 /// for each, so a project switched off meanwhile is): All projects' go by the default, which it
 /// stands in for.
 fn route_trial(board: &model::Board, trial: &crate::decisions::Decider, project: &str, text: &str) -> anyhow::Result<route::Route> {
-    let cfg = crate::decisions::trying(&config::current()?, trial);
+    let cfg = crate::decisions::trying(&*config::current()?, trial);
     let in_project = Some(project).filter(|p| *p != route::ALL_PROJECTS);
     if !crate::decisions::for_project(&cfg, in_project).is_some_and(|d| d.is(&trial.models[0])) {
         anyhow::bail!("{project} chose another decision model, so what's typed there doesn't go to this one.");
@@ -1129,7 +1129,7 @@ fn open(_: &Args, rest: &[String]) -> Done {
 /// Where a click on a web link opens it, said without opening it.
 fn link(_: &Args, rest: &[String]) -> Done {
     let [url, ..] = rest else { return Err(Stop::Usage) };
-    let accounts = config::current().map_err(failed)?.accounts;
+    let accounts = config::current().map_err(failed)?.accounts.clone();
     Ok(match engine::link_opens(&engine::snapshot(false, false), &accounts, url) {
         engine::LinkOpens::Preview(lane) => {
             let name = lane.preview.as_ref().and_then(|p| p.chrome_profile.clone()).unwrap_or_default();

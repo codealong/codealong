@@ -190,7 +190,7 @@ mod tests {
             }
         }
         let (tx, rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         let noted = Arc::new(Mutex::new(Vec::new()));
         engine.readers = vec![Box::new(Noting(noted.clone()))];
         // Before anything has listed them, a look has none, and lists none itself.

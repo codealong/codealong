@@ -23,7 +23,7 @@ pub struct Archived {
 #[derive(Clone)]
 pub struct Handle {
     pub(super) tx: Sender<Msg>,
-    pub(super) board: Arc<RwLock<Board>>,
+    pub(super) board: Arc<RwLock<Arc<Board>>>,
     /// The app's engine's `Engine::terminal_use`.
     pub(super) terminal_use: Option<Arc<Mutex<crate::stale::Uses>>>,
     /// In-memory test handle (`for_tests_archiving`): skips disk/config side effects in archive
@@ -37,7 +37,7 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests() -> Handle {
         let (tx, _) = channel();
-        Handle { tx, board: Arc::new(RwLock::new(Board::default())), terminal_use: None, in_memory: false }
+        Handle { tx, board: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: false }
     }
 
     /// A handle on `board` for tests that observe archives: each `Msg::SetArchived` updates
@@ -48,7 +48,7 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests_archiving(board: Board) -> (Handle, Arc<Mutex<Vec<(String, bool)>>>) {
         let (tx, rx) = channel();
-        let board = Arc::new(RwLock::new(board));
+        let board = Arc::new(RwLock::new(Arc::new(board)));
         let archived: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
         let (b, log) = (board.clone(), archived.clone());
         std::thread::spawn(move || {
@@ -56,8 +56,9 @@ impl Handle {
                 match msg {
                     Msg::SetArchived(keys, on, _, reply) => {
                         if let Ok(mut guard) = b.write() {
+                            let board = Arc::make_mut(&mut *guard);
                             for key in &keys {
-                                for lane in &mut guard.lanes {
+                                for lane in &mut board.lanes {
                                     for s in &mut lane.sessions {
                                         if s.key == *key {
                                             s.archived = on;
@@ -65,7 +66,7 @@ impl Handle {
                                     }
                                 }
                                 if on {
-                                    for pr in &mut guard.prs {
+                                    for pr in &mut board.prs {
                                         if pr.primary.as_deref() == Some(key.as_str()) {
                                             pr.primary = None;
                                         }
@@ -82,14 +83,15 @@ impl Handle {
                     }
                     Msg::HandOver { from, reply, .. } => {
                         if let Ok(mut guard) = b.write() {
-                            for lane in &mut guard.lanes {
+                            let board = Arc::make_mut(&mut *guard);
+                            for lane in &mut board.lanes {
                                 for s in &mut lane.sessions {
                                     if s.key == from {
                                         s.archived = true;
                                     }
                                 }
                             }
-                            for pr in &mut guard.prs {
+                            for pr in &mut board.prs {
                                 if pr.primary.as_deref() == Some(from.as_str()) {
                                     pr.primary = None;
                                 }
@@ -112,14 +114,14 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests_refreshing(board: Board, on_hosted: impl Fn() -> Board + Send + 'static) -> (Handle, Arc<Mutex<Vec<(String, bool)>>>) {
         let (tx, rx) = channel();
-        let board = Arc::new(RwLock::new(board));
+        let board = Arc::new(RwLock::new(Arc::new(board)));
         let talking: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
         let (b, log) = (board.clone(), talking.clone());
         std::thread::spawn(move || {
             for msg in rx {
                 match msg {
                     Msg::Hosted => {
-                        let next = on_hosted();
+                        let next = Arc::new(on_hosted());
                         if let Ok(mut guard) = b.write() {
                             *guard = next;
                         }
@@ -145,15 +147,15 @@ impl Handle {
         std::thread::spawn(move || for _ in rx {});
         Handle {
             tx,
-            board: Arc::new(RwLock::new(board)),
+            board: Arc::new(RwLock::new(Arc::new(board))),
             terminal_use: None,
             #[cfg(test)]
             in_memory: false,
         }
     }
 
-    pub fn board(&self) -> Board {
-        self.board.read().map(|b| b.clone()).unwrap_or_default()
+    pub fn board(&self) -> Arc<Board> {
+        self.board.read().map(|b| Arc::clone(&b)).unwrap_or_default()
     }
 
     /// When each terminal tab was last used, as the engine's looks saw it, for Close stale
@@ -166,12 +168,11 @@ impl Handle {
         }
     }
 
-    /// Reads the board in place, for a caller that needs only a piece of it.
+    /// Reads the board in place, for a caller that needs only a piece of it, without holding the
+    /// slot's read lock across the closure.
     pub fn read<T>(&self, f: impl FnOnce(&Board) -> T) -> T {
-        match self.board.read() {
-            Ok(b) => f(&b),
-            Err(_) => f(&Board::default()),
-        }
+        let held = self.board();
+        f(&held)
     }
 
     pub fn refresh_github(&self) {
@@ -677,7 +678,7 @@ impl Handle {
 
     /// Opens a lane's target where it lives (`open_here`), marking its session seen.
     pub fn open(&self, lane_id: &str, target_id: &str) -> Result<()> {
-        let board = self.board.read().map(|b| b.clone()).map_err(|_| anyhow!("board unavailable"))?;
+        let board = self.board.read().map(|b| Arc::clone(&b)).map_err(|_| anyhow!("board unavailable"))?;
         if let Some(key) = open_here(&board, lane_id, target_id)? {
             self.mark_seen(vec![key]);
         }

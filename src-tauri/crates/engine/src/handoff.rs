@@ -542,7 +542,7 @@ pub(crate) fn run_move(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
 /// exhaustion, and `--dry-run`. Agent self-moves without `--keep` are deferred until the current
 /// turn finishes (`agentmove.rs`), either moving automatically or prompting the user per
 /// `[sessions] agent_move` (always prompting when moving would escalate permissions).
-pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std::result::Result<Config, String>, key: &str, p: crate::actions::params::Handoff, from: &crate::actions::From) -> std::result::Result<serde_json::Value, String> {
+pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std::result::Result<std::sync::Arc<Config>, String>, key: &str, p: crate::actions::params::Handoff, from: &crate::actions::From) -> std::result::Result<serde_json::Value, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let board = engine.board();
     crate::actions::ensure_fork_not_blocked(&board, key, from)?;

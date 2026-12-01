@@ -115,7 +115,7 @@ mod tests {
     fn git_that_finds_nothing_new_asks_for_no_publish() {
         use super::*;
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         let wt = PathBuf::from("/work/app");
         engine.seeds = vec![folder_seed(wt.clone(), "p", "app", false)];
         let info = GitInfo { ahead: 1, dirty: 2, ..GitInfo::default() };
@@ -155,7 +155,7 @@ mod tests {
 
         // The engine has the worktree's run as over either way, and keeps what it knew of it.
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         let wt = PathBuf::from("/x/wt");
         engine.seeds = vec![folder_seed(wt.clone(), "P", "repo", false)];
         assert_eq!(engine.git_queue.request(wt.clone(), Instant::now()), Verdict::Run);

@@ -97,7 +97,7 @@ pub enum Via {
 /// What this module needs from the app, so it runs without one in tests.
 pub struct Hooks {
     /// The board as it stands, for the feed.
-    pub board: Box<dyn Fn() -> Board + Send + Sync>,
+    pub board: Box<dyn Fn() -> Arc<Board> + Send + Sync>,
     /// Answers a linked device's request, as the matching Tauri command would here; with true
     /// when the device only watches (a phone), which runs no agents, so what it sends is yours.
     pub answer: Box<dyn Fn(&str, Value, bool) -> Result<Value, String> + Send + Sync>,
@@ -2027,7 +2027,7 @@ mod tests {
         let sides = Arc::new(Mutex::new(Vec::new()));
         let (b, v, a, sd) = (board.clone(), views.clone(), asked.clone(), sides.clone());
         let hooks = Hooks {
-            board: Box::new(move || b.lock().unwrap().clone()),
+            board: Box::new(move || Arc::new(b.lock().unwrap().clone())),
             answer: Box::new(move |method, params, watching| {
                 a.lock().unwrap().push((method.to_string(), json!({ "params": params, "watching": watching })));
                 match method {

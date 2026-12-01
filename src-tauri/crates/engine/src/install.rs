@@ -809,7 +809,7 @@ pub fn status() -> AgentsStatus {
     // Settings that don't parse list no accounts, and say why in place of them.
     let (cfg, errors) = match config::current() {
         Ok(cfg) => (cfg, Vec::new()),
-        Err(e) => (config::Config::default(), vec![format!("{e:#}")]),
+        Err(e) => (std::sync::Arc::new(config::Config::default()), vec![format!("{e:#}")]),
     };
     let plugin_version = shipped_version();
     AgentsStatus { command: command_status(), skill_found: source.is_some(), plugin_version, accounts: cfg.accounts.iter().filter(|a| !a.disabled).map(|a| account_skill(source.as_deref(), a)).collect(), errors }

@@ -452,7 +452,7 @@ pub fn find_all() -> Vec<Found> {
 /// when config.toml doesn't parse: every account on this Mac would read as unlisted, and be
 /// offered again.
 pub fn unlisted() -> anyhow::Result<Vec<Found>> {
-    let accounts = crate::config::current()?.accounts;
+    let accounts = crate::config::current()?.accounts.clone();
     Ok(not_configured(find_all(), &accounts, &crate::state::known_accounts()))
 }
 

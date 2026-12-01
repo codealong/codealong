@@ -287,7 +287,7 @@ mod tests {
     fn a_usage_read_that_falls_over_is_over() {
         use super::*;
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         engine.usage.insert("claude".into(), usage(None, false, 47.0));
         (engine.usage_inflight, engine.usage_backoff) = (true, true);
         engine.on_usage(None);
@@ -317,7 +317,7 @@ mod tests {
     fn fetched_org_avatars_mark_dirty_and_appear_on_the_board() {
         use super::*;
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         engine.cfg.projects.push(crate::config::ProjectCfg {
             name: "Northwind".into(),
             repos: vec!["github.com/northwind/*".into()],

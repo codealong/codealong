@@ -46,8 +46,8 @@ impl Mirror {
         Mirror(Arc::new(RwLock::new(Arc::new(crate::engine::starting_board()))))
     }
 
-    pub fn board(&self) -> Board {
-        self.0.read().map(|b| (**b).clone()).unwrap_or_default()
+    pub fn board(&self) -> Arc<Board> {
+        self.0.read().map(|b| Arc::clone(&b)).unwrap_or_else(|_| Arc::new(Board::default()))
     }
 
     pub fn read<T>(&self, f: impl FnOnce(&Board) -> T) -> T {
@@ -318,7 +318,7 @@ fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload:
             let now = local_problems();
             if now != taken.local {
                 taken.local = now;
-                taken.hand_on(mirror, hooks, mirror.board(), None);
+                taken.hand_on(mirror, hooks, (*mirror.board()).clone(), None);
             }
         }
         "board" => {
@@ -490,7 +490,10 @@ mod tests {
 
     #[test]
     fn the_mirror_starts_loading_in_the_settings_theme() {
-        let b = Mirror::new().board();
-        assert!(b.loading && b.rev == 0);
+        let m = Mirror::new();
+        let a = m.board();
+        let b = m.board();
+        assert!(a.loading && a.rev == 0);
+        assert!(Arc::ptr_eq(&a, &b), "Mirror::board() returns a shared Arc without deep-cloning");
     }
 }

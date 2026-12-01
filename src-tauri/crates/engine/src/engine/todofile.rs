@@ -154,7 +154,7 @@ mod tests {
 
         config::write(&Config { scan: vec![], ..Config::default() }).unwrap();
         let (tx, _rx) = channel();
-        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         e.load_config();
         e.load_todos();
         let said = |e: &Engine| e.notices().into_iter().find(|n| n.key == "todos-lock").map(|n| n.text);

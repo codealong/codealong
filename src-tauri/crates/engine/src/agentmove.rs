@@ -1282,7 +1282,7 @@ mod tests {
                     let mut n = lock.lock().unwrap();
                     *n += 1;
                     cv.notify_all();
-                    Ok(cfg_in.clone())
+                    Ok(std::sync::Arc::new(cfg_in.clone()))
                 },
                 |to, text, sender| {
                     delivered_in.lock().unwrap().push((to.to_string(), text.to_string(), matches!(sender, crate::send::Sender::You)));

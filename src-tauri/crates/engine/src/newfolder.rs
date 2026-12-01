@@ -53,7 +53,7 @@ pub struct Look {
 
 /// What `typed` is, from the board and config.toml as they are now and the disk.
 pub fn look(engine: &Handle, typed: &str) -> Look {
-    let projects = config::current().map(|c| c.projects).unwrap_or_default();
+    let projects = config::current().map(|c| c.projects.clone()).unwrap_or_default();
     look_at(typed, &home(), |path| engine.read(|b| worktree_at(&b.lanes, path)), |path| config::project_with_folder(&projects, path).map(|p| p.name.clone()))
 }
 

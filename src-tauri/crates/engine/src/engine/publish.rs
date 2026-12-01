@@ -338,15 +338,15 @@ impl Engine {
         let signed_in_now = self.board.read().map(|prev| newly_signed_in(&prev.usage, &board.usage)).unwrap_or_default();
         // The board `get_board` reads is this one before any window hears of it: a window that
         // reads the board as this push comes gets this board or a later one, never the one
-        // before it, which nothing would correct while the board stays the same. It goes out
-        // from the slot, under a read lock: only this thread writes there, and readers don't
-        // wait on each other.
+        // before it, which nothing would correct while the board stays the same. Swap the `Arc`
+        // under the write lock and release it before invoking `emit` so slow listeners/peers
+        // never hold a lock on the board slot.
+        let board = Arc::new(board);
         match self.board.write() {
-            Ok(mut slot) => *slot = board,
-            Err(poisoned) => *poisoned.into_inner() = board,
+            Ok(mut slot) => *slot = Arc::clone(&board),
+            Err(poisoned) => *poisoned.into_inner() = Arc::clone(&board),
         }
         {
-            let board = self.board.read().unwrap_or_else(|poisoned| poisoned.into_inner());
             let t = Instant::now();
             (self.emit)(&board);
             let emitted = t.elapsed();
@@ -440,7 +440,7 @@ mod tests {
         use super::*;
 
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
         let seed = |path: &str, slug: &str| LaneSeed { repo_slug: Some(slug.into()), origin: Origin::Main, ..folder_seed(PathBuf::from(path), "P", "repo", false) };
         engine.seeds = vec![seed("/x/spark", "SparkHQ/spark"), seed("/x/spur", "spurhq/spur")];
         engine.on_github(ghpoll::Event::RepoNames(vec![("sparkhq/spark".into(), Some("sprucehq/spark".into())), ("spurhq/spur".into(), Some("spurhq/spur".into()))]));
@@ -534,5 +534,38 @@ mod tests {
         let next = vec![u("codex", false, false), u("codex2", false, false), u("claude2", false, true)];
         assert_eq!(newly_signed_in(&prev, &next), ["codex2"]);
         assert!(newly_signed_in(&next, &next).is_empty());
+    }
+
+    #[test]
+    fn handle_board_shares_arc_and_read_does_not_hold_lock() {
+        use super::*;
+        let h = Handle::over(Board { rev: 7, ..Default::default() });
+        let a = h.board();
+        let b = h.board();
+        assert!(Arc::ptr_eq(&a, &b), "Handle::board() returns a shared Arc without deep-cloning");
+        h.read(|board| {
+            assert_eq!(board.rev, 7);
+            assert!(h.board.try_write().is_ok(), "Handle::read releases the RwLock before running its closure");
+        });
+    }
+
+    #[test]
+    fn publish_releases_board_lock_before_calling_emit() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let slot: Arc<RwLock<Arc<Board>>> = Arc::new(RwLock::new(Arc::default()));
+        let check = Arc::clone(&slot);
+        let saw_unlocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&saw_unlocked);
+        let mut engine = Engine::new(
+            Box::new(move |b: &Board| {
+                assert_eq!(b.rev, 1);
+                flag.store(check.try_write().is_ok(), std::sync::atomic::Ordering::SeqCst);
+            }),
+            tx,
+            slot,
+        );
+        engine.publish();
+        assert!(saw_unlocked.load(std::sync::atomic::Ordering::SeqCst), "publish must release the board RwLock before invoking emit");
     }
 }

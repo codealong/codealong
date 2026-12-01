@@ -1782,7 +1782,7 @@ fn signed_in_as(home: &Path) -> Option<String> {
 
 /// An account's folder by its name, as config.toml has it.
 fn home_of_account(name: &str) -> Option<PathBuf> {
-    crate::config::current().ok()?.accounts.into_iter().find(|a| a.name == name).map(|a| a.home_path())
+    crate::config::current().ok()?.accounts.iter().find(|a| a.name == name).map(|a| a.home_path())
 }
 
 /// The folders a start trusts (`before_start`): its own, or for a chat of Codealong's its chats

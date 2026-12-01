@@ -451,7 +451,7 @@ mod tests {
         let boards: Arc<Mutex<Vec<Board>>> = Arc::default();
         let emitted = boards.clone();
         let (tx, rx) = channel();
-        let mut engine = Engine::new(Box::new(move |b: &Board| emitted.lock().unwrap().push(b.clone())), tx.clone(), Arc::new(RwLock::new(Board::default())));
+        let mut engine = Engine::new(Box::new(move |b: &Board| emitted.lock().unwrap().push(b.clone())), tx.clone(), Arc::new(RwLock::new(Arc::default())));
         // The stuck worktree's files never read; the late one's read once it's let go.
         let (release, gate) = channel::<()>();
         let gate = Mutex::new(gate);

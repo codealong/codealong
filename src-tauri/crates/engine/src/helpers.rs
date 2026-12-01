@@ -460,7 +460,7 @@ impl Reporter {
         let mut seen_now = HashMap::new();
         // What a helper in a boundary group says isn't told to a parent outside it (boundary.rs):
         // only that it waits on its user.
-        let cfg = self.load_cfg.as_ref().map_or_else(|| crate::config::current().ok(), |f| f());
+        let cfg = self.load_cfg.as_ref().map_or_else(|| crate::config::current().ok(), |f| f().map(Arc::new));
         for lane in board.lanes.iter().filter(|l| l.device.is_none()) {
             for s in lane.sessions.iter().filter(|s| s.visitor.is_none() && !s.archived) {
                 let Some(helper) = s.helper.as_ref().filter(|h| h.report) else { continue };
@@ -484,7 +484,7 @@ impl Reporter {
                             limit: crate::exhausted::limit_noun(lim.meter.as_deref()),
                             resets_in: lim.resets_at.filter(|&r| r > now).map(|r| crate::exhausted::in_words(r - now)),
                         }),
-                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| parent_may_read_account(cfg.as_ref(), board, &parent, &s.account, now)))),
+                        None => Some(News::OnUser(s.excerpt.clone().filter(|_| parent_may_read_account(cfg.as_deref(), board, &parent, &s.account, now)))),
                     },
                     _ => None,
                 };
@@ -568,7 +568,7 @@ impl Reporter {
             let mut notes: Vec<Note> = std::mem::take(&mut o.notes).into_values().collect();
             // Recheck excerpt boundary access for the destination parent (e.g. if the parent
             // moved to an outside account while `OnUser` was queued).
-            strip_unauthorized_excerpts(cfg.as_ref(), board, k, &mut notes, now);
+            strip_unauthorized_excerpts(cfg.as_deref(), board, k, &mut notes, now);
             o.sending = Some(notes.clone());
             out.push(Job { session: k.clone(), notes, stopped: !runs_here(k) });
         }
@@ -828,7 +828,7 @@ fn deliver(engine: &Handle, job: &Job) -> Result<Delivered, String> {
     let origins = crate::origins::current();
     let cfg = crate::config::current().ok();
     let now = crate::util::now_ms();
-    let plan = engine.read(|b| plan_delivery(&origins, b, cfg.as_ref(), job, now));
+    let plan = engine.read(|b| plan_delivery(&origins, b, cfg.as_deref(), job, now));
     match plan {
         DeliveryPlan::Skip => Ok(Delivered::Skipped),
         DeliveryPlan::Defer(copy) => Ok(Delivered::Deferred(copy)),
