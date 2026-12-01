@@ -552,6 +552,13 @@ impl crate::harness::Adapter for ClaudeCode {
         Ok(fork_as(to, &crate::util::sh_quote(&self.newest_record(ctx, s)?.to_string_lossy()), &crate::start::new_session_id(), prompt, move_name(s), model, effort))
     }
 
+    fn supports_edit_from(&self) -> bool { true }
+    fn supports_move_folder(&self) -> bool { true }
+    fn takes_between_steps(&self) -> bool { true }
+    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
+    fn name_kept(&self) -> &'static str { "Claude Code keeps it with the session, for its terminal and /resume." }
+    fn app_label(&self) -> &'static str { "Claude app" }
+
     fn moves_accounts(&self) -> bool {
         true
     }

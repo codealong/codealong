@@ -304,8 +304,12 @@ impl crate::harness::Adapter for Codex {
         })
     }
 
-    fn draws(&self) -> bool {
-        true
+    fn supports_edit_from(&self) -> bool { true }
+    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::LiveOnly }
+    fn name_kept(&self) -> &'static str { "Codex keeps it with the thread, for the Codex app." }
+
+    fn draws_on(&self) -> crate::harness::DrawsOn {
+        crate::harness::DrawsOn::All
     }
 
     /// Codex's image tool, in a `codex exec` run that keeps no record and may only look

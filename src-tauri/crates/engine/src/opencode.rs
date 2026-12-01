@@ -1413,6 +1413,11 @@ impl crate::harness::Adapter for OpenCode {
         Ok(Some(Session::key_for(Harness::Opencode, &ctx.account.name, &id)))
     }
 
+    fn supports_edit_from(&self) -> bool { true }
+    fn takes_between_steps(&self) -> bool { true }
+    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
+    fn name_kept(&self) -> &'static str { "OpenCode keeps it with the session, for its terminal." }
+
     /// The service copies what came before your prompt's message (`fork` with `before`), and the
     /// copy goes on as a background fork does.
     fn fork_from(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, _cwd: &Path, cursor: u64, prompt: &str) -> anyhow::Result<Option<String>> {
