@@ -1,0 +1,390 @@
+// The React hook wiring the main window's views to the pure list rules in boardLists.ts and
+// boardKanban.ts: keeps each list memoized until its own inputs change, so rows and memos
+// downstream see stable arrays between board pushes.
+
+import { useCallback, useMemo } from 'react';
+import {
+  addedSessions,
+  agentOptions,
+  archivedIn,
+  archivedOn,
+  boardPart,
+  currentProject,
+  deviceCountsOf,
+  helperCounts,
+  inPinOrder,
+  NO_PR_SESSIONS,
+  placeHelpers,
+  prFacetOptions,
+  prInFacets,
+  projectActions,
+  projectsOf,
+  prRowOf,
+  prRowsOf,
+  prsRead,
+  recentSessionCount,
+  runCounts,
+  saidLinesOf,
+  sessionIndexOf,
+  sessionInFacets,
+  sessionItemsOf,
+  sessionLabelOptions,
+  sessionTops,
+  shownSessionsOf,
+  sideCounts,
+  todoInFacets,
+  todoInQuery,
+  todoLabelOptions,
+  unarchived,
+  type FacetId,
+  type FacetOption,
+  type Facets,
+  type ListRow,
+  type Said,
+} from './boardLists';
+import { canvasCards, DONE_SPAN, kanbanColumns, kanbanSessionCards, type KanbanColumn } from './boardKanban';
+import type { BoardDoc } from './boards/model';
+import { memberTest, ownLabels, subjectsOf } from './boards/rules';
+import type { DeviceFilter } from './devices';
+import { needsOn, withDevices, workingOn } from './devices';
+import type { GroupOrders } from './groupPrefs';
+import { groupRows, type ListGroup, type ListGroupBy } from './groups';
+import { filterByAge, inboxCounts, sessionHomes, type Filter, type Placed } from './lanes';
+import { orchestratorsIn } from './orchestrators';
+import type { Pins } from './pins';
+import { ALL_PROJECTS, inProject } from './quick';
+import { hasSessionSections, visibleSessionRows, type SessionSectionParts } from './sectionFolds';
+import { isOpen, itemSection, todoIndex, todoInFilter, todoItem, todoSections, type TodoSectionId, type TodoSort } from './todos';
+import type { Board, DevicesView, Label, Lane, PrItem, Todo } from './types';
+import { inPrTab, prIsOpen, prMove, prPlace, prSections, prTabCounts, waitsOnReview, type PrGroupBy, type PrRowItem, type PrSort, type PrTab } from './ui/PrsView';
+import { groupSessions, sessionSections, waitingQueue, type SessionSort, type StartedPlace } from './ui/SessionsView';
+import { todoPlace } from './ui/TodoView';
+
+/** The todos at work, which never fold away in their group: in progress, or in review. */
+const AT_WORK: ReadonlySet<TodoSectionId> = new Set(['in-progress', 'review']);
+/** What's on the board while there's none. */
+const onNoBoard = (): boolean => false;
+
+export interface ListsInput {
+  board: Board | null;
+  /** Other devices' worktrees, with your changes on top. */
+  deviceLanes: Lane[];
+  devices: DevicesView | null;
+  deviceFilter: DeviceFilter;
+  /** The project picked, before it's checked against the projects there are. */
+  project: string | null;
+  loading: boolean;
+  /** The age filter: active since `cutoff` (0 for any time), and how a worktree with nothing
+   *  left after it says so. */
+  cutoff: number;
+  since: string;
+  now: number;
+  query: string;
+  /** What the text search found for `query`, by session key (useTextSearch.ts). */
+  said: Said;
+  filter: readonly Filter[];
+  sessionPins: Pins;
+  /** The sessions whose every helper Sessions lists under them (`placeHelpers`). */
+  helpersShown: ReadonlySet<string>;
+  lanePins: Pins;
+  prPins: Pins;
+  sessionSort: SessionSort;
+  /** Whether a session another one started is listed under that one (SessionsView.tsx). */
+  sessionStarted: StartedPlace;
+  /** Whether Sessions is grouped, and by what; saved custom group order per grouping kind;
+   *  and the groups opened past their fold or collapsed. */
+  sessionGroup: ListGroupBy;
+  groupOrders: GroupOrders;
+  groupCollapsed?: (view: string, g: ListGroup<unknown>) => boolean;
+  openGroups: ReadonlySet<string>;
+  /** Whether PRs and Todo are grouped, and by what, and their groups opened past their fold. */
+  prGroup: PrGroupBy;
+  openPrGroups: ReadonlySet<string>;
+  todoGroup: ListGroupBy;
+  openTodoGroups: ReadonlySet<string>;
+  prSort: PrSort;
+  /** Whose PRs the PRs view lists (`PR_TABS`). */
+  prTab: PrTab;
+  todoSort: TodoSort;
+  showArchived: boolean;
+  /** Whether a Sessions section is folded (sectionFolds.ts). */
+  sectionFolded: (id: string) => boolean;
+  showDonePrs: boolean;
+  todos: Todo[];
+  labels: Label[];
+  /** What the sidebar narrows each view to beside its statuses (`Facets`). */
+  facets: Facets;
+  showDoneTodos: boolean;
+  showArchivedTodos: boolean;
+  /** The board the Board view shows (boards/model.ts), none while the project has none. */
+  shownBoard: BoardDoc | null;
+  /** Whether a column of its Kanban is open: a folded one is a rail until it's opened. */
+  columnOpen: (c: KanbanColumn) => boolean;
+}
+
+/** The lists, each kept while what it's made from stays the same. */
+export function useBoardLists(input: ListsInput) {
+  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen } = input;
+
+  const projects = useMemo(() => projectsOf(board?.projects ?? [], deviceLanes), [board?.projects, deviceLanes]);
+  const current = currentProject(project, projects, loading);
+
+  // Archived sessions leave every view but the Archived list.
+  const rawLanes = useMemo(() => withDevices(board?.lanes ?? [], deviceLanes, deviceFilter), [board?.lanes, deviceLanes, deviceFilter]);
+  // What needs you on each device, for the sidebar, whichever device the views show.
+  const deviceNeeds = useMemo(() => deviceCountsOf(withDevices(board?.lanes ?? [], deviceLanes, []), devices?.devices ?? [], needsOn), [board?.lanes, deviceLanes, devices?.devices]);
+  const deviceWorking = useMemo(() => deviceCountsOf(withDevices(board?.lanes ?? [], deviceLanes, []), devices?.devices ?? [], workingOn), [board?.lanes, deviceLanes, devices?.devices]);
+  const lanes = useMemo(() => unarchived(rawLanes), [rawLanes]);
+  const projectLanes = useMemo(() => lanes.filter((l) => inProject(l, current)), [lanes, current]);
+  // Archived sessions are narrowed to the agents picked, as the rest are.
+  const archivedItems = useMemo(() => archivedIn(rawLanes, current, query, said).filter((r) => sessionInFacets(r, facets)), [rawLanes, current, query, said, facets]);
+  // Worktrees active since the cutoff and pinned ones, each showing only its sessions active
+  // since then.
+  const recentLanes = useMemo(() => filterByAge(projectLanes, cutoff, lanePins.set, since), [projectLanes, cutoff, lanePins.set, since]);
+
+  // The Sessions view: each session once, in the worktree it runs in, pinned ones first. An
+  // orchestrator's own leads it instead (orchestrators.ts), from whatever worktree it's in.
+  const sessionItems = useMemo(() => sessionItemsOf(projectLanes).filter((r) => !r.session.orchestrator), [projectLanes]);
+  const orchestratorRows = useMemo(() => orchestratorsIn(sessionItemsOf(lanes), current), [lanes, current]);
+  // Helpers under the sessions that started them, or out of sight while they don't need you.
+  // The agents a session runs on narrow it after the rest, so each agent's count is of what it
+  // would show.
+  const listedSessions = useMemo(() => placeHelpers(shownSessionsOf(sessionItems, cutoff, sessionPins.set, query, filter, said), !!query, helpersShown, sessionItems), [sessionItems, cutoff, sessionPins.set, query, filter, said, helpersShown]);
+  const shownSessions = useMemo(() => (facets.agents?.length || facets.sessionLabels?.length ? listedSessions.filter((r) => sessionInFacets(r, facets)) : listedSessions), [listedSessions, facets]);
+  const agents = useMemo(() => agentOptions(listedSessions, facets), [listedSessions, facets]);
+  const sessionLabels = useMemo(() => sessionLabelOptions(listedSessions, facets), [listedSessions, facets]);
+  // A session found only by what was said in it shows the line that has the words.
+  const saidLines = useMemo(() => saidLinesOf([...sessionItems, ...archivedItems], query, said), [sessionItems, archivedItems, query, said]);
+  const saidOf = useCallback((k: string) => saidLines.get(k), [saidLines]);
+  const helpers = useMemo(() => helperCounts(sessionItems), [sessionItems]);
+  const helpersOf = useCallback((k: string) => helpers.get(k), [helpers]);
+  const runs = useMemo(() => runCounts(sessionItems), [sessionItems]);
+  const runsOf = useCallback((k: string) => runs.get(k), [runs]);
+  // Each session's side conversations: counted on its chip, and listed under it while one answers.
+  const sides = useMemo(() => sideCounts(board?.sides), [board?.sides]);
+  const sidesOf = useCallback((k: string) => sides.get(k), [sides]);
+  const sideGlancesOf = useCallback((k: string) => board?.sides?.[k], [board?.sides]);
+  const shownSessionCount = useMemo(() => recentSessionCount(sessionItems, cutoff, sessionPins.set), [sessionItems, cutoff, sessionPins.set]);
+  // The sessions hearing a meeting lead the list, then the pinned ones, each with its helpers
+  // under it (and the sessions it started when they go under it), not among the rest.
+  const tops = useMemo(() => sessionTops(shownSessions, sessionPins, sessionStarted), [shownSessions, sessionPins, sessionStarted]);
+  const { listening: listeningRows, pinned: pinnedRows, under: topHelpers } = tops;
+  const sessionSecs = useMemo(() => sessionSections(tops.rest, sessionSort, now, sessionStarted), [tops.rest, sessionSort, now, sessionStarted]);
+  // Grouped by project, repo or worktree (SessionsView.tsx `groupSessions`): unified ordered list
+  // of groups (custom or alphabetical) with sorting applied underneath each group.
+  const groupedSecs = useMemo(
+    () => (sessionGroup === 'none' ? null : groupSessions(sessionSecs, sessionGroup, { order: groupOrders[sessionGroup], opened: openGroups, whole: !!query })),
+    [sessionGroup, sessionSecs, groupOrders, openGroups, query],
+  );
+  const sessionParts = useMemo<SessionSectionParts>(
+    () => ({ orchestrators: orchestratorRows, listening: listeningRows, pinned: pinnedRows, topHelpers, sections: sessionSecs, groups: groupedSecs, archived: archivedItems }),
+    [orchestratorRows, listeningRows, pinnedRows, topHelpers, sessionSecs, groupedSecs, archivedItems],
+  );
+  const sessionRows = useMemo<ListRow[]>(() => visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined), [sessionParts, sectionFolded, groupCollapsed]);
+  const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived), [sessionParts, showArchived]);
+  // What waits on you, for working through it from a session's panel (useWaitingQueue.ts).
+  const waitingRows = useMemo(() => waitingQueue([...orchestratorRows, ...shownSessions]), [orchestratorRows, shownSessions]);
+
+  // The PRs view: the project's PRs with the worktrees that hold them and the sessions that
+  // worked on them, archived ones too, which the engine lists there with the rest.
+  const sessionIndex = useMemo(() => sessionIndexOf(rawLanes), [rawLanes]);
+  const laneById = useMemo(() => new Map(lanes.map((l) => [l.id, l])), [lanes]);
+  const elsewhere = devices?.enabled ? devices.prSessions : NO_PR_SESSIONS;
+  const prRow = useCallback((pr: PrItem): PrRowItem => prRowOf(pr, laneById, sessionIndex, elsewhere), [laneById, sessionIndex, elsewhere]);
+  const projectPrs = useMemo(() => (board?.prs ?? []).filter((p) => current === ALL_PROJECTS || p.project === current), [board?.prs, current]);
+  const listedPrs = useMemo(() => prRowsOf(projectPrs, cutoff, prPins.set, query, filter, laneById, sessionIndex, said, elsewhere), [projectPrs, cutoff, query, filter, laneById, sessionIndex, prPins.set, said, elsewhere]);
+  const prRows = useMemo(() => listedPrs.filter((r) => prInFacets(r, facets)), [listedPrs, facets]);
+  // The pinned PRs show in every tab.
+  const prFacets = useMemo(() => prFacetOptions(listedPrs, facets, (r) => inPrTab(r.pr, prTab) || prPins.set.has(r.pr.key)), [listedPrs, facets, prTab, prPins.set]);
+  // Pinned PRs lead the PRs view in your order, whatever their age, and leave its sections.
+  const pinnedPrRows = useMemo(() => inPinOrder(prRows, prPins.keys, (r) => r.pr.key), [prRows, prPins.keys]);
+  const prSecs = useMemo(() => prSections(prRows.filter((r) => !prPins.set.has(r.pr.key)), prSort, now, prTab), [prRows, prPins.set, prSort, now, prTab]);
+  const prCounts = useMemo(() => prTabCounts(prRows), [prRows]);
+  // Grouped by project, repo or worktree (groups.ts): a PR that needs you never folds away, and
+  // Merged & closed groups among itself at the bottom.
+  const groupedPrs = useMemo(
+    () => (prGroup === 'none' ? null : groupRows(prSecs, prGroup, (r) => prPlace(r, prGroup), { order: groupOrders[prGroup], opened: openPrGroups, whole: !!query, awake: ([r]) => prMove(r) !== null, apart: (id) => id === 'done' })),
+    [prGroup, prSecs, groupOrders, openPrGroups, query],
+  );
+  const prVisible = useMemo<ListRow[]>(
+    () => [
+      ...pinnedPrRows,
+      ...(groupedPrs
+        ? [
+            ...groupedPrs.groups.flatMap((g) => (groupCollapsed?.('prs', g) ? [] : g.rows)),
+            ...groupedPrs.apart.flatMap((s) => (s.id === 'done' && !showDonePrs ? [] : s.groups.flatMap((g) => (groupCollapsed?.('prs', g) ? [] : g.rows)))),
+          ]
+        : prSecs.flatMap((s) => (s.id === 'done' && !showDonePrs ? [] : s.rows))),
+    ],
+    [pinnedPrRows, groupedPrs, prSecs, showDonePrs, groupCollapsed],
+  );
+  const openPrCount = useMemo(() => projectPrs.filter((p) => prIsOpen(p) && p.updatedAt >= cutoff).length, [projectPrs, cutoff]);
+  const requestedCount = useMemo(() => projectPrs.filter(waitsOnReview).length, [projectPrs]);
+  // Whether the project's PRs are in from GitHub, for the view to say it's reading them.
+  const githubPrs = board ? prsRead(board, current) : 'read';
+
+  // The Todo view: the project's todos, with the worktrees and sessions they're linked to.
+  const homes = useMemo<Map<string, Placed>>(() => sessionHomes(lanes), [lanes]);
+  // Archived ones too, for what's listed under a schedule (`scheduleSessions`): an archived run's
+  // session still has the ones it started under it, and every one is a click away.
+  const allHomes = useMemo<Map<string, Placed>>(() => sessionHomes(rawLanes), [rawLanes]);
+  const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
+  const projectTodos = useMemo(() => todos.filter((t) => current === ALL_PROJECTS || t.project === current), [todos, current]);
+  const todoItems = useMemo(() => projectTodos.map((t) => todoItem(t, laneById, homes, labelById)), [projectTodos, laneById, homes, labelById]);
+  const listedTodos = useMemo(() => todoItems.filter((r) => todoInQuery(r, query, said) && todoInFilter(r, filter)), [todoItems, query, said, filter]);
+  const todoRows = useMemo(() => listedTodos.filter((r) => todoInFacets(r, facets)), [listedTodos, facets]);
+  const todoLabels = useMemo(() => todoLabelOptions(listedTodos, labels, facets), [listedTodos, labels, facets]);
+  const todoSecs = useMemo(() => todoSections(todoRows, todos, todoSort, now), [todoRows, todos, todoSort, now]);
+  // Grouped by project, repo or worktree (groups.ts): one in progress or in review never folds
+  // away, Done groups among itself, and Archived stays ungrouped at the end.
+  const groupedTodos = useMemo(
+    () =>
+      todoGroup === 'none'
+        ? null
+        : groupRows(todoSecs.filter((s) => s.id !== 'archived'), todoGroup, (r) => todoPlace(r, todoGroup), {
+            order: groupOrders[todoGroup],
+            opened: openTodoGroups,
+            whole: !!query,
+            awake: ([r]) => AT_WORK.has(itemSection(r, todos)),
+            apart: (id) => id === 'done',
+          }),
+    [todoGroup, todoSecs, groupOrders, openTodoGroups, query, todos],
+  );
+  const todoVisible = useMemo<ListRow[]>(() => {
+    const archived = showArchivedTodos ? (todoSecs.find((s) => s.id === 'archived')?.rows ?? []) : [];
+    return groupedTodos
+      ? [
+          ...groupedTodos.groups.flatMap((g) => (groupCollapsed?.('todo', g) ? [] : g.rows)),
+          ...groupedTodos.apart.flatMap((s) => (s.id === 'done' && !showDoneTodos ? [] : s.groups.flatMap((g) => (groupCollapsed?.('todo', g) ? [] : g.rows)))),
+          ...archived,
+        ]
+      : todoSecs.flatMap((s) => (s.id === 'archived' ? archived : s.id === 'done' && !showDoneTodos ? [] : s.rows));
+  }, [groupedTodos, todoSecs, showDoneTodos, showArchivedTodos, groupCollapsed]);
+  const openTodoCount = useMemo(() => projectTodos.filter(isOpen).length, [projectTodos]);
+  // Which todos each session and worktree is on, for their chips.
+  const todoLinks = useMemo(() => todoIndex(todos, homes), [todos, homes]);
+  // Which todos each session is linked to depends on the todos alone, so rows that ask keep one
+  // function between pushes and needn't render again.
+  const sessionTodos = useMemo(() => todoIndex(todos, new Map()).bySession, [todos]);
+  const todosFor = useCallback((k: string) => sessionTodos.get(k), [sessionTodos]);
+
+  // The board the Board view shows: what its rules ask of everything in its project, the archived
+  // sessions it has by hand among it, and what's on it (boards/rules.ts). Under All projects a
+  // project's board is of that project's work alone (`boardPart`). With no board, nothing's on one.
+  const boardProject = shownBoard?.project ?? current;
+  const part = useMemo(
+    () => boardPart(boardProject, current, { lanes: projectLanes, sessions: sessionItems, todoItems, todoRows, prs: projectPrs }, lanes),
+    [boardProject, current, projectLanes, sessionItems, todoItems, todoRows, projectPrs, lanes],
+  );
+  const boardArchived = useMemo(() => (shownBoard ? archivedOn(rawLanes, shownBoard) : []), [rawLanes, shownBoard]);
+  const boardSessions = useMemo(() => (boardArchived.length > 0 ? [...part.sessions, ...boardArchived] : part.sessions), [part.sessions, boardArchived]);
+  const subjects = useMemo(() => subjectsOf({ todoItems: part.todoItems, todos, sessionItems: boardSessions, lanes: part.lanes, prs: part.prs, labels }), [part.todoItems, todos, boardSessions, part.lanes, part.prs, labels]);
+  const member = useMemo(() => (shownBoard ? memberTest(shownBoard, subjects, now) : onNoBoard), [shownBoard, subjects, now]);
+  // What the rules ask of everything the window shows, for whether another board holds a thing
+  // (Add to board ›): under All projects the shown board's are of its own project alone, so the
+  // window's go in beside them.
+  const allSubjects = useMemo(
+    () => (boardProject === current ? subjects : new Map([...subjectsOf({ todoItems, todos, sessionItems, lanes: projectLanes, prs: projectPrs, labels }), ...subjects])),
+    [boardProject, current, subjects, todoItems, todos, sessionItems, projectLanes, projectPrs, labels],
+  );
+  // Its Kanban: the board's todos listed, and its sessions listed that no open todo's card shows,
+  // in its columns, those it has by hand whatever their age. A label picked shows the todos with
+  // it and the sessions you put it on.
+  const handSessions = useMemo(() => (shownBoard ? addedSessions(shownBoard) : new Set<string>()), [shownBoard]);
+  const boardShown = useMemo(() => (shownBoard ? shownSessionsOf(boardSessions, cutoff, handSessions, query, filter, said) : []), [shownBoard, boardSessions, cutoff, handSessions, query, filter, said]);
+  const cardSessions = useMemo(() => {
+    const picks = facets.labels ?? [];
+    return picks.length > 0 ? boardShown.filter((r) => ownLabels(r.session, labels).some((id) => picks.includes(id))) : boardShown;
+  }, [facets.labels, boardShown, labels]);
+  const doneSince = cutoff || now - DONE_SPAN;
+  const kanbanCols = useMemo(
+    () => (shownBoard ? kanbanColumns({ todoRows: part.todoRows, todos, sessions: cardSessions, prs: board?.prs ?? [], doneSince, board: shownBoard, subjects, member, now }) : []),
+    [part.todoRows, todos, cardSessions, board?.prs, doneSince, shownBoard, subjects, member, now],
+  );
+  const kanbanVisible = useMemo<ListRow[]>(() => kanbanCols.flatMap((c) => (columnOpen(c) ? c.cards : [])), [kanbanCols, columnOpen]);
+  // Its Labels count the sessions it shows as cards of their own too, whatever label is picked, so
+  // one you put only on sessions is there to pick.
+  const kanbanLabels = useMemo(() => {
+    const cards = shownBoard ? kanbanSessionCards({ todoRows: part.todoRows, todos, sessions: boardShown, prs: board?.prs ?? [], doneSince, board: shownBoard, member }) : [];
+    return todoLabelOptions(listedTodos, labels, facets, cards);
+  }, [shownBoard, part.todoRows, todos, boardShown, board?.prs, doneSince, member, listedTodos, labels, facets]);
+  // What its canvas shows, whatever the search and the filters, which fade cards there instead.
+  const canvasShows = useMemo(
+    () => (shownBoard ? canvasCards({ todoItems: part.todoItems, todos, sessions: boardSessions, prs: part.prs, board: shownBoard, member }) : new Set<string>()),
+    [shownBoard, part.todoItems, todos, boardSessions, part.prs, member],
+  );
+  // What's open on it: the cards outside the columns that start folded (Done).
+  const openCardCount = useMemo(() => kanbanCols.reduce((n, c) => (c.column?.folded ? n : n + c.cards.length), 0), [kanbanCols]);
+
+  // The sidebar's and the switcher's counts, and what each facet offers.
+  const facetOptions = useMemo<Record<FacetId, FacetOption[]>>(() => ({ agents, sessionLabels, repos: prFacets.repos, prLabels: prFacets.prLabels, authors: prFacets.authors, labels: todoLabels }), [agents, sessionLabels, prFacets, todoLabels]);
+  const kanbanFacetOptions = useMemo<Record<FacetId, FacetOption[]>>(() => ({ ...facetOptions, labels: kanbanLabels }), [facetOptions, kanbanLabels]);
+  const counts = useMemo(() => inboxCounts(recentLanes), [recentLanes]);
+  const totalLanes = useMemo(() => lanes.filter((l) => !l.hidden).length, [lanes]);
+  const actions = useMemo(() => projectActions(lanes, projects, cutoff, lanePins.set, since), [lanes, projects, cutoff, lanePins.set, since]);
+
+  return {
+    projects,
+    current,
+    lanes,
+    projectLanes,
+    deviceNeeds,
+    deviceWorking,
+    archivedItems,
+    recentLanes,
+    shownSessions,
+    saidOf,
+    shownSessionCount,
+    listeningRows,
+    pinnedRows,
+    orchestratorRows,
+    topHelpers,
+    sessionSecs,
+    groupedSecs,
+    groupedPrs,
+    groupedTodos,
+    sessionParts,
+    sessionRows,
+    hasSessions,
+    waitingRows,
+    laneById,
+    prRowOf: prRow,
+    prRows,
+    pinnedPrRows,
+    prSecs,
+    prVisible,
+    openPrCount,
+    requestedCount,
+    prCounts,
+    githubPrs,
+    homes,
+    allHomes,
+    labelById,
+    facetOptions,
+    kanbanFacetOptions,
+    projectTodos,
+    todoItems,
+    todoSecs,
+    todoVisible,
+    openTodoCount,
+    todoLinks,
+    todosFor,
+    subjects,
+    allSubjects,
+    member,
+    canvasShows,
+    rawLanes,
+    boardLanes: part.lanes,
+    boardArchived,
+    kanbanCols,
+    kanbanVisible,
+    openCardCount,
+    helpersOf,
+    runsOf,
+    sidesOf,
+    sideGlancesOf,
+    counts,
+    totalLanes,
+    actions,
+  };
+}

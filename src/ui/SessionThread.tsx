@@ -61,26 +61,21 @@
 // `FIND_IN` names is what's searched, the whole conversation's pages read for it, and a run of
 // calls opens to show the ones it finds.
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { delivered, dismiss, heldWords, inRecord, steerAhead, unqueueAhead, useAhead, type Ahead } from '../ahead';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { delivered, heldWords, inRecord, steerAhead, unqueueAhead, useAhead } from '../ahead';
 import { onHostedStream, sessionNewer, sessionPage, sessionStream } from '../api';
 import { shortOf } from '../devices';
 import { addToDraft, putBack } from '../drafts';
 import { snippet } from '../todos';
-import { absolute, agoPhrase } from '../format';
-import { editsHeld, harnessOfKey, heldUntil, removesHeld, sendsHeldNow } from '../harness';
-import type { DeviceTag, Harness, Question, QueuedMessage, Session, TranscriptItem, TranscriptPage } from '../types';
-import { selectedForMenu, type MenuSpec } from '../contextMenu';
-import { CodeBlock } from './CopyButton';
-import { DescriptionView, ImagesFrom } from './DescriptionEditor';
-import { FileWhy, FollowUpContext, Link, linked, Markdown, useFileActions } from './Markdown';
-import { fileInLine } from '../filePaths';
-import { SentFiles, ThreadGrows } from './SentFiles';
-import { Button, Chip, cx, Icon, Rich, StatusGlyph } from './primitives';
+import { editsHeld, removesHeld, sendsHeldNow } from '../harness';
+import type { DeviceTag, Question, QueuedMessage, Session, TranscriptItem, TranscriptPage } from '../types';
+import type { MenuSpec } from '../contextMenu';
+import { ImagesFrom } from './DescriptionEditor';
+import { FollowUpContext } from './Markdown';
+import { ThreadGrows } from './SentFiles';
+import { Button, cx, Icon, Rich } from './primitives';
 import { useAside } from '../side';
 import { needOf, waitsInBackground } from '../lanes';
-import { answeredOf, QuestionList } from './QuestionList';
-import { rewindTitle } from './EditFrom';
 import { showsCall, useShownCall } from '../questionsBox';
 import { RunContext, type RunPlace } from './RunButton';
 import { useReloads } from '../reload';
@@ -88,12 +83,8 @@ import { errorText } from '../report';
 import { clearNotice, failedNotice, reportNotice } from '../notices';
 import { useLatest } from '../latest';
 import { LiveReply } from '../liveReply';
-import { memoRow } from './memoRow';
-import { shownText } from '../threadFind';
-import { says } from '../windowFind';
 import { scaleOf } from '../zoom';
 import { useThreadFind, type FindAsk } from './ThreadFind';
-import { FindContext } from './WindowFind';
 import { Reading } from './Tip';
 import { Waiting, Working } from './Working';
 import { held, keysIn } from '../platform';
@@ -102,9 +93,10 @@ import { foldQuietRuns, isScheduleStart } from '../orchestrators';
 import { Told } from './Listening';
 import { CodealongCard, PeerCard, peerLabel } from './MessageCard';
 import { useToolDisplay } from '../toolDisplay';
-import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, summarizeTools, summaryIcon, turnFoldLabel, turnMatchesFind, type ThreadRow, type ToolCall } from '../turnFolds';
+import { foldTurns, hasAnswers, itemKey as keyOf, rowsOf, type ThreadRow } from '../turnFolds';
+import { flash, NotYetSaid, queuedKey, queuedState, questionsLine, Said, ToolLine, ToolRun, TurnFoldView, uneditable, Unsaid, Writing, YourPrompt } from './ThreadRows';
 
-export { rowsOf };
+export { questionsLine, rowsOf, YourPrompt };
 
 /** Loads the page before once you're this close to the top. */
 const NEAR_TOP = 240;
@@ -191,25 +183,6 @@ export function headingsOf(items: TranscriptItem[]): { headed: Map<string, numbe
   return { headed, footed, last, open: going };
 }
 
-/** Marks an element for a moment with a class whose animation shows it, again if it's marked. */
-function flash(el: HTMLElement, mark: string) {
-  el.classList.remove(mark);
-  void el.offsetWidth;
-  el.classList.add(mark);
-}
-
-/** The icon for a tool, by the start of its label. */
-function toolIcon(label: string): string {
-  const name = label.split(' · ')[0].toLowerCase();
-  if (/bash|shell|exec|command/.test(name)) return 'terminal';
-  if (/edit|write|patch|notebook/.test(name)) return 'code';
-  if (/read|view/.test(name)) return 'file';
-  if (/grep|glob|search|find/.test(name)) return 'search';
-  if (/agent|task/.test(name)) return 'sparkles';
-  if (/artifact/.test(name)) return 'world';
-  return 'bolt';
-}
-
 type Scrolls = { scrollTop: number; scrollHeight: number; clientHeight: number };
 
 /** Where a view that follows what comes in at its end was when its scroll was last heard, or it
@@ -259,451 +232,6 @@ export function readAgain(failed: ReadFailed, machine: Pick<DeviceTag, 'online' 
   if (!machine.online) return { failed: { ...failed, away: true, tried: false }, again: false };
   if (failed.tried || !(failed.away || (machine.lastSeen ?? 0) > failed.at)) return { failed, again: false };
   return { failed: { ...failed, away: false, tried: true }, again: true };
-}
-
-/** A question call's line: what it asks about, by the questions' headers when they all have one. */
-export function questionsLine(questions: Question[]): string {
-  const headers = questions.map((q) => q.header).filter(Boolean);
-  const about = headers.length === questions.length ? headers.join(', ') : questions[0].question;
-  return `Asks you · ${about}`;
-}
-
-/** A page on the web a call made, or a prompt of yours was about: its title as a link to it, then
- *  what was done with it or where in it you were. */
-function MadeLine({ link }: { link: NonNullable<TranscriptItem['link']> }) {
-  return (
-    <div className="ca-thread-made">
-      <Link url={link.url} plain>
-        <span className="ca-thread-madetitle">{link.title}</span>
-        <Icon name="arrow-up-right" size={12} />
-      </Link>
-      {link.note && <span className="ca-meta">{link.note}</span>}
-    </div>
-  );
-}
-
-function ToolLineView({ item, result, state, compact = false, onOpen }: { item: TranscriptItem; result?: TranscriptItem; state: 'done' | 'running' | 'asks' | 'open'; compact?: boolean; onOpen?: () => void }) {
-  const questions = item.questions?.length ? item.questions : null;
-  // Questions it waits on you for show without a click, unless the reply area below shows them.
-  const [open, setOpen] = useState(!!questions && state === 'asks' && !!onOpen);
-  const output = item.output ?? result?.output;
-  const failed = item.failed || !!result?.failed;
-  const detail = questions || item.input || output;
-  const link = item.link ?? result?.link;
-  // The file it read or changed, by its name in the line, which opens it on a click and offers
-  // its menu on a right-click (Markdown.tsx `useFileActions`). A session on another device has
-  // its files there, so there it's only named.
-  const away = useContext(ImagesFrom);
-  const file = away ? undefined : item.file;
-  const files = useFileActions({ path: file ?? '', line: null }, 'file');
-  const named = item.file && !questions ? fileInLine(item.text, item.file) : null;
-  const glyph = <Icon name={questions ? 'help' : item.sent ? 'paperclip' : toolIcon(item.text)} size={13} />;
-  const status =
-    state === 'running' ? (
-      <StatusGlyph status="working" size={11} />
-    ) : state === 'asks' ? (
-      <span className="ca-thread-asks">Waiting for you</span>
-    ) : failed ? (
-      <Icon name="x" size={12} stroke={2.25} title="Failed" />
-    ) : !compact && (result || item.output != null) ? (
-      <Icon name="check" size={12} stroke={2.25} title="Done" />
-    ) : null;
-  const chevron = detail && <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />;
-  // The file's name as it's called, between the words around it in the line.
-  const parts = (name: ReactNode) =>
-    named && (
-      <>
-        <span className="ca-thread-toolpart">
-          <Rich text={named.before} now={0} />
-        </span>
-        {name}
-        <span className="ca-thread-toolpart">
-          <Rich text={named.after} now={0} />
-        </span>
-      </>
-    );
-  return (
-    <div className={cx('ca-thread-tool', compact && 'is-compact', failed && 'is-failed', state === 'asks' && 'is-asks')}>
-      {named && file ? (
-        // Two things to do, each a control of its own: the name opens the file, the chevron the
-        // call's input and output, as a click anywhere else on the line does too (on one with
-        // nothing more to show, it opens the file).
-        <div className="ca-thread-toolhead" onClick={detail ? () => setOpen(!open) : files.open} onContextMenu={files.menu}>
-          {glyph}
-          <span className="ca-thread-toollabel is-file">
-            {parts(
-              <button
-                type="button"
-                className="ca-thread-toolfile"
-                title={`Open ${file}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  files.open();
-                }}
-              >
-                <code className="ca-ic ca-ic-path">{named.name}</code>
-              </button>,
-            )}
-          </span>
-          {status}
-          {/* Its click goes on to the line's. */}
-          {detail && (
-            <button type="button" className="ca-thread-tooltoggle" aria-expanded={open} aria-label={open ? 'Hide input and output' : 'Show input and output'}>
-              {chevron}
-            </button>
-          )}
-        </div>
-      ) : (
-        <button type="button" className="ca-thread-toolhead" aria-expanded={open} disabled={!detail} onClick={() => setOpen(!open)}>
-          {glyph}
-          <span className="ca-thread-toollabel">{named ? parts(<code className="ca-ic">{named.name}</code>) : <Rich text={questions ? questionsLine(questions) : item.text} now={0} />}</span>
-          {status}
-          {chevron}
-        </button>
-      )}
-      <FileWhy why={files.why} />
-      {link && <MadeLine link={link} />}
-      {item.sent && <SentFiles sent={item.sent} at={item.cursor} />}
-      {state === 'asks' && onOpen && (
-        <div className="ca-thread-askrow">
-          <span>{questions ? 'It’s asking you.' : 'It’s waiting for your approval.'}</span>
-          <button type="button" className="ca-btn ca-btn--secondary ca-btn--sm" onClick={onOpen}>
-            <Icon name="arrow-up-right" size={13} />
-            <span>Open to answer</span>
-          </button>
-        </div>
-      )}
-      {open && questions && (
-        <div className="ca-thread-tooldetail">
-          <QuestionList questions={questions} answers={result?.answers} />
-          {/* Declined, or refused: why, from its result. Answered, the picks above say it all. */}
-          {failed && output && <CodeBlock text={output} className="ca-thread-out is-failed" />}
-        </div>
-      )}
-      {open && !questions && (
-        <div className="ca-thread-tooldetail">
-          {item.input && <CodeBlock text={item.input} className="ca-thread-in" run={item.shell && state !== 'asks' ? { folder: item.cwd } : undefined} />}
-          {output && (
-            <CodeBlock text={output} className={cx('ca-thread-out', failed && 'is-failed')}>
-              {linked(output)}
-            </CodeBlock>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ToolRunView({ calls, stateOf, inBox, compact = false, onOpen }: { calls: ToolCall[]; stateOf: (it: TranscriptItem) => 'done' | 'running' | 'asks' | 'open'; inBox: (it: TranscriptItem) => boolean; compact?: boolean; onOpen?: () => void }) {
-  // Folded until you open it, or while ⌘F finds one of the calls it folds away; a click says
-  // which from then on.
-  const [opened, setOpen] = useState<boolean | null>(null);
-  const last = calls[calls.length - 1];
-  const lastState = stateOf(last.item);
-  // In compact / folded modes, a finished run collapses all its calls into one plain-English
-  // summary line; only an actively running or waiting call stays exposed underneath it.
-  const exposeLast = !compact || lastState === 'running' || lastState === 'asks';
-  const folded = exposeLast ? calls.slice(0, -1) : calls;
-  const finding = useContext(FindContext);
-  const open = opened ?? (!!finding && folded.some((c) => says(finding, shownText(c.item))));
-  const names = [...new Set(folded.map((c) => c.item.text.split(' · ')[0]))].slice(0, 4).join(', ');
-  const failed = folded.filter((c) => c.item.failed || c.result?.failed).length;
-  return (
-    <div className={cx('ca-thread-run', compact && 'is-compact')}>
-      {compact ? (
-        <button type="button" className="ca-thread-runhead is-compact" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Icon name={summaryIcon(folded)} size={13} />
-          <span className="ca-thread-runlabel">{summarizeTools(folded)}</span>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} className="ca-thread-runchev" />
-        </button>
-      ) : (
-        <button type="button" className="ca-thread-runhead" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
-          <span>
-            {folded.length} tool calls · {names}
-            {failed > 0 ? ` · ${failed} failed` : ''}
-          </span>
-        </button>
-      )}
-      {open && (
-        <div className={cx(compact && 'ca-thread-runlist')}>
-          {folded.map((c) => (
-            <ToolLine key={keyOf(c.item)} item={c.item} result={c.result} state={stateOf(c.item)} compact={compact} onOpen={onOpen} />
-          ))}
-        </div>
-      )}
-      {/* The call it waits on, once the box below shows it, is the box's (questionsBox.ts). */}
-      {/* Keyed, so a call that comes in after it starts as its own line, not as this one was left. */}
-      {exposeLast && !inBox(last.item) && <ToolLine key={keyOf(last.item)} item={last.item} result={last.result} state={lastState} compact={compact} onOpen={onOpen} />}
-    </div>
-  );
-}
-
-/** A completed turn's intermediate work collapsed into one quiet "Worked for …" row (or hidden in
- *  zen mode until ⌘F matches something inside it). */
-function TurnFoldView({ row, renderRow }: { row: Extract<ThreadRow, { kind: 'turn' }>; renderRow: (r: ThreadRow) => ReactNode }) {
-  const [opened, setOpen] = useState<boolean | null>(null);
-  const finding = useContext(FindContext);
-  const grew = useContext(ThreadGrows);
-  const matched = !!finding && turnMatchesFind(row.rows, finding);
-  const open = opened ?? matched;
-  const box = useRef<HTMLDivElement>(null);
-  const height = useRef<number | null>(null);
-  // When ⌘F auto-opens (or closes) a fold, keep what the user was reading anchored so the view
-  // doesn't jump into the middle of the newly expanded turn before WindowFind picks the nearest
-  // match. A fold the user clicked themselves stays where they clicked it.
-  useLayoutEffect(() => {
-    const el = box.current;
-    const next = el ? el.offsetHeight : 0;
-    const prev = height.current;
-    height.current = next;
-    if (prev !== null && next !== prev && opened === null && el && grew) grew(el, next - prev);
-  }, [open, opened, grew]);
-  if (row.hidden) {
-    if (!matched) return null;
-    return (
-      <div ref={box} className="ca-thread-turnbody is-zen">
-        {row.rows.map(renderRow)}
-      </div>
-    );
-  }
-  return (
-    <div ref={box} className={cx('ca-thread-turn', open && 'is-open')}>
-      <button type="button" className="ca-thread-turnhead" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="ca-thread-turnlabel">{turnFoldLabel(row)}</span>
-        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
-      </button>
-      {open && <div className="ca-thread-turnbody">{row.rows.map(renderRow)}</div>}
-    </div>
-  );
-}
-
-/** Something said: yours or the agent's, who said it ahead of it where it starts a run of them
- *  (`head`), and when under it where it ends one (`foot`, the time it was said, 0 when none was),
- *  with what's said of it (`label`: who sent it, Writing). A command you ran in the session's shell with `!` shows as the command, which can run
- *  again, and what it printed (`result`). A right-click gives `onMenu` Copy for what you'd
- *  selected and Copy message for the message as it was written, markdown and all, which marks
- *  the message for a moment once it's copied, and for a prompt of yours that can be gone back to,
- *  Edit from here… (`onEdit`). A command has its own Copy. Your answers to questions (`asked`,
- *  with `item` the call's result) are a message of yours too, whose `onEdit` is Rewind to this
- *  question…. */
-function SaidView({ item, result, asked, now, label, who, head, foot, onPutBack, onMenu, onEdit }: { item: TranscriptItem; result?: TranscriptItem; asked?: Question[]; now: number; label?: string; who: string; head?: number; foot?: number; onPutBack?: () => void; onMenu?: (items: MenuSpec) => void; onEdit?: () => void }) {
-  const ran = item.kind === 'you' && item.input != null;
-  const answers = item.kind === 'result' ? answeredOf(asked ?? [], item.answers ?? {}) : null;
-  const words = answers ? answers.map((a) => `${a.header ?? a.question}: ${a.answer}`).join('\n') : item.text;
-  // Copying it went wrong: said under it for a moment, where it was asked for.
-  const [unCopied, setUnCopied] = useState(false);
-  useEffect(() => {
-    if (!unCopied) return;
-    const id = window.setTimeout(() => setUnCopied(false), 4000);
-    return () => window.clearTimeout(id);
-  }, [unCopied]);
-  const menu = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!onMenu || e.defaultPrevented) return;
-    const el = e.currentTarget;
-    const copy = (text: string, mark: boolean) =>
-      void navigator.clipboard.writeText(text).then(
-        () => mark && flash(el, 'is-copied'),
-        () => setUnCopied(true),
-      );
-    const selected = selectedForMenu();
-    const items: MenuSpec = [];
-    if (selected) items.push({ label: 'Copy', accelerator: 'Cmd+C', run: () => copy(selected, false) });
-    if (words.trim() && !ran) items.push({ label: 'Copy message', run: () => copy(words, true) });
-    if (onEdit) items.push('separator', { label: answers ? `${rewindTitle((asked?.length ?? 0) > 1)}…` : 'Edit from here…', run: onEdit });
-    if (items.length === 0) return;
-    e.preventDefault();
-    onMenu(items);
-  };
-  return (
-    <div className={cx('ca-thread-said', answers ? 'is-you' : `is-${item.kind}`, item.withdrawn && 'is-withdrawn')} data-prompt={item.kind === 'you' ? keyOf(item) : undefined} onContextMenu={menu}>
-      {/* Who said it, out of sight but for a screen reader, ahead of it: a label under it (who sent
-          it, Writing) comes only after it's been read. */}
-      {head !== undefined && <span className="ca-sr">{who}</span>}
-      {ran ? (
-        <div className="ca-thread-ran">
-          {/* As typed in the session's box, led by its `!`. */}
-          <CodeBlock text={`! ${item.input ?? ''}`} className="ca-thread-in" run={item.shell ? { folder: item.cwd, session: true } : undefined} />
-          {result?.output && (
-            <CodeBlock text={result.output} className="ca-thread-out">
-              {linked(result.output)}
-            </CodeBlock>
-          )}
-        </div>
-      ) : answers ? (
-        <YourAnswers answers={answers} />
-      ) : item.kind === 'you' ? (
-        <>
-          <YourText text={item.text} />
-          {item.link && <MadeLine link={item.link} />}
-        </>
-      ) : item.kind === 'codealong' ? (
-        // Its files (a review handed back) open as yours do.
-        <div className="ca-thread-codealong">
-          <DescriptionView text={item.text} />
-        </div>
-      ) : item.kind === 'peer' ? (
-        // Its card cuts a long one to its first lines (MessageCard.tsx).
-        <div className="ca-thread-peer">
-          <Markdown text={item.text} className="ca-thread-agent" />
-        </div>
-      ) : (
-        <Markdown text={item.text} className="ca-thread-agent" />
-      )}
-      {/* When, under it, and what's said of it: who sent it where that's said, Writing while it's
-          being written, Taken back. */}
-      {(label || (foot !== undefined && (foot > 0 || item.withdrawn))) && (
-        <div className="ca-thread-meta">
-          {/* Said already, ahead of it, where it's who sent it. */}
-          {label && (
-            <span className="ca-thread-who" aria-hidden={label === who || undefined}>
-              {label}
-            </span>
-          )}
-          {foot !== undefined && (foot > 0 || item.withdrawn) && (
-            <span className="ca-meta" title={foot > 0 ? absolute(foot) : undefined}>
-              {[item.withdrawn && 'Taken back', foot > 0 && agoPhrase(foot, now)].filter(Boolean).join(' · ')}
-            </span>
-          )}
-        </div>
-      )}
-      {unCopied && (
-        <p className="ca-thread-uncopied" role="alert">
-          Couldn’t copy it.
-        </p>
-      )}
-      {item.withdrawn && (
-        <div className="ca-thread-askrow">
-          <span>The turn was stopped before a reply, so the agent never saw this.</span>
-          {onPutBack && (
-            <button type="button" className="ca-btn ca-btn--secondary ca-btn--sm" onClick={onPutBack}>
-              <Icon name="arrow-back-up" size={13} />
-              <span>Put back in the box</span>
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// The conversation's rows render again only when what they show changed, not with each board
-// pushed or each frame of a reply streaming in. `stateOf` and `inBox` are kept while their answers
-// are (SessionThread's `useCallback`s), so they're compared as they are.
-const ToolLine = memoRow(ToolLineView);
-const ToolRun = memoRow(ToolRunView, ['stateOf', 'inBox']);
-const Said = memoRow(SaidView);
-
-/** The reply a session is writing, at the conversation's end until its record has it (`active`
- *  while it's working or waits on you). It reads `reply` itself, so it's all that renders as the
- *  reply grows, at most once a frame, and has the view land as `onShown` says once the reply has
- *  laid out. A `memoRow` row, so the rest of the conversation rendering leaves it be. The call it's
- *  running before it writes anything shows on the working line instead (Working.tsx `RunningTool`),
- *  so its coming and going doesn't move the conversation. */
-function WritingView({ reply, active, now, label, who, head, onMenu, onShown }: { reply: LiveReply; active: boolean; now: number; label?: string; who: string; head?: number; onMenu?: (items: MenuSpec) => void; onShown: () => void }) {
-  const text = useSyncExternalStore(reply.subscribe, () => (active ? reply.get()?.text || null : null));
-  useLayoutEffect(() => onShown(), [text, onShown]);
-  const item = useMemo<TranscriptItem | null>(() => (text ? { at: now, kind: 'agent', text, failed: false, cursor: 0, n: 0 } : null), [text, now]);
-  if (item) return <Said item={item} now={now} label={label} who={who} head={head} foot={now} onMenu={onMenu} />;
-  return null;
-}
-const Writing = memoRow(WritingView);
-
-/** What you wrote, as you wrote it but for its Markdown, which is drawn (a prompt an agent or a
- *  schedule wrote is mostly headings and lists), with the images you sent shown in place and files
- *  as chips. */
-function YourText({ text }: { text: string }) {
-  return (
-    <div className="ca-thread-you">
-      <Markdown text={text} written />
-    </div>
-  );
-}
-
-/** A prompt of yours that no row of a conversation holds (a side conversation's question,
- *  SideStrip.tsx): at the right in its bubble, as a prompt in the thread is. */
-export function YourPrompt({ text, className }: { text: string; className?: string }) {
-  return (
-    <div className={cx('ca-thread-said', 'is-you', className)}>
-      <YourText text={text} />
-    </div>
-  );
-}
-
-/** Your answers to questions the agent asked you, as you'd have said them: a line each, its
- *  question's header (the whole question on hover), else its words, then what you picked or wrote. */
-function YourAnswers({ answers }: { answers: ReturnType<typeof answeredOf> }) {
-  return (
-    <div className="ca-thread-you ca-thread-answers">
-      {answers.map((a) => (
-        <div key={a.question} className="ca-thread-answered">
-          {a.header ? (
-            <Chip className="ca-thread-asked" title={a.question}>
-              {a.header}
-            </Chip>
-          ) : (
-            <span className="ca-thread-asked is-question">
-              <Rich text={a.question} now={0} />
-            </span>
-          )}
-          <span className="ca-thread-answer">
-            <Rich text={a.answer} now={0} />
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** What a message its harness holds until the turn ends says it is. */
-/** What a message its harness holds says it waits for. */
-const queuedState = (harness: Harness | null) => `Queued until ${heldUntil(harness)}`;
-
-/** A queued message's key among the prompts. */
-const queuedKey = (m: QueuedMessage) => `queued:${m.id}`;
-
-/** Why a held message can't be edited here: its words can't be had (`heldWords`), or the box below
- *  is a side conversation's, which they'd only reach once it's put away. */
-const uneditable = (words: string | null, aside: boolean) => (words == null ? 'Edit it where it was written: it has a paste or an image Codealong can’t bring back' : aside ? 'Edit once the side conversation is put away: the box below is its' : null);
-
-/** A message of yours the session's record doesn't have yet, faint, saying where it is, and
- *  `action` after that. */
-function NotYetSaid({ prompt, text, state, action, className, children }: { prompt: string; text: string; state: string; action?: ReactNode; className?: string; children?: ReactNode }) {
-  return (
-    <div className={cx('ca-thread-said', 'is-you', 'is-ahead', className)} data-prompt={prompt}>
-      <span className="ca-sr">You</span>
-      <YourText text={text} />
-      <div className="ca-thread-meta">
-        <span className="ca-meta">{state}</span>
-        {action}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-/** A message of yours on its way, one its harness holds until the turn ends, or one the session
- *  shows no sign of having taken. */
-function Unsaid({ ahead, onOpen }: { ahead: Ahead; onOpen: () => void }) {
-  const c = ahead.change;
-  if (c.kind !== 'send') return null;
-  const state = ahead.doneAt == null ? 'Sending…' : ahead.queued ? queuedState(harnessOfKey(c.key)) : ahead.unconfirmed ? 'Not in the session yet' : 'Sent';
-  return (
-    <NotYetSaid prompt={`ahead:${ahead.id}`} text={c.text} state={state} className={cx(ahead.doneAt == null && 'is-going', ahead.unconfirmed && 'is-unconfirmed')}>
-      {ahead.unconfirmed && (
-        <div className="ca-thread-askrow">
-          <span>It went, but the session hasn’t shown it. It may not have reached it.</span>
-          <button type="button" className="ca-btn ca-btn--secondary ca-btn--sm" onClick={onOpen}>
-            <Icon name="arrow-up-right" size={13} />
-            <span>Open to check</span>
-          </button>
-          <button type="button" className="ca-btn ca-btn--ghost ca-btn--sm" title="Stop showing this" onClick={() => dismiss(ahead.id)}>
-            <Icon name="x" size={13} />
-          </button>
-        </div>
-      )}
-    </NotYetSaid>
-  );
 }
 
 interface SessionThreadProps {
