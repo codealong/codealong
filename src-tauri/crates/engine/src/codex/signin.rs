@@ -1,7 +1,7 @@
 //! Who a Codex account is signed in as, and on what plan (signin.rs). Its files: `auth.json`'s
 //! access token, whose claims name the ChatGPT account (`https://api.openai.com/auth`
 //! `chatgpt_account_id`, a personal account's or a workspace's), the plan (`chatgpt_plan_type`:
-//! plus, pro, team, business, enterprise, edu) and the person (`https://api.openai.com/profile`
+//! plus, pro, business, self_serve_business_prolite, enterprise, edu…) and the person (`https://api.openai.com/profile`
 //! `email`). Its provider: `GET chatgpt.com/backend-api/accounts/check/v4-2023-04-27` with that
 //! token, as the ChatGPT app asks it, whose `accounts` are keyed by account id, each with
 //! `account {account_id, plan_type, plan_display_name, structure, name…}`; `structure` is
@@ -104,5 +104,20 @@ mod tests {
         let odd = json!({"accounts": {"acct-3": {"account": {"plan_type": "business", "structure": "personal"}}}});
         assert!(!from_accounts(&odd, "acct-3", None).unwrap().commercial);
         assert!(from_accounts(&v, "acct-9", None).is_none());
+    }
+
+    /// A self-serve Business workspace reads `self_serve_business_prolite` in its token and in
+    /// `accounts/check` (2026-12-01), and is as commercial as `business`; a plan id OpenAI hasn't
+    /// been seen to send isn't, even on a workspace.
+    #[test]
+    fn a_self_serve_business_workspace_is_commercial() {
+        let claims = |plan: &str| json!({"https://api.openai.com/auth": {"chatgpt_account_id": "ws-2", "chatgpt_plan_type": plan}});
+        assert!(local_from(&claims("self_serve_business_prolite")).unwrap().said.commercial);
+        assert!(!local_from(&claims("prolite")).unwrap().said.commercial);
+        let check = |plan: &str| json!({"accounts": {"ws-2": {"account": {"account_id": "ws-2", "plan_type": plan, "structure": "workspace", "name": "Atlas"}}}});
+        let s = from_accounts(&check("self_serve_business_prolite"), "ws-2", None).unwrap();
+        assert_eq!((s.plan.as_deref(), s.commercial, s.organization_name.as_deref()), (Some("self_serve_business_prolite"), true, Some("Atlas")));
+        assert!(from_accounts(&check("self_serve_business_usage_based"), "ws-2", None).unwrap().commercial);
+        assert!(!from_accounts(&check("mystery-tier"), "ws-2", None).unwrap().commercial);
     }
 }
