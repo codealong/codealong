@@ -357,12 +357,12 @@ pub(super) fn allow(engine: &Handle, session: &str) -> Went {
     }
 }
 
-/// Ends what was started at `at` for the review session `session` of `pr`, which never showed on
+/// Ends what was started at `at` for the review session `session` of the PR `key`, which isn't on
 /// the board (`Job::Close`): its harness's process, found by the session's id (`started_for`), and
 /// the tab it runs in, as reviewdone.rs ends a review's session: a tab Codealong opened for it,
 /// in tmux or Codealong's own terminals too, which can't say which tab you're in. One that has
 /// shown since is left to reviewdone.rs, as any review's session.
-pub(super) fn close_unseen(engine: &Handle, pr: &PrItem, session: &str, at: i64) {
+pub(super) fn close_unseen(engine: &Handle, key: &str, session: &str, at: i64) {
     let Some(id) = session.splitn(3, ':').nth(2) else { return };
     if engine.read(|b| b.session(session).is_some()) {
         return;
@@ -374,7 +374,7 @@ pub(super) fn close_unseen(engine: &Handle, pr: &PrItem, session: &str, at: i64)
             Ok(()) => "its terminal is closed".to_string(),
             Err(e) => format!("its terminal stays open: {e:#}"),
         };
-        eprintln!("codealong: the review {session} of {} never showed; {said}.", pr.key);
+        eprintln!("codealong: the review {session} of {key} never showed; {said}.");
     }
 }
 
@@ -909,8 +909,8 @@ pub fn run(engine: &Handle, reviewer: &Mutex<Reviewer>, job: Job) {
         Job::Send { .. } => send(engine, &job, false),
         Job::Submit { pr, head, verdict, text, .. } => submit(engine, pr, head, *verdict, text.as_deref()),
         Job::Allow { session, .. } => allow(engine, session),
-        Job::Close { pr, session, at } => {
-            close_unseen(engine, pr, session, *at);
+        Job::Close { key, session, at } => {
+            close_unseen(engine, key, session, *at);
             Went::Later
         }
     }))
