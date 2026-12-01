@@ -884,20 +884,8 @@ pub fn parallel_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> Option<R> 
 /// Replaces `file` with `text` in one step, so nobody reads it half written: through a link to
 /// it, as the harnesses write theirs, and readable only by you, as they keep them.
 pub fn write_whole(file: &Path, text: &str) -> anyhow::Result<()> {
-    use std::io::Write;
     let target = dunce::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let temp = target.with_file_name(format!("{name}.codealong-{}", std::process::id()));
-    let written = (|| -> std::io::Result<()> {
-        let mut f = crate::os::files::create_mode(std::fs::OpenOptions::new().write(true).create(true).truncate(true), 0o600).open(&temp)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&temp, &target)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    Ok(written?)
+    crate::store::write_private_synced(&target, text.as_bytes())
 }
 
 #[cfg(test)]
@@ -1131,6 +1119,39 @@ mod tests {
         }
         assert_eq!(work.len(), WORK_KEPT);
         assert_eq!(work.last().map(String::as_str), Some("/w/19"));
+    }
+
+    /// Concurrent writers to the same file in one process never share a temporary file or leave
+    /// torn text behind, and a symlink is written through rather than replaced.
+    #[test]
+    fn write_whole_handles_concurrent_writes_and_symlinks() {
+        let dir = crate::fixtures::scratch("write-whole-race");
+        let real = dir.join("target.json");
+        let link = dir.join("link.json");
+        std::fs::write(&real, "{}").unwrap();
+        crate::os::files::symlink(&real, &link).unwrap();
+
+        let payloads: Vec<String> = (0..8).map(|t| format!("{{\"writer\":{t},\"pad\":\"{}\"}}", "x".repeat(4096))).collect();
+        std::thread::scope(|s| {
+            for payload in &payloads {
+                let target = &link;
+                s.spawn(move || {
+                    for _ in 0..16 {
+                        write_whole(target, payload).unwrap();
+                    }
+                });
+            }
+        });
+
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "symlink must stay a symlink");
+        let final_text = std::fs::read_to_string(&real).unwrap();
+        assert!(payloads.contains(&final_text), "final file must equal one whole payload, got len {}", final_text.len());
+        let extras: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name() != "target.json" && e.file_name() != "link.json")
+            .collect();
+        assert!(extras.is_empty(), "leftover temp files: {extras:?}");
     }
 }
 

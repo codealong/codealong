@@ -65,12 +65,17 @@ pub fn read_or_default<T: DeserializeOwned + Default>(path: &Path) -> T {
 
 /// Writes a file in one step: a temporary file beside it, then a rename over it.
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
-    put(path, bytes.as_ref(), 0o666)
+    put(path, bytes.as_ref(), 0o666, false)
 }
 
 /// `write`, for a file only you may read.
 pub fn write_private(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
-    put(path, bytes.as_ref(), 0o600)
+    put(path, bytes.as_ref(), 0o600, false)
+}
+
+/// `write_private`, synced to disk before rename: for harness settings and state files.
+pub fn write_private_synced(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
+    put(path, bytes.as_ref(), 0o600, true)
 }
 
 /// Writes a value as indented JSON, in one step.
@@ -78,7 +83,7 @@ pub fn save<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
     write(path, serde_json::to_vec_pretty(value)?)
 }
 
-fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+fn put(path: &Path, bytes: &[u8], mode: u32, sync: bool) -> Result<()> {
     // Named by process and write: two writers of one file, in one process or two, each have
     // their own, where a shared `<file>.tmp` let one rename the other's half-written text.
     static WRITES: AtomicU64 = AtomicU64::new(0);
@@ -91,6 +96,9 @@ fn put(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
         let mut f = crate::os::files::create_mode(std::fs::OpenOptions::new().write(true).create_new(true), mode).open(&tmp)?;
         f.write_all(bytes)?;
+        if sync {
+            f.sync_all()?;
+        }
         drop(f);
         std::fs::rename(&tmp, path)
     })();
