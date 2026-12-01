@@ -288,7 +288,8 @@ fn exp_run(a: ExpRunArgs, c: &mut Client, cfg: &crate::config::Config, json_out:
         eprintln!("warning: {w}");
     }
     let gate = resolved.eval_cmd.map(|cmd| Gate { cmd, timeout_secs: resolved.eval_timeout, check_base: !resolved.skip_base_check });
-    let run = experiments::make_run(resolved.experiment, repo, main, base_sha, prompt, arms, gate, judge, resolved.max_parallel);
+    let from = find_me(c).ok().and_then(|(key, _)| key);
+    let run = experiments::make_run(resolved.experiment, repo, main, base_sha, prompt, from, arms, gate, judge, resolved.max_parallel);
 
     if a.dry_run {
         if json_out {

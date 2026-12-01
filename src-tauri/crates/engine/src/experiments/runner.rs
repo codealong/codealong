@@ -557,11 +557,51 @@ fn exec_prepare_worktree(cfg: &Config, run_id: &str, trial_id: &str) -> Result<(
     })
 }
 
+/// How a session spawned by the experiment runner links back to its parent in `origins.json`:
+/// workers record `OriginHow::Started` under the launching session (nesting when "started under
+/// their session" is on), while reviewers (under their worker) and blind judges (under the
+/// launching session) are helpers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParentLink<'a> {
+    StartedBy(&'a str),
+    HelperOf(&'a str),
+}
+
+impl<'a> ParentLink<'a> {
+    fn from_started(from: Option<&'a str>) -> Option<Self> {
+        from.filter(|s| !s.is_empty()).map(Self::StartedBy)
+    }
+
+    fn from_helper(from: Option<&'a str>) -> Option<Self> {
+        from.filter(|s| !s.is_empty()).map(Self::HelperOf)
+    }
+
+    fn start_spec(self, cwd: &Path, seat: &Seat, prompt: &str) -> StartSpec {
+        let (parent, helper) = match self {
+            Self::StartedBy(p) => (p, false),
+            Self::HelperOf(p) => (p, true),
+        };
+        StartSpec {
+            lane_id: cwd.to_string_lossy().into_owned(),
+            account: seat.account.clone(),
+            place: Place::Codealong,
+            prompt: prompt.to_string(),
+            model: seat.model.clone(),
+            effort: seat.effort.clone(),
+            worktree: false,
+            todos: Vec::new(),
+            from: Some(parent.to_string()),
+            helper,
+            report: false,
+        }
+    }
+}
+
 /// Starts a hosted ACP session directly in `cwd` (without requiring `cwd` to already appear as a
 /// scanned lane on `Board`), trusting `cwd` via `before_start`, switching `seat.mode` before the
-/// first prompt when set, recording helper origin when `helper_of` is given, and quieting the
-/// session so it stays out of `Your turn`.
-fn start_hosted_in_dir(engine: &Handle, cfg: &Config, cwd: &Path, seat: &Seat, prompt: &str, helper_of: Option<&str>) -> Result<String> {
+/// first prompt when set, recording session origin/helper linkage when `origin` is given, and
+/// quieting the session so it stays out of `Your turn`.
+fn start_hosted_in_dir(engine: &Handle, cfg: &Config, cwd: &Path, seat: &Seat, prompt: &str, origin: Option<ParentLink<'_>>) -> Result<String> {
     let acct = find_account(cfg, &seat.account)?;
     acct.ensure_on()?;
     if let Some(adapter) = crate::harness::of(acct) {
@@ -575,20 +615,8 @@ fn start_hosted_in_dir(engine: &Handle, cfg: &Config, cwd: &Path, seat: &Seat, p
     } else {
         crate::acp::start(acct, cwd, prompt, seat.model.as_deref(), seat.effort.as_deref())?
     };
-    if let Some(parent) = helper_of {
-        let spec = StartSpec {
-            lane_id: cwd.to_string_lossy().into_owned(),
-            account: seat.account.clone(),
-            place: Place::Codealong,
-            prompt: prompt.to_string(),
-            model: seat.model.clone(),
-            effort: seat.effort.clone(),
-            worktree: false,
-            todos: Vec::new(),
-            from: Some(parent.to_string()),
-            helper: true,
-            report: false,
-        };
+    if let Some(link) = origin {
+        let spec = link.start_spec(cwd, seat, prompt);
         crate::origins::started(&spec, Some(&key), false);
     }
     engine.quiet(vec![key.clone()], true);
@@ -606,7 +634,7 @@ fn exec_start_worker(engine: &Handle, cfg: &Config, run_id: &str, trial_id: &str
     let wt = trial.worktree.as_deref().ok_or_else(|| anyhow!("Trial {trial_id} has no worktree."))?;
     let prompt = prompts::worker_prompt(&run.prompt);
     let now = now_ms();
-    let key = start_hosted_in_dir(engine, cfg, Path::new(wt), &trial.arm.worker, &prompt, None)?;
+    let key = start_hosted_in_dir(engine, cfg, Path::new(wt), &trial.arm.worker, &prompt, ParentLink::from_started(run.from.as_deref()))?;
     super::change(|f| {
         if let Some(t) = find_trial_mut(f, run_id, trial_id) {
             t.worker_key = Some(key.clone());
@@ -635,7 +663,7 @@ fn exec_finish_worker(engine: &Handle, cfg: &Config, run_id: &str, trial_id: &st
             let diff_path = tdir.join("review-input.diff");
             std::fs::write(&diff_path, autoreview::numbered(&snap.diff))?;
             let prompt = prompts::reviewer_prompt(&spec_path, &diff_path);
-            let rev_key = start_hosted_in_dir(engine, cfg, Path::new(wt), rev, &prompt, trial.worker_key.as_deref())?;
+            let rev_key = start_hosted_in_dir(engine, cfg, Path::new(wt), rev, &prompt, ParentLink::from_helper(trial.worker_key.as_deref()))?;
             return super::change(|f| {
                 if let Some(t) = find_trial_mut(f, run_id, trial_id) {
                     t.times.worker_done_at = Some(now);
@@ -822,7 +850,7 @@ fn exec_start_judge(engine: &Handle, cfg: &Config, run_id: &str, pair_idx: usize
     let prompt = prompts::judge_prompt(has_gate, true, judge.rubric.as_deref());
     let seat = cmp.judge.as_ref().unwrap_or(&judge.seat);
     let now = now_ms();
-    let key = match start_hosted_in_dir(engine, cfg, &dir, seat, &prompt, None) {
+    let key = match start_hosted_in_dir(engine, cfg, &dir, seat, &prompt, ParentLink::from_helper(run.from.as_deref())) {
         Ok(key) => key,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&repo_dir);
@@ -907,7 +935,7 @@ fn exec_start_rank_judge(engine: &Handle, cfg: &Config, run_id: &str, rank_idx: 
 
     let prompt = prompts::rank_judge_prompt(&labels, has_gate, true, judge_cfg.rubric.as_deref());
     let now = now_ms();
-    let key = match start_hosted_in_dir(engine, cfg, &dir, &rj.judge, &prompt, None) {
+    let key = match start_hosted_in_dir(engine, cfg, &dir, &rj.judge, &prompt, ParentLink::from_helper(run.from.as_deref())) {
         Ok(key) => key,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&repo_dir);
@@ -994,7 +1022,7 @@ mod tests {
 
     fn sample_run(n: usize) -> Run {
         let arms: Vec<Arm> = (1..=n).map(|i| Arm { label: format!("arm-{i}"), worker: Seat { account: "claude".into(), ..Default::default() }, ..Default::default() }).collect();
-        super::super::make_run("bench".into(), "repo".into(), PathBuf::from("/r"), "abc1234".into(), "Fix bug".into(), arms, None, JudgeCfg::from_seats(vec![Seat { account: "codex".into(), ..Default::default() }], super::super::JudgeMode::Auto, None), 2)
+        super::super::make_run("bench".into(), "repo".into(), PathBuf::from("/r"), "abc1234".into(), "Fix bug".into(), None, arms, None, JudgeCfg::from_seats(vec![Seat { account: "codex".into(), ..Default::default() }], super::super::JudgeMode::Auto, None), 2)
     }
 
     #[test]
@@ -1141,5 +1169,34 @@ mod tests {
         let (jobs, notes) = plan(&file.runs, &board_with(vec![]), &HashSet::new(), false, NOW + 10);
         assert!(jobs.is_empty());
         assert!(matches!(&notes[0], Note::CompleteRun { recommended: Some(id), .. } if id == "t2"));
+    }
+
+    #[test]
+    fn parent_link_marks_workers_as_started_and_judges_and_reviewers_as_helpers() {
+        let seat = Seat { account: "claude".into(), model: Some("opus".into()), effort: Some("xhigh".into()), mode: None };
+        let parent = Some("antigravity:antigravity:boss");
+
+        // Workers link as non-helper `OriginHow::Started` sessions under the launching session.
+        let worker_spec = ParentLink::from_started(parent).unwrap().start_spec(Path::new("/wt/t1"), &seat, "Task");
+        assert_eq!(worker_spec.from.as_deref(), parent);
+        assert!(!worker_spec.helper);
+        assert!(!worker_spec.report);
+
+        // Judges link as helpers of the launching session (and reviewers as helpers of their worker).
+        let judge_spec = ParentLink::from_helper(parent).unwrap().start_spec(Path::new("/exp/judge/r0"), &seat, "Judge");
+        assert_eq!(judge_spec.from.as_deref(), parent);
+        assert!(judge_spec.helper);
+        assert!(!judge_spec.report);
+
+        let rev_spec = ParentLink::from_helper(Some("claude:claude:w1")).unwrap().start_spec(Path::new("/wt/t1"), &seat, "Review");
+        assert_eq!(rev_spec.from.as_deref(), Some("claude:claude:w1"));
+        assert!(rev_spec.helper);
+        assert!(!rev_spec.report);
+
+        // Standalone runs (no launching session or empty string) produce no parent link.
+        assert_eq!(ParentLink::from_started(None), None);
+        assert_eq!(ParentLink::from_started(Some("")), None);
+        assert_eq!(ParentLink::from_helper(None), None);
+        assert_eq!(ParentLink::from_helper(Some("")), None);
     }
 }
