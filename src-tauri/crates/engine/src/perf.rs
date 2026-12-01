@@ -175,38 +175,38 @@ pub fn probe(post: impl FnOnce(Probe) -> bool, stuck_after: Duration, hung_after
 /// lags and sampled as stalls: on 11-30, most of the main thread's lags of a second or more, and
 /// three of the day's seven samples, were menus held open.
 pub struct Modal {
-    open: AtomicBool,
-    opened: AtomicU64,
+    /// Counted up as a spell begins and again as it ends: odd while one is on.
+    turns: AtomicU64,
 }
 
 impl Modal {
     pub const fn new() -> Modal {
-        Modal { open: AtomicBool::new(false), opened: AtomicU64::new(0) }
+        Modal { turns: AtomicU64::new(0) }
     }
 
     /// Runs `spell` (the menu's loop, on the main thread) as one of these spells.
     pub fn run<T>(&self, spell: impl FnOnce() -> T) -> T {
-        struct Closed<'a>(&'a AtomicBool);
-        impl Drop for Closed<'_> {
+        struct Ended<'a>(&'a AtomicU64);
+        impl Drop for Ended<'_> {
             fn drop(&mut self) {
-                self.0.store(false, Ordering::Release);
+                self.0.fetch_add(1, Ordering::AcqRel);
             }
         }
-        self.opened.fetch_add(1, Ordering::AcqRel);
-        self.open.store(true, Ordering::Release);
-        let _closed = Closed(&self.open);
+        self.turns.fetch_add(1, Ordering::AcqRel);
+        let _ended = Ended(&self.turns);
         spell()
     }
 
     /// A mark to ask `since` about, taken before a probe is posted.
     pub fn mark(&self) -> u64 {
-        self.opened.load(Ordering::Acquire)
+        self.turns.load(Ordering::Acquire)
     }
 
-    /// Whether a spell was on at any moment after `mark` was taken: one still on, or one that
-    /// began since.
+    /// Whether a spell was on at any moment after `mark` was taken: one on when it was taken
+    /// (the watcher sleeps between probes, so a menu has mostly opened before the next mark),
+    /// or one that began or ended since.
     pub fn since(&self, mark: u64) -> bool {
-        self.open.load(Ordering::Acquire) || self.opened.load(Ordering::Acquire) != mark
+        mark % 2 == 1 || self.turns.load(Ordering::Acquire) != mark
     }
 }
 
@@ -662,33 +662,53 @@ Total number in stack (recursive counted multiple, when >=5):
         assert_eq!(batch_at_in(&some, home), None);
     }
 
+    /// What holds the main thread past the moment it counts as stuck, in `a_probe_that_waited_on_a_menu_is_told_from_a_stuck_main_thread`.
+    #[derive(Clone, Copy)]
+    enum Holding {
+        /// Work of the app's own, no menu up.
+        Work,
+        /// A menu that opens after the watcher's mark.
+        MenuOpening,
+        /// A menu already open when the watcher marks and posts its probe, as is usual: the
+        /// watcher sleeps a second between probes, which take milliseconds.
+        MenuOpen,
+    }
+
     #[test]
     fn a_probe_that_waited_on_a_menu_is_told_from_a_stuck_main_thread() {
         let menus = Modal::new();
-        // The main thread: past the moment it counts as stuck, in a right-click menu's loop or
-        // in other work, then the probe.
-        let main_thread = |in_menu: bool| {
-            let mark = menus.mark();
+        // The watcher marks and posts a probe; the main thread is held past the moment it
+        // counts as stuck, then runs the probe. Says how long the probe waited, and what the
+        // watcher would make of it while it was stuck and once it ran.
+        let main_thread = |holding: Holding| {
             let (post_tx, posted) = std::sync::mpsc::channel::<Probe>();
-            let (said_tx, said) = std::sync::mpsc::channel::<bool>();
-            let prober = std::thread::spawn(move || probe(move |p| post_tx.send(p).is_ok(), Duration::from_millis(50), Duration::from_secs(60), |_| {
-                let _ = said_tx.send(true);
-            }));
-            let run = posted.recv().unwrap();
-            let busy = || {
+            let (said_tx, said) = std::sync::mpsc::channel::<()>();
+            let watch = |mark: u64| {
+                let prober = std::thread::spawn(move || probe(move |p| post_tx.send(p).is_ok(), Duration::from_millis(50), Duration::from_secs(60), |_| {
+                    let _ = said_tx.send(());
+                }));
+                let run = posted.recv().unwrap();
                 said.recv().unwrap();
-                // What the watcher asks when it's told the main thread is stuck.
-                menus.since(mark)
+                (mark, prober, run, menus.since(mark))
             };
-            let menu_while_stuck = if in_menu { menus.run(busy) } else { busy() };
+            let (mark, prober, run, while_stuck) = match holding {
+                Holding::Work => watch(menus.mark()),
+                Holding::MenuOpening => {
+                    let mark = menus.mark();
+                    menus.run(|| watch(mark))
+                }
+                Holding::MenuOpen => menus.run(|| watch(menus.mark())),
+            };
             run();
             let waited = prober.join().unwrap().unwrap();
-            (waited, menu_while_stuck, menus.since(mark))
+            (waited, while_stuck, menus.since(mark))
         };
-        let (waited, while_stuck, after) = main_thread(true);
-        assert!(waited >= Duration::from_millis(50));
-        assert!(while_stuck && after, "a menu's loop isn't a stall, while it's open or once it closed");
-        let (waited, while_stuck, after) = main_thread(false);
+        for holding in [Holding::MenuOpening, Holding::MenuOpen] {
+            let (waited, while_stuck, after) = main_thread(holding);
+            assert!(waited >= Duration::from_millis(50));
+            assert!(while_stuck && after, "a menu's loop isn't a stall, while it's open or once it closed");
+        }
+        let (waited, while_stuck, after) = main_thread(Holding::Work);
         assert!(waited >= Duration::from_millis(50));
         assert!(!while_stuck && !after, "work of the app's own with no menu up is a stall");
     }
