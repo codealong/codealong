@@ -123,4 +123,13 @@ describe('findMovedCopy', () => {
     expect(findMovedCopy([lane], from, null, before)?.session.key).toBe('codex:b:new');
     expect(findMovedCopy([lane], from, null, new Set(['codex:b:old', 'codex:b:new']))).toBeNull();
   });
+
+  it('follows the move the engine names when the copy goes on with its start, not as a fork', () => {
+    const from = 'claude:a:1';
+    const copy = fx.session({ key: 'codex:b:new', origin: { key: 'claude:a:boss', how: 'started' }, startedAt: 200 });
+    const before = fx.session({ key: from, origin: { key: 'claude:a:boss', how: 'started' } });
+    expect(findMovedCopy([fx.lane({ id: '/r/app', sessions: [before, copy] })], from, null, new Set())).toBeNull();
+    const left = { ...before, archived: true, movedTo: copy.key };
+    expect(findMovedCopy([fx.lane({ id: '/r/app', sessions: [left, copy] })], from, null, new Set())?.session.key).toBe('codex:b:new');
+  });
 });

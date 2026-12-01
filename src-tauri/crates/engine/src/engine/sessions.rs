@@ -161,8 +161,9 @@ impl Engine {
     /// session that started it as one (origins.json), or the PR whose automatic review it is
     /// (reviews.json, or its first prompt: `autoreview::reviewers`), else the session whose
     /// scratch folder it runs in (`board::scratch_helpers`), unless you made it your own
-    /// (`SeenState::own`); whether you're talking to it (`SeenState::talking`); and the copy a
-    /// session that moved goes on as (`Session::moved_to`).
+    /// (`SeenState::own`); whether you're talking to it (`SeenState::talking`); the copy a
+    /// session that moved goes on as (`Session::moved_to`); and the start that copy carries on
+    /// (`origins::MoveIndex::carried_start`).
     fn with_origins(&self, sessions: Vec<Session>) -> Vec<Session> {
         let store = origins::current();
         self.apply_origins(sessions, &store)
@@ -198,6 +199,20 @@ impl Engine {
                 }
                 if h.parent.is_none() && h.pr.is_none() {
                     s.helper = None;
+                }
+            }
+        }
+        // A copy a move made goes on with the start of the session it left (a move notes its copy
+        // as a fork of that one): a session an agent started stays that agent's start once moved.
+        if !moves.is_empty() {
+            let carried: Vec<Option<SessionOrigin>> = {
+                let came: HashMap<&str, &SessionOrigin> = sessions.iter().filter_map(|s| Some((s.key.as_str(), s.origin.as_ref()?))).collect();
+                let origin = |k: &str| came.get(k).map(|o| (*o).clone()).or_else(|| store.origin_of(k));
+                sessions.iter().map(|s| s.origin.as_ref().filter(|o| o.how == OriginHow::Fork).and_then(|_| moves.carried_start(&s.key, &origin))).collect()
+            };
+            for (s, start) in sessions.iter_mut().zip(carried) {
+                if start.is_some() {
+                    s.origin = start;
                 }
             }
         }
@@ -580,5 +595,43 @@ mod tests {
         );
         let h1 = only_kept.iter().find(|s| s.key == "claude:claude:h1").unwrap();
         assert_eq!(h1.helper.as_ref().and_then(|h| h.parent.as_deref()), Some("claude:claude2:boss"));
+    }
+
+    /// A session an agent started and you moved to another account stays that agent's start: a
+    /// move carries the work on. A fork you made of it, or a handoff that kept it open, doesn't.
+    #[test]
+    fn a_start_carries_across_a_move_but_not_a_fork() {
+        use super::*;
+        use crate::model::{OriginHow, SessionOrigin};
+        let (tx, _rx) = channel();
+        let e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut store = origins::Store::default();
+        let entry = |from: &str, how: OriginHow, at: i64| origins::Entry { from: from.into(), how, at, helper: false, report: false, known: true };
+        store.sessions.insert("claude:atlas:job".into(), entry("claude:atlas:boss", OriginHow::Started, 1));
+        // The job moved to kestrel (start.rs `move_to`), and was forked by hand and handed off
+        // with its session kept open.
+        store.sessions.insert("claude:kestrel:copy".into(), entry("claude:atlas:job", OriginHow::Fork, 2));
+        store.record_move("claude:atlas:job", "claude:kestrel:copy", 2, None);
+        store.sessions.insert("claude:atlas:fork".into(), entry("claude:atlas:job", OriginHow::Fork, 3));
+        store.sessions.insert("codex:codex:kept".into(), entry("claude:atlas:job", OriginHow::Fork, 4));
+        store.kept.insert("codex:codex:kept".into());
+
+        let sess = |account, id, archived| Session { archived, ..Session::new(Harness::Claude, account, id) };
+        let board = vec![sess("atlas", "boss", false), sess("atlas", "job", true), sess("kestrel", "copy", false), sess("atlas", "fork", false), Session::new(Harness::Codex, "codex", "kept")];
+        let origin_of = |out: &[Session], key: &str| out.iter().find(|s| s.key == key).unwrap().origin.clone();
+        let started = |key: &str| Some(SessionOrigin { key: key.into(), how: OriginHow::Started });
+        let fork = |key: &str| Some(SessionOrigin { key: key.into(), how: OriginHow::Fork });
+
+        let out = e.apply_origins(board.clone(), &store);
+        assert_eq!(origin_of(&out, "claude:kestrel:copy"), started("claude:atlas:boss"));
+        assert_eq!(origin_of(&out, "claude:atlas:fork"), fork("claude:atlas:job"));
+        assert_eq!(origin_of(&out, "codex:codex:kept"), fork("claude:atlas:job"));
+        // As its harness noted it too (a job's `forkParentSessionId`).
+        let noted = Session { origin: fork("claude:atlas:job"), ..sess("kestrel", "copy", false) };
+        let out = e.apply_origins(vec![sess("atlas", "boss", false), sess("atlas", "job", true), noted], &store);
+        assert_eq!(origin_of(&out, "claude:kestrel:copy"), started("claude:atlas:boss"));
+        // Whatever ages off the board, the moves noted carry it.
+        let out = e.apply_origins(vec![sess("kestrel", "copy", false)], &store);
+        assert_eq!(origin_of(&out, "claude:kestrel:copy"), started("claude:atlas:boss"));
     }
 }

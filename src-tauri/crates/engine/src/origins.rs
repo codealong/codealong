@@ -239,11 +239,14 @@ impl Store {
     }
 
     /// The session whose agent started the session with this key (`codealong start`, a helper or
-    /// not), when the start said which session it made (`Entry::known`). A session that isn't
-    /// running is resumed for a message from one it started this way, or from the one that
-    /// started it (send.rs `wakes`).
+    /// not), or the one it moved from (a move carries its start, `MoveIndex::carried_start`),
+    /// when the start said which session it made (`Entry::known`). A session that isn't running
+    /// is resumed for a message from one it started this way, or from the one that started it
+    /// (send.rs `wakes`).
     pub fn known_starter_of(&self, key: &str) -> Option<&str> {
-        self.sessions.get(key).filter(|e| e.how == OriginHow::Started && e.known).map(|e| e.from.as_str())
+        let started = |k: &str| self.sessions.get(k).filter(|e| e.how == OriginHow::Started);
+        let entry = started(key).or_else(|| self.move_index().aliases(key).into_iter().find_map(started))?;
+        entry.known.then_some(entry.from.as_str())
     }
 
     /// Whether session `key` with origin `e` is a move (replaces `e.from`): a fork into another
@@ -505,6 +508,15 @@ impl<'a> MoveIndex<'a> {
     /// `key` followed to the copy it moved to when one satisfying `exists` is there, else `key`.
     pub fn follow(&self, key: &str, exists: impl Fn(&str) -> bool) -> String {
         self.moved_to(key, exists).unwrap_or_else(|| key.to_string())
+    }
+
+    /// The start the session `key` goes on with when a move made it: the start of a session it
+    /// moved from (`aliases`), as `origin` says how each came about. A move carries the work on,
+    /// so what started the session it left started the copy too, as a copy a wake made carries
+    /// its start (`Store::carry_start`). A fork you made, or a handoff that kept its session
+    /// open, is work of its own and carries none.
+    pub fn carried_start(&self, key: &str, origin: impl Fn(&str) -> Option<SessionOrigin>) -> Option<SessionOrigin> {
+        self.aliases(key).into_iter().filter_map(|k| origin(k)).find(|o| o.how == OriginHow::Started)
     }
 
     /// Every predecessor session key that `moved_to` could forward into `key`: legs before `key`
@@ -1119,6 +1131,34 @@ mod tests {
             assert!(!store.carry_start("claude:claude2:other", key, 20), "{key}");
         }
         assert_eq!(store.origin_of("claude:claude2:other"), None);
+    }
+
+    /// A copy a move made goes on as the start of the session it left, moved on again or not,
+    /// for a message from the session that started that one as for the windows; a fork made of
+    /// it, or a handoff that kept it open, is work of its own.
+    #[test]
+    fn a_move_carries_its_start_and_a_fork_does_not() {
+        let mut store = Store::default();
+        let entry = |from: &str, how, known| Entry { from: from.into(), how, at: 10, helper: false, report: false, known };
+        store.sessions.insert("claude:atlas:job".into(), entry("claude:atlas:boss", OriginHow::Started, true));
+        store.sessions.insert("claude:kestrel:copy".into(), entry("claude:atlas:job", OriginHow::Fork, true));
+        store.record_move("claude:atlas:job", "claude:kestrel:copy", 20, None);
+        store.record_move("claude:kestrel:copy", "claude:kestrel:moved", 30, None);
+        store.sessions.insert("claude:atlas:fork".into(), entry("claude:atlas:job", OriginHow::Fork, true));
+        store.sessions.insert("codex:codex:kept".into(), entry("claude:atlas:job", OriginHow::Fork, true));
+        store.kept.insert("codex:codex:kept".into());
+        let carried = |key: &str| store.move_index().carried_start(key, |k| store.origin_of(k));
+        for key in ["claude:kestrel:copy", "claude:kestrel:moved"] {
+            assert_eq!(store.known_starter_of(key), Some("claude:atlas:boss"), "{key}");
+            assert_eq!(carried(key), Some(SessionOrigin { key: "claude:atlas:boss".into(), how: OriginHow::Started }), "{key}");
+        }
+        for key in ["claude:atlas:fork", "codex:codex:kept", "claude:atlas:boss"] {
+            assert_eq!(store.known_starter_of(key), None, "{key}");
+            assert_eq!(carried(key), None, "{key}");
+        }
+        // Matched to its start afterwards, the job's start isn't known, nor then its copy's.
+        store.sessions.insert("claude:atlas:job".into(), entry("claude:atlas:boss", OriginHow::Started, false));
+        assert_eq!(store.known_starter_of("claude:kestrel:moved"), None);
     }
 
     #[test]
