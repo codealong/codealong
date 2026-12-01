@@ -3,10 +3,26 @@
 //! to it ending "plan model not specified; you must specify a valid model", even once the agent
 //! can reach Google again, until it's set on one. Codealong asks for its options again before a
 //! model is set on it and before each prompt, and sets it on one as soon as they list models.
+//! What they list doesn't say whether it's on one: once agy can reach Google, any option set (a
+//! mode switch) is answered with every option, the session still on none. So a session begun or
+//! picked up on none is marked so (`NoModel`) until a model or a level is set on it.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{current_option, notify, offered_option, set, set_config, set_model, state, Agent, Change};
+
+/// A session its agent has on no model (`Hosted::no_model`), and the model asked for at its start,
+/// which it's put on once its agent lists models, else on the agent's own (`ready_model`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct NoModel {
+    pub(super) asked: Option<String>,
+}
+
+/// What a session begun or picked up with `options` is on: no model when they list none.
+pub(super) fn no_model(options: &Value, asked: Option<&str>) -> Option<NoModel> {
+    lists_no_model(options).then(|| NoModel { asked: asked.map(String::from) })
+}
 
 /// Whether a session's agent lists its config options but no model among them, as `agy acp`
 /// does while it can't reach Google.
@@ -28,12 +44,12 @@ pub(super) fn listed_again(ag: &Agent, id: &str, options: Value) -> Value {
     set_config(ag, id, options.clone(), &config_id, &mode).unwrap_or(options)
 }
 
-/// Puts session `id` on a model before a prompt goes, where its agent listed none for it
-/// (`lists_no_model`) and lists them now (`listed_again`): the model it was asked to start on
-/// (`unset_model`), else the one its agent says it's on. While the agent still lists none, the
-/// prompt goes as it is, and the agent's answer says why it can't run.
+/// Puts session `id` on a model before a prompt goes, where its agent has it on none (`NoModel`,
+/// or options from an older server that list none) and lists models now (`listed_again`): the
+/// model it was asked to start on, else the one its agent says it's on. While the agent still
+/// lists none, the prompt goes as it is, and the agent's answer says why it can't run.
 pub(super) fn ready_model(ag: &Agent, key: &str, id: &str) {
-    let Some((options, asked)) = state().sessions.get(key).filter(|h| lists_no_model(&h.options)).map(|h| (h.options.clone(), h.unset_model.clone())) else { return };
+    let Some((options, asked)) = state().sessions.get(key).filter(|h| h.no_model.is_some() || lists_no_model(&h.options)).map(|h| (h.options.clone(), h.no_model.as_ref().and_then(|n| n.asked.clone()))) else { return };
     let options = listed_again(ag, id, options);
     if lists_no_model(&options) {
         return;
@@ -42,7 +58,7 @@ pub(super) fn ready_model(ag: &Agent, key: &str, id: &str) {
     let Some(next) = asked.into_iter().chain(on).find_map(|m| set_model(ag, id, options.clone(), &m).ok().flatten()) else { return };
     set(key, |h| {
         h.options = next;
-        h.unset_model = None;
+        h.no_model = None;
     });
     notify(Change::Board);
 }
