@@ -609,8 +609,8 @@ fn start_hosted_in_dir(engine: &Handle, cfg: &Config, cwd: &Path, seat: &Seat, p
     }
     let key = if let Some(mode) = seat.mode.as_deref() {
         let k = crate::acp::start(acct, cwd, "", seat.model.as_deref(), seat.effort.as_deref())?;
-        crate::acp::switch_mode(acct, &k, mode)?;
-        crate::acp::send(acct, &k, prompt)?;
+        crate::acp::switch_mode(acct, &k, mode, None)?;
+        crate::acp::send(acct, &k, prompt, None)?;
         k
     } else {
         crate::acp::start(acct, cwd, prompt, seat.model.as_deref(), seat.effort.as_deref())?
