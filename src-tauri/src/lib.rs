@@ -1051,11 +1051,18 @@ fn is_conversation_window(label: &str) -> bool {
 }
 
 /// Finds the session `from` moved to on `board`: `known` when the launch returned its key right
-/// away, else the newest non-archived fork whose `origin.key == from` that wasn't already on the
-/// board in `before` (matched asynchronously by `origins::pending_handoff`).
+/// away, else, of the sessions not already on the board in `before`, the copy the engine says it
+/// moved to (`Session::moved_to`) or the newest non-archived fork whose `origin.key == from`
+/// (matched asynchronously by `origins::pending_handoff`). A copy that goes on with the start of
+/// the session it left is noted as started by that one's starter, not as its fork (origins.rs
+/// `carried_start`), so only the move says it's this one's (handoff.ts `findMovedCopy`).
 fn find_moved_copy(board: &model::Board, from: &str, known: Option<&str>, before: &std::collections::HashSet<String>) -> Option<String> {
     if let Some(copy) = known {
         return board.session(copy).map(|_| copy.to_string());
+    }
+    let moved = board.session(from).and_then(|(_, s)| s.moved_to.as_deref()).filter(|to| !before.contains(*to));
+    if let Some(to) = moved.filter(|to| board.session(to).is_some_and(|(_, s)| !s.archived && s.visitor.is_none())) {
+        return Some(to.to_string());
     }
     board
         .lanes
@@ -2065,6 +2072,17 @@ mod tests {
         assert_eq!(find_moved_copy(&board, from, None, &before).as_deref(), Some("codex:b:new"));
         let all_before = std::collections::HashSet::from(["codex:b:old".to_string(), "codex:b:new".to_string()]);
         assert_eq!(find_moved_copy(&board, from, None, &all_before), None);
+
+        // One that goes on with the start of the session it left is told by that one's move.
+        let started = Some(model::SessionOrigin { key: "claude:a:boss".into(), how: model::OriginHow::Started });
+        let left = model::Session { archived: true, moved_to: Some("codex:b:carried".into()), origin: started.clone(), ..model::Session::new(model::Harness::Claude, "a", "1") };
+        let carried = model::Session { origin: started, started_at: Some(300), ..model::Session::new(model::Harness::Codex, "b", "carried") };
+        let mut lane = model::Lane::new("/r/app", "App", "app");
+        lane.sessions = vec![left, carried.clone()];
+        let board = model::Board { lanes: vec![lane.clone()], ..model::Board::default() };
+        assert_eq!(find_moved_copy(&board, from, None, &before).as_deref(), Some("codex:b:carried"));
+        lane.sessions[1] = model::Session { archived: true, ..carried };
+        assert_eq!(find_moved_copy(&model::Board { lanes: vec![lane], ..model::Board::default() }, from, None, &before), None);
     }
 
     #[test]

@@ -204,11 +204,13 @@ impl Engine {
         }
         // A copy a move made goes on with the start of the session it left (a move notes its copy
         // as a fork of that one): a session an agent started stays that agent's start once moved.
+        // Not while it has no record of its own: its fork is how the Claude reader finds the one
+        // it goes on from, in the account it left (claude/mod.rs `records_in`).
         if !moves.is_empty() {
             let carried: Vec<Option<SessionOrigin>> = {
                 let came: HashMap<&str, &SessionOrigin> = sessions.iter().filter_map(|s| Some((s.key.as_str(), s.origin.as_ref()?))).collect();
                 let origin = |k: &str| came.get(k).map(|o| (*o).clone()).or_else(|| store.origin_of(k));
-                sessions.iter().map(|s| s.origin.as_ref().filter(|o| o.how == OriginHow::Fork).and_then(|_| moves.carried_start(&s.key, &origin))).collect()
+                sessions.iter().map(|s| s.origin.as_ref().filter(|o| o.how == OriginHow::Fork && s.continues.is_none()).and_then(|_| moves.carried_start(&s.key, &origin))).collect()
             };
             for (s, start) in sessions.iter_mut().zip(carried) {
                 if start.is_some() {
@@ -633,5 +635,9 @@ mod tests {
         // Whatever ages off the board, the moves noted carry it.
         let out = e.apply_origins(vec![sess("kestrel", "copy", false)], &store);
         assert_eq!(origin_of(&out, "claude:kestrel:copy"), started("claude:atlas:boss"));
+        // Until it writes a record of its own, it's the fork its reader reads the job's by.
+        let unwritten = Session { continues: Some("job".into()), ..sess("kestrel", "copy", false) };
+        let out = e.apply_origins(vec![sess("atlas", "job", true), unwritten], &store);
+        assert_eq!(origin_of(&out, "claude:kestrel:copy"), fork("claude:atlas:job"));
     }
 }
