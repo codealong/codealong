@@ -54,6 +54,7 @@ use std::borrow::{Borrow, Cow};
 use std::path::Path;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Condvar, Mutex};
+#[cfg(test)]
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
@@ -272,7 +273,7 @@ fn byline(board: &Board, from: Option<&str>, fyi: bool) -> Byline {
 /// early or a `|` that would end a table's cell, gets the bare link, which Codealong reads as the
 /// session's title.
 fn session_link(title: Option<&str>, key: &str) -> String {
-    let url = format!("{}://session/{key}", crate::front::LINK_SCHEME);
+    let url = format!("{}://session/{key}", crate::build_info::LINK_SCHEME);
     match title.map(str::trim) {
         Some(t) if !t.is_empty() && !t.contains(['[', ']', '|']) => format!("[{t}]({url})"),
         _ => url,

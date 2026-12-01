@@ -918,7 +918,7 @@ fn app_active(app: &str) -> bool {
     if let Some(active) = stage::app_active(app) {
         return active;
     }
-    crate::os::apps::is_active(app)
+    crate::os::app_info::is_active(app)
 }
 
 /// Waits for `ready` to say yes. False when `dropped` does first, or `limit` runs out.

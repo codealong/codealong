@@ -106,7 +106,7 @@ pub struct Updates {
 
 /// Whether this build updates itself.
 pub fn enabled() -> bool {
-    option_env!("CODEALONG_RELEASE").is_some()
+    crate::build_info::is_release_build()
 }
 
 /// Puts Check for updates… under About in the app menu, and, in a release build, looks for an
@@ -156,7 +156,7 @@ pub fn view(app: &AppHandle) -> View {
 /// checkout it builds has no uncommitted changes. None for any other build, which has no commit
 /// to compare.
 pub(crate) fn built_commit() -> Option<&'static str> {
-    option_env!("CODEALONG_COMMIT").map(str::trim).filter(|c| !c.is_empty())
+    crate::build_info::built_commit()
 }
 
 /// Looks at origin/main in Codealong's source on this machine (the board's `improve`: its

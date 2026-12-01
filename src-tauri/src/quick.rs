@@ -882,6 +882,53 @@ mod tests {
         assert!(parse_shortcut("Shift+K").unwrap_err().contains("Control, Option or Command"));
     }
 
+    /// Holds the headless config validator (`shortcut::parse`) in step with Tauri's own
+    /// `Shortcut::from_str` (`parse_shortcut`) on macOS and Linux, including alias equivalence.
+    #[test]
+    fn headless_shortcut_parser_matches_tauri() {
+        let cases = [
+            "",
+            "   ",
+            "Option+Cmd+/",
+            "Alt+Command+Slash",
+            "Cmd+Ctrl+K",
+            "Ctrl+Alt+/",
+            "Ctrl+Shift+K",
+            "Ctrl+Space",
+            "Super+K",
+            "Cmd+K",
+            "Cmd+Space",
+            "F1",
+            "F18",
+            "Space",
+            "K",
+            "Shift+K",
+            "Shift+Space",
+            "Cmd+Tab",
+            "Cmd+Shift+Tab",
+            "Alt+Tab",
+            "Alt+Shift+Tab",
+            "Option+Shift",
+            "Option+Shift+Spacebar",
+            "Option++Space",
+            "Ctrl+K+Alt",
+        ];
+        for os in [crate::os::Os::MacOs, crate::os::Os::Linux] {
+            crate::os::as_if(os, || {
+                for text in cases {
+                    let tauri_res = parse_shortcut(text);
+                    let head_res = crate::shortcut::parse(text);
+                    assert_eq!(tauri_res.as_ref().map(|o| o.is_some()), head_res.as_ref().map(|o| o.is_some()), "os={os:?} text={text:?}: tauri={tauri_res:?} headless={head_res:?}");
+                }
+            });
+        }
+        crate::os::as_if(crate::os::Os::MacOs, || {
+            assert_eq!(crate::shortcut::parse("Option+Cmd+/"), crate::shortcut::parse("Alt+Command+Slash"));
+            assert_eq!(crate::shortcut::parse("Ctrl+Cmd+K"), crate::shortcut::parse("Control+Super+KeyK"));
+            assert_ne!(crate::shortcut::parse("Option+Cmd+/"), crate::shortcut::parse("Option+Cmd+K"));
+        });
+    }
+
     #[test]
     fn opens_centered_near_the_top_of_the_screen() {
         let visible = Rect { x: 0.0, y: 0.0, w: 1512.0, h: 945.0 };

@@ -1728,7 +1728,7 @@ pub fn theme() -> Theme {
 
 /// The zoom the app runs on: actual size when there's no file yet or it has an error.
 pub fn zoom() -> u32 {
-    current().map_or(crate::zoom::ACTUAL, |c| c.appearance.zoom)
+    current().map_or(crate::zoom_scale::ACTUAL, |c| c.appearance.zoom)
 }
 
 /// The shortcuts the app runs on: the defaults when there's no file yet or it has an error.
@@ -2185,14 +2185,14 @@ fn set_theme(doc: &mut toml_edit::DocumentMut, theme: Theme) {
 /// everything else as written, and answers the zoom it's at. It reads the file each time, not
 /// the settings the app runs on, which catch up a moment later: so presses quicker than that
 /// each step from the one before, one at a time under the file's lock (`update`).
-pub fn step_zoom(step: crate::zoom::Step) -> Result<u32> {
+pub fn step_zoom(step: crate::zoom_scale::Step) -> Result<u32> {
     update(|text| with_zoom_step(text, step))
 }
 
 /// `text` with its zoom stepped, and the zoom it's at. Only a file that zooms, or has the key
 /// already, gets it; a comment after the value stays.
-pub fn with_zoom_step(text: &str, step: crate::zoom::Step) -> Result<(String, u32)> {
-    use crate::zoom::{stepped, ACTUAL};
+pub fn with_zoom_step(text: &str, step: crate::zoom_scale::Step) -> Result<(String, u32)> {
+    use crate::zoom_scale::{stepped, ACTUAL};
     let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before zooming")?;
     let said = doc.get("appearance").and_then(|a| a.get("zoom"));
     let now = said.and_then(toml_edit::Item::as_integer).map_or(ACTUAL, |z| u32::try_from(z.max(0)).unwrap_or(u32::MAX));
@@ -2392,8 +2392,8 @@ pub fn check(cfg: &Config) -> std::result::Result<(), String> {
     if cfg.devices.name.chars().count() > 64 || cfg.devices.name.chars().any(char::is_control) {
         return Err("[devices] name is too long or has control characters.".into());
     }
-    if !(crate::zoom::MIN..=crate::zoom::MAX).contains(&cfg.appearance.zoom) {
-        return Err(format!("[appearance] zoom is {}; it goes from {} to {} (percent).", cfg.appearance.zoom, crate::zoom::MIN, crate::zoom::MAX));
+    if !(crate::zoom_scale::MIN..=crate::zoom_scale::MAX).contains(&cfg.appearance.zoom) {
+        return Err(format!("[appearance] zoom is {}; it goes from {} to {} (percent).", cfg.appearance.zoom, crate::zoom_scale::MIN, crate::zoom_scale::MAX));
     }
     if cfg.apps.terminal.trim().is_empty() || cfg.apps.editor.trim().is_empty() {
         return Err("The terminal and editor need a profile name.".into());
@@ -2403,9 +2403,9 @@ pub fn check(cfg: &Config) -> std::result::Result<(), String> {
     }
     // The ones in use: an experiment's that's off take no keys, so they clash with nothing.
     let shortcuts = &cfg.shortcuts_in_use();
-    let mut taken: Vec<(&str, tauri_plugin_global_shortcut::Shortcut)> = Vec::new();
+    let mut taken: Vec<(&str, crate::shortcut::Shortcut)> = Vec::new();
     for (key, text) in [("quick_panel", &shortcuts.quick_panel), ("chat", &shortcuts.chat), ("waiting", &shortcuts.waiting), ("improve", &shortcuts.improve), ("main_window", &shortcuts.main_window), ("talk", &shortcuts.talk), ("talk_orchestrator", &shortcuts.talk_orchestrator), ("listen", &shortcuts.listen)] {
-        let Some(shortcut) = crate::quick::parse_shortcut(text).map_err(|e| format!("[shortcuts] {key}: {e}"))? else { continue };
+        let Some(shortcut) = crate::shortcut::parse(text).map_err(|e| format!("[shortcuts] {key}: {e}"))? else { continue };
         if let Some((other, _)) = taken.iter().find(|(_, s)| *s == shortcut) {
             return Err(format!("[shortcuts] {key} is the same keys as {other}; one press can only do one of them."));
         }
@@ -3285,7 +3285,7 @@ pub fn render(cfg: &Config) -> String {
     s.push_str(APPEARANCE_COMMENT);
     s.push_str("[appearance]\n");
     s.push_str(&format!("theme = {}\n", q(cfg.appearance.theme.as_str())));
-    if cfg.appearance.zoom != crate::zoom::ACTUAL {
+    if cfg.appearance.zoom != crate::zoom_scale::ACTUAL {
         s.push_str(&format!("zoom = {}\n", cfg.appearance.zoom));
     }
     if cfg.appearance.glass != default_glass() {
@@ -3928,7 +3928,7 @@ mod tests {
 
     #[test]
     fn zooming_steps_the_file_in_place_and_only_a_zoomed_one_says_it() {
-        use crate::zoom::Step;
+        use crate::zoom_scale::Step;
         let text = render(&Config::default());
         assert!(!text.contains("zoom ="), "actual size isn't written");
         let (bigger, zoom) = with_zoom_step(&text, Step::In).unwrap();

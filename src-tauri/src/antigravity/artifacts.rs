@@ -108,7 +108,7 @@ pub(super) fn local_path(target: &str) -> Option<String> {
 
 fn local_image_path(target: &str) -> Option<String> {
     let path = local_path(target)?;
-    let mime = crate::sentfiles::mime(Path::new(&path))?;
+    let mime = crate::util::media_mime(Path::new(&path))?;
     mime.starts_with("image/").then_some(path)
 }
 

@@ -28,7 +28,7 @@ pub fn show_main(app: &AppHandle, reveal: Option<serde_json::Value>) -> Result<(
 
 /// The scheme of Codealong's own links (`codealong://session/<key>`, src/codealongLinks.ts), which
 /// the app's Info.plist claims.
-pub const LINK_SCHEME: &str = "codealong";
+pub use crate::build_info::LINK_SCHEME;
 
 /// The link macOS last asked Codealong to open, until the main window's page takes it.
 static OPENED: Mutex<Option<String>> = Mutex::new(None);

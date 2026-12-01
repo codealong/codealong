@@ -561,7 +561,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 loading: b.loading,
                 role: Some(crate::serve::ROLE.into()),
                 engine: Some(crate::serve::ENGINE.into()),
-                commit: crate::updates::built_commit().map(str::to_string),
+                commit: crate::build_info::built_commit().map(str::to_string),
                 exe: crate::serve::this_binary().map(|p| p.to_string_lossy().into_owned()),
                 hand_over: true,
                 deferred_handoff: true,

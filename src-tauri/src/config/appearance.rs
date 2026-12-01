@@ -90,5 +90,5 @@ pub(super) fn default_glass() -> bool {
 }
 
 pub(super) fn default_zoom() -> u32 {
-    crate::zoom::ACTUAL
+    crate::zoom_scale::ACTUAL
 }

@@ -84,7 +84,7 @@ impl Engine {
         // Codealong's own source among them, in a project or not (improve.rs): one small file
         // looked for per checkout, each scan, so a clone whose files land after its `.git` is
         // found on the next.
-        self.codealong_sources = found.iter().filter(|c| crate::improve::is_source(&c.root)).map(|c| (c.root.clone(), c.identity.clone())).collect();
+        self.codealong_sources = found.iter().filter(|c| crate::improve_model::is_source(&c.root)).map(|c| (c.root.clone(), c.identity.clone())).collect();
         let known: HashSet<PathBuf> = found.iter().map(|c| c.root.clone()).collect();
         let cwds = self.session_cwds();
         let chats = chat_roots();

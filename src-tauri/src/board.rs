@@ -782,7 +782,7 @@ pub fn compose(inp: Inputs) -> Board {
         github_login: github_login.map(str::to_string),
         load: None,
         theme: Default::default(),
-        zoom: crate::zoom::ACTUAL,
+        zoom: crate::zoom_scale::ACTUAL,
         glass: false,
         show_keys: false,
         show_started: false,
