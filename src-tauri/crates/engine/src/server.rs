@@ -297,15 +297,53 @@ pub fn bind() -> Result<Bound, String> {
     Ok(Bound { path: p, listener })
 }
 
+/// Number of persistent worker threads serving short-lived RPC connections over `codealong.sock`.
+/// Long-lived streaming/holding requests (`Subscribe`, `PermissionAsk`, `TerminalAsk`,
+/// `TerminalAttach`) are promoted to dedicated threads so they never starve the pool.
+const RPC_WORKERS: usize = 16;
+
+/// Bounded worker pool for handling incoming socket connections without spawning an unbounded
+/// OS thread per CLI/UI RPC burst.
+struct RpcPool<T: Send + 'static> {
+    tx: std::sync::mpsc::Sender<T>,
+}
+
+impl<T: Send + 'static> RpcPool<T> {
+    fn new(workers: usize, name: &'static str, work: impl Fn(T) + Send + Sync + 'static) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<T>();
+        let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+        let work = std::sync::Arc::new(work);
+        for i in 0..workers.max(1) {
+            let rx = std::sync::Arc::clone(&rx);
+            let work = std::sync::Arc::clone(&work);
+            let _ = std::thread::Builder::new().name(format!("{name}-{i}")).spawn(move || loop {
+                let item = match rx.lock() {
+                    Ok(guard) => guard.recv(),
+                    Err(poisoned) => poisoned.into_inner().recv(),
+                };
+                match item {
+                    Ok(job) => work(job),
+                    Err(_) => return,
+                }
+            });
+        }
+        Self { tx }
+    }
+
+    fn dispatch(&self, job: T) {
+        let _ = self.tx.send(job);
+    }
+}
+
 /// Serves the socket `bind` took for as long as the server runs.
 pub fn serve(bound: Bound, ctx: Ctx) -> Result<(), String> {
     let Bound { path: p, listener } = bound;
+    let pool = RpcPool::new(RPC_WORKERS, "socket-rpc", move |stream| connection(stream, &ctx));
     std::thread::Builder::new()
         .name("socket".into())
         .spawn(move || {
             accept_on(&p, listener, |stream| {
-                let ctx = ctx.clone();
-                let _ = std::thread::Builder::new().name("socket-client".into()).spawn(move || connection(stream, &ctx));
+                pool.dispatch(stream);
             })
         })
         .map(drop)
@@ -386,16 +424,32 @@ fn accept_on(p: &Path, (mut listener, mut id): (UnixListener, Option<(u64, u64)>
 fn connection(stream: UnixStream, ctx: &Ctx) {
     let result = connection_on(stream, |req, out| {
         match req {
+            // Long-lived holding/streaming connections hand off to a dedicated thread so they
+            // never tie up one of the bounded RPC worker pool threads.
             Ok(Request::PermissionAsk { hook, pid, home, at, from }) => {
-                hold_permission_ask(&ctx.engine, &hook, pid, home.as_deref(), at, from, out);
+                if let Ok(mut dedicated) = out.try_clone() {
+                    let engine = ctx.engine.clone();
+                    let _ = std::thread::Builder::new().name("socket-perm".into()).spawn(move || {
+                        hold_permission_ask(&engine, &hook, pid, home.as_deref(), at, from, &mut dedicated);
+                    });
+                }
                 None
             }
             Ok(Request::TerminalAsk { ask }) => {
-                hold_terminal_ask(&ctx.engine, ask, out);
+                if let Ok(mut dedicated) = out.try_clone() {
+                    let engine = ctx.engine.clone();
+                    let _ = std::thread::Builder::new().name("socket-term-ask".into()).spawn(move || {
+                        hold_terminal_ask(&engine, ask, &mut dedicated);
+                    });
+                }
                 None
             }
             Ok(Request::TerminalAttach { terminal, cols, rows }) => {
-                attach_terminal(&terminal, cols, rows, out);
+                if let Ok(mut dedicated) = out.try_clone() {
+                    let _ = std::thread::Builder::new().name("socket-attach".into()).spawn(move || {
+                        attach_terminal(&terminal, cols, rows, &mut dedicated);
+                    });
+                }
                 None
             }
             // By the process at the other end, which the asker can't make up, where the OS says.
@@ -409,7 +463,9 @@ fn connection(stream: UnixStream, ctx: &Ctx) {
                     // The board as it is and your other devices' worktrees: what a view starts from.
                     let initial = move || engine.board();
                     let extra = move || crate::views::line("devices", &peers.view()).into_iter().collect();
-                    crate::views::serve_with_board(stream, view, initial, extra);
+                    let _ = std::thread::Builder::new().name("socket-sub".into()).spawn(move || {
+                        crate::views::serve_with_board(stream, view, initial, extra);
+                    });
                 }
                 None
             }
@@ -1215,5 +1271,33 @@ mod tests {
         assert!(matches!(serde_json::from_str(&asks).unwrap(), Request::TerminalRuns { waiting: None, .. }));
         let reply: Reply = serde_json::from_str(r#"{"ok":false,"error":"no"}"#).unwrap();
         assert!(!reply.ok && reply.error.as_deref() == Some("no"));
+    }
+
+    #[test]
+    fn rpc_pool_bounds_concurrency_and_completes_bursts() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc};
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_seen = Arc::new(AtomicUsize::new(0));
+        let (done_tx, done_rx) = mpsc::channel();
+        let (a, m) = (Arc::clone(&active), Arc::clone(&max_seen));
+        let pool = RpcPool::new(2, "test-rpc", move |n: usize| {
+            let now = a.fetch_add(1, Ordering::SeqCst) + 1;
+            m.fetch_max(now, Ordering::SeqCst);
+            std::thread::yield_now();
+            a.fetch_sub(1, Ordering::SeqCst);
+            let _ = done_tx.send(n);
+        });
+        for i in 0..24 {
+            pool.dispatch(i);
+        }
+        let mut got = Vec::with_capacity(24);
+        for _ in 0..24 {
+            got.push(done_rx.recv_timeout(Duration::from_secs(5)).expect("worker completed job"));
+        }
+        got.sort();
+        assert_eq!(got, (0..24).collect::<Vec<_>>());
+        assert!(max_seen.load(Ordering::SeqCst) <= 2, "concurrency exceeded pool size");
     }
 }

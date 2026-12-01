@@ -177,6 +177,41 @@ pub fn spawn_wake_loop(name: &'static str, mut at: i64, mut on_wake: impl FnMut(
     });
 }
 
+/// A board-driven background automation managed by `Supervisor` (`serve.rs`).
+pub trait Automation: Send {
+    fn name(&self) -> &'static str;
+    fn on_board(&mut self, engine: &crate::engine::Handle, board: &crate::model::Board);
+}
+
+/// Owns board-driven automations and dispatches each published board to every registered
+/// automation with panic isolation (`catch_unwind`), so a fault in one automation cannot break
+/// the publish callback or starve subsequent automations.
+#[derive(Default)]
+pub struct Supervisor {
+    automations: Vec<Box<dyn Automation>>,
+}
+
+impl Supervisor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&mut self, automation: impl Automation + 'static) {
+        self.automations.push(Box::new(automation));
+    }
+
+    pub fn on_board(&mut self, engine: &crate::engine::Handle, board: &crate::model::Board) {
+        for automation in &mut self.automations {
+            let name = automation.name();
+            if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                automation.on_board(engine, board);
+            })) {
+                eprintln!("Automation '{name}' panicked: {}", crate::carryon::panic_words(panic.as_ref()));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,5 +289,39 @@ mod tests {
         assert!(!in_turn(&make(Status::Needs, true)));
         assert!(!in_turn(&make(Status::Idle, false)));
         assert!(!in_turn(&make(Status::Unread, false)));
+    }
+
+    #[test]
+    fn supervisor_isolates_panics_and_runs_remaining_automations() {
+        use std::sync::{Arc, Mutex};
+
+        struct Recording {
+            name: &'static str,
+            panic: bool,
+            log: Arc<Mutex<Vec<(&'static str, u64)>>>,
+        }
+        impl Automation for Recording {
+            fn name(&self) -> &'static str {
+                self.name
+            }
+            fn on_board(&mut self, _engine: &crate::engine::Handle, board: &crate::model::Board) {
+                self.log.lock().unwrap().push((self.name, board.rev));
+                if self.panic {
+                    panic!("simulated fault");
+                }
+            }
+        }
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut sup = Supervisor::new();
+        sup.add(Recording { name: "first", panic: false, log: Arc::clone(&log) });
+        sup.add(Recording { name: "faulty", panic: true, log: Arc::clone(&log) });
+        sup.add(Recording { name: "third", panic: false, log: Arc::clone(&log) });
+
+        let handle = crate::engine::Handle::for_tests();
+        let board = crate::model::Board { rev: 42, ..Default::default() };
+        sup.on_board(&handle, &board);
+
+        assert_eq!(*log.lock().unwrap(), vec![("first", 42), ("faulty", 42), ("third", 42)]);
     }
 }

@@ -195,116 +195,27 @@ pub fn start() -> Result<Ctx, String> {
         )
     };
     let publishes = peers.clone();
-    let (mover, moves_with) = (Mutex::new(limits::Mover::default()), engine_slot.clone());
-    let (nudger, nudges_with) = (Arc::new(Mutex::new(nudges::Nudger::new())), engine_slot.clone());
-    let ends_with = engine_slot.clone();
-    let holds_with = engine_slot.clone();
-    let (continuer, continues_with) = (Arc::new(Mutex::new(reconnect::Continuer::default())), engine_slot.clone());
+    let continuer = Arc::new(Mutex::new(reconnect::Continuer::default()));
     let cut_by_us = continuer.clone();
-    let (rerequester, rerequests_with) = (Arc::new(Mutex::new(rerequest::Rerequester::default())), engine_slot.clone());
-    let (reporter, reports_with) = (Arc::new(Mutex::new(helpers::Reporter::new())), engine_slot.clone());
-    let (reviewer, reviews_with) = (Arc::new(Mutex::new(autoreview::Reviewer::load())), engine_slot.clone());
+    let reviewer = Arc::new(Mutex::new(autoreview::Reviewer::load()));
     let reviews = reviewer.clone();
+    let mut supervisor = automate::Supervisor::new();
+    supervisor.add(LimitsAutomation(limits::Mover::default()));
+    supervisor.add(NudgesAutomation(Arc::new(Mutex::new(nudges::Nudger::new()))));
+    supervisor.add(ReconnectAutomation(continuer));
+    supervisor.add(RerequestAutomation(Arc::new(Mutex::new(rerequest::Rerequester::default()))));
+    supervisor.add(HelpersAutomation(Arc::new(Mutex::new(helpers::Reporter::new()))));
+    supervisor.add(AutoreviewAutomation(reviewer));
+    supervisor.add(AgentLifecycleAutomation);
+    let supervisor = Mutex::new(supervisor);
+    let sup_engine = engine_slot.clone();
     let engine = engine::start(move |board| {
         // The apps first: they put together what they show from it (view.rs).
         views::emit_board(board);
         publishes.publish(board);
-        // Only once there's a handle to move them with, so a board before that leaves them due.
-        if let (Some(engine), Ok(mut mover)) = (moves_with.get(), mover.lock()) {
-            for (key, to) in mover.due(board, board.generated_at) {
-                let engine = engine.clone();
-                automate::spawn_worker("codealong-limits-move", move || limits::move_now(&engine, &key, &to));
-            }
-        }
-        // The same for news on PRs with their nudge on: one thread for the batch, since two sends
-        // typing into one terminal at once would interleave, and it says how each went, so what
-        // wasn't told is tried again. Merge nudges held while a turn settles wake once their
-        // settle window is up, even if no board came meanwhile.
-        if let Some(engine) = nudges_with.get() {
-            let (due, wake) = nudger.lock().map(|mut n| (n.due(board, board.generated_at), n.wake())).unwrap_or_default();
-            if !due.is_empty() {
-                let (engine, nudger) = (engine.clone(), nudger.clone());
-                automate::spawn_worker("codealong-nudges", move || nudges::send_now(&engine, &nudger, due));
-            }
-            if let Some(at) = wake {
-                let (engine, nudger) = (engine.clone(), nudger.clone());
-                automate::spawn_wake_loop("codealong-nudges-wake", at, move |at| {
-                    let board = engine.board();
-                    let (due, next) = nudger.lock().ok()?.woke(at, &board, util::now_ms());
-                    if !due.is_empty() {
-                        let (engine, nudger) = (engine.clone(), nudger.clone());
-                        automate::spawn_worker("codealong-nudges", move || nudges::send_now(&engine, &nudger, due));
-                    }
-                    next
-                });
-            }
-        }
-        // And sessions a lost connection stopped, once their API can be reached, a usage limit,
-        // once it has lifted, or Codealong quitting, at once: one thread for the batch, for the
-        // same reason, which tries the API first.
-        if let Some(engine) = continues_with.get() {
-            let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
-            let due = continuer.lock().map(|mut c| c.due(board, board.generated_at, cut_offs)).unwrap_or_default();
-            if !due.is_empty() {
-                let (engine, continuer) = (engine.clone(), continuer.clone());
-                automate::spawn_worker("codealong-reconnect", move || reconnect::send_now(&engine, &continuer, due));
-            }
-        }
-        // And reviewers of PRs of yours whose fixes went unsaid, asked to look again where
-        // config.toml says to (rerequest.rs): one thread for the batch, as GitHub is asked.
-        if let (Some(engine), Ok(cfg)) = (rerequests_with.get(), config::current()) {
-            let due = rerequester.lock().map(|mut r| r.due(board, &cfg.pull_requests, board.generated_at)).unwrap_or_default();
-            if !due.is_empty() {
-                let (engine, rerequester) = (engine.clone(), rerequester.clone());
-                automate::spawn_worker("codealong-rerequest", move || rerequest::send_now(&engine, &rerequester, due));
-            }
-        }
-        // And sessions whose helpers report to them (helpers.rs): a turn that ended, a wait on you
-        // that began, or a start stuck before its session or that never made one. One thread for
-        // the batch.
-        if let Some(engine) = reports_with.get() {
-            let starts = origins::current();
-            let (due, wake) = reporter.lock().map(|mut r| (r.due(&starts, board, board.generated_at), r.wake())).unwrap_or_default();
-            if !due.is_empty() {
-                let (engine, reporter) = (engine.clone(), reporter.clone());
-                automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));
-            }
-            // What it gathers is looked at again when it's due, on the board as it is then: no
-            // board may come meanwhile (helpers.rs `GATHER_MS`).
-            if let Some(at) = wake {
-                let (engine, reporter) = (engine.clone(), reporter.clone());
-                automate::spawn_wake_loop("codealong-helpers-wake", at, move |at| {
-                    let board = engine.board();
-                    let (due, next) = reporter.lock().ok()?.woke(at, &origins::current(), &board, util::now_ms());
-                    // On a thread of its own, so a send held up (its session's input taken) holds
-                    // up no other session's time.
-                    if !due.is_empty() {
-                        let (engine, reporter) = (engine.clone(), reporter.clone());
-                        automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));
-                    }
-                    next
-                });
-            }
-        }
-        // PRs that wait on your review, reviewed without being asked when config.toml says to
-        // (autoreview.rs): a thread for each job; one PR's jobs never overlap.
-        if let Some(engine) = reviews_with.get() {
-            let due = reviewer.lock().map(|mut r| r.due(board, &board.reviews, board.generated_at)).unwrap_or_default();
-            for job in due {
-                let (engine, reviewer) = (engine.clone(), reviewer.clone());
-                automate::spawn_worker("codealong-autoreview", move || autoreview::run(&engine, &reviewer, job));
-            }
-        }
-        // Sessions that asked from the command to be ended once their turn ended (agentdone.rs),
-        // off this thread.
-        if let Some(engine) = ends_with.get() {
-            agentdone::end_due(engine, board, board.generated_at);
-            agentmove::tick(engine, board, board.generated_at);
-        }
-        // And messages held for sessions that waited on their user to answer a prompt, once they
-        // don't (outbox.rs): one thread for the batch.
-        if let Some(engine) = holds_with.get() {
-            outbox::send_due(engine, board, util::now_ms());
+        // Only once there's a handle to act with, so a board before that leaves them due.
+        if let (Some(engine), Ok(mut sup)) = (sup_engine.get(), supervisor.lock()) {
+            sup.on_board(engine, board);
         }
     });
     let _ = engine_slot.set(engine.clone());
@@ -780,6 +691,128 @@ fn stop_it(s: &Status, asked: Request) {
     if os::procs::alive(s.pid) {
         // Not launchd's (one started by hand, or on Linux and Windows): ended outright.
         let _ = os::procs::signal(s.pid, os::procs::Signal::Kill);
+    }
+}
+
+struct LimitsAutomation(limits::Mover);
+impl automate::Automation for LimitsAutomation {
+    fn name(&self) -> &'static str {
+        "limits"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) {
+        for (key, to) in self.0.due(board, board.generated_at) {
+            let engine = engine.clone();
+            automate::spawn_worker("codealong-limits-move", move || limits::move_now(&engine, &key, &to));
+        }
+    }
+}
+
+struct NudgesAutomation(Arc<Mutex<nudges::Nudger>>);
+impl automate::Automation for NudgesAutomation {
+    fn name(&self) -> &'static str {
+        "nudges"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) {
+        let (due, wake) = self.0.lock().map(|mut n| (n.due(board, board.generated_at), n.wake())).unwrap_or_default();
+        if !due.is_empty() {
+            let (engine, nudger) = (engine.clone(), self.0.clone());
+            automate::spawn_worker("codealong-nudges", move || nudges::send_now(&engine, &nudger, due));
+        }
+        if let Some(at) = wake {
+            let (engine, nudger) = (engine.clone(), self.0.clone());
+            automate::spawn_wake_loop("codealong-nudges-wake", at, move |at| {
+                let board = engine.board();
+                let (due, next) = nudger.lock().ok()?.woke(at, &board, util::now_ms());
+                if !due.is_empty() {
+                    let (engine, nudger) = (engine.clone(), nudger.clone());
+                    automate::spawn_worker("codealong-nudges", move || nudges::send_now(&engine, &nudger, due));
+                }
+                next
+            });
+        }
+    }
+}
+
+struct ReconnectAutomation(Arc<Mutex<reconnect::Continuer>>);
+impl automate::Automation for ReconnectAutomation {
+    fn name(&self) -> &'static str {
+        "reconnect"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) {
+        let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
+        let due = self.0.lock().map(|mut c| c.due(board, board.generated_at, cut_offs)).unwrap_or_default();
+        if !due.is_empty() {
+            let (engine, continuer) = (engine.clone(), self.0.clone());
+            automate::spawn_worker("codealong-reconnect", move || reconnect::send_now(&engine, &continuer, due));
+        }
+    }
+}
+
+struct RerequestAutomation(Arc<Mutex<rerequest::Rerequester>>);
+impl automate::Automation for RerequestAutomation {
+    fn name(&self) -> &'static str {
+        "rerequest"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) {
+        let Ok(cfg) = config::current() else { return };
+        let due = self.0.lock().map(|mut r| r.due(board, &cfg.pull_requests, board.generated_at)).unwrap_or_default();
+        if !due.is_empty() {
+            let (engine, rerequester) = (engine.clone(), self.0.clone());
+            automate::spawn_worker("codealong-rerequest", move || rerequest::send_now(&engine, &rerequester, due));
+        }
+    }
+}
+
+struct HelpersAutomation(Arc<Mutex<helpers::Reporter>>);
+impl automate::Automation for HelpersAutomation {
+    fn name(&self) -> &'static str {
+        "helpers"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) {
+        let starts = origins::current();
+        let (due, wake) = self.0.lock().map(|mut r| (r.due(&starts, board, board.generated_at), r.wake())).unwrap_or_default();
+        if !due.is_empty() {
+            let (engine, reporter) = (engine.clone(), self.0.clone());
+            automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));
+        }
+        if let Some(at) = wake {
+            let (engine, reporter) = (engine.clone(), self.0.clone());
+            automate::spawn_wake_loop("codealong-helpers-wake", at, move |at| {
+                let board = engine.board();
+                let (due, next) = reporter.lock().ok()?.woke(at, &origins::current(), &board, util::now_ms());
+                if !due.is_empty() {
+                    let (engine, reporter) = (engine.clone(), reporter.clone());
+                    automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));
+                }
+                next
+            });
+        }
+    }
+}
+
+struct AutoreviewAutomation(Arc<Mutex<autoreview::Reviewer>>);
+impl automate::Automation for AutoreviewAutomation {
+    fn name(&self) -> &'static str {
+        "autoreview"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) {
+        let due = self.0.lock().map(|mut r| r.due(board, &board.reviews, board.generated_at)).unwrap_or_default();
+        for job in due {
+            let (engine, reviewer) = (engine.clone(), self.0.clone());
+            automate::spawn_worker("codealong-autoreview", move || autoreview::run(&engine, &reviewer, job));
+        }
+    }
+}
+
+struct AgentLifecycleAutomation;
+impl automate::Automation for AgentLifecycleAutomation {
+    fn name(&self) -> &'static str {
+        "agent-lifecycle"
+    }
+    fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) {
+        agentdone::end_due(engine, board, board.generated_at);
+        agentmove::tick(engine, board, board.generated_at);
+        outbox::send_due(engine, board, util::now_ms());
     }
 }
 
