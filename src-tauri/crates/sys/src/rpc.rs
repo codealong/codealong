@@ -50,7 +50,7 @@ const HAND_OVER_WAIT: Duration = Duration::from_secs(2);
 /// Who Codealong says it is to a child that asks (`clientInfo`, in Codex's app-server protocol
 /// and the Agent Client Protocol alike).
 pub fn client_info() -> Value {
-    json!({ "name": "codealong", "title": "Codealong", "version": env!("CARGO_PKG_VERSION") })
+    json!({ "name": "codealong", "title": "Codealong", "version": crate::APP_VERSION })
 }
 
 /// A request as a line: what `Link::request` writes, for a caller that numbers its own.
@@ -788,7 +788,7 @@ mod tests {
             client.send(&json!({ "type": "user", "message": { "role": "user", "content": "Why?" } })).unwrap();
             (0..5).map(|_| rx.recv_timeout(Duration::from_secs(10)).unwrap()).collect::<Vec<_>>()
         };
-        let version = env!("CARGO_PKG_VERSION");
+        let version = crate::APP_VERSION;
         assert_eq!(
             wrote(Wire::Bare),
             [

@@ -70,6 +70,11 @@ fn engine_id() {
                 println!("cargo:rerun-if-changed={}", manifest.display());
                 files.push(manifest);
             }
+            let build_rs = dir.join("build.rs");
+            if build_rs.is_file() {
+                println!("cargo:rerun-if-changed={}", build_rs.display());
+                files.push(build_rs);
+            }
         }
     }
     // Another checkout building into the shared folder is another engine (lib.rs `CHECKOUT`).

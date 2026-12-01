@@ -6,6 +6,10 @@
 // it into the shared build directory last (the engine's `CHECKOUT` says why).
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
+/// Codealong's app version (read from `src-tauri/tauri.conf.json` by `build.rs` so HTTP User-Agent
+/// and JSON-RPC `clientInfo` stay in step with `scripts/version.sh`).
+pub const APP_VERSION: &str = env!("CODEALONG_VERSION");
+
 pub mod carryon;
 #[cfg(test)]
 pub(crate) mod fixtures;

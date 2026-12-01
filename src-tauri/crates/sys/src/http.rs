@@ -42,7 +42,7 @@ fn config(method: &str, url: &str, headers: &[String], body: Option<&Value>) -> 
     }
     // Codealong's own name, unless the caller gives one: curl would send both.
     if !headers.iter().any(|h| h.to_ascii_lowercase().starts_with("user-agent:")) {
-        out.push_str(&format!("header = {}\n", quoted(&format!("User-Agent: codealong/{}", env!("CARGO_PKG_VERSION")))));
+        out.push_str(&format!("header = {}\n", quoted(&format!("User-Agent: codealong/{}", crate::APP_VERSION))));
     }
     if let Some(body) = body {
         out.push_str(&format!("data-binary = {}\n", quoted(&body.to_string())));
@@ -84,7 +84,7 @@ mod tests {
             c,
             format!(
                 "url = \"https://example.com/a\"\nrequest = \"PATCH\"\nheader = \"Authorization: Bearer t\\\"k\"\nheader = \"Accept: application/json\"\nheader = \"Content-Type: application/json\"\nheader = \"User-Agent: codealong/{}\"\ndata-binary = \"{{\\\"on\\\":false,\\\"w\\\":\\\"a\\\\\\\\b\\\"}}\"\n",
-                env!("CARGO_PKG_VERSION")
+                crate::APP_VERSION
             )
         );
     }

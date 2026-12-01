@@ -84,4 +84,9 @@ mod tests {
     fn in_tests_is_true_across_crates() {
         assert!(in_tests());
     }
+
+    #[test]
+    fn sys_app_version_matches_package_version() {
+        assert_eq!(codealong_sys::APP_VERSION, env!("CARGO_PKG_VERSION"));
+    }
 }
