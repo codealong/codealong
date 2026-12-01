@@ -28,14 +28,17 @@ of them. So, before the rest:
   it. A fix nothing pins comes back. A hook or a key handler can have one too: a test file
   that starts `// @vitest-environment jsdom` mounts it (`src/testing/dom.ts`) against a
   stand-in for the engine (`src/testing/tauri.ts`).
-- **Change what you were asked to.** Don't tidy, rename or restructure the code around it:
-  another session is editing that code now, and nobody asked for the diff.
+- **Change what you were asked to.** Don't mix unrelated tidying, renames or restructuring into
+  a feature or bugfix PR: another session is editing that code now, and nobody asked for the
+  diff. Refactors and cleanups belong in dedicated, behavior-preserving PRs.
 - **Look before you add.** A helper, a hook, a component, a command or a style for it is
   probably there: search for what it does, and read the header of the file it would be in
   (*Conventions* names them). A second way of doing a thing is how the first one rots.
-- **New code goes in a file of its own** when the one it would go in is long. An agent reads a
-  few screens around what it searched for and misses the rule further off;
-  `src/conventions.test.ts` holds the windows' and the engine's source files to a length.
+- **Extract cohesive modules, never limit-dodging sidecars.** An agent reads a few screens
+  around what it searched for and misses rules further off; `src/conventions.test.ts` holds
+  source files to a length. When a file is near its cap, first split out a cohesive subsystem
+  that stands by itself (in its own PR) instead of peeling off a tiny file just for what you
+  added.
 - **A test holds on any machine.** None holds one run of anything to a limit in milliseconds
   (this Mac is often too busy; docs/development.md, *Tests on a busy Mac*, has what does
   work), needs a harness's command line installed (CI has none), or goes by this Mac's
@@ -165,7 +168,7 @@ automatically once it has merged).
 npm run typecheck                       # tsc
 npm run lint                            # oxlint: only the rules of hooks and their dependency lists
 npm test                                # vitest
-(cd src-tauri && cargo test)            # engine rules, parsers, usage, config, launch scripts; codealong-peer's and codealong-vt's too
+(cd src-tauri && cargo test)            # workspace tests: codealong-sys, codealong-engine, codealong-peer, codealong-vt, and the desktop app
 scripts/engine.sh                       # builds this checkout's engine binary when src-tauri changed; prints its path
 scripts/checks.sh                       # every browser check (scripts/preview/*-check.js) on your real data; names run a few
 scripts/land.sh                         # lands your branch through main's merge queue; CI checks it (--check: only that)
@@ -265,12 +268,18 @@ into a terminal.
 
 Each rule names the file whose header has the rest. The ones a search can check are counted
 by `src/conventions.test.ts` (keys and chords, `localStorage`, a harness named outside its
-module, a status set outside the rules, curl's `-q`, a file's length), in their plain form:
-its lists only go down.
+module, a status set outside the rules, curl's `-q`, `cfg!(test)` / platform `cfg(...)`
+outside `os/`, a file's length), in their plain form: its lists only go down.
 
-- The frontend never shells out: every side effect is a command, invoked from `src/api.ts`.
+- The Rust workspace splits into `codealong-sys` (`src-tauri/crates/sys/`, OS/http/store/util/
+  throttle), `codealong-engine` (`src-tauri/crates/engine/`, headless engine/server/CLI/
+  adapters; no Tauri/GUI imports), `codealong-peer` (`src-tauri/peer/`), `codealong-vt`
+  (`src-tauri/vt/`), and the Tauri desktop shell (`src-tauri/src/`).
+- The frontend never shells out: every side effect is a command invoked from `src/api/`
+  (re-exported by `src/api.ts`), via typed `serverCall` or `appCall`:
   - One that reads or changes what the engine, your devices or Codealong's files hold is the
-    server's, in `src-tauri/src/calls.rs`; the app hands it over (lib.rs `forward`).
+    server's, in `crates/engine/src/calls.rs` (`calls!`, typed structs/enums — no raw
+    `serde_json::Value`); the app hands it over (lib.rs `forward`).
   - Any other (the app's windows, opening things on your screen) is the app's own, in lib.rs.
     It reads the board through `view::Mirror`: the app has no engine of its own.
   - An app command without `async` runs on the main thread; one that can wait on a script, the
@@ -282,15 +291,15 @@ its lists only go down.
   - bumps `feed::READS` when another device shows it, so a kept copy without it is sent again;
   - goes in the windows' type too.
 
-  The windows' types (`src/types/`, a file a subject, re-exported by `src/types.ts`) name every
-  field of the model, not a session's and a lane's alone: `wiretypes.rs` writes the names down,
-  and the typecheck holds the types to them. A new message goes only to peers that say they
-  know it: the iPhone app builds on the crate at a pinned commit and talks to Macs of other
-  builds.
+  The windows' types (`src/types/`, a file a subject, re-exported by `src/types.ts`) are held
+  structurally to Rust by `wiretypes.rs` (`ts-rs`, generating `src/testing/generated/{wire,
+  commands}.ts` and `src/testing/modelFields.ts`, verified by `npm run typecheck`). A new
+  message goes only to peers that say they know it: the iPhone app builds on `codealong-peer`
+  at a pinned commit and talks to Macs of other builds.
 - Other Macs' worktrees never go into the board, which is what the engine acts on and sends
   them: what the engine cuts for a window from both goes through `shown.rs` (`Shown`), and a
   window that shows both follows them through `src/useDevices.ts`, never on its own.
-- `src-tauri/src/board.rs` and `board/` hold the model's rules as pure functions with tests, a
+- `crates/engine/src/board.rs` and `board/` hold the model's rules as pure functions with tests, a
   file a kind of rule (`board.rs`'s header maps them; callers write `board::rule` as before). A
   new rule goes in the file of its kind with its test beside it. Each harness's reader gathers
   a session's inputs and calls them, and the engine the rest. `src/lanes.ts` mirrors `bay_of`
@@ -305,14 +314,14 @@ its lists only go down.
   (`ghpoll.rs`) is, with rules tested on made-up clocks. Work the engine waits on from another
   thread goes through `throttle::background`, so its flag comes off however the work ends.
 - What Codealong does to a session or a worktree, or asks of a device, is a request in
-  `src-tauri/src/actions.rs` (`REQUESTS`), and who may ask for it from another device is its
+  `crates/engine/src/actions.rs` (`REQUESTS`), and who may ask for it from another device is its
   `Reach` in codealong-peer's `api::REQUESTS`. A new session action is a line in each, with its
   params a struct, not a command with its own remote branch or its own "that's on another
   device".
 - Nothing outside a harness's module branches on which harness it is (ask
   `harness::adapter(session.harness)` or `harness::of(account)`), and nothing outside a
   terminal's module on which terminal it is (`launch::terminal_app`, `launch::terminal_kind`).
-  A terminal is a module under `src-tauri/src/launch/`, a variant of `HostKind` and a line in
+  A terminal is a module under `crates/engine/src/launch/`, a variant of `HostKind` and a line in
   `launch::terminals()`; `launch/stage.rs` pins what each is sent. send.rs, usage.rs,
   transcript.rs and search.rs keep what every harness shares and ask the adapter for the rest.
   `.claude/rules/adding-a-harness.md` says how to add a harness.
@@ -350,7 +359,7 @@ its lists only go down.
   with something you just did is a toast in the window you did it in. A failure left unsaid
   (`.catch(() => {})`) says why it doesn't matter.
 - Codealong's JSON files next to the config are read and written through
-  `src-tauri/src/store.rs`: a file that doesn't parse is an error and is never overwritten. What
+  `crates/sys/src/store.rs`: a file that doesn't parse is an error and is never overwritten. What
   a window remembers in localStorage goes through `src/stored.ts`, and a key and the way its
   value is written never change. A value that a listener, timer or callback reads after its
   render is `useLatest` (`latest.ts`).
@@ -376,13 +385,15 @@ its lists only go down.
   is a new token, not a hand-written `font:` nor a family, size, line height or weight beside one.
   `styles.test.ts` says what else it holds. Icons are Tabler outline paths in `src/ui/icons.ts`.
 - UI copy is sentence case and plain words. Comments explain why, in plain sentences.
-- It builds for Linux and Windows too. What it asks of the OS is `src-tauri/src/os/` (its `mod.rs`
-  header), and only there does `cfg(target_os)` pick what's compiled: a call to AppKit, GTK, Win32
-  or an OS's own `libc` function goes in an area's `<os>.rs`. What merely differs
-  (a path, the program that opens a link, which terminals there are) goes by `os::current()`, so
-  both sides compile and are tested on either (`os::as_if`). A side with nothing to do says why;
-  one asked for what only macOS does fails with `os::only_on_macos`. `scripts/linux-vm.sh test`
-  checks it builds and passes there, as CI does for every landing that changes the engine.
+- It builds for Linux and Windows too. What it asks of the OS is `crates/sys/src/os/` (its
+  `mod.rs` header), and only there does `cfg(target_os)` pick what's compiled: a call to
+  AppKit, GTK, Win32 or an OS's own `libc` function goes in an area's `<os>.rs`. Use
+  `os::in_tests()` (not `cfg!(test)`) for test-isolation guards across crates. What merely
+  differs (a path, the program that opens a link, which terminals there are) goes by
+  `os::current()`, so both sides compile and are tested on either (`os::as_if`). A side with
+  nothing to do says why; one asked for what only macOS does fails with `os::only_on_macos`.
+  `scripts/linux-vm.sh test` checks it builds and passes there, as CI does for every landing
+  that changes the engine.
 - Rust isn't formatted by `rustfmt` and nothing checks its layout: match the code around
   yours, and don't run it over a file (it would rewrite all of it, under every other session).
 
