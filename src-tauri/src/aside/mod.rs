@@ -1,0 +1,479 @@
+//! Aside Browser (`Aside.app` / `Aside Daemon` / `aside` CLI): an AI-native Chromium browser
+//! whose accounts live under `~/.aside/u/<id>/` (listed in `~/.aside/accounts.json`), each with
+//! a WAL-mode SQLite database (`state.db`) and JSONL transcripts (`sessions/<date>_<id>/messages.jsonl`).
+//! See `.claude/rules/aside.md`.
+
+pub mod db;
+pub mod transcript;
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+
+use crate::config::AccountCfg;
+use crate::harness::{Applied, Ctx, DatabaseMarks, FolderUse, Look, Opens, Wake};
+use crate::model::{Harness, Session, Target};
+use crate::os::{self, open::App, Os};
+use crate::transcript::Page;
+use crate::util::{file_name, home, mtime_ms};
+
+pub const APP_BUNDLE_ID: &str = "at.studio.AsideBrowser";
+pub const CLI: &str = "aside";
+
+pub struct Aside;
+
+/// Whether `Aside Daemon` is running in the process table.
+pub fn daemon_running(ps: &[crate::procs::PsLine]) -> bool {
+    ps.iter().any(|p| p.command.contains("Aside Daemon") || p.command.contains("Aside.app/Contents/MacOS/Aside"))
+}
+
+/// AppleScript that brings the Aside window with `windowId` forward (and selects the tab
+/// matching `url` when given). Returns `"ok"` when the window was found, else `""`.
+const FOCUS_WINDOW: &str = r#"on run argv
+	if application id "at.studio.AsideBrowser" is not running then return ""
+	set wantWin to item 1 of argv
+	set wantUrl to ""
+	if (count of argv) >= 2 then set wantUrl to item 2 of argv
+	tell application id "at.studio.AsideBrowser"
+		repeat with w in every window
+			if ((id of w) as text) is wantWin then
+				try
+					if minimized of w then set minimized of w to false
+				end try
+				if wantUrl is not "" then
+					set ts to every tab of w
+					repeat with i from 1 to count of ts
+						if (URL of item i of ts) is wantUrl then
+							set active tab index of w to i
+							exit repeat
+						end if
+					end repeat
+				end if
+				set index of w to 1
+				activate
+				return "ok"
+			end if
+		end repeat
+	end tell
+	return ""
+end run"#;
+
+/// Brings an Aside session's browser window (and active tab, when still open) forward. Falls
+/// back to opening Aside in the account's bound Chromium profile, or simply activating Aside.
+pub fn open_session(home: &Path, id: &str) -> Result<()> {
+    let target = db::read_open_target(home, id);
+    let window_id = target.as_ref().and_then(|(b, _)| b.as_ref()?.window_id);
+    let url = target.as_ref().and_then(|(_, u)| u.as_deref());
+    let profile_id = target.as_ref().and_then(|(b, _)| b.as_ref()?.profile_id.as_deref());
+
+    match os::current() {
+        Os::MacOs => {
+            if let Some(wid) = window_id {
+                let wid_s = wid.to_string();
+                let args: Vec<&str> = match url {
+                    Some(u) if !u.is_empty() => vec![wid_s.as_str(), u],
+                    _ => vec![wid_s.as_str()],
+                };
+                if crate::launch::osascript_in("Aside", FOCUS_WINDOW, &args).is_ok_and(|out| out.trim() == "ok") {
+                    return Ok(());
+                }
+            }
+            if let Some(dir) = db::profile_dir(home, profile_id) {
+                let flag = format!("--profile-directory={dir}");
+                if os::open::launch(App::Id(APP_BUNDLE_ID), true, &[flag.as_str()], Duration::from_secs(10)).is_ok() {
+                    return Ok(());
+                }
+            }
+            os::open::in_app(App::Id(APP_BUNDLE_ID), None, Duration::from_secs(10)).map_err(|e| anyhow!("Couldn't open Aside: {e}"))
+        }
+        Os::Windows => {
+            let exe = windows_command();
+            if let Some(dir) = db::profile_dir(home, profile_id) {
+                let flag = format!("--profile-directory={dir}");
+                os::open::start_detached(&exe, &[flag.as_str()], Duration::from_secs(10)).map_err(|e| anyhow!("Couldn't open Aside: {e}"))
+            } else {
+                os::open::start_detached(&exe, &[], Duration::from_secs(10)).map_err(|e| anyhow!("Couldn't open Aside: {e}"))
+            }
+        }
+        Os::Linux => Err(os::only_on_macos("Opening Aside Browser")),
+    }
+}
+
+fn windows_command() -> String {
+    ["LOCALAPPDATA", "ProgramFiles"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|d| PathBuf::from(d).join("Aside/Application/aside.exe"))
+        .find(|p| p.is_file())
+        .map_or_else(|| "aside".to_string(), |p| p.to_string_lossy().into_owned())
+}
+
+/// Discovers additional Aside accounts (`u/1`, `u/2`, ...) listed in `~/.aside/accounts.json`.
+pub fn extra_account_dirs(user_home: &Path) -> Vec<(PathBuf, Option<String>)> {
+    let root = user_home.join(".aside");
+    db::read_accounts(&root)
+        .into_iter()
+        .filter(|a| a.id > 0)
+        .filter_map(|a| {
+            let dir = root.join("u").join(a.id.to_string());
+            if !dir.is_dir() {
+                return None;
+            }
+            let active = (a.auth_status == "active" && a.has_session) || db::has_sessions(&dir);
+            if !active {
+                return None;
+            }
+            let suffix = a
+                .name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+                .collect::<String>();
+            let suffix = suffix.trim_matches('-');
+            let suggested = if suffix.is_empty() || suffix == "aside" {
+                format!("aside{}", a.id + 1)
+            } else {
+                format!("aside-{suffix}")
+            };
+            Some((dir, Some(suggested)))
+        })
+        .collect()
+}
+
+fn cli_installed(user_home: &Path) -> bool {
+    crate::detect::on_user_path(CLI) || crate::detect::is_executable(&user_home.join(".local/bin").join(CLI))
+}
+
+impl crate::harness::Adapter for Aside {
+    fn harness(&self) -> Harness {
+        Harness::Aside
+    }
+
+    fn peer_capability(&self) -> Option<&'static str> {
+        Some(codealong_peer::proto::ASIDE)
+    }
+
+    fn spec(&self) -> &'static crate::detect::Spec {
+        const SPEC: crate::detect::Spec = crate::detect::Spec {
+            harness: "aside",
+            program: Some(CLI),
+            default_command: Some(CLI),
+            var: None,
+            default_dir: "~/.aside/u/0",
+            siblings: None,
+        };
+        &SPEC
+    }
+
+    fn extra_dirs(&self, user_home: &Path) -> Vec<(PathBuf, Option<String>)> {
+        extra_account_dirs(user_home)
+    }
+
+    fn app(&self) -> &'static str {
+        "Aside"
+    }
+
+    fn installed(&self, user_home: &Path, on_path: &dyn Fn(&str) -> bool) -> bool {
+        crate::detect::app("Aside.app").is_some()
+            || on_path(CLI)
+            || crate::detect::is_executable(&user_home.join(".local/bin").join(CLI))
+            || user_home.join(".aside/accounts.json").is_file()
+    }
+
+    fn signed_in(&self, dir: &Path) -> (bool, Option<String>) {
+        let Some(id) = db::account_id(dir) else { return (false, None) };
+        let Some(root) = db::aside_root(dir) else { return (false, None) };
+        let Some(acct) = db::read_accounts(&root).into_iter().find(|a| a.id == id) else { return (false, None) };
+        (acct.auth_status == "active" && acct.has_session, acct.email)
+    }
+
+    fn sign_in_command(&self, _account: &AccountCfg) -> String {
+        if cli_installed(&home()) { format!("{CLI} login") } else { "open -a Aside".to_string() }
+    }
+
+    fn folder_use(&self, dir: &Path) -> FolderUse {
+        let db_path = dir.join("state.db");
+        let wal_path = dir.join("state.db-wal");
+        let sessions_dir = dir.join("sessions");
+        let mut times: Vec<i64> = [&db_path, &wal_path].iter().filter_map(|p| mtime_ms(p)).collect();
+        if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
+            for e in entries.flatten() {
+                if let Some(t) = mtime_ms(&e.path().join("messages.jsonl")).or_else(|| mtime_ms(&e.path())) {
+                    times.push(t);
+                }
+            }
+        }
+        let has_data = db::has_sessions(dir);
+        let (signed_in, _) = self.signed_in(dir);
+        FolderUse { has_data, last_used: times.into_iter().max(), signed_in }
+    }
+
+    fn no_limits(&self, _account: &AccountCfg) -> Option<&'static str> {
+        Some("Aside uses the model providers and subscriptions you connect in Aside, so it has no plan limits of its own.")
+    }
+
+    fn chats(&self) -> Option<(PathBuf, &'static str)> {
+        Some((home().join(".aside/u"), "Aside chats"))
+    }
+
+    fn databases(&self) -> &'static [&'static str] {
+        &["state.db"]
+    }
+
+    fn records(&self, account: &AccountCfg, session: &Session) -> Vec<PathBuf> {
+        let dir = account.home_path();
+        let mut out = Vec::new();
+        if let Some(p) = transcript::find(&dir, &session.id) {
+            out.push(p);
+        }
+        let db_path = dir.join("state.db");
+        if db_path.is_file() {
+            out.push(db_path);
+        }
+        out
+    }
+
+    fn conversation(&self, ctx: &Ctx, session: &Session, before: Option<u64>, limit: usize) -> Result<Page> {
+        transcript::page(&ctx.account.home_path(), &session.id, before, limit)
+    }
+
+    fn conversation_after(&self, ctx: &Ctx, session: &Session, after: u64) -> Result<Page> {
+        transcript::newer(&ctx.account.home_path(), &session.id, after)
+    }
+
+    fn targets(&self, s: &Session, o: &Opens) -> Vec<Target> {
+        vec![o.way(s, "aside", "app", "Open in Aside".into(), format!("{} · the browser window for this session", o.who), true, false)]
+    }
+
+    fn open(&self, s: &Session, action: &str) -> Result<()> {
+        match action {
+            "aside" => {
+                let cfg = crate::config::current()?;
+                let account = cfg.accounts.iter().find(|a| a.name == s.account).ok_or_else(|| anyhow!("No account named {}.", s.account))?;
+                open_session(&account.home_path(), &s.id)
+            }
+            other => anyhow::bail!("Unknown action {other:?}"),
+        }
+    }
+
+    fn app_bundle(&self, action: &str) -> Option<&'static str> {
+        (action == "aside").then_some(APP_BUNDLE_ID)
+    }
+
+    fn search_files(&self, account: &AccountCfg, since: i64) -> Vec<(PathBuf, String, i64)> {
+        let Ok(entries) = std::fs::read_dir(account.home_path().join("sessions")) else { return Vec::new() };
+        let mut out = Vec::new();
+        for e in entries.flatten() {
+            let path = e.path().join("messages.jsonl");
+            let Some(id) = transcript::id_from_path(&path) else { continue };
+            if let Some(at) = mtime_ms(&path).filter(|at| *at >= since) {
+                out.push((path, Session::key_for(Harness::Aside, &account.name, &id), at));
+            }
+        }
+        out
+    }
+
+    fn prose(&self, raw: &[u8]) -> Option<(i64, bool, String)> {
+        transcript::prose(raw)
+    }
+
+    fn session_cwds(&self, dir: &Path, since: i64) -> Vec<String> {
+        db::read_sessions(dir, since, &HashSet::new()).into_iter().map(|r| r.cwd).filter(|c| !c.is_empty()).collect()
+    }
+
+    fn reader(&self, _wake: Wake) -> Box<dyn crate::harness::Reader> {
+        Box::new(Reader::new())
+    }
+}
+
+/// Aside's sessions for the board (`harness::Reader`): `state.db` rows per account, enriched with
+/// the latest tool call from `messages.jsonl` when a session is running.
+pub struct Reader {
+    sessions: HashMap<String, Vec<db::SessionRow>>,
+    daemon_alive: bool,
+    marks: DatabaseMarks,
+}
+
+impl Reader {
+    fn new() -> Reader {
+        Reader { sessions: HashMap::new(), daemon_alive: false, marks: DatabaseMarks::default() }
+    }
+
+    fn read_account(a: &AccountCfg, look: &Look) -> Vec<db::SessionRow> {
+        let home = a.home_path();
+        let mut rows = db::read_sessions(&home, look.since, &look.seen.pinned_ids("aside", &a.name));
+        for r in &mut rows {
+            if r.status == "running" {
+                r.last_tool = transcript::find(&home, &r.id).and_then(|p| transcript::last_tool(&p));
+            }
+        }
+        rows
+    }
+
+    fn reread(&mut self, a: &AccountCfg, look: &Look) -> bool {
+        let rows = Self::read_account(a, look);
+        let before: HashSet<&str> = self.sessions.get(&a.name).map(|v| v.iter().map(|r| r.id.as_str()).collect()).unwrap_or_default();
+        let added = rows.iter().any(|r| !before.contains(r.id.as_str()));
+        self.sessions.insert(a.name.clone(), rows);
+        added
+    }
+}
+
+impl crate::harness::Reader for Reader {
+    fn harness(&self) -> Harness {
+        Harness::Aside
+    }
+
+    fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        self.sessions.clear();
+        for a in accounts {
+            let rows = Self::read_account(a, look);
+            self.sessions.insert(a.name.clone(), rows);
+        }
+        self.daemon_alive = !accounts.is_empty() && daemon_running(look.ps.all());
+    }
+
+    fn watch(&self, account: &AccountCfg) -> Vec<(PathBuf, bool)> {
+        let dir = account.home_path();
+        vec![(dir.clone(), false), (dir.join("sessions"), true)]
+    }
+
+    fn owns(&self, account: &AccountCfg, path: &Path) -> bool {
+        path.starts_with(account.home_path())
+    }
+
+    fn apply(&mut self, account: &AccountCfg, paths: &[PathBuf], look: &Look) -> Applied {
+        let home = account.home_path();
+        let touched = paths.iter().any(|p| {
+            (p.parent() == Some(home.as_path()) && file_name(p).contains("state.db"))
+                || (p.starts_with(home.join("sessions")) && file_name(p) == "messages.jsonl")
+        });
+        if !touched {
+            return Applied::default();
+        }
+        Applied { dirty: true, added: self.reread(account, look), ..Applied::default() }
+    }
+
+    fn processes(&mut self, accounts: &[AccountCfg], look: &Look) -> Applied {
+        if accounts.is_empty() {
+            return Applied::default();
+        }
+        let alive = daemon_running(look.ps.all());
+        let dirty = alive != self.daemon_alive;
+        self.daemon_alive = alive;
+        Applied { dirty, ..Applied::default() }
+    }
+
+    fn glance(&mut self, accounts: &[AccountCfg], look: &Look) -> Applied {
+        let mut out = Applied::default();
+        for a in accounts {
+            if self.marks.changed(&a.name, &a.home_path().join("state.db")) {
+                out.added |= self.reread(a, look);
+                out.dirty = true;
+            }
+        }
+        out
+    }
+
+    fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
+        let rows = self.sessions.get(&account.name).map(Vec::as_slice).unwrap_or(&[]);
+        rows.iter()
+            .map(|r| {
+                let key = Session::key_for(Harness::Aside, &account.name, &r.id);
+                let mut s = crate::board::aside_session(account, r, self.daemon_alive, look.seen.seen_at(&key), look.now);
+                s.archived |= look.archived_only_here(&key, s.last_activity);
+                s
+            })
+            .collect()
+    }
+
+    fn cwds(&self) -> Vec<String> {
+        self.sessions.values().flatten().map(|r| r.cwd.clone()).filter(|c| !c.is_empty()).collect()
+    }
+
+    fn logs(&self) -> Vec<(PathBuf, String)> {
+        let mut out = Vec::new();
+        let Ok(cfg) = crate::config::current() else { return out };
+        for a in cfg.accounts.iter().filter(|a| a.harness == "aside") {
+            let dir = a.home_path();
+            if let Some(rows) = self.sessions.get(&a.name) {
+                for r in rows {
+                    if let Some(p) = transcript::find(&dir, &r.id) {
+                        out.push((p, Session::key_for(Harness::Aside, &a.name, &r.id)));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::launch::stage::{play, Sent, Setup};
+
+    #[test]
+    fn open_session_raises_bound_window_and_falls_back_to_profile() {
+        let dir = crate::fixtures::scratch("aside-open");
+        let root = dir.join(".aside");
+        let acct = root.join("u").join("0");
+        std::fs::create_dir_all(&acct).unwrap();
+        std::fs::write(
+            root.join("accounts.json"),
+            r#"{"accounts":[{"id":0,"name":"gordon","authStatus":"active","hasSession":true,"profileBindings":[{"profileId":"p0","profilePath":"/Users/me/Library/Application Support/Aside/Default"}]}]}"#,
+        )
+        .unwrap();
+        let conn = rusqlite::Connection::open(acct.join("state.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (id TEXT PRIMARY KEY, browser_binding TEXT, active_tab_target_id TEXT);
+             CREATE TABLE session_tabs (id TEXT PRIMARY KEY, session_id TEXT, target_id TEXT, url TEXT);
+             INSERT INTO sessions VALUES ('s1', '{\"profileId\":\"p0\",\"windowId\":1806223978,\"anchorTargetId\":\"T1\"}', 'T1');
+             INSERT INTO session_tabs VALUES ('row1', 's1', 'T1', 'https://example.com');",
+        )
+        .unwrap();
+        drop(conn);
+
+        // When AppleScript finds the window, nothing else is launched.
+        let hit = play(Setup::default(), |s: &Sent| if s.what.starts_with("script#") { Ok("ok\n".into()) } else { Ok(String::new()) }, {
+            let acct = acct.clone();
+            move || open_session(&acct, "s1")
+        });
+        hit.got.unwrap();
+        assert_eq!(hit.log.len(), 1);
+        assert!(hit.log[0].starts_with("script#"));
+        assert!(hit.log[0].contains("1806223978"));
+        assert!(hit.log[0].contains("https://example.com"));
+
+        // When the window is gone, falls back to launching Aside in the bound Chromium profile.
+        let miss = play(Setup::default(), |_: &Sent| Ok(String::new()), {
+            let acct = acct.clone();
+            move || open_session(&acct, "s1")
+        });
+        miss.got.unwrap();
+        assert_eq!(miss.log.len(), 2);
+        assert!(miss.log[1].contains(APP_BUNDLE_ID));
+        assert!(miss.log[1].contains("--profile-directory=Default"));
+    }
+
+    #[test]
+    fn extra_dirs_discovers_active_secondary_accounts() {
+        let dir = crate::fixtures::scratch("aside-accounts");
+        let root = dir.join(".aside");
+        std::fs::create_dir_all(root.join("u/0")).unwrap();
+        std::fs::create_dir_all(root.join("u/1")).unwrap();
+        std::fs::create_dir_all(root.join("u/2")).unwrap();
+        std::fs::write(
+            root.join("accounts.json"),
+            r#"{"accounts":[
+                {"id":0,"name":"gordon","email":"g@work.example","authStatus":"active","hasSession":true},
+                {"id":1,"name":"Personal","email":"g@home.example","authStatus":"active","hasSession":true},
+                {"id":2,"name":"Local Account","authStatus":"active","hasSession":false}
+            ]}"#,
+        )
+        .unwrap();
+        let extra = extra_account_dirs(&dir);
+        assert_eq!(extra, vec![(root.join("u/1"), Some("aside-personal".into()))]);
+    }
+}

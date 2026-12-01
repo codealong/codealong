@@ -212,7 +212,7 @@ export function SetupDialog({ onClose, onDone, onSettings, now }: { onClose: () 
           !error && <p className="ca-setup-wait">Looking for your agents and repos…</p>
         ) : step === 'accounts' ? (
           view.accounts.length === 0 ? (
-            <p className="ca-setup-empty">No agent accounts on this machine yet. Codealong reads Claude Code, Codex, OpenCode, Antigravity and Cursor: sign in to one, and Settings › Accounts finds it.</p>
+            <p className="ca-setup-empty">No agent accounts on this machine yet. Codealong reads Claude Code, Codex, OpenCode, Antigravity, Cursor and Aside: sign in to one, and Settings › Accounts finds it.</p>
           ) : (
             <div className="ca-setup-list">
               {view.accounts.map((a) => (

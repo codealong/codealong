@@ -4,13 +4,13 @@
 import { platform } from './platform';
 import type { Harness, Session, Usage } from './types';
 
-export const HARNESSES: Harness[] = ['claude', 'codex', 'opencode', 'antigravity', 'cursor'];
+export const HARNESSES: Harness[] = ['claude', 'codex', 'opencode', 'antigravity', 'cursor', 'aside'];
 
 /** The harness's name as the UI says it. */
-export const HARNESS_WORD: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor' };
+export const HARNESS_WORD: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor', aside: 'Aside' };
 
 /** The app a harness's sessions open in when they don't live in the terminal. */
-export const HARNESS_APP: Record<Harness, string> = { claude: 'Claude app', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor' };
+export const HARNESS_APP: Record<Harness, string> = { claude: 'Claude app', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor', aside: 'Aside' };
 
 /** Where a session opens: the terminal by name (the one it runs in, else config.toml's), or the
  *  harness's app. */
@@ -109,6 +109,7 @@ export const NAME_KEPT: Record<Harness, string> = {
   opencode: 'OpenCode keeps it with the session, for its terminal.',
   antigravity: 'Antigravity keeps it with the conversation, for agy and the Antigravity app.',
   cursor: '',
+  aside: '',
 };
 
 /** The longest name a session takes (harness.rs `NAME_MAX`). */

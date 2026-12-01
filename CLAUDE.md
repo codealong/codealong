@@ -396,7 +396,7 @@ yourself, a harness's before changing its adapter, and add what you find to it, 
 
 - `claude-code.md`, `claude-transcript.md`, `claude-conversation.md`, `claude-start.md`,
   `claude-send.md`, `claude-asks.md`, `claude-side.md`: Claude Code and the Claude app. `codex.md`, `opencode.md`,
-  `antigravity.md`, `cursor.md`, `acp.md` (the Agent Client Protocol adapters). `skills.md`: skills and the
+  `antigravity.md`, `cursor.md`, `aside.md`, `acp.md` (the Agent Client Protocol adapters). `skills.md`: skills and the
   plugin, in every harness. `adding-a-harness.md`.
 - `terminals.md`, `rex.md`: Ghostty, iTerm2, Terminal, Rex, and starting a session in them.
   `libghostty.md`: Ghostty's terminal library, under Codealong's own terminals. `chrome.md`:

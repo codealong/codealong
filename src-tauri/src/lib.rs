@@ -52,6 +52,7 @@ mod clones;
 mod worktree;
 mod cli;
 mod antigravity;
+mod aside;
 mod cursor;
 mod cycle;
 mod decisions;

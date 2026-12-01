@@ -80,7 +80,7 @@ pub fn session_headline(s: &Session) -> (String, Option<String>) {
             // A helper it started waits in its terminal before it starts: what that shows below.
             (Some(Need::Start), _) => (format!("{acct}'s helper waits on you · {title}"), s.excerpt.as_deref().and_then(|e| e.strip_prefix(START_WAITS)).map(str::to_string)),
             (Some(Need::Approval), Harness::Claude) => (format!("{acct} is waiting for approval · {title}"), s.excerpt.clone()),
-            (Some(Need::Approval), Harness::Codex | Harness::Opencode | Harness::Antigravity | Harness::Cursor) => (format!("{acct} asks for approval · {title}"), s.excerpt.clone()),
+            (Some(Need::Approval), _) => (format!("{acct} asks for approval · {title}"), s.excerpt.clone()),
             (Some(Need::Stuck | Need::Other) | None, _) => (format!("{acct} needs you · {title}"), None),
         },
         Status::Error if s.limit.is_some() => (format!("{acct} hit its usage limit · {title}"), s.excerpt.clone()),
