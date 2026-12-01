@@ -268,16 +268,6 @@
 .ca-schedinsp > .ca-reply-queue {
   padding: 4px 12px 4px var(--space-4);
 }
-/* With glass on (src/glass.ts), the strip over the list's own shade (ListBar.css), and its lines,
-   hovers and keycaps the same see-through shades of it (styles/glass.css), so the two strips read
-   as one across the window, as they do without glass, where both are sunken (2026-11-16). */
-.is-glass .ca-sessinsp .ca-reply-queue,
-.is-glass .ca-prpanel > .ca-reply-queue,
-.is-glass .ca-todoinsp > .ca-reply-queue,
-.is-glass .ca-laneinsp > .ca-reply-queue,
-.is-glass .ca-schedinsp > .ca-reply-queue {
-  background: var(--glass-cover);
-}
 .ca-reply .ca-thread {
   --thread-edge: var(--space-3);
   padding: var(--space-3) var(--thread-edge) var(--space-3) 14px;

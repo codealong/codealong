@@ -14,11 +14,6 @@
   -webkit-user-select: none;
   cursor: default;
 }
-/* With glass on (src/glass.ts), the world shows the board's frosted glass under it: the frames and
-   the cards on it keep their own grounds. */
-.is-glass .ca-cv {
-  background: transparent;
-}
 .ca-cv.is-panning,
 .ca-cv.is-panning * {
   cursor: grab;

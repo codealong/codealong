@@ -69,16 +69,6 @@
 .ca-statusbar {
   --surface-hover: var(--nav-hover);
 }
-/* With glass on (src/glass.ts), the chrome is one pane of macOS's glass, mostly see-through, as
-   the Finder's sidebar is, and the board's ground is the glass frosted: what showed gray between
-   the rows and below them is tinted by the glass without showing the wallpaper through it, and
-   the rows keep their own ground, so what you read stays as legible. */
-.is-glass .ca-win {
-  background: var(--glass-sunken);
-}
-.is-glass .ca-board {
-  background: var(--glass-ground);
-}
 /* The traffic lights' room is the left end's own, so the bar's padding stays even and its middle
    is the window's. */
 .ca-win--app .ca-win-bar-start {

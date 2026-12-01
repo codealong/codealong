@@ -127,9 +127,10 @@ describe('the stylesheets', () => {
     const defined = new Map<string, Map<string, number>>();
     const firstNamed = new Map<string, string>();
     const stateFiles = new Map<string, Set<string>>();
+    const glass = join(src, 'styles/glass.css');
     for (const { file, rules } of parsed) {
       for (const r of rules) {
-        for (const c of things(r)) if (!firstNamed.has(c)) firstNamed.set(c, file);
+        if (file !== glass) for (const c of things(r)) if (!firstNamed.has(c)) firstNamed.set(c, file);
         for (const s of states(r)) (stateFiles.get(s) ?? stateFiles.set(s, new Set()).get(s)!).add(file);
         const c = defines(r);
         if (!c) continue;
@@ -486,5 +487,41 @@ describe('the stylesheets', () => {
   it('have tokens.css as scripts/tokens.mjs writes it', () => {
     const tokens: unknown = JSON.parse(read(join(root, 'design/tokens.json')));
     expect(read(join(src, 'styles/tokens.css')), 'src/styles/tokens.css differs from what design/tokens.json gives: run `npm run tokens` (and edit tokens.json, never tokens.css).').toBe(tokensCss(tokens).css);
+  });
+
+  it('keep every .is-glass override in src/styles/glass.css', () => {
+    const glass = join(src, 'styles/glass.css');
+    const problems: string[] = [];
+    for (const { file, rules } of parsed) {
+      if (file === glass) continue;
+      for (const r of rules) {
+        if (classesIn(r.selectors).includes('is-glass')) {
+          problems.push(`${short(file)}:${r.line} styles ${r.selectors.join(', ')}: move .is-glass overrides to src/styles/glass.css.`);
+        }
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+  });
+
+  it('write every z-index as a --z-* token', () => {
+    const tokens = JSON.parse(read(join(root, 'design/tokens.json'))) as { stacking: { tokens: { name: string }[] } };
+    const known = new Set(tokens.stacking.tokens.map((t) => `--${t.name}`));
+    const problems: string[] = [];
+    for (const file of sheets) {
+      if (file === join(src, 'styles/tokens.css')) continue;
+      const text = read(file).replace(/\/\*[\s\S]*?\*\//g, (c: string) => c.replace(/[^\n]/g, ' '));
+      for (const m of text.matchAll(/([{;]\s*)z-index\s*:\s*([^;{}]*?)\s*(?:!important\s*)?(?=[;}])/g)) {
+        const value = m[2].replace(/\s+/g, ' ');
+        if (value === 'auto' || value === 'inherit') continue;
+        const token = /^var\((--z-[\w-]+)\)$/.exec(value);
+        const line = text.slice(0, m.index + m[1].length).split('\n').length;
+        if (!token) {
+          problems.push(`${short(file)}:${line} writes raw z-index: ${value}. Use a --z-* token from design/tokens.json.`);
+        } else if (!known.has(token[1])) {
+          problems.push(`${short(file)}:${line} references unknown z-index token ${token[1]}.`);
+        }
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
   });
 });

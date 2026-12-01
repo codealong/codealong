@@ -14,7 +14,7 @@
 .ca-prfiles-top {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--z-dropline);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
