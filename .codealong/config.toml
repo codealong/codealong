@@ -1,0 +1,6 @@
+# Team review instructions for Codealong's own pull requests (read from origin/main by teamfile.rs).
+[reviews]
+instructions_file = "review.md"
+
+[reviews.own]
+instructions_file = "review.md"

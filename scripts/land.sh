@@ -129,8 +129,9 @@ calls_for() {
       echo checks
       echo code
       ;;
-    # The skill and the plugin as the bundle carries them and install.rs copies them.
-    skills/* | plugin/* | .claude-plugin/*)
+    # The skill and the plugin as the bundle carries them and install.rs copies them, and this
+    # repo's own team review config (teamfile.rs).
+    skills/* | plugin/* | .claude-plugin/* | .codealong/*)
       echo engine
       echo code
       ;;
