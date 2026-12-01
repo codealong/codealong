@@ -6,7 +6,7 @@
 //! about what's new or edited.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::Deserialize;
@@ -55,17 +55,25 @@ fn load() -> Cache {
     crate::store::read_or_default(&cache_path())
 }
 
-fn save(cache: &mut Cache) {
-    if cache.answers.len() > KEEP {
-        let mut by_age: Vec<(String, i64)> = cache.answers.iter().map(|(k, (_, at))| (k.clone(), *at)).collect();
-        by_age.sort_by_key(|(_, at)| *at);
-        for (k, _) in by_age.into_iter().take(cache.answers.len() - KEEP) {
-            cache.answers.remove(&k);
+fn merge_cache(path: &Path, entries: &[(String, f64)], now: i64) {
+    if entries.is_empty() {
+        return;
+    }
+    // Locked read-modify-write so concurrent callers (PR panel + nudge triage) never overwrite
+    // each other's cached answers, and a corrupt file is left untouched rather than clobbered.
+    let _ = crate::store::change::<Cache>(path, "cached PR comment answers", |cache| {
+        for (k, p) in entries {
+            cache.answers.insert(k.clone(), (*p, now));
         }
-    }
-    if let Ok(text) = serde_json::to_string(cache) {
-        let _ = crate::store::write(&cache_path(), text);
-    }
+        if cache.answers.len() > KEEP {
+            let mut by_age: Vec<(String, i64)> = cache.answers.iter().map(|(k, (_, at))| (k.clone(), *at)).collect();
+            by_age.sort_by_key(|(_, at)| *at);
+            for (k, _) in by_age.into_iter().take(cache.answers.len() - KEEP) {
+                cache.answers.remove(&k);
+            }
+        }
+        true
+    });
 }
 
 /// The request for comments not answered yet: one noul each, the comment in its instructions.
@@ -96,7 +104,7 @@ pub fn request(model: &str, pr_title: &str, comments: &[&CommentIn]) -> Value {
 /// How likely each comment is to ask for something, by comment id. Your own comments and
 /// comments on resolved threads aren't passed in; the panel leaves them out.
 pub fn asks(decider: &crate::decisions::Decider, pr_title: &str, comments: &[CommentIn]) -> Result<HashMap<String, f64>> {
-    let mut cache = load();
+    let cache = load();
     let mut out = HashMap::new();
     let mut todo: Vec<&CommentIn> = Vec::new();
     for c in comments.iter().take(MAX) {
@@ -112,13 +120,14 @@ pub fn asks(decider: &crate::decisions::Decider, pr_title: &str, comments: &[Com
     }
     let answer = crate::decisions::ask(jev::Feature::PullRequests, decider, &request(decider.model(), pr_title, &todo))?;
     let now = crate::util::now_ms();
+    let mut added = Vec::new();
     for (i, c) in todo.iter().enumerate() {
         if let Some(p) = jev::noul(&answer, &format!("c{}", i + 1)) {
             out.insert(c.id.clone(), p);
-            cache.answers.insert(cache_key(c), (p, now));
+            added.push((cache_key(c), p));
         }
     }
-    save(&mut cache);
+    merge_cache(&cache_path(), &added, now);
     Ok(out)
 }
 
@@ -147,5 +156,29 @@ mod tests {
     fn an_edited_comment_is_asked_about_again() {
         assert_eq!(cache_key(&c("C1", "a", None)), cache_key(&c("C1", "a", None)));
         assert_ne!(cache_key(&c("C1", "a", None)), cache_key(&c("C1", "b", None)));
+    }
+
+    #[test]
+    fn concurrent_cache_merges_preserve_every_writers_entries_and_skip_corrupt_files() {
+        let dir = crate::fixtures::scratch("prasks-merge");
+        let path = dir.join("jev-prs.json");
+        std::thread::scope(|s| {
+            for worker in 0..8 {
+                let p = path.as_path();
+                s.spawn(move || {
+                    for i in 0..5 {
+                        merge_cache(p, &[(format!("w{worker}:{i}"), 0.75)], 100 + (worker * 10 + i) as i64);
+                    }
+                });
+            }
+        });
+        let saved: Cache = crate::store::read(&path, "cache").unwrap().unwrap();
+        assert_eq!(saved.answers.len(), 40);
+
+        // A corrupt cache file is never overwritten.
+        let corrupt = dir.join("corrupt.json");
+        std::fs::write(&corrupt, "{not valid json").unwrap();
+        merge_cache(&corrupt, &[("k1".into(), 0.5)], 200);
+        assert_eq!(std::fs::read_to_string(&corrupt).unwrap(), "{not valid json");
     }
 }
