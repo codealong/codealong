@@ -25,8 +25,6 @@
 //! longer than Claude Code keeps its own transcripts.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
 
 use anyhow::Result;
@@ -219,19 +217,16 @@ struct Row {
     first: bool,
 }
 
-/// What a file's lines add, a line at a time: the rows, and the state after them.
-fn rows_of(lines: impl Iterator<Item = Vec<u8>>, state: &mut State, step: &dyn Fn(&[u8], &mut State) -> Option<Came>) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for line in lines {
-        let first = state.n == 0 && state.said.is_empty();
-        let Some(came) = step(&line, state) else { continue };
-        if state.sub {
-            continue;
-        }
-        rows.push(Row { before: state.said.clone(), after_stop: std::mem::take(&mut state.stopped), first, came });
-        state.n += 1;
+/// Applies one record line to `state`, appending a turn row when `step` yields one for a main
+/// session (not a subagent).
+fn push_row(rows: &mut Vec<Row>, line: &[u8], state: &mut State, step: &dyn Fn(&[u8], &mut State) -> Option<Came>) {
+    let first = state.n == 0 && state.said.is_empty();
+    let Some(came) = step(line, state) else { return };
+    if state.sub {
+        return;
     }
-    rows
+    rows.push(Row { before: state.said.clone(), after_stop: std::mem::take(&mut state.stopped), first, came });
+    state.n += 1;
 }
 
 /// The sessions a pass gave new turns, by row id, each with the earliest of them: what's worked
@@ -256,34 +251,24 @@ fn read_file(db: &Connection, account: &AccountCfg, tag: &str, path: &Path, sess
     if had.as_ref().is_some_and(|f| f.1 == size && f.2 == mtime) {
         return Ok(0);
     }
-    let (mut offset, mut state) = match had {
+    let (offset, mut state) = match had {
         Some((offset, _, _, state)) if offset <= size => (offset, serde_json::from_str::<State>(&state).unwrap_or_default()),
         _ => (0, State::default()),
     };
     state.session = session.to_string();
-    let mut file = File::open(path)?;
-    file.seek(SeekFrom::Start(offset))?;
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let start = offset;
-    let lines = std::iter::from_fn(|| {
-        let mut line = Vec::new();
-        let n = reader.read_until(b'\n', &mut line).ok()?;
-        if n == 0 || line.last() != Some(&b'\n') {
-            return None;
-        }
-        offset += n as u64;
-        Some(line)
-    });
-    let rows = rows_of(lines, &mut state, step);
+    let mut rows = Vec::new();
+    let tailed = crate::tailer::tail_whole_lines(path, offset, crate::tailer::MAX_LINE_BYTES, |line| {
+        push_row(&mut rows, line, &mut state, step);
+    })?;
     let tx = db.unchecked_transaction()?;
     put(&tx, account, tag, session, &rows, now, dirty)?;
     tx.execute(
         "INSERT INTO turn_files (path, offset, size, mtime, state) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(path) DO UPDATE SET offset = excluded.offset, size = excluded.size, mtime = excluded.mtime, state = excluded.state",
-        params![key, offset as i64, size as i64, mtime, serde_json::to_string(&state)?],
+        params![key, tailed.offset as i64, size as i64, mtime, serde_json::to_string(&state)?],
     )?;
     tx.commit()?;
-    Ok(offset - start)
+    Ok(tailed.read)
 }
 
 /// What each session last said, for a harness that keeps messages in a database: kept between

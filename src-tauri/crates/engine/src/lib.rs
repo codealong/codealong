@@ -10,7 +10,7 @@
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 pub use codealong_peer::{api, net as irohnet, proto as peerproto};
-pub use codealong_sys::{carryon, geometry, http, jsonedit, os, procs, rpc, store, throttle, util, APP_VERSION};
+pub use codealong_sys::{carryon, geometry, http, jsonedit, os, procs, rpc, store, tailer, throttle, util, APP_VERSION};
 pub use codealong_terminals as terminals;
 pub use codealong_terminals::runner as terminal_runner;
 
