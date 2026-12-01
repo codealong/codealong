@@ -157,6 +157,9 @@ struct Entry {
     tx: Sender<Msg>,
     /// Stops its reader (`read`): as it closes, or as it's handed over.
     stop: Arc<AtomicBool>,
+    /// Signals in tests that `run()` has processed `Msg::Hangup` (`reader_done = true`).
+    #[cfg(test)]
+    reader_done: Arc<AtomicBool>,
     /// Control folder for a persistent runner (terminal_runner.rs), so prune leaves live ones be.
     runner_control: Option<PathBuf>,
     /// Run id currently executing in a persistent runner, so `terminal::close` never hangs up a
@@ -423,10 +426,20 @@ fn spawn(st: Started, wait: impl FnOnce() -> i32 + Send + 'static) -> Result<Gla
         }
     }
     let stop = Arc::new(AtomicBool::new(false));
+    #[cfg(test)]
+    let reader_done = Arc::new(AtomicBool::new(false));
     let runner_control = runner.as_ref().map(|r| r.control.clone());
     let active_run = runner.as_ref().and_then(|r| r.active.as_ref().map(|a| a.id.clone()));
     // Listed before the rest starts, so one whose process ends at once finds itself to close.
-    state().list.push(Entry { glance: glance.clone(), tx: tx.clone(), stop: stop.clone(), runner_control, active_run });
+    state().list.push(Entry {
+        glance: glance.clone(),
+        tx: tx.clone(),
+        stop: stop.clone(),
+        #[cfg(test)]
+        reader_done: reader_done.clone(),
+        runner_control,
+        active_run,
+    });
     let started = (|| -> std::io::Result<()> {
         {
             let (tx, stop) = (tx.clone(), stop.clone());
@@ -445,7 +458,18 @@ fn spawn(st: Started, wait: impl FnOnce() -> i32 + Send + 'static) -> Result<Gla
         }
         let (id, stop) = (id.clone(), stop.clone());
         std::thread::Builder::new().name(format!("terminal-{id}")).spawn(move || {
-            let how = How { size, theme, close_on_exit, done, snapshot, written, stop_writing, runner };
+            let how = How {
+                size,
+                theme,
+                close_on_exit,
+                done,
+                snapshot,
+                written,
+                stop_writing,
+                runner,
+                #[cfg(test)]
+                reader_done,
+            };
             if let Err(e) = run(&id, pid, master, how, rx, out_tx, stop.clone()) {
                 eprintln!("Terminal {id} stopped: {e}");
                 abandon(&id, pid, &stop);
@@ -1006,6 +1030,8 @@ struct How {
     written: Receiver<Vec<u8>>,
     stop_writing: Arc<AtomicBool>,
     runner: Option<crate::terminal_runner::RunnerState>,
+    #[cfg(test)]
+    reader_done: Arc<AtomicBool>,
 }
 
 /// How long a runner whose shell exited waits for the PTY reader's last bytes before writing
@@ -1016,8 +1042,39 @@ const EXIT_DRAIN_WAIT: Duration = Duration::from_millis(500);
 /// the terminal thread.
 const MAX_EXIT_DRAIN_BYTES: usize = 1024 * 1024;
 
+/// Drains unread bytes directly from `master` when a runner finalizes its exit. Only runs once
+/// `read` has stopped (`reader_done`), so it never races a live reader or pulls bytes out of order
+/// ahead of `Msg::Output`, and caps total drained bytes at `MAX_EXIT_DRAIN_BYTES` so an open
+/// background writer can never stall `run()`.
+fn drain_master(reader_done: bool, master: &mut impl Read, screen: &mut screen::Screen, runner: &mut crate::terminal_runner::Runner, dirty: &mut bool) {
+    if !reader_done {
+        return;
+    }
+    let mut buf = [0u8; 8192];
+    let mut drained = 0usize;
+    while drained < MAX_EXIT_DRAIN_BYTES {
+        let want = buf.len().min(MAX_EXIT_DRAIN_BYTES - drained);
+        match master.read(&mut buf[..want]) {
+            Ok(0) => break,
+            Ok(n) => {
+                drained += n;
+                let fed = runner.feed(&buf[..n]);
+                if !fed.screen.is_empty() {
+                    screen.feed(&fed.screen);
+                    *dirty = true;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+}
+
 /// A terminal's thread: its emulator, fed and asked, and its frames sent while a window shows it.
 fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>, out: Sender<Vec<u8>>, closed: Arc<AtomicBool>) -> Result<(), String> {
+    #[cfg(test)]
+    let How { size, theme, close_on_exit, done, snapshot, written, stop_writing, runner, reader_done: reader_done_flag } = how;
+    #[cfg(not(test))]
     let How { size, theme, close_on_exit, done, snapshot, written, stop_writing, runner } = how;
     let mut runner = runner.map(crate::terminal_runner::Runner::new);
     let mut pending_exit: Option<(i32, Instant)> = None;
@@ -1107,28 +1164,7 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
             }
             *finalized = true;
             if let Some(r) = runner.as_mut() {
-                // Only drain `master` directly once `read` has stopped (`reader_done`), so we
-                // never race a live reader or pull bytes out of order ahead of `Msg::Output`, and
-                // cap drained bytes so an open background writer can never stall `run()`.
-                if reader_done {
-                    let mut buf = [0u8; 8192];
-                    let mut drained = 0usize;
-                    while drained < MAX_EXIT_DRAIN_BYTES {
-                        match master.read(&mut buf) {
-                            Ok(0) => break,
-                            Ok(n) => {
-                                drained += n;
-                                let fed = r.feed(&buf[..n]);
-                                if !fed.screen.is_empty() {
-                                    screen.feed(&fed.screen);
-                                    *dirty = true;
-                                }
-                            }
-                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                            Err(_) => break,
-                        }
-                    }
-                }
+                drain_master(reader_done, master, screen, r, dirty);
                 r.finish_on_exit(code);
                 r.cleanup();
             }
@@ -1266,6 +1302,8 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
                 }
                 Msg::Hangup => {
                     reader_done = true;
+                    #[cfg(test)]
+                    reader_done_flag.store(true, Ordering::SeqCst);
                     if let Some((code, _)) = pending_exit.take() {
                         finalize_runner_exit(code, reader_done, &mut finalized, &mut dirty, &mut master, &mut screen, &mut runner);
                     }
@@ -1408,7 +1446,11 @@ fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>,
                             screen.feed(&shown);
                         }
                     }
-                    Ok(Msg::Hangup) => reader_done = true,
+                    Ok(Msg::Hangup) => {
+                        reader_done = true;
+                        #[cfg(test)]
+                        reader_done_flag.store(true, Ordering::SeqCst);
+                    }
                     Ok(Msg::Exited(code)) => {
                         running = false;
                         exit_code = Some(code);
@@ -2103,10 +2145,15 @@ mod tests {
         })
         .unwrap();
         assert!(wait_for(|| std::fs::read_to_string(r3.join("output")).is_ok_and(|o| o.contains("started-h3"))));
-        let (g3_stop, g3_tx) = state().list.iter().find(|e| e.glance.id == g3.id).map(|e| (e.stop.clone(), e.tx.clone())).unwrap();
+        let (g3_stop, g3_reader_done, g3_tx) = state()
+            .list
+            .iter()
+            .find(|e| e.glance.id == g3.id)
+            .map(|e| (e.stop.clone(), e.reader_done.clone(), e.tx.clone()))
+            .unwrap();
         g3_stop.store(true, Ordering::SeqCst);
         std::fs::write(&gate3, "go").unwrap();
-        assert!(wait_for(|| wrote3.exists()));
+        assert!(wait_for(|| wrote3.exists() && g3_reader_done.load(Ordering::SeqCst)));
         g3_tx.send(Msg::Exited(7)).unwrap();
         assert!(wait_for(|| r3.join("exit").exists() && glance(&g3.id).is_some_and(|t| !t.running)));
         assert_eq!(std::fs::read_to_string(r3.join("exit")).unwrap().trim(), "7");
@@ -2160,5 +2207,93 @@ mod tests {
         let _ = close(&g4.id);
         let _ = close(&g3.id);
         let _ = close(&g.id);
+    }
+
+    /// `drain_master` must never touch `master` while the reader thread is still running
+    /// (`reader_done == false`), must cap drained bytes at `MAX_EXIT_DRAIN_BYTES` on an endless
+    /// stream once the reader has stopped, must retry `Interrupted` and stop on `WouldBlock`, and
+    /// must set `dirty = true` whenever drained bytes reach the screen.
+    #[test]
+    fn drain_master_respects_reader_done_byte_cap_and_dirty_flag() {
+        use crate::terminal_runner::{ActiveRun, Runner, RunnerState};
+
+        struct FailOnRead;
+        impl Read for FailOnRead {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                panic!("drain_master must not read master while reader_done is false");
+            }
+        }
+
+        struct InfiniteStream {
+            total: usize,
+            limit: usize,
+        }
+        impl Read for InfiniteStream {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                assert!(self.total < self.limit, "drain_master exceeded MAX_EXIT_DRAIN_BYTES ({})", self.limit);
+                buf.fill(b'x');
+                self.total += buf.len();
+                Ok(buf.len())
+            }
+        }
+
+        struct InterruptedThenChunk {
+            step: u8,
+        }
+        impl Read for InterruptedThenChunk {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.step += 1;
+                match self.step {
+                    1 => Err(std::io::Error::from(std::io::ErrorKind::Interrupted)),
+                    2 => {
+                        let msg = b"drained-tail\r\n";
+                        buf[..msg.len()].copy_from_slice(msg);
+                        Ok(msg.len())
+                    }
+                    _ => Err(std::io::Error::from(std::io::ErrorKind::WouldBlock)),
+                }
+            }
+        }
+
+        let scratch = crate::fixtures::scratch("drain-master-invariants");
+        let make_runner = |name: &str| {
+            let dir = scratch.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let runner = Runner::new(RunnerState {
+                control: scratch.join(format!("ctrl-{name}")),
+                token: "tok".into(),
+                active: Some(ActiveRun { id: name.into(), dir: dir.clone(), capturing: true }),
+                pending: Vec::new(),
+            });
+            (dir, runner)
+        };
+
+        // 1. `reader_done == false`: zero reads from master, `dirty` unchanged.
+        let (dir_live, mut runner_live) = make_runner("live");
+        let mut screen_live = screen::Screen::new(DEFAULT_SIZE, false, |_| {}).unwrap();
+        let mut dirty_live = false;
+        drain_master(false, &mut FailOnRead, &mut screen_live, &mut runner_live, &mut dirty_live);
+        assert!(!dirty_live);
+        assert!(std::fs::read_to_string(dir_live.join("output")).unwrap_or_default().is_empty());
+
+        // 2. `reader_done == true` on an endless stream: capped at `MAX_EXIT_DRAIN_BYTES` and sets `dirty`.
+        let (dir_cap, mut runner_cap) = make_runner("cap");
+        let mut screen_cap = screen::Screen::new(DEFAULT_SIZE, false, |_| {}).unwrap();
+        let mut dirty_cap = false;
+        let mut stream = InfiniteStream { total: 0, limit: MAX_EXIT_DRAIN_BYTES };
+        drain_master(true, &mut stream, &mut screen_cap, &mut runner_cap, &mut dirty_cap);
+        assert_eq!(stream.total, MAX_EXIT_DRAIN_BYTES);
+        assert!(dirty_cap, "draining screen bytes must mark screen dirty");
+        assert_eq!(std::fs::metadata(dir_cap.join("output")).unwrap().len() as usize, MAX_EXIT_DRAIN_BYTES);
+        assert!(screen_cap.text().contains('x'));
+
+        // 3. `reader_done == true` retries `Interrupted`, drains bytes, and stops on `WouldBlock`.
+        let (dir_tail, mut runner_tail) = make_runner("tail");
+        let mut screen_tail = screen::Screen::new(DEFAULT_SIZE, false, |_| {}).unwrap();
+        let mut dirty_tail = false;
+        drain_master(true, &mut InterruptedThenChunk { step: 0 }, &mut screen_tail, &mut runner_tail, &mut dirty_tail);
+        assert!(dirty_tail);
+        assert_eq!(std::fs::read_to_string(dir_tail.join("output")).unwrap(), "drained-tail\r\n");
+        assert!(screen_tail.text().contains("drained-tail"));
     }
 }
