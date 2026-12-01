@@ -15,6 +15,17 @@ export function dialogUp(): boolean {
   return document.querySelector('[aria-modal="true"]') !== null;
 }
 
+/** Focuses a text control and puts the caret at its end, unless a modal dialog is up (so a
+ *  deferred focus from a list click never steals the keyboard out of a dialog that opened before
+ *  its timer fired). */
+export function focusAtEnd(selector: string): void {
+  if (dialogUp()) return;
+  const el = document.querySelector<HTMLTextAreaElement | HTMLInputElement>(selector);
+  if (!el) return;
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+}
+
 /** What Tab stops at inside `root`, in the page's order: controls that are shown, enabled and
  *  not taken out of the order (`tabindex="-1"`). */
 export function tabStops(root: Element): HTMLElement[] {
