@@ -1506,42 +1506,25 @@ pub struct Said {
 }
 
 /// What a session's ways to open are said with (`Adapter::targets`).
-pub struct Opens<'a> {
-    /// The terminal app's name.
-    pub term: &'a str,
-    /// Whose it is: its account and title.
-    pub who: String,
-    /// It leads its lane, whose Return opens it. Only then are its other ways listed.
-    pub first: bool,
-    /// It waits on you: opening it is answering it.
-    pub respond: bool,
+pub use crate::board::Opens;
+
+/// The account that draws emblems: `[emblems] account` while it can, else the first enabled
+/// account whose harness can draw (`Adapter::draws`).
+pub fn drawing_account(cfg: &Config) -> Option<&AccountCfg> {
+    crate::config::drawing_account_with(cfg, |a| of(a).is_some_and(|h| h.draws()))
 }
 
-impl Opens<'_> {
-    /// A way to open the session: `action` names what does it, `main` says it's what Return
-    /// does when the session leads its lane, and a `disabled` one says why in `detail`.
-    pub fn way(&self, s: &Session, action: &str, icon: &str, label: String, detail: String, main: bool, disabled: bool) -> Target {
-        let kbd: Option<&[&str]> = if main && self.first { Some(&["⏎"]) } else { None };
-        crate::board::target(format!("s|{}|{action}", s.key), icon, label, Some(detail), kbd, disabled, "session")
+/// Harness callbacks supplied to `board::compose` so `board` stays strictly below `harness`.
+pub fn board_hooks() -> crate::board::HarnessHooks {
+    crate::board::HarnessHooks {
+        scratch_owner,
+        session_targets: |s, opens| adapter(s.harness).targets(s, opens),
     }
+}
 
-    /// The session's terminal: its tab is shown when it has one (`pid`), else a new terminal
-    /// resumes it.
-    pub fn terminal(&self, s: &Session, detail: String, disabled: bool) -> Target {
-        let (verb, action) = match (self.respond, s.pid.is_some()) {
-            (true, true) => ("Respond in", "focus"),
-            (false, true) => ("Show in", "focus"),
-            (_, false) => ("Resume in", "resume"),
-        };
-        let term = if action == "focus" { self.shown_in(s) } else { self.term };
-        self.way(s, action, "terminal", format!("{verb} {term}"), detail, true, disabled)
-    }
-
-    /// The terminal a live session's tab is in, for Show in: the app its process runs under
-    /// (`Session::terminal`), else the one config.toml names.
-    pub fn shown_in<'s>(&'s self, s: &'s Session) -> &'s str {
-        s.terminal.as_deref().unwrap_or(self.term)
-    }
+/// The sessions on this Mac that made the page a web link is to (`board::sessions_with_page_by`).
+pub fn sessions_with_page<'a>(lanes: &'a [crate::model::Lane], url: &str) -> Vec<&'a Session> {
+    crate::board::sessions_with_page_by(lanes, url, |h, a, b| adapter(h).same_page(a, b))
 }
 
 /// What a new terminal types to open a session: a new one (`Adapter::start_in_terminal`), or a

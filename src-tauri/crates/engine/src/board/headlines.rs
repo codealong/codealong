@@ -234,20 +234,56 @@ pub fn app_of_link<'a>(lanes: &'a [Lane], url: &str) -> Option<&'a Lane> {
     })
 }
 
+/// What a harness needs from the lane to build a session's open targets (`Adapter::targets`).
+pub struct Opens<'a> {
+    /// The terminal app's name.
+    pub term: &'a str,
+    /// Whose it is: its account and title.
+    pub who: String,
+    /// It leads its lane, whose Return opens it. Only then are its other ways listed.
+    pub first: bool,
+    /// It waits on you: opening it is answering it.
+    pub respond: bool,
+}
+
+impl Opens<'_> {
+    /// A way to open the session: `action` names what does it, `main` says it's what Return
+    /// does when the session leads its lane, and a `disabled` one says why in `detail`.
+    pub fn way(&self, s: &Session, action: &str, icon: &str, label: String, detail: String, main: bool, disabled: bool) -> Target {
+        let kbd: Option<&[&str]> = if main && self.first { Some(&["⏎"]) } else { None };
+        target(format!("s|{}|{action}", s.key), icon, label, Some(detail), kbd, disabled, "session")
+    }
+
+    /// The session's terminal: its tab is shown when it has one (`pid`), else a new terminal
+    /// resumes it.
+    pub fn terminal(&self, s: &Session, detail: String, disabled: bool) -> Target {
+        let (verb, action) = match (self.respond, s.pid.is_some()) {
+            (true, true) => ("Respond in", "focus"),
+            (false, true) => ("Show in", "focus"),
+            (_, false) => ("Resume in", "resume"),
+        };
+        let term = if action == "focus" { self.shown_in(s) } else { self.term };
+        self.way(s, action, "terminal", format!("{verb} {term}"), detail, true, disabled)
+    }
+
+    /// The terminal a live session's tab is in, for Show in: the app its process runs under
+    /// (`Session::terminal`), else the one config.toml names.
+    pub fn shown_in<'s>(&'s self, s: &'s Session) -> &'s str {
+        s.terminal.as_deref().unwrap_or(self.term)
+    }
+}
+
 /// The sessions on this Mac that made the page a web link is to (`Session.artifacts`), the one
 /// that last did something with it first: its account's Chrome profile is where you're signed in
-/// to see it (`engine::link_opens`). Its harness says which links are to it (`Adapter::same_page`:
-/// a Claude artifact has two addresses). Another device's sessions are its accounts', not this
-/// Mac's.
-pub fn sessions_with_page<'a>(lanes: &'a [Lane], url: &str) -> Vec<&'a Session> {
+/// to see it (`engine::link_opens`). Callers pass `same_page` (`Adapter::same_page`); most engine
+/// callers use `harness::sessions_with_page`. Another device's sessions are its accounts', not
+/// this Mac's.
+pub fn sessions_with_page_by<'a>(lanes: &'a [Lane], url: &str, same_page: impl Fn(Harness, &str, &str) -> bool) -> Vec<&'a Session> {
     let mut found: Vec<(&Session, i64)> = lanes
         .iter()
         .filter(|l| l.device.is_none())
         .flat_map(|l| &l.sessions)
-        .filter_map(|s| {
-            let harness = crate::harness::adapter(s.harness);
-            s.artifacts.iter().find(|a| harness.same_page(&a.url, url)).map(|a| (s, a.at))
-        })
+        .filter_map(|s| s.artifacts.iter().find(|a| same_page(s.harness, &a.url, url)).map(|a| (s, a.at)))
         .collect();
     found.sort_by_key(|(_, at)| Reverse(*at));
     found.into_iter().map(|(s, _)| s).collect()
@@ -271,7 +307,14 @@ fn site(url: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
-pub fn targets(seed: &LaneSeed, sessions: &[Session], pr: Option<&Pr>, preview: Option<&Preview>, apps: &AppNames) -> (Vec<Target>, Option<String>) {
+pub fn targets_with(
+    seed: &LaneSeed,
+    sessions: &[Session],
+    pr: Option<&Pr>,
+    preview: Option<&Preview>,
+    apps: &AppNames,
+    session_targets: impl Fn(&Session, &Opens) -> Vec<Target>,
+) -> (Vec<Target>, Option<String>) {
     let term = &apps.terminal;
     let editor = &apps.editor;
     let mut t = Vec::new();
@@ -292,8 +335,8 @@ pub fn targets(seed: &LaneSeed, sessions: &[Session], pr: Option<&Pr>, preview: 
             continue;
         }
         // Each harness says where its sessions open (`Adapter::targets`).
-        let opens = crate::harness::Opens { term, who, first, respond };
-        t.extend(crate::harness::adapter(s.harness).targets(s, &opens));
+        let opens = Opens { term, who, first, respond };
+        t.extend(session_targets(s, &opens));
     }
     // Their tabs in Chrome, apart from the ways to open them: ⌘⏎ and the lane's default are those.
     for s in &shown {
@@ -335,6 +378,14 @@ pub fn targets(seed: &LaneSeed, sessions: &[Session], pr: Option<&Pr>, preview: 
 mod tests {
     use super::*;
     use crate::board::fixtures::{acct, pr, reg, seed, tr, NOW};
+
+    fn sessions_with_page<'a>(lanes: &'a [Lane], url: &str) -> Vec<&'a Session> {
+        crate::harness::sessions_with_page(lanes, url)
+    }
+
+    fn targets(seed: &LaneSeed, sessions: &[Session], pr: Option<&Pr>, preview: Option<&Preview>, apps: &AppNames) -> (Vec<Target>, Option<String>) {
+        targets_with(seed, sessions, pr, preview, apps, |s, opens| crate::harness::adapter(s.harness).targets(s, opens))
+    }
 
     #[test]
     fn ranks_bays() {

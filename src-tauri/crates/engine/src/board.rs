@@ -403,9 +403,19 @@ fn urgency(s: Status) -> u8 {
 
 /// Where a session is on the board: the lane it's listed under as its own, else one it only
 /// visits (a lane lists a visitor when it worked there). None once it's gone.
-pub fn home<'a>(lanes: &'a [Lane], key: &str) -> Option<(&'a Lane, &'a Session)> {
-    let find = |own: bool| lanes.iter().find_map(|l| l.sessions.iter().find(|s| s.key == key && (!own || s.visitor.is_none())).map(|s| (l, s)));
-    find(true).or_else(|| find(false))
+pub use crate::model::home;
+
+/// Callbacks supplied by the harness layer so `board` stays strictly acyclic below `harness`.
+#[derive(Clone, Copy)]
+pub struct HarnessHooks {
+    pub scratch_owner: fn(&Path) -> Option<(Harness, String)>,
+    pub session_targets: fn(&Session, &Opens) -> Vec<Target>,
+}
+
+impl Default for HarnessHooks {
+    fn default() -> Self {
+        Self { scratch_owner: |_| None, session_targets: |_, _| Vec::new() }
+    }
 }
 
 /// The prompt a session is started on to run as your orchestrator (the plugin's
@@ -543,7 +553,7 @@ pub fn signed_out_notices(board: &Board) -> Vec<Notice> {
         .collect()
 }
 
-pub fn compose(inp: Inputs) -> Board {
+pub fn compose_with(inp: Inputs, hooks: &HarnessHooks) -> Board {
     let Inputs { now, apps, seeds, mut sessions, visitors, git, prs, requested, made, project_order, notices, loading, github_at, pinned, github_login, pr_links, previews, reusable: marks, review_snoozes, auto_reviews, session_settings, machines, at_merged, working_elsewhere, repo_names } = inp;
     for s in &mut sessions {
         let (h, d) = session_headline(s);
@@ -592,7 +602,7 @@ pub fn compose(inp: Inputs) -> Board {
         .enumerate()
         .map(|(i, seed)| {
             let mut out: Vec<Session> = Vec::new();
-            if let Some(owner) = crate::harness::scratch_owner(&seed.path).and_then(|owner| owners.get(&owner)) {
+            if let Some(owner) = (hooks.scratch_owner)(&seed.path).and_then(|owner| owners.get(&owner)) {
                 out.push(Session { visitor: Some(MADE_IT.into()), ..owner.clone() });
             }
             for key in visitors.get(&seed.path).map(|v| v.as_slice()).unwrap_or(&[]) {
@@ -663,7 +673,7 @@ pub fn compose(inp: Inputs) -> Board {
         let set = previews.set.iter().find(|e| Path::new(&e.worktree) == seed.path);
         let servers: Vec<&crate::previews::Server> = previews.servers.iter().filter(|s| s.lane == seed.path).collect();
         let preview = lane_preview(set, &servers, &sessions, previews.chrome_profiles.get(&seed.project).map(String::as_str));
-        let (targets, default_target) = targets(seed, &sessions, pr.as_ref(), preview.as_ref(), apps);
+        let (targets, default_target) = targets_with(seed, &sessions, pr.as_ref(), preview.as_ref(), apps, hooks.session_targets);
         let last_activity = sessions
             .iter()
             .map(|s| s.last_activity)
@@ -922,6 +932,11 @@ pub fn tab_label(lanes: &[Lane], path: &Path, title: &str) -> Option<String> {
         title = format!("{}…", title.chars().take(TAB_TITLE - 1).collect::<String>().trim_end());
     }
     Some(if title.is_empty() { name } else { format!("{name} · {title}") })
+}
+
+#[cfg(test)]
+pub fn compose(inp: Inputs) -> Board {
+    compose_with(inp, &crate::harness::board_hooks())
 }
 
 #[cfg(test)]

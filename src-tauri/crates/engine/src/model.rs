@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::Theme;
+use crate::config_types::Theme;
 pub use codealong_peer::model::*;
 
 /// The app-wide mark: attention wins over unread results, then running sessions.
@@ -52,16 +52,16 @@ pub struct AppNames {
     /// The editors installed here, in menu order: the Open in menus list the ones besides
     /// `editor_id`, and a folder opens in one with the target `l|editor|<id>`.
     #[serde(default)]
-    pub editors: Vec<crate::config::Profile>,
+    pub editors: Vec<crate::config_types::Profile>,
     /// The editor a PR's changed file opens in as a diff (editors.rs `diff_editor`): yours when it
     /// can, else the first installed that can; none when none can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diff_editor: Option<crate::config::Profile>,
+    pub diff_editor: Option<crate::config_types::Profile>,
     /// `[apps] new_terminal`: where a terminal Codealong opens goes.
-    pub new_terminal: crate::config::NewTerminal,
+    pub new_terminal: crate::config_types::NewTerminal,
     /// `[apps] run_in`: where a session's new terminals and the commands run from it open.
     #[serde(default)]
-    pub run_in: crate::config::RunIn,
+    pub run_in: crate::config_types::RunIn,
 }
 
 /// A configured account and whether it's ready, for the Accounts dialog.
@@ -242,7 +242,7 @@ pub struct Board {
     /// Whether keyboard shortcuts show all the time, from config.toml's `[appearance] show_keys`
     /// (`src/keysShown.ts`), on by default; off, they show while ⌘ or ⌃ is held. An older
     /// engine's board that doesn't say is read as on.
-    #[serde(default = "crate::config::default_show_keys")]
+    #[serde(default = "crate::config_types::default_show_keys")]
     pub show_keys: bool,
     /// Whether a session the quick panel starts in the background or in Codealong is shown in the
     /// main window as it starts, from config.toml's `[sessions] show_started` (src/newSession.ts).
@@ -251,7 +251,7 @@ pub struct Board {
     /// How tool calls appear in conversations, from config.toml's `[appearance] tools`
     /// (`src/toolDisplay.ts`).
     #[serde(default)]
-    pub tools: crate::config::ToolDisplay,
+    pub tools: crate::config_types::ToolDisplay,
     /// True while `[debug] perf_log` is on, so windows report their timings too.
     pub perf_log: bool,
     /// Every todo, in your order.
@@ -309,41 +309,41 @@ pub struct Board {
     /// What Codealong asks decision models, from `[decisions]` in config.toml. Missing from an
     /// engine from before it (which sent `jev`): all off.
     #[serde(default)]
-    pub decisions: crate::config::DecisionsCfg,
+    pub decisions: crate::config_types::DecisionsCfg,
     /// `[queue]` from config.toml as the windows go by it (config.rs `QueueCfg::settled`): what
     /// waits on you in the order the queue goes to it, and how many days ahead of its due date a
     /// todo comes due (barfeed.rs `todo_lists`). An older engine's board that doesn't say is read
     /// as the default.
     #[serde(default)]
-    pub queue: crate::config::QueueCfg,
+    pub queue: crate::config_types::QueueCfg,
     /// The experiments turned on, from `[experimental]` in config.toml: boards, for the main
     /// window's Board view and Add to board.
     #[serde(default)]
-    pub experimental: crate::config::ExperimentalCfg,
+    pub experimental: crate::config_types::ExperimentalCfg,
     /// `[reviews]` from config.toml: whether PRs that wait on your review are reviewed without
     /// being asked (autoreview.rs), on which account, and whether each review is posted.
     #[serde(default)]
-    pub reviews: crate::config::ReviewsCfg,
+    pub reviews: crate::config_types::ReviewsCfg,
     /// Open todos whose work Jev says looks done, by todo id (todojev.rs).
     pub todo_hints: std::collections::BTreeMap<String, TodoHint>,
     /// `[devices]` from config.toml: your other devices (peers.rs), which follows it from here.
     #[serde(default)]
-    pub devices: crate::config::DevicesCfg,
+    pub devices: crate::config_types::DevicesCfg,
     /// `[[projects]]` as config.toml has them, for putting other devices' worktrees into this
     /// device's projects (peers.rs). The windows get the projects as `projects`.
     #[serde(skip)]
-    pub project_rules: Vec<crate::config::ProjectCfg>,
+    pub project_rules: Vec<crate::config_types::ProjectCfg>,
     /// `[limits] when_hit`: whether a session a usage limit stopped is moved by itself
     /// (limits.rs) or only offered a move.
     #[serde(default)]
-    pub when_limited: crate::config::WhenLimited,
+    pub when_limited: crate::config_types::WhenLimited,
     /// Session automation settings on this device, for scheduling work from this board.
     #[serde(default)]
-    pub sessions: crate::config::SessionsCfg,
+    pub sessions: crate::config_types::SessionsCfg,
     /// `[pull_requests] nudge_about`: what a PR whose nudge is on tells its session about
     /// (nudges.rs), which its card says.
     #[serde(default)]
-    pub nudge_about: crate::config::NudgeAbout,
+    pub nudge_about: crate::config_types::NudgeAbout,
     /// What becomes of each nudged PR's news while its primary session, on this Mac, isn't running,
     /// by the PR's key (nudges.rs `stopped_primaries`): what the nudger goes by, and the PR's card
     /// says.
@@ -352,7 +352,7 @@ pub struct Board {
     /// Your `[repos."github.com/…"]` tables from config.toml, by key: your settings for particular
     /// repos' pull requests.
     #[serde(default)]
-    pub repos: std::collections::BTreeMap<String, crate::config::RepoCfg>,
+    pub repos: std::collections::BTreeMap<String, crate::config_types::RepoCfg>,
     /// The team settings read from repos' `.codealong/config.toml` (teamfile.rs), by repo and
     /// branch, each with what it offers you.
     #[serde(default)]
@@ -390,9 +390,18 @@ impl Board {
     }
 
     /// A session and the lane it's listed under as its own, else one it visits (`board::home`).
+    /// Its home lane and session for `key`: prefers a lane where the session lives (`visitor.is_none()`),
+    /// falling back to any visiting copy.
     pub fn session(&self, key: &str) -> Option<(&Lane, &Session)> {
-        crate::board::home(&self.lanes, key)
+        home(&self.lanes, key)
     }
+}
+
+/// The lane and session for `key`: prefers the lane where the session lives (`visitor.is_none()`),
+/// falling back to any visiting copy.
+pub fn home<'a>(lanes: &'a [Lane], key: &str) -> Option<(&'a Lane, &'a Session)> {
+    let find = |own: bool| lanes.iter().find_map(|l| l.sessions.iter().find(|s| s.key == key && (!own || s.visitor.is_none())).map(|s| (l, s)));
+    find(true).or_else(|| find(false))
 }
 
 /// Why a todo looks done: how sure Jev is, and what showed it.
@@ -556,12 +565,12 @@ pub enum LastReviewState {
     Dismissed,
 }
 
-impl From<crate::github::Verdict> for LastReviewState {
-    fn from(v: crate::github::Verdict) -> Self {
+impl From<crate::config_types::Verdict> for LastReviewState {
+    fn from(v: crate::config_types::Verdict) -> Self {
         match v {
-            crate::github::Verdict::Approve => LastReviewState::Approved,
-            crate::github::Verdict::RequestChanges => LastReviewState::Changes,
-            crate::github::Verdict::Comment => LastReviewState::Commented,
+            crate::config_types::Verdict::Approve => LastReviewState::Approved,
+            crate::config_types::Verdict::RequestChanges => LastReviewState::Changes,
+            crate::config_types::Verdict::Comment => LastReviewState::Commented,
         }
     }
 }
@@ -631,7 +640,7 @@ pub struct AutoReview {
     pub sendable: Option<String>,
     /// What this round's agent would do with the PR, which its windows suggest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suggests: Option<crate::github::Verdict>,
+    pub suggests: Option<crate::config_types::Verdict>,
     /// The commit the agent's latest written review approved, when that review approves someone
     /// else's PR that still waits on your review (`autoreview::wants`): what's asked of you is a
     /// sign-off once it's of the PR's commit (prStatus.ts `agentApproves`), and one of an earlier
@@ -641,7 +650,7 @@ pub struct AutoReview {
     pub approves: Option<String>,
     /// What its review was submitted as yours as (`[reviews] submit`), and when.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submitted: Option<crate::github::Verdict>,
+    pub submitted: Option<crate::config_types::Verdict>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submitted_at: Option<i64>,
     /// The machine whose review this is, when it's another of yours: your machines review a PR

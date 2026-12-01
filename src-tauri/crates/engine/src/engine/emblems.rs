@@ -60,8 +60,8 @@ impl Engine {
         // boundary group lets read it (decisions.rs), and drawn only by an account inside its
         // boundary group (boundary.rs).
         let cfg = &self.cfg;
-        let drawer = config::drawing_account(cfg).map(|a| a.name.clone()).unwrap_or_default();
-        let drawer_qualifies = config::drawing_account(cfg).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
+        let drawer = crate::harness::drawing_account(cfg).map(|a| a.name.clone()).unwrap_or_default();
+        let drawer_qualifies = crate::harness::drawing_account(cfg).is_some_and(|a| crate::signin::current(a, now, crate::signin::Ask::Never).qualifies());
         let may = move |l: &Lane, s: &Session| match kind {
             EmblemKind::Emoji => crate::decisions::of_session(cfg, &board.lanes, l, s).is_some(),
             _ => crate::boundary::group_of(cfg, &s.account).is_none_or(|g| drawer_qualifies && crate::boundary::stays_inside(cfg, g, &drawer)),
@@ -93,7 +93,7 @@ impl Engine {
     /// background thread (emblems.rs `draw`).
     fn draw_emblem(&mut self, board: &Board, key: String) {
         let Some(subject) = crate::emblems::subject(board, &key) else { return };
-        let Some(account) = config::drawing_account(&self.cfg).cloned() else {
+        let Some(account) = crate::harness::drawing_account(&self.cfg).cloned() else {
             self.set_trouble(Trouble::Emblems, Some("No account can draw emblems: add a Codex account in Settings › Accounts, or have Jev pick emoji in Settings › Appearance.".into()));
             return;
         };

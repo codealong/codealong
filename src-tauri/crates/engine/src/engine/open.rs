@@ -80,7 +80,7 @@ pub fn link_opens(board: &Board, accounts: &[config::AccountCfg], url: &str) -> 
         return LinkOpens::Preview(lane.clone());
     }
     let profile_of = |name: &str| accounts.iter().find(|a| a.name == name)?.chrome_profile.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
-    board::sessions_with_page(&board.lanes, url).into_iter().find_map(|s| Some(LinkOpens::Account { account: s.account.clone(), profile: profile_of(&s.account)? })).unwrap_or(LinkOpens::Default)
+    crate::harness::sessions_with_page(&board.lanes, url).into_iter().find_map(|s| Some(LinkOpens::Account { account: s.account.clone(), profile: profile_of(&s.account)? })).unwrap_or(LinkOpens::Default)
 }
 
 /// The Chrome profile an account names, or why Chrome has none by that name.

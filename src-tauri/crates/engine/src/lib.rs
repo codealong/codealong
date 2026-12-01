@@ -44,6 +44,7 @@ pub mod cli;
 mod clones;
 pub mod codex;
 pub mod config;
+pub mod config_types;
 mod cursor;
 mod cycle;
 mod decisions;

@@ -5030,7 +5030,7 @@ mod tests {
         let own_cfg = ReviewsCfg { own: crate::config::OwnReviewsCfg { auto: true, ..Default::default() }, ..Default::default() };
         let empty_names = HashMap::new();
         let compose_board = |seeds: &[crate::board::LaneSeed], sessions: Vec<Session>, s: &Store| {
-            crate::board::compose(crate::board::Inputs {
+            crate::board::compose_with(crate::board::Inputs {
                 now: NOW + SHOW_MS + 5_000,
                 apps: &Default::default(),
                 seeds,
@@ -5056,7 +5056,7 @@ mod tests {
                 at_merged: &HashSet::new(),
                 working_elsewhere: &BTreeSet::new(),
                 repo_names: &empty_names,
-            })
+            }, &crate::harness::board_hooks())
         };
         let mut b = compose_board(std::slice::from_ref(&main), vec![rev_session], &store);
         let merged_own = PrItem { mine: true, review_requested: false, state: PrState::Merged, ..pr(7, HEAD) };
