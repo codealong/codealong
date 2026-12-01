@@ -1,6 +1,5 @@
 ---
 paths:
-  - "src-tauri/crates/engine/src/cursor.rs"
   - "src-tauri/crates/engine/src/cursor/**"
 ---
 
