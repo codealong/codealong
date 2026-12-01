@@ -149,6 +149,7 @@ pub fn pending(ctx: &Ctx, s: &Session, reg: &RegistryEntry, screen: Option<&str>
         terminal: None,
         exiting: true,
         dialog: false,
+        move_to: None,
     })
 }
 

@@ -754,7 +754,7 @@ enum SessionCmd {
         #[arg(long, value_name = "CURSOR", requires = "prompt")]
         from: Option<u64>,
     },
-    /// Hand off or move a session to another account or provider (Claude Code, Codex, OpenCode, Antigravity, Cursor). Same-harness Claude Code moves use native lossless resume when moving with default settings; every other handoff writes the full Markdown transcript to Codealong's files folder and starts a fresh session in the same worktree seeded with a tiered handoff brief (workspace, PR, todos, files touched, failures, original goal, compacted earlier turns, and verbatim recent turns). Respects boundary groups. With --keep, the original session stays open; without it, the original is closed and archived and its todos, labels, pin and schedules move to the new session. With --dry-run, prints the handoff plan and prompt without launching anything.
+    /// Hand off or move a session to another account or provider (Claude Code, Codex, OpenCode, Antigravity, Cursor), named with --to or picked for an MCP server/connector with --mcp. Same-harness Claude Code moves use native lossless resume; every other handoff writes the full Markdown transcript to Codealong's files folder and starts a fresh session in the same worktree seeded with a tiered handoff brief (workspace, PR, todos, files touched, failures, original goal, compacted earlier turns, and verbatim recent turns). Respects boundary groups and usage limits. From inside a session, moving `me` without --keep waits for the current turn to end before moving (or asks your user to confirm first, per `[sessions] agent_move`, and always asks when moving would escalate permissions). With --keep, the original session stays open; without it, the original is closed and archived and its todos, labels, pin and schedules move to the new session. With --dry-run, prints the handoff plan and prompt without launching anything.
     Handoff(HandoffArgs),
     /// For the Codealong plugin's hooks, with the hook's input on stdin. `permission-request`
     /// hands Claude Code's permission request to the app, to be answered from Codealong as well
@@ -771,8 +771,11 @@ struct HandoffArgs {
     /// The session: its key, its id, a unique start of its id, or `me`.
     key: String,
     /// Target account name in config.toml (same or different provider).
-    #[arg(long, value_name = "ACCOUNT")]
-    to: String,
+    #[arg(long, value_name = "ACCOUNT", required_unless_present = "mcp", conflicts_with = "mcp")]
+    to: Option<String>,
+    /// Move to the best account that reaches this MCP server or connector (part of its name, as `codealong mcp` matches it).
+    #[arg(long, value_name = "SERVICE", required_unless_present = "to", conflicts_with = "to")]
+    mcp: Option<String>,
     /// Optional instruction for what the new session should do next.
     #[arg(allow_hyphen_values = true)]
     prompt: Option<String>,
@@ -2260,9 +2263,14 @@ mod tests {
         let cli = parse_from(["codealong", "session", "handoff", "claude:claude:abc", "--to", "codex", "Finish the tests", "--model", "o3", "--effort", "high", "--in", "background", "--keep", "--dry-run"]).unwrap();
         let Cmd::Session { cmd: SessionCmd::Handoff(h) } = cli.cmd else { panic!() };
         assert_eq!(
-            (h.key.as_str(), h.to.as_str(), h.prompt.as_deref(), h.model.as_deref(), h.effort.as_deref(), h.place.as_deref(), h.keep, h.dry_run),
-            ("claude:claude:abc", "codex", Some("Finish the tests"), Some("o3"), Some("high"), Some("background"), true, true),
+            (h.key.as_str(), h.to.as_deref(), h.mcp.as_deref(), h.prompt.as_deref(), h.model.as_deref(), h.effort.as_deref(), h.place.as_deref(), h.keep, h.dry_run),
+            ("claude:claude:abc", Some("codex"), None, Some("Finish the tests"), Some("o3"), Some("high"), Some("background"), true, true),
         );
+        // Or targeting an MCP server/connector with --mcp (mutually exclusive with --to).
+        let cli = parse_from(["codealong", "session", "handoff", "me", "--mcp", "slack", "Check #eng-ops"]).unwrap();
+        let Cmd::Session { cmd: SessionCmd::Handoff(h) } = cli.cmd else { panic!() };
+        assert_eq!((h.key.as_str(), h.to.as_deref(), h.mcp.as_deref(), h.prompt.as_deref()), ("me", None, Some("slack"), Some("Check #eng-ops")));
+        assert!(Cli::try_parse_from(["codealong", "session", "handoff", "me", "--to", "codex", "--mcp", "slack"]).is_err());
         assert!(Cli::try_parse_from(["codealong", "session", "handoff", "abc"]).is_err());
         assert!(matches!(Cli::try_parse_from(["codealong", "session", "seen", "me", "--note", "Nothing new on the deploy"]).unwrap().cmd, Cmd::Session { cmd: SessionCmd::Seen { ref key, ref note } } if key == "me" && note.as_deref() == Some("Nothing new on the deploy")));
         assert!(matches!(Cli::try_parse_from(["codealong", "session", "seen", "me"]).unwrap().cmd, Cmd::Session { cmd: SessionCmd::Seen { note: None, .. } }));

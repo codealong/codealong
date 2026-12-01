@@ -481,6 +481,7 @@ pub(super) fn asked_pending(a: &Asked) -> crate::harness::Pending {
         terminal: None,
         exiting: false,
         dialog: false,
+        move_to: None,
     }
 }
 

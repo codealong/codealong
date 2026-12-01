@@ -2562,6 +2562,15 @@ impl crate::harness::Adapter for Cursor {
         matches!(place, Place::Terminal | Place::Background)
     }
 
+    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path) -> bool {
+        if let Some(cmd) = account.command.as_deref() {
+            if cmd.split_whitespace().any(|w| matches!(w, "--force" | "-f" | "--yolo")) {
+                return true;
+            }
+        }
+        enforced_approval(&account.home_path()) == Some("unrestricted")
+    }
+
     /// What a chat waits on you to allow or answer. An app chat's is answered in the app:
     /// nothing outside takes an answer. The command line writes nothing down while its prompt is
     /// up, so a command line chat's is read off its terminal (`Asked`), and answered there with
@@ -2575,7 +2584,7 @@ impl crate::harness::Adapter for Cursor {
         }
         let open = self.app_open(ctx.account, s);
         let c = open.iter().find(|c| c.waits).or(open.first())?.clone();
-        Some(crate::harness::Pending { id: c.id, label: c.label, input: Some(clip_input(&c.input)).filter(|i| !i.is_empty()), cannot: Some("Cursor asks in its own window; answer it there.".into()), always: false, no_once: false, plan: false, message: false, from_key: None, always_rule: None, questions: Vec::new(), terminal: None, exiting: false, dialog: false })
+        Some(crate::harness::Pending { id: c.id, label: c.label, input: Some(clip_input(&c.input)).filter(|i| !i.is_empty()), cannot: Some("Cursor asks in its own window; answer it there.".into()), always: false, no_once: false, plan: false, message: false, from_key: None, always_rule: None, questions: Vec::new(), terminal: None, exiting: false, dialog: false, move_to: None })
     }
 
     /// The command line's prompt, with its keys, once it's still the one up: `y` runs it once,

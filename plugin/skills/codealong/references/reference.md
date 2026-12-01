@@ -2975,16 +2975,20 @@ Commands:
               message in Codealong does (Claude Code and Codex copies then run in
               Codealong). Prints the copy's key when its harness says it at once
   handoff     Hand off or move a session to another account or provider (Claude Code,
-              Codex, OpenCode, Antigravity, Cursor). Same-harness Claude Code moves use
-              native lossless resume when moving with default settings; every other
-              handoff writes the full Markdown transcript to Codealong's files folder
-              and starts a fresh session in the same worktree seeded with a tiered
-              handoff brief (workspace, PR, todos, files touched, failures, original
-              goal, compacted earlier turns, and verbatim recent turns). Respects
-              boundary groups. With --keep, the original session stays open; without it,
-              the original is closed and archived and its todos, labels, pin and
-              schedules move to the new session. With --dry-run, prints the handoff plan
-              and prompt without launching anything
+              Codex, OpenCode, Antigravity, Cursor), named with --to or picked for an
+              MCP server/connector with --mcp. Same-harness Claude Code moves use native
+              lossless resume; every other handoff writes the full Markdown transcript
+              to Codealong's files folder and starts a fresh session in the same
+              worktree seeded with a tiered handoff brief (workspace, PR, todos, files
+              touched, failures, original goal, compacted earlier turns, and verbatim
+              recent turns). Respects boundary groups and usage limits. From inside a
+              session, moving `me` without --keep waits for the current turn to end
+              before moving (or asks your user to confirm first, per `[sessions]
+              agent_move`, and always asks when moving would escalate permissions). With
+              --keep, the original session stays open; without it, the original is
+              closed and archived and its todos, labels, pin and schedules move to the
+              new session. With --dry-run, prints the handoff plan and prompt without
+              launching anything
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -3803,16 +3807,19 @@ Options:
 
 ```
 Hand off or move a session to another account or provider (Claude Code, Codex, OpenCode,
-Antigravity, Cursor). Same-harness Claude Code moves use native lossless resume when
-moving with default settings; every other handoff writes the full Markdown transcript to
-Codealong's files folder and starts a fresh session in the same worktree seeded with a
-tiered handoff brief (workspace, PR, todos, files touched, failures, original goal,
-compacted earlier turns, and verbatim recent turns). Respects boundary groups. With
---keep, the original session stays open; without it, the original is closed and archived
-and its todos, labels, pin and schedules move to the new session. With --dry-run, prints
-the handoff plan and prompt without launching anything
+Antigravity, Cursor), named with --to or picked for an MCP server/connector with --mcp.
+Same-harness Claude Code moves use native lossless resume; every other handoff writes
+the full Markdown transcript to Codealong's files folder and starts a fresh session in
+the same worktree seeded with a tiered handoff brief (workspace, PR, todos, files
+touched, failures, original goal, compacted earlier turns, and verbatim recent turns).
+Respects boundary groups and usage limits. From inside a session, moving `me` without
+--keep waits for the current turn to end before moving (or asks your user to confirm
+first, per `[sessions] agent_move`, and always asks when moving would escalate
+permissions). With --keep, the original session stays open; without it, the original is
+closed and archived and its todos, labels, pin and schedules move to the new session.
+With --dry-run, prints the handoff plan and prompt without launching anything
 
-Usage: codealong session handoff [OPTIONS] --to <ACCOUNT> <KEY> [PROMPT]
+Usage: codealong session handoff [OPTIONS] <KEY> [PROMPT]
 
 Arguments:
   <KEY>
@@ -3828,17 +3835,21 @@ Options:
       --to <ACCOUNT>
           Target account name in config.toml (same or different provider)
 
-      --model <MODEL>
-          Model to start on, where the target harness takes one
+      --mcp <SERVICE>
+          Move to the best account that reaches this MCP server or connector (part of
+          its name, as `codealong mcp` matches it)
 
       --table
           Tables, even when piped
 
-      --effort <LEVEL>
-          Effort level to start with, where the target harness takes one
+      --model <MODEL>
+          Model to start on, where the target harness takes one
 
       --verbose
           Say on stderr whether Codealong's server or the files answered
+
+      --effort <LEVEL>
+          Effort level to start with, where the target harness takes one
 
       --in <PLACE>
           Where to start: terminal, background, codealong, claude-app or codex-app

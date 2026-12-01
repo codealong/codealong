@@ -957,6 +957,33 @@ pub struct Pending {
     /// know it show it as questions, and words of your own for it are refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dialog: bool,
+    /// It's the session's own agent asking to move the session to another account
+    /// (`codealong session handoff me --to <account>` or `--mcp <service>`): `input` is its
+    /// next-step prompt when given, Allow moves it there, and Deny keeps it on its current
+    /// account. Only you allow it: at its Mac or from a phone, not from another Mac. Devices that
+    /// don't know it show it as a call to allow, which comes to the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub move_to: Option<MoveAsk>,
+}
+
+/// Where a session's agent asks to move it (`Pending::move_to`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveAsk {
+    /// Target account name in config.toml.
+    pub account: String,
+    /// Target harness name as shown to people (`"Claude Code"`, `"Codex"`, etc.).
+    pub harness: String,
+    /// MCP server or connector it asked to move for (`--mcp`), when named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<String>,
+    /// True when the target account skips permission prompts where this session doesn't.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub escalates: bool,
+    /// True when the move carries the full conversation natively (Claude → Claude), false for a
+    /// handoff brief and full transcript file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub native: bool,
 }
 
 /// Where a command a session asks to run in your terminal would run (`Pending::terminal`).

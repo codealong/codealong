@@ -80,6 +80,8 @@ pub mod params {
     pub struct Handoff {
         pub account: String,
         #[serde(skip_serializing_if = "Option::is_none")]
+        pub mcp: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         pub model: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub effort: Option<String>,
@@ -823,11 +825,15 @@ fn pending(engine: &Handle, c: &Call) -> Result<Value, String> {
 }
 
 /// What the session `key` waits on you for, as `pending` says: a command its agent asks to run in
-/// your terminal first (terminal.rs), then what its harness asks.
+/// your terminal first (terminal.rs), then a pending account-move confirmation (agentmove.rs),
+/// then what its harness asks.
 fn pending_of(engine: &Handle, key: &str) -> Result<Option<api::Pending>, String> {
     if let Some(asked) = crate::terminal::of_session(key) {
         let terminal = engine.read(|b| crate::launch::terminal_name(&b.apps.terminal_id));
         return Ok(Some(crate::terminal::pending(&asked, &terminal)));
+    }
+    if let Some(asked) = crate::agentmove::pending_for(key) {
+        return Ok(Some(asked));
     }
     if acp::hosts(key) {
         return aside::hosted_pending(engine, key);
@@ -955,6 +961,9 @@ fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
     let saying = p.message.as_deref().map(str::trim).filter(|m| !m.is_empty() && answer == api::Answer::Deny && answers.is_none());
     if crate::terminal::is_id(&id) {
         return answer_run(engine, c, key, &id, answer, saying);
+    }
+    if crate::agentmove::is_id(&id) {
+        return crate::agentmove::answer(engine, c.from, key, &id, answer, saying);
     }
     if acp::hosts(key) {
         // What it asks of you there is a form (acp/forms.rs), answered with what you picked and
@@ -3031,6 +3040,52 @@ mod tests {
         // Dry-run is allowed from an agent without --keep, still blocked on flagged sessions.
         let err = local(&engine, &agent, HANDOFF, flagged, json!({ "account": "codex", "dryRun": true })).unwrap_err();
         assert!(err.contains("automatic forks are blocked"), "{err}");
+    }
+
+    #[test]
+    fn answer_move_enforces_user_only_allow_and_handles_deny() {
+        use crate::model::Board;
+        let key = "test:personal:move-confirm-1";
+        let board = Board {
+            lanes: vec![crate::fixtures::lane("/work", vec![crate::fixtures::session(key)])],
+            ..Board::default()
+        };
+        let engine = Handle::over(board);
+        let (id, at) = crate::agentmove::new_id();
+        crate::agentmove::enqueue(crate::agentmove::MoveRequest {
+            id: id.clone(),
+            session: key.into(),
+            source_account: "personal".into(),
+            target_account: "work".into(),
+            target_harness: "Claude Code".into(),
+            model: None,
+            effort: None,
+            place: None,
+            prompt: "Check Slack".into(),
+            mcp: Some("Slack".into()),
+            escalates: true,
+            native: true,
+            needs_confirm: true,
+            at: at - 10_000,
+        });
+        // Transition into confirming once turn ends.
+        let mut ended = crate::fixtures::session(key);
+        ended.status = crate::model::Status::Unread;
+        ended.status_since = Some(at - 1_000);
+        let b2 = Board { lanes: vec![crate::fixtures::lane("/work", vec![ended])], ..Board::default() };
+        crate::agentmove::tick(&engine, &b2, at);
+        assert_eq!(crate::agentmove::pending_for(key).map(|p| p.id), Some(id.clone()));
+
+        // Always is refused, and Allow from another Mac is refused.
+        let err = local(&engine, &From::Here, api::SESSION_ANSWER, key, json!({ "id": id, "answer": "always" })).unwrap_err();
+        assert!(err.contains("confirmed each time"), "{err}");
+        let err = local(&engine, &From::Device, api::SESSION_ANSWER, key, json!({ "id": id, "answer": "allow" })).unwrap_err();
+        assert!(err.contains("only from its machine or your phone"), "{err}");
+
+        // Deny removes the pending request cleanly.
+        let ok = local(&engine, &From::Here, api::SESSION_ANSWER, key, json!({ "id": id, "answer": "deny" })).unwrap();
+        assert!(ok.as_str().unwrap().contains("Kept it on personal"), "{ok}");
+        assert!(crate::agentmove::pending_for(key).is_none());
     }
 
     /// Answering or sending from a user forgets both the session's suggestions and its tag (and

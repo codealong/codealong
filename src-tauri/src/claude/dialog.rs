@@ -370,6 +370,7 @@ pub fn pending(ctx: &Ctx, s: &Session) -> Option<Pending> {
         terminal: None,
         exiting: false,
         dialog: true,
+        move_to: None,
     })
 }
 

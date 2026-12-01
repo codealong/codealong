@@ -459,9 +459,16 @@ was interrupted; a command its last turn left running in
 the background stays behind. A message sent to the old session afterwards, from a window or another
 agent's `codealong session send`, is turned away with the copy named (unless it was handed off with
 **Keep original open**), and `codealong session show` says where it moved. From the command
-line, `codealong session handoff <key> --to <account>` hands off a session (`--keep`, `--model`,
-`--effort`, `--in`, `--dry-run`); an agent's command moves only its own session (`me`), hands
-another off only with `--keep`, and leaves moving one to Codealong's windows. The first reply there reads the conversation again, since the old
+line, `codealong session handoff <key> --to <account>` or `--mcp <service>` hands off a session (`--keep`, `--model`,
+`--effort`, `--in`, `--dry-run`); `--mcp` picks the best non-exhausted account reaching that MCP
+server or connector within the session's boundary group. An agent's command moves only its own
+session (`me`), hands another off only with `--keep`, and leaves moving one to Codealong's windows.
+Moving `me` without `--keep` waits until the current turn finishes so the agent's reply isn't cut
+off: by default (`[sessions] agent_move = "ask"`, Settings › Automation), or whenever moving would
+escalate permissions (from a session that asks to an account that skips permission prompts),
+Codealong asks you to confirm in the session before moving; with `[sessions] agent_move = "move"`
+and no permission escalation, it moves once the turn ends and continues on the prompt the agent
+gave. The first reply there reads the conversation again, since the old
 account's prompt cache doesn't carry over.
 
 #### Usage limits

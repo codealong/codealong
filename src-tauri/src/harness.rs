@@ -478,6 +478,13 @@ pub trait Adapter: Sync {
         false
     }
 
+    /// Whether a new session started on `account` in `cwd` would start skipping permission prompts
+    /// by default (via its configured wrapper command flags or account/repo settings), used to
+    /// require user confirmation when an agent asks to move from a non-bypass session (agentmove.rs).
+    fn starts_skipping_permissions(&self, _account: &AccountCfg, _cwd: &Path) -> bool {
+        false
+    }
+
     /// A copy of the session's conversation as far as it's written, to go on with in a new
     /// terminal while the session itself carries on: what to type there. A harness that copies
     /// through a service has made the copy by the time this returns.

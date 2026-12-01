@@ -81,6 +81,13 @@ pub(super) fn start_mode(home: &Path) -> Option<String> {
     (!mode.is_empty() && mode != "default").then_some(mode)
 }
 
+pub(super) fn starts_skipping_permissions(account: &AccountCfg) -> bool {
+    let flag = account.command.as_deref().is_some_and(|cmd| {
+        cmd.split_whitespace().any(|w| matches!(w, "--dangerously-skip-permissions" | "--yolo" | "always-proceed" | "--mode=always-proceed"))
+    });
+    flag || start_mode(&account.home_path()).as_deref() == Some("always-proceed")
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{Antigravity, APP_DIR, CLI_DIR};

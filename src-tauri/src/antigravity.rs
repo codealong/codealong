@@ -2131,9 +2131,8 @@ impl crate::harness::Adapter for Antigravity {
         acp::auto_allows(home, mode, call)
     }
 
-    fn acp_start_mode(&self, home: &Path) -> Option<String> {
-        acp::start_mode(home)
-    }
+    fn acp_start_mode(&self, home: &Path) -> Option<String> { acp::start_mode(home) }
+    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path) -> bool { acp::starts_skipping_permissions(account) }
 
     /// Only on macOS: what it draws is a JPEG, and only macOS's own `sips` makes it the PNG an
     /// emblem is read from (emblems.rs `as_png`). Elsewhere a drawing would spend its usage and
@@ -2407,7 +2406,7 @@ impl crate::harness::Adapter for Antigravity {
         };
         // Questions are answered with your picks, so their arguments aren't shown.
         let input = c.questions.is_empty().then(|| clip_input(&c.input));
-        Some(crate::harness::Pending { id: c.result_step.to_string(), label: c.asked(), input, cannot, always: false, no_once: false, plan: false, message: false, from_key: None, always_rule: None, questions: c.questions, terminal: None, exiting: false, dialog: false })
+        Some(crate::harness::Pending { id: c.result_step.to_string(), label: c.asked(), input, cannot, always: false, no_once: false, plan: false, message: false, from_key: None, always_rule: None, questions: c.questions, terminal: None, exiting: false, dialog: false, move_to: None })
     }
 
     /// Its terminal UI's permission prompt, with a key (1.3.4, in tmux, 2026-10-13): `1`, with no

@@ -6,6 +6,9 @@ import type { Verdict } from './pr';
 import type { Harness } from './session';
 import type { StartPlace } from './start';
 
+/** `[sessions] agent_move` (config.rs `AgentMove`). */
+export type AgentMove = 'ask' | 'move';
+
 /** `[sessions]` (config.rs `SessionsCfg`). */
 export interface SessionsCfg {
   /** Block automatic messages, resumes and moves after a provider flag. Defaults to true. */
@@ -39,6 +42,10 @@ export interface SessionsCfg {
    *  window as it starts (newSession.ts); the quick panel's agent menu has the switch. Files from
    *  before it have none: off. */
   show_started?: boolean;
+  /** What Codealong does when an agent asks to move its own session to another account
+   *  (`codealong session handoff me`): `'ask'` (default) prompts you to confirm; `'move'` moves it
+   *  once its turn ends unless moving would escalate permissions, which always asks first. */
+  agent_move?: AgentMove;
 }
 
 /** An `[[accounts]]` table in config.toml. */

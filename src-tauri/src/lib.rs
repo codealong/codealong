@@ -27,6 +27,7 @@ mod acp;
 mod actions;
 mod analytics;
 mod agentdone;
+mod agentmove;
 mod artifacts;
 mod attachments;
 mod autoreview;

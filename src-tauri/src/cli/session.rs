@@ -578,7 +578,8 @@ pub(super) fn session_handoff(c: &mut Client, a: HandoffArgs, json: bool) -> Res
     };
     let me = find_me(c)?.0;
     let params = params::Handoff {
-        account: a.to,
+        account: a.to.unwrap_or_default(),
+        mcp: a.mcp,
         model: a.model,
         effort: a.effort,
         place,
@@ -605,6 +606,15 @@ pub(super) fn session_handoff(c: &mut Client, a: HandoffArgs, json: bool) -> Res
             if let Some(prompt) = got.get("prompt").and_then(Value::as_str) {
                 println!("\n{prompt}");
             }
+        }
+        return Ok(());
+    }
+    if got.get("deferred").and_then(Value::as_bool) == Some(true) {
+        if json {
+            return print_json(&got);
+        }
+        if let Some(said) = got.get("message").and_then(Value::as_str) {
+            println!("{said}");
         }
         return Ok(());
     }

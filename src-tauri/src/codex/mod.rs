@@ -672,6 +672,18 @@ impl crate::harness::Adapter for Codex {
         models::listed(&account.home_path())
     }
 
+    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path) -> bool {
+        if let Some(cmd) = account.command.as_deref() {
+            if cmd.split_whitespace().any(|w| matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo")) {
+                return true;
+            }
+        }
+        let Ok(text) = std::fs::read_to_string(account.home_path().join("config.toml")) else { return false };
+        let Ok(config) = toml::from_str::<toml::Table>(&text) else { return false };
+        let profiled = config.get("profile").and_then(|p| p.as_str()).and_then(|p| config.get("profiles")?.get(p)?.get("sandbox_mode"));
+        profiled.or_else(|| config.get("sandbox_mode")).and_then(|v| v.as_str()) == Some("danger-full-access")
+    }
+
     fn takes_model(&self) -> bool {
         true
     }

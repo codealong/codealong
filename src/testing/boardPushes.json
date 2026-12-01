@@ -397,6 +397,7 @@
         }
       ],
       "sessions": {
+        "agent_move": "ask",
         "block_flagged_sessions": true,
         "continue_after_network_error": true,
         "continue_after_restart": true,
@@ -858,6 +859,7 @@
           }
         ],
         "sessions": {
+          "agent_move": "ask",
           "block_flagged_sessions": true,
           "continue_after_network_error": true,
           "continue_after_restart": true,
@@ -1322,6 +1324,7 @@
         }
       ],
       "sessions": {
+        "agent_move": "ask",
         "block_flagged_sessions": true,
         "continue_after_network_error": true,
         "continue_after_restart": true,
@@ -1824,6 +1827,7 @@
         }
       ],
       "sessions": {
+        "agent_move": "ask",
         "block_flagged_sessions": true,
         "continue_after_network_error": true,
         "continue_after_restart": true,
@@ -2325,6 +2329,7 @@
         }
       ],
       "sessions": {
+        "agent_move": "ask",
         "block_flagged_sessions": true,
         "continue_after_network_error": true,
         "continue_after_restart": true,
@@ -2892,6 +2897,7 @@
         }
       ],
       "sessions": {
+        "agent_move": "ask",
         "block_flagged_sessions": true,
         "continue_after_network_error": true,
         "continue_after_restart": true,
@@ -3434,6 +3440,7 @@
         }
       ],
       "sessions": {
+        "agent_move": "ask",
         "block_flagged_sessions": true,
         "continue_after_network_error": true,
         "continue_after_restart": true,
@@ -3982,6 +3989,7 @@
         }
       ],
       "sessions": {
+        "agent_move": "ask",
         "block_flagged_sessions": true,
         "continue_after_network_error": true,
         "continue_after_restart": true,
