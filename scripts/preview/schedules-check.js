@@ -103,6 +103,20 @@
       check('and the strip over it when next', !!strip && /^(Next look in |Looks now)/.test(strip.textContent), strip ? strip.textContent : 'no words on its strip');
       check('and its runs', panel.querySelectorAll('.ca-schedrun').length === 2, panel.textContent);
       check('and that it keeps one session going', panel.textContent.indexOf('Keeps one session going') >= 0, panel.textContent);
+      // What it says can be selected, to copy; what's pressed can't. An element's own `auto` is
+      // what's around it.
+      var selectable = function (el) {
+        for (var e = el; e; e = e.parentElement) {
+          var v = getComputedStyle(e).userSelect || getComputedStyle(e).webkitUserSelect;
+          if (v && v !== 'auto') return v !== 'none';
+        }
+        return true;
+      };
+      var said = ['.ca-schedinsp-when', '.ca-schedinsp-name', '.ca-schedinsp-code', '.ca-schedinsp-check', '.ca-schedinsp-settings li', '.ca-schedinsp-prompt', '.ca-schedrun-why', '.ca-schedrun-said'];
+      var fixed = said.filter(function (s) { var el = panel.querySelector(s); return !el || !selectable(el); });
+      check('what its panel says can be selected', fixed.length === 0, 'not: ' + fixed.join(', '));
+      var pressed = ['.ca-tag', '.ca-label', ':scope > .ca-reply-queue .ca-hotkey'].filter(function (s) { var el = panel.querySelector(s); return !el || selectable(el); });
+      check('its tag, labels and buttons can’t be', pressed.length === 0, 'can: ' + pressed.join(', '));
       return menuOf(named('After each deploy'));
     })
     .then(function (labels) {
