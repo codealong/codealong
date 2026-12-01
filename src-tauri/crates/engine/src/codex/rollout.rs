@@ -454,20 +454,24 @@ fn terminals_before(path: &Path, ran: Option<(super::background::Terminals, u64)
 
 /// The events before `end` that `later` has no newer copy of: the last turn event (started,
 /// completed or aborted), the last prompt, the last `turn_context` (its model and permissions)
-/// and a `thread_settings_applied` newer than that (the model and level set since), oldest
-/// first, and where a turn that's still open started before `end`, its calls and their results
-/// in between, which say what it still waits on (`ThreadInfo::pending_calls`). Read backwards
-/// only as far as needed: a turn's context comes just after its start.
+/// and a `thread_settings_applied` newer than that (the model and level set since), any
+/// unanswered questions the agent asked aside (`aside::of`), oldest first, and where a turn
+/// that's still open started before `end`, its calls and their results in between, which say
+/// what it still waits on (`ThreadInfo::pending_calls`). Read backwards only as far as needed:
+/// a turn's context comes just after its start.
 fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Value> {
     let is_context = |v: &Value| v.get("type").and_then(Value::as_str) == Some("turn_context");
     let is_settings = |v: &Value| event_payload(v).and_then(|p| p.get("type")).and_then(Value::as_str) == Some("thread_settings_applied");
+    let clears_aside = |p: &Value| p.get("type").and_then(Value::as_str) == Some("turn_aborted") || answers_aside(p);
+    let decides_aside = |v: &Value| event_payload(v).is_some_and(|p| clears_aside(p) || super::aside::of(p, 0).is_some());
     let mut need_turn = !later.iter().any(is_turn_event);
     let mut need_prompt = !later.iter().any(|v| event_payload(v).and_then(prompt_of).is_some());
     let mut need_context = !later.iter().any(is_context);
     // Settings set before the last turn's context are older than what it says.
     let mut need_settings = need_context && !later.iter().any(is_settings);
+    let mut need_aside = !later.iter().any(decides_aside);
     let mut found = Vec::new();
-    if !need_turn && !need_prompt && !need_context {
+    if !need_turn && !need_prompt && !need_context && !need_aside {
         return found;
     }
     // A turn that began behind `end` has its calls there too; once a turn event is found, the
@@ -483,25 +487,40 @@ fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Val
         // Cheap checks first: most bytes are tool output that none of these can match.
         let markers = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\"", "\"user_message\"", "\"UserMessage\"", "\"thread_settings_applied\""];
         let context = need_context && line.contains("\"turn_context\"");
-        if !context && (!line.contains("\"event_msg\"") || !markers.iter().any(|m| line.contains(m))) {
+        let aside = need_aside && line.contains("\"AgentMessage\"") && line.contains("\"async\"");
+        if !context && (!line.contains("\"event_msg\"") || (!aside && !markers.iter().any(|m| line.contains(m)))) {
             return false;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
+        let mut keep = false;
         if need_context && is_context(&v) {
             need_context = false;
             need_settings = false;
-            found.push(v);
+            keep = true;
         } else if need_settings && is_settings(&v) {
             need_settings = false;
-            found.push(v);
+            keep = true;
         } else if need_turn && is_turn_event(&v) {
             need_turn = false;
-            found.push(v);
+            keep = true;
         } else if need_prompt && event_payload(&v).and_then(prompt_of).is_some() {
             need_prompt = false;
+            keep = true;
+        }
+        if need_aside {
+            if let Some(p) = event_payload(&v) {
+                if clears_aside(p) {
+                    need_aside = false;
+                } else if super::aside::of(p, 0).is_some() {
+                    need_aside = false;
+                    keep = true;
+                }
+            }
+        }
+        if keep {
             found.push(v);
         }
-        !need_turn && !need_prompt && !need_context
+        !need_turn && !need_prompt && !need_context && !need_aside
     });
     found.reverse();
     found
@@ -1653,6 +1672,49 @@ mod tests {
         let (info, _) = parse_rollout(&path, 0, Some((info, off))).unwrap();
         assert!(!info.turn_open);
         assert_eq!(info.last_agent_message.as_deref(), Some("Found it: the webhook retries twice."));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Questions the agent asked aside (aside.rs) before more than 256KB of tool output are
+    /// still found on a fresh parse (which `asked_aside` and `aside_reply` do), and stay cleared
+    /// once answered or stopped before or inside the tail.
+    #[test]
+    fn finds_questions_asked_aside_before_the_tail() {
+        let asked = r#"{"timestamp":"2026-09-24T18:04:10.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"call_q1","content":[{"type":"Text","text":"Any update on fundraising?"}],"phase":"final_answer","delivery":"async","questions":[{"title":"Any update on fundraising?","options":null}]}}}"#;
+        let reply = r#"{"timestamp":"2026-09-24T18:04:20.000Z","type":"event_msg","payload":{"type":"user_message","message":"<send_user_message_question_reply>\n[{\"answer\":\"None\"}]\n</send_user_message_question_reply>"}}"#;
+        let aborted = r#"{"timestamp":"2026-09-24T18:04:20.000Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}"#;
+
+        // Open turn with >256KB of tool output after the question.
+        let (dir, path) = long_rollout("aside-open", &[TURN_STARTED, PROMPT_ITEM, asked], &[TOKEN_COUNT]);
+        let (info, _) = parse_rollout(&path, 0, None).unwrap();
+        let a = info.asked_aside.unwrap();
+        assert_eq!((a.id.as_str(), a.at, a.questions[0].question.as_str()), ("call_q1", parse_rfc3339_ms("2026-09-24T18:04:10.000Z").unwrap(), "Any update on fundraising?"));
+        assert_eq!(info.last_user_message.as_deref(), Some("Find the forwarded Spur issue and diagnose it"));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Turn completed in the tail without an answer: the question is still open.
+        let (dir, path) = long_rollout("aside-complete", &[TURN_STARTED, PROMPT_ITEM, asked], &[TURN_COMPLETE]);
+        let (info, _) = parse_rollout(&path, 0, None).unwrap();
+        assert_eq!(info.asked_aside.as_ref().map(|a| a.id.as_str()), Some("call_q1"));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Answered before the tail (not a prompt, so the scan still looks back for the prompt).
+        let (dir, path) = long_rollout("aside-answered-before", &[TURN_STARTED, PROMPT_ITEM, asked, reply], &[TOKEN_COUNT]);
+        let (info, _) = parse_rollout(&path, 0, None).unwrap();
+        assert!(info.asked_aside.is_none());
+        assert_eq!(info.last_user_message.as_deref(), Some("Find the forwarded Spur issue and diagnose it"));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Answered in the tail.
+        let (dir, path) = long_rollout("aside-answered-tail", &[TURN_STARTED, PROMPT_ITEM, asked], &[reply, TOKEN_COUNT]);
+        let (info, _) = parse_rollout(&path, 0, None).unwrap();
+        assert!(info.asked_aside.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Stopped before the tail, followed by a new turn.
+        let (dir, path) = long_rollout("aside-aborted", &[TURN_STARTED, PROMPT_ITEM, asked, aborted, TURN_STARTED], &[TOKEN_COUNT]);
+        let (info, _) = parse_rollout(&path, 0, None).unwrap();
+        assert!(info.asked_aside.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
