@@ -62,9 +62,11 @@
 //! which is taken up again should it show later with the PR still at that commit
 //! (`Tracked::take_up`), so a review it wrote is still read and posted. A start that named its
 //! session (Claude Code, Cursor) whose session hasn't shown in ten minutes fails its round too, and
-//! nothing looks for it again: what was started for it is ended and its tab closed (`Job::Close`),
-//! as its harness can wait there for good at a screen of its own. Cursor's command line waiting to
-//! be signed in left one tab a round, 71 of them in a day (2026-12-01).
+//! nothing looks for it again. Its harness can wait there for good at a screen of its own: Cursor's
+//! command line waiting to be signed in left one tab a round, 71 of them in a day (2026-12-01). So
+//! a part whose start named its session ends, however it ends (that, new commits its round makes
+//! way for, another machine taking the commit, its PR no longer listed), with what was started for
+//! it ended and its tab closed while its session isn't on the board (`Reviewer::closes`).
 //!
 //! A few rounds run at once at most; one whose session waits on you doesn't hold a place, nor one
 //! whose reviewer has written nothing for twenty minutes (`SILENT_MS`), which goes on all the same.
@@ -798,16 +800,19 @@ pub enum Job {
     /// what Codealong allows a reviewer itself (`Adapter::allow_for_review`, a web search). What
     /// else it waits on stays yours (`Part::left`), and isn't looked at again for `RETRY_MS`.
     Allow { pr: PrItem, session: String },
-    /// The round's part asked at `at` in `session`, which never showed on the board, has failed
-    /// (`next`): end what was started for it and close its tab (`close_unseen`). It holds no
-    /// place among the PR's jobs, and nothing waits on how it went.
-    Close { pr: PrItem, session: String, at: i64 },
+    /// A part of a round of the PR `key` (`pr_key`), asked at `at` in `session`, has ended with
+    /// its session not on the board (`Reviewer::closes`): end what was started for it and close
+    /// its tab (`close_unseen`). Its PR may no longer be listed. It holds no place among the PR's
+    /// jobs, and nothing waits on how it went.
+    Close { key: String, session: String, at: i64 },
 }
 
 impl Job {
-    fn pr(&self) -> &PrItem {
+    /// The PR it's for; none for a close, which is never told how it went (`told`).
+    fn pr(&self) -> Option<&PrItem> {
         match self {
-            Job::Review { pr, .. } | Job::Read { pr, .. } | Job::CarryOn { pr, .. } | Job::Verify { pr, .. } | Job::Post { pr, .. } | Job::Send { pr, .. } | Job::Submit { pr, .. } | Job::Allow { pr, .. } | Job::Close { pr, .. } => pr,
+            Job::Review { pr, .. } | Job::Read { pr, .. } | Job::CarryOn { pr, .. } | Job::Verify { pr, .. } | Job::Post { pr, .. } | Job::Send { pr, .. } | Job::Submit { pr, .. } | Job::Allow { pr, .. } => Some(pr),
+            Job::Close { .. } => None,
         }
     }
 }
@@ -1250,14 +1255,13 @@ fn waits_to_be_allowed(s: &Session) -> bool {
 
 /// What's next for a round under way on PR `pr`, which is at `head` now. The reviewer's turn is
 /// read once its session ended it, told to carry on when it was cut off partway (a few times at
-/// most), and fails once its session is gone a while, what was started for it put in `closes`
-/// (`Job::Close`); once it's settled, its review is posted, or the round ends without one. A turn
-/// that ended is read, and its review posted, whatever commit the PR is at by then (`post`): a
-/// review finished 78 seconds after a push was thrown away unread, and its PR's author waited on
-/// it (2026-11-12). A round stuck while the PR moved on, its reviewer neither at work nor done,
-/// ends, for the next, once what its reviewer waits on has been offered to its harness to allow.
-#[allow(clippy::too_many_arguments)]
-fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, verify_on: bool, now: i64, closes: &mut Vec<Job>) -> Next {
+/// most), and fails once its session is gone a while; once it's settled, its review is posted,
+/// or the round ends without one. A turn that ended is read, and its review posted, whatever
+/// commit the PR is at by then (`post`): a review finished 78 seconds after a push was thrown away
+/// unread, and its PR's author waited on it (2026-11-12). A round stuck while the PR moved on,
+/// its reviewer neither at work nor done, ends, for the next, once what its reviewer waits on has
+/// been offered to its harness to allow.
+fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, verify_on: bool, now: i64) -> Next {
     let working = |k: &str| board.session(k).is_some_and(|(_, s)| s.status == Status::Working);
     let to_allow = |k: &str| board.session(k).is_some_and(|(_, s)| waits_to_be_allowed(s));
     let ended = |p: &Part| p.session.as_deref().and_then(|k| board.session(k)).is_some_and(|(_, s)| turn_ended(s, p.at));
@@ -1305,7 +1309,6 @@ fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, ver
             Some((_, s)) if waits_to_be_allowed(s) => return Next::Job(Job::Allow { pr: pr.clone(), session: k }),
             None if now - p.at > SHOW_MS => {
                 fail(p, "Its session is gone.");
-                closes.push(Job::Close { pr: pr.clone(), session: k, at: p.at });
                 changed = true;
             }
             _ => {}
@@ -1364,6 +1367,7 @@ impl Reviewer {
         }
         let on_for = |pr: Option<&PrItem>| pr.map_or(cfg.auto || cfg.own.auto, |p| on(&settings.reviews(cfg, p)));
         let mut changed = false;
+        let under_way = self.parts_under_way();
         let listed: HashMap<String, &PrItem> = board.prs.iter().map(|p| (pr_key(&p.key), p)).collect();
         // Sessions from starts that didn't name them, once they show; one that doesn't in time
         // fails its part, and its round is taken up again should it show later (`take_up`). And
@@ -1471,8 +1475,7 @@ impl Reviewer {
                     changed = true;
                     continue;
                 }
-                let mut closes = Vec::new();
-                match next(r, board, pr, &head, want, cfg.verify, now, &mut closes) {
+                match next(r, board, pr, &head, want, cfg.verify, now) {
                     Next::Job(job) => {
                         self.busy.insert(key);
                         jobs.push(job);
@@ -1480,8 +1483,6 @@ impl Reviewer {
                     Next::Changed => changed = true,
                     Next::Wait => {}
                 }
-                // Beside the PR's job, if it has one: a close changes nothing of its rounds.
-                jobs.append(&mut closes);
                 continue;
             }
             if let Some(job) = self.send_due(board, cfg, pr, &head) {
@@ -1521,10 +1522,34 @@ impl Reviewer {
             self.busy.insert(key);
             jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), head, seat: seat_in(cfg, t, board, pr, now), by_hand: false });
         }
+        // Beside the PRs' jobs: a close changes nothing of their rounds.
+        jobs.extend(self.closes(board, &under_way));
         if changed {
             self.save();
         }
         jobs
+    }
+
+    /// The parts under way, each as its PR's key, when its round began and where it is in it.
+    fn parts_under_way(&self) -> Vec<(String, i64, usize)> {
+        let under_way = |(key, t): (&String, &Tracked)| t.rounds.last().filter(|r| r.stage == ReviewStage::Reviewing).map(|r| r.parts.iter().enumerate().filter(|(_, p)| p.reviewing()).map(|(i, _)| (key.clone(), r.at, i)).collect::<Vec<_>>());
+        self.store.prs.iter().filter_map(under_way).flatten().collect()
+    }
+
+    /// What to close of the parts that were `under_way` (`parts_under_way`) and have ended since,
+    /// their round with them or not: each whose start named its session, which isn't on the board.
+    /// However it ended (its session not showing in time, new commits its round made way for,
+    /// another machine taking the commit, its PR no longer listed), nothing hands that session a
+    /// round again, as only one on the board can be (`kept_session`), and its harness can wait at
+    /// a screen of its own for good.
+    fn closes(&self, board: &Board, under_way: &[(String, i64, usize)]) -> Vec<Job> {
+        let ended = |(key, at, i): &(String, i64, usize)| {
+            let r = self.store.prs.get(key)?.rounds.iter().rev().find(|r| r.at == *at)?;
+            let p = r.parts.get(*i).filter(|p| r.stage != ReviewStage::Reviewing || !p.reviewing())?;
+            let session = p.session.clone().filter(|s| board.session(s).is_none())?;
+            Some(Job::Close { key: key.clone(), session, at: p.at })
+        };
+        under_way.iter().filter_map(ended).collect()
     }
 
     /// Makes way for a round of PR `key` asked for by hand: not while one is under way, but an
@@ -1595,12 +1620,9 @@ impl Reviewer {
     /// said on its PR's card. A review that didn't start, or wasn't posted, can be tried again from
     /// the notice (`again`): nothing else would review that commit, or post its review.
     pub fn told(&mut self, job: &Job, went: Went, now: i64) -> Result<(), Said> {
-        // It held no place among the PR's jobs (`due`), and its round is over already: `run`
+        // A close held no place among the PR's jobs (`due`), and its part is over already: `run`
         // tells nothing of it.
-        if matches!(job, Job::Close { .. }) {
-            return Ok(());
-        }
-        let pr = job.pr();
+        let Some(pr) = job.pr() else { return Ok(()) };
         let key = pr_key(&pr.key);
         self.busy.remove(&key);
         // A start that couldn't reach GitHub is tried again a few times before it's given up on;
@@ -1761,6 +1783,7 @@ impl Reviewer {
                 said = Err(Said::from(format!("Codealong couldn't {} {} for you: {why}", verdict.verb(), pr.key)));
             }
             (Job::Submit { .. }, _) => {}
+            // Never told (above).
             (Job::Close { .. }, _) => {}
             // Allowed or not, what it waits on is looked at again only after a while: what's
             // left to you stays until you answer it, and is noted as left, so a round that makes
@@ -1922,7 +1945,7 @@ mod tests {
                 Job::Send { pr, head, session, agent, .. } => format!("send {} {} by {agent} to {session}", pr.number, short(head)),
                 Job::Submit { pr, head, verdict, text, .. } => format!("{} {} {}{}", verdict.verb(), pr.number, short(head), text.as_deref().map(|t| format!(" saying {t:?}")).unwrap_or_default()),
                 Job::Allow { pr, session } => format!("allow {} in {session}", pr.number),
-                Job::Close { pr, session, .. } => format!("close {} {session}", pr.number),
+                Job::Close { key, session, .. } => format!("close {key} {session}"),
             })
             .collect()
     }
@@ -3571,21 +3594,38 @@ mod tests {
     }
 
     /// A review whose start named its session that never shows has what was started for it
-    /// closed as its round fails, once: Cursor's command line waiting to be signed in left a tab
-    /// a round (2026-12-01). One whose start named none is left, to be taken up should it show.
+    /// closed as its part ends, once, however it ends: Cursor's command line waiting to be signed
+    /// in left a tab a round (2026-12-01), and a push before the ten minutes were up left one too.
+    /// One whose start named none is left, to be taken up should it show.
     #[test]
     fn a_named_session_that_never_shows_has_its_start_closed_once() {
-        let mut r = Reviewer::default();
-        let jobs = r.due(&board(vec![pr(7, HEAD)], vec![]), &on(), NOW);
-        r.told(&jobs[0], Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        let asked = || {
+            let mut r = Reviewer::default();
+            let jobs = r.due(&board(vec![pr(7, HEAD)], vec![]), &on(), NOW);
+            r.told(&jobs[0], Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+            r
+        };
+        let mut r = asked();
         assert!(r.due(&board(vec![pr(7, HEAD)], vec![]), &on(), NOW + SHOW_MS).is_empty(), "still showing up");
         let jobs = r.due(&board(vec![pr(7, HEAD)], vec![]), &on(), NOW + SHOW_MS + 1);
-        assert_eq!(kinds(&jobs), [format!("close 7 {S}")]);
+        assert_eq!(kinds(&jobs), [format!("close o/r#7 {S}")]);
         assert!(matches!(&jobs[0], Job::Close { at: NOW, .. }));
         assert_eq!(r.store.prs["o/r#7"].rounds[0].note.as_deref(), Some("Its session is gone."));
         // It holds no place, and how it went changes nothing.
         r.told(&jobs[0], Went::Later, NOW + SHOW_MS + 2).unwrap();
         assert!(r.due(&board(vec![pr(7, HEAD)], vec![]), &on(), NOW + SHOW_MS + 3).is_empty());
+        // New commits it makes way for, before the ten minutes are up.
+        let mut r = asked();
+        assert_eq!(kinds(&r.due(&board(vec![pr(7, NEXT)], vec![]), &on(), NOW + 2)), [format!("close o/r#7 {S}")]);
+        assert_eq!(r.store.prs["o/r#7"].rounds[0].note.as_deref(), Some(MADE_WAY));
+        // Its PR no longer listed, given up on.
+        let mut r = asked();
+        assert_eq!(kinds(&r.due(&board(vec![], vec![]), &on(), NOW + STUCK_MS + 1)), [format!("close o/r#7 {S}")]);
+        assert_eq!(r.store.prs["o/r#7"].rounds[0].note.as_deref(), Some(STUCK));
+        // One that showed is reviewdone.rs's to end.
+        let mut r = asked();
+        assert!(r.due(&board(vec![pr(7, NEXT)], vec![session(Status::Idle, NOW - 1)]), &on(), NOW + 2).is_empty());
+        assert_eq!(r.store.prs["o/r#7"].rounds[0].note.as_deref(), Some(MADE_WAY));
         let mut r = Reviewer::default();
         let jobs = r.due(&board(vec![pr(7, HEAD)], vec![]), &on(), NOW);
         let pending = Pending { lane: "/r".into(), account: "codex".into(), at: NOW };
@@ -3752,10 +3792,11 @@ mod tests {
         assert_eq!(jobs.len(), 2);
         r.told(&jobs[0], Went::Started(vec![started(AUTO, "claude:claude:seven", NOW)]), NOW).unwrap();
         r.told(&jobs[1], Went::Started(vec![started(AUTO, "claude:claude:eight", NOW)]), NOW).unwrap();
-        // Both left the board, their sessions gone: they hold the two places until they're given up on.
+        // Both left the board, their sessions gone: they hold the two places until they're given
+        // up on, and what was started for them is closed then.
         let later = board(vec![pr(9, HEAD)], vec![]);
         assert!(r.due(&later, &on(), NOW + STUCK_MS).is_empty());
-        assert_eq!(kinds(&r.due(&later, &on(), NOW + STUCK_MS + 1)), ["review 9 1111111 since None by auto"]);
+        assert_eq!(kinds(&r.due(&later, &on(), NOW + STUCK_MS + 1)), ["review 9 1111111 since None by auto", "close o/r#7 claude:claude:seven", "close o/r#8 claude:claude:eight"]);
         for key in ["o/r#7", "o/r#8"] {
             let round = &r.store.prs[key].rounds[0];
             assert_eq!((round.stage, round.note.as_deref(), round.parts[0].state), (ReviewStage::Failed, Some(STUCK), PartState::Failed));

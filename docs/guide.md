@@ -1750,9 +1750,11 @@ that shows later, the PR still at that commit, is taken up all the same, and its
 posted. One that shows only once the PR has moved on, its round given up on, is still the PR's
 review, known by how its prompt opens: a helper of the PR (see *Helpers*), not a session of
 yours in Your turn. One whose harness is told its session's id as it starts (Claude Code, Cursor)
-and whose session hasn't shown in ten minutes isn't looked for again: its round ends, and the
-harness started for it is ended and its tab closed, since it can wait there for good at a screen
-of its own (its command line waiting to be signed in, say). A review's session isn't taken for
+and whose session hasn't shown in ten minutes isn't looked for again, and its round ends. However
+a review's part ends (that, new commits its round makes way for, another of your machines taking
+the commit, its PR no longer listed), the harness started for it is ended and its tab closed while
+its session isn't on the board, since it can wait there for good at a screen of its own (its
+command line waiting to be signed in, say). A review's session isn't taken for
 stopped until it has been seen at work on what it was
 asked, or ten minutes have passed: in its first seconds a session can read as ended before its
 harness shows the turn. One taken for stopped before it was ever seen at work is taken up the same
