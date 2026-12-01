@@ -107,9 +107,17 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* A comment shortened, or resolved, whose words can be selected as a whole one's can
+   (Markdown.css), all but its Show all. */
 .ca-prsaid-short {
   margin: 0;
   font: var(--type-meta);
   color: var(--ink-2);
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.ca-prsaid-short .ca-linkbtn {
+  -webkit-user-select: none;
+  user-select: none;
 }
