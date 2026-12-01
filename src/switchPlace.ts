@@ -1,0 +1,67 @@
+// Moving a running (or Codealong-hosted) session to another place on the same account and
+// session ID: out of Codealong into a terminal, background job or app, or from a terminal or
+// background job into Codealong (or another place). Pure rules shared by the composer's place
+// dropdown (SessionReply.tsx / SessionAgent.tsx `BoxPlace`) and the session's menu (menus.ts).
+
+import { shortOf } from './devices';
+import { closable, waitsInBackground, waitsOnYou } from './lanes';
+import { resumeAccount } from './start';
+import type { Session, StartAccount, StartPlace, Way } from './types';
+
+/** Where a running or Codealong-hosted session currently runs, as a `StartPlace`; null when it
+ *  isn't running or lives in its harness's desktop app (which Codealong can't close to move). */
+export function currentPlace(s: Pick<Session, 'hosted' | 'live' | 'surface' | 'attachCommand'>, way?: Way | null): StartPlace | null {
+  if (s.hosted) return 'codealong';
+  if (!s.live) return null;
+  if (s.attachCommand || way?.kind === 'background') return 'background';
+  return s.surface === 'cli' ? 'terminal' : null;
+}
+
+/** Whether a running or Codealong-hosted session can move where it runs from this Mac: hosted in
+ *  Codealong, or running in a local terminal / background job that Codealong can close. */
+export function canSwitchPlace(s: Session, way?: Way | null): boolean {
+  if (shortOf(s.key) || s.visitor || s.movedTo) return false;
+  if (s.hosted) return true;
+  if (!closable(s)) return false;
+  return currentPlace(s, way) !== null;
+}
+
+export interface PlaceSwitch {
+  /** Where it runs right now. */
+  current: StartPlace;
+  /** Every place its account can resume a session in, including `current`. */
+  places: StartAccount['places'];
+  /** Why switching is blocked right now, as a sentence ends (`once its turn ends`), or null when
+   *  it can move immediately. */
+  busy: string | null;
+}
+
+/** Places a running or hosted session can move between, or null when it can't switch from here or
+ *  has no other place to move to. */
+export function switchPlacesFor(s: Session, account: StartAccount | undefined, way?: Way | null): PlaceSwitch | null {
+  if (!account || !canSwitchPlace(s, way)) return null;
+  const current = currentPlace(s, way);
+  if (!current) return null;
+  const places = resumeAccount(account).places;
+  if (!places.some((p) => p.place !== current)) return null;
+  const busy = s.live && !waitsInBackground(s) && (s.status === 'working' || !!s.stalledSince) ? 'once its turn ends' : waitsOnYou(s) ? 'once you’ve answered it' : null;
+  return { current, places, busy };
+}
+
+/** What a place option says under its name in the place switcher dropdown. */
+export function switchPlaceNote(place: StartPlace, behind: boolean, isCurrent: boolean, busy: string | null): string {
+  if (isCurrent) return 'Running here now';
+  if (busy) return busy.charAt(0).toUpperCase() + busy.slice(1);
+  switch (place) {
+    case 'codealong':
+      return 'Closes it there and runs it in Codealong';
+    case 'terminal':
+      return 'Moves it to a new terminal tab';
+    case 'background':
+      return behind ? 'Moves it to a tab behind your windows' : 'Moves it to the background; attach any time';
+    case 'claude-app':
+      return 'Moves it to the Claude app';
+    case 'codex-app':
+      return 'Moves it to the Codex app';
+  }
+}

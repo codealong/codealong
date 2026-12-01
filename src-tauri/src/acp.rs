@@ -32,10 +32,12 @@ use std::time::Duration;
 
 mod forms;
 mod handover;
+mod release;
 mod start_mode;
 mod steer;
 pub use handover::{any_running, hand_over, take_over, Handed};
 pub use forms::answer_saying;
+pub use release::{can_release, release};
 use start_mode::start_mode;
 pub use steer::steer;
 

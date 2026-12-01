@@ -402,6 +402,12 @@ calls! {
         actions::run(&c.engine, &c.peers, api::SESSION_RESUME, &key, actions::params::Resume { resume, prompt: prompt.unwrap_or_default(), ..Default::default() })
     }
 
+    /// Moves a session to another place (`start::switch_place`): releasing Codealong or closing
+    /// its terminal/background job and resuming it at `place`.
+    fn switch_session_place(c, key: String, place: start::Place) -> Result<Value, String> {
+        actions::run(&c.engine, &c.peers, actions::SWITCH_PLACE, &key, actions::params::Place { place })
+    }
+
     /// Switches a running session to another of its account's models, for that session alone.
     fn switch_session_model(c, key: String, model: String) -> Result<Value, String> {
         actions::run(&c.engine, &c.peers, api::SESSION_MODEL, &key, actions::params::Model { model, ..Default::default() })

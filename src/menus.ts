@@ -11,7 +11,7 @@
 // back where GitHub refuses the merge) is here.
 
 import { useEffect, useState } from 'react';
-import { chromeProfiles, closeSession, desktopPins, expandAttachments, forkSession, getAccounts, inPreview, moveSession, moveSessionTo, onDesktopPins, openInChrome, openUrl, ownSessions, pinToDesktop, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, setPrNudge, setPrPrimary, setReusable, showQuick, unpinFromDesktop, type MergeDone, type MoveOptions, NONE_CHOSEN, type HelpersChosen } from './api';
+import { chromeProfiles, closeSession, desktopPins, expandAttachments, forkSession, getAccounts, inPreview, moveSession, moveSessionTo, onDesktopPins, openInChrome, openUrl, ownSessions, pinToDesktop, resumeSession, sessionCancel, sessionWindow, signIn, stopListening, switchSessionPlace, setPrNudge, setPrPrimary, setReusable, showQuick, unpinFromDesktop, type MergeDone, type MoveOptions, NONE_CHOSEN, type HelpersChosen } from './api';
 import { moveSubmenuLabel, moveTargetsFor, type MoveFollow, type MoveTarget } from './handoff';
 import { archiveAhead, asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead, sendAhead, sentWorthSaying, snoozeAhead, unreadAhead } from './ahead';
 import { copyText } from './clipboard';
@@ -26,6 +26,7 @@ import { asideable, closable, endedOnApiError, endedSignedOut, exitsItsOwnWay, s
 import { chordPressed, QUEUE_CHORDS, type Key } from './queue';
 import { reviewsSnoozeMenu, SNOOZE_CHORDS, snoozeChordIndex, snoozeChorded as timeChorded, snoozeMenu, suggestedSnooze } from './snooze';
 import { rememberResumed, resumeAccount, resumedIn } from './start';
+import { switchPlacesFor } from './switchPlace';
 import { accountOf, startAccountsNow } from './startAccounts';
 import { reviewChange, STATUSES, STATUS_WORD, todosPrompt, waitingChange, type TodoOp } from './todos';
 import type { AccountInfo, ChromeProfile, DesktopPinned, Label, Lane, PathKind, Pr, PrItem, Profile, Schedule, Session, StartAccount, StartPlace, Started, Todo } from './types';
@@ -373,6 +374,8 @@ export interface SessionActions {
   /** A session on this Mac that isn't running: each place its account's sessions go on in, on
    *  the account's own model (its box picks another). */
   resume?: MenuGroup;
+  /** Moves a running or Codealong-hosted session to another place (terminal, Codealong, etc.). */
+  runIn?: MenuGroup;
   /** A new terminal in its folder, on this Mac (⌃`): `ownTerminal` where the session has terminals
    *  of Codealong's own, else the terminal app's, which the menu has as the first of `folder`. */
   terminal?: MenuAction;
@@ -576,6 +579,15 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
         report.info(sent.message);
       })
       .catch((e: unknown) => report.error(errorText(e)));
+  const placeSwitch = here ? switchPlacesFor(s, accountOf(startAccountsNow(), s)) : null;
+  const runInTo = placeSwitch ? placeSwitch.places.filter((p) => p.place !== placeSwitch.current) : [];
+  const runIn = (to: StartAccount['places'][number]) =>
+    busy(`Moving ${s.title} to ${to.label}…`, switchSessionPlace(s.key, to.place))
+      .then((sent) => {
+        rememberResumed(s.account, to.place);
+        report.info(sent.message);
+      })
+      .catch((e: unknown) => report.error(errorText(e)));
   // Only a session Codealong can close and open again in a terminal moves: not an app's, nor one
   // Codealong runs itself.
   const movesFolders = movable && !!s.resumeCommand && MOVES_FOLDERS.includes(s.harness) && s.surface === 'cli' && !s.hosted && !s.visitor;
@@ -655,6 +667,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // One on another device opens on its own Mac (peerfeed.rs `shareable`): Open in main window reads it.
     open: s.openTarget ? { label: openLabel(lane, s, can.terminal), run: () => can.open(lane, s.openTarget) } : undefined,
     resume: resumeTo.length > 1 ? { label: cutOff ? 'Carry on in' : 'Resume in', items: resumeTo.map((to) => ({ label: to.label, run: () => void resume(to) })) } : undefined,
+    runIn: runInTo.length > 0 ? { label: 'Run in', items: runInTo.map((to) => ({ label: to.label, enabled: !placeSwitch?.busy, run: () => void runIn(to) })) } : undefined,
     terminal: ownTerminal ?? (opensInEditor(lane) ? { label: `Open folder in ${can.terminal}`, run: () => can.open(lane, terminalTarget(s.key)) } : undefined),
     folder: can.editors && opensInEditor(lane) ? item(folderMenu(can.editors.apps, can.editors.icons, (id) => can.open(lane, id), { name: can.terminal, key: s.key, accelerator: can.keys && !ownTerminal ? CHORDS.terminal : undefined })) : undefined,
     ownTerminal,
@@ -866,7 +879,7 @@ const SESSION_MENU = [
   // An orchestrator's own (orchestrators.ts): first, since they're what its session is for. Its
   // Turn off is in Mark as done's place, with its key.
   ['look', 'fresh'],
-  ['open', 'resume', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
+  ['open', 'resume', 'runIn', 'folder', 'ownTerminal', 'pr', 'chrome', 'reveal', 'window', 'reply', 'newSession', 'fork', 'move', 'moveFolder'],
   ['todos', 'boards', 'labels', 'related'],
   ['stop', 'listen', 'rename', 'seen', 'unread', 'pin', 'desktop', 'raise', 'snooze', 'quiet', 'own', 'close', 'done', 'mergeDone', 'archive'],
   ['copyId', 'copyResume'],

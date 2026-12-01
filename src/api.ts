@@ -1367,6 +1367,13 @@ export async function resumeSession(key: string, resume: ResumeIn, prompt = ''):
   return invoke<Sent>('resume_session', { key, resume, prompt });
 }
 
+/** Moves a session to another place (start.rs `switch_place`): releasing it from Codealong or
+ *  closing its terminal/background job and resuming the same session ID at `place`. */
+export async function switchSessionPlace(key: string, place: StartPlace): Promise<Sent> {
+  if (!inTauri) return { message: 'Moved.', opened: false };
+  return invoke<Sent>('switch_session_place', { key, place });
+}
+
 /** Switches a running session to `model`, one of its account's, for that session alone
  *  (send.rs `switch_model`). Says what happened. */
 export async function switchSessionModel(key: string, model: string): Promise<string> {

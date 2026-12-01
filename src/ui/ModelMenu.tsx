@@ -19,7 +19,7 @@ const MENU_MARGIN = 12;
 export type MenuFoot = ReactNode | ((close: () => void) => ReactNode);
 
 /** A box menu's classes, and its chip's, by what it picks. */
-const BOX_MENU = { model: ['ca-modelmenu', 'ca-modelmenu-chip'], mode: ['ca-modemenu', 'ca-modemenu-chip'], place: ['ca-modemenu', 'ca-modemenu-chip'] } as const;
+const BOX_MENU = { model: ['ca-modelmenu', 'ca-modelmenu-chip'], mode: ['ca-modemenu', 'ca-modemenu-chip'], place: ['ca-boxplace ca-modemenu', 'ca-modemenu-chip'] } as const;
 
 interface BoxMenuProps {
   kind: keyof typeof BOX_MENU;

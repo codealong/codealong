@@ -21,6 +21,7 @@
 import { HARNESS_WORD } from '../harness';
 import type { AccountMoves } from '../menus';
 import { agentId, agentOptions, agentOptionWords, effortStep, modelName, parseAgent, placeNote, placeTakesModel, resumeAccount, takesModel, withResumePlace, type ChosenStart, type ResumePicks } from '../start';
+import { switchPlaceNote } from '../switchPlace';
 import type { Session, StartAccount, StartPlace } from '../types';
 import { AgentFoot, type PlaceRow } from './AgentMenu';
 import { BoxMenu } from './ModelMenu';
@@ -229,13 +230,40 @@ export function SessionAgent({ session: s, account, accounts = [], live, resume,
 /** Where a session runs, or goes on, at the left of its box's foot. One that isn't running, whose
  *  account offers more than one place to go on in (`pick`, `resuming`), opens them from there, as
  *  a running one's mode does (ModeLabel.tsx `ModeMenu`): the same pick as its agent menu's Runs in
- *  row. So does a new session's, before it's sent (NewSession.tsx). */
-export function BoxPlace({ icon, label, title, pick, onDone }: { icon: string; label: string; title: string; pick?: Pick<PlaceRow, 'places' | 'value' | 'onPick' | 'resuming'> | null; onDone?: () => void }) {
+ *  row. A running or Codealong-hosted session (`switching`) opens the same menu to move where it
+ *  runs immediately. So does a new session's, before it's sent (NewSession.tsx). */
+export function BoxPlace({
+  icon,
+  label,
+  title,
+  pick,
+  onDone,
+}: {
+  icon: string;
+  label: string;
+  title: string;
+  pick?: (Pick<PlaceRow, 'places' | 'value' | 'onPick' | 'resuming'> & { switching?: boolean; busy?: string | null; disabled?: boolean }) | null;
+  onDone?: () => void;
+}) {
   if (pick && pick.places.length > 1) {
     const options: PickerOption[] = pick.places.map((p) => {
-      const note = placeNote(p.place, p.behind, pick.resuming);
-      return { id: p.place, text: `${p.label} ${note}`, label: p.label, detail: note, lead: <span className="ca-picker-check">{p.place === pick.value ? <Icon name="check" size={14} /> : null}</span> };
+      const current = p.place === pick.value;
+      const note = pick.switching ? switchPlaceNote(p.place, !!p.behind, current, pick.busy ?? null) : placeNote(p.place, p.behind, pick.resuming);
+      return {
+        id: p.place,
+        text: `${p.label} ${note}`,
+        label: p.label,
+        detail: note,
+        lead: <span className="ca-picker-check">{current ? <Icon name="check" size={14} /> : null}</span>,
+        disabled: pick.switching && !current && (!!pick.busy || !!pick.disabled),
+        title: pick.switching && !current && pick.busy ? sentence(pick.busy) : undefined,
+      };
     });
+    const chipTitle = pick.switching
+      ? pick.busy
+        ? `${title}. You can move where it runs ${pick.busy}`
+        : `${title}. Switch where it runs`
+      : `${title}. Pick where it ${pick.resuming ? 'goes on' : 'starts'}`;
     return (
       <BoxMenu
         kind="place"
@@ -244,9 +272,13 @@ export function BoxPlace({ icon, label, title, pick, onDone }: { icon: string; l
         icon={icon}
         iconSize={12}
         label={label}
-        title={`${title}. Pick where it ${pick.resuming ? 'goes on' : 'starts'}`}
+        title={chipTitle}
+        disabled={pick.disabled}
         placeholder="Runs in"
-        onPick={(id) => pick.onPick(id as StartPlace)}
+        onPick={(id) => {
+          if (pick.switching && id === pick.value) return;
+          pick.onPick(id as StartPlace);
+        }}
         onDone={() => onDone?.()}
       />
     );

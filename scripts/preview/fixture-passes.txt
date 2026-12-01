@@ -357,6 +357,7 @@ scripts/preview.sh peek '' scripts/preview/panel-peek-check.js
 scripts/preview.sh peek '' scripts/preview/remote-model-check.js
 scripts/preview.sh peek '' scripts/preview/rename-check.js
 scripts/preview.sh peek '' scripts/preview/resume-check.js
+scripts/preview.sh peek '' scripts/preview/place-switch-check.js
 scripts/preview.sh peek '' scripts/preview/session-model-check.js
 scripts/preview.sh peek '' scripts/preview/shows-session-check.js
 scripts/preview.sh peek '' scripts/preview/side-image-check.js
