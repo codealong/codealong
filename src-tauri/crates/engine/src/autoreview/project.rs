@@ -61,8 +61,6 @@ pub fn to_come(store: &Store, behind: impl Fn(&str) -> Option<String>) -> HashSe
         .collect()
 }
 
-pub use own::nest_own;
-
 /// Whether session `from` is the automatic review of a PR of yours that goes back to session `to`
 /// (`origin`), with `[reviews.own] send` on for the PR's repo. What it says to that session is
 /// about the work the session is handed its review of anyway, most often an answer to what the
