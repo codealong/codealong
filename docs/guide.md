@@ -1752,7 +1752,8 @@ review, known by how its prompt opens: a helper of the PR (see *Helpers*), not a
 yours in Your turn. One whose harness is told its session's id as it starts (Claude Code, Cursor)
 and whose session hasn't shown in ten minutes isn't looked for again, and its round ends. However
 a review's part ends (that, new commits its round makes way for, another of your machines taking
-the commit, its PR no longer listed), the harness started for it is ended and its tab closed while
+the commit, its PR no longer listed, Review with… taking its place), the harness started for it is
+ended and its tab closed while
 its session isn't on the board, since it can wait there for good at a screen of its own (its
 command line waiting to be signed in, say). A review's session isn't taken for
 stopped until it has been seen at work on what it was

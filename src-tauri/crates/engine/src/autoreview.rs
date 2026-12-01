@@ -65,8 +65,9 @@
 //! nothing looks for it again. Its harness can wait there for good at a screen of its own: Cursor's
 //! command line waiting to be signed in left one tab a round, 71 of them in a day (2026-12-01). So
 //! a part whose start named its session ends, however it ends (that, new commits its round makes
-//! way for, another machine taking the commit, its PR no longer listed), with what was started for
-//! it ended and its tab closed while its session isn't on the board (`Reviewer::closes`).
+//! way for, another machine taking the commit, its PR no longer listed, a review asked for by hand
+//! taking its place), with what was started for it ended and its tab closed while its session
+//! isn't on the board (`Reviewer::closes`).
 //!
 //! A few rounds run at once at most; one whose session waits on you doesn't hold a place, nor one
 //! whose reviewer has written nothing for twenty minutes (`SILENT_MS`), which goes on all the same.
@@ -904,6 +905,9 @@ pub struct Reviewer {
     /// Tries that failed in a row, by key: posts, sends and submits, and starts that couldn't
     /// reach GitHub (`Went::Unreachable`). A PR has one job at a time, so one count serves them.
     post_failures: HashMap<String, u32>,
+    /// Parts a round ended outside `due` had under way (`clear_for_hand`), as `parts_under_way`
+    /// has them, for the next `due` to close (`closes`). Not kept.
+    ended: Vec<(String, i64, usize)>,
 }
 
 /// Whether Codealong reviews a PR: it's open, it asks for your review, it isn't yours, and it's
@@ -1247,6 +1251,12 @@ fn found(board: &Board, p: &Pending, pr: &PrItem, asked: &HashSet<String>) -> Op
     first_naming(board.lanes.iter().filter(same_repo).flat_map(|l| &l.sessions).filter(matches), pr, p.at)
 }
 
+/// Round `r` of PR `key`'s parts under way, each as its PR's key, when its round began and where
+/// it is in it (`Reviewer::parts_under_way`).
+fn reviewing_in(key: &str, r: &Round) -> Vec<(String, i64, usize)> {
+    r.parts.iter().enumerate().filter(|(_, p)| p.reviewing()).map(|(i, _)| (key.to_string(), r.at, i)).collect()
+}
+
 /// Whether a reviewer's session waits on you to allow something, which is offered to its harness
 /// first (`Job::Allow`), rather than having ended its turn on a question (`Session::asks`).
 fn waits_to_be_allowed(s: &Session) -> bool {
@@ -1363,11 +1373,14 @@ impl Reviewer {
         // automatic rounds whose PR has ended so reviewdone doesn't hold their sessions.
         let settings = &board.repo_settings;
         if !(settings.reviews_on(cfg) || self.store.prs.values().any(|t| t.rounds.last().is_some_and(|r| r.by_hand || r.stage == ReviewStage::Reviewing))) || board.github_login.is_none() {
-            return Vec::new();
+            // What a round ended by hand had started is closed all the same.
+            let ended = std::mem::take(&mut self.ended);
+            return self.closes(board, &ended);
         }
         let on_for = |pr: Option<&PrItem>| pr.map_or(cfg.auto || cfg.own.auto, |p| on(&settings.reviews(cfg, p)));
         let mut changed = false;
-        let under_way = self.parts_under_way();
+        let mut under_way = self.parts_under_way();
+        under_way.append(&mut self.ended);
         let listed: HashMap<String, &PrItem> = board.prs.iter().map(|p| (pr_key(&p.key), p)).collect();
         // Sessions from starts that didn't name them, once they show; one that doesn't in time
         // fails its part, and its round is taken up again should it show later (`take_up`). And
@@ -1532,7 +1545,7 @@ impl Reviewer {
 
     /// The parts under way, each as its PR's key, when its round began and where it is in it.
     fn parts_under_way(&self) -> Vec<(String, i64, usize)> {
-        let under_way = |(key, t): (&String, &Tracked)| t.rounds.last().filter(|r| r.stage == ReviewStage::Reviewing).map(|r| r.parts.iter().enumerate().filter(|(_, p)| p.reviewing()).map(|(i, _)| (key.clone(), r.at, i)).collect::<Vec<_>>());
+        let under_way = |(key, t): (&String, &Tracked)| t.rounds.last().filter(|r| r.stage == ReviewStage::Reviewing).map(|r| reviewing_in(key, r));
         self.store.prs.iter().filter_map(under_way).flatten().collect()
     }
 
@@ -1561,6 +1574,8 @@ impl Reviewer {
             return Err("A review of it is under way: its card says how that goes.".into());
         }
         if let Some(x) = last {
+            // What was started for them is closed as it would be had `due` ended it.
+            self.ended.extend(reviewing_in(key, x));
             end(x, ReviewStage::Failed, Some("Automatic reviews were turned off before it was done.".into()), now);
         }
         Ok(())
@@ -2612,6 +2627,9 @@ mod tests {
         assert_eq!(r.clear_for_hand("o/r#7", false, NOW + 62_000), Ok(()));
         let ended = &r.store.prs["o/r#7"].rounds[0];
         assert_eq!((ended.stage, ended.note.as_deref()), (ReviewStage::Failed, Some("Automatic reviews were turned off before it was done.")));
+        // What was started for it is closed by the next look, its session not on the board.
+        assert_eq!(kinds(&r.due(&board(vec![pr(7, HEAD)], vec![]), &off, NOW + 62_500)), [format!("close o/r#7 {S}")]);
+        assert!(r.due(&board(vec![pr(7, HEAD)], vec![]), &off, NOW + 62_600).is_empty(), "once");
         let hand = Job::Review { pr: pr(7, HEAD), head: HEAD.into(), since: None, seat: named_seat("claude", "", "", None), by_hand: true };
         r.told(&hand, Went::Started(vec![started("claude", S, NOW + 63_000)]), NOW + 63_000).unwrap();
         assert!(r.clear_for_hand("o/r#7", false, NOW + 64_000).is_err(), "one asked for by hand goes on");
