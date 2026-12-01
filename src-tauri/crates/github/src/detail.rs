@@ -274,7 +274,7 @@ pub(super) fn file_of(f: &Value) -> PrFile {
 /// detail they were made from. `detail`'s requests and the diff go in parallel. A diff GitHub
 /// won't give whole (it refuses very large ones) is made of the files' own diffs, which leave out
 /// the largest files, and the Markdown says so.
-pub fn for_reading(pr: &crate::model::PrItem) -> Result<(String, String, PrDetail)> {
+pub fn for_reading(pr: &codealong_model::PrItem) -> Result<(String, String, PrDetail)> {
     let (detail, diff) = std::thread::scope(|scope| {
         let diff = scope.spawn(|| pr_diff(&pr.repo_slug, pr.number));
         (detail(&pr.repo_slug, pr.number), diff.join())
@@ -356,7 +356,7 @@ pub fn pr_diff(slug: &str, number: u64) -> Result<String> {
 
 /// A PR as Markdown, for a conversation about it to read (`for_reading`). `whole`: its diff is
 /// all there, not only the files GitHub showed a diff for.
-pub fn reading_md(pr: &crate::model::PrItem, d: &PrDetail, whole: bool) -> String {
+pub fn reading_md(pr: &codealong_model::PrItem, d: &PrDetail, whole: bool) -> String {
     let mut md = format!("# #{} {}\n\n{} · by {} · {} into {} · {}\n", pr.number, pr.title, pr.repo_slug, pr.author.as_deref().unwrap_or("someone"), pr.head, pr.base.as_deref().unwrap_or("its base"), pr.url);
     md += &format!("\n## Description\n\n{}\n", if d.body.trim().is_empty() { "None." } else { d.body.trim() });
     if !d.reviews.is_empty() || !d.requested.is_empty() {

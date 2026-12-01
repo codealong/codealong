@@ -14,14 +14,15 @@ doctest = false
 [features]
 # Enabled in dependent workspace crates' [dev-dependencies] so test isolation guards stay active
 # when those crates run `cargo test`.
-in-tests = ["codealong-sys/in-tests", "codealong-terminals/in-tests"]
+in-tests = ["codealong-sys/in-tests", "codealong-github/in-tests", "codealong-terminals/in-tests"]
 # Derives `ts_rs::TS` on wire types for the desktop app's generated TypeScript checks.
-ts-bindings = ["dep:ts-rs", "codealong-model/ts-bindings", "codealong-peer/ts-bindings", "codealong-terminals/ts-bindings", "codealong-vt/ts-bindings"]
+ts-bindings = ["dep:ts-rs", "codealong-model/ts-bindings", "codealong-github/ts-bindings", "codealong-peer/ts-bindings", "codealong-terminals/ts-bindings", "codealong-vt/ts-bindings"]
 
 [dependencies]
 aho-corasick = "1"
 anyhow = "1"
 clap = { version = "4", features = ["derive", "wrap_help"] }
+codealong-github = { path = "../github" }
 codealong-model = { path = "../model" }
 codealong-peer = { path = "../../peer" }
 codealong-sys = { path = "../sys" }

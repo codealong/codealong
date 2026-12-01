@@ -2,6 +2,9 @@
 //! search for the PRs that wait on your review wherever they are. Uses your existing `gh`
 //! sign-in; Codealong never handles a GitHub token itself.
 
+// Recompile whenever another checkout builds into the shared target dir.
+const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
+
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -9,18 +12,30 @@ use std::time::{Duration, SystemTime};
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
-use crate::model::{Checks, Harness, LastReview, LastReviewState, Merge, PrLabel, PrState, StaleApproval};
-use crate::procs;
-use crate::util::{now_ms, parse_rfc3339_ms};
+use codealong_model::{Checks, Harness, LastReview, LastReviewState, Merge, PrLabel, PrState, StaleApproval};
+use codealong_sys::procs;
+use codealong_sys::util::{now_ms, parse_rfc3339_ms};
 
 mod detail;
 mod poll;
+pub mod prmerge;
 mod reviews;
 
-pub use detail::{changes_since, detail, for_reading, pr_diff, since, PrComment, PrDetail, Since};
-#[cfg(test)]
-pub use detail::{parse_detail, PrReview};
-pub use poll::{busy, poll, read_once, Answer, Ask, Glance, Points, Stamp, REQUESTED, RESERVE};
+/// Matches a commit trailer or `Generated with …` line to a harness; supplied by `harness` so
+/// `codealong-github` carries no harness-specific matching rules.
+pub type AuthorMatcher = fn(&str, bool) -> Option<Harness>;
+
+/// Extracts `owner/name#number` from a GitHub pull request URL.
+pub fn pr_key_from_url(url: &str) -> Option<String> {
+    let rest = &url[url.find("github.com/")? + "github.com/".len()..];
+    let mut parts = rest.splitn(4, '/');
+    let (owner, name, pull, tail) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let number: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+    (pull == "pull" && !owner.is_empty() && !name.is_empty() && !number.is_empty()).then(|| format!("{owner}/{name}#{number}"))
+}
+
+pub use detail::{changes_since, detail, for_reading, parse_detail, pr_diff, since, PrComment, PrDetail, PrReview, Since};
+pub use poll::{busy, poll_with, read_once_with, Answer, Ask, Glance, Points, Stamp, REQUESTED, RESERVE};
 pub use reviews::{add_to_draft, comment, draft_review, drop_draft_comment, edit_draft, edit_draft_comment, pending_review, request_review, review, review_with, your_review, Draft, LineComment, PendingReview, Reviewed, Verdict, YourReview, REVIEW_MARK};
 use poll::saved_dir;
 #[cfg(test)]
@@ -443,12 +458,12 @@ const UNREACHABLE: &[&str] = &["error connecting to", "timed out after", "HTTP 5
 /// (`util::GO_CONNECTION_LOST`). What's tried again later rather than given up on. `said` is the
 /// error as `util::words` has it, lines and all.
 pub fn unreachable(said: &str) -> bool {
-    UNREACHABLE.iter().any(|w| said.contains(w)) || said.lines().any(|l| crate::util::GO_CONNECTION_LOST.iter().any(|w| l.trim_end().ends_with(w)))
+    UNREACHABLE.iter().any(|w| said.contains(w)) || said.lines().any(|l| codealong_sys::util::GO_CONNECTION_LOST.iter().any(|w| l.trim_end().ends_with(w)))
 }
 
 /// One PR, as the board reads PRs, for a link to one the board doesn't list; and who `gh` is
 /// signed in as.
-pub fn one(slug: &str, number: u64) -> Result<(PrRaw, Option<String>)> {
+pub fn one_with(slug: &str, number: u64, match_author: AuthorMatcher) -> Result<(PrRaw, Option<String>)> {
     let (owner, name) = slug.split_once('/').ok_or_else(|| anyhow!("bad repo {slug}"))?;
     let args = [format!("query={ONE_QUERY}{PR_FIELDS}{ASKED_FIELDS}"), format!("owner={owner}"), format!("name={name}"), format!("number={number}")];
     // Said where the link is, in a sentence of its own: nothing here is a notice.
@@ -458,7 +473,7 @@ pub fn one(slug: &str, number: u64) -> Result<(PrRaw, Option<String>)> {
         _ if e.to_string().contains("Could not resolve") => anyhow!("GitHub has no PR #{number} in {slug} that you can see."),
         _ => anyhow!("GitHub didn't answer for {slug}#{number}."),
     })?;
-    parse_one(&out)
+    parse_one_with(&out, match_author)
 }
 
 const ONE_QUERY: &str = r#"
@@ -468,17 +483,17 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 "#;
 
-pub fn parse_one(json: &str) -> Result<(PrRaw, Option<String>)> {
+pub fn parse_one_with(json: &str, match_author: AuthorMatcher) -> Result<(PrRaw, Option<String>)> {
     let v: Value = serde_json::from_str(json)?;
     let n = v.pointer("/data/repository/pullRequest").filter(|n| !n.is_null()).ok_or_else(|| anyhow!("GitHub didn't return the PR"))?;
     let login = v.pointer("/data/viewer/login").and_then(Value::as_str);
-    let pr = parse_alone(n, login).ok_or_else(|| anyhow!("GitHub's answer for the PR didn't read"))?;
+    let pr = parse_alone(n, login, match_author).ok_or_else(|| anyhow!("GitHub's answer for the PR didn't read"))?;
     Ok((pr, login.map(String::from)))
 }
 
 /// A PR asked for by its number (`...pr mergeStateStatus ...asked`) rather than among its repo's.
-fn parse_alone(n: &Value, login: Option<&str>) -> Option<PrRaw> {
-    let mut pr = parse_pr(n)?;
+fn parse_alone(n: &Value, login: Option<&str>, match_author: AuthorMatcher) -> Option<PrRaw> {
+    let mut pr = parse_pr(n, match_author)?;
     // As on the board, where it's asked only of open PRs. Without the review search, a request
     // to a team you're on isn't counted as yours, but the team is among those asked.
     if pr.state.is_open() {
@@ -564,7 +579,7 @@ fn fetch_made_group(keys: &[String]) -> std::result::Result<Value, Failure> {
 /// The PRs `fetch_made_text` read, each under its repo as it was asked for: the name the session's
 /// records and a project's remote know it by, which GitHub's link spells as it is now. The link's
 /// spelling is kept where it's the same name in another case.
-pub fn parse_made(json: &str) -> Result<Made> {
+pub fn parse_made_with(json: &str, match_author: AuthorMatcher) -> Result<Made> {
     let v: Value = serde_json::from_str(json)?;
     let data = v.get("data").and_then(Value::as_object).ok_or_else(|| anyhow!("no data in response"))?;
     let asked: Vec<&str> = v.get("asked").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
@@ -573,8 +588,8 @@ pub fn parse_made(json: &str) -> Result<Made> {
         .iter()
         .filter_map(|(alias, repo)| {
             let i: usize = alias.strip_prefix('m')?.parse().ok()?;
-            let pr = parse_alone(repo.get("pullRequest").filter(|n| !n.is_null())?, login)?;
-            let linked = crate::prlinks::from_url(&pr.url)?;
+            let pr = parse_alone(repo.get("pullRequest").filter(|n| !n.is_null())?, login, match_author)?;
+            let linked = pr_key_from_url(&pr.url)?;
             let (now, _) = linked.split_once('#')?;
             let slug = match asked.get(i).and_then(|key| key.split_once('#')) {
                 Some((was, _)) if !was.eq_ignore_ascii_case(now) => was,
@@ -633,7 +648,7 @@ pub fn kept_heads(file: &Path) -> HashMap<String, Head> {
 /// Keeps `heads` in `file`, in one step, readable only by you: it names private repos' PRs.
 pub fn keep_heads(file: &Path, heads: &HashMap<String, Head>) {
     if let Ok(text) = serde_json::to_string(heads) {
-        let _ = crate::store::write_private(file, text);
+        let _ = codealong_sys::store::write_private(file, text);
     }
 }
 
@@ -718,7 +733,7 @@ fn parse_heads(json: &str, slug: &str, heads: &[String]) -> Option<Vec<(String, 
     )
 }
 
-pub fn parse(json: &str) -> Result<RepoPrs> {
+pub fn parse_with(json: &str, match_author: AuthorMatcher) -> Result<RepoPrs> {
     let v: Value = serde_json::from_str(json)?;
     let repo = v.pointer("/data/repository").ok_or_else(|| anyhow!("no repository in response"))?;
     let requested: std::collections::HashSet<u64> = v
@@ -733,7 +748,7 @@ pub fn parse(json: &str) -> Result<RepoPrs> {
     for key in ["open", "done"] {
         let Some(nodes) = repo.pointer(&format!("/{key}/nodes")).and_then(Value::as_array) else { continue };
         for n in nodes {
-            if let Some(mut pr) = parse_pr(n) {
+            if let Some(mut pr) = parse_pr(n, match_author) {
                 pr.review_requested = pr.state.is_open() && asked_of(n, login, requested.contains(&pr.number));
                 pr.requested_by = pr.review_requested.then(|| asker_of(n, login)).flatten();
                 pr.requested_at = pr.review_requested.then(|| asked_at(n, login)).flatten();
@@ -761,7 +776,7 @@ pub fn parse(json: &str) -> Result<RepoPrs> {
 /// you've reviewed, which the PR's own requests settle (`asked_of`), and the assignments' lists
 /// every PR of someone else's you're assigned to, of which only those assigned since your latest
 /// review wait on it (`assigned_review`). One that both list is the requests'.
-pub fn parse_requested(json: &str) -> Result<Requested> {
+pub fn parse_requested_with(json: &str, match_author: AuthorMatcher) -> Result<Requested> {
     let v: Value = serde_json::from_str(json)?;
     let nodes = v.pointer("/data/search/nodes").and_then(Value::as_array).ok_or_else(|| anyhow!("no search in response"))?;
     let assigned = v.pointer("/data/assigned/nodes").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
@@ -769,7 +784,7 @@ pub fn parse_requested(json: &str) -> Result<Requested> {
     // `found`: the requests' search lists it, which says a team you're on was asked.
     let read = |n: &Value, found: bool| -> Option<(String, PrRaw)> {
         let slug = n.pointer("/repository/nameWithOwner").and_then(Value::as_str)?;
-        let mut pr = parse_pr(n)?;
+        let mut pr = parse_pr(n, match_author)?;
         pr.review_requested = pr.state.is_open() && asked_of(n, login, found);
         pr.requested_by = asker_of(n, login);
         pr.requested_at = asked_at(n, login);
@@ -870,7 +885,7 @@ fn assigned_of(n: &Value, login: Option<&str>) -> Option<Assigned> {
     (last.get("__typename").and_then(Value::as_str) == Some("AssignedEvent")).then(|| Assigned { by: by.to_string(), at })
 }
 
-fn parse_pr(n: &Value) -> Option<PrRaw> {
+fn parse_pr(n: &Value, match_author: AuthorMatcher) -> Option<PrRaw> {
     let s = |k: &str| n.get(k).and_then(Value::as_str);
     let ts = |k: &str| s(k).and_then(parse_rfc3339_ms);
     let state = match (s("state")?, n.get("isDraft").and_then(Value::as_bool).unwrap_or(false), s("reviewDecision")) {
@@ -887,7 +902,7 @@ fn parse_pr(n: &Value) -> Option<PrRaw> {
         .cloned()
         .unwrap_or_default();
     let commit_msg = n.pointer("/commits/nodes/0/commit/message").and_then(Value::as_str);
-    let authored_by = commit_msg.and_then(authored_by).or_else(|| s("body").and_then(authored_by));
+    let authored_by = commit_msg.and_then(|t| authored_by_with(t, match_author)).or_else(|| s("body").and_then(|t| authored_by_with(t, match_author)));
     Some(PrRaw {
         number: n.get("number")?.as_u64()?,
         title: s("title")?.to_string(),
@@ -895,7 +910,7 @@ fn parse_pr(n: &Value) -> Option<PrRaw> {
         state,
         head_ref: s("headRefName")?.to_string(),
         head_owner: n.pointer("/headRepositoryOwner/login").and_then(Value::as_str).map(String::from),
-        writes: n.pointer("/baseRepository/viewerPermission").and_then(Value::as_str).map(|p| crate::prmerge::writes(Some(p))),
+        writes: n.pointer("/baseRepository/viewerPermission").and_then(Value::as_str).map(|p| prmerge::writes(Some(p))),
         merging: n.get("isInMergeQueue").and_then(Value::as_bool).unwrap_or(false) || n.get("autoMergeRequest").is_some_and(|a| !a.is_null()),
         head_oid: s("headRefOid").map(String::from),
         updated_at: ts("updatedAt").unwrap_or(0),
@@ -1030,11 +1045,11 @@ fn labels_of(n: &Value) -> Vec<PrLabel> {
 /// Which harness wrote a commit or PR when a `Co-Authored-By:` trailer or `Generated with …`
 /// line says so. Trailers are checked from the bottom up before `Generated with` lines so an
 /// explicit trailer wins when a commit message or description mentions both.
-pub fn authored_by(text: &str) -> Option<Harness> {
+pub fn authored_by_with(text: &str, match_line: AuthorMatcher) -> Option<Harness> {
     for line in text.lines().rev() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.get(..15).filter(|p| p.eq_ignore_ascii_case("co-authored-by:")).and_then(|_| trimmed.get(15..)) {
-            if let Some(h) = crate::harness::author_of_line(rest, true) {
+            if let Some(h) = match_line(rest, true) {
                 return Some(h);
             }
         }
@@ -1047,7 +1062,7 @@ pub fn authored_by(text: &str) -> Option<Harness> {
             .and_then(|_| cleaned.get(15..))
             .or_else(|| cleaned.get(..13).filter(|p| p.eq_ignore_ascii_case("generated by ")).and_then(|_| cleaned.get(13..)));
         if let Some(rest) = rest {
-            if let Some(h) = crate::harness::author_of_line(rest, false) {
+            if let Some(h) = match_line(rest, false) {
                 return Some(h);
             }
         }
@@ -1105,6 +1120,51 @@ pub fn tally(contexts: &[Value]) -> Checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_author(s: &str, email_domains: bool) -> Option<Harness> {
+        let lower = s.to_ascii_lowercase();
+        if lower.contains("claude") || (email_domains && lower.contains("@anthropic.com")) {
+            Some(Harness::Claude)
+        } else if lower.contains("codex") || (email_domains && lower.contains("@openai.com")) {
+            Some(Harness::Codex)
+        } else if lower.contains("cursor") {
+            Some(Harness::Cursor)
+        } else if lower.contains("antigravity") || (email_domains && lower.contains("gemini")) {
+            Some(Harness::Antigravity)
+        } else if lower.contains("opencode") {
+            Some(Harness::Opencode)
+        } else {
+            None
+        }
+    }
+
+    fn authored_by(text: &str) -> Option<Harness> {
+        authored_by_with(text, test_author)
+    }
+
+    fn parse(json: &str) -> Result<RepoPrs> {
+        parse_with(json, test_author)
+    }
+
+    fn parse_one(json: &str) -> Result<(PrRaw, Option<String>)> {
+        parse_one_with(json, test_author)
+    }
+
+    fn parse_requested(json: &str) -> Result<Requested> {
+        parse_requested_with(json, test_author)
+    }
+
+    fn parse_made(json: &str) -> Result<Made> {
+        parse_made_with(json, test_author)
+    }
+
+    fn parse_pr(n: &Value) -> Option<PrRaw> {
+        super::parse_pr(n, test_author)
+    }
+
+    fn fresh(dir: &Path, slugs: &[String], made: &[String], now: SystemTime) -> Option<Vec<Answer>> {
+        poll::fresh(dir, slugs, made, now, test_author)
+    }
 
     #[test]
     fn what_changed_since_a_commit_is_its_files_diffs_unless_the_branch_was_rewritten() {
@@ -1683,7 +1743,7 @@ mod tests {
         save(&dir, &slugs[0], &stamp, PRS);
         // Only POSIX has modes: on Windows a file in your profile is yours alone already.
         if cfg!(unix) {
-            assert_eq!(crate::os::files::mode_of(&std::fs::metadata(saved_path(&dir, &slugs[0])).unwrap()) & 0o777, 0o600);
+            assert_eq!(codealong_sys::os::files::mode_of(&std::fs::metadata(saved_path(&dir, &slugs[0])).unwrap()) & 0o777, 0o600);
         }
         let answers = fresh(&dir, &slugs, &[], SystemTime::now()).unwrap();
         assert!(matches!(&answers[0], Answer::Requested(Ok(found), _) if found.prs.is_empty()));
@@ -2102,7 +2162,7 @@ mod tests {
         let files = r#"[{"filename":"src/a.ts","status":"modified","additions":3,"deletions":1,"patch":"@@ -1 +1 @@"}]"#;
         let d = parse_detail(graph, files).unwrap();
         assert_eq!(d.body, "Adds **teams**.");
-        let pr: crate::model::PrItem = serde_json::from_value(serde_json::json!({
+        let pr: codealong_model::PrItem = serde_json::from_value(serde_json::json!({
             "key": "o/r#7", "repoSlug": "o/r", "repo": "r", "project": "P", "number": 7, "title": "Add teams", "url": "https://github.com/o/r/pull/7",
             "state": "open", "author": "ken", "mine": false, "reviewRequested": true, "head": "feat", "base": "main",
             "checks": {"passed": 0, "failed": 0, "pending": 0, "skipped": 0, "failing": []}, "merge": "unknown",

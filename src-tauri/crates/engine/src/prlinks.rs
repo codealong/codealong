@@ -154,11 +154,7 @@ pub fn pr_key(pr: &str) -> String {
 /// `owner/name#number` from a PR's URL (`https://github.com/owner/name/pull/number`, with
 /// anything after it).
 pub fn from_url(url: &str) -> Option<String> {
-    let rest = &url[url.find("github.com/")? + "github.com/".len()..];
-    let mut parts = rest.splitn(4, '/');
-    let (owner, name, pull, tail) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    let number: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
-    (pull == "pull" && !owner.is_empty() && !name.is_empty() && !number.is_empty()).then(|| format!("{owner}/{name}#{number}"))
+    codealong_github::pr_key_from_url(url)
 }
 
 /// Where a log line being scanned for PR marks or pushes came from, so harnesses whose tool call
