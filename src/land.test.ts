@@ -116,7 +116,7 @@ test('the engine’s code runs every check: the windows’ tests read it, and th
 });
 
 test('what the engine’s tests read of the windows’ runs both', { timeout: SEVERAL }, async () => {
-  for (const path of ['src/testing/ruleCases.json', 'src/testing/modelFields.ts', 'src/styles/tokens.css', 'src/ui/SettingsDialog.tsx', 'design/tokens.json']) {
+  for (const path of ['src/testing/ruleCases.json', 'src/testing/modelFields.ts', 'src/styles/tokens.css', 'src/ui/settings/GeneralPanes.tsx', 'design/tokens.json']) {
     expect(await plan(path), path).toBe('ui engine checks code');
   }
   // The unit tests' own helpers there are no engine test's to read.

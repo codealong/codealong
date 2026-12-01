@@ -1,0 +1,309 @@
+// Projects pane: project definitions, repo/folder globs, Chrome profiles, and reusable worktrees.
+
+import { useState } from 'react';
+import { setReusable } from '../../api';
+import { choices, decisionsOf, forProject } from '../../decisions';
+import { worktreeName } from '../../lanes';
+import { REUSE_STATE, REUSE_WORDS } from '../../reusable';
+import { errorText } from '../../report';
+import type { ChromeProfile, Lane, Profile, ProjectCfg, RoutingGroupCfg } from '../../types';
+import { ChromeProfileSelect } from '../PreviewBits';
+import { Button } from '../primitives';
+import { ProfileSelect } from '../ProfileSelect';
+import { ListField, type PaneProps } from './shared';
+
+/* ---- Projects ---- */
+
+/** Settings' `focus` in Projects that opens a new project's form. */
+export const NEW_PROJECT = 'new';
+
+interface ProjectDraft {
+  /** The project being edited, or null when adding one. */
+  original: string | null;
+  name: string;
+  repos: string[];
+  folders: string[];
+  /** '' opens its previews in the default browser. */
+  chromeProfile: string;
+  /** The routing group Auto starts from here; '' for Routing's. */
+  group: string;
+  /** The decision model that may read it; '' for the default. */
+  decisions: string;
+}
+
+const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [], chromeProfile: '', group: '', decisions: '' };
+
+/** The groups a project's Auto can start from, after Routing's own (''), which says what that is. */
+function projectGroupProfiles(groups: RoutingGroupCfg[], auto: string): Profile[] {
+  return [{ id: '', name: auto ? `As Routing says (group: ${auto})` : 'As Routing says' }, ...groups.map((g) => ({ id: g.name, name: `Group: ${g.name}` }))];
+}
+
+export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, adding }: PaneProps & { chromeProfiles: ChromeProfile[]; lanes: Lane[]; adding: boolean }) {
+  const groups = cfg.routing?.groups ?? [];
+  const [draft, setDraft] = useState<ProjectDraft | null>(adding ? NO_DRAFT : null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const commit = async (projects: ProjectCfg[]) => {
+    setBusy(true);
+    const ok = await onSave({ ...cfg, projects });
+    setBusy(false);
+    return ok;
+  };
+
+  const submit = async () => {
+    if (!draft) return;
+    const entry: ProjectCfg = {
+      name: draft.name.trim(),
+      repos: draft.repos,
+      folders: draft.folders,
+      ...(draft.chromeProfile.trim() ? { chrome_profile: draft.chromeProfile.trim() } : {}),
+      ...(draft.group ? { default: draft.group } : {}),
+      ...(draft.decisions ? { decisions: draft.decisions } : {}),
+    };
+    const next = draft.original ? cfg.projects.map((p) => (p.name === draft.original ? entry : p)) : [...cfg.projects, entry];
+    if (await commit(next)) setDraft(null);
+  };
+
+  const remove = async (name: string) => {
+    if (await commit(cfg.projects.filter((p) => p.name !== name))) setRemoving(null);
+  };
+
+  const form = draft && (
+    <form
+      className="ca-ucard ca-acct-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <div className="ca-acct-form-head">
+        <span className="ca-ucard-name">{draft.original ? `Edit ${draft.original}` : 'New project'}</span>
+      </div>
+      <label className="ca-field">
+        <span>Name</span>
+        <input value={draft.name} autoFocus spellCheck={false} autoCorrect="off" onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+        <small>What the project switcher shows.</small>
+      </label>
+      <div className="ca-field">
+        <span>Repos</span>
+        <ListField items={draft.repos} placeholder="github.com/owner/*" addLabel="Add repo" onChange={(repos) => setDraft({ ...draft, repos })} />
+        <small>
+          <code className="ca-ic">github.com/owner/*</code> for every repo of an owner, or <code className="ca-ic">github.com/owner/name</code> for one.
+        </small>
+      </div>
+      <div className="ca-field">
+        <span>Folders</span>
+        <ListField items={draft.folders} placeholder="~/projects/notes" addLabel="Add folder" onChange={(folders) => setDraft({ ...draft, folders })} />
+        <small>Other folders that belong to the project. A repo here is this project’s, whatever its remote matches.</small>
+      </div>
+      {(chromeProfiles.length > 0 || draft.chromeProfile) && (
+        <label className="ca-field">
+          <span>Chrome profile</span>
+          <ChromeProfileSelect value={draft.chromeProfile} profiles={chromeProfiles} none="None: the default browser" onChange={(chromeProfile) => setDraft({ ...draft, chromeProfile })} />
+          <small>Its worktrees’ previews, and links to them in conversations, open in this profile, with its sign-in and cookies. A worktree can pick its own in its Preview URL sheet.</small>
+        </label>
+      )}
+      {(groups.length > 0 || draft.group) && (
+        <label className="ca-field">
+          <span>Auto starts on</span>
+          <ProfileSelect value={draft.group} profiles={projectGroupProfiles(groups, cfg.routing?.auto ?? '')} onChange={(group) => setDraft({ ...draft, group })} />
+          <small>The routing group a session started here on Auto goes on, from the quick panel, codealong start, a schedule, a review or a meeting, in place of the one Routing sets. Picking an account or a group yourself still goes where you pick.</small>
+        </label>
+      )}
+      <label className="ca-field">
+        <span>Decision model</span>
+        <ProfileSelect value={draft.decisions} profiles={choices(decisionsOf(cfg), true)} onChange={(decisions) => setDraft({ ...draft, decisions })} />
+        <small>The one model what’s said here may go to, for the quick panel, session status, todos and pull requests (Settings › Decisions): its sessions’ words go nowhere else, and to none with None. A session in a boundary group goes by its group’s, and to none when the two differ.</small>
+      </label>
+      <div className="ca-acct-actions">
+        <Button variant="primary" size="sm" type="submit" disabled={busy || !draft.name.trim()}>
+          {draft.original ? 'Save' : 'Add project'}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+
+  return (
+    <>
+      <div className="ca-settings-intro">
+        <h3>Projects</h3>
+        <p>A project groups repos by pattern, plus any plain folders. Repos no project claims show under Elsewhere.</p>
+      </div>
+      <fieldset className="ca-settings-cards" disabled={disabled}>
+        {cfg.projects.map((p) => {
+          if (draft?.original === p.name) return <div key={p.name}>{form}</div>;
+          return (
+            <div key={p.name} className="ca-ucard ca-acct">
+              <div className="ca-ucard-head">
+                <span className="ca-ucard-name">{p.name}</span>
+              </div>
+              <dl className="ca-kv">
+                <dt>Repos</dt>
+                <dd className="ca-code">{p.repos.length ? p.repos.join(', ') : 'None'}</dd>
+                <dt>Folders</dt>
+                <dd className="ca-code">{p.folders.length ? p.folders.join(', ') : 'None'}</dd>
+                {p.chrome_profile && (
+                  <>
+                    <dt>Previews</dt>
+                    <dd>Chrome · {p.chrome_profile}</dd>
+                  </>
+                )}
+                {p.default && (
+                  <>
+                    <dt>Auto</dt>
+                    <dd>Group: {p.default}</dd>
+                  </>
+                )}
+                {p.decisions && (
+                  <>
+                    <dt>Decisions</dt>
+                    <dd>{forProject(decisionsOf(cfg), p) ?? 'None'}</dd>
+                  </>
+                )}
+              </dl>
+              {removing === p.name ? (
+                <div className="ca-acct-confirm" role="alert">
+                  <span>
+                    Remove <strong>{p.name}</strong>? Its repos move to Elsewhere. Nothing is deleted from disk.
+                  </span>
+                  <Button size="sm" disabled={busy} onClick={() => void remove(p.name)}>
+                    Remove
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setRemoving(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <div className="ca-acct-actions">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setRemoving(null);
+                      setDraft({ original: p.name, name: p.name, repos: p.repos, folders: p.folders, chromeProfile: p.chrome_profile ?? '', group: p.default?.trim() ?? '', decisions: p.decisions?.trim() ?? '' });
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setRemoving(p.name)}>
+                    Remove
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {cfg.projects.length === 0 && !draft && <p className="ca-empty">No projects yet. Everything shows under Elsewhere until you add one.</p>}
+        {draft && !draft.original && form}
+        {!draft && (
+          <div className="ca-acct-add">
+            <Button
+              icon="plus"
+              onClick={() => {
+                setRemoving(null);
+                setDraft(NO_DRAFT);
+              }}
+            >
+              Add project
+            </Button>
+          </div>
+        )}
+      </fieldset>
+      <ReusableWorktrees lanes={lanes} />
+    </>
+  );
+}
+
+
+/**
+ * Worktrees that take one piece of work after another, by project, and ones whose branch has
+ * carried several merged PRs as a reused worktree's does (board::looks_reusable), to make
+ * reusable with a click. Marks are kept in worktrees.json, not config.toml (reusable.rs), and a
+ * worktree's menu changes them too.
+ */
+function ReusableWorktrees({ lanes }: { lanes: Lane[] }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mine = lanes.filter((l) => !l.device && l.project !== 'Elsewhere');
+  const suggested = mine.filter((l) => l.looksReusable);
+  const byProject = new Map<string, Lane[]>();
+  for (const l of mine) if (l.reuse) byProject.set(l.project, [...(byProject.get(l.project) ?? []), l]);
+  const mark = async (l: Lane, on: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await setReusable(l.id, on);
+    } catch (e) {
+      setError(errorText(e));
+    }
+    setBusy(false);
+  };
+  const name = (l: Lane) => `${l.repo} · ${worktreeName(l)}`;
+  // Why one is reusable: a main worktree is unless marked otherwise (board::reusable); the rest
+  // were marked.
+  const why = (l: Lane) => (l.origin === 'main' ? 'main worktree' : 'marked');
+  return (
+    <>
+      <div className="ca-settings-intro">
+        <h3>Reusable worktrees</h3>
+        <p>
+          A reusable worktree takes one piece of work after another; the rest are kept for one piece of work each. New work in a repo starts in its reusable worktrees, the ones free of work first.
+          Main worktrees are reusable unless you turn them off; a worktree's right-click menu has Reuse for new work.
+        </p>
+      </div>
+      <div className="ca-settings-cards">
+        {error && (
+          <p className="ca-acct-note" role="alert">
+            {error}
+          </p>
+        )}
+        {suggested.length > 0 && (
+          <div className="ca-ucard ca-acct">
+            <div className="ca-ucard-head">
+              <span className="ca-ucard-name">These look reusable</span>
+            </div>
+            <p className="ca-acct-note">Their branches have carried several merged PRs, one after another.</p>
+            {suggested.map((l) => (
+              <div key={l.id} className="ca-reuse-row">
+                <span className="ca-code" title={l.path}>
+                  {name(l)}
+                </span>
+                <span className="ca-acct-actions">
+                  <Button size="sm" disabled={busy} onClick={() => void mark(l, true)}>
+                    Reuse for new work
+                  </Button>
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void mark(l, false)}>
+                    Not this one
+                  </Button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {[...byProject].map(([project, list]) => (
+          <div key={project} className="ca-ucard ca-acct">
+            <div className="ca-ucard-head">
+              <span className="ca-ucard-name">{project}</span>
+            </div>
+            {list.map((l) => (
+              <div key={l.id} className="ca-reuse-row">
+                <span className="ca-code" title={l.path}>
+                  {name(l)}
+                </span>
+                <span className="ca-meta" title={l.reuse ? REUSE_WORDS[l.reuse] : undefined}>
+                  {l.reuse ? `${REUSE_STATE[l.reuse]} · ${why(l)}` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        ))}
+        {byProject.size === 0 && suggested.length === 0 && <p className="ca-empty">No reusable worktrees yet.</p>}
+      </div>
+    </>
+  );
+}
+

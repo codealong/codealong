@@ -1335,7 +1335,7 @@ mod tests {
     /// Settings shows the style a picture is drawn in when you've written none.
     #[test]
     fn settings_shows_the_style_it_draws_in() {
-        let ui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/ui/SettingsDialog.tsx")).unwrap();
-        assert!(ui.contains(&format!("const DRAWN_STYLE = '{DRAWN_STYLE}';")), "SettingsDialog.tsx's DRAWN_STYLE differs from emblems.rs's");
+        let ui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/ui/settings/GeneralPanes.tsx")).unwrap();
+        assert!(ui.contains(&format!("const DRAWN_STYLE = '{DRAWN_STYLE}';")), "GeneralPanes.tsx's DRAWN_STYLE differs from emblems.rs's");
     }
 }

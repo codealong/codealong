@@ -491,7 +491,6 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
       'src/ui/Quick.tsx': 2500,
       'src/ui/SessionReply.tsx': 2000,
       'src/ui/SessionThread.tsx': 1600,
-      'src/ui/SettingsDialog.tsx': 2900,
     };
     expect(outgrown(windows, lines, 1200, allowed, 'lines', 'First move a cohesive part of this file that stands by itself into a file of its own (in its own PR), rather than peeling off a tiny file that holds only what you added.')).toEqual([]);
   });
