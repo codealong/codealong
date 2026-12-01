@@ -1840,9 +1840,10 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
 /// it goes on there as itself (`Adapter::move_folder`), in a new terminal, or as a background
 /// job when it is one, told where it is now. Its own process is closed first, since one
 /// conversation runs in one place, and a chat's folder stays readable to it. Not mid-turn: the
-/// caller stops a turn first (actions.rs). Where the harness copies a background job rather
-/// than move it, the copy's key comes back, and the caller hands the session's place over to it.
-pub fn move_to_folder(board: &Board, cfg: &Config, key: &str, lane_id: &str) -> Result<Started> {
+/// caller stops a turn first (actions.rs), and `also` goes at the end of what it's told. Where
+/// the harness copies a background job rather than move it, the copy's key comes back, and the
+/// caller hands the session's place over to it.
+pub fn move_to_folder(board: &Board, cfg: &Config, key: &str, lane_id: &str, also: Option<&str>) -> Result<Started> {
     let (s, account) = crate::harness::find(board, cfg, key)?;
     account.ensure_on()?;
     // The id is typed into a shell, and the harnesses' ids are letters, digits, - and _.
@@ -1867,7 +1868,10 @@ pub fn move_to_folder(board: &Board, cfg: &Config, key: &str, lane_id: &str) -> 
     }
     // What a chat made in its folder may be what it's moved for.
     let keep = (from.starts_with(config::chats_dir()) && from.is_dir()).then_some(from.as_path());
-    let prompt = moved_prompt(to, &folder, &from, keep.is_some());
+    let mut prompt = moved_prompt(to, &folder, &from, keep.is_some());
+    if let Some(also) = also {
+        prompt = format!("{prompt} {also}");
+    }
     let adapter = crate::harness::adapter(s.harness);
     let ctx = crate::harness::Ctx { account: &account };
     // Asked before anything is closed, as it says whether the harness can move a session at all.

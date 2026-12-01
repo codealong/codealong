@@ -38,6 +38,9 @@ describe('replyPlaceholder', () => {
     expect(replyPlaceholder(session({ hosted: true, status: 'needs', need: 'approval' }), 'Ghostty')).toBe('Send to claude: it takes this after its current turn');
     // Its questions hold the turn, so what's sent declines them instead of waiting behind them.
     expect(replyPlaceholder(session({ hosted: true, status: 'needs', need: 'question' }), 'Ghostty')).toBe('Send to claude');
+    // A turn that ended on a reply asking you something is over, though the reply ends on a call
+    // that never ran: what's sent starts the next turn.
+    expect(replyPlaceholder(session({ hosted: true, status: 'needs', asks: true }), 'Ghostty')).toBe('Answer claude');
   });
 });
 

@@ -63,7 +63,11 @@ function MadeLine({ link }: { link: NonNullable<TranscriptItem['link']> }) {
   );
 }
 
-function ToolLineView({ item, result, state, compact = false, onOpen }: { item: TranscriptItem; result?: TranscriptItem; state: 'done' | 'running' | 'asks' | 'open'; compact?: boolean; onOpen?: () => void }) {
+/** How a call shows (SessionThread `callState`): finished, running, waiting on you to allow it,
+ *  or the last call of a turn that ended without its result (`unrun`). */
+export type CallState = 'done' | 'running' | 'asks' | 'open' | 'unrun';
+
+function ToolLineView({ item, result, state, compact = false, onOpen }: { item: TranscriptItem; result?: TranscriptItem; state: CallState; compact?: boolean; onOpen?: () => void }) {
   const questions = item.questions?.length ? item.questions : null;
   // Questions it waits on you for show without a click, unless the reply area below shows them.
   const [open, setOpen] = useState(!!questions && state === 'asks' && !!onOpen);
@@ -84,6 +88,10 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
       <StatusGlyph status="working" size={11} />
     ) : state === 'asks' ? (
       <span className="ca-thread-asks">Waiting for you</span>
+    ) : state === 'unrun' ? (
+      <span className="ca-meta ca-thread-unrun" title="Its turn ended before this call ran or finished">
+        No result
+      </span>
     ) : failed ? (
       <Icon name="x" size={12} stroke={2.25} title="Failed" />
     ) : !compact && (result || item.output != null) ? (
@@ -174,7 +182,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
   );
 }
 
-function ToolRunView({ calls, stateOf, inBox, compact = false, onOpen }: { calls: ToolCall[]; stateOf: (it: TranscriptItem) => 'done' | 'running' | 'asks' | 'open'; inBox: (it: TranscriptItem) => boolean; compact?: boolean; onOpen?: () => void }) {
+function ToolRunView({ calls, stateOf, inBox, compact = false, onOpen }: { calls: ToolCall[]; stateOf: (it: TranscriptItem) => CallState; inBox: (it: TranscriptItem) => boolean; compact?: boolean; onOpen?: () => void }) {
   // Folded until you open it, or while ⌘F finds one of the calls it folds away; a click says
   // which from then on.
   const [opened, setOpen] = useState<boolean | null>(null);

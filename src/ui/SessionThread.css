@@ -499,6 +499,9 @@
   color: var(--attn);
   font: var(--type-meta-strong);
 }
+.ca-thread-unrun {
+  flex: none;
+}
 .ca-thread-askrow {
   display: flex;
   align-items: center;

@@ -1219,6 +1219,12 @@ pub fn hosts(key: &str) -> bool {
     state().sessions.contains_key(key)
 }
 
+/// Whether a session Codealong runs is in a turn: running one, or waiting on its user to allow a
+/// call. The board's status lags behind this, and says a session that waits isn't taking a turn.
+pub fn in_turn(key: &str) -> bool {
+    state().sessions.get(key).is_some_and(|h| h.running || !h.permissions.is_empty())
+}
+
 /// Sends a prompt to a session Codealong runs. Says what happened, in a sentence.
 pub fn send(a: &AccountCfg, key: &str, text: &str) -> Result<String> {
     in_app()?;
@@ -2658,6 +2664,39 @@ mod tests {
         wait_until("the answers to be read", 10, || heard(&dir).len() == 4);
         let chosen: Vec<String> = heard(&dir)[1..].iter().map(|l| serde_json::from_str::<Value>(l).unwrap()["result"]["outcome"]["optionId"].as_str().unwrap().to_string()).collect();
         assert_eq!(chosen, ["exit-plan-auto", "exit-plan-default", "reject"]);
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A move withdraws the call a session waits on you to allow (handoff.rs `stop_to_move`), as
+    /// Stop does, and goes on once the turn has ended: left open in the session the move archives,
+    /// an Allow there would still run the call, while the copy shows it with nothing to answer.
+    #[test]
+    fn a_move_withdraws_what_a_session_waits_on_you_to_allow() {
+        let dir = store::test_dir("acp-move-withdraws");
+        let account = "test-adapter-move-withdraws";
+        let key = key_of(Harness::Claude, account, "s1");
+        let asked = Permission { rpc: json!("w1"), tool_call: "call-w1".into(), label: "Bash · `make deploy`".into(), input: None, options: vec![Offered { id: "ok".into(), kind: "allow_once".into(), name: "Yes".into() }], plan: false, answering: false, asked_at: 0, form: None };
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, permissions: vec![asked], ..Default::default() });
+        stand_in(account, r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#, &dir);
+        assert!(in_turn(&key));
+        // The agent ends the turn once it has read the cancel.
+        let ends = {
+            let (key, dir) = (key.clone(), dir.clone());
+            std::thread::spawn(move || {
+                wait_until("the cancel", 30, || heard(&dir).iter().any(|l| l.contains("session/cancel")));
+                state().sessions.get_mut(&key).unwrap().running = false;
+            })
+        };
+        let stopped = crate::handoff::stop_to_move(&crate::engine::Handle::for_tests(), &crate::config::Config::default(), &key, "you");
+        assert_eq!(stopped, Ok(crate::handoff::Stopped::Withdrew("to allow Bash · `make deploy`".into())));
+        assert!(!in_turn(&key), "the move waits for the turn to end");
+        ends.join().unwrap();
+        assert!(pending(&key).is_none());
+        let heard = heard(&dir);
+        assert_eq!(heard[0], r#"{"id":"w1","jsonrpc":"2.0","result":{"outcome":{"outcome":"cancelled"}}}"#);
+        assert!(heard[1].contains(r#""method":"session/cancel""#), "{}", heard[1]);
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);

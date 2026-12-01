@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { TranscriptItem } from '../types';
+import type { Session, TranscriptItem } from '../types';
+import { itemKey } from '../turnFolds';
 import { peerLabel } from './MessageCard';
-import { editablePrompts, headingsOf, heardOf, readAgain, rowsOf, scrolledUp, type Heard, type ReadFailed } from './SessionThread';
+import { callState, editablePrompts, headingsOf, heardOf, readAgain, rowsOf, scrolledUp, type Heard, type ReadFailed } from './SessionThread';
 
 let at = 0;
 const step = (kind: TranscriptItem['kind'], more: Partial<TranscriptItem> = {}): TranscriptItem => ({ at: 0, kind, text: kind, failed: false, cursor: ++at, n: 0, ...more });
@@ -56,6 +57,29 @@ describe('rowsOf', () => {
     expect(shape(items)).toEqual([3, 'b1', 'agent']);
     const row = rowsOf(items)[1];
     expect(row.kind === 'item' && row.result?.output).toBe('a.txt');
+  });
+});
+
+describe('callState', () => {
+  const last = call('last');
+  const pending = itemKey(last);
+  type Seen = Pick<Session, 'status' | 'need' | 'stalledSince' | 'asks'>;
+  const at = (s: Partial<Seen>): Seen => ({ status: 'idle', stalledSince: null, ...s });
+  const of = (s: Partial<Seen>) => callState(last, pending, at(s));
+
+  it('says the last call with no answer runs while the session works, and waits on you while it waits on a call', () => {
+    expect(of({ status: 'working' })).toBe('running');
+    expect(of({ status: 'needs', need: 'approval' })).toBe('asks');
+    expect(of({ status: 'needs', stalledSince: 1 })).toBe('asks');
+    expect(callState(call('earlier'), pending, at({ status: 'needs', need: 'approval' }))).toBe('done');
+    expect(of({ status: 'unread' })).toBe('done');
+  });
+
+  // A conversation moved on (handoff.rs) while it waited on a call carries the call without its
+  // result, and a reply before it may ask you something: there's nothing for you to allow.
+  it('says a call has no result where the turn ended on a reply asking you something', () => {
+    expect(of({ status: 'needs', asks: true })).toBe('unrun');
+    expect(callState(call('earlier'), pending, at({ status: 'needs', asks: true }))).toBe('done');
   });
 });
 
