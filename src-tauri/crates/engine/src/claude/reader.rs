@@ -1,0 +1,480 @@
+//! Claude Code's session reader (`harness::Reader`): live registry, parsed transcripts,
+//! subagent logs, background-shell checks, and Claude app archive records.
+
+use super::*;
+
+/* ---- Reading sessions for the board ---- */
+
+/// How often the Claude app's records are read again, for what you archived there.
+const APP_RECORDS_EVERY: Duration = Duration::from_secs(30);
+
+/// What a quiet or background-shell session's child shells are running, read once per status change.
+#[derive(Clone, Default)]
+pub(super) struct ShellCheck {
+    command: Option<String>,
+    /// Every running child shell came from a subagent that already finished.
+    orphaned: bool,
+}
+
+/// Claude Code's sessions for the board (`harness::Reader`): each account's live registry and
+/// transcripts as last read, and what a look at processes said about the sessions that have
+/// gone quiet.
+#[derive(Default)]
+pub struct Reader {
+    pub(super) registry: HashMap<String, Vec<RegistryEntry>>,
+    /// What each account's background jobs were forked from, read from their records.
+    pub(super) forks: HashMap<String, Forks>,
+    pub(super) transcripts: HashMap<PathBuf, (String, Parsed)>,
+    /// How far each subagent log has been handed to the engine to check.
+    pub(super) subagent_offsets: HashMap<PathBuf, u64>,
+    /// The Claude app's session records, for what you archived there.
+    pub(super) app_records: app::Records,
+    pub(super) app_records_at: Option<Instant>,
+    /// (pid, status time) → what a stuck or background-shell session's shells are running.
+    pub(super) stuck: Mutex<HashMap<(u32, i64), ShellCheck>>,
+    /// Sessions whose turn left a command running in the background, by pid: when their
+    /// processes last did something, from a look at them every minute. The registry's status
+    /// time says when the turn left it running.
+    pub(super) background: procs::LeftRunning,
+}
+
+/// The conversation a session with no transcript of its own yet goes on from: its ID, its key
+/// and its transcript.
+pub(super) struct Source<'a> {
+    pub(super) id: String,
+    pub(super) key: String,
+    pub(super) transcript: (&'a Path, &'a TranscriptInfo),
+}
+
+impl Reader {
+    /// What a session of `account` moved from another account goes on from: the transcript there
+    /// that `origin` (Codealong's record of it, origins.rs) names, a fork from another Claude Code
+    /// account being a move. Claude Code writes the copy's own transcript at its first prompt.
+    pub(super) fn moved_copy(&self, account: &str, origin: Option<SessionOrigin>) -> Option<Source<'_>> {
+        let origin = origin.filter(|o| o.how == OriginHow::Fork)?;
+        let mut parts = origin.key.splitn(3, ':');
+        let (harness, from, id) = (parts.next()?, parts.next()?, parts.next()?);
+        if harness != Harness::Claude.config() || from == account {
+            return None;
+        }
+        let newest = self.transcripts.iter().filter(|(_, (acct, (_, t, _)))| acct == from && t.session_id == id).max_by_key(|(_, (_, (_, t, _)))| t.last_ts);
+        newest.map(|(path, (_, (_, t, _)))| Source { id: id.to_string(), key: origin.key.clone(), transcript: (path.as_path(), t) })
+    }
+
+    /// The key of `id`, the session a job of `account` was forked from. The job's record and
+    /// the roster name it by its ID alone, and it's another account's when the job is a copy
+    /// moved here from there (start.rs `move_to`): then only that account's transcripts have
+    /// it, and only those are looked through.
+    pub(super) fn parent_key(&self, account: &str, ours: bool, id: &str) -> String {
+        let theirs = || self.transcripts.values().find(|(acct, (_, t, _))| t.session_id == id && acct != account).map(|(acct, _)| acct.as_str());
+        let at = if ours { account } else { theirs().unwrap_or(account) };
+        Session::key_for(Harness::Claude, at, id)
+    }
+
+    /// Copies moved here from another account (start.rs `move_to`) whose process ended before
+    /// their first prompt, with `known` the IDs the account's registry and transcripts have.
+    /// Claude Code wrote nothing of such a copy, and once its process is gone the registry
+    /// doesn't have it either, so Codealong's own note of the move (`origins`) is all there is.
+    /// It shows stopped, dated and worded as the conversation it was moved with, and going on
+    /// with it makes the copy again from that conversation under its own ID, so a move holds
+    /// from the moment it's noted, whatever becomes of the copy's terminal.
+    pub(super) fn closed_copies(&self, a: &AccountCfg, known: &HashSet<&str>, origins: &crate::origins::Store, look: &Look) -> Vec<Session> {
+        let prefix = format!("{}:{}:", Harness::Claude.config(), a.name);
+        let pinned = look.seen.pinned_ids("claude", &a.name);
+        let mut out = Vec::new();
+        for key in origins.sessions.keys() {
+            let Some(id) = key.strip_prefix(&prefix).filter(|id| !known.contains(id)) else { continue };
+            let Some(from) = self.moved_copy(&a.name, origins.origin_of(key)) else { continue };
+            let info = TranscriptInfo { session_id: id.to_string(), limit: None, connection_lost: None, api_error: None, signed_out: None, ..from.transcript.1.clone() };
+            let seen_at = look.seen.seen_at(&from.key).max(look.seen.seen_at(key));
+            let Some(mut s) = crate::board::claude_session(a, None, Some(&info), seen_at, look.now, &crate::board::Quiet::default()) else { continue };
+            if s.last_activity < look.since && !pinned.contains(id) {
+                continue;
+            }
+            s.archived = look.archived_here(key, s.last_activity);
+            s.resume_command = Some(format!("{} --resume {}", a.command(), fork_args(&crate::util::sh_quote(&from.transcript.0.to_string_lossy()), id, move_name(&s))));
+            s.continues = Some(from.id);
+            s.origin = Some(SessionOrigin { key: from.key, how: OriginHow::Fork });
+            out.push(s);
+        }
+        out
+    }
+
+    pub(super) fn refresh_registry(&mut self, a: &AccountCfg, now: i64) -> bool {
+        let home = a.home_path();
+        let fresh = read_registry(&home);
+        applog::saw(&fresh);
+        exiting::saw(&a.name, &fresh);
+        let changed = self.registry.get(&a.name) != Some(&fresh);
+        self.registry.insert(a.name.clone(), fresh);
+        // A new job shows in the registry as it starts, and its record says what it's a fork of.
+        let forked = self.forks.entry(a.name.clone()).or_default().refresh(&home, now);
+        changed || forked
+    }
+
+    /// Looks at what the commands sessions left running in the background are doing, once a
+    /// minute and only while there are some, in the processes listed after a tick.
+    pub(super) fn watch_background(&mut self, look: &Look) {
+        if !self.background.due() {
+            return;
+        }
+        // A session moved to another account keeps its ID there.
+        let said = |acct: &str, r: &RegistryEntry| self.transcripts.values().filter(|(a, (_, t, _))| a == acct && t.session_id == r.session_id).map(|(_, (_, t, _))| t).max_by_key(|t| t.last_ts);
+        let shells: Vec<(u32, i64)> = self
+            .registry
+            .iter()
+            .flat_map(|(acct, entries)| entries.iter().map(move |r| (acct, r)))
+            .filter(|(acct, r)| r.status == "shell" || said(acct, r).is_some_and(|t| crate::board::untold_shell(r, t)))
+            .map(|(_, r)| (r.pid, r.status_updated_at.unwrap_or(0)))
+            .collect();
+        self.background.look(&look.ps, &shells, shells::command_trees, look.now, crate::board::BACKGROUND_QUIET_MS);
+    }
+
+    /// What a stuck or background-shell session's shells are running, read once per status change.
+    pub(super) fn stuck_check(&self, r: &RegistryEntry, tr: Option<(&Path, &TranscriptInfo)>) -> ShellCheck {
+        let Ok(mut cache) = self.stuck.lock() else { return ShellCheck::default() };
+        cache
+            .entry((r.pid, r.status_updated_at.unwrap_or(0)))
+            .or_insert_with(|| {
+                let running = shells::all_running(r.pid);
+                let command = running.first().map(|s| s.command.clone());
+                let orphaned = r.status == "shell" && tr.is_some_and(|(path, info)| shells::all_from_finished_subagents(path, &r.session_id, &running, &info.background.shells));
+                ShellCheck { command, orphaned }
+            })
+            .clone()
+    }
+}
+
+impl crate::harness::Reader for Reader {
+    fn harness(&self) -> Harness {
+        Harness::Claude
+    }
+
+    fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
+        self.registry.clear();
+        self.transcripts.clear();
+        if !accounts.is_empty() {
+            self.app_records.refresh(&app::records_dir());
+            self.app_records_at = Some(Instant::now());
+            applog::refresh();
+        }
+        for a in accounts {
+            let home = a.home_path();
+            let entries = read_registry(&home);
+            applog::saw(&entries);
+            exiting::saw(&a.name, &entries);
+            let mut keep = look.seen.pinned_ids("claude", &a.name);
+            keep.extend(entries.iter().map(|e| e.session_id.clone()));
+            keep.extend(entries.iter().filter_map(|e| e.resumes.clone()));
+            self.registry.insert(a.name.clone(), entries);
+            self.forks.entry(a.name.clone()).or_default().refresh(&home, look.now);
+            let files = transcript_files(&home, look.since, &keep);
+            for (path, parsed) in parallel_map(files, |(p, m)| parse_transcript(&p, m, None).map(|r| (p, r))) {
+                // File mtime is only a pre-filter: migrations or backups can touch old transcripts
+                // without new conversation activity, so drop ones whose last activity is older than
+                // the window unless they're live or pinned.
+                if parsed.1.active_at() >= look.since || keep.contains(&parsed.1.session_id) {
+                    self.transcripts.insert(path, (a.name.clone(), parsed));
+                }
+            }
+        }
+        crate::providerflags::flush();
+    }
+
+    fn watch(&self, account: &AccountCfg) -> Vec<(PathBuf, bool)> {
+        let home = account.home_path();
+        vec![(home.join("sessions"), false), (home.join("projects"), true)]
+    }
+
+    fn owns(&self, account: &AccountCfg, path: &Path) -> bool {
+        let home = account.home_path();
+        path.starts_with(home.join("sessions")) || path.starts_with(home.join("projects"))
+    }
+
+    fn apply(&mut self, account: &AccountCfg, paths: &[PathBuf], look: &Look) -> Applied {
+        let home = account.home_path();
+        let (sessions, projects) = (home.join("sessions"), home.join("projects"));
+        let mut out = Applied::default();
+        if paths.iter().any(|p| p.starts_with(&sessions)) && self.refresh_registry(account, look.now) {
+            out.dirty = true;
+            out.added = true;
+        }
+        let pinned = look.seen.pinned_ids("claude", &account.name);
+        for p in paths.iter().filter(|p| p.starts_with(&projects) && p.extension().and_then(|x| x.to_str()) == Some("jsonl")) {
+            if p.parent().and_then(Path::parent) == Some(projects.as_path()) {
+                let prev = self.transcripts.remove(p).map(|(_, parsed)| parsed);
+                let is_new = prev.is_none();
+                let from = prev.as_ref().map(|(_, _, st)| st.offset);
+                let parsed = mtime_ms(p).and_then(|m| parse_transcript(p, m, prev)).filter(|(_, info, _)| {
+                    info.active_at() >= look.since
+                        || pinned.contains(&info.session_id)
+                        || self.registry.get(&account.name).is_some_and(|es| es.iter().any(|e| e.session_id == info.session_id || e.resumes.as_deref() == Some(info.session_id.as_str())))
+                });
+                if let Some(parsed) = parsed {
+                    let key = Session::key_for(Harness::Claude, &account.name, &parsed.1.session_id);
+                    match from {
+                        Some(from) => out.lines.push(NewLines { path: p.clone(), from, to: parsed.2.offset, key }),
+                        None => {
+                            // Its subagents' logs so far go with it: one resumed from before the
+                            // window has them, unchanged, wherever its session was as it started
+                            // each (`helper_logs`). Only what they write after is handed on.
+                            for log in helper_logs(&home, &parsed.1.session_id) {
+                                if let Ok(mut f) = std::fs::File::open(&log) {
+                                    if let Ok(len) = f.metadata().map(|m| m.len()) {
+                                        if let Ok(end) = crate::util::whole_end(&mut f, 0, len) {
+                                            self.subagent_offsets.entry(log.clone()).or_insert(end);
+                                        }
+                                    }
+                                }
+                                out.found.push((log, key.clone()));
+                            }
+                            out.found.push((p.clone(), key));
+                        }
+                    }
+                    self.transcripts.insert(p.clone(), (account.name.clone(), parsed));
+                    out.added |= is_new;
+                    out.dirty = true;
+                } else if !is_new {
+                    out.dirty = true;
+                }
+            } else if p.parent().map(file_name).as_deref() == Some("subagents") {
+                // `<session>/subagents/agent-*.jsonl`: a subagent's lines count for its session.
+                let Some(id) = p.parent().and_then(Path::parent).map(file_name) else { continue };
+                let Ok(mut f) = std::fs::File::open(p) else { continue };
+                let Ok(len) = f.metadata().map(|m| m.len()) else { continue };
+                // A log first seen now is new, or its earlier lines were read by the last full search.
+                let from = match self.subagent_offsets.get(p).copied() {
+                    Some(prev) if len >= prev => prev,
+                    Some(_) => 0,
+                    None => len.saturating_sub(1 << 20),
+                };
+                let Ok(end) = crate::util::whole_end(&mut f, from, len) else { continue };
+                if end > from {
+                    out.lines.push(NewLines { path: p.clone(), from, to: end, key: Session::key_for(Harness::Claude, &account.name, &id) });
+                }
+                self.subagent_offsets.insert(p.clone(), end);
+            }
+        }
+        out
+    }
+
+    fn tick(&mut self, accounts: &[AccountCfg], look: &Look) -> Applied {
+        let mut out = Applied::default();
+        for a in accounts {
+            out.dirty |= self.refresh_registry(a, look.now);
+        }
+        if !accounts.is_empty() && self.app_records_at.map_or(true, |t| t.elapsed() >= APP_RECORDS_EVERY) {
+            self.app_records_at = Some(Instant::now());
+            out.dirty |= self.app_records.refresh(&app::records_dir());
+        }
+        // An approval the app asks for itself shows only in its log.
+        if !accounts.is_empty() {
+            out.dirty |= applog::refresh();
+        }
+        out
+    }
+
+    fn processes(&mut self, _accounts: &[AccountCfg], look: &Look) -> Applied {
+        self.watch_background(look);
+        Applied::default()
+    }
+
+    fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
+        use crate::board;
+        let (a, now) = (account, look.now);
+        let mut out = Vec::new();
+        let app_archived = self.app_records.archived();
+        let app_origins = self.app_records.origins();
+        let app_modes = self.app_records.modes();
+        let mut by_id: HashMap<&str, (Option<&RegistryEntry>, Option<(&Path, &TranscriptInfo)>)> = HashMap::new();
+        for r in self.registry.get(&a.name).map(|v| v.as_slice()).unwrap_or(&[]) {
+            by_id.entry(r.session_id.as_str()).or_default().0 = Some(r);
+        }
+        for (path, (acct, (_, t, _))) in &self.transcripts {
+            if acct == &a.name {
+                let slot = by_id.entry(t.session_id.as_str()).or_default();
+                if slot.1.map(|(_, old)| old.last_ts < t.last_ts).unwrap_or(true) {
+                    slot.1 = Some((path.as_path(), t));
+                }
+            }
+        }
+        let pinned = look.seen.pinned_ids("claude", &a.name);
+        let live: HashSet<&str> = by_id.iter().filter(|(_, (r, _))| r.is_some()).map(|(id, _)| *id).collect();
+        let said: HashMap<&str, &TranscriptInfo> = by_id.iter().filter_map(|(id, (_, t))| t.map(|(_, t)| (*id, t))).collect();
+        let moves = board::claude_moves(&live, &said);
+        for (&id, &(reg, tr)) in &by_id {
+            // Its conversation went on in a job, which shows it.
+            if moves.moved.contains_key(id) {
+                continue;
+            }
+            let key = Session::key_for(Harness::Claude, &a.name, id);
+            let copied_from = tr.and_then(|(_, t)| t.copied_from.as_deref());
+            // A job that hasn't written its own transcript yet shows the one it goes on
+            // from: a window's conversation it took over, or one it's a fork of.
+            let resumes = reg.and_then(|r| r.resumes.as_ref()).filter(|_| tr.is_none());
+            let from = moves.from.get(id).or(resumes).and_then(|f| Some((f, by_id.get(f.as_str())?.1?)));
+            let from = from.map(|(f, t)| Source { id: f.clone(), key: Session::key_for(Harness::Claude, &a.name, f), transcript: t });
+            // And a copy moved from another account (start.rs `move_to`), until it writes its
+            // own, the one it goes on from there.
+            let from = from.or_else(|| if tr.is_none() && reg.is_some() { self.moved_copy(&a.name, crate::origins::current().origin_of(&key)) } else { None });
+            let tr = tr.or(from.as_ref().map(|f| f.transcript));
+            let moved = reg.zip(from.as_ref()).map(|(r, f)| board::moved_registry(r, f.transcript.1));
+            let reg = moved.as_ref().or(reg);
+            let seen_at = from.as_ref().map(|f| look.seen.seen_at(&f.key)).unwrap_or(0).max(look.seen.seen_at(&key));
+            let info = tr.map(|(_, t)| t);
+            // A limit, an API error or a sign-in in the conversation it goes on from stopped that
+            // session's turn, maybe on another account; this one hasn't taken a turn yet.
+            let unlimited = from
+                .as_ref()
+                .and(info)
+                .filter(|t| t.limit.is_some() || t.connection_lost.is_some() || t.api_error.is_some() || t.signed_out.is_some())
+                .map(|t| TranscriptInfo { limit: None, connection_lost: None, api_error: None, signed_out: None, ..t.clone() });
+            let info = unlimited.as_ref().or(info);
+            // Only a busy session that's gone quiet costs a look outside its transcript,
+            // and one whose turn left a command running in the background (read once
+            // per status change). One whose registry doesn't say so is looked for in each
+            // tick's processes, since whether the command still runs is what decides it,
+            // once they were listed after its shells started (`ps` hasn't failed); until
+            // then, as the others are.
+            let background = reg.filter(|r| r.status == "shell" || info.is_some_and(|t| board::untold_shell(r, t)));
+            let listed = |t: &TranscriptInfo| !look.ps.all().is_empty() && board::listed_after_shells(look.ps.at(), t);
+            let (subagent_at, running, background_orphaned) = match board::claude_busy_since(reg, info) {
+                _ if background.is_some_and(|r| r.status != "shell") && info.is_some_and(listed) => (None, background.and_then(|r| shells::running_in(look.ps.all(), r.pid)), false),
+                _ if background.is_some() => {
+                    let check = background.map(|r| self.stuck_check(r, tr)).unwrap_or_default();
+                    (None, check.command, check.orphaned)
+                }
+                Some(since) if now - since > board::CLAUDE_STALL_MS => {
+                    let sub = tr.and_then(|(p, _)| subagent_activity(p, id));
+                    let quiet = now - since.max(sub.unwrap_or(0)) > board::CLAUDE_STALL_MS;
+                    (sub, if quiet { reg.and_then(|r| self.stuck_check(r, None).command) } else { None }, false)
+                }
+                _ => (None, None, false),
+            };
+            let background_active_at = background.and_then(|r| self.background.active_at(r.pid, r.status_updated_at?));
+            let app_ask = reg.and_then(applog::up_for);
+            let quiet = board::Quiet { app_ask: app_ask.as_ref(), subagent_at, running: running.as_deref(), background_active_at, background_orphaned };
+            if let Some(mut s) = board::claude_session(a, reg, info, seen_at, now, &quiet) {
+                if !s.live && s.last_activity < look.since && !pinned.contains(id) {
+                    continue;
+                }
+                // Archived here until it's active again, or archived in the Claude app.
+                s.archived = look.archived_here(&key, s.last_activity) || app_archived.contains(id);
+                // The app keeps the mode you pick for a session it runs (`permission_mode`).
+                if reg.is_some_and(|r| r.host_session.is_some()) {
+                    s.mode = app_modes.get(id).and_then(|m| session_mode(m)).or(s.mode);
+                } else if let Some(recorded) = info.and_then(|t| t.permission_mode.as_deref()).map(mode::mode_id).filter(|_| s.live && s.surface == crate::model::Surface::Cli && reg.is_some_and(|r| r.kind.as_deref() != Some("bg") || daemon_socket(&a.home_path()).is_some())) {
+                    // The modes Shift+Tab steps its terminal through, which Codealong presses
+                    // there where it can (cycle.rs), counting from the mode its record says: in
+                    // its tab, or a background job's through its account's service
+                    // (`press_in_job`). A job's process is a spare's, so what it was started with
+                    // is the roster's.
+                    let args: Vec<&str> = match reg.filter(|r| r.kind.as_deref() == Some("bg")) {
+                        Some(job) => job.launched_with.iter().flatten().map(String::as_str).collect(),
+                        None => s.pid.and_then(|pid| look.ps.all().iter().find(|p| p.pid == pid)).map(|p| mode::words(&p.command)).unwrap_or_default(),
+                    };
+                    s.modes = mode::cycled_modes(&a.home_path(), Path::new(&s.cwd), Some(recorded), &args);
+                    s.mode = s.mode.map(|m| m.with_id(recorded));
+                }
+                s.continues = from.map(|f| f.id);
+                // A job's record says what it's a fork of; the roster says for a
+                // running one whose record hasn't been read yet. The Claude app's record says
+                // what it forked one of its sessions from, or whose agent started it, and a fork
+                // it made starts with the lines it copied.
+                let job = self.forks.get(&a.name).and_then(|f| f.parent_of(id)).or(reg.and_then(|r| r.resumes.as_deref()));
+                let app = app_origins.get(id).map(|(p, how)| (p.as_str(), *how));
+                let parent = job.map(|p| (p, OriginHow::Fork)).or(app).or(copied_from.map(|p| (p, OriginHow::Fork)));
+                s.origin = parent.filter(|(p, _)| *p != id).map(|(p, how)| SessionOrigin { key: self.parent_key(&a.name, by_id.contains_key(p), p), how });
+                out.push(s);
+            }
+        }
+        out.extend(self.closed_copies(a, &by_id.keys().copied().collect(), &crate::origins::current(), look));
+        out
+    }
+
+    fn cwds(&self) -> Vec<String> {
+        let live = self.registry.values().flatten().map(|e| e.cwd.clone());
+        live.chain(self.transcripts.values().map(|(_, (_, t, _))| t.cwd.clone())).collect()
+    }
+
+    fn logs(&self) -> Vec<(PathBuf, String)> {
+        let mut files = Vec::new();
+        // Each session's key by its projects folder and ID, for its subagents' logs.
+        let mut keys: HashMap<(&Path, &str), String> = HashMap::new();
+        for (p, (a, (_, info, _))) in &self.transcripts {
+            let key = Session::key_for(Harness::Claude, a, &info.session_id);
+            if let Some(projects) = p.parent().and_then(Path::parent) {
+                keys.insert((projects, info.session_id.as_str()), key.clone());
+            }
+            files.push((p.clone(), key));
+        }
+        // A subagent works where its session sent it, so its log counts for the session. It's
+        // under the project of the folder the session was in as it started the subagent, which
+        // needn't be its transcript's (`helper_logs`), so each projects folder is looked through
+        // once rather than beside each transcript.
+        let folders: HashSet<&Path> = keys.keys().map(|(projects, _)| *projects).collect();
+        for projects in folders {
+            for (id, log) in subagent_logs_under(projects) {
+                if let Some(key) = keys.get(&(projects, id.as_str())) {
+                    files.push((log, key.clone()));
+                }
+            }
+        }
+        files
+    }
+}
+
+/// Every subagent log in an account's projects folder (`<project>/<session>/subagents/*.jsonl`),
+/// with its session's ID. A transcript isn't a folder, so it's passed over without a look inside.
+pub(super) fn subagent_logs_under(projects: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(dirs) = std::fs::read_dir(projects) else { return Vec::new() };
+    let mut out = Vec::new();
+    for project in dirs.flatten() {
+        let Ok(entries) = std::fs::read_dir(project.path()) else { continue };
+        for e in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            let Ok(logs) = std::fs::read_dir(e.path().join("subagents")) else { continue };
+            let id = e.file_name().to_string_lossy().into_owned();
+            out.extend(logs.flatten().map(|l| l.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("jsonl")).map(|p| (id.clone(), p)));
+        }
+    }
+    out
+}
+
+/// The newest write to a session's subagent logs (`<transcript dir>/<id>/subagents`).
+pub(super) fn subagent_activity(transcript: &Path, session_id: &str) -> Option<i64> {
+    let dir = transcript.parent()?.join(session_id).join("subagents");
+    std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| mtime_ms(&e.path())).max()
+}
+
+/// A session's subagent logs.
+pub(super) fn subagent_logs(transcript: &Path, session_id: &str) -> Vec<PathBuf> {
+    let Some(dir) = transcript.parent().map(|d| d.join(session_id).join("subagents")) else { return vec![] };
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    entries.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|x| x.to_str()) == Some("jsonl")).collect()
+}
+
+/// The inputs of the calls at the end of a transcript with no result yet: Claude Code writes a
+/// call there before running it.
+pub(super) fn open_calls(path: &Path) -> Vec<String> {
+    let Ok(page) = crate::transcript::file_page(path, conversation_items, None, 20) else { return Vec::new() };
+    crate::transcript::open_tools(&page.items).into_iter().filter_map(|i| i.input.clone()).collect()
+}
+
+/// A session's transcripts: in its account's folder by its ID, or, while it has none of its own,
+/// by the one it goes on from (`Session::continues`). A copy moved from another account
+/// (start.rs `move_to`) goes on from that account's, in that account's folder, which `home_of`
+/// finds by the account's name.
+pub(super) fn records_in(account: &AccountCfg, s: &Session, home_of: impl Fn(&str) -> Option<PathBuf>) -> Vec<PathBuf> {
+    let id = s.continues.as_deref().unwrap_or(&s.id);
+    let own = transcripts_named(&account.home_path(), id);
+    if !own.is_empty() || s.continues.is_none() {
+        return own;
+    }
+    let from = s.origin.as_ref().filter(|o| o.how == OriginHow::Fork).and_then(|o| o.key.strip_prefix("claude:")?.split(':').next());
+    from.filter(|from| *from != account.name).and_then(home_of).map(|home| transcripts_named(&home, id)).unwrap_or_default()
+}
+
+pub(super) fn transcripts_named(home: &Path, id: &str) -> Vec<PathBuf> {
+    let Ok(dirs) = std::fs::read_dir(home.join("projects")) else { return Vec::new() };
+    dirs.flatten().map(|d| d.path().join(format!("{id}.jsonl"))).filter(|p| p.is_file()).collect()
+}
