@@ -2,19 +2,24 @@
 // opens in when it isn't in the terminal.
 
 import { platform } from './platform';
+import { HARNESS_CAPS, HARNESS_IDS, HARNESS_NAME_MAX } from './testing/generated/harness';
 import type { Harness, Session, Usage } from './types';
 
-export const HARNESSES: Harness[] = ['claude', 'codex', 'opencode', 'antigravity', 'cursor', 'aside'];
+function mapCaps<T>(pick: (c: (typeof HARNESS_CAPS)[Harness]) => T): Record<Harness, T> {
+  return Object.fromEntries(HARNESS_IDS.map((h) => [h, pick(HARNESS_CAPS[h])])) as Record<Harness, T>;
+}
+
+export const HARNESSES: Harness[] = [...HARNESS_IDS];
 
 /** The coding-agent harnesses configured under Settings › Accounts (`[[accounts]]`). Aside is a
  *  browser-app integration managed under Settings › General (`[aside]`). */
-export const ACCOUNT_HARNESSES: Harness[] = ['claude', 'codex', 'opencode', 'antigravity', 'cursor'];
+export const ACCOUNT_HARNESSES: Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].account);
 
 /** The harness's name as the UI says it. */
-export const HARNESS_WORD: Record<Harness, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor', aside: 'Aside' };
+export const HARNESS_WORD: Record<Harness, string> = mapCaps((c) => c.word);
 
 /** The app a harness's sessions open in when they don't live in the terminal. */
-export const HARNESS_APP: Record<Harness, string> = { claude: 'Claude app', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor', aside: 'Aside' };
+export const HARNESS_APP: Record<Harness, string> = mapCaps((c) => c.app);
 
 /** Where a session opens: the terminal by name (the one it runs in, else config.toml's), or the
  *  harness's app. */
@@ -32,24 +37,25 @@ export function harnessOfKey(key: string): Harness | null {
 }
 
 /** Whether Codealong can name a session where its harness keeps names (harness.rs `rename`):
- *  Claude Code, Codex, OpenCode and Antigravity can, though Codex not an archived thread. */
+ *  derived from `HARNESS_CAPS` (`Adapter::rename_support`). */
 export function renames(s: { key: string; archived?: boolean }): boolean {
   const h = harnessOfKey(s.key);
-  return h === 'claude' || h === 'opencode' || h === 'antigravity' || (h === 'codex' && !s.archived);
+  if (!h) return false;
+  const r = HARNESS_CAPS[h].rename;
+  return r === 'all' || (r === 'live-only' && !s.archived);
 }
 
-/** The harnesses whose sessions move to another of their accounts (harness.rs `move_to`,
- *  `moves_accounts`): Claude Code, which resumes another account's transcript by its path. */
-export const MOVES_ACCOUNTS: readonly Harness[] = ['claude'];
+/** The harnesses whose sessions move to another of their accounts (harness.rs `moves_accounts`). */
+export const MOVES_ACCOUNTS: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].movesAccounts);
 
 /** The harnesses that hold a conversation of their own, which answers questions about a PR in its
- *  card's box (harness.rs `fresh_side`): Claude Code, headless, and Codex, on an app-server. */
-export const FRESH_SIDES: readonly Harness[] = ['claude', 'codex'];
+ *  card's box (harness.rs `supports_fresh_side`). */
+export const FRESH_SIDES: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].freshSide);
 
-/** Whether the harness's accounts draw session emblems here (harness.rs `draws`): Codex with its
- *  image tool, and Antigravity with its own on macOS alone, whose `sips` makes its JPEGs PNGs. */
+/** Whether the harness's accounts draw session emblems here (harness.rs `draws_on`). */
 export function draws(harness: Harness): boolean {
-  return harness === 'codex' || (harness === 'antigravity' && platform() === 'mac');
+  const d = HARNESS_CAPS[harness].draws;
+  return d === 'all' || (d === 'mac-only' && platform() === 'mac');
 }
 
 /** The harnesses that draw here (`draws`), as words for an account to add: `Codex or Antigravity`
@@ -59,13 +65,12 @@ export function drawersSaid(): string {
 }
 
 /** The harnesses whose sessions fork from before a prompt, your edit of it in its place (harness.rs
- *  `fork_from`): Claude Code and Codex through the copy Codealong runs, OpenCode in its service. */
-export const EDITS: readonly Harness[] = ['claude', 'codex', 'opencode'];
+ *  `supports_edit_from`). */
+export const EDITS: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].edits);
 
 /** The harnesses whose running turn takes in a message they hold once the step it's on ends,
- *  where the others hold it until the turn ends (send.rs `Delivery::busy`): Claude Code,
- *  OpenCode, and Aside. */
-export const TAKES_BETWEEN_STEPS: readonly Harness[] = ['claude', 'opencode', 'aside'];
+ *  where the others hold it until the turn ends (harness.rs `takes_between_steps`). */
+export const TAKES_BETWEEN_STEPS: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].takesBetweenSteps);
 
 /** What a message the session's harness holds waits for, as the end of a sentence. */
 export function heldUntil(harness: Harness | null): string {
@@ -103,21 +108,14 @@ export function editsHeld(harness: Harness | null): string {
 }
 
 /** The harnesses whose sessions move to another folder as themselves (harness.rs
- *  `move_folder`): Claude Code, which goes on with a session wherever `--resume` runs. */
-export const MOVES_FOLDERS: readonly Harness[] = ['claude'];
+ *  `supports_move_folder`). */
+export const MOVES_FOLDERS: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].movesFolders);
 
 /** Where a harness keeps a name given here, in a few words for the rename box. */
-export const NAME_KEPT: Record<Harness, string> = {
-  claude: 'Claude Code keeps it with the session, for its terminal and /resume.',
-  codex: 'Codex keeps it with the thread, for the Codex app.',
-  opencode: 'OpenCode keeps it with the session, for its terminal.',
-  antigravity: 'Antigravity keeps it with the conversation, for agy and the Antigravity app.',
-  cursor: '',
-  aside: '',
-};
+export const NAME_KEPT: Record<Harness, string> = mapCaps((c) => c.nameKept);
 
 /** The longest name a session takes (harness.rs `NAME_MAX`). */
-const NAME_MAX = 200;
+const NAME_MAX = HARNESS_NAME_MAX;
 
 /** A name as typed, made one line as the engine makes it (harness.rs `session_name`): control,
  *  line-break, direction and zero-width characters become spaces, then runs of spaces one; the

@@ -1198,11 +1198,14 @@ impl crate::harness::Adapter for Antigravity {
     fn acp_start_mode(&self, home: &Path) -> Option<String> { acp::start_mode(home) }
     fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool { acp::starts_skipping_permissions(account) }
 
+    fn rename_support(&self) -> crate::harness::RenameSupport { crate::harness::RenameSupport::All }
+    fn name_kept(&self) -> &'static str { "Antigravity keeps it with the conversation, for agy and the Antigravity app." }
+
     /// Only on macOS: what it draws is a JPEG, and only macOS's own `sips` makes it the PNG an
     /// emblem is read from (emblems.rs `as_png`). Elsewhere a drawing would spend its usage and
     /// then not read.
-    fn draws(&self) -> bool {
-        crate::os::is_macos()
+    fn draws_on(&self) -> crate::harness::DrawsOn {
+        crate::harness::DrawsOn::MacOnly
     }
 
     fn draw(&self, ctx: &Ctx<'_>, cwd: &Path, prompt: &str) -> anyhow::Result<crate::harness::Drawn> {

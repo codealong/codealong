@@ -116,6 +116,11 @@ pub trait Adapter: Sync {
         "asks for approval"
     }
 
+    /// Short app label shown in the UI (`HARNESS_APP`), defaulting to the harness word.
+    fn app_label(&self) -> &'static str {
+        self.harness().word()
+    }
+
     /// The ways to open a session where it lives, the usual one first (`board::targets`).
     fn targets(&self, session: &Session, opens: &Opens) -> Vec<Target>;
 
@@ -542,6 +547,11 @@ pub trait Adapter: Sync {
     /// that have one. Rewind to this question goes back the same way from your answers to a
     /// call's questions (its result's `cursor`), `prompt` being your new answers: the copy has the
     /// call that asked, without its result.
+    /// Whether `fork_from` (Edit from here) is supported for this harness.
+    fn supports_edit_from(&self) -> bool {
+        false
+    }
+
     fn fork_from(&self, _ctx: &Ctx, _session: &Session, _cwd: &Path, _cursor: u64, _prompt: &str) -> Result<Option<String>> {
         bail!("{} can't fork a session from an earlier message.", self.harness().word())
     }
@@ -586,6 +596,11 @@ pub trait Adapter: Sync {
     /// keeping its ID and its conversation, on `prompt`, which tells it where it is now. `keep`
     /// is a folder it may still read without asking: the chat it came from. Moving it
     /// (start.rs) closes the session's own process first: one conversation runs in one place.
+    /// Whether `move_folder` is supported for this harness.
+    fn supports_move_folder(&self) -> bool {
+        false
+    }
+
     fn move_folder(&self, _ctx: &Ctx, _session: &Session, _keep: Option<&Path>, _prompt: &str) -> Result<Typed> {
         bail!("Codealong can't move a {} session to another folder.", self.harness().word())
     }
@@ -623,10 +638,19 @@ pub trait Adapter: Sync {
         bail!("{} can't answer questions about a PR here.", self.harness().word())
     }
 
+    /// Which platforms this harness can draw session emblems on (`draw`).
+    fn draws_on(&self) -> DrawsOn {
+        DrawsOn::None
+    }
+
     /// Whether its accounts draw pictures (`draw`) on this OS. `src/harness.ts` `draws` says the
     /// same for the windows.
     fn draws(&self) -> bool {
-        false
+        match self.draws_on() {
+            DrawsOn::All => true,
+            DrawsOn::MacOnly => crate::os::is_macos(),
+            DrawsOn::None => false,
+        }
     }
 
     /// Draws one picture as `prompt` asks, with the account's own image generation, in a
@@ -646,6 +670,22 @@ pub trait Adapter: Sync {
     /// Names the session where the harness keeps its name, so the harness shows it too, and
     /// returns the files that changed, for the engine to read again at once. `name` is one line
     /// (`session_name`).
+    /// Whether `rename` is supported, and whether it applies to archived sessions too.
+    fn rename_support(&self) -> RenameSupport {
+        RenameSupport::None
+    }
+
+    /// Short note for the rename dialog explaining where this harness stores session names.
+    fn name_kept(&self) -> &'static str {
+        ""
+    }
+
+    /// Whether a running turn takes in a held message between steps (rather than waiting for the
+    /// turn to end).
+    fn takes_between_steps(&self) -> bool {
+        false
+    }
+
     fn rename(&self, _ctx: &Ctx, _session: &Session, _name: &str) -> Result<Vec<PathBuf>> {
         bail!("Codealong can't rename {} sessions yet.", self.harness().word())
     }
@@ -1443,7 +1483,62 @@ impl DatabaseMarks {
 }
 
 /// The longest name a session takes: Claude Code's own limit.
-const NAME_MAX: usize = 200;
+pub const NAME_MAX: usize = 200;
+
+/// Whether a harness supports renaming sessions where it keeps names (`Adapter::rename`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameSupport {
+    None,
+    LiveOnly,
+    All,
+}
+
+/// Which OS platforms a harness supports image drawing on (`Adapter::draw`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawsOn {
+    None,
+    MacOnly,
+    All,
+}
+
+/// Static capability manifest for one harness, exported to `src/testing/generated/harness.ts`
+/// so `src/harness.ts` derives every list and label from `ADAPTERS` rather than hand-copying them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HarnessCaps {
+    pub id: &'static str,
+    pub word: &'static str,
+    pub app: &'static str,
+    pub account: bool,
+    pub rename: RenameSupport,
+    pub name_kept: &'static str,
+    pub moves_accounts: bool,
+    pub moves_folders: bool,
+    pub fresh_side: bool,
+    pub draws: DrawsOn,
+    pub edits: bool,
+    pub takes_between_steps: bool,
+}
+
+/// Static capability table for every registered harness, in UI display order (`ADAPTERS`).
+pub fn caps() -> Vec<HarnessCaps> {
+    ADAPTERS
+        .iter()
+        .map(|a| HarnessCaps {
+            id: a.harness().config(),
+            word: a.harness().word(),
+            app: a.app_label(),
+            account: a.is_account(),
+            rename: a.rename_support(),
+            name_kept: a.name_kept(),
+            moves_accounts: a.moves_accounts(),
+            moves_folders: a.supports_move_folder(),
+            fresh_side: a.supports_fresh_side(),
+            draws: a.draws_on(),
+            edits: a.supports_edit_from(),
+            takes_between_steps: a.takes_between_steps(),
+        })
+        .collect()
+}
 
 /// A name as typed, made one line as Claude Code makes its names: control, line-break,
 /// direction and zero-width characters become spaces, and then runs of spaces one; the ends are

@@ -285,6 +285,8 @@ impl crate::harness::Adapter for Aside {
         "Aside"
     }
 
+    fn takes_between_steps(&self) -> bool { true }
+
     fn is_account(&self) -> bool {
         false
     }

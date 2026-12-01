@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draws, drawersSaid, editsHeld, harnessOfKey, nameShown, removesHeld, renames, sendsHeldNow, sessionName, sessionPlace, usageNote } from './harness';
+import { ACCOUNT_HARNESSES, EDITS, FRESH_SIDES, HARNESSES, HARNESS_APP, HARNESS_WORD, MOVES_ACCOUNTS, MOVES_FOLDERS, NAME_KEPT, TAKES_BETWEEN_STEPS, draws, drawersSaid, editsHeld, harnessOfKey, nameShown, removesHeld, renames, sendsHeldNow, sessionName, sessionPlace, usageNote } from './harness';
 import { setPlatform } from './platform';
 import type { Session, Usage } from './types';
 
@@ -103,5 +103,22 @@ describe('draws', () => {
     } finally {
       setPlatform(null);
     }
+  });
+});
+
+describe('generated harness capability tables', () => {
+  it('derives every UI harness list and label from Rust Adapter::caps', () => {
+    expect(HARNESSES).toEqual(['claude', 'codex', 'opencode', 'antigravity', 'cursor', 'aside']);
+    expect(ACCOUNT_HARNESSES).toEqual(['claude', 'codex', 'opencode', 'antigravity', 'cursor']);
+    expect(HARNESS_WORD).toEqual({ claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor', aside: 'Aside' });
+    expect(HARNESS_APP).toEqual({ claude: 'Claude app', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', cursor: 'Cursor', aside: 'Aside' });
+    expect(MOVES_ACCOUNTS).toEqual(['claude']);
+    expect(MOVES_FOLDERS).toEqual(['claude']);
+    expect(FRESH_SIDES).toEqual(['claude', 'codex']);
+    expect(EDITS).toEqual(['claude', 'codex', 'opencode']);
+    expect(TAKES_BETWEEN_STEPS).toEqual(['claude', 'opencode', 'aside']);
+    expect(NAME_KEPT.claude).toContain('/resume');
+    expect(NAME_KEPT.cursor).toBe('');
+    expect(NAME_KEPT.aside).toBe('');
   });
 });
