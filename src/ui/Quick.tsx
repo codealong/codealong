@@ -303,10 +303,9 @@ export function Quick() {
   const pinnedWorktrees = board?.pinnedWorktrees;
   const repoList = useMemo(() => repoChoices(lanes, pinnedWorktrees ?? []), [lanes, pinnedWorktrees]);
 
-  // Listen-now state is read before skills & routing (needs `lane` only at `listenToIt` / `listenRow`,
-  // so `lane` is passed via a ref-updated helper below — keep hook order fixed).
-  const laneRef = useRef<Lane | null>(null);
-  const listenState = useQuickListen(shown, opens, text, laneRef.current);
+  // Listen-now state is read before skills & routing, which need `listen`; the worktree it
+  // starts in is worked out after them, so `listenRowAt` and `listenToIt` are handed `lane`.
+  const listenState = useQuickListen(shown, opens, text);
   const { listen, setListen, listenWas, listenHow, setMeetings, setNotMeeting, setAskedMeeting, hearing, calendarMeeting, itsMeeting, listenAsk, setListenAsk, listenProblem } = listenState;
 
   /* ---- A skill, which picks its repo ---- */
@@ -348,7 +347,7 @@ export function Quick() {
     setError,
     setInfo,
     refocus,
-    start: (over) => startRef.current(over),
+    startNow: startRef,
   });
   const { improve, setImprove, improveNow, setDevAsk, improveFollowed, shots, withShots, improveNote, askingDev, askingDevNow, devSource, setUpDev, closeDevAsk, addCodealongProject } = improveState;
 
@@ -390,8 +389,7 @@ export function Quick() {
     effortShown,
   } = useStartChoice(startPicks, optionsForStart, usage, now, allLanes, laneWith([])?.project ?? null);
   const lane = laneWith(isolatesIn);
-  laneRef.current = lane;
-  const listenRow = listenState.listenRow;
+  const listenRow = listenState.listenRowAt(lane);
   const repoNow = lane && !lane.startsChats ? (repoList.find((r) => r.key === repoKey(lane)) ?? null) : null;
   const startsOnName = deviceInfo?.name ?? (devices?.me.name || 'This machine');
   const startsOnLoad = deviceNow ? deviceInfo?.load : board?.load;
@@ -773,6 +771,7 @@ export function Quick() {
 
   const listenToIt = () =>
     listenState.listenToIt({
+      lane,
       hearingHere,
       addingNow,
       attached,
