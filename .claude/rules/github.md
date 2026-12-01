@@ -1,7 +1,7 @@
 ---
 paths:
   - "src-tauri/crates/engine/src/clones.rs"
-  - "src-tauri/crates/engine/src/github.rs"
+  - "src-tauri/crates/engine/src/github/**"
   - "src-tauri/crates/engine/src/ghpoll.rs"
   - "src-tauri/crates/engine/src/prlinks.rs"
   - "src-tauri/crates/engine/src/prasks.rs"

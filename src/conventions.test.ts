@@ -409,7 +409,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     const allowed: Record<string, number> = {
       'src-tauri/crates/engine/src/board/headlines.rs': 1,
       'src-tauri/crates/engine/src/board/sessions.rs': 7,
-      'src-tauri/crates/engine/src/github.rs': 5,
+      'src-tauri/crates/engine/src/github/mod.rs': 5,
       'src-tauri/crates/engine/src/server.rs': 1,
       'src-tauri/crates/engine/src/start.rs': 2,
     };
@@ -499,7 +499,6 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
       'src-tauri/crates/engine/src/actions.rs': 2500,
       'src-tauri/crates/engine/src/antigravity.rs': 2500,
       'src-tauri/crates/engine/src/claude/mod.rs': 2400,
-      'src-tauri/crates/engine/src/github.rs': 2400,
     };
     expect(outgrown(engine, (text) => lines(untested(text)), 2000, allowed, 'lines outside its tests', 'First move a cohesive part of this module that stands by itself into a module of its own (in its own PR; a subsystem is a struct with on_* methods, as ghpoll.rs is), rather than peeling off a tiny file that holds only what you added.')).toEqual([]);
   });
