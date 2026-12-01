@@ -504,7 +504,11 @@ their sessions' turns, pending permissions, queued prompts and model switches (`
 An adapter that can't go across cleanly (its npm packages updated, or told other client
 capabilities) is cut off and carried on once the new server is up (`[sessions]
 continue_after_restart`), and so is everything on Windows, which hands nothing over, and on a
-server of another binary, which is replaced. Codealong beside Codealong Dev, or a
+server of another binary, which is replaced. A hand-over takes 0.3 to 7 s; one that hasn't come
+back after 15 s, and again after 45, has what the server's threads are doing written to
+`stalls/handover-<time>.txt` beside the logs, named in `server.log` (perf.rs `sample_handover`).
+On 2026-12-01 one sat in its exec for some 150 s, launchd unable to end it, and holding the lock
+below kept out the servers the app started meanwhile. Codealong beside Codealong Dev, or a
 debug build in a worktree, is another binary, so what the server installs and starts always
 comes from the app you opened; on a Mac only an installed app's command starts a server by
 itself. One server runs for a folder of files, holding a lock beside them for its life
