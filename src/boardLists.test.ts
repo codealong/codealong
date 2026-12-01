@@ -6,8 +6,6 @@ import {
   ageListingPr,
   ageListingSession,
   archivedIn,
-  canvasLabelOptions,
-  cardMatches,
   chainOf,
   currentProject,
   deviceCountsOf,
@@ -19,9 +17,6 @@ import {
   archivedOn,
   boardPart,
   projectOfCard,
-  kanbanColumns,
-  kanbanSessionCards,
-  kanbanOf,
   laneInQuery,
   placeHelpers,
   revealing,
@@ -67,8 +62,8 @@ import {
   scheduleSessions,
   schedulesIn,
   harnessSchedulesIn,
-  columnShown,
 } from './boardLists';
+import { canvasLabelOptions, cardMatches, columnShown, kanbanColumns, kanbanOf, kanbanSessionCards } from './boardKanban';
 import { entitiesOf } from './canvas/model';
 import { needsOn } from './devices';
 import { bayOf, runsShownKey, selfShownKey, sessionHomes, unattended } from './lanes';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { KanbanCard, KanbanColumn } from './boardLists';
+import type { KanbanCard, KanbanColumn } from './boardKanban';
 import { STAGE_COLUMNS, stageOfColumn, type BoardColumn } from './boards/model';
 import { sessionSubject, todoSubject, type Subject } from './boards/rules';
 import { applyKanbanDrop, boardOrderWith, columnWith, insertionAt, kanbanDrop, kanbanStep, orderedIds, type DropContext, type KanbanActs } from './kanban';

@@ -11,7 +11,8 @@
 
 import { useEffect } from 'react';
 import { boardAnswer, boardsList, getBoard, onBoardAsk, todoOp, type BoardAsk } from '../api';
-import { kanbanOf, NO_COLUMN, unarchived, type KanbanCard, type KanbanColumn } from '../boardLists';
+import { unarchived } from '../boardLists';
+import { kanbanOf, NO_COLUMN, type KanbanCard, type KanbanColumn } from '../boardKanban';
 import { arrange, emptyDoc, entitiesOf, outline, refId, type ArrangeFrame, type ArrangeRest } from '../canvas/model';
 import type { CanvasHandle } from '../canvas/useCanvas';
 import { readCanvas, saveCanvas, seed } from '../canvas/useCanvas';

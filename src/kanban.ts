@@ -9,7 +9,7 @@
 // PR is can't be dragged out by hand, nor a session given a label. Within a column in your order a
 // card keeps the place you drop it at. The columns are boardLists.ts `kanbanColumns`.
 
-import type { KanbanCard, KanbanColumn } from './boardLists';
+import type { KanbanCard, KanbanColumn } from './boardKanban';
 import { refId } from './canvas/model';
 import type { BoardColumn, Stage } from './boards/model';
 import { columnOf, todoStage, todoSubject, type Subject } from './boards/rules';

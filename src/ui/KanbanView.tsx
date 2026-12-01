@@ -10,7 +10,7 @@
 // todo's card, does what kanban.ts says; one dragged out of the window is pinned to the desktop.
 
 import { useMemo, type ReactNode } from 'react';
-import { cardLead, columnFolds, NO_COLUMN, type KanbanCard, type KanbanColumn } from '../boardLists';
+import { cardLead, columnFolds, NO_COLUMN, type KanbanCard, type KanbanColumn } from '../boardKanban';
 import type { Stage } from '../boards/model';
 import { insertionAt, kanbanDrop, type DropContext, type KanbanDrop } from '../kanban';
 import { selectHow, type SelectHow } from '../picks';
