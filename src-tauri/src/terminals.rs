@@ -30,7 +30,7 @@ pub use codealong_vt::screen;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -135,7 +135,7 @@ enum Msg {
         id: String,
         dir: PathBuf,
         command: String,
-        cancelled: Arc<AtomicBool>,
+        claim: Arc<AtomicU8>,
         before_wake: Box<dyn FnOnce(&str, i64, &str) -> Result<(), String> + Send>,
         reply: Sender<Result<(String, i64, String), String>>,
     },
@@ -708,59 +708,118 @@ pub fn write_to(id: &str, bytes: Vec<u8>) -> Result<(), String> {
     send(id, Msg::Write(bytes))
 }
 
+/// Single atomic hand-off between `dispatch_run` timeout and the runner thread's `Msg::Run`:
+/// whichever wins `PENDING -> CLAIMED` vs `PENDING -> CANCELLED` owns the outcome.
+const RUN_PENDING: u8 = 0;
+const RUN_CLAIMED: u8 = 1;
+const RUN_CANCELLED: u8 = 2;
+
 /// Dispatches a new command to an idle persistent runner terminal for `session`
 /// (terminal_runner.rs), returning `(terminal_id, terminal_started_at, current_folder)` if one
 /// accepted it. Claims the runner atomically under `state()` so two simultaneous Run clicks never
 /// share one; runs `before_wake(term_id, started_at, current_folder)` before writing to the FIFO
-/// so the run's record is atomically written before the shell wakes; and marks a cancellation flag
-/// on timeout so a late `Msg::Run` aborts instead of double-dispatching. Returns `None` when none
-/// is idle or its shell has died, so the caller opens a fresh runner.
+/// so the run's record is atomically written before the shell wakes; and uses a single atomic
+/// `PENDING -> CLAIMED/CANCELLED` state so a timeout never falls back while the worker is already
+/// claiming the run. Returns `None` when none is idle or its shell has died, so the caller opens a
+/// fresh runner.
 pub fn dispatch_run(session: &str, id: &str, dir: &Path, command: &str, before_wake: impl FnOnce(&str, i64, &str) -> Result<(), String> + Send + 'static) -> Option<(String, i64, String)> {
+    dispatch_run_with_timeout(session, id, dir, command, Duration::from_secs(5), before_wake)
+}
+
+fn dispatch_run_with_timeout(
+    session: &str,
+    id: &str,
+    dir: &Path,
+    command: &str,
+    timeout: Duration,
+    before_wake: impl FnOnce(&str, i64, &str) -> Result<(), String> + Send + 'static,
+) -> Option<(String, i64, String)> {
     let (term_id, tx) = {
         let mut st = state();
         let entry = st.list.iter_mut().rev().find(|e| e.glance.session == session && e.glance.runner && e.glance.running && !e.glance.busy && !e.glance.hosts)?;
         entry.glance.busy = true;
         (entry.glance.id.clone(), entry.tx.clone())
     };
-    let cancelled = Arc::new(AtomicBool::new(false));
+    let claim = Arc::new(AtomicU8::new(RUN_PENDING));
     let (reply, rx) = mpsc::channel();
-    let msg = Msg::Run { id: id.to_string(), dir: dir.to_path_buf(), command: command.to_string(), cancelled: cancelled.clone(), before_wake: Box::new(before_wake), reply };
+    let msg = Msg::Run { id: id.to_string(), dir: dir.to_path_buf(), command: command.to_string(), claim: claim.clone(), before_wake: Box::new(before_wake), reply };
     if tx.send(msg).is_err() {
-        update(&term_id, |g| g.busy = false);
+        clear_unclaimed_busy(&term_id);
         return None;
     }
-    match rx.recv_timeout(Duration::from_secs(5)) {
+    match rx.recv_timeout(timeout) {
         Ok(Ok(res)) => Some(res),
         Ok(Err(_)) => None,
-        Err(_) => {
-            cancelled.store(true, Ordering::SeqCst);
+        Err(RecvTimeoutError::Disconnected) => {
+            clear_unclaimed_busy(&term_id);
             None
+        }
+        Err(RecvTimeoutError::Timeout) => {
+            if claim.compare_exchange(RUN_PENDING, RUN_CANCELLED, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                // Caller won cancellation before the worker started `Msg::Run`.
+                return None;
+            }
+            // Worker already transitioned `PENDING -> CLAIMED` (e.g. inside `before_wake`): wait
+            // for its result instead of falling back to a second runner for the same run id.
+            match rx.recv_timeout(Duration::from_secs(30)) {
+                Ok(Ok(res)) => Some(res),
+                _ => {
+                    clear_unclaimed_busy(&term_id);
+                    None
+                }
+            }
         }
     }
 }
 
-/// How a persistent runner terminal currently stands, for `terminal::close`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RunnerTab {
-    NotRunner,
-    Exited,
-    Idle,
-    Busy(String),
+/// Clears a pre-reserved `busy` flag only when no run is actually active in that terminal.
+fn clear_unclaimed_busy(term_id: &str) {
+    let differs = {
+        let mut st = state();
+        let Some(e) = st.list.iter_mut().find(|e| e.glance.id == term_id) else { return };
+        if e.active_run.is_none() && e.glance.busy {
+            e.glance.busy = false;
+            true
+        } else {
+            false
+        }
+    };
+    if differs {
+        changed();
+    }
 }
 
-/// Inspects a terminal's persistent-runner state by id.
-pub fn runner_tab(id: &str) -> RunnerTab {
-    let st = state();
-    let Some(e) = st.list.iter().find(|e| e.glance.id == id && e.glance.runner) else {
-        return RunnerTab::NotRunner;
+/// Outcome of atomically attempting to close a persistent runner terminal for a specific `run_id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunnerClose {
+    NotRunner,
+    Closed,
+    Idle,
+    BusyOther,
+}
+
+/// Atomically checks whether `term_id` is a persistent runner tab that belongs to `run_id` (either
+/// actively executing `run_id` or already exited) and removes + closes it under a single `state()`
+/// lock so another run cannot claim the tab in between.
+pub fn close_runner_run(term_id: &str, run_id: &str) -> RunnerClose {
+    let entry = {
+        let mut st = state();
+        let Some(at) = st.list.iter().position(|e| e.glance.id == term_id && e.glance.runner) else {
+            return RunnerClose::NotRunner;
+        };
+        let e = &st.list[at];
+        if e.glance.running {
+            match e.active_run.as_deref() {
+                Some(active) if active == run_id => {}
+                Some(_) => return RunnerClose::BusyOther,
+                None => return RunnerClose::Idle,
+            }
+        }
+        st.list.remove(at)
     };
-    if !e.glance.running {
-        return RunnerTab::Exited;
-    }
-    match &e.active_run {
-        Some(run_id) => RunnerTab::Busy(run_id.clone()),
-        None => RunnerTab::Idle,
-    }
+    let _ = entry.tx.send(Msg::Close);
+    changed();
+    RunnerClose::Closed
 }
 
 /// Control folders of live persistent runners, so `terminal::prune` leaves them alone.
@@ -950,7 +1009,7 @@ struct How {
 const EXIT_DRAIN_WAIT: Duration = Duration::from_millis(500);
 
 /// A terminal's thread: its emulator, fed and asked, and its frames sent while a window shows it.
-fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out: Sender<Vec<u8>>, closed: Arc<AtomicBool>) -> Result<(), String> {
+fn run(id: &str, pid: u32, mut master: pty::Master, how: How, rx: Receiver<Msg>, out: Sender<Vec<u8>>, closed: Arc<AtomicBool>) -> Result<(), String> {
     let How { size, theme, close_on_exit, done, snapshot, written, stop_writing, runner } = how;
     let mut runner = runner.map(crate::terminal_runner::Runner::new);
     let mut pending_exit: Option<(i32, Instant)> = None;
@@ -1027,8 +1086,24 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                 Err(_) => break,
             }
         }
-        let finalize_runner_exit = |code: i32, runner: &mut Option<crate::terminal_runner::Runner>| {
+        let finalize_runner_exit = |code: i32, master: &mut pty::Master, screen: &mut screen::Screen, runner: &mut Option<crate::terminal_runner::Runner>| {
             if let Some(r) = runner.as_mut() {
+                // Drain any unread bytes still buffered in `master` (e.g. if `read` exited early on
+                // hand-over stop) before flushing `output` and writing `exit`.
+                let mut buf = [0u8; 8192];
+                loop {
+                    match master.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let fed = r.feed(&buf[..n]);
+                            if !fed.screen.is_empty() {
+                                screen.feed(&fed.screen);
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
                 r.finish_on_exit(code);
                 r.cleanup();
             }
@@ -1088,8 +1163,8 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                         dirty = true;
                     }
                 }
-                Msg::Run { id: run_id, dir, command, cancelled, before_wake, reply } => {
-                    let res = if cancelled.load(Ordering::SeqCst) {
+                Msg::Run { id: run_id, dir, command, claim, before_wake, reply } => {
+                    let res = if claim.compare_exchange(RUN_PENDING, RUN_CLAIMED, Ordering::SeqCst, Ordering::SeqCst).is_err() {
                         let busy = runner.as_ref().is_some_and(|r| r.is_busy());
                         update(id, |g| g.busy = busy);
                         Err("cancelled".to_string())
@@ -1167,7 +1242,7 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                 Msg::Hangup => {
                     reader_done = true;
                     if let Some((code, _)) = pending_exit.take() {
-                        finalize_runner_exit(code, &mut runner);
+                        finalize_runner_exit(code, &mut master, &mut screen, &mut runner);
                     }
                 }
                 Msg::Exited(code) => {
@@ -1178,7 +1253,7 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                     if runner.as_ref().is_some_and(|r| r.is_busy()) && !reader_done {
                         pending_exit = Some((code, Instant::now()));
                     } else {
-                        finalize_runner_exit(code, &mut runner);
+                        finalize_runner_exit(code, &mut master, &mut screen, &mut runner);
                     }
                 }
                 Msg::Input(inputs) => {
@@ -1270,7 +1345,7 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
         if let Some((code, at)) = pending_exit {
             if at.elapsed() >= EXIT_DRAIN_WAIT {
                 pending_exit = None;
-                finalize_runner_exit(code, &mut runner);
+                finalize_runner_exit(code, &mut master, &mut screen, &mut runner);
             }
         }
         if let Some(reply) = handing.take() {
@@ -1334,6 +1409,9 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                         let runner_idle = runner.as_ref().is_some_and(|r| !r.is_busy());
                         let _ = reply.send(if runner_idle { true } else { running && screen.paste(&text, unsafe_ok) });
                     }
+                    Ok(Msg::Run { reply, .. }) => {
+                        let _ = reply.send(Err("Server is handing over.".to_string()));
+                    }
                     // The server is going: a window's size, colors or watch are the next build's.
                     Ok(_) => {}
                     Err(_) => break,
@@ -1343,9 +1421,13 @@ fn run(id: &str, pid: u32, master: pty::Master, how: How, rx: Receiver<Msg>, out
                 eprintln!("Terminal {id}'s reader didn't stop in time: what it reads from here on is lost to the next build.");
             }
             if !running {
-                finalize_runner_exit(exit_code.unwrap_or(-1), &mut runner);
+                finalize_runner_exit(exit_code.unwrap_or(-1), &mut master, &mut screen, &mut runner);
             }
-            let glance = state().list.iter().find(|e| e.glance.id == id).map(|e| e.glance.clone());
+            // Derive `glance.busy` from the runner's actual active run so a pre-reserved `busy`
+            // from a `Msg::Run` rejected or unread during hand-over never leaves an idle runner
+            // permanently skipped after `take_over`.
+            let actual_busy = runner.as_ref().is_some_and(|r| r.is_busy());
+            let glance = state().list.iter().find(|e| e.glance.id == id).map(|e| Glance { busy: if e.glance.runner { actual_busy } else { e.glance.busy }, ..e.glance.clone() });
             let runner_state = runner.as_ref().map(|r| r.snapshot());
             let handed = glance.zip(if running { master.to_hand_over() } else { None }).map(|(glance, fd)| Handed { glance, fd, pid, size: screen.size(), theme: theme_now.clone(), close_on_exit, done: done.clone(), snapshot: None, pending: Vec::new(), runner: runner_state });
             let snapshot = screen.snapshot();
@@ -1866,9 +1948,33 @@ mod tests {
         assert_eq!(std::fs::read_to_string(r2.join("exit")).unwrap().trim(), "0");
         assert!(std::fs::read_to_string(r2.join("output")).unwrap().contains("D=survived after-handover"));
 
-        // 2. A runner that exits mid-run right before/during hand_over still writes `exit` and
-        //    cleans up its control folder.
-        let r3 = make_run("run-h3", "echo bye-exit; exit 7");
+        // 2. Handing over an idle runner whose `glance.busy` was pre-reserved must hand over
+        //    `busy == false` (derived from `runner.is_busy()`), so it stays reusable after takeover.
+        assert!(wait_for(|| glance(&g.id).is_some_and(|t| !t.busy)));
+        update(&g.id, |t| t.busy = true);
+        let handed_idle = hand_over_these(&snap_dir, |t| t.id == g.id);
+        assert_eq!(handed_idle.len(), 1);
+        assert!(!handed_idle[0].glance.busy, "handed-over idle runner derives busy from runner.is_busy()");
+        {
+            state().list.retain(|e| e.glance.id != g.id);
+        }
+        assert_eq!(take_over(handed_idle), 1);
+
+        // 3. `dispatch_run_with_timeout` when `before_wake` pauses across the timeout: worker wins
+        //    `CLAIMED`, so caller waits for its reply instead of falling back to a second runner.
+        let r_slow = make_run("run-h-slow", "echo slow-before-wake-ok");
+        let slow = dispatch_run_with_timeout(session, "run-h-slow", &r_slow, "slow", Duration::from_millis(40), |_, _, _| {
+            std::thread::sleep(Duration::from_millis(120));
+            Ok(())
+        });
+        assert_eq!(slow.as_ref().map(|(id, _, _)| id.as_str()), Some(g.id.as_str()), "caller waited for claimed worker");
+        assert!(wait_for(|| r_slow.join("exit").exists()));
+        assert!(std::fs::read_to_string(r_slow.join("output")).unwrap().contains("slow-before-wake-ok"));
+
+        // 4. A runner that exits mid-run during `hand_over_these` drains unread PTY bytes before
+        //    writing `exit`, so final output is present and the control folder is cleaned up.
+        let gate3 = scratch.join("gate3");
+        let r3 = make_run("run-h3", &format!("echo started-h3; while [ ! -f {} ]; do sleep 0.02; done; echo bye-exit; exit 7", crate::util::sh_quote(&gate3.to_string_lossy())));
         let control3 = scratch.join("ctrl-3");
         let (fifo3, script3) = terminal_runner::setup(&control3).unwrap();
         let token3 = terminal_runner::new_token();
@@ -1895,8 +2001,31 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
+        assert!(wait_for(|| std::fs::read_to_string(r3.join("output")).is_ok_and(|o| o.contains("started-h3"))));
+        // Release `gate3` so `r3` prints `bye-exit` and exits 7 right as `hand_over_these` runs.
+        // Either `r3` finishes exiting during the hand-over barrier (handled by `finalize_runner_exit`,
+        // draining `master` and writing `exit = 7`) or `hand_over_these` hands `master` over before
+        // `ttywait` completes (taken over cleanly so `bye-exit` is drained and `exit` is written).
+        std::fs::write(&gate3, "go").unwrap();
+        let handed3 = hand_over_these(&snap_dir, |t| t.id == g3.id);
+        let handed_over = !handed3.is_empty();
+        if handed_over {
+            {
+                state().list.retain(|e| e.glance.id != g3.id);
+            }
+            assert_eq!(take_over(handed3), 1);
+        }
         assert!(wait_for(|| r3.join("exit").exists()));
-        assert_eq!(std::fs::read_to_string(r3.join("exit")).unwrap().trim(), "7");
+        let code3 = std::fs::read_to_string(r3.join("exit")).unwrap();
+        // In-process `take_over` shares the test process with the original `child.wait()` thread
+        // (unlike a real `exec` hand-over), so `wait_pid` may see `ECHILD` (-1) if the old thread
+        // reaped first; when finalized during hand-over, the exact exit code 7 is always written.
+        if !handed_over {
+            assert_eq!(code3.trim(), "7");
+        } else {
+            assert!(matches!(code3.trim(), "7" | "-1"), "unexpected exit code: {code3:?}");
+        }
+        assert!(std::fs::read_to_string(r3.join("output")).unwrap().contains("bye-exit"), "final output must be drained before exit is written");
         assert!(wait_for(|| !control3.exists()));
         let _ = close(&g3.id);
         let _ = close(&g.id);

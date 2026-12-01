@@ -320,34 +320,42 @@ while true; do
     [ -n "$__ca_d" ] || continue
   fi
   __ca_id="${__ca_d##*/}"
-  if ! command mkdir "$__ca_d/started" 2>/dev/null; then
-    command printf '\033]7777;ca-skip;%s;%s\007' "$__ca_tok" "$__ca_id"
+  if ! PATH="${PATH:+$PATH:}/usr/bin:/bin" command mkdir "$__ca_d/started" 2>/dev/null; then
+    if [ -d "$__ca_d/started" ]; then
+      PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '\033]7777;ca-skip;%s;%s\007' "$__ca_tok" "$__ca_id"
+    else
+      PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '\033]7777;ca-start;%s;%s\007' "$__ca_tok" "$__ca_id"
+      PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf 'Codealong could not start this command in %s.\n' "$__ca_d"
+      PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '\033]7777;ca-end;%s;%s;1\007' "$__ca_tok" "$__ca_id"
+    fi
     __ca_d=""
     continue
   fi
-  command printf '%s %s\n' "$$" "$PPID" >| "$__ca_d/pids.new" && command mv -f "$__ca_d/pids.new" "$__ca_d/pids"
-  command printf '%s' "$$" >| "$__ca_d/shell"
-  __ca_pwd=$(command pwd -P 2>/dev/null || command pwd)
-  command printf '%s' "$__ca_pwd" >| "$__ca_d/cwd"
-  __ca_says=$(command cat "$__ca_d/header" 2>/dev/null)
-  command printf '\n\033[2m%s\033[0m\n' "$__ca_says"
-  command sed 's/^/  /' "$__ca_d/command"
-  command printf '\n'
-  command printf '\033]7777;ca-start;%s;%s\007' "$__ca_tok" "$__ca_id"
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '%s %s\n' "$$" "$PPID" >| "$__ca_d/pids.new" && PATH="${PATH:+$PATH:}/usr/bin:/bin" command mv -f "$__ca_d/pids.new" "$__ca_d/pids"
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '%s' "$$" >| "$__ca_d/shell"
+  __ca_pwd=$(PATH="${PATH:+$PATH:}/usr/bin:/bin" command pwd -P 2>/dev/null || PATH="${PATH:+$PATH:}/usr/bin:/bin" command pwd)
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '%s' "$__ca_pwd" >| "$__ca_d/cwd"
+  __ca_says=$(PATH="${PATH:+$PATH:}/usr/bin:/bin" command cat "$__ca_d/header" 2>/dev/null)
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '\n\033[2m%s\033[0m\n' "$__ca_says"
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command sed 's/^/  /' "$__ca_d/command"
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '\n'
+  exec 9<&-
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '\033]7777;ca-start;%s;%s\007' "$__ca_tok" "$__ca_id"
   trap 'return 130 2>/dev/null || :' INT
   . "$__ca_d/command"
   __ca_s=$?
-  set +e +u 2>/dev/null || true
+  { set +e +u +x +v; } 2>/dev/null || true
   trap ':' INT
-  __ca_after=$(command pwd -P 2>/dev/null || command pwd)
-  command printf '%s' "$__ca_after" >| "$__ca_d/after_cwd"
-  command printf '\033]7777;ca-end;%s;%s;%s\007' "$__ca_tok" "$__ca_id" "$__ca_s"
+  exec 9<>"$__ca_fifo"
+  __ca_after=$(PATH="${PATH:+$PATH:}/usr/bin:/bin" command pwd -P 2>/dev/null || PATH="${PATH:+$PATH:}/usr/bin:/bin" command pwd)
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '%s' "$__ca_after" >| "$__ca_d/after_cwd"
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '\033]7777;ca-end;%s;%s;%s\007' "$__ca_tok" "$__ca_id" "$__ca_s"
   case "$__ca_after" in
     "$HOME") __ca_shown="~" ;;
     "$HOME"/*) __ca_shown="~/${__ca_after#"$HOME"/}" ;;
     *) __ca_shown="$__ca_after" ;;
   esac
-  command printf '\n\033[2mIt exited with status %s. Ready in %s.\033[0m\n' "$__ca_s" "$__ca_shown"
+  PATH="${PATH:+$PATH:}/usr/bin:/bin" command printf '\n\033[2mIt exited with status %s. Ready in %s.\033[0m\n' "$__ca_s" "$__ca_shown"
   __ca_d=""
 done
 "#
@@ -417,29 +425,31 @@ impl MarkerScan {
                 continue;
             }
             let after_prefix = &rem[PREFIX.len()..];
-            // A real marker never contains ESC between PREFIX and BEL. If an ESC appears before
-            // BEL (e.g. an unterminated or ST-terminated `\x1b]7777;...` ahead of a real `ca-end`)
-            // or if parsing fails, emit only `rem[0]` and advance by 1 so the loop re-scans and
-            // matches any subsequent real marker.
-            let next_esc = after_prefix.iter().position(|&b| b == b'\x1b');
-            let next_bel = after_prefix.iter().position(|&b| b == b'\x07');
-            match (next_bel, next_esc) {
-                (Some(bel), esc) if esc.is_none_or(|e| bel < e) => {
-                    let body = &after_prefix[..bel];
-                    if let Some(ev) = self.parse(body) {
+            // A real marker is at most `MAX_MARKER` bytes and never contains ESC between PREFIX
+            // and BEL. Bound the single scan to `MAX_MARKER - PREFIX.len()` so repeated malformed
+            // or ST-terminated `\x1b]7777;...\x1b\\` sequences run in linear time, and emit only
+            // `rem[0]` on failure so the loop re-scans and matches any subsequent real marker.
+            let limit = (MAX_MARKER - PREFIX.len()).min(after_prefix.len());
+            match after_prefix[..limit].iter().position(|&b| b == b'\x07' || b == b'\x1b') {
+                Some(end) if after_prefix[end] == b'\x07' => {
+                    if let Some(ev) = self.parse(&after_prefix[..end]) {
                         flush_plain(&mut plain, &mut events);
                         events.push(ev);
-                        pos += PREFIX.len() + bel + 1;
+                        pos += PREFIX.len() + end + 1;
                     } else {
                         plain.push(rem[0]);
                         pos += 1;
                     }
                 }
-                (None, None) if rem.len() <= MAX_MARKER => {
+                Some(_) => {
+                    plain.push(rem[0]);
+                    pos += 1;
+                }
+                None if rem.len() <= MAX_MARKER => {
                     self.pending = rem.to_vec();
                     break;
                 }
-                _ => {
+                None => {
                     plain.push(rem[0]);
                     pos += 1;
                 }
@@ -644,5 +654,17 @@ mod tests {
         assert_eq!(a.len(), 32);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn marker_scan_handles_many_st_sequences_linearly_before_real_end() {
+        let mut scan = MarkerScan::with_pending("tok1".into(), Vec::new());
+        let mut input = Vec::new();
+        for _ in 0..5_000 {
+            input.extend_from_slice(b"\x1b]7777;noise\x1b\\");
+        }
+        input.extend_from_slice(b"\x1b]7777;ca-end;tok1;run-lin;0\x07");
+        let events = scan.feed(&input);
+        assert!(matches!(events.last(), Some(Event::Ended(id, 0)) if id == "run-lin"));
     }
 }
