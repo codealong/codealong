@@ -153,11 +153,14 @@ pub struct Scroll {
 
 /// A window's colors, which programs that ask are told (OSC 10, 11 and 4) and draw with.
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalTheme"))]
 #[serde(rename_all = "camelCase")]
 pub struct Theme {
     pub fg: u32,
     pub bg: u32,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub cursor: Option<u32>,
     /// The 16 ANSI colors; fewer leaves the rest Ghostty's.
     #[serde(default)]
@@ -169,20 +172,25 @@ pub struct Theme {
 
 /// What a window sends a terminal. Pixel positions are from the grid's top left.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalInput"))]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Input {
     /// A key, by `KeyboardEvent.code`, with the text it typed.
     Key {
         code: String,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         text: Option<String>,
         /// The character the key gives with no modifiers on your layout, where the window knows it
         /// (on AZERTY the key that is Q on a US keyboard gives a): what Ctrl and a letter go by.
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         unshifted: Option<String>,
         #[serde(default)]
         mods: Mods4,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<KeyAction>", optional))]
         action: KeyAction,
     },
     /// Text typed some other way: an input method's, or a dead key's.
@@ -191,6 +199,7 @@ pub enum Input {
     Mouse {
         action: MouseAction,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         button: Option<MouseButton>,
         x: f64,
         y: f64,
@@ -214,11 +223,16 @@ pub enum Input {
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Mods4 {
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub shift: bool,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub ctrl: bool,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub alt: bool,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub meta: bool,
 }
 
@@ -234,6 +248,7 @@ impl Mods4 {
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum KeyAction {
     #[default]
@@ -243,6 +258,7 @@ pub enum KeyAction {
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum MouseAction {
     Down,
@@ -251,6 +267,7 @@ pub enum MouseAction {
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum MouseButton {
     Left,
@@ -259,6 +276,7 @@ pub enum MouseButton {
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum ScrollTo {
     Top,

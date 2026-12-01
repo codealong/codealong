@@ -99,7 +99,7 @@ impl File {
 /// A schedule, as schedules.json has it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Schedule {
     pub id: String,
@@ -132,6 +132,7 @@ pub struct Schedule {
     pub created_by: Option<String>,
     /// Which of your machines run it.
     #[serde(skip_serializing_if = "RunsOn::is_this")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<RunsOn>", optional))]
     pub runs_on: RunsOn,
     /// When it was last resumed, or changed to run at other times or on something else
     /// (`starts_afresh`), kept through later changes: what passed before then isn't run, on every
@@ -146,11 +147,13 @@ pub struct Schedule {
     /// Its folder was picked where its worktree had no repo another machine could tell (none on
     /// GitHub, or on no branch): it goes by its folder alone, and no later save says a repo for it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub folder_only: bool,
     /// Then stop: after its first run that goes (a session started or sent to, or a run waiting
     /// for its session's turn to end), it's finished, whatever it runs on: a follow-up that goes
     /// once a deploy is out, or once its Only if holds. Run now doesn't count, so it can be tried.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub once: bool,
     /// When it finished (`once`), as the scheduler noted its run: nothing runs it from then but Run
     /// now, on any of your machines (it's written with `updated_at`, so their copies take it). Kept
@@ -167,7 +170,7 @@ pub struct Schedule {
 /// it on a branch.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleCheckout"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Checkout {
@@ -217,6 +220,7 @@ pub enum RunsOn {
     /// else the next that can, first choices before backups (`[devices] automations`).
     One {
         #[serde(default, skip_serializing_if = "String::is_empty")]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
         prefer: String,
     },
     /// Each of them, on its own.
@@ -302,7 +306,7 @@ pub enum Event {
 /// What a schedule does when it runs.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
-#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
 #[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleRun"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Run {
@@ -384,6 +388,8 @@ pub struct Runs {
 
 /// A run asked for: by `codealong schedule fire`, or Run now.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleFired"))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Fired {
     /// The request's own id, to take it off the list once it's run.
@@ -1142,6 +1148,8 @@ fn line_id(line: &str) -> String {
 /// A change to the schedules, as the Schedules view, `codealong schedule` and the snapshot ask
 /// for it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleOp"))]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum Op {
     /// Adds a schedule, or replaces the one with its id.
@@ -1158,10 +1166,13 @@ pub enum Op {
     Fire {
         id: String,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
         key: String,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
         title: String,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
         text: String,
     },
     /// Starts an orchestrator for a project, or for All projects with none: resumes the one there
@@ -1169,16 +1180,21 @@ pub enum Op {
     /// `schedule`), and runs it now so it takes its first look.
     Orchestrate {
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         project: Option<String>,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
         account: String,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         model: Option<String>,
         /// Lets it message sessions, or stops it; as it was when not given.
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         send: Option<bool>,
         /// Lets it start sessions, or stops it; as it was when not given.
         #[serde(default)]
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         start: Option<bool>,
     },
 }
@@ -1214,6 +1230,8 @@ pub fn checkout_for(s: &Schedule, was: Option<&Schedule>, board: Option<&Board>)
 /// What `apply_op` came to, serialized in the exact untagged shape the Schedules view and
 /// `codealong schedule --json` expect.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ScheduleOpResult"))]
 #[serde(untagged)]
 pub enum OpResult {
     /// `Op::Save` and `Op::Pause`.

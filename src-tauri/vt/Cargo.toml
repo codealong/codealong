@@ -11,6 +11,9 @@ publish = false
 [lib]
 doctest = false
 
+[features]
+ts-bindings = ["dep:ts-rs"]
+
 [dependencies]
 # Codealong's own terminals (terminals.rs): Ghostty's terminal emulator, libghostty-vt 1.0, which
 # its build compiles from Ghostty's source with Zig (docs/development.md says which). Pinned to a
@@ -19,3 +22,4 @@ doctest = false
 # Rust 1.96, hence rust-version.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "4466c0f45f51f964f86d1974a50502dbec7cb0de" }
 serde = { version = "1", features = ["derive"] }
+ts-rs = { version = "12.0.1", optional = true, features = ["serde-json-impl", "no-serde-warnings"] }

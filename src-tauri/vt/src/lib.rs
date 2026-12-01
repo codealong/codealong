@@ -9,6 +9,8 @@ const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 /// A terminal's size: in cells, and the cell's size in pixels, which programs that draw pictures
 /// ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalSize"))]
 #[serde(rename_all = "camelCase")]
 pub struct Size {
     pub cols: u16,

@@ -25,6 +25,14 @@ pub struct Ctx {
     pub reviews: Arc<Mutex<autoreview::Reviewer>>,
 }
 
+/// Metadata for one `calls!` handler, for generating `src/testing/generated/commands.ts`.
+#[cfg(feature = "ts-bindings")]
+pub struct CallMeta {
+    pub name: &'static str,
+    pub args: Vec<(&'static str, String, bool)>,
+    pub result: String,
+}
+
 /// Makes each function, `NAMES`, and `call`, which reads a call's arguments into the function's
 /// parameters and writes its answer out.
 macro_rules! calls {
@@ -49,6 +57,32 @@ macro_rules! calls {
                 _ => None,
             }
         }
+
+        /// TypeScript metadata for every `calls!` handler, collecting all referenced wire types.
+        #[cfg(feature = "ts-bindings")]
+        pub fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> Vec<CallMeta> {
+            vec![
+                $( {
+                    #[allow(unused_mut)]
+                    let mut args = Vec::new();
+                    $(
+                        // `lib.rs::forward` injects `windowLabel` automatically; callers never pass it.
+                        if stringify!($arg) != "window_label" {
+                            <$ty as ts_rs::TS>::visit_generics(v);
+                            <$ty as ts_rs::TS>::visit_dependencies(v);
+                            v.visit::<$ty>();
+                            args.push((stringify!($arg), <$ty as ts_rs::TS>::name(cfg), <$ty as ts_rs::TS>::IS_OPTION));
+                        }
+                    )*
+                    <$ok as ts_rs::TS>::visit_generics(v);
+                    <$ok as ts_rs::TS>::visit_dependencies(v);
+                    v.visit::<$ok>();
+                    let raw_ok = <$ok as ts_rs::TS>::name(cfg);
+                    let result = if raw_ok == "null" { "void".to_string() } else { raw_ok };
+                    CallMeta { name: stringify!($name), args, result }
+                } ),*
+            ]
+        }
     };
 }
 
@@ -66,6 +100,7 @@ fn shown_at(v: Value) -> Option<i64> {
 /// What marking a session done came to (`actions.rs` `done`), for the window that asked: the
 /// cross-device `api::Done` outcome plus the board timestamp that shows it on this device.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DoneOutcome {
     #[serde(flatten)]
@@ -78,6 +113,7 @@ pub struct DoneOutcome {
 
 /// What the merge box's act did, for the window that asked.
 #[derive(serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MergeDone {
     /// What it couldn't do after (a branch that stayed).
@@ -87,8 +123,10 @@ pub struct MergeDone {
     /// Merge and done…: what marking its session done said (actions.rs `done`), or why that
     /// wasn't done (`done_error`).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     done: Option<DoneOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     done_error: Option<String>,
 }
 

@@ -133,6 +133,8 @@ pub enum Role {
 
 /// What to listen to and what for, as a window or the command asks.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ListenAsk"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Ask {
     /// The microphone: you.
@@ -148,9 +150,11 @@ pub struct Ask {
     pub start: bool,
     /// A recording in place of all of the above: its words are Them's.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub file: Option<String>,
     /// The recording is heard at the speed it plays, as a meeting is, rather than as fast as it
     /// can be read: its session is told as it goes.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub paced: bool,
 }
 
@@ -810,12 +814,15 @@ pub fn glances() -> BTreeMap<String, Glance> {
 /// one that's hearing, else its latest), the lines its session hasn't been told of yet with the
 /// number of the first, and its notes as they are.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ListeningTail"))]
 #[serde(rename_all = "camelCase")]
 pub struct Tail {
     pub listening: Listening,
     pub first: u64,
     pub untold: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub notes: Option<String>,
 }
 

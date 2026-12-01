@@ -16,7 +16,7 @@ doctest = false
 # when those crates run `cargo test`.
 in-tests = ["codealong-sys/in-tests"]
 # Derives `ts_rs::TS` on wire types for the desktop app's generated TypeScript checks.
-ts-bindings = ["dep:ts-rs", "codealong-peer/ts-bindings"]
+ts-bindings = ["dep:ts-rs", "codealong-peer/ts-bindings", "codealong-vt/ts-bindings"]
 
 [dependencies]
 aho-corasick = "1"

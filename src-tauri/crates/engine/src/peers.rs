@@ -304,6 +304,7 @@ pub struct AskView {
 
 /// A linked device's answer to a search, for the quick panel.
 #[derive(Serialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceFound {
     pub device: String,

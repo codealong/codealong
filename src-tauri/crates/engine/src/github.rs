@@ -1572,6 +1572,8 @@ query($owner: String!, $name: String!, $number: Int!) {
 "#;
 
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhPrReview"))]
 #[serde(rename_all = "camelCase")]
 pub struct PrReview {
     pub author: String,
@@ -1588,6 +1590,8 @@ pub struct PrReview {
 /// A comment on a PR: on the conversation, a review's own text, or the first comment of a
 /// thread on the code.
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhPrComment"))]
 #[serde(rename_all = "camelCase")]
 pub struct PrComment {
     pub id: String,
@@ -1620,15 +1624,19 @@ pub struct PrComment {
     /// `DISMISSED`). `PrDetail::reviews` keeps only each author's latest, and this tells an
     /// earlier approval's words from a comment.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub review: Option<String>,
     /// A thread on the code: the review it was submitted in, by id (a review's own text has that
     /// id as its own). What tells an agent's line comment, which has no mark of its own, as the
     /// agent's (nudges.rs `words`).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub in_review: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhPrFile"))]
 #[serde(rename_all = "camelCase")]
 pub struct PrFile {
     pub path: String,
@@ -1645,6 +1653,8 @@ pub struct PrFile {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhPrDetail"))]
 #[serde(rename_all = "camelCase")]
 pub struct PrDetail {
     /// The description as written, in Markdown: for a conversation about the PR to read
@@ -1857,6 +1867,7 @@ fn changes_of(out: &str) -> Result<Option<String>> {
 /// you last gave it: the files with their diffs, as `detail` has a PR's, and how many commits came
 /// after `from`.
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Since {
     /// `to` follows from `from`. It doesn't once the branch was rebased or force-pushed, which
@@ -1896,6 +1907,7 @@ pub fn pr_diff(slug: &str, number: u64) -> Result<String> {
 /// A comment on one line of a PR's code, as a review takes it: the file as the PR's diff names
 /// it, and the line's number in the file's new version.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct LineComment {
     pub path: String,
     pub line: u64,
@@ -1975,6 +1987,8 @@ fn unmarked(body: &str) -> (String, Vec<String>) {
 /// Your draft review of a PR as GitHub has it, for the PR's Review tab to show, trim and submit:
 /// its text, without Codealong's hidden marks, and its comments on lines.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhDraft"))]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub id: String,
@@ -2028,6 +2042,8 @@ impl Draft {
 
 /// A comment of your draft review.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhDraftComment"))]
 #[serde(rename_all = "camelCase")]
 pub struct DraftComment {
     pub id: String,
@@ -2041,6 +2057,8 @@ pub struct DraftComment {
 
 /// The review you last submitted, when it held an agent's review (its mark): it was submitted.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhSubmitted"))]
 #[serde(rename_all = "camelCase")]
 pub struct Submitted {
     /// GitHub's word: `APPROVED`, `COMMENTED`, `CHANGES_REQUESTED`.
@@ -2051,6 +2069,7 @@ pub struct Submitted {
 
 /// Your review of a PR on GitHub: the draft you haven't submitted, and the agent's you did.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct YourReview {
     pub draft: Option<Draft>,
@@ -2242,10 +2261,13 @@ impl Verdict {
 /// own. `commit` is the draft's, which the review is of: it can be older than the PR's head, where
 /// a review of its own is of the head.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhReviewed"))]
 #[serde(rename_all = "camelCase")]
 pub struct Reviewed {
     pub draft: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub commit: Option<String>,
 }
 

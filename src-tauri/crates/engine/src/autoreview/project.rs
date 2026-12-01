@@ -334,6 +334,7 @@ pub(super) fn back_note(r: &Round, cfg: &ReviewsCfg, head: &str, paused: bool) -
 /// A round's review as its agent wrote it, for the PR's panel to show whole: its text, and its
 /// comments on particular lines (`parse_reply`), with where it went and the session that wrote it.
 #[derive(Serialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct WrittenReview {
     /// The commit it reviewed.

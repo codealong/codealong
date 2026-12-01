@@ -27,6 +27,8 @@ use crate::util::DAY_MS;
 
 /// How a session the plan lists ends.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "IdleEnds"))]
 #[serde(rename_all = "camelCase")]
 pub enum Ends {
     /// Its terminal tab closes, and its agent's process with it.
@@ -39,6 +41,7 @@ pub enum Ends {
 
 /// A session that can close, or a terminal, named by the session it shows.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Idle {
     pub key: String,
@@ -63,6 +66,8 @@ pub struct Idle {
 
 /// A live session that stays open, and why.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "IdleKept"))]
 #[serde(rename_all = "camelCase")]
 pub struct Kept {
     pub key: String,
@@ -72,6 +77,8 @@ pub struct Kept {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "IdlePlan"))]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub after_ms: i64,
@@ -84,6 +91,8 @@ pub struct Plan {
 
 /// What closing one session did.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "CloseOutcome"))]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
     pub key: String,

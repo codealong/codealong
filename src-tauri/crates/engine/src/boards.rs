@@ -42,6 +42,8 @@ const NO_OWN_BOARDS: u32 = 2;
 
 /// What a card shows.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardKind"))]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Worktree,
@@ -77,6 +79,8 @@ pub fn parse_card(id: &str) -> Option<(Kind, &str)> {
 /// `sessionStage`, `prStage`). Once its PR is open the work goes round one loop of checks, reviews
 /// and fixes, split by whose turn it is.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardStage"))]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
     Todo,
@@ -93,6 +97,8 @@ pub enum Stage {
 
 /// An agent's status, as the sidebar's statuses name them: Needs you, Your turn, Working.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardStatus"))]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Needs,
@@ -106,6 +112,8 @@ pub const ACTIVE: [&str; 4] = ["1d", "3d", "7d", "30d"];
 /// What a rule takes in (src/boards/rules.ts `matches`). Each part it has must hold, and a part
 /// holds when the card has any of what it lists; a rule with no parts takes in everything.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardRule"))]
 #[serde(rename_all = "camelCase")]
 pub struct Rule {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -132,6 +140,8 @@ pub struct Rule {
 
 /// How a Kanban column orders its cards.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardSort"))]
 #[serde(rename_all = "lowercase")]
 pub enum Sort {
     /// Yours, as you drag them.
@@ -146,6 +156,8 @@ pub enum Sort {
 /// A Kanban column. A card goes in the first column whose rule takes it, else in the column you
 /// put it in, else in the first column without a rule (src/boards/rules.ts `columnOf`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardColumn"))]
 #[serde(rename_all = "camelCase")]
 pub struct Column {
     pub id: String,
@@ -160,6 +172,7 @@ pub struct Column {
 
 /// A board as the file keeps it.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BoardDoc {
     pub id: String,
@@ -190,9 +203,11 @@ pub struct BoardDoc {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub canvas: Value,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<i64>", optional))]
     pub created_at: i64,
     /// What a newer build wrote that this one doesn't know.
     #[serde(flatten)]
+    #[cfg_attr(feature = "ts-bindings", ts(skip))]
     pub extra: Map<String, Value>,
 }
 
@@ -236,6 +251,7 @@ pub struct BoardsFile {
 
 /// A change to a board. Each but `Create` names its board by id.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum BoardOp {
     /// A new board. An id that's empty or taken is replaced.
@@ -275,6 +291,8 @@ impl BoardOp {
 /// What a change did: the board as it is now, or none once it's deleted, and its project, and
 /// the project it left when it moved to this one.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardApplied"))]
 #[serde(rename_all = "camelCase")]
 pub struct Applied {
     pub board: Option<BoardDoc>,
@@ -714,6 +732,8 @@ fn apply_to(file: &mut BoardsFile, op: BoardOp, now: i64, new_id: impl Fn(i64) -
 
 /// How a board is shown.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardLayout"))]
 #[serde(rename_all = "lowercase")]
 pub enum Layout {
     #[default]
@@ -743,6 +763,8 @@ pub enum Ask {
 
 /// A frame to make, with the cards that go in it, in order.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardFrame"))]
 pub struct Frame {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -754,6 +776,8 @@ pub struct Frame {
 
 /// A card by what it shows and its key on the board.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardCard"))]
 pub struct Card {
     #[serde(rename = "ref")]
     pub kind: Kind,
@@ -762,6 +786,8 @@ pub struct Card {
 
 /// What becomes of the cards on the canvas no frame names.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "BoardRest"))]
 #[serde(rename_all = "lowercase")]
 pub enum Rest {
     /// Laid out below the frames, as a tidy lays them out.

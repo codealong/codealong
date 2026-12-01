@@ -516,6 +516,8 @@ pub fn pass_since(db: &Connection, accounts: &[AccountCfg], caught: &mut Caught,
 
 /// How many of something, by a word.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsCount"))]
 pub struct Count {
     pub key: String,
     pub n: u64,
@@ -529,6 +531,8 @@ fn counts(m: BTreeMap<String, u64>) -> Vec<Count> {
 
 /// One day, local time: what came in by who it was from, and your prompts by what they did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsPartDay"))]
 #[serde(rename_all = "camelCase")]
 pub struct PartDay {
     pub day: String,
@@ -541,6 +545,8 @@ pub struct PartDay {
 
 /// What stands out of what the records say for sure of your prompts.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsMarks"))]
 #[serde(rename_all = "camelCase")]
 pub struct Marks {
     /// Sent while the agent worked, into its turn.
@@ -561,6 +567,8 @@ pub struct Marks {
 
 /// A group's turns: an account's, a folder's or a session's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsPartRow"))]
 #[serde(rename_all = "camelCase")]
 pub struct PartRow {
     pub key: String,
@@ -600,6 +608,8 @@ impl PartRow {
 
 /// A prompt of yours, for a list.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsPrompt"))]
 #[serde(rename_all = "camelCase")]
 pub struct Prompt {
     /// Its row, as text: a number past what a page's numbers hold.
@@ -622,6 +632,8 @@ pub struct Prompt {
 /// Your part over some days: what came in to your sessions and who from, and what your prompts
 /// did with what the agents had said.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsPart"))]
 #[serde(rename_all = "camelCase")]
 pub struct Part {
     pub days: Vec<PartDay>,

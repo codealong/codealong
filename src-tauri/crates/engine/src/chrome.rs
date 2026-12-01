@@ -28,6 +28,8 @@ pub const BUNDLE_ID: &str = "com.google.Chrome";
 
 /// A Chrome profile, as config.toml and the pickers name it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ChromeProfile"))]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     /// What config.toml names it by: its name, or its folder when another profile has that name.

@@ -77,6 +77,7 @@ impl Root {
 
 /// A skill, as the windows list it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Skill {
     /// As it's typed after the slash.
@@ -84,6 +85,7 @@ pub struct Skill {
     pub description: String,
     /// What may follow its name (`argument-hint`).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub hint: Option<String>,
     /// Meant to be run by name; false for one its file keeps off the menu (`user-invocable`).
     pub typed: bool,
@@ -98,6 +100,7 @@ pub struct Skill {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct FolderSkills {
     pub folder: String,
@@ -105,6 +108,7 @@ pub struct FolderSkills {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct AccountSkills {
     pub account: String,
@@ -114,6 +118,8 @@ pub struct AccountSkills {
 /// What `list` answers: each folder's skills (its own and those of the folders above it in its
 /// worktree), and each account's own, plugins' included.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "SkillsListed"))]
 #[serde(default)]
 pub struct Listed {
     pub folders: Vec<FolderSkills>,

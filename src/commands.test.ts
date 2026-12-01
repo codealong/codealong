@@ -1,14 +1,14 @@
-// The window's commands are named twice: api.ts passes each one's name to `invoke`, and the
-// Rust side has each one's function: the app's own in lib.rs's `app_commands!` list, and the
-// server's in calls.rs's `calls!` table, which the app hands what isn't its own. Nothing else ties
-// the two together, and a name on one side only shows as a rejected call in the running app, or as
-// a command nobody can reach. This reads the files as text and checks that they name the same
-// commands.
+// The window's commands are named twice: src/api/*.ts passes each one's name to `serverCall` or
+// `appCall` (over Tauri's `invoke`), and the Rust side has each one's function: the app's own in
+// lib.rs's `app_commands!` list, and the server's in calls.rs's `calls!` table, which the app
+// hands what isn't its own. Nothing else ties the two together, and a name on one side only shows
+// as a rejected call in the running app, or as a command nobody can reach. This reads the files as
+// text and checks that they name the same commands.
 import { describe, expect, it } from 'vitest';
 import lib from '../src-tauri/src/lib.rs?raw';
 import calls from '../src-tauri/crates/engine/src/calls.rs?raw';
 
-// api.ts is the only file that calls `invoke`; every source file is read anyway, so a call
+// src/api/ is the only place that calls the engine; every source file is read anyway, so a call
 // added somewhere else is checked too.
 const sources = import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true });
 // And the engine's, for the calls the app makes of its server itself.
@@ -30,9 +30,9 @@ function serverCalls(rust: string): string[] {
   return [...rust.matchAll(/^    fn (\w+)\(c\b/gm)].map((m) => m[1]);
 }
 
-/** A call of `invoke`, with or without a type for what it returns, and the name it's given when
- *  that's a plain string. */
-const CALL = /\binvoke\s*(?:<[^()]*>)?\s*\(\s*(?:(['"])([^'"]*)\1)?/g;
+/** A call of `invoke`, `serverCall` or `appCall`, with or without a type for what it returns, and
+ *  the name it's given when that's a plain string. Excludes function declarations (`function …`). */
+const CALL = /(?<!\bfunction\s+)\b(?:invoke|serverCall|appCall)\s*(?:<[^()]*>)?\s*\(\s*(?:(['"])([^'"]*)\1)?/g;
 
 /** Each command a file invokes, and the calls whose command isn't a plain string, by line. */
 function invoked(text: string): { names: string[]; unnamed: number[] } {
@@ -58,8 +58,8 @@ describe('the commands the window invokes', () => {
     for (const name of names) if (!callers.has(name)) callers.set(name, file);
     for (const line of unnamed) unreadable.push(`${file}:${line}`);
     // A call written some way CALL doesn't follow would otherwise go unchecked.
-    const calls = text.match(/\binvoke\s*[<(]/g)?.length ?? 0;
-    if (calls !== names.length + unnamed.length) unreadable.push(`${file}: ${calls} calls of invoke, ${names.length + unnamed.length} read`);
+    const calls = text.match(/(?<!\bfunction\s+)\b(?:invoke|serverCall|appCall)\s*[<(]/g)?.length ?? 0;
+    if (calls !== names.length + unnamed.length) unreadable.push(`${file}: ${calls} calls of invoke/serverCall/appCall, ${names.length + unnamed.length} read`);
   }
 
   it('finds both lists', () => {

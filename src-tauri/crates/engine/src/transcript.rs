@@ -176,6 +176,8 @@ pub struct Item {
 /// the cross-device wire shape (`codealong_peer::api::Item`) plus the local-only fields
 /// (`shell`, `cwd`, `file`) that other devices ignore.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TranscriptItem"))]
 #[serde(rename_all = "camelCase")]
 pub struct WireItem {
     #[serde(flatten)]
@@ -189,6 +191,8 @@ pub struct WireItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TranscriptPage"))]
 #[serde(rename_all = "camelCase")]
 pub struct PageOf<T> {
     /// Oldest first.
