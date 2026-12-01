@@ -19,10 +19,6 @@
   cursor: grab;
 }
 
-.is-glass .ca-ws {
-  background-color: transparent;
-}
-
 .ca-ws.is-panning,
 .ca-ws.is-dragging {
   cursor: grabbing;
@@ -298,7 +294,7 @@
 }
 
 .ca-ws-edges.is-top {
-  z-index: 3;
+  z-index: var(--z-resizer);
 }
 
 .ca-ws-arrow {
@@ -311,7 +307,7 @@
   top: 0;
   width: 0;
   height: 0;
-  z-index: 4;
+  z-index: var(--z-canvas-toolbar);
   pointer-events: none;
 }
 
@@ -332,7 +328,7 @@
 
 /* Map card motion & drag-drop states (card face styles live in card/CardFace.css). */
 .ca-ws .ca-cv-marquee {
-  z-index: 5;
+  z-index: var(--z-canvas-popover);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -345,7 +341,7 @@
 .ca-ws-card.is-moving,
 .ca-ws-hub.is-moving {
   transition: none;
-  z-index: 2;
+  z-index: var(--z-pinned);
   box-shadow: var(--shadow-popover);
 }
 

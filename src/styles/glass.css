@@ -252,12 +252,19 @@
   box-shadow: var(--shadow-focus);
 }
 /* Floating bar pills over live glass: status tones stay translucent so macOS's glass carries
-   through the capsule rather than sitting behind opaque pastel stickers. */
+   through the capsule rather than sitting behind opaque pastel stickers, and the bar itself draws
+   only a light tint and hairline rim over macOS's glass (bar.rs `fit_glass`). */
 .is-glass .ca-hud {
+  background: var(--glass-sunken);
+  box-shadow: var(--shadow-hud), var(--shadow-glass-control);
   --attn-tint: color-mix(in srgb, var(--attn-solid) 16%, transparent);
   --unread-tint: color-mix(in srgb, var(--unread-solid) 16%, transparent);
   --alert-tint: color-mix(in srgb, var(--alert-solid) 16%, transparent);
   --pr-open-tint: color-mix(in srgb, var(--pr-open) 16%, transparent);
+}
+.is-glass .ca-statusbar-end > .ca-meeting.is-line {
+  background: var(--glass-control);
+  box-shadow: inset 0 0 0 1px var(--glass-control-line), var(--shadow-glass-control);
 }
 
 /* ── 8. Sidebar & collapsed rail: flat AppKit selection tint & calm filter chips ─────────────── */
@@ -291,4 +298,62 @@
 }
 .is-glass .ca-side .ca-side-chip:focus-visible {
   box-shadow: 0 0 0 2px var(--focus);
+}
+
+/* ── 9. Window, board, view, cover strips & quick-panel grounds under glass ─────────────────── */
+/* A board window's page draws nothing behind its chrome, so macOS's glass shows there. */
+.is-glass body {
+  background: transparent;
+}
+/* Chrome is one pane of macOS's glass; the board's ground is the glass frosted while rows keep
+   their own ground for reading legibility. */
+.is-glass .ca-win {
+  background: var(--glass-sunken);
+}
+.is-glass .ca-board {
+  background: var(--glass-ground);
+}
+/* Canvas and Working Set worlds let the board's frosted glass show under frames and cards. */
+.is-glass .ca-cv {
+  background: transparent;
+}
+.is-glass .ca-ws {
+  background-color: transparent;
+}
+/* Kanban columns and folded rails are see-through over the frosted board; KanbanView.css's later
+   `.ca-kb-rail:hover` still overrides the resting rail tint. */
+.is-glass .ca-kb-col,
+.is-glass .ca-kb-rail {
+  background: var(--glass-sunken);
+}
+/* Opaque glass-matched strips over lists and panels, avoiding WebKit backdrop-filter flicker over
+   native glass while dragging (2026-11-15/16). */
+.is-glass .ca-listbar {
+  background: var(--glass-cover);
+}
+.is-glass .ca-sessinsp .ca-reply-queue,
+.is-glass .ca-prpanel > .ca-reply-queue,
+.is-glass .ca-todoinsp > .ca-reply-queue,
+.is-glass .ca-laneinsp > .ca-reply-queue,
+.is-glass .ca-schedinsp > .ca-reply-queue {
+  background: var(--glass-cover);
+}
+/* Quick panel (quick.rs `fit_glass`): the foot bar lets macOS's glass through while every other
+   section keeps the card's raised surface and outer corners. */
+.is-glass .ca-quick {
+  background: transparent;
+}
+.is-glass .ca-quick > :not(.ca-quick-bar, .ca-scrim) {
+  background: var(--surface-raised);
+}
+.is-glass .ca-quick > :first-child {
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+}
+.is-glass .ca-quick > :nth-last-child(1 of :not(.ca-scrim)):not(.ca-quick-bar) {
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
+}
+.is-glass .ca-quick-bar {
+  background: var(--glass-sunken);
 }

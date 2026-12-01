@@ -16,14 +16,6 @@
   border-bottom: 1px solid var(--line);
   background: var(--surface-sunken);
 }
-/* With glass on (src/glass.ts), opaque, a shade under the board's frosted ground, matching the
-   strip over a session's panel (SessionPanel.css) so the two read as one across the window. Not
-   see-through and blurred, as under a toolbar of macOS's: WebKit draws a page's backdrop-filter
-   with a backdrop layer of its own, and stacked on the glass behind the window the strip flickered
-   as the window was dragged (2026-11-15). */
-.is-glass .ca-listbar {
-  background: var(--glass-cover);
-}
 
 /* A view's tools (`ListTools`): its View menu and the filters narrowing it. */
 .ca-listtools {

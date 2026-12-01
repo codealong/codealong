@@ -976,10 +976,9 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                         it starts, on its line under the title, not where this session runs;
                         anything else where it runs. */}
                     {!s.asks && !answeredBelow && needOf(s) !== 'start' && (
-                      <button type="button" className="ca-btn ca-btn--secondary ca-btn--sm" onClick={onOpen}>
-                        <Icon name="arrow-up-right" size={13} />
-                        <span>Open to answer</span>
-                      </button>
+                      <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
+                        Open to answer
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -1033,9 +1032,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                       Put in the box
                     </Button>
                   )}
-                  <button type="button" className="ca-btn ca-btn--ghost ca-btn--sm" title="Stop showing this" onClick={() => setUnheld(null)}>
-                    <Icon name="x" size={13} />
-                  </button>
+                  <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => setUnheld(null)} />
                 </div>
               )}
             </div>

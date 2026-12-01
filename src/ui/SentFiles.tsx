@@ -24,7 +24,7 @@ import { mediaKind, type MediaKind } from '../sentFiles';
 import type { SentState, TranscriptItem } from '../types';
 import { ImagesFrom } from './DescriptionEditor';
 import { FileLink, FileWhy, useFileActions } from './Markdown';
-import { Icon } from './primitives';
+import { Button, Icon } from './primitives';
 
 /** What the conversation does when a block of sent files under one of its calls grows by `by`
  *  pixels after it was placed (shrinks, when it's negative). */
@@ -111,10 +111,9 @@ function SentMedia({ path, kind, asksFirst, at }: { path: string; kind: MediaKin
   const shown =
     asksFirst && !asked ? (
       <div className="ca-thread-sentbox is-note">
-        <button type="button" className="ca-btn ca-btn--secondary ca-btn--sm" title="macOS may ask you to let Codealong read this folder" onClick={() => setAsked(true)}>
-          <Icon name={ASK[kind].icon} size={13} />
-          <span>{ASK[kind].label}</span>
-        </button>
+        <Button size="sm" icon={ASK[kind].icon} title="macOS may ask you to let Codealong read this folder" onClick={() => setAsked(true)}>
+          {ASK[kind].label}
+        </Button>
       </div>
     ) : failed ? (
       <div className="ca-thread-sentbox is-note">

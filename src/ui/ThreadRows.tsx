@@ -18,7 +18,7 @@ import { DescriptionView, ImagesFrom } from './DescriptionEditor';
 import { rewindTitle } from './EditFrom';
 import { FileWhy, Link, linked, Markdown, useFileActions } from './Markdown';
 import { memoRow } from './memoRow';
-import { Chip, cx, Icon, Rich, StatusGlyph } from './primitives';
+import { Button, Chip, cx, Icon, Rich, StatusGlyph } from './primitives';
 import { answeredOf, QuestionList } from './QuestionList';
 import { SentFiles, ThreadGrows } from './SentFiles';
 import { FindContext } from './WindowFind';
@@ -148,10 +148,9 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
       {state === 'asks' && onOpen && (
         <div className="ca-thread-askrow">
           <span>{questions ? 'It’s asking you.' : 'It’s waiting for your approval.'}</span>
-          <button type="button" className="ca-btn ca-btn--secondary ca-btn--sm" onClick={onOpen}>
-            <Icon name="arrow-up-right" size={13} />
-            <span>Open to answer</span>
-          </button>
+          <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
+            Open to answer
+          </Button>
         </div>
       )}
       {open && questions && (
@@ -357,10 +356,9 @@ function SaidView({ item, result, asked, now, label, who, head, foot, onPutBack,
         <div className="ca-thread-askrow">
           <span>The turn was stopped before a reply, so the agent never saw this.</span>
           {onPutBack && (
-            <button type="button" className="ca-btn ca-btn--secondary ca-btn--sm" onClick={onPutBack}>
-              <Icon name="arrow-back-up" size={13} />
-              <span>Put back in the box</span>
-            </button>
+            <Button size="sm" icon="arrow-back-up" onClick={onPutBack}>
+              Put back in the box
+            </Button>
           )}
         </div>
       )}
@@ -473,13 +471,10 @@ export function Unsaid({ ahead, onOpen }: { ahead: Ahead; onOpen: () => void }) 
       {ahead.unconfirmed && (
         <div className="ca-thread-askrow">
           <span>It went, but the session hasn’t shown it. It may not have reached it.</span>
-          <button type="button" className="ca-btn ca-btn--secondary ca-btn--sm" onClick={onOpen}>
-            <Icon name="arrow-up-right" size={13} />
-            <span>Open to check</span>
-          </button>
-          <button type="button" className="ca-btn ca-btn--ghost ca-btn--sm" title="Stop showing this" onClick={() => dismiss(ahead.id)}>
-            <Icon name="x" size={13} />
-          </button>
+          <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
+            Open to check
+          </Button>
+          <Button variant="ghost" size="sm" icon="x" title="Stop showing this" aria-label="Stop showing this" onClick={() => dismiss(ahead.id)} />
         </div>
       )}
     </NotYetSaid>

@@ -9,7 +9,7 @@ import { useSentState } from '../filePaths';
 import { useLatest } from '../latest';
 import { ImagesFrom } from './DescriptionEditor';
 import { FileWhy, useFileActions } from './fileActions';
-import { Icon } from './primitives';
+import { Button, Icon } from './primitives';
 import { ThreadGrows } from './SentFiles';
 
 function fileName(path: string): string {
@@ -65,18 +65,17 @@ export function LocalImage({ path, alt }: { path: string; alt: string }) {
     return (
       <div className="ca-md-img" ref={root}>
         <div className="ca-md-img-ask">
-          <button
-            type="button"
-            className="ca-btn ca-btn--secondary ca-btn--sm"
+          <Button
+            size="sm"
+            icon="photo"
             title="macOS may ask you to let Codealong read this folder"
             onClick={(e) => {
               e.stopPropagation();
               setAsked(true);
             }}
           >
-            <Icon name="photo" size={13} />
-            <span>Show image</span>
-          </button>
+            Show image
+          </Button>
           <span className="ca-md-img-cap">{label}</span>
         </div>
       </div>

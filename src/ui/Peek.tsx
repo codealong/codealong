@@ -54,7 +54,7 @@ import { useSizeGrips } from './useSizeGrips';
 import { errorText } from '../report';
 import { asText, readStored } from '../stored';
 import { cardZoom, zoomFactor } from '../zoom';
-import { cx } from './primitives';
+import { Button, cx } from './primitives';
 import { chordMod, held } from '../platform';
 import { useKeysShown } from '../keysShown';
 import { useToolDisplaySync } from '../toolDisplay';
@@ -388,9 +388,9 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
       <div className="ca-peek-root is-kept" style={{ padding: `${NEAR}px ${MARGIN}px ${FAR}px` }}>
         <div className="ca-peek ca-peek-gone" onPointerDown={() => void keptFocus()}>
           <p>{gone ? 'This session isn’t on the board any more.' : 'Reading sessions…'}</p>
-          <button type="button" className="ca-btn ca-btn--sm" onClick={() => void keptClose()}>
+          <Button size="sm" onClick={() => void keptClose()}>
             Close
-          </button>
+          </Button>
         </div>
       </div>
     );
