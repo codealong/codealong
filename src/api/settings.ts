@@ -287,17 +287,16 @@ export async function setTheme(theme: Theme): Promise<void> {
   await serverCall('set_theme', { theme });
 }
 
-/** Chrome's profiles, in its picker's order: none when Chrome isn't set up here, or outside the
- *  app. */
+/** Chrome and Aside Browser profiles, in picker order with `[apps] browser`'s first. */
 export async function chromeProfiles(): Promise<ChromeProfile[]> {
   if (!inTauri) return [];
   return appCall<ChromeProfile[]>('chrome_profiles');
 }
 
-/** Opens a web link in one of Chrome's profiles, by its folder. */
+/** Opens a web link in a Chrome or Aside Browser profile, by its folder. */
 export async function openInChrome(url: string, profile: ChromeProfile): Promise<void> {
   if (!inTauri) return;
-  await appCall('open_in_chrome', { url, dir: profile.dir });
+  await appCall('open_in_chrome', { url, dir: profile.dir, browser: profile.browser ?? 'chrome' });
 }
 
 /** Opens a web link in the browser. */

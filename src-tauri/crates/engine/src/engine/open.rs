@@ -33,7 +33,19 @@ pub fn open_team_file(b: &Board, slug: &str) -> Result<()> {
     editors::open(&your_editor(b).id, &file)
 }
 
-/// Opens a web link where `link_opens` says. A profile Chrome no longer has opens the link in
+/// Opens `url` in `[apps] browser` when set, else the OS default browser.
+fn open_default_browser(url: &str) -> Result<()> {
+    let preferred = config::current().ok().and_then(|c| chrome::Browser::from_id(&c.apps.browser));
+    match preferred {
+        Some(browser) => chrome::open_page_in(url, browser).or_else(|e| {
+            eprintln!("Opening {url} in the default browser: {e:#}");
+            launch::open_url(url)
+        }),
+        None => launch::open_url(url),
+    }
+}
+
+/// Opens a web link where `link_opens` says. A profile the browser no longer has opens the link in
 /// the default browser rather than not at all: a link's click has nowhere to say why, and the
 /// preview's own Open and `codealong config check` say it.
 pub fn open_link(b: &Board, url: &str) -> Result<()> {
@@ -41,11 +53,11 @@ pub fn open_link(b: &Board, url: &str) -> Result<()> {
     let opened = match link_opens(b, &accounts, url) {
         LinkOpens::Preview(lane) => open_as_preview(url, &lane),
         LinkOpens::Account { account, profile } => account_profile(&account, &profile).and_then(|p| chrome::open(url, &p)),
-        LinkOpens::Default => return launch::open_url(url),
+        LinkOpens::Default => return open_default_browser(url),
     };
     opened.or_else(|e| {
         eprintln!("Opening {url} in the default browser: {e:#}");
-        launch::open_url(url)
+        open_default_browser(url)
     })
 }
 
@@ -195,11 +207,11 @@ fn opens_in(apps: &AppNames, id: &str) -> bool {
     id == apps.editor_id || apps.editors.iter().any(|e| e.id == id)
 }
 
-/// Opens `url` where `lane`'s preview opens: in its Chrome profile, or with none, the default
-/// browser.
+/// Opens `url` where `lane`'s preview opens: in its browser profile, or with none, `[apps] browser`
+/// / the default browser.
 fn open_as_preview(url: &str, lane: &Lane) -> Result<()> {
     let Some((preview, name)) = lane.preview.as_ref().and_then(|p| Some((p, p.chrome_profile.as_ref()?))) else {
-        return launch::open_url(url);
+        return open_default_browser(url);
     };
     let whose = if preview.chrome_profile_set { "this worktree".to_string() } else { format!("{} in config.toml", lane.project) };
     let profile = chrome::resolve(name).map_err(|e| anyhow!("{e} It's set for {whose}."))?;

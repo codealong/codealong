@@ -1555,15 +1555,21 @@ mod tests {
         let p = played(no, || open_codex("codex://threads/1"));
         assert_eq!(err(p.got), "Couldn't open Codex: /usr/bin/open no such app");
 
-        // The ones in other files: a page in a Chrome profile, a folder in an editor.
-        let profile = crate::chrome::Profile { id: "Work".into(), name: "Work".into(), dir: "Profile 12".into(), email: None };
+        // The ones in other files: a page in a Chrome or Aside profile, a folder in an editor.
+        let profile = crate::chrome::Profile { id: "Work".into(), name: "Work".into(), dir: "Profile 12".into(), email: None, browser: crate::chrome::Browser::Chrome };
+        let aside_profile = crate::chrome::Profile { id: "aside:Work".into(), name: "Work".into(), dir: "Default".into(), email: None, browser: crate::chrome::Browser::Aside };
         let other = profile.clone();
-        let p = played(ok, move || (crate::chrome::open("http://localhost:3000", &profile), crate::editors::open("An Editor", Path::new("/r/my app"))));
+        let p = played(ok, move || (crate::chrome::open("http://localhost:3000", &profile), crate::chrome::open("http://localhost:3000", &aside_profile), crate::editors::open("An Editor", Path::new("/r/my app"))));
         p.got.0.unwrap();
         p.got.1.unwrap();
+        p.got.2.unwrap();
         assert_eq!(
             p.log,
-            [r#"/usr/bin/open ["-n", "-b", "com.google.Chrome", "--args", "--profile-directory=Profile 12", "http://localhost:3000"] (10s)"#, r#"/usr/bin/open ["-a", "An Editor", "/r/my app"] (15s)"#]
+            [
+                r#"/usr/bin/open ["-n", "-b", "com.google.Chrome", "--args", "--profile-directory=Profile 12", "http://localhost:3000"] (10s)"#,
+                r#"/usr/bin/open ["-n", "-b", "at.studio.AsideBrowser", "--args", "--profile-directory=Default", "http://localhost:3000"] (10s)"#,
+                r#"/usr/bin/open ["-a", "An Editor", "/r/my app"] (15s)"#
+            ]
         );
         let p = played(no, move || (crate::chrome::open("http://localhost:3000", &other), crate::editors::open("An Editor", Path::new("/r/app"))));
         assert_eq!(err(p.got.0), "Couldn't open http://localhost:3000 in Chrome's Work profile: /usr/bin/open no such app");

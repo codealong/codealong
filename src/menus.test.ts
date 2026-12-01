@@ -1214,6 +1214,43 @@ describe('linkMenu', () => {
     expect(vi.mocked(openInChrome).mock.calls).toEqual([[URL, work]]);
     expect(errors).toEqual(['Chrome didn’t answer.']);
   });
+
+  it('groups Chrome and Aside profiles in the browser order given, listing whichever matches [apps] browser first', () => {
+    const asideWork = { id: 'aside:Work', name: 'Work', dir: 'Default', email: 'me@work.example', browser: 'aside' as const };
+    const asidePersonal = { id: 'aside:Personal', name: 'Personal', dir: 'Profile 1', email: 'me@example.com', browser: 'aside' as const };
+    const chromeWork = { ...work, browser: 'chrome' as const };
+    const chromePersonal = { ...personal, browser: 'chrome' as const };
+
+    // When [apps] browser = "aside", Aside profiles arrive first and lead the menu.
+    expect(labels(linkMenu(URL, [asideWork, asidePersonal, chromePersonal, chromeWork], { report }))).toEqual([
+      'Open link',
+      '-',
+      'Open in Aside (Work)',
+      'Open in Aside (Personal)',
+      '-',
+      'Open in Chrome (Personal)',
+      'Open in Chrome (Work)',
+      '-',
+      'Copy link',
+    ]);
+
+    // When Chrome comes first, Chrome leads and a single Aside profile needs no parenthetical name.
+    expect(labels(linkMenu(URL, [chromeWork, asideWork], { report }))).toEqual([
+      'Open link',
+      '-',
+      'Open in Chrome',
+      '-',
+      'Open in Aside',
+      '-',
+      'Copy link',
+    ]);
+
+    // Clicking an Aside item passes its profile (including browser: 'aside') to openInChrome.
+    vi.mocked(openInChrome).mockClear();
+    const actions = linkMenu(URL, [asideWork, chromeWork], { report }).filter((i): i is MenuAction => i !== 'separator' && !('items' in i));
+    actions[1].run();
+    expect(vi.mocked(openInChrome).mock.calls).toEqual([[URL, asideWork]]);
+  });
 });
 
 describe('laneMenu', () => {

@@ -148,6 +148,13 @@ export function GeneralPane({ cfg, view, disabled, onSave, now }: PaneProps & { 
           <ProfileSelect value={cfg.apps.editor} profiles={view.editors} onChange={(editor) => void onSave({ ...cfg, apps: { ...cfg.apps, editor } })} />
           <small>Opens a worktree's folder, and config.toml. The Open in menus offer the other editors installed here, and picking one there makes it this.</small>
         </label>
+        {(view.browsers?.length ?? 0) > 1 && (
+          <label className="ca-field">
+            <span>Browser</span>
+            <ProfileSelect value={cfg.apps.browser ?? ''} profiles={view.browsers ?? []} onChange={(browser) => void onSave({ ...cfg, apps: { ...cfg.apps, browser } })} />
+            <small>Opens links in conversations and PRs when no project or account profile is picked, and puts its profiles first in right-click link menus.</small>
+          </label>
+        )}
         {(view.asideInstalled || (view.asideProfiles?.length ?? 0) > 0 || cfg.aside?.enabled === false) && (
           <AsideFields cfg={cfg} view={view} onSave={onSave} />
         )}

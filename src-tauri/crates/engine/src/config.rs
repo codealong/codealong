@@ -979,6 +979,10 @@ pub struct AppsCfg {
     pub terminal: String,
     #[serde(default = "default_editor")]
     pub editor: String,
+    /// Preferred browser for opening links when no profile is picked (`""` for system default,
+    /// `"aside"`, or `"chrome"`), and whose profiles list first in link menus.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub browser: String,
     #[serde(default)]
     pub new_terminal: NewTerminal,
     /// After bringing a session's terminal forward on another screen, moves the pointer to it
@@ -1002,7 +1006,7 @@ pub struct AppsCfg {
 
 impl Default for AppsCfg {
     fn default() -> Self {
-        AppsCfg { terminal: default_terminal(), editor: default_editor(), new_terminal: NewTerminal::default(), move_pointer: false, close_command_tabs_after: default_close_command_tabs_after(), tmux: TmuxUse::default(), run_in: RunIn::default() }
+        AppsCfg { terminal: default_terminal(), editor: default_editor(), browser: String::new(), new_terminal: NewTerminal::default(), move_pointer: false, close_command_tabs_after: default_close_command_tabs_after(), tmux: TmuxUse::default(), run_in: RunIn::default() }
     }
 }
 
@@ -1409,7 +1413,9 @@ pub struct ConfigView {
     pub error: Option<String>,
     pub terminals: Vec<Profile>,
     pub editors: Vec<Profile>,
-    /// Chrome's profiles, for a project's `chrome_profile` and a worktree's preview.
+    /// Installed browser choices for `[apps] browser` (`""` system default, `"aside"`, `"chrome"`).
+    pub browsers: Vec<Profile>,
+    /// Chrome and Aside profiles, ordered with `[apps] browser` first, for project/account/preview pickers.
     pub chrome_profiles: Vec<crate::chrome::Profile>,
     /// What a reviewer is told to do while `[reviews] prompt` is empty, for Settings to show and
     /// edit (autoreview.rs `INSTRUCTIONS`).
@@ -1441,7 +1447,8 @@ fn view_of(text: &str, path: &str) -> ConfigView {
         Ok(c) => (c, None),
         Err(e) => (Config::default(), Some(e.to_string().trim().to_string())),
     };
-    ConfigView { config, text: text.to_string(), path: path.to_string(), error, terminals: terminal_profiles(), editors: editor_profiles(), chrome_profiles: crate::chrome::profiles(), review_prompt: crate::autoreview::INSTRUCTIONS.to_string(), sounds: crate::sounds::names(), default_shortcuts: ShortcutsCfg::default(), tmux_installed: crate::launch::tmux_installed(), holds_sessions: crate::launch::profiles().filter(|(_, t)| t.holds_sessions()).map(|(id, _)| id.to_string()).collect(), aside_installed: crate::aside::is_installed(), aside_profiles: crate::aside::profiles() }
+    let preferred = crate::chrome::Browser::from_id(&config.apps.browser);
+    ConfigView { config, text: text.to_string(), path: path.to_string(), error, terminals: terminal_profiles(), editors: editor_profiles(), browsers: crate::chrome::browser_profiles(), chrome_profiles: crate::chrome::all_profiles(preferred), review_prompt: crate::autoreview::INSTRUCTIONS.to_string(), sounds: crate::sounds::names(), default_shortcuts: ShortcutsCfg::default(), tmux_installed: crate::launch::tmux_installed(), holds_sessions: crate::launch::profiles().filter(|(_, t)| t.holds_sessions()).map(|(id, _)| id.to_string()).collect(), aside_installed: crate::aside::is_installed(), aside_profiles: crate::aside::profiles() }
 }
 
 /// The settings in `text`, or why it can't be saved.

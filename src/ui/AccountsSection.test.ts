@@ -87,16 +87,25 @@ describe('missingCliNote', () => {
 });
 
 describe('chromeWords', () => {
-  const profiles = [{ id: 'Work', name: 'Work', dir: 'Profile 3', email: 'me@work.example' }];
+  const profiles = [
+    { id: 'Work', name: 'Work', dir: 'Profile 3', email: 'me@work.example', browser: 'chrome' as const },
+    { id: 'aside:Work', name: 'Work', dir: 'Default', email: 'me@work.example', browser: 'aside' as const },
+    { id: 'aside:Personal', name: 'Personal', dir: 'Profile 1', email: 'me@example.com', browser: 'aside' as const },
+  ];
 
-  it('names the profile as Chrome’s picker does, however the setting names it', () => {
+  it('names the profile as its browser picker does, however the setting names it', () => {
     expect(chromeWords('work', profiles)).toBe('Chrome’s Work profile');
     expect(chromeWords('me@work.example', profiles)).toBe('Chrome’s Work profile');
     expect(chromeWords('Profile 3', profiles)).toBe('Chrome’s Work profile');
+    expect(chromeWords('aside:Work', profiles)).toBe('Aside’s Work profile');
+    expect(chromeWords('aside:me@example.com', profiles)).toBe('Aside’s Personal profile');
+    expect(chromeWords('aside:Profile 1', profiles)).toBe('Aside’s Personal profile');
   });
 
-  it('says so of one Chrome doesn’t have, and keeps it as written where Chrome lists none', () => {
+  it('says so of one its browser doesn’t have, and keeps it as written where that browser lists none', () => {
     expect(chromeWords('Play', profiles)).toBe('Chrome’s Play profile, which Chrome doesn’t have');
+    expect(chromeWords('aside:Play', profiles)).toBe('Aside’s Play profile, which Aside doesn’t have');
     expect(chromeWords('Play', [])).toBe('Chrome’s Play profile');
+    expect(chromeWords('aside:Play', [profiles[0]])).toBe('Aside’s Play profile');
   });
 });

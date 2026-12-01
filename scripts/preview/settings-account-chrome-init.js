@@ -41,7 +41,7 @@
       step = 3;
     } else if (step === 3 && form && form.querySelector('select')) {
       var fields = Array.prototype.slice.call(form.querySelectorAll('.ca-field'));
-      var chrome = fields.filter(function (f) { var s = f.querySelector(':scope > span'); return s && s.textContent.trim() === 'Chrome profile'; })[0];
+      var chrome = fields.filter(function (f) { var s = f.querySelector(':scope > span'); return s && s.textContent.trim() === 'Browser profile'; })[0];
       (chrome || form).scrollIntoView({ block: 'end' });
       clearInterval(go);
     }

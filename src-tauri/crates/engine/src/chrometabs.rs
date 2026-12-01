@@ -565,8 +565,8 @@ mod tests {
         assert_eq!(s.profile_of(&gone("https://nobody.example.com/")), None);
 
         let profiles = vec![
-            chrome::Profile { id: "Dev".into(), name: "Dev".into(), dir: "Profile 3".into(), email: None },
-            chrome::Profile { id: "spruce.example".into(), name: "spruce.example".into(), dir: "Profile 12".into(), email: None },
+            chrome::Profile { id: "Dev".into(), name: "Dev".into(), dir: "Profile 3".into(), email: None, browser: chrome::Browser::Chrome },
+            chrome::Profile { id: "spruce.example".into(), name: "spruce.example".into(), dir: "Profile 12".into(), email: None, browser: chrome::Browser::Chrome },
         ];
         let u = Use { page: Some(Tab { id: 1, title: "Users".into(), url: "https://example.com/".into() }), profile: Some("Profile 12".into()), ..Default::default() };
         assert_eq!(u.for_board(&profiles).unwrap().profile.as_deref(), Some("spruce.example"));

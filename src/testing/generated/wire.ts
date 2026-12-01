@@ -357,7 +357,12 @@ show_keys: boolean,
  */
 tools: ToolDisplay, };
 
-export type AppsCfg = { terminal: string, editor: string, new_terminal: NewTerminal, 
+export type AppsCfg = { terminal: string, editor: string, 
+/**
+ * Preferred browser for opening links when no profile is picked (`""` for system default,
+ * `"aside"`, or `"chrome"`), and whose profiles list first in link menus.
+ */
+browser?: string, new_terminal: NewTerminal, 
 /**
  * After bringing a session's terminal forward on another screen, moves the pointer to it
  * (flash.rs). Off by default: the terminal is outlined either way.
@@ -889,6 +894,8 @@ export type BoardStage = "todo" | "progress" | "validating" | "review" | "ready"
 
 export type BoardStatus = "needs" | "unread" | "working";
 
+export type BrowserKind = "chrome" | "aside";
+
 export type CalendarInfo = { id: string, title: string, source: string, };
 
 export type CalendarSource = { title: string, kind: string, };
@@ -922,21 +929,26 @@ export type Choice = { number: number, words: string, };
 
 export type ChromeProfile = { 
 /**
- * What config.toml names it by: its name, or its folder when another profile has that name.
+ * What config.toml names it by: for Chrome, its name (or folder when duplicated); for Aside,
+ * `"aside:<name>"` (or `"aside:<folder>"`) so identical names across browsers don't collide.
  */
 id: string, 
 /**
- * The name Chrome's profile picker shows.
+ * The name the browser's profile picker shows.
  */
 name: string, 
 /**
- * Its folder in Chrome's data folder: `Default`, `Profile 12`.
+ * Its folder in the browser's data folder: `Default`, `Profile 12`.
  */
 dir: string, 
 /**
- * The Google account signed in to it.
+ * The account signed in to it.
  */
-email: string | null, };
+email: string | null, 
+/**
+ * Which browser owns this profile (`"chrome"` or `"aside"`).
+ */
+browser: BrowserKind, };
 
 export type ChromeTabs = { 
 /**
@@ -1019,7 +1031,11 @@ experiments?: { [key in string]: ExperimentPresetCfg }, };
 
 export type ConfigView = { config: Config, text: string, path: string, error: string | null, terminals: Array<Profile>, editors: Array<Profile>, 
 /**
- * Chrome's profiles, for a project's `chrome_profile` and a worktree's preview.
+ * Installed browser choices for `[apps] browser` (`""` system default, `"aside"`, `"chrome"`).
+ */
+browsers: Array<Profile>, 
+/**
+ * Chrome and Aside profiles, ordered with `[apps] browser` first, for project/account/preview pickers.
  */
 chromeProfiles: Array<ChromeProfile>, 
 /**

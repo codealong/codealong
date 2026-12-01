@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { getConfig, setPreview } from '../api';
 import { absolute, duration } from '../format';
-import type { ChromeProfile, Lane, Preview } from '../types';
+import type { BrowserKind, ChromeProfile, Lane, Preview } from '../types';
 import { Button, Chip, cx, Dialog, Icon } from './primitives';
 import { errorText } from '../report';
 
@@ -21,34 +21,90 @@ export function previewState(p: Preview, now: number): string {
   return `Running: ${s.name} on port ${s.port}, for ${duration(s.startedAt, now)}.`;
 }
 
-/** Where it opens, in a sentence, when that's a Chrome profile. */
+/** Display name of a Chromium browser (`chrome` -> Chrome, `aside` -> Aside). */
+export function browserWord(browser?: BrowserKind): string {
+  return browser === 'aside' ? 'Aside' : 'Chrome';
+}
+
+/** Splits an optional `aside:` / `chrome:` prefix from a browser profile setting. */
+export function parseBrowserWanted(wanted: string): { browser: BrowserKind | null; query: string } {
+  const trimmed = wanted.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('aside:')) return { browser: 'aside', query: trimmed.slice(6).trim() };
+  if (lower.startsWith('chrome:')) return { browser: 'chrome', query: trimmed.slice(7).trim() };
+  return { browser: null, query: trimmed };
+}
+
+/** Where it opens, in a sentence, when that's a browser profile. */
 function profileNote(p: Preview): string {
-  return p.chromeProfile ? ` Opens in Chrome’s ${p.chromeProfile} profile.` : '';
+  if (!p.chromeProfile) return '';
+  const { browser, query } = parseBrowserWanted(p.chromeProfile);
+  return ` Opens in ${browserWord(browser ?? 'chrome')}’s ${query} profile.`;
 }
 
-/** The profile a setting names, as the engine finds it (chrome.rs): by name, then by the
- *  account signed in to it, then by folder, ignoring case. */
+/** The profile a setting names, as the engine finds it (chrome.rs): an `aside:` or `chrome:`
+ *  prefix scopes to that browser; bare names check Chrome first for backwards compatibility, then
+ *  Aside. Matches by id, name, account email, or folder, ignoring case. */
 export function findChromeProfile(profiles: ChromeProfile[], wanted: string): ChromeProfile | undefined {
-  const w = wanted.trim().toLowerCase();
+  const { browser, query } = parseBrowserWanted(wanted);
+  const w = query.toLowerCase();
   if (!w) return undefined;
-  return profiles.find((p) => p.name.toLowerCase() === w) ?? profiles.find((p) => p.email?.toLowerCase() === w) ?? profiles.find((p) => p.dir.toLowerCase() === w);
+  const full = wanted.trim().toLowerCase();
+  const inBrowser = (kind: BrowserKind) => {
+    const sub = profiles.filter((p) => (p.browser ?? 'chrome') === kind);
+    return (
+      sub.find((p) => p.id.toLowerCase() === full) ??
+      sub.find((p) => p.name.toLowerCase() === w) ??
+      sub.find((p) => p.email?.toLowerCase() === w) ??
+      sub.find((p) => p.dir.toLowerCase() === w)
+    );
+  };
+  if (browser) return inBrowser(browser);
+  return inBrowser('chrome') ?? inBrowser('aside');
 }
 
-/** A select over Chrome's profiles, with none first (`''`). A value Chrome doesn't list stays,
- *  so a hand-edited setting shows as written. */
+/** Short label for a configured browser profile (`Aside · Work`, `Chrome · Work`). */
+export function browserProfileLabel(wanted: string, profiles?: ChromeProfile[]): string {
+  const matched = profiles ? findChromeProfile(profiles, wanted) : undefined;
+  if (matched) return `${browserWord(matched.browser)} · ${matched.name}`;
+  const { browser, query } = parseBrowserWanted(wanted);
+  return `${browserWord(browser ?? 'chrome')} · ${query}`;
+}
+
+/** A select over Chrome and Aside Browser profiles, with none first (`''`). When both browsers
+ *  have profiles, groups them under `<optgroup>` headers in the order received (`[apps] browser`
+ *  first). A value neither browser lists stays, so a hand-edited setting shows as written. */
 export function ChromeProfileSelect({ value, profiles, none, onChange }: { value: string; profiles: ChromeProfile[]; none: string; onChange: (id: string) => void }) {
   const known = findChromeProfile(profiles, value);
   const shown = known ? known.id : value;
+  const groups: { browser: BrowserKind; list: ChromeProfile[] }[] = [];
+  for (const p of profiles) {
+    const browser = p.browser ?? 'chrome';
+    let group = groups.find((g) => g.browser === browser);
+    if (!group) {
+      group = { browser, list: [] };
+      groups.push(group);
+    }
+    group.list.push(p);
+  }
+  const optionOf = (p: ChromeProfile) => (
+    <option key={`${p.browser ?? 'chrome'}:${p.dir}`} value={p.id}>
+      {p.email && p.email !== p.name ? `${p.name} · ${p.email}` : p.name}
+    </option>
+  );
+  const missingWord = browserWord(parseBrowserWanted(value).browser ?? 'chrome');
   return (
     <div className="ca-start-select ca-settings-select">
       <select value={shown} onChange={(e) => e.target.value !== shown && onChange(e.target.value)}>
         <option value="">{none}</option>
-        {profiles.map((p) => (
-          <option key={p.dir} value={p.id}>
-            {p.email && p.email !== p.name ? `${p.name} · ${p.email}` : p.name}
-          </option>
-        ))}
-        {value && !known && <option value={value}>{value} (Chrome has no such profile)</option>}
+        {groups.length > 1
+          ? groups.map((g) => (
+              <optgroup key={g.browser} label={browserWord(g.browser)}>
+                {g.list.map(optionOf)}
+              </optgroup>
+            ))
+          : profiles.map(optionOf)}
+        {value && !known && <option value={value}>{value} ({missingWord} has no such profile)</option>}
       </select>
       <Icon name="chevron-down" size={12} />
     </div>
@@ -91,7 +147,7 @@ export function PreviewSection({ lane, now, onOpen, onEdit }: { lane: Lane; now:
           <>
             <dt>Browser</dt>
             <dd>
-              Chrome · {p.chromeProfile}
+              {browserProfileLabel(p.chromeProfile)}
               <span className="ca-meta"> · {p.chromeProfileSet ? 'this worktree’s' : `${lane.project}’s`}</span>
             </dd>
           </>
@@ -221,8 +277,8 @@ export function PreviewDialog({ lane, onClose }: { lane: Lane; onClose: () => vo
         </label>
         {chrome && (chrome.profiles.length > 0 || profile || chrome.project) && (
           <label className="ca-field">
-            <span>Chrome profile</span>
-            <ChromeProfileSelect value={profile} profiles={chrome.profiles} none={chrome.project ? `${lane.project}’s: ${chrome.project}` : 'None: the default browser'} onChange={setProfile} />
+            <span>Browser profile</span>
+            <ChromeProfileSelect value={profile} profiles={chrome.profiles} none={chrome.project ? `${lane.project}’s: ${browserProfileLabel(chrome.project, chrome.profiles)}` : 'None: the default browser'} onChange={setProfile} />
             <small>Opens it where that profile’s sign-in and cookies are. A project’s profile, for all its worktrees, is set in Settings › Projects.</small>
           </label>
         )}

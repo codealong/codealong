@@ -130,7 +130,7 @@ export interface ProjectCfg {
 /** config.toml, as the engine parses it (src-tauri/src/config.rs). Keys are the file's own. */
 export interface Config {
   scan: string[];
-  apps: { terminal: string; editor: string; new_terminal?: NewTerminal; move_pointer?: boolean; close_command_tabs_after?: number; tmux?: TmuxUse; run_in?: 'codealong' | 'terminal' };
+  apps: { terminal: string; editor: string; browser?: string; new_terminal?: NewTerminal; move_pointer?: boolean; close_command_tabs_after?: number; tmux?: TmuxUse; run_in?: 'codealong' | 'terminal' };
   /** `zoom` is a percent; Settings leaves it as config.toml has it. */
   /** `glass`: the board's windows show what's behind them through macOS's glass (glass.rs); on by
    *  default on macOS, and the engine sends what it comes to. `show_keys`: keyboard shortcuts show
@@ -446,7 +446,9 @@ export interface ConfigView {
   error: string | null;
   terminals: Profile[];
   editors: Profile[];
-  /** Chrome's profiles, in its profile picker's order; empty when Chrome isn't set up here. */
+  /** Default browsers `[apps] browser` can name (`""` system default, plus installed Chromium browsers). */
+  browsers?: Profile[];
+  /** Chrome and Aside Browser profiles, in picker order with `[apps] browser`'s first. */
   chromeProfiles: ChromeProfile[];
   /** What a reviewer is told to do while `[reviews] prompt` is empty (autoreview.rs
    *  `INSTRUCTIONS`). Missing from older engines. */
@@ -484,15 +486,20 @@ export interface AsideProfile {
   email: string | null;
 }
 
-/** A Chrome profile (src-tauri/src/chrome.rs). */
+/** Which Chromium browser owns a profile (chrome.rs `Browser`). */
+export type BrowserKind = 'chrome' | 'aside';
+
+/** A Chrome or Aside Browser profile (src-tauri/crates/engine/src/chrome.rs). */
 export interface ChromeProfile {
-  /** What config.toml names it by: its name, or its folder when another profile has that name. */
+  /** What config.toml names it by: for Chrome, its name (or folder); for Aside, `aside:<name>`. */
   id: string;
   name: string;
-  /** Its folder in Chrome's data folder: `Default`, `Profile 12`. */
+  /** Its folder in the browser's data folder: `Default`, `Profile 12`. */
   dir: string;
-  /** The Google account signed in to it. */
+  /** The account signed in to it. */
   email: string | null;
+  /** Which browser owns it (`'chrome'` or `'aside'`); missing from older engines means `'chrome'`. */
+  browser?: BrowserKind;
 }
 
 /** `suggest` offers to move a session a usage limit stopped; `move` moves it by itself. */

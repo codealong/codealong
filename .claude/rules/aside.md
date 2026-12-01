@@ -44,11 +44,16 @@ Windows. Paths are under `src-tauri/src/`.
   matching) and a transcript backstop (`engine/records.rs` extracting 16-char Aside IDs from
   `.aside/u/*/sessions/*_<id>/`, `aside exec --json`, `mcp__aside__exec`, and `aside session`
   commands), persisted in `origins.json` (`origins::ended_helpers`).
-- **Opening in Aside:** `sessions.browser_binding` stores `windowId`, which matches Chromium
-  AppleScript's `id of every window` on `application id "at.studio.AsideBrowser"` 1:1. Raising
-  that window (and selecting the tab matching `session_tabs.url`) lands in the session's window;
-  when closed, Codealong falls back to opening Aside with `--profile-directory=<dir>` from the
-  account's `profileBindings`.
+- **Opening in Aside & Chromium profiles:** `sessions.browser_binding` stores `windowId`, which
+  matches Chromium AppleScript's `id of every window` on `application id "at.studio.AsideBrowser"`
+  1:1. Raising that window (and selecting the tab matching `session_tabs.url`) lands in the
+  session's window; when closed, Codealong falls back to opening Aside with
+  `--profile-directory=<dir>` from the account's `profileBindings` or by matching `email` against
+  Aside's Chromium `Local State` (`~/Library/Application Support/Aside/Local State`). `chrome.rs`
+  also exposes Aside's `Local State` profiles alongside Chrome's (`aside:<name>` IDs, keeping plain
+  Chrome IDs backwards-compatible) for `[apps] browser` (`""`, `"aside"`, `"chrome"`), project,
+  worktree preview, and account profile pickers, and right-click link menus (which list whichever
+  browser matches `[apps] browser` first).
 - **Guard suspensions & questions:** `sessions.suspension` (JSON) and `sessions.tool_state.question`
   capture pauses requiring user input; Aside restricts Guard approval to its browser UI, so
   Codealong surfaces them as `Status::Needs` and opens Aside.

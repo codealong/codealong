@@ -789,7 +789,8 @@ pub fn start_options(board: &Board) -> StartOptions {
 /// and Chrome profiles.
 pub fn config_view() -> ConfigView {
     let profile = |id: &str, name: &str| Profile { id: id.into(), name: name.into() };
-    let chrome = |name: &str, dir: &str, email: &str| crate::chrome::Profile { id: name.into(), name: name.into(), dir: dir.into(), email: Some(email.into()) };
+    let chrome = |name: &str, dir: &str, email: &str| crate::chrome::Profile { id: name.into(), name: name.into(), dir: dir.into(), email: Some(email.into()), browser: crate::chrome::Browser::Chrome };
+    let aside_bp = |name: &str, dir: &str, email: &str| crate::chrome::Profile { id: format!("aside:{name}"), name: name.into(), dir: dir.into(), email: Some(email.into()), browser: crate::chrome::Browser::Aside };
     ConfigView {
         config: config(),
         text: CONFIG.to_string(),
@@ -797,7 +798,13 @@ pub fn config_view() -> ConfigView {
         error: None,
         terminals: vec![profile("ghostty", "Ghostty"), profile("iterm", "iTerm2"), profile("terminal", "Terminal")],
         editors: editors(),
-        chrome_profiles: vec![chrome("Personal", "Default", "sam@home.example"), chrome("Work", "Profile 1", "sam@northwind.example")],
+        browsers: vec![profile("", "System default"), profile("aside", "Aside"), profile("chrome", "Chrome")],
+        chrome_profiles: vec![
+            chrome("Personal", "Default", "sam@home.example"),
+            chrome("Work", "Profile 1", "sam@northwind.example"),
+            aside_bp("Work", "Default", "sam@northwind.example"),
+            aside_bp("Personal", "Profile 1", "sam@home.example"),
+        ],
         review_prompt: crate::autoreview::INSTRUCTIONS.to_string(),
         sounds: ["Pop", "Tink", "Glass", "Ping", "Submarine"].map(String::from).to_vec(),
         default_shortcuts: Default::default(),

@@ -2910,15 +2910,15 @@ about a pull request, and no pick of it by Auto or in the quick panel. Its usage
 leaves the usage bar and Settings › Agents. Its sessions still show on the board, and running ones
 still take what you send them. **Turn on** brings it back; **Remove** stops reading it at all.
 
-An account whose sessions make pages on the web (Claude Code's artifacts) can name the Chrome
-profile signed in to it, in its Edit form (**Chrome profile**) or as `chrome_profile` in its
-`[[accounts]]` table, by the name Chrome's profile picker shows, the Google account signed in to
-it, or its folder. A page one of its sessions made then opens there, signed in to see it, wherever
+An account whose sessions make pages on the web (Claude Code's artifacts) can name the browser
+profile signed in to it, in its Edit form (**Browser profile**) or as `chrome_profile` in its
+`[[accounts]]` table, by the name Chrome or Aside's profile picker shows (`aside:<name>` for Aside),
+the account signed in to it, or its folder. A page one of its sessions made then opens there, signed in to see it, wherever
 its link is clicked: its chip in the session's header, the list under it, the line under the call
 that made it, or the page's link in a reply (as Claude Code links what it published, or as the Claude app links one you look at or comment on). With more than one account having made the same page,
 the session that last did something with it and whose account names a profile decides. Without
-one, its pages open in the default browser as any link does. The card says where its pages open,
-and a profile Chrome doesn't have opens them in the default browser (`codealong --snapshot --link
+one, its pages open in the default browser (`[apps] browser`, or the system default) as any link does. The card says where its pages open,
+and a profile that browser doesn't have opens them in the default browser (`codealong --snapshot --link
 <url>` says why).
 
 Each card lists the MCP servers its agents have wherever they run: the first three, then **+N**,
@@ -4691,15 +4691,17 @@ on the port given with the URL, the port a localhost URL names, or else the one 
 a page, not an API or a debugger. The chip, the same everywhere, is green while that server runs and
 outlined when it doesn't, with the full sentence in its tooltip; the panel says which process serves
 it, for how long, its page's title, and the session whose command started it. A worktree with no URL
-set that serves a page shows it at `localhost`. A preview can open in a Chrome profile, with that
-profile's sign-in and cookies: a project's `chrome_profile` (Settings › Projects) covers its
-worktrees, and a worktree can pick its own in its Preview URL sheet or with `codealong preview set
---chrome-profile <name>`. Profiles are named as Chrome's profile picker shows them, by the account
-signed in to them, or by folder, and are read from Chrome's `Local State`. A link into a worktree's
-app, in a conversation or a PR's description, opens in that profile too: one at its URL's host and
-port, or at the port of the server that serves it. A page a session made opens in the profile its
-account names (Settings › Accounts); any other link opens in the default browser, or in a profile
-you pick from its right-click menu.
+set that serves a page shows it at `localhost`. A preview can open in a Chrome or Aside Browser
+profile, with that profile's sign-in and cookies: a project's `chrome_profile` (Settings › Projects)
+covers its worktrees, and a worktree can pick its own in its Preview URL sheet or with `codealong
+preview set --chrome-profile <name>`. Profiles are named as Chrome or Aside's profile picker shows
+them (`aside:<name>` for Aside), by the account signed in to them, or by folder, and are read from
+each browser's `Local State`. A link into a worktree's app, in a conversation or a PR's description,
+opens in that profile too: one at its URL's host and port, or at the port of the server that serves
+it. A page a session made opens in the profile its account names (Settings › Accounts); any other
+link opens in `[apps] browser` (Settings › General › Browser, defaulting to the system default), or
+in a profile you pick from its right-click menu (which lists whichever browser matches `[apps]
+browser` first).
 Servers are found from the kernel's list of your processes' listening ports every 10 seconds (a few
 milliseconds for every worktree at once), each new one is asked for its front page once, and the
 kernel says the moment one exits, so nothing is polled over HTTP. Only worktrees in projects are

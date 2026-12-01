@@ -7,7 +7,7 @@ import { worktreeName } from '../../lanes';
 import { REUSE_STATE, REUSE_WORDS } from '../../reusable';
 import { errorText } from '../../report';
 import type { ChromeProfile, Lane, Profile, ProjectCfg, RoutingGroupCfg } from '../../types';
-import { ChromeProfileSelect } from '../PreviewBits';
+import { browserProfileLabel, ChromeProfileSelect } from '../PreviewBits';
 import { Button } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
 import { ListField, type PaneProps } from './shared';
@@ -99,7 +99,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
       </div>
       {(chromeProfiles.length > 0 || draft.chromeProfile) && (
         <label className="ca-field">
-          <span>Chrome profile</span>
+          <span>Browser profile</span>
           <ChromeProfileSelect value={draft.chromeProfile} profiles={chromeProfiles} none="None: the default browser" onChange={(chromeProfile) => setDraft({ ...draft, chromeProfile })} />
           <small>Its worktrees’ previews, and links to them in conversations, open in this profile, with its sign-in and cookies. A worktree can pick its own in its Preview URL sheet.</small>
         </label>
@@ -149,7 +149,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
                 {p.chrome_profile && (
                   <>
                     <dt>Previews</dt>
-                    <dd>Chrome · {p.chrome_profile}</dd>
+                    <dd>{browserProfileLabel(p.chrome_profile, chromeProfiles)}</dd>
                   </>
                 )}
                 {p.default && (
