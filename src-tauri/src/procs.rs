@@ -421,7 +421,8 @@ impl LeftRunning {
     /// Takes a look at the commands of the sessions in `left`, each its process and when its turn
     /// left them running, in the processes `ps` lists at `now`, whose trees under those
     /// processes `trees` finds (`command_trees`). The processes are listed only when there's one.
-    pub fn look(&mut self, ps: &Listing, left: &[(u32, i64)], trees: impl FnOnce(&[PsLine], &[u32]) -> HashMap<u32, CommandTree>, now: i64) {
+    /// `quiet_ms` is how long a silent command runs before counting as stalled (`board::BACKGROUND_QUIET_MS`).
+    pub fn look(&mut self, ps: &Listing, left: &[(u32, i64)], trees: impl FnOnce(&[PsLine], &[u32]) -> HashMap<u32, CommandTree>, now: i64, quiet_ms: i64) {
         self.watched.retain(|pid, _| left.iter().any(|(p, _)| p == pid));
         if left.is_empty() {
             return;
@@ -450,7 +451,7 @@ impl LeftRunning {
                 _ => {
                     // Seen for the first time, perhaps long after the turn ended (the app just
                     // started): give it a few looks to show it's doing something.
-                    let active_at = since.max(now - crate::board::BACKGROUND_QUIET_MS + 3 * LEFT_RUNNING_EVERY.as_millis() as i64);
+                    let active_at = since.max(now - quiet_ms + 3 * LEFT_RUNNING_EVERY.as_millis() as i64);
                     self.watched.insert(pid, Watched { since, tree, behind: CommandTree::default(), active_at });
                 }
             }
@@ -806,8 +807,8 @@ mod tests {
     #[test]
     fn a_command_left_running_is_active_while_its_processes_do_something() {
         use super::{command_trees, LeftRunning, Listed, Listing, PsLine, LEFT_RUNNING_EVERY};
-        use crate::board::BACKGROUND_QUIET_MS;
         const MIN: i64 = 60_000;
+        const QUIET_MS: i64 = 5 * MIN;
         let now = 1_800_000_000_000;
         // Past any pid a system gives, so nothing here is asked what files it has open.
         let (agy, shell, node) = (4_200_041, 4_200_042, 4_200_043);
@@ -818,24 +819,24 @@ mod tests {
         let ended = now - 30 * MIN;
         let mut left = LeftRunning::default();
         // Seen first long after its turn ended: it has a few looks to show it does something.
-        let grace = now - BACKGROUND_QUIET_MS + 3 * LEFT_RUNNING_EVERY.as_millis() as i64;
-        left.look(&ps(running(5)), &[(agy, ended)], trees, now);
+        let grace = now - QUIET_MS + 3 * LEFT_RUNNING_EVERY.as_millis() as i64;
+        left.look(&ps(running(5)), &[(agy, ended)], trees, now, QUIET_MS);
         assert_eq!(left.active_at(agy, ended), Some(grace));
         assert_eq!((left.active_at(agy, ended + 1), left.active_at(shell, ended)), (None, None), "another turn's, another session's");
         // Using no CPU since the last look isn't doing something; using some is.
-        left.look(&ps(running(5)), &[(agy, ended)], trees, now + MIN);
+        left.look(&ps(running(5)), &[(agy, ended)], trees, now + MIN, QUIET_MS);
         assert_eq!(left.active_at(agy, ended), Some(grace));
-        left.look(&ps(running(50)), &[(agy, ended)], trees, now + 2 * MIN);
+        left.look(&ps(running(50)), &[(agy, ended)], trees, now + 2 * MIN, QUIET_MS);
         assert_eq!(left.active_at(agy, ended), Some(now + 2 * MIN));
         // A later turn that leaves a command running starts afresh, from when it ended.
         let next = now + 3 * MIN;
-        left.look(&ps(running(50)), &[(agy, next)], trees, now + 4 * MIN);
+        left.look(&ps(running(50)), &[(agy, next)], trees, now + 4 * MIN, QUIET_MS);
         assert_eq!((left.active_at(agy, ended), left.active_at(agy, next)), (None, Some(next)));
         // A listing with nothing in it is a `ps` that failed, which says nothing; a session that
         // no longer leaves one running is forgotten.
-        left.look(&ps(Vec::new()), &[(agy, next)], trees, now + 30 * MIN);
+        left.look(&ps(Vec::new()), &[(agy, next)], trees, now + 30 * MIN, QUIET_MS);
         assert_eq!(left.active_at(agy, next), Some(next));
-        left.look(&ps(running(50)), &[], trees, now + 31 * MIN);
+        left.look(&ps(running(50)), &[], trees, now + 31 * MIN, QUIET_MS);
         assert_eq!(left.active_at(agy, next), None);
     }
 

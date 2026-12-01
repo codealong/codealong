@@ -148,7 +148,7 @@ impl TokenState {
 /// go by your config.toml, so one that archived a made-up session with analytics on noted it in
 /// your ledger, and reports listed it among the sessions you left (2026-11-28).
 pub fn path() -> PathBuf {
-    if cfg!(test) {
+    if crate::os::in_tests() {
         return std::env::temp_dir().join(format!("codealong-ledger-{}.sqlite", std::process::id()));
     }
     crate::config::support_dir().join("ledger.sqlite")

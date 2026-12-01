@@ -363,7 +363,7 @@ pub fn note(side: Side, asked: &Asked, what: &str) {
 
 /// `note`, for a request that wasn't parsed into an `Asked`.
 pub fn note_for(side: Side, session: &str, tool: &str, what: &str) {
-    if cfg!(test) {
+    if crate::os::in_tests() {
         return;
     }
     let who = match side {

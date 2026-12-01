@@ -702,7 +702,7 @@ impl Engine {
             lane_checkout: HashMap::new(),
             codealong_sources: Vec::new(),
             github,
-            org_avatars: crate::orgavatars::OrgAvatars::new(if cfg!(test) { PathBuf::new() } else { config::cache_dir().join("org-avatars") }),
+            org_avatars: crate::orgavatars::OrgAvatars::new(if crate::os::in_tests() { PathBuf::new() } else { config::cache_dir().join("org-avatars") }),
             clones: crate::clones::Clones::default(),
             passing: false,
             watcher: None,
@@ -1389,7 +1389,7 @@ impl Engine {
         // What the app's commands act on, so they go by what the board shows (`config::current`).
         // A one-pass engine (`--snapshot`, the command without the app) leaves the file to them,
         // so a mistake in it is said, not covered over.
-        if !self.passing && !cfg!(test) {
+        if !self.passing && !crate::os::in_tests() {
             config::running_on(&self.cfg);
             crate::install::follow_live_replies(self.cfg.sessions.live_replies);
         }
@@ -1409,7 +1409,7 @@ impl Engine {
     /// `[queue] order`: inserts `"merges"` right after `"reviews"` so ready-to-merge PRs keep
     /// waiting on you after updating, without undoing a later toggle off. True when `seen` changed.
     fn migrate_queue_merges(&mut self) -> bool {
-        if self.passing || self.state_unreadable || cfg!(test) || self.seen.queue_merges_split || self.config_text.is_none() {
+        if self.passing || self.state_unreadable || crate::os::in_tests() || self.seen.queue_merges_split || self.config_text.is_none() {
             return false;
         }
         match config::migrate_queue_merges(&mut self.seen.queue_merges_split) {

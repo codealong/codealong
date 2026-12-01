@@ -1866,7 +1866,7 @@ fn log_closed(name: &str, hex: &str, via: Via, open: Duration, why: &str) {
 
 /// A line in `~/Library/Logs/Codealong/devices.log`. Not from tests, whose devices are their own.
 fn log_device(line: &str) {
-    if cfg!(test) {
+    if crate::os::in_tests() {
         return;
     }
     let dir = crate::config::logs_dir();

@@ -62,7 +62,7 @@ fn cache() -> &'static Mutex<Cache> {
 
 pub fn before(path: &Path, floor: u64, end: u64, markers: &[&str], flagged: impl Fn(&serde_json::Value) -> bool) -> bool {
     // Parser fixtures mustn't read or change this Mac's cache; the cache has its own tests.
-    if cfg!(test) { return crate::util::flagged_before(path, floor, end, markers, flagged).unwrap_or(false); }
+    if crate::os::in_tests() { return crate::util::flagged_before(path, floor, end, markers, flagged).unwrap_or(false); }
     let Ok(stamp) = Stamp::read(path) else { return false };
     let prior = cache().lock().unwrap_or_else(|e| e.into_inner()).entries.get(path).cloned();
     // Don't hold the cache lock over file reads: the harness readers parse in parallel.
@@ -89,7 +89,7 @@ fn save(path: &Path, pending: &Entries) -> anyhow::Result<Entries> {
 /// One write after a reader's scan, including when a snapshot exits immediately afterwards.
 /// Unreadable cache files stay untouched and produce the usual store notice.
 pub fn flush() {
-    if cfg!(test) { return; }
+    if crate::os::in_tests() { return; }
     let mut c = cache().lock().unwrap_or_else(|e| e.into_inner());
     if c.pending.is_empty() { return; }
     let p = path();

@@ -55,6 +55,23 @@ fn engine_id() {
         println!("cargo:rerun-if-changed={file}");
         files.push(PathBuf::from(file));
     }
+    if let Ok(entries) = std::fs::read_dir("crates") {
+        println!("cargo:rerun-if-changed=crates");
+        let mut crate_dirs: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        crate_dirs.sort();
+        for dir in crate_dirs {
+            let src = dir.join("src");
+            if src.is_dir() {
+                println!("cargo:rerun-if-changed={}", src.display());
+                walk(&src, &mut files);
+            }
+            let manifest = dir.join("Cargo.toml");
+            if manifest.is_file() {
+                println!("cargo:rerun-if-changed={}", manifest.display());
+                files.push(manifest);
+            }
+        }
+    }
     // Another checkout building into the shared folder is another engine (lib.rs `CHECKOUT`).
     println!("cargo:rerun-if-env-changed=CODEALONG_CHECKOUT");
     files.sort();

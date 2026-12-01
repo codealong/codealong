@@ -45,7 +45,9 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the app gets to connect to its server once Codealong opened it (`show`); a moment
 /// on the test stage.
-const APP_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(10) };
+fn app_wait() -> Duration {
+    if crate::os::in_tests() { Duration::from_secs(1) } else { Duration::from_secs(10) }
+}
 
 /// How long the Rex app gets to answer a request to show a session before the open goes on
 /// without its answer. An app that's awake answers in well under a second. Behind other apps'
@@ -573,7 +575,7 @@ fn show(ids: Value) -> Result<()> {
     // window closed, and refuses any action until it has one: opened again, it makes one, on the
     // session it showed last.
     let started = std::time::Instant::now();
-    while shown.shown == 0 && (shown.apps == 0 || !shown.windowless.is_empty()) && started.elapsed() < APP_WAIT {
+    while shown.shown == 0 && (shown.apps == 0 || !shown.windowless.is_empty()) && started.elapsed() < app_wait() {
         std::thread::sleep(Duration::from_millis(500));
         shown = ask(&ids, || true)?.unwrap_or_default();
     }

@@ -19,8 +19,12 @@ use super::registry::{RegistryEntry, DIALOG_OPEN};
 
 /// How long Claude Code is given to write what a switch did before its question is taken to be
 /// up, and then to write it once the question is answered; a test's stand-in writes at once.
-const SAID_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_millis(1500) };
-const ANSWERED_WAIT: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
+fn said_wait() -> Duration {
+    if crate::os::in_tests() { Duration::from_millis(200) } else { Duration::from_millis(1500) }
+}
+fn answered_wait() -> Duration {
+    if crate::os::in_tests() { Duration::from_millis(300) } else { Duration::from_secs(5) }
+}
 
 /// Where Claude Code keeps the defaults a switch saves (2.1.299, typed in its terminal): the
 /// model new sessions start on (`/model opus`: "Set model to Opus 5.5 and saved as your default
@@ -104,12 +108,12 @@ fn see_through(account: &AccountCfg, session: &Session, records: &dyn Fn() -> Ve
         return Ok(None);
     }
     // With nothing to answer, the whole wait goes on looking.
-    let mut sign = sign_after(records, from, saves, if asks { SAID_WAIT } else { SAID_WAIT + ANSWERED_WAIT });
+    let mut sign = sign_after(records, from, saves, if asks { said_wait() } else { said_wait() + answered_wait() });
     let mut pressed = Ok(());
     if sign.is_none() && typed.is_ok() && asks {
         pressed = press_return(account, session, ours_since);
         if pressed.is_ok() {
-            sign = sign_after(records, from, saves, ANSWERED_WAIT);
+            sign = sign_after(records, from, saves, answered_wait());
         }
     }
     // What it saved is put back however the switch went.

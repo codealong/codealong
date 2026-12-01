@@ -1824,7 +1824,7 @@ pub fn with_prices<T>(f: impl FnOnce(&BTreeMap<String, crate::prices::Price>) ->
     if let Some(cfg) = RUNNING.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
         return f(&cfg.prices);
     }
-    if cfg!(test) {
+    if crate::os::in_tests() {
         return f(&BTreeMap::new());
     }
     static READ: std::sync::OnceLock<BTreeMap<String, crate::prices::Price>> = std::sync::OnceLock::new();
