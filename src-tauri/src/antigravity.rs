@@ -2132,7 +2132,7 @@ impl crate::harness::Adapter for Antigravity {
     }
 
     fn acp_start_mode(&self, home: &Path) -> Option<String> { acp::start_mode(home) }
-    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path) -> bool { acp::starts_skipping_permissions(account) }
+    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool { acp::starts_skipping_permissions(account) }
 
     /// Only on macOS: what it draws is a JPEG, and only macOS's own `sips` makes it the PNG an
     /// emblem is read from (emblems.rs `as_png`). Elsewhere a drawing would spend its usage and

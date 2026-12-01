@@ -603,13 +603,13 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
         let target = resolve_target(&cfg, s, source_acct, &ask.account).map_err(words)?;
         let home = crate::util::home();
         let native = uses_native_move(s, target, &ask);
-        if native {
-            native_place(s, target, ask.place, &home).map_err(words)?;
+        let resolved_place = if native {
+            native_place(s, target, ask.place, &home).map_err(words)?
         } else {
-            resolve_place(target, ask.place, &home).map_err(words)?;
-        }
+            resolve_place(target, ask.place, &home).map_err(words)?
+        };
         let target_harness = of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str()).to_string();
-        let escalates = crate::agentmove::escalates_to(s, source_acct, target, &cwd);
+        let escalates = crate::agentmove::escalates_to(s, source_acct, target, &cwd, resolved_place);
         let needs_confirm = crate::agentmove::needs_confirmation(cfg.sessions.agent_move, escalates);
         let (id, at) = crate::agentmove::new_id();
         let for_mcp = mcp_service.as_deref().map(|svc| format!(" for {svc}")).unwrap_or_default();
@@ -662,8 +662,9 @@ pub(crate) fn run_handoff(engine: &crate::engine::Handle, load_cfg: fn() -> std:
 
 /// Executes a previously queued self-move (`agentmove.rs`), either automatically once the turn
 /// ended or after the user confirmed it in Codealong. Unlike interactive moves, this never calls
-/// `stop_to_move`: it rechecks `archived`, `agent_seen_spent`, `cut_short`, and `turn_running` on
-/// the current board and cancels a stale request cleanly rather than interrupting a newer turn.
+/// `stop_to_move`: it checks staleness before launching, launches without closing the source first
+/// (`keep: true`), then rechecks staleness against the fresh board before closing/archiving the
+/// source so a prompt arriving during target startup never loses its live terminal or turn.
 pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, req: &crate::agentmove::MoveRequest) -> std::result::Result<Started, String> {
     let words = |e: anyhow::Error| format!("{e:#}");
     let board = engine.board();
@@ -679,11 +680,52 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
         effort: req.effort.clone(),
         place: req.place,
         prompt: req.prompt.clone(),
-        keep: false,
+        keep: true,
     };
     let was_pinned = board.pinned.iter().any(|k| k == &req.session);
     let seen_through = Some(s.last_activity);
     let outcome = execute(&board, cfg, &req.session, &ask).map_err(words)?;
+    let after = engine.board();
+    Ok(settle_deferred_launch(engine, cfg, &after, req, outcome, was_pinned, seen_through))
+}
+
+/// Finalizes a deferred move after target startup completes: if the source stayed clean, closes
+/// its terminal/job and hands over/archives it; if a new prompt or turn arrived while the target
+/// was starting, leaves the source open and unarchived and settles the target as a kept copy.
+pub(crate) fn settle_deferred_launch(
+    engine: &crate::engine::Handle,
+    cfg: &Config,
+    after: &Board,
+    req: &crate::agentmove::MoveRequest,
+    mut outcome: Outcome,
+    was_pinned: bool,
+    seen_through: Option<i64>,
+) -> Started {
+    let still_clean = after.session(&req.session).is_some_and(|(_, s)| deferred_stale_reason(s, req.at).is_none());
+    if !still_clean {
+        match &outcome.started.key {
+            Some(copy) => crate::actions::labels_follow(engine, after, &req.session, copy),
+            None => crate::origins::pending_handoff(&req.session, &outcome.lane_id, &outcome.target_account, outcome.opening, outcome.in_terminal, true, false, seen_through),
+        }
+        let note = " The original session moved on while the copy started, so it was kept open.";
+        outcome.started.message = Some(match outcome.started.message {
+            Some(m) => format!("{m}{note}"),
+            None => note.trim_start().to_string(),
+        });
+        return outcome.started;
+    }
+    if let Some((_, s)) = after.session(&req.session) {
+        if s.live && !s.hosted {
+            let close_note = match crate::idle::close_one(after, cfg, &req.session) {
+                Ok(_) if s.attach_command.is_some() => " The old job is stopped.".to_string(),
+                Ok(_) => " Its old terminal is closed.".to_string(),
+                Err(e) => format!(" The old one is still running: {e:#}"),
+            };
+            if let Some(m) = outcome.started.message.as_mut() {
+                m.push_str(&close_note);
+            }
+        }
+    }
     match &outcome.started.key {
         Some(copy) => crate::actions::hand_over(engine, &req.session, copy),
         None => {
@@ -694,7 +736,7 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
             }
         }
     }
-    Ok(outcome.started)
+    outcome.started
 }
 
 /// Why a deferred self-move queued at `at` must be cancelled instead of executed, when the session

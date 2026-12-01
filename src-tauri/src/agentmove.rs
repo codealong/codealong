@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{bail, Result};
 use codealong_peer::api;
@@ -38,9 +38,6 @@ const TURN_WAIT_MS: i64 = 2 * 60 * 60 * 1000;
 const CONFIRM_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 /// How often the background clock checks between published boards.
 const LOOK_EVERY: Duration = Duration::from_secs(15);
-/// How long Deny with replacement text waits for the board refresh to clear our approval overlay
-/// before sending to a non-hosted session (matches `actions::ANSWERED_WAIT`).
-const DENY_CLEAR_WAIT: Duration = Duration::from_secs(10);
 
 pub fn is_id(id: &str) -> bool {
     id.starts_with(PREFIX)
@@ -59,12 +56,20 @@ pub fn needs_confirmation(mode: AgentMove, escalates: bool) -> bool {
     mode == AgentMove::Ask || escalates
 }
 
-/// Whether moving `s` (on `source_acct`) to `target_acct` in `cwd` would escalate permissions
-/// from a session that does not skip permission prompts to an account that starts skipping them.
-pub fn escalates_to(s: &Session, source_acct: &AccountCfg, target_acct: &AccountCfg, cwd: &Path) -> bool {
+/// Whether moving `s` (on `source_acct`) to `target_acct` in `cwd` at `place` would escalate
+/// permissions from a session that does not skip permission prompts to an account that starts
+/// skipping them (or uses a custom `account.acp` launcher for a hosted target whose permission
+/// behavior cannot be established).
+pub fn escalates_to(s: &Session, source_acct: &AccountCfg, target_acct: &AccountCfg, cwd: &Path, place: Place) -> bool {
     let source_skips = s.mode.as_ref().is_some_and(|m| m.kind == ModeKind::Skips)
         || adapter(s.harness).skips_permission_prompts(&Ctx { account: source_acct }, s);
-    let target_skips = of(target_acct).is_some_and(|a| a.starts_skipping_permissions(target_acct, cwd));
+    if source_skips {
+        return false;
+    }
+    if place == Place::Codealong && target_acct.acp.as_deref().is_some_and(|c| !c.trim().is_empty()) {
+        return true;
+    }
+    let target_skips = of(target_acct).is_some_and(|a| a.starts_skipping_permissions(target_acct, cwd, place));
     escalates_modes(source_skips, target_skips)
 }
 
@@ -83,8 +88,8 @@ pub struct McpPick {
 
 /// Picks the best target account reaching `query` (matched via `mcp::key`, as `codealong mcp`
 /// does) for moving `s` from `source_acct`, filtering eligibility (not current account, enabled,
-/// supports requested `place`, boundary group, non-exhausted) *before* running Auto routing so the
-/// best eligible account and its fallback model are selected.
+/// supports requested `place` and `asked_model`, boundary group) *before* running Auto routing,
+/// and checking model-specific exhaustion on the actual model each candidate would launch on.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_mcp_target(
     board: &Board,
@@ -119,11 +124,12 @@ pub fn resolve_mcp_target(
         now,
         |target| crate::signin::current(target, now, crate::signin::Ask::IfStale).qualifies(),
         |target, place| crate::start::ordered_places(target, &home).is_ok_and(|places| places.contains(&place)),
+        |target, model| of(target).is_some_and(|a| a.takes_model() && a.offers_model(target, model)),
     )
 }
 
-/// Pure selection over `services` (from `route::reach`), with sign-in qualification and place
-/// support injected for tests.
+/// Pure selection over `services` (from `route::reach`), with sign-in qualification, place
+/// support, and model support injected for tests.
 #[allow(clippy::too_many_arguments)]
 pub fn pick_mcp_account(
     services: &[crate::route::Service],
@@ -140,6 +146,7 @@ pub fn pick_mcp_account(
     now: i64,
     qualifies: impl Fn(&AccountCfg) -> bool,
     supports_place: impl Fn(&AccountCfg, Place) -> bool,
+    supports_model: impl Fn(&AccountCfg, &str) -> bool,
 ) -> Result<McpPick> {
     let want = crate::mcp::key(query);
     if want.is_empty() {
@@ -159,6 +166,7 @@ pub fn pick_mcp_account(
     let mut already_here: Option<String> = None;
     let mut boundary_blocked = false;
     let mut place_blocked = false;
+    let mut model_blocked = false;
     let mut earliest_reset: Option<(String, i64)> = None;
     let mut eligible: Vec<(&AccountCfg, String)> = Vec::new();
 
@@ -181,35 +189,58 @@ pub fn pick_mcp_account(
                     continue;
                 }
             }
+            if let Some(m) = asked_model {
+                if !supports_model(target, m) {
+                    model_blocked = true;
+                    continue;
+                }
+            }
             if check_boundary && !crate::boundary::may_send(cfg, &source_acct.name, &target.name, qualifies(target)) {
                 boundary_blocked = true;
                 continue;
-            }
-            if check_exhausted {
-                if let Some(out) = crate::exhausted::check(board, cfg, &target.name, asked_model, now) {
-                    let take = earliest_reset.as_ref().is_none_or(|(_, r)| out.resets_at < *r);
-                    if take {
-                        earliest_reset = Some((crate::exhausted::limit_noun(out.meter.as_deref()), out.resets_at));
-                    }
-                    continue;
-                }
             }
             eligible.push((target, svc.name.clone()));
         }
     }
 
-    if !eligible.is_empty() {
-        let eligible_names: HashSet<&str> = eligible.iter().map(|(a, _)| a.name.as_str()).collect();
-        if let Some(Ok(picked)) = crate::start::resolve_group(cfg, Some(board), "auto", project, &[], None, None, false, now, |a| eligible_names.contains(a.name.as_str())) {
-            let model = asked_model.map(String::from).or(picked.model);
-            let ok = !check_exhausted || crate::exhausted::check(board, cfg, &picked.account, model.as_deref(), now).is_none();
-            if ok {
-                let svc_name = eligible.iter().find(|(a, _)| a.name == picked.account).map(|(_, svc)| svc.clone()).unwrap_or(primary_service);
-                return Ok(McpPick { account: picked.account, service: svc_name, model });
+    // Iteratively run Auto routing over the remaining eligible accounts, checking model-specific
+    // exhaustion on the actual model each candidate would launch on (so an account whose default
+    // model is exhausted can still win on its routing group's or Auto's fallback model).
+    let mut remaining: HashSet<String> = eligible.iter().map(|(a, _)| a.name.clone()).collect();
+    while !remaining.is_empty() {
+        let Some(Ok(picked)) = crate::start::resolve_group(cfg, Some(board), "auto", project, &[], asked_model, None, false, now, |a| remaining.contains(&a.name)) else {
+            break;
+        };
+        let model = asked_model.map(String::from).or(picked.model);
+        if check_exhausted {
+            if let Some(out) = crate::exhausted::check(board, cfg, &picked.account, model.as_deref(), now) {
+                if earliest_reset.as_ref().is_none_or(|(_, r)| out.resets_at < *r) {
+                    earliest_reset = Some((crate::exhausted::limit_noun(out.meter.as_deref()), out.resets_at));
+                }
+                remaining.remove(&picked.account);
+                continue;
             }
         }
-        let (first, svc_name) = &eligible[0];
-        return Ok(McpPick { account: first.name.clone(), service: svc_name.clone(), model: asked_model.map(String::from) });
+        let svc_name = eligible.iter().find(|(a, _)| a.name == picked.account).map(|(_, svc)| svc.clone()).unwrap_or(primary_service);
+        return Ok(McpPick { account: picked.account, service: svc_name, model });
+    }
+
+    // Fallback when Auto routing doesn't cover remaining eligible candidates (e.g. a configured
+    // Auto group that omits one of the accounts reaching the MCP): check exhaustion per remaining
+    // eligible candidate (which already satisfied place, model, and boundary filters).
+    for (target, svc_name) in &eligible {
+        if !remaining.contains(&target.name) {
+            continue;
+        }
+        if check_exhausted {
+            if let Some(out) = crate::exhausted::check(board, cfg, &target.name, asked_model, now) {
+                if earliest_reset.as_ref().is_none_or(|(_, r)| out.resets_at < *r) {
+                    earliest_reset = Some((crate::exhausted::limit_noun(out.meter.as_deref()), out.resets_at));
+                }
+                continue;
+            }
+        }
+        return Ok(McpPick { account: target.name.clone(), service: svc_name.clone(), model: asked_model.map(String::from) });
     }
 
     if let Some((noun, resets_at)) = earliest_reset {
@@ -221,6 +252,12 @@ pub fn pick_mcp_account(
     if boundary_blocked {
         bail!("“{}” is in a boundary group that doesn't include any eligible account reaching {primary_service}.", s.title);
     }
+    if model_blocked {
+        bail!(
+            "No eligible account reaching {primary_service} offers model {}.",
+            asked_model.unwrap_or_default()
+        );
+    }
     if place_blocked {
         bail!("No eligible account reaching {primary_service} can start a session in the requested place.");
     }
@@ -228,6 +265,19 @@ pub fn pick_mcp_account(
         bail!("“{}” is already on {}, which reaches {svc_name}.", s.title, source_acct.name);
     }
     bail!("No other enabled account reaches {primary_service}.");
+}
+
+/// Whether `target` currently reaches the MCP server/connector `mcp_name`, using `board.mcp` when
+/// available or reading `target`'s MCP servers directly.
+pub fn account_reaches_mcp(board: &Board, target: &AccountCfg, mcp_name: &str) -> bool {
+    let want = crate::mcp::key(mcp_name);
+    if want.is_empty() {
+        return true;
+    }
+    if let Some(reading) = board.mcp.iter().find(|m| m.account == target.name) {
+        return reading.servers.iter().any(|s| crate::mcp::key(&s.name).contains(&want));
+    }
+    crate::mcp::read(target).servers.iter().any(|s| crate::mcp::key(&s.name).contains(&want))
 }
 
 /// A deferred self-move request queued by an agent (`codealong session handoff me`).
@@ -355,7 +405,6 @@ impl Queue {
                         continue;
                     }
                     if !matches!(s.status, Status::Unread | Status::Idle | Status::Stopped) || s.cut_short() {
-                        // Turn ended in an error, asking the user a question, or was cut short: cancel.
                         self.entries.remove(&key);
                         continue;
                     }
@@ -427,29 +476,21 @@ pub fn take(key: &str, id: &str) -> Option<MoveRequest> {
     q.take(key, id)
 }
 
-/// Waits until the board no longer marks `key` as waiting on its user (so a non-hosted session's
-/// `send_here` doesn't race the `hosted_changed()` refresh after taking our confirmation overlay).
-fn wait_until_clear(engine: &Handle, key: &str, wait: Duration) -> Result<(), String> {
-    if crate::acp::hosts(key) {
-        return Ok(());
-    }
-    let until = Instant::now() + wait;
-    loop {
-        let waits = engine.read(|b| b.session(key).is_some_and(|(_, s)| crate::send::waits_on_you(s)));
-        if !waits {
-            return Ok(());
-        }
-        if Instant::now() >= until {
-            return Err("It still says it's waiting on you, so what you wrote wasn't sent.".into());
-        }
-        std::thread::sleep(Duration::from_millis(50));
+/// Resolves the effective launch place for `target` given `s` and `req`, used to evaluate
+/// place-aware permission escalation.
+fn resolved_place(s: &Session, target: &AccountCfg, req: &MoveRequest, native: bool) -> Place {
+    let home = crate::util::home();
+    if native {
+        crate::handoff::native_place(s, target, req.place, &home).unwrap_or(Place::Terminal)
+    } else {
+        crate::handoff::resolve_place(target, req.place, &home).unwrap_or(Place::Terminal)
     }
 }
 
 /// Validates a confirming `MoveRequest` against current `board` and `cfg` before executing on user
 /// Allow. Returns `Err(Revalidate::Refresh(updated, why))` if the target's harness changed or it
 /// started skipping permissions since the card was shown (requiring a fresh confirmation), or
-/// `Err(Revalidate::Reject(why))` if the move is no longer valid.
+/// `Err(Revalidate::Reject(why))` if the move is no longer valid (including if `req.mcp` vanished).
 enum Revalidate {
     Refresh(MoveRequest, String),
     Reject(String),
@@ -465,6 +506,11 @@ fn revalidate_allow(board: &Board, cfg: &Config, req: &MoveRequest, now: i64, qu
     let (_, source_acct) = crate::harness::find(board, cfg, &req.session).map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
     source_acct.ensure_on().map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
     let target = crate::handoff::resolve_target(cfg, s, source_acct, &req.target_account).map_err(|e| Revalidate::Reject(format!("{e:#}")))?;
+    if let Some(mcp_name) = &req.mcp {
+        if !account_reaches_mcp(board, target, mcp_name) {
+            return Err(Revalidate::Reject(format!("{} no longer reaches {mcp_name}, so the session stays on {}.", target.name, source_acct.name)));
+        }
+    }
     if !crate::boundary::may_send(cfg, &source_acct.name, &target.name, qualifies(target)) {
         return Err(Revalidate::Reject(format!(
             "“{}” is in a boundary group that {} isn't in (or whose sign-in doesn't qualify), so its conversation can't be moved there.",
@@ -477,9 +523,10 @@ fn revalidate_allow(board: &Board, cfg: &Config, req: &MoveRequest, now: i64, qu
     }
     let target_harness = of(target).map(|a| a.harness().word()).unwrap_or(target.harness.as_str()).to_string();
     let cwd = Path::new(&s.cwd);
-    let now_escalates = escalates_to(s, source_acct, target, cwd);
     let ask = crate::handoff::Ask { account: target.name.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, prompt: req.prompt.clone(), keep: false };
     let now_native = crate::handoff::uses_native_move(s, target, &ask);
+    let place = resolved_place(s, target, req, now_native);
+    let now_escalates = escalates_to(s, source_acct, target, cwd, place);
     if target_harness != req.target_harness || (!req.escalates && now_escalates) {
         let (new_id, _) = new_id();
         let updated = MoveRequest { id: new_id, target_harness: target_harness.clone(), escalates: now_escalates, native: now_native, needs_confirm: true, ..req.clone() };
@@ -495,34 +542,36 @@ fn revalidate_allow(board: &Board, cfg: &Config, req: &MoveRequest, now: i64, qu
 
 /// Answers an agent's self-move confirmation request (`actions.rs::answer_here`): Allow revalidates
 /// the destination and executes the move (only from this machine or your phone), and Deny cancels
-/// it, waiting for the board refresh before sending `saying` when provided.
+/// it, sharing `actions::sent_after` to wait for the board refresh before sending replacement text.
 pub(crate) fn answer(
     engine: &Handle,
-    from: &crate::actions::From,
+    c: &crate::actions::Call,
     key: &str,
     id: &str,
     answer: api::Answer,
     saying: Option<&str>,
 ) -> std::result::Result<serde_json::Value, String> {
+    answer_with(engine, c, key, id, answer, saying, |e, c, k, m, s| crate::actions::sent_after(e, c, k, m, s))
+}
+
+fn answer_with(
+    engine: &Handle,
+    c: &crate::actions::Call,
+    key: &str,
+    id: &str,
+    answer: api::Answer,
+    saying: Option<&str>,
+    send_after: impl FnOnce(&Handle, &crate::actions::Call, &str, &str, &str) -> std::result::Result<serde_json::Value, String>,
+) -> std::result::Result<serde_json::Value, String> {
     let gone = || "It isn't waiting on that move any more.".to_string();
     match answer {
         api::Answer::Always => Err("A move request is confirmed each time: allow it once, or deny it. Change Settings › Automation to let agents move automatically.".into()),
-        api::Answer::Allow if !matches!(from, crate::actions::From::Here | crate::actions::From::Phone) => Err("A session moves on your confirmation only from its machine or your phone.".into()),
+        api::Answer::Allow if !matches!(c.from, crate::actions::From::Here | crate::actions::From::Phone) => Err("A session moves on your confirmation only from its machine or your phone.".into()),
         api::Answer::Deny => {
             let req = take(key, id).ok_or_else(gone)?;
             engine.hosted_changed();
             if let Some(m) = saying {
-                wait_until_clear(engine, key, DENY_CLEAR_WAIT).map_err(|e| format!("Declined the move. {e}"))?;
-                let sender = match from {
-                    crate::actions::From::Here | crate::actions::From::Phone => crate::send::Sender::You,
-                    crate::actions::From::Device => crate::send::Sender::Elsewhere,
-                    crate::actions::From::Command(by) => crate::send::Sender::Agent(by.clone()),
-                };
-                let sent = crate::send::send_here(engine, key, m, sender, false).map_err(|e| format!("Declined the move, but what you wrote wasn't sent: {e:#}"))?;
-                if matches!(from, crate::actions::From::Here | crate::actions::From::Phone) {
-                    engine.talking(key, true);
-                }
-                return Ok(serde_json::Value::String(format!("Declined the move and sent what you wrote. {}", sent.message)));
+                return send_after(engine, c, key, m, "Declined the move.");
             }
             Ok(serde_json::Value::String(format!("Kept it on {}.", req.source_account)))
         }
@@ -584,7 +633,8 @@ enum AutoCheck {
 }
 
 /// Re-checks an automatic deferred move against the latest `board` and `cfg`: newly flagged
-/// sources, staleness, changed settings/escalation, boundary groups, and usage limits.
+/// sources, staleness, MCP service reachability, changed settings/escalation, boundary groups, and
+/// usage limits.
 fn check_auto_ready(board: &Board, cfg: &Config, req: &mut MoveRequest, now: i64, qualifies: impl Fn(&AccountCfg) -> bool) -> AutoCheck {
     let Some((_, s)) = board.session(&req.session) else {
         return AutoCheck::Drop(None);
@@ -603,11 +653,17 @@ fn check_auto_ready(board: &Board, cfg: &Config, req: &mut MoveRequest, now: i64
         Ok(t) => t,
         Err(e) => return AutoCheck::Drop(Some(format!("Couldn't move “{}” to {}: {e:#}", s.title, req.target_account))),
     };
+    if let Some(mcp_name) = &req.mcp {
+        if !account_reaches_mcp(board, target_acct, mcp_name) {
+            return AutoCheck::Drop(Some(format!("Couldn't move “{}” to {}: {} no longer reaches {mcp_name}.", s.title, target_acct.name, target_acct.name)));
+        }
+    }
     let cwd = Path::new(&s.cwd);
     req.target_harness = of(target_acct).map(|a| a.harness().word()).unwrap_or(target_acct.harness.as_str()).to_string();
-    req.escalates = escalates_to(s, source_acct, target_acct, cwd);
     let ask = crate::handoff::Ask { account: target_acct.name.clone(), model: req.model.clone(), effort: req.effort.clone(), place: req.place, prompt: req.prompt.clone(), keep: false };
     req.native = crate::handoff::uses_native_move(s, target_acct, &ask);
+    let place = resolved_place(s, target_acct, req, req.native);
+    req.escalates = escalates_to(s, source_acct, target_acct, cwd, place);
     if needs_confirmation(cfg.sessions.agent_move, req.escalates) {
         return AutoCheck::NeedsConfirm;
     }
@@ -631,7 +687,8 @@ fn check_auto_ready(board: &Board, cfg: &Config, req: &mut MoveRequest, now: i64
 }
 
 /// Runs a deferred auto-move once its turn has ended. Re-checks settings, provider flags,
-/// staleness, boundary groups, usage limits, and escalation; surfaces failures as a board notice.
+/// staleness, MCP reachability, boundary groups, usage limits, and escalation; surfaces failures
+/// as a board notice.
 fn execute_auto(engine: &Handle, mut req: MoveRequest) {
     let cfg = match crate::config::current() {
         Ok(c) => c,
@@ -686,6 +743,7 @@ pub fn spawn(engine: Handle) {
 mod tests {
     use super::*;
     use crate::config::{GroupMemberCfg, RoutingGroupCfg, RoutingStrategy};
+    use crate::mcp::{Mcp, Server};
     use crate::model::{Harness, Meter, SessionLimit, SessionMode, Usage};
     use crate::route::Service;
 
@@ -701,6 +759,10 @@ mod tests {
 
     fn board_with(sessions: Vec<Session>) -> Board {
         Board { lanes: vec![crate::fixtures::lane("/work", sessions)], ..Board::default() }
+    }
+
+    fn mcp_reading(account: &str, names: &[&str]) -> Mcp {
+        Mcp { account: account.into(), servers: names.iter().map(|n| Server::new(*n, "test")).collect(), note: None, as_of: Some(NOW), stale: None }
     }
 
     fn req(key: &str, at: i64, needs_confirm: bool, escalates: bool) -> MoveRequest {
@@ -722,6 +784,23 @@ mod tests {
         }
     }
 
+    fn claude_usage(name: &str, pct: f64) -> Usage {
+        Usage {
+            account: name.into(),
+            harness: Harness::Claude,
+            plan: None,
+            meters: vec![Meter { key: "session".into(), label: "5h".into(), window: "5-hour session".into(), percent: pct, resets_at: Some(NOW + 3_600_000), severity: crate::model::Severity::Normal, model: None }],
+            as_of: Some(NOW),
+            error: None,
+            needs_sign_in: false,
+            loading: false,
+            no_limits: false,
+            preferred: false,
+            rate_limited: false,
+            extra_usable: None,
+        }
+    }
+
     #[test]
     fn confirmation_policy_respects_setting_and_always_prompts_on_escalation() {
         assert!(needs_confirmation(AgentMove::Ask, false));
@@ -740,7 +819,6 @@ mod tests {
         let mut q = Queue::default();
         q.enqueue(req("me", asked, false, false));
 
-        // Still working, or at a tool call, or stale status from before the ask: keep waiting.
         let mut s = session("me", Status::Working);
         s.status_since = Some(NOW - 40_000);
         assert!(q.tick(&board_with(vec![s]), NOW).auto_move.is_empty());
@@ -754,7 +832,6 @@ mod tests {
         s.status_since = Some(asked - 1);
         assert!(q.tick(&board_with(vec![s]), NOW).auto_move.is_empty());
 
-        // Turn ended cleanly: fires once and removes from queue.
         let mut s = session("me", Status::Unread);
         s.status_since = Some(NOW - 5_000);
         let res = q.tick(&board_with(vec![s.clone()]), NOW);
@@ -785,13 +862,10 @@ mod tests {
         assert_eq!(ready_at, NOW);
         let p = pending_req.pending();
         assert_eq!(p.id, "move-1");
-        // Escalation warning is embedded in `label` so older phone clients and CLI always show it.
         assert_eq!(p.label, "Move to work for Slack · skips permission prompts");
         assert_eq!(p.input.as_deref(), Some("Check #eng-ops in Slack"));
         let mv = p.move_to.unwrap();
         assert!(mv.escalates && mv.native && mv.account == "work" && mv.mcp.as_deref() == Some("Slack"));
-
-        // Non-escalating move has no permission warning suffix.
         assert_eq!(req("me", asked, true, false).label(), "Move to work for Slack");
 
         crate::board::apply_move_ask(&mut s, pending_req.at, ready_at, pending_req.label());
@@ -814,14 +888,12 @@ mod tests {
         let asked = NOW - 30_000;
         let mut q = Queue::default();
 
-        // Turn ended on an error: dropped.
         q.enqueue(req("me", asked, false, false));
         let mut err_s = session("me", Status::Error);
         err_s.status_since = Some(NOW - 5_000);
         assert!(q.tick(&board_with(vec![err_s]), NOW).auto_move.is_empty());
         assert!(q.is_empty());
 
-        // Turn ended asking a question: dropped.
         q.enqueue(req("me", asked, false, false));
         let mut ask_s = session("me", Status::Needs);
         ask_s.asks = true;
@@ -829,7 +901,6 @@ mod tests {
         assert!(q.tick(&board_with(vec![ask_s]), NOW).auto_move.is_empty());
         assert!(q.is_empty());
 
-        // Seen, interrupted turn (cut_off set in Idle or Stopped): dropped, not treated as clean end.
         for status in [Status::Idle, Status::Stopped] {
             q.enqueue(req("me", asked, false, false));
             let mut cut_s = session("me", status);
@@ -839,7 +910,6 @@ mod tests {
             assert!(q.is_empty());
         }
 
-        // Confirming request cancelled if user sends a new prompt.
         q.hold_for_confirm(req("me", asked, true, false), NOW - 10_000);
         let mut replied = session("me", Status::Idle);
         replied.last_prompt_at = NOW - 1_000;
@@ -847,7 +917,6 @@ mod tests {
         assert!(res.board_changed);
         assert!(q.is_empty());
 
-        // Confirming request expires after CONFIRM_WAIT_MS.
         q.hold_for_confirm(req("me", asked, true, false), NOW - 10_000);
         let idle = session("me", Status::Needs);
         let res = q.tick(&board_with(vec![idle]), asked + CONFIRM_WAIT_MS + 1);
@@ -865,32 +934,22 @@ mod tests {
             Service { name: "Slack".into(), tools: vec![], accounts: vec!["personal".into(), "work-busy".into(), "work-roomy".into()], model: None },
             Service { name: "Figma".into(), tools: vec![], accounts: vec!["personal".into()], model: None },
         ];
-        // Give work-roomy (last in config order!) much more usage room than work-busy.
-        let usage = |name: &str, pct: f64| Usage {
-            account: name.into(),
-            harness: Harness::Claude,
-            plan: None,
-            meters: vec![Meter { key: "session".into(), label: "5h".into(), window: "5-hour session".into(), percent: pct, resets_at: Some(NOW + 3_600_000), severity: crate::model::Severity::Normal, model: None }],
-            as_of: Some(NOW),
-            error: None,
-            needs_sign_in: false,
-            loading: false,
-            no_limits: false,
-            preferred: false,
-            rate_limited: false,
-            extra_usable: None,
-        };
-        let board = Board { usage: vec![usage("personal", 10.0), usage("work-busy", 90.0), usage("work-roomy", 15.0)], ..Board::default() };
+        let board = Board { usage: vec![claude_usage("personal", 10.0), claude_usage("work-busy", 90.0), claude_usage("work-roomy", 15.0)], ..Board::default() };
 
-        // Initial Auto winner ("personal") is excluded as source; among remaining eligible accounts,
-        // Auto routing picks "work-roomy" even though it appears last in config order.
-        let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", None, None, false, true, NOW, |_| true, |_, _| true).unwrap();
+        // Initial Auto winner ("personal") is excluded; among remaining eligible accounts, Auto
+        // picks "work-roomy" even though it appears last in config order.
+        let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", None, None, false, true, NOW, |_| true, |_, _| true, |_, _| true).unwrap();
         assert_eq!(pick.account, "work-roomy");
         assert_eq!(pick.service, "Slack");
 
         // Requested place filters out accounts that don't support it.
-        let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", None, Some(Place::Codealong), false, true, NOW, |_| true, |a, _| a.name == "work-busy").unwrap();
+        let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", None, Some(Place::Codealong), false, true, NOW, |_| true, |a, _| a.name == "work-busy", |_, _| true).unwrap();
         assert_eq!(pick.account, "work-busy");
+
+        // Requested model filters out accounts whose harness doesn't offer that model.
+        let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", Some("gpt-5"), None, false, true, NOW, |_| true, |_, _| true, |a, m| a.name == "work-busy" && m == "gpt-5").unwrap();
+        assert_eq!(pick.account, "work-busy");
+        assert_eq!(pick.model.as_deref(), Some("gpt-5"));
 
         // Exhausted work-roomy falls back to work-busy.
         let mut exhausted_s = Session::new(Harness::Claude, "work-roomy", "lim");
@@ -898,11 +957,11 @@ mod tests {
         exhausted_s.last_activity = NOW - 60_000;
         exhausted_s.limit = Some(SessionLimit { meter: Some("session".into()), at: NOW - 60_000, resets_at: Some(NOW + 30 * 60_000), ..Default::default() });
         let board_ex = Board { lanes: vec![crate::fixtures::lane("/work", vec![exhausted_s])], ..board.clone() };
-        let pick = pick_mcp_account(&services, &board_ex, &cfg, &s, src, None, "slack", None, None, false, true, NOW, |_| true, |_, _| true).unwrap();
+        let pick = pick_mcp_account(&services, &board_ex, &cfg, &s, src, None, "slack", None, None, false, true, NOW, |_| true, |_, _| true, |_, _| true).unwrap();
         assert_eq!(pick.account, "work-busy");
 
         // Only current account reaches the service.
-        let err = pick_mcp_account(&services, &board, &cfg, &s, src, None, "figma", None, None, false, true, NOW, |_| true, |_, _| true).unwrap_err().to_string();
+        let err = pick_mcp_account(&services, &board, &cfg, &s, src, None, "figma", None, None, false, true, NOW, |_| true, |_, _| true, |_, _| true).unwrap_err().to_string();
         assert!(err.contains("already on personal"), "{err}");
 
         // Boundary group excludes work-roomy and picks work-busy inside the boundary.
@@ -913,20 +972,67 @@ mod tests {
             boundary: true,
             decisions: None,
         });
-        let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", None, None, true, true, NOW, |_| true, |_, _| true).unwrap();
+        let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", None, None, true, true, NOW, |_| true, |_, _| true, |_, _| true).unwrap();
         assert_eq!(pick.account, "work-busy");
 
         // Unknown service lists reachable services.
-        let err = pick_mcp_account(&services, &board, &cfg, &s, src, None, "linear", None, None, false, true, NOW, |_| true, |_, _| true).unwrap_err().to_string();
+        let err = pick_mcp_account(&services, &board, &cfg, &s, src, None, "linear", None, None, false, true, NOW, |_| true, |_, _| true, |_, _| true).unwrap_err().to_string();
         assert!(err.contains("Slack, Figma"), "{err}");
     }
 
     #[test]
-    fn ask_to_skip_escalation_detected_for_every_harness_and_unparseable_settings() {
+    fn pick_mcp_account_uses_group_model_when_account_default_model_is_exhausted() {
+        let dir = crate::store::test_dir("agentmove-group-model");
+        std::fs::write(dir.join("settings.json"), r#"{"model":"opus"}"#).unwrap();
+        let mut cfg = Config::default();
+        let mut work = acct("work", "claude");
+        work.home = dir.to_string_lossy().into_owned();
+        cfg.accounts = vec![acct("personal", "claude"), work];
+        cfg.routing.auto = "slack-team".into();
+        cfg.routing.groups.push(RoutingGroupCfg {
+            name: "slack-team".into(),
+            strategy: RoutingStrategy::Usage,
+            members: vec![GroupMemberCfg { account: "work".into(), model: "sonnet".into(), effort: String::new() }],
+            boundary: false,
+            decisions: None,
+        });
+
+        // Opus (the account's default model) is exhausted via a per-model limit, while Sonnet (the
+        // routing group's model) still has room.
+        let mut opus_lim = Session::new(Harness::Claude, "work", "lim-opus");
+        opus_lim.status = Status::Error;
+        opus_lim.model = Some("claude-opus-4".into());
+        opus_lim.last_activity = NOW - 60_000;
+        opus_lim.limit = Some(SessionLimit { meter: Some("model:opus".into()), at: NOW - 60_000, resets_at: Some(NOW + 30 * 60_000), ..Default::default() });
+        let board = Board { lanes: vec![crate::fixtures::lane("/work", vec![opus_lim])], usage: vec![claude_usage("work", 40.0)], ..Board::default() };
+
+        let src = &cfg.accounts[0];
+        let s = Session { account: "personal".into(), title: "Check Slack".into(), ..Session::new(Harness::Claude, "personal", "s1") };
+        let services = vec![Service { name: "Slack".into(), tools: vec![], accounts: vec!["work".into()], model: None }];
+
+        let pick = pick_mcp_account(&services, &board, &cfg, &s, src, None, "slack", None, None, false, true, NOW, |_| true, |_, _| true, |_, _| true).unwrap();
+        assert_eq!(pick.account, "work");
+        assert_eq!(pick.model.as_deref(), Some("sonnet"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ask_to_skip_escalation_detected_for_every_harness_place_and_profile() {
         let dir = crate::store::test_dir("agentmove-all-harnesses");
         let src_acct = acct("src", "claude");
         let mut ask_session = Session::new(Harness::Claude, "src", "s1");
         ask_session.mode = Some(SessionMode::new(ModeKind::Asks, "Default", ""));
+
+        // 0. Custom `account.acp` launcher for Place::Codealong always requires confirmation,
+        //    even when `account.command` and settings ask.
+        let custom_dir = dir.join("custom-acp");
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        let mut custom_acp = acct("claude-custom-acp", "claude");
+        custom_acp.home = custom_dir.to_string_lossy().into_owned();
+        custom_acp.acp = Some("/usr/local/bin/my-acp-wrapper".into());
+        assert!(escalates_to(&ask_session, &src_acct, &custom_acp, &dir, Place::Codealong));
+        assert!(!escalates_to(&ask_session, &src_acct, &custom_acp, &dir, Place::Terminal));
 
         // 1. Claude Code: bypassPermissions defaultMode + unparseable settings.json
         let claude_dir = dir.join("claude");
@@ -934,12 +1040,12 @@ mod tests {
         std::fs::write(claude_dir.join("settings.json"), r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#).unwrap();
         let mut claude_target = acct("claude-bypass", "claude");
         claude_target.home = claude_dir.to_string_lossy().into_owned();
-        assert!(escalates_to(&ask_session, &src_acct, &claude_target, &dir));
+        assert!(escalates_to(&ask_session, &src_acct, &claude_target, &dir, Place::Terminal));
         let mut skip_session = ask_session.clone();
         skip_session.mode = Some(SessionMode::new(ModeKind::Skips, "Bypass", ""));
-        assert!(!escalates_to(&skip_session, &src_acct, &claude_target, &dir));
+        assert!(!escalates_to(&skip_session, &src_acct, &claude_target, &dir, Place::Terminal));
         std::fs::write(claude_dir.join("settings.json"), "{bad json").unwrap();
-        assert!(escalates_to(&ask_session, &src_acct, &claude_target, &dir), "unparseable Claude settings require confirmation");
+        assert!(escalates_to(&ask_session, &src_acct, &claude_target, &dir, Place::Terminal), "unparseable Claude settings require confirmation");
 
         // 2. Antigravity: toolPermission = always-proceed in default mode (skips_in_default_mode)
         let agy_dir = dir.join("antigravity-cli");
@@ -947,31 +1053,54 @@ mod tests {
         std::fs::write(agy_dir.join("settings.json"), r#"{"toolPermission":"always-proceed"}"#).unwrap();
         let mut agy_target = acct("agy-skip", "antigravity");
         agy_target.home = agy_dir.to_string_lossy().into_owned();
-        assert!(escalates_to(&ask_session, &src_acct, &agy_target, &dir));
+        assert!(escalates_to(&ask_session, &src_acct, &agy_target, &dir, Place::Terminal));
         std::fs::write(agy_dir.join("settings.json"), r#"{"toolPermission":"always-proceed","agentMode":"plan"}"#).unwrap();
-        assert!(!escalates_to(&ask_session, &src_acct, &agy_target, &dir), "non-default plan mode does not skip");
+        assert!(!escalates_to(&ask_session, &src_acct, &agy_target, &dir, Place::Terminal), "non-default plan mode does not skip");
 
-        // 3. OpenCode: --auto flag and opencode.json permission = allow
+        // 3. OpenCode: --auto, --yolo, --dangerously-skip-permissions, cli.json autoaccept, and
+        //    opencode.json permission=allow — all isolated from the developer's real ~/.config/opencode.
+        let fake_user_home = dir.join("user-home");
         let oc_dir = dir.join("opencode");
         std::fs::create_dir_all(&oc_dir).unwrap();
+        std::fs::create_dir_all(fake_user_home.join(".config/opencode")).unwrap();
         let mut oc_target = acct("oc-auto", "opencode");
         oc_target.home = oc_dir.to_string_lossy().into_owned();
-        oc_target.command = Some("opencode --auto".into());
-        assert!(escalates_to(&ask_session, &src_acct, &oc_target, &dir));
+        assert!(!crate::opencode::starts_skipping_in(&oc_target, &dir, &fake_user_home));
+        for flag in ["opencode --auto", "opencode --yolo", "opencode --dangerously-skip-permissions"] {
+            oc_target.command = Some(flag.into());
+            assert!(crate::opencode::starts_skipping_in(&oc_target, &dir, &fake_user_home), "{flag}");
+        }
         oc_target.command = None;
+        std::fs::write(fake_user_home.join(".config/opencode/cli.json"), r#"{"session":{"permissions":"autoaccept"}}"#).unwrap();
+        assert!(crate::opencode::starts_skipping_in(&oc_target, &dir, &fake_user_home));
+        std::fs::remove_file(fake_user_home.join(".config/opencode/cli.json")).unwrap();
         std::fs::write(oc_dir.join("opencode.json"), r#"{"permission":"allow"}"#).unwrap();
-        assert!(escalates_to(&ask_session, &src_acct, &oc_target, &dir));
+        assert!(crate::opencode::starts_skipping_in(&oc_target, &dir, &fake_user_home));
 
-        // 4. Codex: --sandbox danger-full-access flag and config.toml sandbox_mode
+        // 4. Codex: restrictive default + full-access selected profile via -pfull and -c profile=full,
+        //    plus --sandbox danger-full-access and project .codex/config.toml.
         let codex_dir = dir.join("codex");
+        let codex_cwd = dir.join("codex-proj");
         std::fs::create_dir_all(&codex_dir).unwrap();
+        std::fs::create_dir_all(&codex_cwd).unwrap();
+        std::fs::write(
+            codex_dir.join("config.toml"),
+            "sandbox_mode = \"workspace-write\"\n\n[profiles.full]\nsandbox_mode = \"danger-full-access\"\n",
+        )
+        .unwrap();
         let mut codex_target = acct("codex-full", "codex");
         codex_target.home = codex_dir.to_string_lossy().into_owned();
+        assert!(!escalates_to(&ask_session, &src_acct, &codex_target, &codex_cwd, Place::Terminal), "restrictive default asks");
+        codex_target.command = Some("codex -pfull".into());
+        assert!(escalates_to(&ask_session, &src_acct, &codex_target, &codex_cwd, Place::Terminal), "-pfull attached profile");
+        codex_target.command = Some("codex -c profile=full".into());
+        assert!(escalates_to(&ask_session, &src_acct, &codex_target, &codex_cwd, Place::Terminal), "-c profile=full");
         codex_target.command = Some("codex --sandbox danger-full-access".into());
-        assert!(escalates_to(&ask_session, &src_acct, &codex_target, &dir));
+        assert!(escalates_to(&ask_session, &src_acct, &codex_target, &codex_cwd, Place::Terminal));
         codex_target.command = None;
-        std::fs::write(codex_dir.join("config.toml"), "sandbox_mode = \"danger-full-access\"\n").unwrap();
-        assert!(escalates_to(&ask_session, &src_acct, &codex_target, &dir));
+        std::fs::create_dir_all(codex_cwd.join(".codex")).unwrap();
+        std::fs::write(codex_cwd.join(".codex/config.toml"), "sandbox_mode = \"danger-full-access\"\n").unwrap();
+        assert!(escalates_to(&ask_session, &src_acct, &codex_target, &codex_cwd, Place::Terminal), "project .codex/config.toml");
 
         // 5. Cursor: cli-config.json Run Everything
         let cursor_dir = dir.join("cursor");
@@ -979,29 +1108,38 @@ mod tests {
         std::fs::write(cursor_dir.join("cli-config.json"), r#"{"approvalMode":"unrestricted"}"#).unwrap();
         let mut cursor_target = acct("cursor-unrestricted", "cursor");
         cursor_target.home = cursor_dir.to_string_lossy().into_owned();
-        assert!(escalates_to(&ask_session, &src_acct, &cursor_target, &dir));
+        assert!(escalates_to(&ask_session, &src_acct, &cursor_target, &dir, Place::Terminal));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn check_auto_ready_blocks_newly_flagged_source_and_reports_reason() {
+    fn check_auto_ready_blocks_newly_flagged_source_and_missing_mcp() {
         let mut cfg = Config::default();
         cfg.sessions.agent_move = AgentMove::Move;
         cfg.accounts = vec![acct("claude", "claude"), acct("work", "claude")];
         let mut s = session("claude:claude:s1", Status::Unread);
         s.title = "Sensitive thread".into();
         s.flagged = true;
-        let board = board_with(vec![s]);
+        let mut board = board_with(vec![s]);
+        board.mcp = vec![mcp_reading("work", &["Slack"])];
         let mut r = req("claude:claude:s1", NOW - 30_000, false, false);
         match check_auto_ready(&board, &cfg, &mut r, NOW, |_| true) {
             AutoCheck::Drop(Some(why)) => assert!(why.contains("automatic forks are blocked"), "{why}"),
             other => panic!("expected Drop with reason, got {other:?}"),
         }
+
+        // Unflagged, but Slack was removed from target account before auto-move ran.
+        board.lanes[0].sessions[0].flagged = false;
+        board.mcp = vec![mcp_reading("work", &["Linear"])];
+        match check_auto_ready(&board, &cfg, &mut r, NOW, |_| true) {
+            AutoCheck::Drop(Some(why)) => assert!(why.contains("no longer reaches Slack"), "{why}"),
+            other => panic!("expected Drop for missing MCP, got {other:?}"),
+        }
     }
 
     #[test]
-    fn revalidate_allow_refreshes_card_when_target_starts_skipping_or_changes_harness() {
+    fn revalidate_allow_refreshes_on_escalation_or_harness_change_and_rejects_missing_mcp() {
         let dir = crate::store::test_dir("agentmove-revalidate");
         std::fs::write(dir.join("settings.json"), r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#).unwrap();
         let mut cfg = Config::default();
@@ -1012,7 +1150,8 @@ mod tests {
         let mut s = session("claude:claude:s1", Status::Idle);
         s.cwd = dir.to_string_lossy().into_owned();
         s.mode = Some(SessionMode::new(ModeKind::Asks, "Default", ""));
-        let board = board_with(vec![s]);
+        let mut board = board_with(vec![s]);
+        board.mcp = vec![mcp_reading("work", &["Slack"])];
 
         // Card was originally shown without escalation warning, then target started skipping.
         let r = req("claude:claude:s1", NOW - 30_000, true, false);
@@ -1026,7 +1165,7 @@ mod tests {
             Err(Revalidate::Reject(why)) => panic!("unexpected reject: {why}"),
         }
 
-        // Harness changed while card was open: also triggers refresh.
+        // Harness changed while card was open: triggers refresh.
         cfg.accounts[1].harness = "codex".into();
         let r_codex = req("claude:claude:s1", NOW - 30_000, true, true);
         match revalidate_allow(&board, &cfg, &r_codex, NOW, |_| true) {
@@ -1038,11 +1177,19 @@ mod tests {
             Err(Revalidate::Reject(why)) => panic!("unexpected reject: {why}"),
         }
 
+        // Connector removed while card was open: rejected instead of moving.
+        board.mcp = vec![mcp_reading("work", &[])];
+        match revalidate_allow(&board, &cfg, &r_codex, NOW, |_| true) {
+            Err(Revalidate::Reject(why)) => assert!(why.contains("no longer reaches Slack"), "{why}"),
+            Ok(()) => panic!("expected reject on missing MCP"),
+            Err(Revalidate::Refresh(_, why)) => panic!("unexpected refresh: {why}"),
+        }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn deferred_move_cancels_when_session_moved_on_or_started_new_turn() {
+    fn deferred_move_cancels_when_stale_and_keeps_source_if_prompt_arrives_during_launch() {
         let asked = NOW - 30_000;
         let mut s = session("claude:claude:s1", Status::Working);
         s.live = true;
@@ -1057,18 +1204,97 @@ mod tests {
         let mut clean = session("claude:claude:s1", Status::Idle);
         clean.last_prompt_at = asked - 10_000;
         assert_eq!(crate::handoff::deferred_stale_reason(&clean, asked), None);
+
+        // Simulate a new prompt arriving while target startup was in flight: settle_deferred_launch
+        // keeps the source open and unarchived instead of closing or handing it over.
+        let mut moved_on = session("test:a:src", Status::Working);
+        moved_on.live = true;
+        moved_on.last_prompt_at = NOW - 1_000;
+        let after = board_with(vec![moved_on]);
+        let engine = Handle::over(after.clone());
+        let r = req("test:a:src", asked, false, false);
+        let outcome = crate::handoff::Outcome {
+            started: crate::start::Started { key: Some("test:b:copy".into()), message: Some("Handed off.".into()) },
+            in_terminal: false,
+            opening: None,
+            lane_id: "/work".into(),
+            target_account: "work".into(),
+            native: true,
+        };
+        let settled = crate::handoff::settle_deferred_launch(&engine, &Config::default(), &after, &r, outcome, false, Some(asked - 5_000));
+        assert!(settled.message.as_deref().unwrap_or("").contains("kept open"), "{:?}", settled.message);
+        assert!(!engine.board().session("test:a:src").unwrap().1.archived, "source must remain unarchived");
     }
 
     #[test]
-    fn wait_until_clear_waits_for_approval_overlay_to_clear() {
-        let key = "test:a:deny-wait";
-        let mut waiting = session(key, Status::Needs);
-        waiting.asks = false;
-        let engine = Handle::over(board_with(vec![waiting]));
-        assert!(wait_until_clear(&engine, key, Duration::from_millis(60)).is_err(), "still waiting on user");
+    fn deny_with_replacement_text_uses_sent_after_across_overlay_clear() {
+        use std::sync::{Arc, Condvar, Mutex};
+        let key = "claude:claude:deny-e2e";
+        let mut cfg = Config::default();
+        cfg.accounts = vec![acct("claude", "claude")];
 
-        let cleared = session(key, Status::Idle);
-        let engine_clear = Handle::over(board_with(vec![cleared]));
-        assert!(wait_until_clear(&engine_clear, key, Duration::from_millis(60)).is_ok());
+        let (id, at) = new_id();
+        enqueue(MoveRequest { id: id.clone(), session: key.into(), source_account: "personal".into(), target_account: "work".into(), target_harness: "Claude Code".into(), model: None, effort: None, place: None, prompt: "Check Slack".into(), mcp: Some("Slack".into()), escalates: false, native: true, needs_confirm: true, at: at - 10_000 });
+        let mut ended = session(key, Status::Unread);
+        ended.status_since = Some(at - 1_000);
+        // Advance the request into confirming state without a refreshing engine first.
+        tick(&Handle::for_tests(), &board_with(vec![ended]), at);
+        assert!(pending_for(key).is_some());
+
+        // Build the board with the active move-ask overlay (`Status::Needs`, `waits_on_you == true`).
+        let mut overlaid = session(key, Status::Idle);
+        overlaid.live = true;
+        overlay(&mut overlaid);
+        assert_eq!(overlaid.status, Status::Needs);
+        assert!(crate::send::waits_on_you(&overlaid));
+
+        // Synchronize the simulated engine refresh so `sent_after_with` definitely observes the
+        // overlaid `Status::Needs` board on its first poll, then `Msg::Hosted` refreshes the board
+        // by re-applying `overlay` (now cleared) so the second poll breaks and delivers once.
+        let polls = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let polls_for_refresh = polls.clone();
+        let (engine, _talking) = Handle::for_tests_refreshing(board_with(vec![overlaid]), move || {
+            let (lock, cv) = &*polls_for_refresh;
+            let mut count = lock.lock().unwrap();
+            while *count < 2 {
+                count = cv.wait(count).unwrap();
+            }
+            let mut refreshed = session(key, Status::Idle);
+            refreshed.live = true;
+            overlay(&mut refreshed);
+            board_with(vec![refreshed])
+        });
+
+        let delivered: Arc<Mutex<Vec<(String, String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+        let delivered_in = delivered.clone();
+        let polls_in = polls.clone();
+        let cfg_in = cfg.clone();
+        let call = crate::actions::Call { from: &crate::actions::From::Here, key, params: &serde_json::Value::Null };
+        let res = answer_with(&engine, &call, key, &id, api::Answer::Deny, Some("Stay here and use a helper instead"), |e, c, k, m, said| {
+            crate::actions::sent_after_with(
+                e,
+                c,
+                k,
+                m,
+                said,
+                || {
+                    let (lock, cv) = &*polls_in;
+                    let mut n = lock.lock().unwrap();
+                    *n += 1;
+                    cv.notify_all();
+                    Ok(cfg_in.clone())
+                },
+                |to, text, sender| {
+                    delivered_in.lock().unwrap().push((to.to_string(), text.to_string(), matches!(sender, crate::send::Sender::You)));
+                    Ok("Sent.".into())
+                },
+            )
+        });
+        assert_eq!(res.unwrap(), serde_json::Value::String("Denied it, then sent what you wrote. Sent.".into()));
+        assert!(pending_for(key).is_none(), "pending move card must be cleared");
+        assert!(*polls.0.lock().unwrap() >= 2, "sent_after must wait while the overlay is still present");
+        let sent = delivered.lock().unwrap();
+        assert_eq!(sent.len(), 1, "replacement text must be delivered exactly once");
+        assert_eq!(sent[0], (key.to_string(), "Stay here and use a helper instead".to_string(), true));
     }
 }

@@ -485,10 +485,11 @@ pub trait Adapter: Sync {
         false
     }
 
-    /// Whether a new session started on `account` in `cwd` would start skipping permission prompts
-    /// by default (via its configured wrapper command flags or account/repo settings), used to
-    /// require user confirmation when an agent asks to move from a non-bypass session (agentmove.rs).
-    fn starts_skipping_permissions(&self, _account: &AccountCfg, _cwd: &Path) -> bool {
+    /// Whether a new session started on `account` in `cwd` at `place` would start skipping
+    /// permission prompts by default (via its configured wrapper command flags or account/repo
+    /// settings), used to require user confirmation when an agent asks to move from a non-bypass
+    /// session (agentmove.rs).
+    fn starts_skipping_permissions(&self, _account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool {
         false
     }
 

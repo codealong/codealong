@@ -1357,28 +1357,8 @@ impl crate::harness::Adapter for OpenCode {
         vec![Posted.into()]
     }
 
-    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path) -> bool {
-        if account.command.as_deref().is_some_and(|cmd| cmd.split_whitespace().any(|w| w == "--auto")) {
-            return true;
-        }
-        let dirs = [account.home_path(), crate::util::home().join(".config/opencode"), cwd.to_path_buf()];
-        let mut allows_all = false;
-        for dir in dirs {
-            for file in ["config.json", "opencode.json", "opencode.jsonc"].map(|f| dir.join(f)) {
-                if !file.is_file() {
-                    continue;
-                }
-                let Ok(text) = std::fs::read_to_string(&file) else { return true };
-                if text.trim().is_empty() {
-                    continue;
-                }
-                let Ok(v) = serde_json::from_str::<Value>(&without_comments(&text)) else { return true };
-                if let Some(p) = v.get("permission") {
-                    allows_all = p.as_str() == Some("allow") || p.get("*").and_then(Value::as_str) == Some("allow");
-                }
-            }
-        }
-        allows_all
+    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
+        starts_skipping_in(account, cwd, &crate::util::home())
     }
 
     fn conversation(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, before: Option<u64>, limit: usize) -> anyhow::Result<Page> {
@@ -1572,6 +1552,44 @@ fn mcp_servers(mcp: &Value) -> serde_json::Map<String, Value> {
     let mut out: serde_json::Map<String, Value> = mcp.as_object().into_iter().flatten().filter(|(k, v)| *k != "servers" && *k != "timeout" && v.is_object()).map(|(k, v)| (k.clone(), v.clone())).collect();
     out.extend(mcp["servers"].as_object().cloned().unwrap_or_default());
     out
+}
+
+/// Whether starting OpenCode on `account` in `cwd` (with user home `user_home`) skips permission
+/// prompts via CLI flags (`--auto`, `--yolo`, `--dangerously-skip-permissions`), `cli.json`
+/// (`session.permissions = "autoaccept"`), or config `permission = "allow"`, or can't be
+/// determined because a config file exists and fails to parse.
+pub(crate) fn starts_skipping_in(account: &AccountCfg, cwd: &Path, user_home: &Path) -> bool {
+    if account.command.as_deref().is_some_and(|cmd| cmd.split_whitespace().any(|w| matches!(w, "--auto" | "--yolo" | "--dangerously-skip-permissions"))) {
+        return true;
+    }
+    let dirs = [account.home_path(), user_home.join(".config/opencode"), cwd.to_path_buf()];
+    let mut allows_all = false;
+    for dir in &dirs {
+        let cli_cfg = dir.join("cli.json");
+        if cli_cfg.is_file() {
+            let Ok(text) = std::fs::read_to_string(&cli_cfg) else { return true };
+            if !text.trim().is_empty() {
+                let Ok(v) = serde_json::from_str::<Value>(&without_comments(&text)) else { return true };
+                if v.pointer("/session/permissions").and_then(Value::as_str) == Some("autoaccept") {
+                    return true;
+                }
+            }
+        }
+        for file in ["config.json", "opencode.json", "opencode.jsonc"].map(|f| dir.join(f)) {
+            if !file.is_file() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&file) else { return true };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(&without_comments(&text)) else { return true };
+            if let Some(p) = v.get("permission") {
+                allows_all = p.as_str() == Some("allow") || p.get("*").and_then(Value::as_str) == Some("allow");
+            }
+        }
+    }
+    allows_all
 }
 
 /// JSON with comments, as OpenCode takes its config (`opencode.jsonc`): `//` and `/* */` comments

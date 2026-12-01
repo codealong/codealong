@@ -269,7 +269,7 @@ impl crate::harness::Adapter for ClaudeCode {
         registry.is_some() && live_mode(ctx.account, s, registry.as_ref()).as_deref() == Some("bypassPermissions")
     }
 
-    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path) -> bool {
+    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
         mode::starts_skipping_permissions(&account.home_path(), cwd, &mode::words(account.command.as_deref().unwrap_or("")))
     }
 

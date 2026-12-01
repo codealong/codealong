@@ -950,7 +950,7 @@ fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
     let answers = p.answers.filter(|a| !a.is_null());
     let saying = p.message.as_deref().map(str::trim).filter(|m| !m.is_empty() && answer == api::Answer::Deny && answers.is_none());
     if crate::terminal::is_id(&id) { return answer_run(engine, c, key, &id, answer, saying); }
-    if crate::agentmove::is_id(&id) { return crate::agentmove::answer(engine, c.from, key, &id, answer, saying); }
+    if crate::agentmove::is_id(&id) { return crate::agentmove::answer(engine, c, key, &id, answer, saying); }
     if acp::hosts(key) {
         // What it asks of you there is a form (acp/forms.rs), answered with what you picked and
         // wrote, or questions its agent asked without waiting on them (actions/aside.rs).
@@ -1010,10 +1010,22 @@ fn noting_deny<E: std::fmt::Display>(engine: &Handle, c: &Call, key: &str, stops
 /// Sends `text` to the session `key` after a deny that couldn't carry it (`said` says how that
 /// went), once the session no longer waits on you: typed into a prompt that's still up, a
 /// Return would answer it (send.rs never types into one).
-fn sent_after(engine: &Handle, c: &Call, key: &str, text: &str, said: &str) -> Result<Value, String> {
+pub(crate) fn sent_after(engine: &Handle, c: &Call, key: &str, text: &str, said: &str) -> Result<Value, String> {
+    sent_after_with(engine, c, key, text, said, cfg, |k, t, s| send::send_here(engine, k, t, s, false).map(|sent| sent.message))
+}
+
+pub(crate) fn sent_after_with(
+    engine: &Handle,
+    c: &Call,
+    key: &str,
+    text: &str,
+    said: &str,
+    load_cfg: impl Fn() -> Result<config::Config, String>,
+    deliver: impl FnOnce(&str, &str, send::Sender) -> anyhow::Result<String>,
+) -> Result<Value, String> {
     let until = std::time::Instant::now() + ANSWERED_WAIT;
     while !acp::hosts(key) {
-        let cfg = cfg()?;
+        let cfg = load_cfg()?;
         let board = engine.board();
         let (s, _) = harness::find(&board, &cfg, key).map_err(words)?;
         if !send::waits_on_you(s) {
@@ -1024,9 +1036,9 @@ fn sent_after(engine: &Handle, c: &Call, key: &str, text: &str, said: &str) -> R
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    let sent = send::send_here(engine, key, text, sender_of(c.from), false).map_err(|e| format!("{said} What you wrote wasn't sent: {}", words(e)))?;
+    let msg = deliver(key, text, sender_of(c.from)).map_err(|e| format!("{said} What you wrote wasn't sent: {}", words(e)))?;
     note_talking(engine, c, key);
-    Ok(Value::String(format!("Denied it, then sent what you wrote. {}", sent.message)))
+    Ok(Value::String(format!("Denied it, then sent what you wrote. {msg}")))
 }
 
 /// Notes who sent the session `key` a message, or asked about it on the side, for a helper's
