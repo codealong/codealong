@@ -435,6 +435,15 @@ fn note_turn_in(path: &Path, account: &str, id: &str, began: i64, mark: TurnMark
     Ok(())
 }
 
+/// Updates `hosted.json` when a remembered session resumed in a fallback folder.
+fn note_cwd(key: &str, cwd: &str) {
+    let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((account, id, path)) = state().sessions.get(key).filter(|h| h.remembered).map(|h| (h.account.clone(), h.id.clone(), hosted_file_of(h))) else { return };
+    let _ = store::noted(&path, store::change(&path, WHAT, |all: &mut Vec<Remembered>| {
+        all.iter_mut().find(|r| r.account == account && r.id == id && r.cwd != cwd).is_some_and(|r| { r.cwd = cwd.to_string(); true })
+    }));
+}
+
 // ---- the adapters ----
 
 impl Agent {
@@ -1080,7 +1089,7 @@ fn active_model(options: &Value, harness: Harness) -> Option<String> {
 /// `switch_effort`). Between turns the agent switches at once; while a turn runs (including
 /// while it waits on a permission), the switch is queued on the session and applied as soon as
 /// that turn ends, before any queued prompt starts its turn.
-pub fn switch(a: &AccountCfg, key: &str, to: Switch) -> Result<Switched> {
+pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) -> Result<Switched> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let queued = {
@@ -1127,7 +1136,7 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch) -> Result<Switched> {
     }
     match to {
         Switch::Model(value) => {
-            let (ag, id, options) = ready_options(a, key)?;
+            let (ag, id, options) = ready_options(a, key, fallback)?;
             let Some(options) = set_model(&ag, &id, options, value)? else {
                 bail!("{}'s agent doesn't offer {value}.", a.name);
             };
@@ -1136,7 +1145,7 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch) -> Result<Switched> {
             Ok(Switched::Now)
         }
         Switch::Effort(value) => {
-            set_option(a, key, "thought_level", value)?;
+            set_option(a, key, "thought_level", value, fallback)?;
             Ok(Switched::Now)
         }
     }
@@ -1147,15 +1156,15 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch) -> Result<Switched> {
 /// passes on to its `claude` at once, mid-turn too, as Shift+Tab does in a terminal. Returns the
 /// mode it's in now, as its agent says: claude-agent-acp offers Auto to a model that doesn't take
 /// it, and puts the session in Accept edits instead.
-pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str) -> Result<String> {
-    set_option(a, key, "mode", mode)?;
+pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path>) -> Result<String> {
+    set_option(a, key, "mode", mode, fallback)?;
     let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or_default();
     Ok(current_option(&options, "mode").unwrap_or_else(|| mode.to_string()))
 }
 
 /// Picks session `key` up in the account's process when needed and returns its agent, id and
 /// current config options.
-fn ready_options(a: &AccountCfg, key: &str) -> Result<(Arc<Agent>, String, Value)> {
+fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(Arc<Agent>, String, Value)> {
     in_app()?;
     let (id, cwd, loaded) = {
         let st = state();
@@ -1170,7 +1179,7 @@ fn ready_options(a: &AccountCfg, key: &str) -> Result<(Arc<Agent>, String, Value
     }
     let ag = agent(a)?;
     if !loaded {
-        load(&ag, key, &id, &cwd)?;
+        load(&ag, key, &id, &resume_cwd(&cwd, fallback))?;
     }
     let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or_default();
     Ok((ag, id, options))
@@ -1178,8 +1187,8 @@ fn ready_options(a: &AccountCfg, key: &str) -> Result<(Arc<Agent>, String, Value
 
 /// Sets a session's config option in `category` to `value`, one its agent offers, picking the
 /// session up in the account's process first when that's new since.
-fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str) -> Result<()> {
-    let (ag, id, options) = ready_options(a, key)?;
+fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: Option<&Path>) -> Result<()> {
+    let (ag, id, options) = ready_options(a, key, fallback)?;
     let Some(config_id) = offered_option(&options, category, value) else {
         bail!("{}'s agent doesn't offer {value}.", a.name);
     };
@@ -1214,7 +1223,7 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
     state().sessions.insert(key.clone(), Hosted { account: a.name.clone(), id: copy, cwd: cwd_s, loaded: false, remembered: true, ..Default::default() });
     let text = prompt.trim();
     if !text.is_empty() {
-        send(a, &key, text)?;
+        send(a, &key, text, None)?;
     }
     notify(Change::Board);
     Ok(key)
@@ -1313,7 +1322,7 @@ pub fn in_turn(key: &str) -> bool {
 }
 
 /// Sends a prompt to a session Codealong runs. Says what happened, in a sentence.
-pub fn send(a: &AccountCfg, key: &str, text: &str) -> Result<String> {
+pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> Result<String> {
     in_app()?;
     // Whether a turn is running or this one begins is decided under one lock, before the session
     // is picked up in the process: two sends at once start one turn, the other queued behind it.
@@ -1344,7 +1353,7 @@ pub fn send(a: &AccountCfg, key: &str, text: &str) -> Result<String> {
     let Some((id, cwd, loaded, was, turn)) = begun else {
         return Ok("Queued: it goes after the current turn.".into());
     };
-    let ag = match agent(a).and_then(|ag| if loaded { Ok(ag) } else { load(&ag, key, &id, &cwd).map(|_| ag) }) {
+    let ag = match agent(a).and_then(|ag| if loaded { Ok(ag) } else { load(&ag, key, &id, &resume_cwd(&cwd, fallback)).map(|_| ag) }) {
         Ok(ag) => ag,
         Err(e) => {
             abandon(key, &turn, was, &e);
@@ -1359,28 +1368,35 @@ pub fn send(a: &AccountCfg, key: &str, text: &str) -> Result<String> {
     Ok("Sent.".into())
 }
 
+/// Folder to resume a hosted session in: its own while on disk, else its lane's (`fallback`).
+fn resume_cwd(cwd: &str, fallback: Option<&Path>) -> String {
+    if !Path::new(cwd).is_dir() { if let Some(d) = fallback.filter(|p| p.is_dir()) { return d.to_string_lossy().into_owned(); } }
+    cwd.to_string()
+}
+
 /// Opens a session in the process: resumed where the agent can, else loaded from its history.
 /// Returns the agent's answer, which lists the session's config options.
 fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
     let params = session_params(ag, Path::new(cwd), Some(id));
+    let missing_cwd = |e: anyhow::Error| if !Path::new(cwd).is_dir() && e.to_string().contains("cwd") { anyhow!("Its folder ({}) is gone, so it has nowhere to run.", crate::util::tilde(Path::new(cwd))) } else { e };
     let answer = if ag.can("resume") {
-        ag.request("session/resume", params, Some(REQUEST_TIMEOUT))?
+        ag.request("session/resume", params, Some(REQUEST_TIMEOUT)).map_err(missing_cwd)?
     } else if ag.can("load") {
         set(key, |h| h.replaying = true);
         let r = ag.request("session/load", params, Some(REQUEST_TIMEOUT));
         set(key, |h| h.replaying = false);
-        r?
+        r.map_err(missing_cwd)?
     } else {
         bail!("{}'s agent can't pick a session up again.", ag.account);
     };
     let answer = start_mode(ag, id, answer)?;
     let options = answer.get("configOptions").cloned().unwrap_or_default();
+    let mut moved = false;
     set(key, |h| {
-        h.loaded = true;
-        h.held = true;
-        h.no_model = h.no_model.take().or_else(|| no_model(&options, None));
-        h.options = options;
+        if h.cwd != cwd { (h.cwd, moved) = (cwd.to_string(), true); }
+        (h.loaded, h.held, h.no_model, h.options) = (true, true, h.no_model.take().or_else(|| no_model(&options, None)), options);
     });
+    if moved { note_cwd(key, cwd); }
     Ok(answer)
 }
 
@@ -2089,8 +2105,8 @@ mod tests {
             overlay(&mut s, 0);
             s.mode.map(|m| m.id)
         };
-        assert!(switch_mode(&a, &key, "dontAsk").unwrap_err().to_string().contains("doesn't offer dontAsk"));
-        assert_eq!(switch_mode(&a, &key, "auto").unwrap(), "auto");
+        assert!(switch_mode(&a, &key, "dontAsk", None).unwrap_err().to_string().contains("doesn't offer dontAsk"));
+        assert_eq!(switch_mode(&a, &key, "auto", None).unwrap(), "auto");
         assert!(heard(&dir)[0].contains(r#""configId":"mode","sessionId":"s1","value":"auto""#), "{:?}", heard(&dir));
         assert_eq!(mode().as_deref(), Some("auto"));
         let link = state().agents[account].client.link();
@@ -2101,7 +2117,7 @@ mod tests {
         assert_eq!(mode().as_deref(), Some("acceptEdits"));
         // Auto for a model that doesn't take it: claude-agent-acp leaves it accepting edits.
         std::fs::write(dir.join("answer"), serde_json::to_string(&claude_modes("acceptEdits")).unwrap()).unwrap();
-        assert_eq!(switch_mode(&a, &key, "auto").unwrap(), "acceptEdits");
+        assert_eq!(switch_mode(&a, &key, "auto", None).unwrap(), "acceptEdits");
         assert_eq!(mode().as_deref(), Some("acceptEdits"));
         state().sessions.remove(&key);
         state().agents.remove(account);
@@ -2239,7 +2255,7 @@ mod tests {
         // It offers neither resume nor load, so the session can't be picked up in it.
         stand_in(account, r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": "/h" })).unwrap();
-        assert!(send(&a, &key, "Carry on").is_err());
+        assert!(send(&a, &key, "Carry on", None).is_err());
         let was = {
             let st = state();
             let h = &st.sessions[&key];
@@ -2275,7 +2291,7 @@ mod tests {
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s3".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Review it").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Review it", None).unwrap(), "Sent.");
         wait_until("the turn to end", 10, || !state().sessions[&key].running);
         assert!(state().sessions[&key].cut_off.is_some());
         state().sessions.remove(&key);
@@ -2315,7 +2331,7 @@ done"#
         state().sessions.insert(key2.clone(), Hosted { account: account.into(), id: "s2".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, &script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key2, "Audit schedules").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key2, "Audit schedules", None).unwrap(), "Sent.");
         wait_until("the form to arrive", 10, || !state().sessions[&key2].permissions.is_empty() || !state().sessions[&key2].running);
         wait_until("the turn to end", 10, || !state().sessions[&key2].running);
         assert_eq!(state().sessions[&key2].cut_off, None, "a turn waiting on a form must not be marked cut off");
@@ -2352,7 +2368,7 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, &script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Audit schedules").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Audit schedules", None).unwrap(), "Sent.");
         wait_until("the form to arrive", 10, || !state().sessions[&key].permissions.is_empty());
         cancel_and_wait(&key).unwrap();
         assert!(!state().sessions[&key].running, "cancel_and_wait must wait until the turn ends");
@@ -2422,7 +2438,7 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, &script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Audit schedules").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Audit schedules", None).unwrap(), "Sent.");
         wait_until("the form to arrive", 10, || !state().sessions[&key].permissions.is_empty());
         cancel_and_wait(&key).unwrap();
         assert!(!state().sessions[&key].running);
@@ -2445,7 +2461,7 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Keep running").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Keep running", None).unwrap(), "Sent.");
         wait_until("prompt written", 10, || heard(&dir).iter().any(|l| l.contains("session/prompt")));
         let err = cancel_and_wait_for(&key, Duration::from_millis(120)).unwrap_err();
         assert!(err.to_string().contains("didn't finish stopping"), "{err}");
@@ -2530,7 +2546,7 @@ done"#
         init(|_| {});
         let account = state().sessions.get(&key).expect("a remembered session").account.clone();
         let a = cfg.accounts.iter().find(|x| x.name == account).unwrap().clone();
-        println!("{}", send(&a, &key, "What was the last thing I asked you? Answer in one short sentence.").unwrap());
+        println!("{}", send(&a, &key, "What was the last thing I asked you? Answer in one short sentence.", None).unwrap());
         wait_until("the turn to end", 180, || !state().sessions[&key].running);
         assert!(state().sessions[&key].error.is_none(), "{:?}", state().sessions[&key].error);
     }
@@ -2602,11 +2618,11 @@ done"#
         wait_until("the turn to end", 180, || !state().sessions[&key].running);
         assert!(state().sessions[&key].error.is_none(), "{:?}", state().sessions[&key].error);
         // Between turns it switches to another of the agent's models, and only one it offers.
-        switch(&a, &key, Switch::Model("sonnet")).unwrap();
+        switch(&a, &key, Switch::Model("sonnet"), None).unwrap();
         assert_eq!(current_option(&state().sessions[&key].options, "model").as_deref(), Some("sonnet"));
-        assert!(switch(&a, &key, Switch::Model("no-such-model")).unwrap_err().to_string().contains("doesn't offer no-such-model"));
+        assert!(switch(&a, &key, Switch::Model("no-such-model"), None).unwrap_err().to_string().contains("doesn't offer no-such-model"));
         // And to one of the levels Sonnet takes.
-        switch(&a, &key, Switch::Effort("high")).unwrap();
+        switch(&a, &key, Switch::Effort("high"), None).unwrap();
         assert_eq!(current_option(&state().sessions[&key].options, "thought_level").as_deref(), Some("high"));
     }
 
@@ -2637,7 +2653,7 @@ done"#
         let mode = if a.harness == "codex" { "read-only" } else { "default" };
         println!("mode {mode}: {:?}", ag.request("session/set_mode", json!({ "sessionId": id, "modeId": mode }), Some(REQUEST_TIMEOUT)));
         let _ = std::fs::remove_file(Path::new(&dir).join("acp-denied.txt"));
-        send(&a, &key, "Run exactly this shell command and nothing else: touch acp-denied.txt. Then say done.").unwrap();
+        send(&a, &key, "Run exactly this shell command and nothing else: touch acp-denied.txt. Then say done.", None).unwrap();
         wait_until("a permission request", 120, || pending(&key).is_some() || !state().sessions[&key].running);
         // Codex's read-only mode refuses the command by itself rather than asking.
         match pending(&key) {
@@ -2649,7 +2665,7 @@ done"#
         }
         wait_until("the turn to end", 180, || !state().sessions[&key].running);
         println!("file made: {}", Path::new(&dir).join("acp-denied.txt").exists());
-        send(&a, &key, "Reply with just the word pong.").unwrap();
+        send(&a, &key, "Reply with just the word pong.", None).unwrap();
         wait_until("the second turn to end", 180, || !state().sessions[&key].running);
         println!("streamed: {:?}", streamed.lock().unwrap());
         assert!(state().sessions[&key].error.is_none());
@@ -3182,11 +3198,11 @@ done"#
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
         let first = {
             let (a, key) = (a.clone(), key.clone());
-            std::thread::spawn(move || send(&a, &key, "First"))
+            std::thread::spawn(move || send(&a, &key, "First", None))
         };
         wait_until("the session to be picked up", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/resume""#)));
         let asked = std::time::Instant::now();
-        assert_eq!(send(&a, &key, "Second").unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "Second", None).unwrap(), "Queued: it goes after the current turn.");
         assert!(asked.elapsed() < Duration::from_millis(800), "the second send waited on the first's picking up");
         assert_eq!(first.join().unwrap().unwrap(), "Sent.");
         wait_until("both turns to end", 10, || !state().sessions[&key].running);
@@ -3255,7 +3271,7 @@ done"#
         let deleting = std::thread::spawn(move || delete_held(account, Harness::Codex, "s1"));
         wait_until("the delete to be sent", 10, || heard(&dir).len() == 1);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Go on").unwrap_err().to_string(), "It's being archived.");
+        assert_eq!(send(&a, &key, "Go on", None).unwrap_err().to_string(), "It's being archived.");
         assert_eq!(delete_held(account, Harness::Codex, "s1").unwrap_err().to_string(), "It's being archived.");
         assert!(deleting.join().unwrap().unwrap_err().to_string().contains("archive failed"));
         let h = state().sessions[&key].clone();
@@ -3289,10 +3305,10 @@ done"#
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
         let first = {
             let (a, key) = (a.clone(), key.clone());
-            std::thread::spawn(move || send(&a, &key, "First"))
+            std::thread::spawn(move || send(&a, &key, "First", None))
         };
         wait_until("the session to be picked up", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/resume""#)));
-        assert_eq!(send(&a, &key, "Second").unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "Second", None).unwrap(), "Queued: it goes after the current turn.");
         cancel(&key).unwrap();
         assert!(!state().sessions[&key].running);
         assert_eq!(first.join().unwrap().unwrap_err().to_string(), "Stopped before it was sent.");
@@ -3302,7 +3318,7 @@ done"#
         assert_eq!(said(&dir), ["session/resume"]);
         let h = state().sessions[&key].clone();
         assert_eq!((h.loaded, h.running, h.queue.len(), h.error), (true, false, 0, None));
-        assert_eq!(send(&a, &key, "Again").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Again", None).unwrap(), "Sent.");
         wait_until("its turn to end", 10, || !state().sessions[&key].running);
         assert_eq!(said(&dir), ["session/resume", "session/prompt Again"]);
         state().sessions.remove(&key);
@@ -3328,13 +3344,13 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, &script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "First").unwrap(), "Sent.");
-        assert_eq!(send(&a, &key, "Second").unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "First", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Second", None).unwrap(), "Queued: it goes after the current turn.");
         wait_until("the turn to fail", 10, || !state().sessions[&key].running);
         let h = state().sessions[&key].clone();
         assert_eq!(h.error.as_deref(), Some("Overloaded. What was sent while it ran wasn't sent: send it again if it's still wanted."));
         assert!(h.queue.is_empty());
-        assert_eq!(send(&a, &key, "Third").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Third", None).unwrap(), "Sent.");
         wait_until("the next turn to end", 10, || !state().sessions[&key].running);
         let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
         assert_eq!(prompts, ["First", "Third"]);
@@ -3461,30 +3477,30 @@ done"#
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
 
         // Switching across model + level sends `model` then `thought_level`.
-        switch(&a, &key, Switch::Model("gemini-3.8-flash-low")).unwrap();
+        switch(&a, &key, Switch::Model("gemini-3.8-flash-low"), None).unwrap();
         let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         assert_eq!(s.model.as_deref(), Some("gemini-3.8-flash-low"));
         assert_eq!(heard(&dir).len(), 2);
 
         // Switching only the level on the current model sends just `thought_level`.
-        switch(&a, &key, Switch::Model("gemini-3.8-flash-medium")).unwrap();
+        switch(&a, &key, Switch::Model("gemini-3.8-flash-medium"), None).unwrap();
         assert_eq!(heard(&dir).len(), 3);
         assert!(heard(&dir)[2].contains(r#""configId":"thought_level""#));
 
         // A model that doesn't take that level is refused without changing the model.
-        let err = switch(&a, &key, Switch::Model("gemini-3.8-flash-xhigh")).unwrap_err().to_string();
+        let err = switch(&a, &key, Switch::Model("gemini-3.8-flash-xhigh"), None).unwrap_err().to_string();
         assert!(err.contains("doesn't offer gemini-3.8-flash-xhigh"), "{err}");
         assert_eq!(heard(&dir).len(), 3, "no RPC when already on that model");
 
         // A model offered directly (no thought_level) sets `model` alone.
-        switch(&a, &key, Switch::Model("gemini-pro-orchestrator-neon")).unwrap();
+        switch(&a, &key, Switch::Model("gemini-pro-orchestrator-neon"), None).unwrap();
         let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         assert_eq!(s.model.as_deref(), Some("gemini-pro-orchestrator-neon"));
 
         // Switching from orchestrator to a model+level that target doesn't offer restores orchestrator.
-        let err = switch(&a, &key, Switch::Model("gemini-3.8-flash-xhigh")).unwrap_err().to_string();
+        let err = switch(&a, &key, Switch::Model("gemini-3.8-flash-xhigh"), None).unwrap_err().to_string();
         assert!(err.contains("doesn't offer gemini-3.8-flash-xhigh"), "{err}");
         assert!(heard(&dir).last().unwrap().contains(r#""value":"gemini-pro-orchestrator-neon""#), "{:?}", heard(&dir));
 
@@ -3521,10 +3537,10 @@ done"#
         let ag = stand_in(account, &script, &dir);
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
         let disabled: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h", "disabled": true })).unwrap();
-        assert!(switch(&disabled, &key, Switch::Model("gemini-3.8-flash-low")).is_err());
+        assert!(switch(&disabled, &key, Switch::Model("gemini-3.8-flash-low"), None).is_err());
 
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
-        assert_eq!(switch(&a, &key, Switch::Model("gemini-3.8-flash-low")).unwrap(), Switched::Now);
+        assert_eq!(switch(&a, &key, Switch::Model("gemini-3.8-flash-low"), None).unwrap(), Switched::Now);
         let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         assert!(s.live);
@@ -3723,19 +3739,19 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, no_model: no_model(&options, Some("gemini-4-neon-xhigh")), options, ..Default::default() });
 
         // Still listing none, the prompt goes as it is, and its agent says why it can't run.
-        assert_eq!(send(&a, &key, "First").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "First", None).unwrap(), "Sent.");
         wait_until("the first turn to end", 10, || !state().sessions[&key].running);
         assert_eq!(said()[1..], ["session/set_config_option mode default", "session/prompt First"]);
         assert_eq!(state().sessions[&key].no_model, Some(NoModel { asked: Some("gemini-4-neon-xhigh".into()) }));
 
         // Listing them again, it answers a mode switch with them all, the session still on none.
         std::fs::write(dir.join("online"), "").unwrap();
-        switch_mode(&a, &key, "plan").unwrap();
+        switch_mode(&a, &key, "plan", None).unwrap();
         assert!(!lists_no_model(&state().sessions[&key].options));
         // The next prompt goes on the model asked for, and the one after as it is.
-        assert_eq!(send(&a, &key, "Second").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Second", None).unwrap(), "Sent.");
         wait_until("the second turn to end", 10, || !state().sessions[&key].running);
-        assert_eq!(send(&a, &key, "Third").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Third", None).unwrap(), "Sent.");
         wait_until("the third turn to end", 10, || !state().sessions[&key].running);
         assert_eq!(said()[3..], ["session/set_config_option mode plan", "session/set_config_option thought_level xhigh", "session/prompt Second", "session/prompt Third"]);
         let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
@@ -3878,28 +3894,28 @@ done"#
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
 
         // Start turn 1 and wait until the agent receives it.
-        assert_eq!(send(&a, &key, "first").unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "first", None).unwrap(), "Sent.");
         wait_until("turn 1 prompt sent", 10, || !heard(&dir).is_empty());
 
         // Mid-turn switches queue without firing an RPC yet, and overlay shows the pending target.
-        assert_eq!(switch(&a, &key, Switch::Model("gemini-3.8-flash-low")).unwrap(), Switched::Queued);
+        assert_eq!(switch(&a, &key, Switch::Model("gemini-3.8-flash-low"), None).unwrap(), Switched::Queued);
         assert_eq!(heard(&dir).len(), 1);
         let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         assert_eq!(s.model.as_deref(), Some("gemini-3.8-flash-low"));
 
         // An unoffered model is still refused immediately without losing the queued pick.
-        let err = switch(&a, &key, Switch::Model("no-such-model")).unwrap_err().to_string();
+        let err = switch(&a, &key, Switch::Model("no-such-model"), None).unwrap_err().to_string();
         assert!(err.contains("doesn't offer no-such-model"), "{err}");
 
         // A later switch replaces the earlier queued pick.
-        assert_eq!(switch(&a, &key, Switch::Model("gemini-3.8-flash-medium")).unwrap(), Switched::Queued);
+        assert_eq!(switch(&a, &key, Switch::Model("gemini-3.8-flash-medium"), None).unwrap(), Switched::Queued);
         let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         assert_eq!(s.model.as_deref(), Some("gemini-3.8-flash-medium"));
 
         // Queue a follow-up prompt behind turn 1: the switch must apply before turn 2 runs.
-        assert_eq!(send(&a, &key, "second").unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "second", None).unwrap(), "Queued: it goes after the current turn.");
         assert_eq!(heard(&dir).len(), 1);
 
         // Release turn 1 and wait for turn 2 to complete.
@@ -3958,7 +3974,7 @@ done"#
         let cfg: crate::config::Config = serde_json::from_value(json!({ "accounts": [{ "name": account, "harness": "claude", "home": "/h" }] })).unwrap();
         let a = &cfg.accounts[0];
 
-        assert_eq!(send(a, &key, "work").unwrap(), "Sent.");
+        assert_eq!(send(a, &key, "work", None).unwrap(), "Sent.");
         wait_until("turn started", 10, || !heard(&dir).is_empty());
 
         // Simulate waiting on a permission during the running turn.
@@ -3999,6 +4015,105 @@ done"#
         let log = heard(&dir);
         assert_eq!(log.len(), 2, "{log:?}");
         assert!(log[1].contains(r#""configId":"effort""#) && log[1].contains(r#""value":"medium""#), "{log:?}");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resume_cwd_falls_back_only_when_original_folder_is_gone() {
+        let dir = store::test_dir("acp-resume-cwd");
+        let own = dir.join("own");
+        let lane = dir.join("lane");
+        let gone = dir.join("gone");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(&lane).unwrap();
+
+        assert_eq!(resume_cwd(&own.to_string_lossy(), Some(&lane)), own.to_string_lossy());
+        assert_eq!(resume_cwd(&gone.to_string_lossy(), Some(&lane)), lane.to_string_lossy());
+        assert_eq!(resume_cwd(&gone.to_string_lossy(), Some(&dir.join("also-gone"))), gone.to_string_lossy());
+        assert_eq!(resume_cwd(&gone.to_string_lossy(), None), gone.to_string_lossy());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn send_and_switch_fall_back_to_lane_cwd_when_worktree_is_gone() {
+        init(|_| {});
+        let dir = store::test_dir("acp-cwd-fallback");
+        let lane = dir.join("repo");
+        let gone = lane.join(".claude/worktrees/vast-puzzling-tower");
+        std::fs::create_dir_all(&lane).unwrap();
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-adapter-cwd-fallback";
+        let key = key_of(Harness::Claude, account, "s1");
+        remember_in(&hosted_path, Remembered { harness: Harness::Claude, account: account.into(), id: "s1".into(), cwd: gone.to_string_lossy().into_owned(), turn: None, paused_turn: None }).unwrap();
+
+        let opts = json!([{ "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }, { "value": "plan" }] }]);
+        let opts_plan = json!([{ "id": "mode", "category": "mode", "currentValue": "plan", "options": [{ "value": "default" }, { "value": "plan" }] }]);
+        std::fs::write(dir.join("opts"), serde_json::to_string(&opts).unwrap()).unwrap();
+        std::fs::write(dir.join("opts_plan"), serde_json::to_string(&opts_plan).unwrap()).unwrap();
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":$(cat '{}')}}}}";; *'"configId":"mode"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":$(cat '{}')}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            dir.join("opts").display(),
+            dir.join("opts_plan").display(),
+        );
+        let ag = stand_in(account, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cfg: crate::config::Config = serde_json::from_value(json!({ "accounts": [{ "name": account, "harness": "claude", "home": "/h" }] })).unwrap();
+        let a = &cfg.accounts[0];
+
+        // Switching mode on an unloaded session whose worktree is gone resumes in the lane folder
+        // and persists the updated cwd to hosted.json.
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s1".into(), cwd: gone.to_string_lossy().into_owned(), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+        let mut s = Session { title: "Quarterly reviews".into(), account: account.into(), harness: Harness::Claude, hosted: true, cwd: gone.to_string_lossy().into_owned(), ..crate::fixtures::session(&key) };
+        overlay(&mut s, 0);
+        s.modes = vec![crate::model::SessionMode::new(ModeKind::Asks, "Default", "").with_id("default"), crate::model::SessionMode::new(ModeKind::Plan, "Plan", "").with_id("plan")];
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane(&lane.to_string_lossy(), vec![s])], ..Default::default() };
+        assert_eq!(crate::send::switch_mode(&board, &cfg, &key, "plan").unwrap().mode, "plan");
+
+        let lane_s = lane.to_string_lossy().into_owned();
+        let log = heard(&dir);
+        assert!(log[0].contains(r#""method":"session/resume""#) && log[0].contains(&lane_s) && !log[0].contains("vast-puzzling-tower"), "{log:?}");
+        assert_eq!(state().sessions[&key].cwd, lane_s);
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(saved[0].cwd, lane_s);
+
+        // Sending after unloading again with a missing cwd also falls back to the lane folder.
+        state().sessions.get_mut(&key).unwrap().loaded = false;
+        state().sessions.get_mut(&key).unwrap().cwd = gone.to_string_lossy().into_owned();
+        assert_eq!(send(a, &key, "What is left?", Some(&lane)).unwrap(), "Sent.");
+        wait_until("turn finished", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
+        let log = heard(&dir);
+        let second_resume = log.iter().filter(|l| l.contains(r#""method":"session/resume""#)).nth(1).expect("second resume");
+        assert!(second_resume.contains(&lane_s) && !second_resume.contains("vast-puzzling-tower"), "{second_resume}");
+        assert_eq!(state().sessions[&key].cwd, lane_s);
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_rewrites_missing_cwd_error_when_no_fallback_folder_exists() {
+        init(|_| {});
+        let dir = store::test_dir("acp-cwd-gone-error");
+        let gone = dir.join("gone");
+        let account = "test-adapter-cwd-gone";
+        let key = key_of(Harness::Claude, account, "s1");
+        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32602,\"message\":\"Invalid params: 'cwd' does not exist on the machine running the agent: /gone\"}}";; esac; done"#;
+        let ag = stand_in(account, script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: gone.to_string_lossy().into_owned(), ..Default::default() });
+
+        let err = send(&a, &key, "Check status", None).unwrap_err().to_string();
+        assert!(err.contains("is gone, so it has nowhere to run."), "{err}");
+        assert!(!err.contains("Invalid params"), "{err}");
 
         state().sessions.remove(&key);
         state().agents.remove(account);

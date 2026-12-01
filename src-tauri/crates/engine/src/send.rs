@@ -896,12 +896,7 @@ enum Tried {
 }
 
 fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, session_key: &str, text: &str, sender: &Sender, now: bool) -> Result<Sent> {
-    let session = board
-        .lanes
-        .iter()
-        .flat_map(|l| &l.sessions)
-        .find(|s| s.key == session_key)
-        .ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
+    let (lane, session) = board.session(session_key).ok_or_else(|| anyhow!("That session isn't on the board any more."))?;
     if text.trim().is_empty() {
         bail!("There's nothing to send.");
     }
@@ -925,7 +920,7 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
         }
         // Codealong runs it: the prompt goes in over its adapter, after the running turn if
         // there is one, and a question it waits on is answered from its panel.
-        let message = crate::acp::send(&account, session_key, &attachments::expand(&msg.text, Style::Path))?;
+        let message = crate::acp::send(&account, session_key, &attachments::expand(&msg.text, Style::Path), Some(Path::new(&lane.path)))?;
         return Ok(sent(message));
     }
     // One that isn't running goes on when it's sent something, whichever way it goes (a resume,
@@ -1478,7 +1473,8 @@ pub fn switch_mode(board: &Board, cfg: &Config, key: &str, mode: &str) -> Result
     if !session.hosted {
         return crate::cycle::switch(&account, session, to);
     }
-    let now = crate::acp::switch_mode(&account, key, &to.id)?;
+    let fallback = board.session(key).map(|(l, _)| Path::new(&l.path));
+    let now = crate::acp::switch_mode(&account, key, &to.id, fallback)?;
     let named = |id: &str| session.modes.iter().find(|m| m.id == id).map_or_else(|| id.to_string(), |m| m.label.clone());
     let message = if now == to.id { format!("{title} is in {} mode now.", to.label) } else { format!("{title} is in {} mode: its agent didn't take {}.", named(&now), to.label) };
     Ok(ModeSwitched { message, mode: now })
@@ -1521,7 +1517,8 @@ fn switch(board: &Board, cfg: &Config, key: &str, to: Switch) -> Result<String> 
     // Codealong runs it: acp::switch picks an unloaded session up in its adapter process when
     // needed, and queues a switch while a turn runs.
     if session.hosted {
-        return Ok(match crate::acp::switch(&account, key, to)? {
+        let fallback = board.session(key).map(|(l, _)| Path::new(&l.path));
+        return Ok(match crate::acp::switch(&account, key, to, fallback)? {
             crate::acp::Switched::Now => format!("{title} is on {} now.", label(value)),
             crate::acp::Switched::Queued => format!("{title} switches to {} after its current turn.", label(value)),
             crate::acp::Switched::Unchanged => format!("{title} stays on {}.", label(value)),
