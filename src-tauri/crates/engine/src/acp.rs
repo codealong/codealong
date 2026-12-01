@@ -55,7 +55,9 @@ use serde_json::{json, Value};
 
 use crate::config::{self, AccountCfg};
 use crate::harness::{Answer, Pending, Switch};
-use crate::model::{Harness, ModeKind, Session, SessionMode, Status};
+use crate::model::{Harness, ModeKind, Session, SessionMode};
+#[cfg(test)]
+use crate::model::Status;
 use crate::rpc::{self, Failure};
 use crate::store;
 use crate::util::{now_ms, truncate};
