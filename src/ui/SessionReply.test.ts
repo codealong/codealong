@@ -15,6 +15,8 @@ describe('replyPlaceholder', () => {
     expect(replyPlaceholder(session({ surface: 'app' }), 'Ghostty', { kind: 'message' })).toBe('Send to claude as a message from Codealong');
     expect(replyPlaceholder(session({ asks: true, status: 'needs' }), 'Ghostty', { kind: 'typed', app: 'tmux' })).toBe('Answer claude');
     expect(replyPlaceholder(session({ live: false }), 'Ghostty', { kind: 'resume', app: 'Terminal' })).toBe('Send to claude: it isn’t running, so this resumes it in Terminal');
+    expect(replyPlaceholder(session({ harness: 'aside', account: 'aside', surface: 'app' }), 'Ghostty', { kind: 'aside' })).toBe('Send to aside via Aside');
+    expect(replyPlaceholder(session({ harness: 'aside', account: 'aside', status: 'working' }), 'Ghostty', { kind: 'aside' })).toBe('Send to aside via Aside: it takes this in as it works');
   });
 
   it('goes by the session alone until then', () => {
@@ -57,6 +59,7 @@ describe('boxPlace', () => {
     expect(said(boxPlace(session(), 'Ghostty', { kind: 'typed', app: 'iTerm2' }))).toBe('terminal iTerm2');
     expect(said(boxPlace(session(), 'Ghostty', { kind: 'background' }))).toBe('stack Background');
     expect(said(boxPlace(session(), 'Ghostty', { kind: 'codex-app' }))).toBe('app Codex app');
+    expect(said(boxPlace(session({ harness: 'aside', account: 'aside', surface: 'cli' }), 'Ghostty', { kind: 'aside' }))).toBe('app Aside');
     expect(said(boxPlace(session({ hosted: true }), 'Ghostty', { kind: 'typed', app: 'Ghostty' }))).toBe('app Codealong');
     // Before the engine has said, by where it is.
     expect(said(boxPlace(session(), 'Ghostty', null))).toBe('terminal Ghostty');

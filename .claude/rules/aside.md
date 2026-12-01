@@ -51,3 +51,24 @@ Windows. Paths are under `src-tauri/src/`.
 - **Providers & limits:** Aside connects to Claude Pro/Max and ChatGPT/Codex via OAuth directly
   from `Aside Daemon` (writing nothing to `~/.claude` or `~/.codex`), alongside API keys and
   local models; Codealong marks Aside accounts `no_limits` to avoid duplicate quota bars.
+- **Reply, steer, queue, stop & archive (`aside/send.rs`, `Way::Aside`):**
+  - Busy session: `aside session steer --host local --account u<id> --json <id> -- <prompt>`
+    when `now == true`, else `aside session queue ...` (runs after the current step, so
+    `TAKES_BETWEEN_STEPS` includes `'aside'`).
+  - Idle session: `aside session resume --host local --account u<id> --timeout 2s --json <id> -- <prompt>`.
+    When the turn runs past `--timeout`, the CLI exits `1` with stdout JSON `{"outcome":"timed_out",...}`
+    while the turn keeps running in `Aside Daemon`; Codealong treats `timed_out` (and other
+    running/suspended outcomes) as successful delivery.
+  - Stop: `aside session stop --host local --account u<id> --json <id>`.
+  - Archive: `aside session archive --host local --account u<id> --json <id>`. Aside CLI has no
+    unarchive command, so unarchiving a session archived in Aside fails clearly while local-only
+    archives unarchive cleanly.
+- **Token ledger (`aside/ledger.rs`):** Reads `<home>/sessions/*/messages.jsonl` `assistant`
+  lines (`usage`: `input`, `output`, `cacheRead`, `cacheWrite`, `cacheWrite1h`, `reasoning`,
+  `cost: { total, totalFromProvider }`), seeding `folder` and `parent` from `state.db`.
+  - `cacheWrite` includes `cacheWrite1h` (`input + output + cacheRead + cacheWrite == totalTokens`),
+    so map `cache_write = cacheWrite.saturating_sub(cacheWrite1h)` to prevent double-counting.
+  - Pass `TokenUse::cost = Some(total)` only when `cost.totalFromProvider` is true; OAuth
+    subscription estimates (`totalFromProvider: false`) stay `None` so `prices.rs` prices them.
+  - Ephemeral CLI sessions' tokens are captured while their JSONL is on disk (or permanently when
+    `aside settings save-sessions enable` is set).

@@ -68,6 +68,8 @@ export function replyPlaceholder(s: Session, terminal: string, way?: Way | null,
       return `${to} as a message from Codealong${working}`;
     case 'opencode':
       return `${to} via OpenCode${working}`;
+    case 'aside':
+      return `${to} via Aside${working}`;
     case 'resume':
       return `${to}: it isn’t running, so ${resumeWords(resuming?.place ?? 'terminal', way.app, resuming?.behind)}`;
     case 'claude-app':
@@ -100,6 +102,8 @@ export function boxPlace(s: Session, terminal: string, way?: Way | null, resumin
       return runs(placeIcon('codex-app'), 'Codex app');
     case 'claude-app':
       return runs(placeIcon('claude-app'), 'Claude app');
+    case 'aside':
+      return runs(placeIcon('claude-app'), 'Aside');
   }
   const where = sessionPlace(s, terminal);
   return runs(s.surface === 'cli' ? placeIcon('terminal') : placeIcon('claude-app'), where);

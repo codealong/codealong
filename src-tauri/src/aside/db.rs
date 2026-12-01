@@ -220,6 +220,46 @@ pub fn has_sessions(home: &Path) -> bool {
     db.query_row("SELECT 1 FROM sessions LIMIT 1", [], |_| Ok(true)).unwrap_or(false)
 }
 
+/// How `state.db` currently records a session's archived state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveState {
+    Missing,
+    Active,
+    Archived,
+}
+
+/// Checks whether a session exists in `state.db` and whether Aside has archived it.
+pub fn archive_state(home: &Path, id: &str) -> ArchiveState {
+    let Some(db) = crate::harness::open_database(&home.join("state.db")) else { return ArchiveState::Missing };
+    match db.query_row("SELECT archived_at FROM sessions WHERE id = ?1", [id], |r| r.get::<_, Option<i64>>(0)) {
+        Ok(Some(_)) => ArchiveState::Archived,
+        Ok(None) => ArchiveState::Active,
+        Err(_) => ArchiveState::Missing,
+    }
+}
+
+/// Maps every session id in `state.db` to `(resolved_cwd, parent_id)` so the token ledger can
+/// seed each `messages.jsonl` file's folder and subagent parent without a recency cutoff.
+pub fn token_meta(home: &Path) -> HashMap<String, (String, String)> {
+    let Some(db) = crate::harness::open_database(&home.join("state.db")) else { return HashMap::new() };
+    let Ok(mut stmt) = db.prepare(
+        "SELECT s.id, s.parent_id, s.cwd, p.workspace_path FROM sessions s LEFT JOIN projects p ON p.id = s.project_id",
+    ) else {
+        return HashMap::new();
+    };
+    let Ok(rows) = stmt.query_map([], |r| {
+        let id: String = r.get(0)?;
+        let parent: Option<String> = r.get(1)?;
+        let raw_cwd: String = r.get(2)?;
+        let workspace: Option<String> = r.get(3)?;
+        let cwd = workspace.as_deref().map(str::trim).filter(|p| !p.is_empty()).unwrap_or(raw_cwd.trim()).to_string();
+        Ok((id, (cwd, parent.unwrap_or_default())))
+    }) else {
+        return HashMap::new();
+    };
+    rows.flatten().collect()
+}
+
 const SESSION_COLS: &str = "s.id, s.project_id, s.parent_id, s.branched_from, s.title, s.trigger, s.status, \
     s.model, s.permission_mode, s.context_window, s.queued_messages, s.cwd, s.suspension, \
     s.tool_state, s.active_tab_target_id, s.browser_binding, s.incognito, s.ephemeral, \
