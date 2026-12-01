@@ -3130,9 +3130,11 @@ stopped one counts half against running ones), since sending to it doesn't resum
 Suggested is there from the moment what you type goes to Jev (a few words, not a word or two of a
 search), saying it's working until Jev answers. At the next key the last answer's suggestions stay
 where they were, dimmed and without keys, doing nothing until Jev answers again, and the group only
-grows while you type, so the rows under it hold still. With `[routing] prompt` set (Settings ›
-Routing), Jev also suggests an agent, model or routing group for a new session, resolved to an
-account with room; without one, a new session starts on the one the start menu shows. When your
+grows while you type, so the rows under it hold still. With `[routing] prompt` (Settings ›
+Routing) or a project's `routing_prompt` (Settings › Projects) set, Jev also suggests an agent,
+model or routing group for a new session when a rule matches—keeping Auto's rule when none
+applies—resolved to an account with room; without one, a new session starts on the one the start
+menu shows. When your
 accounts don't all reach the same MCP servers (see *Settings window*), Jev is also asked which
 service what you typed needs, and when it's sure (70% or more), new work starts on an account that
 reaches it, the one Auto would pick among them, and the row says so: "what does my email say" goes to

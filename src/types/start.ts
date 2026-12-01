@@ -55,8 +55,13 @@ export interface Route {
   habit: { new: number; of: number };
   /** A live session that may already be doing this work. */
   duplicate: RoutePick | null;
-  /** Agent or model picks Jev weighed when `[routing] prompt` is set, the likeliest first. */
+  /** Agent or model picks Jev weighed when `[routing] prompt` (or the project's `routing_prompt`)
+   *  is set, the likeliest first. */
   agents?: AgentPick[];
+  /** In All projects, per-project agent picks for each project with its own `routing_prompt` (an
+   *  empty array means that project's rules picked `default`, overriding any global `agents`).
+   *  Missing from Macs of earlier builds. */
+  projectAgents?: Record<string, AgentPick[]>;
   /** The service the work needs, when only some accounts reach it (route.rs `needs`). Missing
    *  from Macs of earlier builds. */
   needs?: NeedPick | null;

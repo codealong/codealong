@@ -3221,7 +3221,12 @@ default?: string | null,
  * The decision model that may read what's said in this project (decisions.rs `for_project`):
  * a name from `[[decisions.models]]`, or `none`. None is `[decisions] default`'s.
  */
-decisions?: string | null, };
+decisions?: string | null, 
+/**
+ * Extra routing instructions for the decision model in the quick panel when starting new
+ * work in this project (route.rs): combined with `[routing] prompt`, or used on its own.
+ */
+routing_prompt?: string | null, };
 
 export type ProjectSummary = { name: string, lanes: number, repos: Array<RepoSummary>, 
 /**
@@ -3574,10 +3579,16 @@ habit: Habit,
  */
 duplicate: Pick | null, 
 /**
- * The accounts and models Jev suggests starting with, when `[routing] prompt` asks it, most
- * likely first.
+ * The accounts and models Jev suggests starting with, when `[routing] prompt` or the panel's
+ * project's `routing_prompt` asks it, most likely first.
  */
 agents?: Array<AgentPick>, 
+/**
+ * In All projects, the suggested agents for each project with its own `routing_prompt` (an
+ * empty list means that project's rules picked `default`, overriding any global `agents`).
+ * Macs of earlier builds don't send it.
+ */
+projectAgents?: { [key in string]: Array<AgentPick> }, 
 /**
  * The service the work needs, when Jev is sure enough of one and the accounts don't all
  * reach the same ones: new work starts on an account that reaches it. Macs of earlier builds

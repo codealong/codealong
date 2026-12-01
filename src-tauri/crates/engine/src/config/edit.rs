@@ -840,6 +840,9 @@ fn set_projects(doc: &mut toml_edit::DocumentMut, projects: &[ProjectCfg]) {
             if let Some(d) = p.decisions.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
                 t["decisions"] = Item::Value(Value::from(d));
             }
+            if let Some(rp) = p.routing_prompt.as_deref().map(str::trim).filter(|rp| !rp.is_empty()) {
+                t["routing_prompt"] = Item::Value(Value::from(rp));
+            }
             t
         })
         .collect();
@@ -866,7 +869,7 @@ pub fn with_folder(text: &str, folder: &str, project: Option<&str>) -> Result<(S
     match cfg.projects.iter_mut().find(|p| p.name.trim() == name) {
         Some(p) => p.folders.push(folder.to_string()),
         None if project.is_some() => return Err(anyhow!("There's no project named {name} any more.")),
-        None => cfg.projects.push(ProjectCfg { name: name.clone(), repos: Vec::new(), folders: vec![folder.to_string()], chrome_profile: None, default: None, decisions: None }),
+        None => cfg.projects.push(ProjectCfg { name: name.clone(), repos: Vec::new(), folders: vec![folder.to_string()], chrome_profile: None, default: None, decisions: None, routing_prompt: None }),
     }
     check_projects(&cfg.projects).map_err(anyhow::Error::msg)?;
     let mut doc: toml_edit::DocumentMut = text.parse().context("config.toml has an error; fix it before adding a folder")?;
@@ -1453,6 +1456,9 @@ pub fn render(cfg: &Config) -> String {
         }
         if let Some(d) = &p.decisions {
             s.push_str(&format!("decisions = {}\n", q(d)));
+        }
+        if let Some(rp) = p.routing_prompt.as_deref().map(str::trim).filter(|rp| !rp.is_empty()) {
+            s.push_str(&format!("routing_prompt = {}\n", q(rp)));
         }
     }
     if !cfg.repos.is_empty() {

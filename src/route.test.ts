@@ -616,5 +616,42 @@ describe('resolveSuggestedAgent', () => {
       inNewWorktree: false,
     });
   });
+
+  it('uses per-project agent picks only for that project’s suggested starts', () => {
+    const multiBoard = fx.board({
+      lanes: [
+        fx.lane({ id: '/acme/api', project: 'Acme', repo: 'api', callsign: 'api', reuse: 'free' }),
+        fx.lane({ id: '/other/web', project: 'Other', repo: 'web', callsign: 'web', reuse: 'free' }),
+      ],
+    });
+    const r = route({
+      action: 'start',
+      actions: [['start', 1]],
+      lanes: [
+        { id: '/acme/api', p: 0.7 },
+        { id: '/other/web', p: 0.3 },
+      ],
+      repos: [
+        { id: 'Acme/api', p: 0.7 },
+        { id: 'Other/web', p: 0.3 },
+      ],
+      projectAgents: { Acme: [{ account: 'authorized', model: null, p: 0.92 }] },
+    });
+    const rows = suggest(r, multiBoard);
+    expect(rows[0]).toMatchObject({ kind: 'start', lane: { project: 'Acme' }, agent: 'authorized' });
+    expect(rows[1]).toMatchObject({ kind: 'start', lane: { project: 'Other' } });
+    expect(rows[1].kind === 'start' ? rows[1].agent : null).toBeUndefined();
+
+    // An empty projectAgents entry means that project picked `default`, overriding a global pick.
+    const overrideDefault = route({
+      action: 'start',
+      actions: [['start', 1]],
+      agents: [{ account: 'codex', model: null, p: 0.85 }],
+      projectAgents: { Acme: [] },
+    });
+    expect(startAgentOf(overrideDefault, 'Acme')).toEqual({});
+    expect(startAgentOf(overrideDefault, 'Other')).toEqual({ agent: 'codex' });
+    expect(startAgentOf(overrideDefault)).toEqual({ agent: 'codex' });
+  });
 });
 

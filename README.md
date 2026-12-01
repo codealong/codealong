@@ -1024,6 +1024,7 @@ repos = ["github.com/acme/*"]   # with [reviews] auto, a repo of these you haven
 folders = []                   # folders that belong to it too; a repo in one is this project's, whatever its remote
 chrome_profile = "Work"        # its worktrees' previews, and links into them, open in this Chrome profile; without it, the default browser
 default = "authorized"         # the routing group a start here on Auto goes on (sessions, schedules, reviews, meetings), in place of [routing] auto; without it, [routing] auto's
+routing_prompt = ""            # instructions for the decision model in the quick panel to suggest an agent, model or routing group for new work in this project (combined with [routing] prompt)
 decisions = "luna"             # the one decision model its sessions' words may go to, or "none"; without it, [decisions] default
 ```
 
