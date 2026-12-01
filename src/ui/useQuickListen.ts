@@ -30,8 +30,12 @@ export interface QuickListenState {
   listenAsk: ListenAsk;
   setListenAsk: (next: Partial<ListenAsk>) => void;
   listenProblem: string | null;
-  listenRow: ReturnType<typeof nowRow>;
+  /** The listen row for the worktree the panel is on now (`lane`), which the panel works out
+   *  after this hook has run, so it's handed in rather than kept from an earlier render. */
+  listenRowAt: (lane: Lane | null) => ReturnType<typeof nowRow>;
   listenToIt: (ctx: {
+    /** Where its session starts: the worktree the panel is on as ⏎ is pressed. */
+    lane: Lane | null;
     hearingHere: Heard | null;
     addingNow: { name: string } | null;
     attached: Attachment[];
@@ -61,7 +65,7 @@ export interface QuickListenState {
   }) => void;
 }
 
-export function useQuickListen(shown: boolean, opens: number, text: string, lane: Lane | null): QuickListenState {
+export function useQuickListen(shown: boolean, opens: number, text: string): QuickListenState {
   // Opened to listen (`[shortcuts] listen`, Listen now in the windows): the box asks what the
   // meeting is, nothing is listed, and ⏎ has Codealong hear it from then on, with a session
   // started for it, in a chat of its own until a worktree is picked.
@@ -105,7 +109,7 @@ export function useQuickListen(shown: boolean, opens: number, text: string, lane
   const setListenAsk = (next: Partial<ListenAsk>) => setListenHow((how) => ({ role: next.role ?? how.role, mic: next.mic ?? how.mic, system: next.system ?? how.system, start: next.start ?? how.start }));
   // Why it can't listen as it stands: this Mac can't transcribe, or nothing is picked to hear.
   const listenProblem = hearing?.status.why ?? askProblem(listenAsk);
-  const listenRow = nowRow({ kept: listenHow, meeting: itsMeeting, where: lane && !lane.startsChats ? `in ${lane.callsign}` : 'as a chat of its own' });
+  const listenRowAt = (lane: Lane | null) => nowRow({ kept: listenHow, meeting: itsMeeting, where: lane && !lane.startsChats ? `in ${lane.callsign}` : 'as a chat of its own' });
 
   /** Listen now: Codealong hears the meeting from this moment, with a session started for it,
    *  which shows on the board once it has the listening. The panel closes at once; a start that
@@ -133,6 +137,7 @@ export function useQuickListen(shown: boolean, opens: number, text: string, lane
     ctx.setActiveKey(null);
     void tellOpener(to, { phase: 'begin', id, label: named ? `Starting a session to listen to ${named}…` : 'Starting a session to listen…' });
     void hideQuick();
+    const lane = ctx.lane;
     listenNow({ meeting: itsMeeting?.id, lane: lane && !lane.startsChats ? lane.id : undefined, ask: listenAsk })
       .then((listening) => tellOpener(to, { phase: 'end', id, key: listening?.session ?? null, message: null }))
       .catch((e: unknown) => {
@@ -181,7 +186,7 @@ export function useQuickListen(shown: boolean, opens: number, text: string, lane
     listenAsk,
     setListenAsk,
     listenProblem,
-    listenRow,
+    listenRowAt,
     listenToIt,
   };
 }

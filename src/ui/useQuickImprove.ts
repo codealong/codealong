@@ -2,7 +2,7 @@
 // DevSetupDialog.tsx): manages captured window screenshots, follows Codealong's source worktree
 // (locally or on a linked Mac), and handles adding the Codealong project or starting dev setup.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { devSetupTask, type AgentTask } from '../agentTasks';
 import { getConfig, saveConfig } from '../api';
 import { shortOf } from '../devices';
@@ -24,11 +24,16 @@ export interface QuickImproveArgs {
   setError: (e: string | null) => void;
   setInfo: (i: string | null) => void;
   refocus: () => void;
-  start: (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }) => void;
+  /** The panel's start as of its latest render, read at the moment Set it up is clicked: the
+   *  panel can follow the source to another Mac before the config is read, and the session
+   *  starts on the account the button named. */
+  startNow: RefObject<StartFn>;
 }
 
+type StartFn = (over?: { lane: Lane; newWorktree: boolean; agent?: string; only?: string[]; prompt?: string }) => void;
+
 export function useQuickImprove(args: QuickImproveArgs) {
-  const { board, devices, setLaneId, setDevice, setProject, setError, setInfo, refocus, start } = args;
+  const { board, devices, setLaneId, setDevice, setProject, setError, setInfo, refocus, startNow } = args;
 
   // Improve Codealong (improve.ts): the pictures of the windows the engine took as it opened the
   // panel, which go into the prompt; null when the panel is open for anything else.
@@ -63,7 +68,7 @@ export function useQuickImprove(args: QuickImproveArgs) {
 
   // A session Codealong offers (agentTasks.ts) that's asked for here, not opened on the panel by
   // another window: it starts as a Return would, in its worktree or this machine's chats.
-  const startTask = (task: AgentTask) => {
+  const startTask = (task: AgentTask, start: StartFn) => {
     const where = board?.lanes.find((l) => (task.laneId ? l.id === task.laneId : l.startsChats && !l.device));
     if (!where) {
       setError('There’s no place on this machine to start the session yet: try again once the board is read.');
@@ -73,13 +78,17 @@ export function useQuickImprove(args: QuickImproveArgs) {
   };
 
   const setUpDev = (dontAsk: boolean) => {
+    // The start as the panel stands at the click: once the dialog is gone the panel follows a
+    // source on another Mac there (the effect below), before the config is read, and a start of
+    // then would be that Mac's, with none of this one's accounts.
+    const start = startNow.current;
     setDevAsk(false);
     if (dontAsk) writeStored(NO_DEV_KEY, flag, true);
     // The folders Codealong looks for repos in, for the clone; without them it's asked where.
     getConfig()
       .then((view) => view.config.scan)
       .catch(() => [])
-      .then((scan) => startTask(devSetupTask(devSource, scan, devSourceLane?.id ?? null)));
+      .then((scan) => startTask(devSetupTask(devSource, scan, devSourceLane?.id ?? null), start));
   };
 
   const closeDevAsk = (dontAsk: boolean) => {
