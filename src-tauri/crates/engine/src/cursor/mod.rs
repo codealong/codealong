@@ -783,6 +783,10 @@ impl crate::harness::Adapter for Cursor {
         &SPEC
     }
 
+    fn matches_author_line(&self, lower: &str, _email_domains: bool) -> bool {
+        lower.contains("cursor")
+    }
+
     fn app(&self) -> &'static str {
         "Cursor"
     }

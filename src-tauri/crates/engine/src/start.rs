@@ -183,9 +183,8 @@ pub fn place_changes(accounts: &[AccountCfg], names: &[String], place: Place, ho
 pub fn options(accounts_in: &[AccountCfg], terminal: &str, codex_projects: Vec<String>, home: &Path, default_model: impl Fn(&AccountCfg) -> Option<String>) -> StartOptions {
     let accounts = accounts_in.iter().map(|a| account_options(a, places_of(a, home), terminal, || default_model(a), || adapter_of(a).models(a))).collect();
     // Devices that read the lists from here, before each account had its own, start Claude Code.
-    let claude = crate::harness::adapter(Harness::Claude);
-    let claude_models = accounts_in.iter().find(|a| harness_of(a) == Harness::Claude).map(|a| claude.models(a)).unwrap_or_default();
-    StartOptions { accounts, codex_projects, claude_models, claude_efforts: listed(claude.efforts()), groups: Vec::new(), auto_group: String::new(), project_defaults: Default::default() }
+    let (claude_models, claude_efforts) = crate::harness::legacy_claude_lists(accounts_in);
+    StartOptions { accounts, codex_projects, claude_models, claude_efforts, groups: Vec::new(), auto_group: String::new(), project_defaults: Default::default() }
 }
 
 /// An account as the sheet offers it, given the places it can start in and what reads its

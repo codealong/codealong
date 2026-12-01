@@ -406,13 +406,7 @@ describe('the engine', { timeout: 300_000 }, () => {
     // Every harness named, which is more than every decision made by one: what a branch looks
     // like depends on how it's laid out, and a name doesn't. The ones here that decide nothing
     // (a reader in board/ making its own harness's sessions) are in the list with the rest.
-    const allowed: Record<string, number> = {
-      'src-tauri/crates/engine/src/board/headlines.rs': 1,
-      'src-tauri/crates/engine/src/board/sessions.rs': 7,
-      'src-tauri/crates/engine/src/github/mod.rs': 5,
-      'src-tauri/crates/engine/src/server.rs': 1,
-      'src-tauri/crates/engine/src/start.rs': 2,
-    };
+    const allowed: Record<string, number> = {};
     const found = inEngine(NAMED, harnesses);
     expect(drift(found, allowed, "Nothing outside a harness's module decides by which harness something is, and naming one is where that starts: ask `harness::adapter(session.harness)` or `harness::of(account)`, with a method on `Adapter` for what differs (.claude/rules/adding-a-harness.md).")).toEqual([]);
   });

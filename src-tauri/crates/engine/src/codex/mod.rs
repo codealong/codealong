@@ -89,6 +89,10 @@ impl crate::harness::Adapter for Codex {
         &SPEC
     }
 
+    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
+        lower.contains("codex") || (email_domains && lower.contains("@openai.com"))
+    }
+
     /// Its sign-in is `auth.json` in its folder.
     fn signed_in(&self, home: &Path) -> (bool, Option<String>) {
         (has_sign_in(home), None)

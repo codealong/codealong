@@ -375,7 +375,7 @@ pub fn claude_session(
     };
     // What Claude Code holds for the turn it's taking, which only a turn that's running has.
     let held = tr.filter(|_| reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "waiting"))).map(TranscriptInfo::held).unwrap_or_default();
-    let known = Session::new(Harness::Claude, &account.name, &id);
+    let known = Session::new(Harness::from_config(&account.harness), &account.name, &id);
     Some(Session {
         open_target: format!("s|{}|{action}", known.key),
         resume_command: Some(format!("{} --resume {}", account.command(), id)),
@@ -447,7 +447,7 @@ fn codex_origin(account: &AccountCfg, th: &ThreadInfo) -> Option<SessionOrigin> 
         (None, Some(id)) => (id, OriginHow::Started),
         (None, None) => return None,
     };
-    (id != &th.id).then(|| SessionOrigin { key: Session::key_for(Harness::Codex, &account.name, id), how })
+    (id != &th.id).then(|| SessionOrigin { key: Session::key_for(Harness::from_config(&account.harness), &account.name, id), how })
 }
 
 /// A Codex thread. Threads have no process of their own, so they are never Stopped. `held` is
@@ -505,7 +505,7 @@ pub fn codex_session(account: &AccountCfg, th: &ThreadInfo, name: Option<&str>, 
         (Surface::Cli, Some(_)) => "focus",
         (Surface::Cli, None) => "resume",
     };
-    let known = Session::new(Harness::Codex, &account.name, &th.id);
+    let known = Session::new(Harness::from_config(&account.harness), &account.name, &th.id);
     Session {
         open_target: format!("s|{}|{action}", known.key),
         surface,
@@ -578,7 +578,8 @@ pub fn opencode_session(account: &AccountCfg, row: &SessionRow, live: Option<&Li
         _ => row.last_text.clone().or_else(|| row.last_prompt.clone()),
     };
     let action = if terminal.is_some() { "focus" } else { "resume" };
-    let known = Session::new(Harness::Opencode, &account.name, &row.id);
+    let harness = Harness::from_config(&account.harness);
+    let known = Session::new(harness, &account.name, &row.id);
     Session {
         open_target: format!("s|{}|{action}", known.key),
         // Every id starts `ses_`, which says nothing.
@@ -600,7 +601,7 @@ pub fn opencode_session(account: &AccountCfg, row: &SessionRow, live: Option<&Li
         excerpt,
         resume_command: Some(format!("{} --session {}", account.command(), row.id)),
         archived: row.archived_at.is_some(),
-        origin: row.fork_of.as_ref().map(|id| SessionOrigin { key: Session::key_for(Harness::Opencode, &account.name, id), how: OriginHow::Fork }),
+        origin: row.fork_of.as_ref().map(|id| SessionOrigin { key: Session::key_for(harness, &account.name, id), how: OriginHow::Fork }),
         context: row.context.as_ref().map(|(used, model)| ContextUse { used: *used, window: model.as_deref().and_then(crate::prices::context_window) }),
         mode: row.agent.as_deref().map(crate::opencode::agent_mode),
         model: row.model.clone(),
@@ -702,7 +703,7 @@ pub fn antigravity_session(account: &AccountCfg, c: &Conversation, process: Opti
         Some(id) if !modes.is_empty() => m.with_id(id),
         _ => m,
     });
-    let known = Session::new(Harness::Antigravity, &account.name, &c.id);
+    let known = Session::new(Harness::from_config(&account.harness), &account.name, &c.id);
     Session {
         open_target: format!("s|{}|{action}", known.key),
         surface: if c.cli { Surface::Cli } else { Surface::App },
@@ -802,7 +803,7 @@ pub fn cursor_session(account: &AccountCfg, c: &crate::cursor::Chat, process: Op
         (true, Some(_)) => "focus",
         (true, None) => "resume",
     };
-    let known = Session::new(Harness::Cursor, &account.name, &c.id);
+    let known = Session::new(Harness::from_config(&account.harness), &account.name, &c.id);
     let last_prompt_at = c.tail.last_prompt_at.unwrap_or(c.created_at);
     Session {
         open_target: format!("s|{}|{action}", known.key),

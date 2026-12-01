@@ -122,6 +122,14 @@ impl crate::harness::Adapter for ClaudeCode {
         crate::model::Harness::Claude
     }
 
+    fn approval_phrase(&self) -> &'static str {
+        "is waiting for approval"
+    }
+
+    fn matches_author_line(&self, lower: &str, email_domains: bool) -> bool {
+        lower.contains("claude") || (email_domains && lower.contains("@anthropic.com"))
+    }
+
     fn spec(&self) -> &'static crate::detect::Spec {
         const SPEC: crate::detect::Spec = crate::detect::Spec { harness: "claude", program: Some("claude"), default_command: Some("claude"), var: Some(("CLAUDE_CONFIG_DIR", None)), default_dir: "~/.claude", siblings: Some(".claude") };
         &SPEC
