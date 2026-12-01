@@ -258,6 +258,204 @@ fn quoted(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// Applies a `BoardPush` JSON payload (`Feed::push`) onto `prev` (whose server revision is
+/// `prev_rev`), returning the next `Board` or `Ok(None)` when the delta's `base` or referenced
+/// keys don't match `prev`. Mirrors `src/boardPush.ts` `applyPush` without re-serializing the
+/// unchanged `lanes`, `prs`, `schedules`, or `todos` arrays.
+pub fn apply_push_from(prev: Option<(&Board, u64)>, push_json: &str) -> serde_json::Result<Option<Board>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct WirePush<'a> {
+        rev: u64,
+        base: Option<u64>,
+        #[serde(borrow)]
+        full: Option<&'a RawValue>,
+        #[serde(borrow)]
+        fields: Option<&'a RawValue>,
+        gone: Option<Vec<String>>,
+        lane_order: Option<Vec<String>>,
+        #[serde(borrow)]
+        lanes: Option<Vec<&'a RawValue>>,
+        sessions_of: Option<HashMap<String, Vec<String>>>,
+        sessions: Option<HashMap<String, Vec<crate::model::Session>>>,
+        pr_order: Option<Vec<String>>,
+        prs: Option<Vec<crate::model::PrItem>>,
+        schedule_order: Option<Vec<String>>,
+        schedules: Option<Vec<crate::schedules::Item>>,
+        todo_order: Option<Vec<String>>,
+        todos: Option<Vec<crate::todos::Todo>>,
+    }
+
+    let push: WirePush<'_> = serde_json::from_str(push_json)?;
+    if let Some(full) = push.full {
+        return serde_json::from_str::<Board>(full.get()).map(Some);
+    }
+    let Some((prev, prev_rev)) = prev else { return Ok(None) };
+    if push.base != Some(prev_rev) {
+        return Ok(None);
+    }
+
+    let Some(lanes) = apply_lanes(&prev.lanes, push.lane_order.as_deref(), push.lanes.as_deref(), push.sessions_of.as_ref(), push.sessions)? else {
+        return Ok(None);
+    };
+    let Some(prs) = apply_list(&prev.prs, push.pr_order.as_deref(), push.prs, |p| p.key.as_str()) else {
+        return Ok(None);
+    };
+    let Some(schedules) = apply_list(&prev.schedules, push.schedule_order.as_deref(), push.schedules, |s| s.schedule.id.as_str()) else {
+        return Ok(None);
+    };
+    let Some(todos) = apply_list(&prev.todos, push.todo_order.as_deref(), push.todos, |t| t.id.as_str()) else {
+        return Ok(None);
+    };
+
+    // Patch top-level scalar fields only when `fields` or `gone` changed, serializing a lightweight
+    // header with empty arrays so unchanged lanes/prs/schedules/todos are never re-serialized.
+    let mut next = if push.fields.is_some() || push.gone.as_ref().is_some_and(|g| !g.is_empty()) {
+        let head = Board { lanes: Vec::new(), prs: Vec::new(), schedules: Vec::new(), todos: Vec::new(), ..prev.clone() };
+        let mut map = match serde_json::to_value(&head)? {
+            serde_json::Value::Object(m) => m,
+            _ => return Ok(None),
+        };
+        if let Some(raw_fields) = push.fields {
+            if let serde_json::Value::Object(fields) = serde_json::from_str::<serde_json::Value>(raw_fields.get())? {
+                for (k, v) in fields {
+                    map.insert(k, v);
+                }
+            }
+        }
+        if let Some(gone) = push.gone {
+            for k in gone {
+                map.remove(&k);
+            }
+        }
+        serde_json::from_value(serde_json::Value::Object(map))?
+    } else {
+        Board { lanes: Vec::new(), prs: Vec::new(), schedules: Vec::new(), todos: Vec::new(), ..prev.clone() }
+    };
+    next.rev = push.rev;
+    next.lanes = lanes;
+    next.prs = prs;
+    next.schedules = schedules;
+    next.todos = todos;
+    Ok(Some(next))
+}
+
+/// Convenience wrapper for `apply_push_from` using `prev.rev`.
+pub fn apply_push(prev: Option<&Board>, push_json: &str) -> serde_json::Result<Option<Board>> {
+    apply_push_from(prev.map(|b| (b, b.rev)), push_json)
+}
+
+fn apply_lanes(
+    prev: &[crate::model::Lane],
+    lane_order: Option<&[String]>,
+    lane_heads: Option<&[&RawValue]>,
+    sessions_of: Option<&HashMap<String, Vec<String>>>,
+    mut sessions: Option<HashMap<String, Vec<crate::model::Session>>>,
+) -> serde_json::Result<Option<Vec<crate::model::Lane>>> {
+    if lane_order.is_none() && lane_heads.is_none() && sessions_of.is_none() && sessions.is_none() {
+        return Ok(Some(prev.to_vec()));
+    }
+    let prev_by_id: HashMap<&str, &crate::model::Lane> = prev.iter().map(|l| (l.id.as_str(), l)).collect();
+    let mut head_by_id: HashMap<String, crate::model::Lane> = HashMap::new();
+    if let Some(heads) = lane_heads {
+        for raw in heads {
+            // A lane head omits `sessions`, which `Lane` requires during deserialization.
+            let text = raw.get().trim();
+            let inner = text.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or("").trim();
+            let full = if inner.is_empty() { "{\"sessions\":[]}".to_string() } else { format!("{{{inner},\"sessions\":[]}}") };
+            let lane: crate::model::Lane = serde_json::from_str(&full)?;
+            head_by_id.insert(lane.id.clone(), lane);
+        }
+    }
+    let order: Vec<&str> = match lane_order {
+        Some(ids) => ids.iter().map(String::as_str).collect(),
+        None => prev.iter().map(|l| l.id.as_str()).collect(),
+    };
+    let mut out = Vec::with_capacity(order.len());
+    for id in order {
+        let old = prev_by_id.get(id).copied();
+        let head = head_by_id.remove(id);
+        let keys = sessions_of.and_then(|m| m.get(id));
+        let changed = sessions.as_mut().and_then(|m| m.remove(id));
+        if head.is_none() && keys.is_none() && changed.is_none() {
+            let Some(old) = old else { return Ok(None) };
+            out.push(old.clone());
+            continue;
+        }
+        let Some(next_sessions) = apply_sessions(old.map(|l| l.sessions.as_slice()).unwrap_or(&[]), keys.map(Vec::as_slice), changed) else {
+            return Ok(None);
+        };
+        let mut lane = match (head, old) {
+            (Some(h), _) => h,
+            (None, Some(o)) => crate::model::Lane { sessions: Vec::new(), ..o.clone() },
+            (None, None) => return Ok(None),
+        };
+        lane.sessions = next_sessions;
+        out.push(lane);
+    }
+    Ok(Some(out))
+}
+
+fn apply_sessions(
+    prev: &[crate::model::Session],
+    keys: Option<&[String]>,
+    changed: Option<Vec<crate::model::Session>>,
+) -> Option<Vec<crate::model::Session>> {
+    let mut fresh: HashMap<String, crate::model::Session> = changed.unwrap_or_default().into_iter().map(|s| (s.key.clone(), s)).collect();
+    match keys {
+        None => Some(prev.iter().map(|s| fresh.remove(&s.key).unwrap_or_else(|| s.clone())).collect()),
+        Some(order) => {
+            let had: HashMap<&str, &crate::model::Session> = prev.iter().map(|s| (s.key.as_str(), s)).collect();
+            let mut out = Vec::with_capacity(order.len());
+            for k in order {
+                if let Some(s) = fresh.remove(k) {
+                    out.push(s);
+                } else if let Some(&s) = had.get(k.as_str()) {
+                    out.push(s.clone());
+                } else {
+                    return None;
+                }
+            }
+            Some(out)
+        }
+    }
+}
+
+fn apply_list<T: Clone>(
+    prev: &[T],
+    order: Option<&[String]>,
+    changed: Option<Vec<T>>,
+    key_of: impl Fn(&T) -> &str,
+) -> Option<Vec<T>> {
+    if order.is_none() && changed.is_none() {
+        return Some(prev.to_vec());
+    }
+    let mut fresh: HashMap<String, T> = changed.unwrap_or_default().into_iter().map(|x| (key_of(&x).to_string(), x)).collect();
+    match order {
+        None => {
+            let had: HashMap<&str, usize> = prev.iter().enumerate().map(|(i, x)| (key_of(x), i)).collect();
+            if fresh.keys().any(|k| !had.contains_key(k.as_str())) {
+                return None;
+            }
+            Some(prev.iter().map(|x| fresh.remove(key_of(x)).unwrap_or_else(|| x.clone())).collect())
+        }
+        Some(keys) => {
+            let had: HashMap<&str, &T> = prev.iter().map(|x| (key_of(x), x)).collect();
+            let mut out = Vec::with_capacity(keys.len());
+            for k in keys {
+                if let Some(x) = fresh.remove(k) {
+                    out.push(x);
+                } else if let Some(&x) = had.get(k.as_str()) {
+                    out.push(x.clone());
+                } else {
+                    return None;
+                }
+            }
+            Some(out)
+        }
+    }
+}
+
 fn list<'a>(items: impl Iterator<Item = &'a str>) -> String {
     format!("[{}]", items.map(quoted).collect::<Vec<_>>().join(","))
 }
@@ -449,5 +647,21 @@ mod tests {
             assert_eq!(a.whole, c.whole, "step {i}");
             assert_eq!(value(&a), value(&c), "step {i}");
         }
+    }
+
+    #[test]
+    fn apply_push_reconstructs_every_step_of_board_pushes_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/testing/boardPushes.json");
+        let steps: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&path).expect("boardPushes.json")).expect("JSON");
+        let mut current: Option<Board> = None;
+        for (i, step) in steps.iter().enumerate() {
+            let push_json = serde_json::to_string(&step["push"]).unwrap();
+            let next = apply_push(current.as_ref(), &push_json).expect("apply_push ok").expect("matched base");
+            assert_eq!(serde_json::to_value(&next).unwrap(), step["board"], "step {i}");
+            current = Some(next);
+        }
+        // Base mismatch returns Ok(None) so the caller can fall back to a full read.
+        let wrong_base = serde_json::to_string(&steps[1]["push"]).unwrap();
+        assert!(apply_push(current.as_ref(), &wrong_base).unwrap().is_none());
     }
 }

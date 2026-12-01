@@ -207,7 +207,7 @@ pub fn start() -> Result<Ctx, String> {
     let reviews = reviewer.clone();
     let engine = engine::start(move |board| {
         // The apps first: they put together what they show from it (view.rs).
-        views::emit("board", board);
+        views::emit_board(board);
         publishes.publish(board);
         // Only once there's a handle to move them with, so a board before that leaves them due.
         if let (Some(engine), Ok(mut mover)) = (moves_with.get(), mover.lock()) {
