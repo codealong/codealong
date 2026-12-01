@@ -56,7 +56,7 @@ describe('the notes every session reads and the files the bundle copies', () => 
     expect(dead, `dead path globs in .claude/rules/ (update them after moving files):\n${dead.join('\n')}`).toEqual([]);
     // Verify that split-crate files match their expected rule files.
     const rulesFor = (file: string) => [...byRule.entries()].filter(([, globs]) => globs.some((g) => matchesGlob(file, g))).map(([name]) => name);
-    expect(rulesFor('src-tauri/crates/engine/src/cursor.rs')).toContain('cursor.md');
+    expect(rulesFor('src-tauri/crates/engine/src/cursor/mod.rs')).toContain('cursor.md');
     expect(rulesFor('src-tauri/crates/engine/src/claude/transcript.rs')).toContain('claude-transcript.md');
     expect(rulesFor('src-tauri/crates/sys/src/os/pty/windows.rs')).toContain('microsoft-windows.md');
     expect(rulesFor('src-tauri/crates/sys/src/os/pty/posix.rs')).toContain('linux.md');
