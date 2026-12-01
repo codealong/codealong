@@ -113,10 +113,11 @@ jobs:
           path: ${{ runner.temp }}/tested/commit
           retention-days: 30
 
-  # The engine the checks run: a debug build, made once on Linux (where `--snapshot --fixture`
-  # runs as if on macOS via os::AsIf) and kept for as long as src-tauri is what it was built from
-  # (scripts/engine.sh goes by the same) and how it's built hasn't changed, so a change to the
-  # windows alone builds nothing.
+  # The engine the checks run: a headless debug build (`codealong-engine`, no Tauri/GTK/WebKit/dist),
+  # made once on Linux (where `--snapshot --fixture` runs as if on macOS via os::AsIf) and kept for
+  # as long as the engine crates and lockfile are what it was built from (scripts/engine.sh goes by
+  # the same) and how it's built hasn't changed, so a change to the windows or desktop shell builds
+  # nothing.
   engine:
     name: the checks' engine
     needs: plan
@@ -131,18 +132,23 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.commit }}
       - id: built-from
-        run: echo "tree=$(git rev-parse HEAD:src-tauri)" >> "$GITHUB_OUTPUT"
+        run: |
+          tree="$({
+            for p in src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json src-tauri/crates src-tauri/peer src-tauri/vt design/tokens.json; do
+              git rev-parse "HEAD:$p"
+            done
+          } | sha256sum | cut -d' ' -f1)"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
       - id: kept
         uses: actions/cache@v6
         with:
           path: .preview/engine
           key: checks-engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.built-from.outputs.tree }}-${{ hashFiles('.cargo/**', 'scripts/engine.sh', 'scripts/target-dir.sh') }}
       - if: steps.kept.outputs.cache-hit != 'true'
-        name: What Tauri builds on
+        name: Linker for headless engine
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config lld
+          sudo apt-get install -y --no-install-recommends lld
       - if: steps.kept.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
       - if: steps.kept.outputs.cache-hit != 'true'
@@ -154,13 +160,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "src-tauri -> ../../target"
-          # A debug build of the app, not the tests': a cache of its own, which main's runs
-          # write.
-          key: checks
+          # A debug build of the headless engine: a cache of its own, which main's runs write.
+          key: checks-headless
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: steps.kept.outputs.cache-hit != 'true'
-        name: Placeholder dist for Tauri build
-        run: mkdir -p dist && printf '<!doctype html>' > dist/index.html
       - name: scripts/engine.sh
         run: scripts/engine.sh
       - uses: actions/upload-artifact@v7
@@ -185,11 +187,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.commit }}
-      - name: Runtime libraries for the engine binary
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 \
-            libayatana-appindicator3-1 librsvg2-2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
