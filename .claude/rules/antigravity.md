@@ -350,6 +350,17 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   tuned. `cli_args` ignores `acp` (both front and `--worker` processes) so `agy acp` isn't
   mistaken for an interactive terminal UI process. Google says running the binary as a child
   process on the user's sign-in is supported and counts against the same limits.
+- A worker that can't reach Google as a session begins (`loadCodeAssist` on
+  `daily-cloudcode-pa.googleapis.com` failing; seen with lookups failing, `no such host`, and
+  reproduced with an `HTTPS_PROXY` that refused, 1.5.20, 2026-11-30) answers `session/new` with
+  only `mode` among its `configOptions` (`default`, `accept-edits`, `plan`: no `auto`, no `model`,
+  no `thought_level`), and the session is on no model: each prompt ends `end_turn` with the agent
+  message `⚠ failed to construct executor: plan model not specified; you must specify a valid
+  model`, and goes on doing so once it reaches Google again (it fetches the models then, but
+  says nothing of them), until a `session/set_config_option` sets `model` or `thought_level`.
+  Any `session/set_config_option`, the mode set to the one it's in among them, is answered with
+  every option once it can list them. Codealong sets it on a model before its next prompt:
+  `acp/modelless.rs`.
 - Every `agy`, print runs too, runs its agent as a language server inside its own process, on
   two random ports on localhost: HTTPS for gRPC and plain HTTP, both ConnectRPC, named in its
   log (`log/cli-<time>.log`, "Language server listening on random port"). It serves the hub's

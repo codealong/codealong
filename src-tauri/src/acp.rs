@@ -32,12 +32,14 @@ use std::time::Duration;
 
 mod forms;
 mod handover;
+mod modelless;
 mod release;
 mod start_mode;
 mod steer;
 pub use handover::{any_running, hand_over, take_over, Handed};
 pub use forms::answer_saying;
 pub use release::{can_release, release};
+use modelless::{listed_again, lists_no_model, ready_model};
 use start_mode::start_mode;
 pub use steer::steer;
 
@@ -183,6 +185,8 @@ struct Hosted {
     error: Option<String>,
     /// Its config options as the agent last listed them (`configOptions`), for switching its model.
     options: Value,
+    /// The model asked for at its start, while its agent lists none to set it on (`ready_model`).
+    unset_model: Option<String>,
     /// It's in hosted.json, which notes its turn while it runs (`note_turn`).
     remembered: bool,
     /// When the turn that was cut off partway began: its process ended while it ran, or the app
@@ -984,7 +988,7 @@ pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effo
     let key = key_of(harness, &a.name, &id);
     let cwd_s = cwd.to_string_lossy().into_owned();
     remember(Remembered { harness, account: a.name.clone(), id: id.clone(), cwd: cwd_s.clone(), turn: None });
-    let mut hosted = Hosted { account: a.name.clone(), id, cwd: cwd_s, loaded: true, held: true, options, remembered: true, ..Default::default() };
+    let mut hosted = Hosted { account: a.name.clone(), id, cwd: cwd_s, loaded: true, held: true, unset_model: model.filter(|_| lists_no_model(&options)).map(String::from), options, remembered: true, ..Default::default() };
     let turn = (!prompt.trim().is_empty()).then(|| begin(&mut hosted));
     state().sessions.insert(key.clone(), hosted);
     if let Some(turn) = turn {
@@ -1026,7 +1030,8 @@ pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&
             return Err(e);
         }
     };
-    set(&key, |h| h.options = options);
+    let unset_model = model.filter(|_| lists_no_model(&options)).map(String::from);
+    set(&key, |h| (h.options, h.unset_model) = (options, unset_model));
     if let Some(turn) = turn {
         run_turn(ag, key.clone(), prompt.to_string(), turn);
     }
@@ -1058,6 +1063,7 @@ fn tune(ag: &Agent, id: &str, answer: &Value, model: Option<&str>, effort: Optio
 /// `thought_level` (as `agy acp` does for `gemini-4-neon-xhigh`), both are set in turn; if the
 /// target model doesn't take that level, the previous model is restored before returning None.
 fn set_model(ag: &Agent, id: &str, options: Value, model: &str) -> Result<Option<Value>> {
+    let options = listed_again(ag, id, options);
     if let Some(config_id) = offered_option(&options, "model", model) {
         return Ok(Some(set_config(ag, id, options, &config_id, model)?));
     }
@@ -1098,9 +1104,9 @@ pub enum Switched {
 /// Whether `options` can be switched to `model` directly or by splitting a compound
 /// `<model>-<level>` name (as `set_model` does). When `base` differs from the current model,
 /// its available `thought_level` values aren't known until `model` switches, so `set_model`
-/// verifies the level when applied.
+/// verifies the level when applied. Options listing no model can't say (`listed_again`).
 fn can_set_model(options: &Value, model: &str) -> bool {
-    if offered_option(options, "model", model).is_some() {
+    if lists_no_model(options) || offered_option(options, "model", model).is_some() {
         return true;
     }
     let Some((base, level)) = model.rsplit_once('-') else { return false };
@@ -1575,6 +1581,9 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     let h = st.sessions.get(&key);
                     (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
                 };
+                if began.is_some() {
+                    ready_model(&ag, &key, &id);
+                }
                 // Before its prompt goes, so a turn the app's end cuts off is known at the next launch.
                 if let Some(b) = began {
                     note_turn(&key, b, true);
@@ -3466,6 +3475,82 @@ mod tests {
         std::fs::write(&settings, json!({ "toolPermission": "request-review" }).to_string()).unwrap();
         hear(account, &link, &perm("5", run_cmd, once_opts));
         assert_eq!(pending(&key).as_ref().map(|p| p.id.as_str()), Some("call_1"));
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `agy acp` lists only its modes while it can't reach Google, and a session begun then is on
+    /// no model, every prompt ending "plan model not specified" until it's set on one: once the
+    /// agent lists its models again, the next prompt goes on the model the session was asked to
+    /// start on, and a switch asked meanwhile isn't refused for want of a list.
+    #[test]
+    fn a_session_begun_while_its_agent_listed_no_models_is_set_on_one_once_it_does() {
+        init(|_| {});
+        let dir = store::test_dir("acp-no-models");
+        let modes = json!({ "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }, { "value": "plan" }] });
+        let listed = |level: &str| {
+            json!([
+                { "id": "model", "category": "model", "currentValue": "gemini-4-neon", "options": [{ "value": "gemini-4-neon" }, { "value": "gemini-4-carbon" }] },
+                { "id": "thought_level", "category": "thought_level", "currentValue": level, "options": [{ "value": "high" }, { "value": "xhigh" }] },
+                modes,
+            ])
+        };
+        let offline = json!([modes]);
+        std::fs::write(dir.join("offline"), offline.to_string()).unwrap();
+        std::fs::write(dir.join("high"), listed("high").to_string()).unwrap();
+        std::fs::write(dir.join("xhigh"), listed("xhigh").to_string()).unwrap();
+        let answer = |file: &str| format!(r#"echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":$(cat '{}')}}}}""#, dir.join(file).display());
+        let script = [
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in"#.to_string(),
+            // It lists its models once it can reach Google: here, once there's a file saying so.
+            format!(r#"*'"configId":"mode"'*) if [ -f '{}' ]; then {}; else {}; fi;;"#, dir.join("online").display(), answer("high"), answer("offline")),
+            format!(r#"*'"configId":"thought_level"'*'"value":"xhigh"'*) {};;"#, answer("xhigh")),
+            r#"*'"method":"session/prompt"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}";; esac; done"#.to_string(),
+        ]
+        .join(" ");
+        let account = "test-adapter-no-models";
+        let key = key_of(Harness::Antigravity, account, "s1");
+        let ag = stand_in(account, &script, &dir);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+        let said = || {
+            heard(&dir)
+                .iter()
+                .map(|l| {
+                    let v: Value = serde_json::from_str(l).unwrap();
+                    let p = &v["params"];
+                    let what = [&p["configId"], &p["value"], &p["prompt"][0]["text"]].iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ");
+                    format!("{} {what}", v["method"].as_str().unwrap_or(""))
+                })
+                .collect::<Vec<_>>()
+        };
+
+        // Started while it lists none, the session can't be set on the model asked for, as `start`
+        // finds before it remembers that model for later.
+        let options = tune(&ag, "s1", &json!({ "configOptions": offline }), Some("gemini-4-neon-xhigh"), None).unwrap();
+        assert!(lists_no_model(&options));
+        assert_eq!(said(), ["session/set_config_option mode default"]);
+        assert!(can_set_model(&options, "gemini-4-carbon"), "a switch waits to be tried");
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, options, unset_model: Some("gemini-4-neon-xhigh".into()), ..Default::default() });
+
+        // Still listing none, the prompt goes as it is, and its agent says why it can't run.
+        assert_eq!(send(&a, &key, "First").unwrap(), "Sent.");
+        wait_until("the first turn to end", 10, || !state().sessions[&key].running);
+        assert_eq!(said()[1..], ["session/set_config_option mode default", "session/prompt First"]);
+        assert_eq!(state().sessions[&key].unset_model.as_deref(), Some("gemini-4-neon-xhigh"));
+
+        // Listing them again, the next prompt goes on the model asked for, and the one after as it is.
+        std::fs::write(dir.join("online"), "").unwrap();
+        assert_eq!(send(&a, &key, "Second").unwrap(), "Sent.");
+        wait_until("the second turn to end", 10, || !state().sessions[&key].running);
+        assert_eq!(send(&a, &key, "Third").unwrap(), "Sent.");
+        wait_until("the third turn to end", 10, || !state().sessions[&key].running);
+        assert_eq!(said()[3..], ["session/set_config_option mode default", "session/set_config_option thought_level xhigh", "session/prompt Second", "session/prompt Third"]);
+        let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
+        overlay(&mut s, 0);
+        assert_eq!(s.model.as_deref(), Some("gemini-4-neon-xhigh"));
+        assert_eq!(state().sessions[&key].unset_model, None);
 
         state().sessions.remove(&key);
         state().agents.remove(account);
