@@ -1,8 +1,8 @@
 ---
 paths:
-  - "src-tauri/src/acp.rs"
-  - "src-tauri/src/acp/**"
-  - "src-tauri/src/rpc.rs"
+  - "src-tauri/crates/engine/src/acp.rs"
+  - "src-tauri/crates/engine/src/acp/**"
+  - "src-tauri/crates/sys/src/rpc.rs"
 ---
 
 # Agent Client Protocol

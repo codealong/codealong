@@ -1,9 +1,9 @@
 ---
 paths:
-  - "src-tauri/src/skills.rs"
-  - "src-tauri/src/install.rs"
-  - "src-tauri/src/*/skills.rs"
-  - "src-tauri/src/claude/builtin.rs"
+  - "src-tauri/crates/engine/src/skills.rs"
+  - "src-tauri/crates/engine/src/install.rs"
+  - "src-tauri/crates/engine/src/*/skills.rs"
+  - "src-tauri/crates/engine/src/claude/builtin.rs"
   - "src/skills.ts"
   - "src/ui/SlashList.tsx"
   - "plugin/**"

@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src-tauri/src/opencode.rs"
+  - "src-tauri/crates/engine/src/opencode.rs"
 ---
 
 # OpenCode

@@ -3,7 +3,7 @@ paths:
   - "src-tauri/src/panel.rs"
   - "src-tauri/src/os/windows/**"
   - "src-tauri/src/bar.rs"
-  - "src-tauri/src/barfeed.rs"
+  - "src-tauri/crates/engine/src/barfeed.rs"
   - "src-tauri/src/peek.rs"
   - "src-tauri/src/kept.rs"
   - "src-tauri/src/quick.rs"

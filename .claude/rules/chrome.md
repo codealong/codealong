@@ -1,8 +1,8 @@
 ---
 paths:
-  - "src-tauri/src/chrome.rs"
-  - "src-tauri/src/chrometabs.rs"
-  - "src-tauri/src/previews.rs"
+  - "src-tauri/crates/engine/src/chrome.rs"
+  - "src-tauri/crates/engine/src/chrometabs.rs"
+  - "src-tauri/crates/engine/src/previews.rs"
 ---
 
 # Chrome

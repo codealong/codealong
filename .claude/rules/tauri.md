@@ -2,7 +2,7 @@
 paths:
   - "src-tauri/src/lib.rs"
   - "src-tauri/src/front.rs"
-  - "src-tauri/src/procs.rs"
+  - "src-tauri/crates/sys/src/procs.rs"
   - "src-tauri/capabilities/**"
   - "src-tauri/tauri*.json"
 ---

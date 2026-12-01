@@ -1,7 +1,9 @@
 ---
 paths:
   - "src-tauri/src/**/windows.rs"
+  - "src-tauri/crates/*/src/**/windows.rs"
   - "src-tauri/src/os/**"
+  - "src-tauri/crates/sys/src/os/**"
   - "scripts/windows-vm.sh"
   - "scripts/windows-check.sh"
   - "scripts/windows/**"

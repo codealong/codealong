@@ -1,15 +1,15 @@
 ---
 paths:
-  - "src-tauri/src/claude/mod.rs"
-  - "src-tauri/src/claude/registry.rs"
-  - "src-tauri/src/claude/shells.rs"
-  - "src-tauri/src/claude/usage.rs"
-  - "src-tauri/src/claude/signin.rs"
-  - "src-tauri/src/claude/mcp.rs"
-  - "src-tauri/src/claude/seed.rs"
-  - "src-tauri/src/claude/training.rs"
-  - "src-tauri/src/claude/app.rs"
-  - "src-tauri/src/claude/applog.rs"
+  - "src-tauri/crates/engine/src/claude/mod.rs"
+  - "src-tauri/crates/engine/src/claude/registry.rs"
+  - "src-tauri/crates/engine/src/claude/shells.rs"
+  - "src-tauri/crates/engine/src/claude/usage.rs"
+  - "src-tauri/crates/engine/src/claude/signin.rs"
+  - "src-tauri/crates/engine/src/claude/mcp.rs"
+  - "src-tauri/crates/engine/src/claude/seed.rs"
+  - "src-tauri/crates/engine/src/claude/training.rs"
+  - "src-tauri/crates/engine/src/claude/app.rs"
+  - "src-tauri/crates/engine/src/claude/applog.rs"
 ---
 
 # Claude Code and the Claude app

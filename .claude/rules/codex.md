@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src-tauri/src/codex/**"
+  - "src-tauri/crates/engine/src/codex/**"
 ---
 
 # Codex

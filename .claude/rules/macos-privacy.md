@@ -1,7 +1,7 @@
 ---
 paths:
-  - "src-tauri/src/held.rs"
-  - "src-tauri/src/repos.rs"
+  - "src-tauri/crates/engine/src/held.rs"
+  - "src-tauri/crates/engine/src/repos.rs"
   - "scripts/check-release.sh"
   - "scripts/within.sh"
 ---

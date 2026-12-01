@@ -1,7 +1,7 @@
 ---
 paths:
-  - "src-tauri/src/perf.rs"
-  - "src-tauri/src/throttle.rs"
+  - "src-tauri/crates/engine/src/perf.rs"
+  - "src-tauri/crates/sys/src/throttle.rs"
   - "src/perf.ts"
   - "src/reuse.ts"
   - "src/ui/memoRow.ts"

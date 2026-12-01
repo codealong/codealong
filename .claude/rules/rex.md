@@ -1,7 +1,7 @@
 ---
 paths:
-  - "src-tauri/src/launch/rex.rs"
-  - "src-tauri/src/launch/stage.rs"
+  - "src-tauri/crates/engine/src/launch/rex.rs"
+  - "src-tauri/crates/engine/src/launch/stage.rs"
 ---
 
 # Rex

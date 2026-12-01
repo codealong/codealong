@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src-tauri/src/snapshot.rs"
+  - "src-tauri/crates/engine/src/snapshot.rs"
 ---
 
 # `--snapshot`: the engine without a window

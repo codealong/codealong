@@ -1,6 +1,6 @@
 ---
 paths:
-  - "src-tauri/src/aside/"
+  - "src-tauri/crates/engine/src/aside/**"
 ---
 
 # Aside

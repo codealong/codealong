@@ -1,9 +1,9 @@
 ---
 paths:
-  - "src-tauri/src/claude/conversation.rs"
-  - "src-tauri/src/transcript.rs"
-  - "src-tauri/src/attachments.rs"
-  - "src-tauri/src/prlinks.rs"
+  - "src-tauri/crates/engine/src/claude/conversation.rs"
+  - "src-tauri/crates/engine/src/transcript.rs"
+  - "src-tauri/crates/engine/src/attachments.rs"
+  - "src-tauri/crates/engine/src/prlinks.rs"
 ---
 
 # Claude Code's conversations

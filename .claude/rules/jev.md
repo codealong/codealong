@@ -1,12 +1,12 @@
 ---
 paths:
-  - "src-tauri/src/jev.rs"
-  - "src-tauri/src/decisions.rs"
-  - "src-tauri/src/decisions/*.rs"
-  - "src-tauri/src/route.rs"
-  - "src-tauri/src/todojev.rs"
-  - "src-tauri/src/insights.rs"
-  - "src-tauri/src/stance.rs"
+  - "src-tauri/crates/engine/src/jev.rs"
+  - "src-tauri/crates/engine/src/decisions.rs"
+  - "src-tauri/crates/engine/src/decisions/*.rs"
+  - "src-tauri/crates/engine/src/route.rs"
+  - "src-tauri/crates/engine/src/todojev.rs"
+  - "src-tauri/crates/engine/src/insights.rs"
+  - "src-tauri/crates/engine/src/stance.rs"
 ---
 
 # TypeSafe, and the other decision models

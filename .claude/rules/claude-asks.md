@@ -1,12 +1,12 @@
 ---
 paths:
-  - "src-tauri/src/claude/asks.rs"
-  - "src-tauri/src/claude/questions.rs"
-  - "src-tauri/src/claude/mode.rs"
-  - "src-tauri/src/claude/live.rs"
-  - "src-tauri/src/claude/dialog.rs"
-  - "src-tauri/src/claude/exiting.rs"
-  - "src-tauri/src/claude/teardown.rs"
+  - "src-tauri/crates/engine/src/claude/asks.rs"
+  - "src-tauri/crates/engine/src/claude/questions.rs"
+  - "src-tauri/crates/engine/src/claude/mode.rs"
+  - "src-tauri/crates/engine/src/claude/live.rs"
+  - "src-tauri/crates/engine/src/claude/dialog.rs"
+  - "src-tauri/crates/engine/src/claude/exiting.rs"
+  - "src-tauri/crates/engine/src/claude/teardown.rs"
 ---
 
 # What a Claude Code session asks you
