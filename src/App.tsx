@@ -25,19 +25,11 @@ import { prRefOf } from './prLinks';
 import { archiveAhead, reviewAhead, seenAhead } from './ahead';
 import { usePins } from './pins';
 import { tryAgain } from './review';
-import { itemPrimaryHolds, statusSection, todoAgent, todoPrompt, useTodoStore, type TodoItem, type TodoSort } from './todos';
-import type { Lane, Pr, PrItem, ScheduleItem, Session, TeamFile, Theme, Todo } from './types';
+import { itemPrimaryHolds, statusSection, todoAgent, todoPrompt, useTodoStore, type TodoItem } from './todos';
+import type { Lane, Pr, PrItem, ScheduleItem, Session, Theme, Todo } from './types';
 import { useKeptSessions } from './kept';
 import { shortOf, type DeviceFilter } from './devices';
-import { NEW_PROJECT, SettingsDialog } from './ui/SettingsDialog';
-import { CleanUpDialog } from './ui/CleanUpDialog';
-import { CloseIdleDialog } from './ui/CloseIdleDialog';
-import { CloseStaleDialog } from './ui/CloseStaleDialog';
-import { SetupDialog } from './ui/SetupDialog';
-import { UsageDialog } from './ui/UsageDialog';
-import { PreviewDialog } from './ui/PreviewBits';
-import { RenameDialog } from './ui/RenameDialog';
-import { SnoozeDialog } from './ui/SnoozeDialog';
+import { NEW_PROJECT } from './ui/SettingsDialog';
 import { useMergeDone } from './ui/MergeDone';
 import { focusAtEnd } from './ui/focusTrap';
 import { useDoneHelpers } from './ui/DoneHelpers';
@@ -48,23 +40,21 @@ import { useLogo } from './logo';
 import { useGlass } from './glass';
 import { usePrLinks } from './ui/PrLink';
 import { reviewedWords } from './prDraft';
-import { inPrTab, PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrGroupBy, type PrRowItem, type PrSort, type PrTab } from './ui/PrsView';
-import { Resizer, usePanelWidth } from './ui/Resizer';
-import { compassTitle, freeScopes, orchestratorOn, startOrchestrator } from './orchestrators';
-import { StartOrchestratorDialog } from './ui/StartOrchestrator';
-import { headItem, OrchestratorButton, SESSION_GROUPS, SESSION_ROWS, SESSION_SORTS, SessionsBar, SessionsView, STARTED_PLACES, type SessionItem, type SessionSort, type StartedPlace } from './ui/SessionsView';
-import { groupsOf, type ListGroupBy, type RepoName } from './groups';
+import { inPrTab, PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './ui/PrsView';
+import { Resizer } from './ui/Resizer';
+import { compassTitle, freeScopes } from './orchestrators';
+import { headItem, OrchestratorButton, SessionsBar, SessionsView, type SessionItem } from './ui/SessionsView';
+import { groupsOf, type RepoName } from './groups';
 import { groupFoldsHolding, orderedGroupKeys, sessionGroupFoldsHolding, useGroupPrefs } from './groupPrefs';
-import { byWords, FilterChips, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting, type RowLines } from './ui/ListBar';
+import { byWords, FilterChips, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting } from './ui/ListBar';
 import { TODO_GROUPS, TODO_ROWS, TODO_SORTS, TodoComposer, TodoView } from './ui/TodoView';
-import { ScheduleDialog } from './ui/ScheduleDialog';
 import { HarnessSchedulePanel, SchedulePanel } from './ui/SchedulePanel';
 import { startingMenu } from './ui/StartingPanel';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './ui/SchedulesView';
-import { scheduleOf, scheduleProject, type ScheduleSort } from './schedules';
+import { scheduleOf, scheduleProject } from './schedules';
 import { KanbanView } from './ui/KanbanView';
 import { applyKanbanDrop, boardOrderWith, columnWith, kanbanCardId, kanbanStep, orderedIds, type KanbanActs } from './kanban';
-import { CanvasHost, type CanvasMode } from './ui/CanvasHost';
+import { CanvasHost } from './ui/CanvasHost';
 import { entitiesOf, homeLane, refId, type OnBoard, type RefItem, type RefKind } from './canvas/model';
 import { useCanvas } from './canvas/useCanvas';
 import { columnsOf, holdsOf, newBoardId, takesAll } from './boards/model';
@@ -72,8 +62,7 @@ import { columnOf } from './boards/rules';
 import { useBoardAsks } from './boards/useBoardAsks';
 import { useBoardEdits } from './boards/useBoardEdits';
 import { useBoards } from './boards/useBoards';
-import { BoardBar, BoardPanelToggle, type BoardBarLayout, type BoardLayout } from './ui/BoardBar';
-import { BoardDialog, ColumnDialog } from './ui/BoardDialog';
+import { BoardBar, BoardPanelToggle, type BoardBarLayout } from './ui/BoardBar';
 import { BoardEmpty } from './ui/BoardEmpty';
 import { ThemeSwitch, useTheme } from './ui/ThemeSwitch';
 import { Reading } from './ui/Tip';
@@ -85,18 +74,18 @@ import { checkedSays, untilChecked } from './ui/Updates';
 import { newSavedId, sameView, savedViewMenu, type SavedView, type ViewState } from './savedViews';
 import { useNow } from './ui/useNow';
 import { errorText } from './report';
-import { askWords, type SnoozeAsk } from './snooze';
+import type { SnoozeAsk } from './snooze';
 import { useBoardHistory } from './useBoardHistory';
 import { inOrder, queueKinds } from './queue';
 import { SESSION_READS, shownSession as queueShown, useWaitingQueue } from './useWaitingQueue';
 import { useViewQueues } from './useViewQueues';
 import { openWhere, where } from './open';
-import { asText, flag, oneOf, readStored, strings, useStored } from './stored';
 import { useBoard } from './useBoard';
 import { useDeviceLanes, useDevices, useObserve } from './useDevices';
 import { useTextSearch } from './useTextSearch';
 import { useLatest } from './latest';
 import { reorderKey, useMainKeys } from './mainKeys';
+import { HISTORY_KEY, useMainPrefs, WINDOW_PROJECT } from './mainPrefs';
 import { accountActsOf } from './accountActs';
 import { cardActsOf } from './canvas/cardActs';
 import type { SelectionBatch, SelectionControl } from './canvas/selection';
@@ -104,7 +93,7 @@ import { laneCanOf, sessionCanOf, type MainHas, type MovingSession } from './mai
 import { helperActsOf } from './mainHelpers';
 import { panelKindOf, panelMaxed, selectedRow, shownSessionOf } from './mainSelection';
 import { viewGroupActs, type GroupsHas } from './mainGroups';
-import { AGES, FIND_IN, READING, VIEWS, VIEWS_SANS_BOARDS, type Age, type View } from './mainViews';
+import { AGES, FIND_IN, READING, VIEWS, type Age, type View } from './mainViews';
 import { ageAppliesIn, listFiltersOf, pickNamesOf, sideBoardsOf, sideFacetsOf, sideFiltersOf, sideStatusesOf, sideViewsOf, viewSuggestionOf, type FiltersOn } from './sideLists';
 import { useBarPlace } from './useBarPlace';
 import { useListFind } from './useListFind';
@@ -122,14 +111,13 @@ import { useShownTerminal } from './useShownTerminal';
 import { useZoomReload } from './useZoomReload';
 import { useTodoView } from './useTodoView';
 import { MainBar } from './ui/MainBar';
+import { MainDialogs } from './ui/MainDialogs';
 import { canvasBatchKeys, canvasPanelKind, canvasPicked, MainPanel, type Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { Toasts, useToasts } from './ui/Toasts';
 import { NewSessionPanel } from './ui/NewSession';
-import { ListenHost } from './ui/Listening';
 import { MeetingOffered } from './ui/Meeting';
-import { MeetingsDialog } from './ui/Meetings';
-import { ageListingChain, ageListingPr, chainOf, currentProject, facetsIn, facetsOn, labelPick, onlyPick, prInDone, revealing, unarchived, scheduleSessions, sessionItemOf, sessionItemsOf, togglePick, toggleShown, projectsOf, type FacetId, type Facets } from './boardLists';
+import { ageListingChain, ageListingPr, chainOf, currentProject, facetsIn, facetsOn, labelPick, onlyPick, prInDone, revealing, unarchived, scheduleSessions, sessionItemOf, sessionItemsOf, togglePick, projectsOf, type FacetId, type Facets } from './boardLists';
 import { canvasLabelOptions, cardMatches, columnShown, type KanbanColumn } from './boardKanban';
 import { useBoardLists } from './useBoardLists';
 import { activeSessionRows, groupOfRow, sectionOfRow, useSectionFolds } from './sectionFolds';
@@ -138,52 +126,6 @@ import { bare, keysIn } from './platform';
 import { useKeysShown } from './keysShown';
 import { useToolDisplaySync } from './toolDisplay';
 
-/** No worktrees yet, as one list, so Settings doesn't see a new one on every render. */
-const NO_LANES: Lane[] = [];
-const NO_TEAM_FILES: TeamFile[] = [];
-
-declare global {
-  interface Window {
-    /** Set on a project's own window before the page loads. */
-    __CODEALONG_PROJECT__?: string;
-  }
-}
-
-/** The project this window was opened for; null in the main window. */
-const WINDOW_PROJECT = typeof window !== 'undefined' ? (window.__CODEALONG_PROJECT__ ?? null) : null;
-const PROJECT_KEY = 'codealong.project';
-const VIEW_KEY = 'codealong.view';
-const BOARD_LAYOUT_KEY = 'codealong.boardLayout';
-/** Whether boards were on (`[experimental] boards`) when the window last had the board. */
-const BOARDS_ON_KEY = 'codealong.boardsOn';
-const AGE_KEY = 'codealong.age';
-const SESSION_SORT_KEY = 'codealong.sessionSort';
-const SESSION_ROWS_KEY = 'codealong.sessionRows';
-const SESSION_GROUP_KEY = 'codealong.sessionGroup';
-const SESSION_STARTED_KEY = 'codealong.sessionStarted';
-const PR_GROUP_KEY = 'codealong.prGroup';
-const TODO_GROUP_KEY = 'codealong.todoGroup';
-const PR_ROWS_KEY = 'codealong.prRows';
-const PR_SORT_KEY = 'codealong.prSort';
-const PR_TAB_KEY = 'codealong.prTab';
-const TODO_SORT_KEY = 'codealong.todoSort';
-const TODO_ROWS_KEY = 'codealong.todoRows';
-const SCHEDULE_SORT_KEY = 'codealong.scheduleSort';
-const SCHEDULE_GROUP_KEY = 'codealong.scheduleGroup';
-const SCHEDULE_ROWS_KEY = 'codealong.scheduleRows';
-const SIDEBAR_WIDTH_KEY = 'codealong.sidebarWidth';
-const SIDEBAR_COLLAPSED_KEY = 'codealong.sidebarCollapsed';
-const BOARD_PANEL_HIDDEN_KEY = 'codealong.boardPanelHidden';
-const INSPECTOR_WIDTH_KEY = 'codealong.inspectorWidth';
-const PR_PANEL_WIDTH_KEY = 'codealong.prPanelWidth';
-const TODO_PANEL_WIDTH_KEY = 'codealong.todoPanelWidth';
-const SESSION_PANEL_WIDTH_KEY = 'codealong.sessionPanelWidth';
-const SCHEDULE_PANEL_WIDTH_KEY = 'codealong.schedulePanelWidth';
-const SESSION_PANEL_MAX_KEY = 'codealong.sessionPanelMax';
-const PR_PANEL_MAX_KEY = 'codealong.prPanelMax';
-const HELPERS_SHOWN_KEY = 'codealong.helpersShown';
-// Each window has its own way back.
-const HISTORY_KEY = WINDOW_PROJECT ? `codealong.sessionHistory:${WINDOW_PROJECT}` : 'codealong.sessionHistory';
 const NO_PICKS: readonly string[] = [];
 /** How long Sessions waits for a moved session's copy to be listed before letting it go: the
  *  minute its card on the desktop waits too (lib.rs `move_session`). */
@@ -202,23 +144,6 @@ function domId(r: { key: string }): string {
   return domIdOf(r.key);
 }
 
-// How each remembered choice is read back: one of the ids it can be, else the default. A window
-// left on the Worktrees view, which Sessions grouped by worktree took the place of, opens on
-// Sessions, grouped by worktree until you pick otherwise (`sessionGroup`).
-const VIEW_STORED = oneOf(VIEWS.map((v) => v.id));
-const LAYOUT_STORED = oneOf<BoardLayout>(['kanban', 'canvas']);
-const CANVAS_MODE_STORED = oneOf<CanvasMode>(['board', 'working-set']);
-const AGE_STORED = oneOf(AGES.map((a) => a.id));
-const SORT_STORED = oneOf(SESSION_SORTS.map((o) => o.id));
-const PR_SORT_STORED = oneOf(PR_SORTS.map((o) => o.id));
-const PR_TAB_STORED = oneOf(PR_TABS.map((o) => o.id));
-const TODO_SORT_STORED = oneOf(TODO_SORTS.map((o) => o.id));
-const SCHEDULE_SORT_STORED = oneOf(SCHEDULE_SORTS.map((o) => o.id));
-const ROWS_STORED = oneOf(SESSION_ROWS.map((o) => o.id));
-const GROUP_STORED = oneOf(SESSION_GROUPS.map((o) => o.id));
-const PR_GROUP_STORED = oneOf(PR_GROUPS.map((o) => o.id));
-const STARTED_STORED = oneOf(STARTED_PLACES.map((o) => o.id));
-
 /** A dragged panel width for the grid's style; left out, the panel takes its default from the CSS. */
 const widthVar = (width: number | null) => (width == null ? undefined : `${width}px`);
 
@@ -231,8 +156,73 @@ export function App() {
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>([]);
   const deviceLanes = useDeviceLanes(devices, ahead);
   useObserve(engineBoard, devices);
-  // A project window keeps its choice to itself; the main window's is remembered.
-  const [project, setProject] = useStored(WINDOW_PROJECT ? null : PROJECT_KEY, asText, WINDOW_PROJECT);
+  const {
+    project,
+    setProject,
+    setView,
+    boardsOn,
+    views,
+    view,
+    lastLayout,
+    canvasMode,
+    setCanvasMode,
+    age,
+    setAge,
+    sidebarWidth,
+    setSidebarWidth,
+    inspectorWidth,
+    setInspectorWidth,
+    prPanelWidth,
+    setPrPanelWidth,
+    todoPanelWidth,
+    setTodoPanelWidth,
+    sessionPanelWidth,
+    setSessionPanelWidth,
+    schedulePanelWidth,
+    setSchedulePanelWidth,
+    sideCollapsed,
+    toggleSidebar,
+    boardPanelHidden,
+    setBoardPanelHidden,
+    panelMax,
+    setPanelMax,
+    togglePanelMax,
+    prPanelMax,
+    setPrPanelMax,
+    togglePrPanelMax,
+    helpersShown,
+    setHelpersShownList,
+    toggleHelpers,
+    sessionSort,
+    setSessionSort,
+    sessionStarted,
+    setSessionStarted,
+    leftOnWorktrees,
+    sessionGroup,
+    setSessionGroup,
+    prGroup,
+    setPrGroup,
+    todoGroup,
+    setTodoGroup,
+    scheduleGroup,
+    setScheduleGroup,
+    prSort,
+    setPrSort,
+    prTab,
+    setPrTab,
+    todoSort,
+    setTodoSort,
+    scheduleSort,
+    setScheduleSort,
+    sessionLines,
+    setSessionLines,
+    prLines,
+    setPrLines,
+    todoLines,
+    setTodoLines,
+    scheduleLines,
+    setScheduleLines,
+  } = useMainPrefs(board ? !!board.experimental?.boards : null);
   const [bayFilter, setBayFilter] = useState<readonly Filter[]>([]);
   // What else the sidebar narrows a view to: agents and labels in Sessions, repos and labels in PRs,
   // labels in Todo and Kanban (boardLists.ts `Facets`). Each view keeps its own while another shows.
@@ -246,55 +236,11 @@ export function App() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   // The session shown in Sessions as you moved it (menus.ts `moving`) until its copy takes its place.
   const [moving, setMoving] = useState<MovingSession | null>(null);
-  const [storedView, setView] = useStored<View>(VIEW_KEY, VIEW_STORED, 'sessions');
-  // Boards are an experiment, off until Settings › Experimental turns them on: till then the
-  // Board view isn't among the views, its keys go nowhere, and one remembered from when they were
-  // on shows Sessions. Until the board comes they're as the window last saw them, so it opens as
-  // it was left, with no Board coming or going in the sidebar as the board comes.
-  const boardsSaid = board ? !!board.experimental?.boards : null;
-  const [boardsSeen, setBoardsSeen] = useStored(BOARDS_ON_KEY, flag, false);
-  useEffect(() => {
-    if (boardsSaid !== null) setBoardsSeen(boardsSaid);
-  }, [boardsSaid, setBoardsSeen]);
-  const boardsOn = boardsSaid ?? boardsSeen;
-  const views = boardsOn ? VIEWS : VIEWS_SANS_BOARDS;
-  const view: View = views.some((v) => v.id === storedView) ? storedView : 'sessions';
-  // The Board view's layout the sidebar's Board goes back to: the last one shown, defaulting to Map.
-  const [lastLayout, setLastLayout] = useStored<BoardLayout>(BOARD_LAYOUT_KEY, LAYOUT_STORED, 'canvas');
-  useEffect(() => {
-    if (view === 'kanban' || view === 'canvas') setLastLayout(view);
-  }, [view, setLastLayout]);
-  const [age, setAge] = useStored<Age>(AGE_KEY, AGE_STORED, 'all');
-  // Panel widths as you last dragged them. The PR panel has its own: it starts out wider.
-  const [sidebarWidth, setSidebarWidth] = usePanelWidth(SIDEBAR_WIDTH_KEY);
-  // The sidebar folds to a rail of the views and devices (⌃⌘S), and stays as you left it. It
-  // starts folded: the list gets the room, and the filters are a click away.
-  const [sideCollapsed, setSideCollapsed] = useStored(SIDEBAR_COLLAPSED_KEY, flag, true);
-  const toggleSidebar = useCallback(() => setSideCollapsed((c) => !c), [setSideCollapsed]);
-  const [boardPanelHidden, setBoardPanelHidden] = useStored(BOARD_PANEL_HIDDEN_KEY, flag, false);
-  // A session's panel in Sessions can take the whole window (⇧⌘F), for working through sessions one
-  // after another with the list out of the way; it stays as you left it.
-  const [panelMax, setPanelMax] = useStored(SESSION_PANEL_MAX_KEY, flag, false);
-  const togglePanelMax = useCallback(() => setPanelMax((m) => !m), [setPanelMax]);
-  // A PR's panel in PRs can too, for reading its description and its diffs at the window's width;
-  // apart from the session's, since each view is used for its own.
-  const [prPanelMax, setPrPanelMax] = useStored(PR_PANEL_MAX_KEY, flag, false);
-  const togglePrPanelMax = useCallback(() => setPrPanelMax((m) => !m), [setPrPanelMax]);
   const [savedViews, keepSaved] = useSavedViews();
-  const [inspectorWidth, setInspectorWidth] = usePanelWidth(INSPECTOR_WIDTH_KEY);
-  const [prPanelWidth, setPrPanelWidth] = usePanelWidth(PR_PANEL_WIDTH_KEY);
-  const [todoPanelWidth, setTodoPanelWidth] = usePanelWidth(TODO_PANEL_WIDTH_KEY);
-  const [sessionPanelWidth, setSessionPanelWidth] = usePanelWidth(SESSION_PANEL_WIDTH_KEY);
-  const [schedulePanelWidth, setSchedulePanelWidth] = usePanelWidth(SCHEDULE_PANEL_WIDTH_KEY);
   const sectionFolds = useSectionFolds(!!query);
   const groupPrefs = useGroupPrefs(!!query);
   const { showArchived, setShowArchived, unfold: unfoldSection } = sectionFolds;
   const [pendingUnfold, setPendingUnfold] = useState<string | null>(null);
-  // The sessions whose finished helpers Sessions lists under them too, as their chip's
-  // double-click left them; remembered across launches.
-  const [helpersShownList, setHelpersShownList] = useStored(HELPERS_SHOWN_KEY, strings, [] as string[]);
-  const helpersShown = useMemo(() => new Set(helpersShownList), [helpersShownList]);
-  const toggleHelpers = useCallback((key: string) => setHelpersShownList((prev) => toggleShown(prev, key)), [setHelpersShownList]);
   const [showDonePrs, setShowDonePrs] = useState(false);
   // What went wrong with something you did here, what's under way, and the ways back (Toasts.tsx),
   // said in the usage bar.
@@ -421,32 +367,11 @@ export function App() {
   const sessionPins = usePins(board?.pinned, setPinned, setToast);
   const lanePins = usePins(board?.pinnedWorktrees, setPinnedWorktrees, setToast);
   const prPins = usePins(board?.pinnedPrs, setPinnedPrs, setToast);
-  // How Sessions orders the sessions that aren't pinned: by status, or the newest start first.
-  const [sessionSort, setSessionSort] = useStored<SessionSort>(SESSION_SORT_KEY, SORT_STORED, 'status');
-  // Whether Sessions lists a session another one's agent started under that one, or on its own.
-  const [sessionStarted, setSessionStarted] = useStored<StartedPlace>(SESSION_STARTED_KEY, STARTED_STORED, 'apart');
-  // Whether Sessions, PRs and Todo group by worktree or by repo, each as you left it, and each
-  // one's groups opened past their fold, until the window closes (groups.ts).
-  const [leftOnWorktrees] = useState(() => readStored(VIEW_KEY, asText, '') === 'worktrees');
-  const [sessionGroup, setSessionGroup] = useStored<ListGroupBy>(SESSION_GROUP_KEY, GROUP_STORED, leftOnWorktrees ? 'worktree' : 'none');
-  const [prGroup, setPrGroup] = useStored<PrGroupBy>(PR_GROUP_KEY, PR_GROUP_STORED, 'none');
-  const [todoGroup, setTodoGroup] = useStored<ListGroupBy>(TODO_GROUP_KEY, GROUP_STORED, 'none');
+  // Each view's groups opened past their fold, until the window closes (groups.ts).
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [openPrGroups, setOpenPrGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [openTodoGroups, setOpenTodoGroups] = useState<ReadonlySet<string>>(() => new Set());
-  const [scheduleGroup, setScheduleGroup] = useStored<ListGroupBy>(SCHEDULE_GROUP_KEY, GROUP_STORED, 'none');
   const [openScheduleGroups, setOpenScheduleGroups] = useState<ReadonlySet<string>>(() => new Set());
-  // How PRs and Todo order what isn't pinned or done: by status, or the newest opened or added first.
-  const [prSort, setPrSort] = useStored<PrSort>(PR_SORT_KEY, PR_SORT_STORED, 'status');
-  const [prTab, setPrTab] = useStored<PrTab>(PR_TAB_KEY, PR_TAB_STORED, 'all');
-  const [todoSort, setTodoSort] = useStored<TodoSort>(TODO_SORT_KEY, TODO_SORT_STORED, 'status');
-  // How Schedules orders the ones Codealong keeps: the next run soonest first, until you pick otherwise.
-  const [scheduleSort, setScheduleSort] = useStored<ScheduleSort>(SCHEDULE_SORT_KEY, SCHEDULE_SORT_STORED, 'next');
-  // How much each row says in Sessions, PRs and Todo, each as you left it: two lines, or one.
-  const [sessionLines, setSessionLines] = useStored<RowLines>(SESSION_ROWS_KEY, ROWS_STORED, 'one');
-  const [prLines, setPrLines] = useStored<RowLines>(PR_ROWS_KEY, ROWS_STORED, 'one');
-  const [todoLines, setTodoLines] = useStored<RowLines>(TODO_ROWS_KEY, ROWS_STORED, 'one');
-  const [scheduleLines, setScheduleLines] = useStored<RowLines>(SCHEDULE_ROWS_KEY, ROWS_STORED, 'one');
 
   // The age filter: worktrees and sessions active since the cutoff. Pinned worktrees always
   // show on the board and in the sidebar, and pinned sessions in Sessions.
@@ -627,7 +552,6 @@ export function App() {
   const canvasKeys = useRef<(e: KeyboardEvent) => boolean>(() => false);
   // Whether the canvas is drawn. CanvasView gives the window its keys while it is, and they go with
   // it: a board deleted, or a project with none, leaves no keys behind to act on a canvas that's gone.
-  const [canvasMode, setCanvasMode] = useStored<CanvasMode>('codealong:canvas-mode', CANVAS_MODE_STORED, 'working-set');
   const canvasShown = view === 'canvas' && !!board && !loading && !!shownBoard && (canvasMode === 'working-set' || !!canvas.doc);
   useEffect(() => {
     if (!canvasShown) canvasKeys.current = () => false;
@@ -2312,78 +2236,55 @@ export function App() {
           </>
         }
       />
-      {settings && (
-        <SettingsDialog
-          section={settings.section}
-          onSection={(section) => setSettings({ section, focus: null })}
-          focus={settings.focus}
-          usage={board?.usage ?? []}
-          training={board?.training}
-          mcp={board?.mcp}
-          signIns={board?.signIns}
-          apps={board?.apps ?? { terminal: 'Terminal', editor: 'Editor' }}
-          theme={theme}
-          onPickTheme={pickTheme}
-          now={now}
-          onClose={closeSettings}
-          onOpenConfig={editConfig}
-          lanes={board?.lanes ?? NO_LANES}
-          teamFiles={board?.teamFiles ?? NO_TEAM_FILES}
-        />
-      )}
-      {closeIdle && <CloseIdleDialog onClose={() => setCloseIdle(false)} onDone={setToast} />}
-      {orchestratorAsk && (
-        <StartOrchestratorDialog
-          scopes={orchestratorAsk.scopes}
-          others={(board?.schedules ?? []).filter((i) => orchestratorOn(i) && i.orchestrates?.project).map((i) => i.orchestrates?.project ?? '')}
-          onStart={(project) => startOrchestrator(project)}
-          onClose={() => setOrchestratorAsk(null)}
-        />
-      )}
-      {closeStale && <CloseStaleDialog onClose={() => setCloseStale(false)} onDone={setToast} />}
-      {setup && <SetupDialog onClose={() => setSetup(false)} onDone={setToast} onSettings={(section) => openSettings(section)} now={now} />}
-      {usageOf && board && (
-        <UsageDialog
-          board={board}
-          account={usageOf.account}
-          now={now}
-          onClose={() => setUsageOf(null)}
-          onShowSession={(key) => {
-            const lane = board.lanes.find((l) => !l.device && l.sessions.some((s) => s.key === key));
-            if (!lane) return;
-            setUsageOf(null);
-            reveal.current({ kind: 'session', laneId: lane.id, key });
-          }}
-          onAccounts={(account) => {
-            setUsageOf(null);
-            openSettings('accounts', account ?? null);
-          }}
-        />
-      )}
-      {previewLane && <PreviewDialog lane={previewLane} onClose={() => setPreviewFor(null)} />}
-      {cleaning && <CleanUpDialog lanes={cleaning} onClose={() => setCleaning(null)} onDone={setToast} />}
-      {renamed && <RenameDialog lane={renamed.lane} session={renamed.session} onClose={() => setRenaming(null)} onFailed={setToast} />}
-      {snoozing && <SnoozeDialog ask={snoozing} what={askWords(snoozing, (key) => homeOf([...(board?.lanes ?? []), ...deviceLanes], key)?.session.title)} onClose={() => setSnoozing(null)} onFailed={setToast} />}
-      {mergingDone.dialog}
-      {askingHelpers.dialog}
-      {scheduleEdit && board && <ScheduleDialog schedule={scheduleEdit} board={board} devices={devices} now={now} onClose={() => setScheduleEdit(null)} onSaved={setScheduleId} />}
-      {boardEdit && <BoardDialog board={boardEdit.board} project={current} onSave={saveBoard} onClose={() => setBoardEdit(null)} {...ruleChoices} />}
-      {columnEdit && <ColumnDialog column={columnEdit.column} onSave={saveColumn} onClose={() => setColumnEdit(null)} {...ruleChoices} />}
-      {meetingsOpen && (
-        <MeetingsDialog
-          onClose={() => setMeetingsOpen(false)}
-          onListen={(meeting) => {
-            setMeetingsOpen(false);
-            void showQuick({ listen: true, meeting, project: projectNow.current, opener: windowLabel() });
-          }}
-          onShowSession={(key) => {
-            const home = homeOf(board?.lanes ?? [], key);
-            if (home) reveal.current({ kind: 'session', laneId: home.lane.id, key });
-            return home !== null;
-          }}
-        />
-      )}
-      <ListenHost here />
+      <MainDialogs
+        board={board}
+        deviceLanes={deviceLanes}
+        devices={devices}
+        current={current}
+        projectNow={projectNow}
+        theme={theme}
+        now={now}
+        settings={settings}
+        setSettings={setSettings}
+        openSettings={openSettings}
+        closeSettings={closeSettings}
+        editConfig={editConfig}
+        pickTheme={pickTheme}
+        closeIdle={closeIdle}
+        setCloseIdle={setCloseIdle}
+        orchestratorAsk={orchestratorAsk}
+        setOrchestratorAsk={setOrchestratorAsk}
+        closeStale={closeStale}
+        setCloseStale={setCloseStale}
+        setup={setup}
+        setSetup={setSetup}
+        usageOf={usageOf}
+        setUsageOf={setUsageOf}
+        previewLane={previewLane}
+        setPreviewFor={setPreviewFor}
+        cleaning={cleaning}
+        setCleaning={setCleaning}
+        renamed={renamed}
+        setRenaming={setRenaming}
+        snoozing={snoozing}
+        setSnoozing={setSnoozing}
+        mergingDialog={mergingDone.dialog}
+        helpersDialog={askingHelpers.dialog}
+        scheduleEdit={scheduleEdit}
+        setScheduleEdit={setScheduleEdit}
+        setScheduleId={setScheduleId}
+        boardEdit={boardEdit}
+        setBoardEdit={setBoardEdit}
+        saveBoard={saveBoard}
+        columnEdit={columnEdit}
+        setColumnEdit={setColumnEdit}
+        saveColumn={saveColumn}
+        ruleChoices={ruleChoices}
+        meetingsOpen={meetingsOpen}
+        setMeetingsOpen={setMeetingsOpen}
+        reveal={reveal}
+        setToast={setToast}
+      />
     </div>
   );
   const projectIcons = useMemo(() => projectIconMap(projects), [projects]);
