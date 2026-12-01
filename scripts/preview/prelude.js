@@ -192,6 +192,18 @@
     el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y, screenX: x, screenY: y }));
     return { x: x, y: y };
   };
+  // What a drag across everything in `el` would select, and ⌘C copy: Chrome's selection leaves
+  // out what can't be selected, as most of a window can't (base.css). It's let go after.
+  window.selectedIn = function (el) {
+    var range = document.createRange();
+    range.selectNodeContents(el);
+    var selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    var text = selection.toString();
+    selection.removeAllRanges();
+    return text;
+  };
 
   // Native menus aren't drawn, but the page makes and "shows" them: a right-click runs to the
   // end, and the menu it asked for is the last one made.

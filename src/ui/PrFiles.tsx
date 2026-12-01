@@ -28,7 +28,7 @@
 // row; a right-click gives those and the file at its first change (menus.ts `prFileMenu`), and a
 // line's number after opens the file at that line, in the worktree that holds the PR.
 
-import { forwardRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { forwardRef, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { filterPressed, findsAt } from '../findKeys';
 import { useLatest } from '../latest';
@@ -174,9 +174,17 @@ function Patch({ path, text, words, seek, view, onLine }: { path: string; text: 
       <span className="ca-patch-none" />
     );
   const split = view.layout === 'split';
+  // Split, a selection keeps to the side it begins on (PrFiles.css), so what's copied is that
+  // side's code rather than both sides' lines in turn. It's an attribute on the box, which React
+  // leaves alone when the diff renders again.
+  const from = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const half = e.target instanceof Element ? e.target.closest('.ca-patch-half') : null;
+    if (half) e.currentTarget.dataset.from = half.previousElementSibling ? 'after' : 'before';
+    else delete e.currentTarget.dataset.from;
+  };
   return (
     <>
-      <div className={cx('ca-patch', split ? 'is-split' : 'is-unified', (split || view.wrap) && 'is-wrap')} ref={box}>
+      <div className={cx('ca-patch', split ? 'is-split' : 'is-unified', (split || view.wrap) && 'is-wrap')} ref={box} onMouseDown={split ? from : undefined}>
         {split
           ? splitRows(shown).map((r, i) =>
               r.kind === 'pair' ? (

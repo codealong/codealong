@@ -1,7 +1,12 @@
 /* Markdown as the conversation renders it (Markdown.tsx): headings, lists, quotes, code, tables,
    links. */
 
-/* Markdown from agents (Markdown.tsx). */
+/* Markdown from agents (Markdown.tsx). It's something to read, wherever it shows (a reply, a
+   review's comments, a meeting's notes), so its words can be selected and copied. */
+.ca-md {
+  -webkit-user-select: text;
+  user-select: text;
+}
 .ca-md > * {
   margin: 0 0 8px;
 }

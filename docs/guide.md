@@ -2121,7 +2121,10 @@ files it changes, which the file count goes to and which stays under the tabs as
 narrows them to the paths holding every word
 typed, `-word` leaving some out, then lists the files whose changes mention the words, which are
 marked in the paths and diffs; ↑ ↓ and ⏎ open one, Escape clears it, ⌥⌘F in the PR's panel or card
-comes back to it); and Reviews, your review first (see *Your review*), then everyone's.
+comes back to it); and Reviews, your review first (see *Your review*), then everyone's. What
+they have to read (the description, a diff's code, what everyone wrote and the lines it's on) can
+be selected and copied as a page's words can, a diff's numbers and signs left out, and side by side
+only the side the selection began on.
 
 Everyone on the PR is listed once under Reviews and comments: whoever has something still open
 first, then whoever wrote or reviewed last, so an answer shows above what it answers whoever wrote
@@ -4615,7 +4618,7 @@ to pick where its session starts and what it makes of what it hears. Either work
 meeting's time, before its offer or after you passed on it; Codealong hears from the moment you
 start, so one taken before it begins is heard from then, which the dialog says. One being heard
 has *Its notes* for its notes so far. And the ones that were taken, the latest first, the one picked with its notes or its
-transcript, *Copy notes* or *Copy transcript* to put the one shown on the clipboard as its file
+transcript, which can be selected, *Copy notes* or *Copy transcript* to put the one shown on the clipboard as its file
 has it, *Its session* to go to the session that took it, and *Show in Finder* for its folder.
 A meeting a session was asked to listen to (Listen… in its menu) is listed with them once something
 was heard, named for its session: its files stay in its listening's own folder in `listenings/`,

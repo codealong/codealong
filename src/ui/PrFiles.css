@@ -266,7 +266,9 @@
    (`display: contents`), each cell taking its line's tint. Unified, a line's numbers before and
    after, its sign, its text; its long lines scroll sideways with the whole diff, or wrap. Split,
    the line before and the line after side by side, a line down the middle, a side with no line
-   there hatched; its lines always wrap, each in its half. */
+   there hatched; its lines always wrap, each in its half. Its code can be selected and copied,
+   without the numbers and signs; split, only the side the selection began on
+   (PrFiles.tsx `Patch`). */
 .ca-patch {
   display: grid;
   margin: 2px 0 8px;
@@ -276,6 +278,8 @@
   background: var(--surface-sunken);
   font: var(--type-code-block);
   color: var(--ink-2);
+  -webkit-user-select: text;
+  user-select: text;
 }
 .ca-patch.is-unified {
   grid-template-columns: auto auto auto minmax(max-content, 1fr);
@@ -299,6 +303,7 @@
   font: inherit;
   font-variant-numeric: tabular-nums;
   text-align: right;
+  -webkit-user-select: none;
   user-select: none;
 }
 /* A line's number after opens the file there, in the worktree that holds the PR. */
@@ -317,6 +322,7 @@
   width: 1ch;
   padding: 0 6px 0 4px;
   color: var(--ink-3);
+  -webkit-user-select: none;
   user-select: none;
 }
 .ca-patch-code {
@@ -366,6 +372,11 @@
 }
 .ca-patch-half + .ca-patch-half > :first-child {
   box-shadow: inset 1px 0 0 var(--line);
+}
+.ca-patch.is-split[data-from='after'] .ca-patch-half:first-child,
+.ca-patch.is-split[data-from='before'] .ca-patch-half + .ca-patch-half {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* How diffs are drawn, beside the filter: small switches of icons, as the Sessions bar has. */
