@@ -488,7 +488,6 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
       'src/api.ts': 2600,
       'src/boardLists.ts': 1500,
       'src/menus.ts': 2000,
-      'src/ui/Bar.tsx': 1300,
       'src/ui/Quick.tsx': 2500,
       'src/ui/SessionReply.tsx': 2000,
       'src/ui/SessionThread.tsx': 1600,
