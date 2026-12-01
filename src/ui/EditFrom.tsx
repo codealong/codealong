@@ -6,7 +6,7 @@
 // The session itself carries on as it was, and the files stay as they are: only the conversation
 // goes back.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLatest } from '../latest';
 import { REPLY_CHORDS } from '../menus';
 import { chordPressed, cmd, keysIn } from '../platform';
@@ -41,8 +41,9 @@ export function EditDialog({ session: s, prompt, onEdit, onClose }: EditDialogPr
   const full = withAttachments(text, attached);
   const box = useRef<HTMLTextAreaElement>(null);
   // At the end of what you wrote, to go on from there: WebKit puts the caret at the start of a box
-  // focused for the first time (primitives.tsx `BoxText`).
-  useEffect(() => {
+  // focused for the first time (primitives.tsx `BoxText`). Synchronous at commit (`useLayoutEffect`)
+  // so focus is already in the box before passive effects (`useFocusTrap`) or paint.
+  useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
     el.focus();
