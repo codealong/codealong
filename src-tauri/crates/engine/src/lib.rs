@@ -9,6 +9,7 @@
 // here ensures checkouts sharing CARGO_TARGET_DIR rebuild cleanly when another checkout built last.
 const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
+pub use codealong_model::{config_types, zoom_scale};
 pub use codealong_peer::{api, net as irohnet, proto as peerproto};
 pub use codealong_sys::{carryon, geometry, http, jsonedit, os, procs, rpc, store, tailer, throttle, util, APP_VERSION};
 pub use codealong_terminals as terminals;
@@ -45,7 +46,6 @@ pub mod cli;
 mod clones;
 pub mod codex;
 pub mod config;
-pub mod config_types;
 mod cursor;
 mod cycle;
 mod decisions;
@@ -152,4 +152,3 @@ mod usage;
 pub mod views;
 pub mod windowfeed;
 mod worktree;
-pub mod zoom_scale;

@@ -25,7 +25,11 @@ use ts_rs::{Config as TsConfig, TypeVisitor, TS};
 use crate::model;
 
 /// The files the board's model is in.
-const FILES: [(&str, &str); 2] = [("peer/src/model.rs", include_str!("../peer/src/model.rs")), ("crates/engine/src/model.rs", include_str!("../crates/engine/src/model.rs"))];
+const FILES: [(&str, &str); 3] = [
+    ("peer/src/model.rs", include_str!("../peer/src/model.rs")),
+    ("crates/model/src/core.rs", include_str!("../crates/model/src/core.rs")),
+    ("crates/engine/src/model.rs", include_str!("../crates/engine/src/model.rs")),
+];
 
 /// Generated TypeScript definitions for every Rust wire type and its transitive dependencies.
 const WIRE_FILE: &str = "../src/testing/generated/wire.ts";
