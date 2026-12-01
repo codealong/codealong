@@ -870,6 +870,10 @@ pub fn aside_session(account: &AccountCfg, row: &crate::aside::db::SessionRow, d
         .as_deref()
         .map(|pid| SessionOrigin { key: Session::key_for(harness, &account.name, pid), how: OriginHow::Started })
         .or_else(|| row.branched_from.as_deref().map(|bid| SessionOrigin { key: Session::key_for(harness, &account.name, bid), how: OriginHow::Fork }));
+    let helper = row
+        .parent_id
+        .as_deref()
+        .map(|pid| Helper { parent: Some(Session::key_for(harness, &account.name, pid)), pr: None, report: false, yours: false });
     let last_prompt_at = row.last_prompt_at.unwrap_or(row.created_at);
     let status_since = match status {
         Status::Working => row.run_started_at.or(row.last_prompt_at).or(Some(row.updated_at)),
@@ -901,6 +905,7 @@ pub fn aside_session(account: &AccountCfg, row: &crate::aside::db::SessionRow, d
         turn_ended: (!running).then(|| row.last_finished_at.or(row.last_aborted_at)).flatten(),
         excerpt,
         origin,
+        helper,
         model: row.model.clone(),
         effort: row.effort.clone(),
         context: row.context.map(|(used, window)| ContextUse { used, window: Some(window) }),
@@ -1981,10 +1986,12 @@ mod tests {
         let question = SessionRow { suspension: Some(Suspension { kind: SuspensionKind::Question, label: "Work or Personal?".into() }), ..running.clone() };
         let q = aside_session(&a, &question, true, 0, NOW);
         assert_eq!((q.status, q.need(), q.excerpt.as_deref()), (Status::Needs, Some(Need::Question), Some("Asks you · Work or Personal?")));
-        // Parent and branch lineage map to Started / Fork origins.
+        // Parent and branch lineage map to Started (as a helper) / Fork origins.
         let child = aside_session(&a, &SessionRow { parent_id: Some("parent1".into()), ..base.clone() }, true, NOW, NOW);
         assert_eq!(child.origin, Some(SessionOrigin { key: "aside:aside:parent1".into(), how: OriginHow::Started }));
+        assert_eq!(child.helper, Some(Helper { parent: Some("aside:aside:parent1".into()), pr: None, report: false, yours: false }));
         let fork = aside_session(&a, &SessionRow { branched_from: Some("orig1".into()), ..base }, true, NOW, NOW);
         assert_eq!(fork.origin, Some(SessionOrigin { key: "aside:aside:orig1".into(), how: OriginHow::Fork }));
+        assert_eq!(fork.helper, None);
     }
 }

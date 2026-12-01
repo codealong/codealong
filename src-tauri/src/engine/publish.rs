@@ -51,20 +51,25 @@ impl Engine {
         }
     }
 
-    /// Writes down where headless runs came from once they've outlived their process
-    /// (`origins::ended_runs`), as `with_run_origins` found it while they ran. The board shows
+    /// Writes down where headless runs and inferred helper sessions came from once they've
+    /// outlived their process (`origins::ended_runs`, `origins::ended_helpers`). The board shows
     /// those origins already, so it isn't composed again.
     fn keep_run_origins(&self, board: &Board) {
+        let store = origins::current();
         // Let go before the file's written: another thread may be composing a board.
         let runs = {
             let found = self.run_origins.lock().unwrap_or_else(|e| e.into_inner());
-            if found.is_empty() {
-                return;
-            }
-            origins::ended_runs(board, &found, &origins::current())
+            if found.is_empty() { Vec::new() } else { origins::ended_runs(board, &found, &store) }
         };
         if !runs.is_empty() {
             origins::record_runs(&runs);
+        }
+        let helpers = {
+            let found = self.helper_origins.lock().unwrap_or_else(|e| e.into_inner());
+            if found.is_empty() { Vec::new() } else { origins::ended_helpers(board, &found, &store) }
+        };
+        if !helpers.is_empty() {
+            origins::record_helpers(&helpers);
         }
     }
 

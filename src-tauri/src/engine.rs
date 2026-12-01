@@ -197,6 +197,8 @@ pub enum Msg {
     /// Session key → the Chrome tabs its records show it drove, their profiles looked up, and
     /// Chrome's profiles (chrometabs.rs).
     ChromeUse(HashMap<String, chrometabs::Use>, Vec<chrome::Profile>),
+    /// Calling session key → Aside session IDs found in its records (aside/child.rs).
+    AsideLinks(HashMap<String, Vec<String>>),
     /// The profile folder a session's Chrome tabs are in, looked up for the tab group it had
     /// then, and Chrome's profiles.
     ChromeProfile(String, Option<i64>, Option<String>, Vec<chrome::Profile>),
@@ -497,11 +499,16 @@ struct Engine {
     logs_read: HashSet<PathBuf>,
     /// Session key → the Chrome tabs its records show it drove (chrometabs.rs).
     chrome_use: HashMap<String, chrometabs::Use>,
+    /// Calling session key → Aside session IDs referenced by its records (aside/child.rs).
+    aside_links: HashMap<String, Vec<String>>,
     /// A headless run's key → the session that started it (`with_run_origins`), found while its
     /// process runs and kept after, while it's on the board, and written to origins.json once
     /// its process has ended (`keep_run_origins`). Learned as the board is composed, which only
     /// reads the engine, so behind a lock.
     run_origins: Mutex<HashMap<String, String>>,
+    /// An Aside session's key → the coding session that started it (`aside::child::link`), kept
+    /// across ticks after the `aside` CLI process exits and written to origins.json when idle.
+    helper_origins: Mutex<HashMap<String, String>>,
     /// Chrome's profiles, as of the last lookup of a session's.
     chrome_profiles: Vec<chrome::Profile>,
     /// Session key → the tab group its profile was last looked up for, and when.
@@ -676,7 +683,9 @@ impl Engine {
             artifacts: HashMap::new(),
             logs_read: HashSet::new(),
             chrome_use: HashMap::new(),
+            aside_links: HashMap::new(),
             run_origins: Mutex::default(),
+            helper_origins: Mutex::default(),
             chrome_profiles: Vec::new(),
             chrome_lookups: HashMap::new(),
             pr_store: prlinks::LinkStore::default(),
@@ -981,6 +990,7 @@ impl Engine {
                     self.mark_dirty("artifacts scan");
                 }
                 Ok(Msg::ChromeUse(found, profiles)) => self.take_chrome_use(found, profiles),
+                Ok(Msg::AsideLinks(found)) => self.take_aside_links(found),
                 Ok(Msg::ChromeProfile(key, group, dir, profiles)) => {
                     self.chrome_profiles = profiles;
                     if let Some(u) = self.chrome_use.get_mut(&key).filter(|u| u.group == group) {

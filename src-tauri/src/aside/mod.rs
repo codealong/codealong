@@ -3,11 +3,13 @@
 //! a WAL-mode SQLite database (`state.db`) and JSONL transcripts (`sessions/<date>_<id>/messages.jsonl`).
 //! See `.claude/rules/aside.md`.
 
+pub mod child;
 pub mod db;
 pub mod transcript;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
@@ -21,6 +23,33 @@ use crate::util::{file_name, home, mtime_ms};
 
 pub const APP_BUNDLE_ID: &str = "at.studio.AsideBrowser";
 pub const CLI: &str = "aside";
+/// How long a completed ephemeral CLI session stays visible in memory after Aside purges it
+/// from `state.db` (matches `board::TASK_ENDED_SHOWN_MS`).
+pub const EPHEMERAL_KEEP_MS: i64 = 10 * 60 * 1000;
+
+/// Cached turns for recently purged ephemeral Aside sessions so opening one in the panel during
+/// the 10-minute retention window still shows its prompt and final answer.
+fn retained_turns_store() -> &'static Mutex<HashMap<String, (Vec<db::TurnRow>, i64)>> {
+    static STORE: OnceLock<Mutex<HashMap<String, (Vec<db::TurnRow>, i64)>>> = OnceLock::new();
+    STORE.get_or_init(Mutex::default)
+}
+
+pub(crate) fn retained_turns(key: &str) -> Vec<db::TurnRow> {
+    retained_turns_store().lock().unwrap_or_else(|e| e.into_inner()).get(key).map(|(t, _)| t.clone()).unwrap_or_default()
+}
+
+fn keep_retained_turns(key: String, turns: Vec<db::TurnRow>, vanished_at: i64) {
+    if turns.is_empty() {
+        return;
+    }
+    let mut store = retained_turns_store().lock().unwrap_or_else(|e| e.into_inner());
+    store.insert(key, (turns, vanished_at));
+}
+
+fn prune_retained_turns(now: i64) {
+    let mut store = retained_turns_store().lock().unwrap_or_else(|e| e.into_inner());
+    store.retain(|_, (_, at)| now - *at < EPHEMERAL_KEEP_MS);
+}
 
 pub struct Aside;
 
@@ -235,11 +264,11 @@ impl crate::harness::Adapter for Aside {
     }
 
     fn conversation(&self, ctx: &Ctx, session: &Session, before: Option<u64>, limit: usize) -> Result<Page> {
-        transcript::page(&ctx.account.home_path(), &session.id, before, limit)
+        transcript::page(&ctx.account.home_path(), &session.key, &session.id, before, limit)
     }
 
     fn conversation_after(&self, ctx: &Ctx, session: &Session, after: u64) -> Result<Page> {
-        transcript::newer(&ctx.account.home_path(), &session.id, after)
+        transcript::newer(&ctx.account.home_path(), &session.key, &session.id, after)
     }
 
     fn targets(&self, s: &Session, o: &Opens) -> Vec<Target> {
@@ -287,34 +316,104 @@ impl crate::harness::Adapter for Aside {
     }
 }
 
+/// A completed ephemeral CLI session kept in memory briefly after Aside purges it from `state.db`.
+#[derive(Debug, Clone)]
+struct Retained {
+    row: db::SessionRow,
+    vanished_at: i64,
+}
+
 /// Aside's sessions for the board (`harness::Reader`): `state.db` rows per account, enriched with
-/// the latest tool call from `messages.jsonl` when a session is running.
+/// the latest tool call from `messages.jsonl` when a session is running, plus a 10-minute
+/// in-memory summary of recently purged ephemeral CLI sessions.
 pub struct Reader {
     sessions: HashMap<String, Vec<db::SessionRow>>,
+    retained: HashMap<String, Vec<Retained>>,
+    live_turns: HashMap<String, Vec<db::TurnRow>>,
     daemon_alive: bool,
     marks: DatabaseMarks,
 }
 
 impl Reader {
     fn new() -> Reader {
-        Reader { sessions: HashMap::new(), daemon_alive: false, marks: DatabaseMarks::default() }
+        Reader { sessions: HashMap::new(), retained: HashMap::new(), live_turns: HashMap::new(), daemon_alive: false, marks: DatabaseMarks::default() }
     }
 
-    fn read_account(a: &AccountCfg, look: &Look) -> Vec<db::SessionRow> {
+    fn read_account(&mut self, a: &AccountCfg, look: &Look) -> Vec<db::SessionRow> {
         let home = a.home_path();
         let mut rows = db::read_sessions(&home, look.since, &look.seen.pinned_ids("aside", &a.name));
         for r in &mut rows {
             if r.status == "running" {
                 r.last_tool = transcript::find(&home, &r.id).and_then(|p| transcript::last_tool(&p));
             }
+            if r.ephemeral {
+                let key = Session::key_for(Harness::Aside, &a.name, &r.id);
+                let turns = db::read_turns(&home, &r.id);
+                if !turns.is_empty() {
+                    self.live_turns.insert(key, turns);
+                }
+            }
         }
         rows
     }
 
+    fn fallback_turns(row: &db::SessionRow) -> Vec<db::TurnRow> {
+        let Some(prompt) = row.first_prompt.clone().or_else(|| row.last_prompt.clone()) else { return Vec::new() };
+        vec![db::TurnRow {
+            id: 1,
+            user_message: prompt,
+            final_assistant_message: row.last_text_tail.clone().or_else(|| row.last_text.clone()),
+            started_at: row.last_prompt_at.unwrap_or(row.created_at),
+            finished_at: row.last_finished_at.or(Some(row.updated_at)),
+            aborted_at: row.last_aborted_at,
+            abort_reason: row.last_abort_reason.clone(),
+        }]
+    }
+
+    fn retain_purged(&mut self, account: &str, prev: Vec<db::SessionRow>, fresh: &[db::SessionRow], since: i64, now: i64) {
+        let live_ids: HashSet<&str> = fresh.iter().map(|r| r.id.as_str()).collect();
+        let kept = self.retained.entry(account.to_string()).or_default();
+        kept.retain(|r| !live_ids.contains(r.row.id.as_str()) && now - r.vanished_at < EPHEMERAL_KEEP_MS);
+        for mut row in prev {
+            let key = Session::key_for(Harness::Aside, account, &row.id);
+            if live_ids.contains(row.id.as_str()) {
+                continue;
+            }
+            let cached_turns = self.live_turns.remove(&key);
+            if !row.ephemeral || row.archived_at.is_some() || row.updated_at < since || kept.iter().any(|k| k.row.id == row.id) {
+                continue;
+            }
+            row.status = "idle".to_string();
+            row.suspension = None;
+            row.last_tool = None;
+            row.last_finished_at = row.last_finished_at.or(Some(now));
+            row.updated_at = row.updated_at.max(now);
+            let turns = cached_turns.unwrap_or_else(|| Self::fallback_turns(&row));
+            keep_retained_turns(key, turns, now);
+            kept.push(Retained { row, vanished_at: now });
+        }
+        prune_retained_turns(now);
+    }
+
+    fn prune_retained(&mut self, now: i64) -> bool {
+        let mut changed = false;
+        for list in self.retained.values_mut() {
+            let before = list.len();
+            list.retain(|r| now - r.vanished_at < EPHEMERAL_KEEP_MS);
+            changed |= list.len() != before;
+        }
+        if changed {
+            prune_retained_turns(now);
+        }
+        changed
+    }
+
     fn reread(&mut self, a: &AccountCfg, look: &Look) -> bool {
-        let rows = Self::read_account(a, look);
-        let before: HashSet<&str> = self.sessions.get(&a.name).map(|v| v.iter().map(|r| r.id.as_str()).collect()).unwrap_or_default();
+        let rows = self.read_account(a, look);
+        let prev = self.sessions.remove(&a.name).unwrap_or_default();
+        let before: HashSet<&str> = prev.iter().map(|r| r.id.as_str()).collect();
         let added = rows.iter().any(|r| !before.contains(r.id.as_str()));
+        self.retain_purged(&a.name, prev, &rows, look.since, look.now);
         self.sessions.insert(a.name.clone(), rows);
         added
     }
@@ -327,8 +426,10 @@ impl crate::harness::Reader for Reader {
 
     fn scan(&mut self, accounts: &[AccountCfg], look: &Look) {
         self.sessions.clear();
+        self.retained.clear();
+        self.live_turns.clear();
         for a in accounts {
-            let rows = Self::read_account(a, look);
+            let rows = self.read_account(a, look);
             self.sessions.insert(a.name.clone(), rows);
         }
         self.daemon_alive = !accounts.is_empty() && daemon_running(look.ps.all());
@@ -355,6 +456,10 @@ impl crate::harness::Reader for Reader {
         Applied { dirty: true, added: self.reread(account, look), ..Applied::default() }
     }
 
+    fn tick(&mut self, _accounts: &[AccountCfg], look: &Look) -> Applied {
+        Applied { dirty: self.prune_retained(look.now), ..Applied::default() }
+    }
+
     fn processes(&mut self, accounts: &[AccountCfg], look: &Look) -> Applied {
         if accounts.is_empty() {
             return Applied::default();
@@ -366,7 +471,7 @@ impl crate::harness::Reader for Reader {
     }
 
     fn glance(&mut self, accounts: &[AccountCfg], look: &Look) -> Applied {
-        let mut out = Applied::default();
+        let mut out = Applied { dirty: self.prune_retained(look.now), ..Applied::default() };
         for a in accounts {
             if self.marks.changed(&a.name, &a.home_path().join("state.db")) {
                 out.added |= self.reread(a, look);
@@ -377,8 +482,17 @@ impl crate::harness::Reader for Reader {
     }
 
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
-        let rows = self.sessions.get(&account.name).map(Vec::as_slice).unwrap_or(&[]);
-        rows.iter()
+        let live = self.sessions.get(&account.name).map(Vec::as_slice).unwrap_or(&[]);
+        let live_ids: HashSet<&str> = live.iter().map(|r| r.id.as_str()).collect();
+        let kept = self
+            .retained
+            .get(&account.name)
+            .into_iter()
+            .flatten()
+            .filter(|r| !live_ids.contains(r.row.id.as_str()) && look.now - r.vanished_at < EPHEMERAL_KEEP_MS)
+            .map(|r| &r.row);
+        live.iter()
+            .chain(kept)
             .map(|r| {
                 let key = Session::key_for(Harness::Aside, &account.name, &r.id);
                 let mut s = crate::board::aside_session(account, r, self.daemon_alive, look.seen.seen_at(&key), look.now);
@@ -389,7 +503,13 @@ impl crate::harness::Reader for Reader {
     }
 
     fn cwds(&self) -> Vec<String> {
-        self.sessions.values().flatten().map(|r| r.cwd.clone()).filter(|c| !c.is_empty()).collect()
+        self.sessions
+            .values()
+            .flatten()
+            .chain(self.retained.values().flatten().map(|r| &r.row))
+            .map(|r| r.cwd.clone())
+            .filter(|c| !c.is_empty())
+            .collect()
     }
 
     fn logs(&self) -> Vec<(PathBuf, String)> {
@@ -475,5 +595,78 @@ mod tests {
         .unwrap();
         let extra = extra_account_dirs(&dir);
         assert_eq!(extra, vec![(root.join("u/1"), Some("aside-personal".into()))]);
+    }
+
+    #[test]
+    fn retains_purged_ephemeral_sessions_in_memory_for_ten_minutes() {
+        let dir = crate::fixtures::scratch("aside-ephemeral");
+        let conn = rusqlite::Connection::open(dir.join("state.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, workspace_path TEXT);
+             CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, branched_from TEXT,
+                title TEXT, trigger TEXT, status TEXT, model TEXT, permission_mode TEXT,
+                context_window TEXT, queued_messages TEXT, cwd TEXT, suspension TEXT,
+                tool_state TEXT, active_tab_target_id TEXT, browser_binding TEXT,
+                incognito INTEGER DEFAULT 0, ephemeral INTEGER DEFAULT 0,
+                read_at INTEGER, archived_at INTEGER, created_at INTEGER, updated_at INTEGER
+             );
+             CREATE TABLE session_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, user_message TEXT,
+                final_assistant_message TEXT, started_at INTEGER, finished_at INTEGER,
+                aborted_at INTEGER, abort_reason TEXT
+             );
+             CREATE TABLE session_tabs (id TEXT PRIMARY KEY, session_id TEXT, target_id TEXT, url TEXT, updated_at INTEGER);
+             INSERT INTO sessions VALUES (
+                'eph1234567890ab1', NULL, NULL, NULL, 'Check Stripe', '{\"type\":\"user\",\"source\":\"cli\"}', 'running',
+                '{}', 'guard', '{}', '[]', '/Users/me/.aside/u/0', NULL, '{}', NULL, NULL,
+                0, 1, 1796086600, NULL, 1796086590, 1796086605
+             );
+             INSERT INTO session_turns (session_id, user_message, final_assistant_message, started_at, finished_at)
+             VALUES ('eph1234567890ab1', 'Check Stripe charges', 'No failed charges.', 1796086590, 1796086605);",
+        )
+        .unwrap();
+
+        let acct = AccountCfg {
+            name: "aside".into(),
+            harness: "aside".into(),
+            home: dir.to_string_lossy().into_owned(),
+            command: Some("aside".into()),
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let seen = crate::state::SeenState::default();
+        let now = 1_796_086_610_000_i64;
+        let look = |t: i64| Look { seen: &seen, since: now - 3_600_000, now: t, ps: crate::procs::Listing::default() };
+
+        let mut reader = Reader::new();
+        crate::harness::Reader::scan(&mut reader, std::slice::from_ref(&acct), &look(now));
+        assert_eq!(crate::harness::Reader::sessions(&reader, &acct, &look(now)).len(), 1);
+
+        // Aside purges the ephemeral row from state.db.
+        conn.execute("DELETE FROM sessions WHERE id = 'eph1234567890ab1'", []).unwrap();
+        drop(conn);
+
+        let purged_at = now + 5_000;
+        reader.reread(&acct, &look(purged_at));
+        let kept = crate::harness::Reader::sessions(&reader, &acct, &look(purged_at + EPHEMERAL_KEEP_MS - 1_000));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, "eph1234567890ab1");
+        assert!(!kept[0].live, "purged ephemeral session is no longer running");
+        // Transcript still readable from retained turns cache.
+        let page = transcript::page(&dir, &kept[0].key, &kept[0].id, None, 20).unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.items[0].text, "Check Stripe charges");
+        assert_eq!(page.items[1].text, "No failed charges.");
+
+        // After 10 minutes, tick prunes it.
+        let expired = purged_at + EPHEMERAL_KEEP_MS;
+        assert!(crate::harness::Reader::tick(&mut reader, std::slice::from_ref(&acct), &look(expired)).dirty);
+        assert!(crate::harness::Reader::sessions(&reader, &acct, &look(expired)).is_empty());
     }
 }

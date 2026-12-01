@@ -48,12 +48,13 @@ pub fn id_from_path(path: &Path) -> Option<String> {
 }
 
 /// Reads a page of a session's conversation from `messages.jsonl`, falling back to `state.db`'s
-/// `session_turns` when no JSONL file is on disk.
-pub fn page(home: &Path, id: &str, before: Option<u64>, limit: usize) -> Result<Page> {
+/// `session_turns` or the in-memory retained cache (for recently purged ephemeral CLI helpers).
+pub fn page(home: &Path, key: &str, id: &str, before: Option<u64>, limit: usize) -> Result<Page> {
     if let Some(path) = find(home, id) {
         return file_page(&path, line_items, before, limit);
     }
     let turns = db::read_turns(home, id);
+    let turns = if turns.is_empty() { super::retained_turns(key) } else { turns };
     if turns.is_empty() {
         bail!("No transcript found for Aside session {id}.");
     }
@@ -61,11 +62,12 @@ pub fn page(home: &Path, id: &str, before: Option<u64>, limit: usize) -> Result<
 }
 
 /// Reads items written after `after`.
-pub fn newer(home: &Path, id: &str, after: u64) -> Result<Page> {
+pub fn newer(home: &Path, key: &str, id: &str, after: u64) -> Result<Page> {
     if let Some(path) = find(home, id) {
         return file_newer(&path, line_items, after);
     }
     let turns = db::read_turns(home, id);
+    let turns = if turns.is_empty() { super::retained_turns(key) } else { turns };
     let mut items = turns_items(&turns);
     let end = items.last().map(|i| i.cursor + 1).unwrap_or(0);
     items.retain(|i| i.cursor >= after);

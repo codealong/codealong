@@ -412,10 +412,20 @@ impl Store {
     /// already: a start that said which session it made knows better. Not `known`: the run's
     /// process said where it came from, not a start.
     fn note_runs(&mut self, runs: &[(String, String)], now: i64) -> bool {
+        self.note_started(runs, false, now)
+    }
+
+    /// Notes inferred helper sessions (e.g. an Aside CLI/MCP session started by another agent)
+    /// unless already noted in `origins.json`.
+    fn note_helpers(&mut self, helpers: &[(String, String)], now: i64) -> bool {
+        self.note_started(helpers, true, now)
+    }
+
+    fn note_started(&mut self, pairs: &[(String, String)], helper: bool, now: i64) -> bool {
         let mut changed = false;
-        for (key, from) in runs {
+        for (key, from) in pairs {
             if key != from && !key.is_empty() && !from.is_empty() && !self.sessions.contains_key(key) {
-                self.sessions.insert(key.clone(), Entry { from: from.clone(), how: OriginHow::Started, at: now, helper: false, report: false, known: false });
+                self.sessions.insert(key.clone(), Entry { from: from.clone(), how: OriginHow::Started, at: now, helper, report: false, known: false });
                 changed = true;
             }
         }
@@ -781,6 +791,26 @@ pub fn record_runs(runs: &[(String, String)]) {
     let now = crate::util::now_ms();
     if let Err(e) = change(|s| s.note_runs(runs, now)) {
         eprintln!("Couldn't note where headless runs came from: {e:#}");
+    }
+}
+
+/// Non-live helper sessions inferred from a caller's process or transcript (`aside::child::link`)
+/// that aren't persisted in `origins.json` yet, so links survive restarts when kept on disk.
+pub fn ended_helpers(board: &crate::model::Board, found: &HashMap<String, String>, store: &Store) -> Vec<(String, String)> {
+    board
+        .lanes
+        .iter()
+        .flat_map(|l| l.sessions.iter().filter(|s| s.visitor.is_none()))
+        .filter(|s| !s.live && !store.sessions.contains_key(&s.key))
+        .filter_map(|s| Some((s.key.clone(), found.get(&s.key)?.clone())))
+        .collect()
+}
+
+/// Persists inferred helper origins (`ended_helpers`) in one write.
+pub fn record_helpers(helpers: &[(String, String)]) {
+    let now = crate::util::now_ms();
+    if let Err(e) = change(|s| s.note_helpers(helpers, now)) {
+        eprintln!("Couldn't note where helper sessions came from: {e:#}");
     }
 }
 
@@ -1358,6 +1388,19 @@ mod tests {
         // What a start noted stays.
         assert!(!store.note_runs(&[("claude:claude:noted".to_string(), "claude:claude:boss".to_string())], 10));
         assert_eq!(store.helper_of("claude:claude:noted"), Some(("claude:claude:other", false)));
+
+        // Inferred helpers (e.g. Aside sessions started by a coding agent) persist with helper=true.
+        let mut h_board = Board::default();
+        h_board.lanes.push(crate::fixtures::lane("/r", vec![
+            Session { live: false, ..Session::new(crate::model::Harness::Aside, "aside", "a1") },
+            Session { live: true, ..Session::new(crate::model::Harness::Aside, "aside", "a2") },
+        ]));
+        let h_found = HashMap::from([("aside:aside:a1".into(), "claude:claude:boss".into()), ("aside:aside:a2".into(), "claude:claude:boss".into())]);
+        let helpers = ended_helpers(&h_board, &h_found, &store);
+        assert_eq!(helpers, vec![("aside:aside:a1".to_string(), "claude:claude:boss".to_string())]);
+        assert!(store.note_helpers(&helpers, 20));
+        assert_eq!(store.helper_of("aside:aside:a1"), Some(("claude:claude:boss", false)));
+        assert_eq!(store.origin_of("aside:aside:a1"), Some(SessionOrigin { key: "claude:claude:boss".into(), how: OriginHow::Started }));
     }
 
     #[test]

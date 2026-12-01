@@ -170,23 +170,34 @@ impl Engine {
 
     fn apply_origins(&self, mut sessions: Vec<Session>, store: &origins::Store) -> Vec<Session> {
         let reviewers = autoreview::reviewers(&self.reviews, &sessions);
-        if !store.sessions.is_empty() || !reviewers.is_empty() {
-            let keys: HashSet<String> = sessions.iter().map(|s| s.key.clone()).collect();
-            let moves = store.move_index();
-            for s in sessions.iter_mut() {
-                if s.origin.is_none() {
-                    s.origin = store.origin_of(&s.key);
+        let keys: HashSet<String> = sessions.iter().map(|s| s.key.clone()).collect();
+        let moves = store.move_index();
+        for s in sessions.iter_mut() {
+            if s.origin.is_none() {
+                s.origin = store.origin_of(&s.key);
+            }
+            if self.seen.is_own(&s.key) {
+                s.helper = None;
+                continue;
+            }
+            let parent = store.helper_of(&s.key).and_then(|(p, report)| {
+                let resolved = moves.follow(p, |k| keys.contains(k));
+                (resolved != s.key).then_some((resolved, report))
+            });
+            let from_store = board::helper_of(
+                parent.as_ref().map(|(p, r)| (p.as_str(), *r)),
+                |k| keys.contains(k),
+                reviewers.get(s.key.as_str()).copied(),
+            );
+            if from_store.is_some() {
+                s.helper = from_store;
+            } else if let Some(h) = s.helper.as_mut() {
+                // Keep a harness-recorded child helper (e.g. Aside `parent_id`) while its parent is on the board.
+                if h.parent.as_deref().is_some_and(|p| p == s.key || !keys.contains(p)) {
+                    h.parent = None;
                 }
-                if !self.seen.is_own(&s.key) {
-                    let parent = store.helper_of(&s.key).and_then(|(p, report)| {
-                        let resolved = moves.follow(p, |k| keys.contains(k));
-                        (resolved != s.key).then_some((resolved, report))
-                    });
-                    s.helper = board::helper_of(
-                        parent.as_ref().map(|(p, r)| (p.as_str(), *r)),
-                        |k| keys.contains(k),
-                        reviewers.get(s.key.as_str()).copied(),
-                    );
+                if h.parent.is_none() && h.pr.is_none() {
+                    s.helper = None;
                 }
             }
         }
@@ -408,7 +419,9 @@ impl Engine {
     fn laid_over(&self, built: Vec<Session>, now: i64, usage: &[Usage], sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>) -> Vec<Session> {
         let mut sessions = with_terminals(built);
         crate::worktree::attach_own(&mut sessions);
-        let sessions = self.with_origins(sessions);
+        let mut sessions = self.with_origins(sessions);
+        let ps = self.processes.as_deref().map_or(&[][..], |l| l.lines.as_slice());
+        crate::aside::child::link(&mut sessions, &self.cfg.accounts, ps, &self.aside_links, &self.seen, &self.helper_origins);
         let sessions = self.with_chatter(sessions, now);
         let sessions = self.with_run_origins(sessions);
         let sessions = self.with_chrome(sessions);
