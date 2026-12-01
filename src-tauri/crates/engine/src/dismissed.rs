@@ -138,6 +138,8 @@ pub fn undone(key: &str) {
 
 /// A session you left, for a list.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsLeft"))]
 #[serde(rename_all = "camelCase")]
 pub struct Left {
     pub at: i64,
@@ -158,6 +160,8 @@ pub struct Left {
 
 /// A session that's still open with work left undone, untouched for days.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsHanging"))]
 #[serde(rename_all = "camelCase")]
 pub struct Hanging {
     pub session: String,
@@ -171,6 +175,8 @@ pub struct Hanging {
 
 /// How sessions began and how you left them, over some days.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "AnalyticsOutcomes"))]
 #[serde(rename_all = "camelCase")]
 pub struct Outcomes {
     /// Sessions active in the days, by how each began (`Began::word`), an empty key for the ones

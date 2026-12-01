@@ -43,6 +43,8 @@ query($owner: String!, $name: String!, $number: Int!) {
 
 /// How a PR's commits go onto its base: GitHub's three ways.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MergeMethod"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Method {
     /// A merge commit.
@@ -74,6 +76,8 @@ impl Method {
 
 /// A commit's title and message, as GitHub would write them.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MergeCommitText"))]
 #[serde(rename_all = "camelCase")]
 pub struct CommitText {
     pub title: String,
@@ -82,6 +86,8 @@ pub struct CommitText {
 
 /// Auto-merge, while it's on: who turned it on and when, and how it'll merge.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MergeAutoMerge"))]
 #[serde(rename_all = "camelCase")]
 pub struct AutoMerge {
     pub method: Option<Method>,
@@ -91,6 +97,8 @@ pub struct AutoMerge {
 
 /// Its place in the merge queue.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MergeQueued"))]
 #[serde(rename_all = "camelCase")]
 pub struct Queued {
     pub position: Option<u64>,
@@ -100,6 +108,8 @@ pub struct Queued {
 
 /// What a PR's merge box offers you, and where the PR stands for it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "GhMergeBox"))]
 #[serde(rename_all = "camelCase")]
 pub struct MergeBox {
     /// The PR's node id, which every act names it by.
@@ -211,6 +221,8 @@ pub fn parse_box(json: &str) -> Result<MergeBox> {
 /// What a merge or auto-merge writes: the method, and for a merge commit or a squash the
 /// commit's title, message and email (None leaves each to GitHub).
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MergeCommit"))]
 #[serde(rename_all = "camelCase")]
 pub struct Commit {
     pub method: Method,
@@ -224,6 +236,8 @@ pub struct Commit {
 
 /// One thing the box does, as a window asks it.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MergeOp"))]
 #[serde(tag = "op", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum Op {
     /// Merges it now: past the rules too, for one who may.

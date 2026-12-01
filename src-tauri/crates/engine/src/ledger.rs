@@ -798,6 +798,8 @@ impl Spent {
 
 /// One day, local time.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TokenDay"))]
 #[serde(rename_all = "camelCase")]
 pub struct Day {
     /// `2026-10-12`.
@@ -811,6 +813,8 @@ pub struct Day {
 
 /// What an account paid in the report's days, by kind.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TokenPaid"))]
 #[serde(rename_all = "camelCase")]
 pub struct Paid {
     pub account: String,
@@ -829,6 +833,8 @@ pub struct Paid {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TokenReport"))]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub days: Vec<Day>,

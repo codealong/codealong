@@ -1,0 +1,161 @@
+// Todos, schedules, attachments, local file operations, and drag-and-drop.
+
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import type { TodoOp } from '../todos';
+import type { Attachment, Harness, HarnessSchedule, MarkdownRead, PathKind, Profile, ScheduleOp, ScheduleTimes, SentState, TodoSuggested } from '../types';
+import { appCall, serverCall, inPreview, inTauri } from './core';
+
+/** A change to a todo or the labels. Resolves with the time of the first board that shows it. */
+export async function todoOp(op: TodoOp): Promise<number> {
+  if (!inTauri) return 0;
+  return serverCall('todo_op', { op });
+}
+
+/** What Jev suggests for a todo being written: its project, labels and what it waits on. */
+export async function suggestTodo(id: string | null, title: string, description: string, project: string): Promise<TodoSuggested> {
+  if (!inTauri) throw new Error('Suggestions need the app.');
+  return serverCall('suggest_todo', { id, title, description, project });
+}
+
+/** Says a todo doesn't look done after all, until something linked to it moves on. */
+export async function dismissTodoHint(id: string): Promise<void> {
+  if (!inTauri) return;
+  await serverCall('dismiss_todo_hint', { id });
+}
+
+/** A change to the schedules: what it came to (the schedule saved). The board shows it once the
+ *  engine reads the file again. */
+export async function scheduleOp(op: ScheduleOp): Promise<unknown> {
+  if (!inTauri) return null;
+  return serverCall('schedule_op', { op });
+}
+
+/** The schedules the harnesses keep themselves (schedules/harnesses.rs), read as asked. */
+export async function harnessSchedules(): Promise<HarnessSchedule[]> {
+  if (!inTauri) return [];
+  return serverCall('harness_schedules');
+}
+
+/** Opens a schedule a harness keeps in its app, by the link it gave. */
+export async function openHarnessLink(harness: Harness, url: string): Promise<void> {
+  if (!inTauri) return;
+  await appCall('open_harness_link', { harness, url });
+}
+
+/** A schedule's time as it's being written: in words, its next few times, or why it can't be read. */
+export async function scheduleTimes(rule: string): Promise<ScheduleTimes> {
+  if (!inTauri) return { words: rule, next: [] };
+  return appCall<ScheduleTimes>('schedule_times', { rule });
+}
+
+/** Keeps a pasted or picked file and says how text refers to it. The bytes go as they are,
+ *  not as JSON, and the name in a header. */
+export async function saveAttachment(file: Blob, name: string): Promise<Attachment> {
+  if (!inTauri) throw new Error('Attachments need the app.');
+  return appCall<Attachment>('save_attachment', new Uint8Array(await file.arrayBuffer()), { headers: { 'x-name': encodeURIComponent(name) } });
+}
+
+/** Keeps a copy of a file dropped from the Finder. */
+export async function importAttachment(path: string): Promise<Attachment> {
+  if (!inTauri) throw new Error('Attachments need the app.');
+  return appCall<Attachment>('import_attachment', { path });
+}
+
+/** The text with each attachment as its full path, for pasting into an agent. */
+export async function expandAttachments(text: string): Promise<string> {
+  if (!inTauri) return text;
+  return appCall<string>('expand_attachments', { text });
+}
+
+/** Opens a kept attachment in the app that opens its kind (Preview for an image, say). */
+export async function openAttachment(path: string): Promise<void> {
+  if (!inTauri) return;
+  await appCall('open_attachment', { path });
+}
+
+/** Opens a file a conversation names, on this Mac, in the app that opens its kind; one opening
+ *  would run is shown in the Finder instead (launch.rs `open_file`). */
+export async function openFile(path: string): Promise<void> {
+  if (!inTauri) return;
+  await appCall('open_file', { path });
+}
+
+/** Shows a file a conversation names in the Finder, selected. */
+export async function revealFile(path: string): Promise<void> {
+  if (!inTauri) return;
+  await appCall('reveal_file', { path });
+}
+
+/** Opens a file a conversation names in your editor (`[apps] editor`), at `line` where it has one. */
+export async function editFile(path: string, line: number | null): Promise<void> {
+  if (!inTauri) return;
+  await appCall('edit_file', { path, line });
+}
+
+/** Your editor, as a file's menu names it in Open in. */
+export async function yourEditor(): Promise<Profile> {
+  if (!inTauri) return { id: 'cursor', name: 'Cursor' };
+  return appCall<Profile>('your_editor');
+}
+
+/** What each path is on this Mac, a file, a folder or nothing (launch.rs `path_kinds`). */
+export async function pathKinds(paths: string[]): Promise<(PathKind | null)[]> {
+  if (!inTauri) return paths.map(() => null);
+  return appCall<Array<PathKind | null>>('path_kinds', { paths });
+}
+
+/** Where a window loads a kept image from. One a session on another device refers to is that
+ *  device's (`from`, its short id), which the engine asks for when it isn't here too
+ *  (lib.rs `serve_image`); `again` counts the times it's asked anew after it didn't come, so
+ *  WebKit doesn't answer from its first try. A preview serves them from ./images. */
+export function imageUrl(name: string, from: string | null = null, again = 0): string {
+  if (!inTauri || inPreview) return `./images/${name}`;
+  return `codealong-image://localhost/${name}${from ? `?from=${encodeURIComponent(from)}${again ? `&again=${again}` : ''}` : ''}`;
+}
+
+/** What each file a session sent you is on this Mac (sentfiles.rs `states`), each only looked up. */
+export async function sentFiles(paths: string[]): Promise<SentState[]> {
+  if (!inTauri) return paths.map(() => 'here');
+  return appCall<SentState[]>('sent_files', { paths });
+}
+
+/** Reads a local Markdown file for an in-app preview (sentfiles.rs `read_markdown`), waiting for
+ *  `asked` when macOS asks permission for its folder. */
+export async function readMarkdown(path: string, asked = false): Promise<MarkdownRead> {
+  if (!inTauri) return { kind: 'text', text: '' };
+  return appCall<MarkdownRead>('read_markdown', { path, asked });
+}
+
+/** Where a window loads a picture, film or recording a session sent you, to show it in place
+ *  (sentfiles.rs): its full path, as one piece, in the form the platform's webview takes. `at` is
+ *  the call that sent it: an agent often sends a file again once it's changed it, and a later
+ *  call's loads anew rather than from what WebKit kept of an earlier one. `asked` says you asked
+ *  for one macOS asks about first. A preview serves them from ./files. */
+export function sentFileUrl(path: string, at: number, asked: boolean): string {
+  if (!inTauri || inPreview) return `./files/${encodeURIComponent(path)}`;
+  return `${convertFileSrc(path, 'codealong-file')}?at=${at}${asked ? '&asked=1' : ''}`;
+}
+
+/** Calls `cb` with the paths of files dropped on this window and where they landed. */
+export function onFileDrop(cb: (paths: string[], at: { x: number; y: number }) => void): () => void {
+  if (!inTauri) return () => {};
+  let cancelled = false;
+  let unlisten: (() => void) | undefined;
+  void getCurrentWebviewWindow()
+    .onDragDropEvent((e) => {
+      if (e.payload.type !== 'drop') return;
+      // Tauri reports physical pixels; the page works in CSS pixels. WebKit's devicePixelRatio
+      // has the page's zoom in it (2.5 on a Retina screen at 125%, checked 2026-10-06).
+      const scale = window.devicePixelRatio || 1;
+      cb(e.payload.paths, { x: e.payload.position.x / scale, y: e.payload.position.y / scale });
+    })
+    .then((u) => {
+      if (cancelled) u();
+      else unlisten = u;
+    });
+  return () => {
+    cancelled = true;
+    unlisten?.();
+  };
+}

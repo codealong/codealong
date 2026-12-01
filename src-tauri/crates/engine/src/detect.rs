@@ -25,6 +25,8 @@ const WRAPPER_MAX_BYTES: u64 = 64 * 1024;
 
 /// Where an account stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "DetectState"))]
 #[serde(rename_all = "camelCase")]
 pub enum State {
     /// Sessions in the last 30 days.
@@ -37,6 +39,8 @@ pub enum State {
 
 /// An account Codealong could read.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "FoundAccount"))]
 #[serde(rename_all = "camelCase")]
 pub struct Found {
     /// What the account would be called: the wrapper or alias that runs it, else its folder's.

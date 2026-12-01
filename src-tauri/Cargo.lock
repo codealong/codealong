@@ -682,6 +682,7 @@ version = "0.1.0"
 dependencies = [
  "libghostty-vt",
  "serde",
+ "ts-rs",
 ]
 
 [[package]]

@@ -328,6 +328,8 @@ pub fn done_request(model: &str, input: &DoneInput) -> Value {
 
 /// What Jev suggests for a todo, each with how likely it is, the likeliest first.
 #[derive(Serialize, Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TodoSuggested"))]
 #[serde(rename_all = "camelCase")]
 pub struct Suggested {
     pub projects: Vec<(String, f64)>,

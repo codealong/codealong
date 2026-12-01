@@ -1361,6 +1361,7 @@ pub fn editor_profiles() -> Vec<Profile> {
 /// be parsed, if it couldn't (then `config` is the defaults and the form stays read-only), and
 /// the profiles the pickers offer.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigView {
     pub config: Config,

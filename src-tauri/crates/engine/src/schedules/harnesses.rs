@@ -12,6 +12,8 @@ use crate::model::{Board, Harness, Session};
 
 /// A schedule a harness keeps, as the Schedules view lists it (`src/types.ts` `HarnessSchedule`).
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "HarnessSchedule"))]
 #[serde(rename_all = "camelCase")]
 pub struct Kept {
     /// Unique among them: the harness, the account and its own id.
@@ -27,22 +29,27 @@ pub struct Kept {
     pub when_words: String,
     /// When it runs next, where that can be told.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub next_at: Option<i64>,
     pub paused: bool,
     /// The session it wakes, or sends its runs to, where the board has it.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub session: Option<String>,
     /// The folders its runs start sessions in, for one that starts its own: the projects it's in.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
     pub folders: Vec<String>,
     /// A link that opens it where it lives (`Adapter::open_link`).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub link: Option<String>,
     /// What keeps it going, in a sentence: only while a process runs, or an app is open.
     pub lasts: String,
     /// Why it can't run, where its harness would skip it every time: a Codex heartbeat whose
     /// thread is gone (codex/automations.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub problem: Option<String>,
 }
 

@@ -80,6 +80,8 @@ impl Tab {
 
 /// What a stale tab shows.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "StaleShows"))]
 #[serde(rename_all = "camelCase")]
 pub enum Shows {
     /// Its shell, at its prompt.
@@ -92,6 +94,7 @@ pub enum Shows {
 
 /// A tab that sat unused for the wait.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Stale {
     /// What it's closed by: its device and its shell (`ttys004:4821`), so a tab that took the
@@ -116,6 +119,8 @@ pub struct Stale {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "StalePlan"))]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub after_ms: i64,
@@ -127,6 +132,8 @@ pub struct Plan {
 
 /// What closing one tab did.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "StaleOutcome"))]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
     pub key: String,

@@ -26,6 +26,8 @@ pub const QUESTION: &str = "Does `comment` ask the pull request's author to chan
 
 /// A comment as the PR panel has it.
 #[derive(Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrCommentIn"))]
 #[serde(rename_all = "camelCase")]
 pub struct CommentIn {
     pub id: String,

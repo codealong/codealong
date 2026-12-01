@@ -33,6 +33,8 @@ const USUAL: &[&str] = &["projects", "code", "src", "dev", "developer", "work", 
 
 /// What the setup wizard offers.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "SetupView"))]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     /// The accounts config.toml lists, in its order, then the others on this Mac.
@@ -43,6 +45,8 @@ pub struct View {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "SetupAccount"))]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     #[serde(flatten)]
@@ -56,6 +60,8 @@ pub struct Account {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "SetupFolder"))]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
     /// With `~` for your home folder, as config.toml's `scan` writes it.

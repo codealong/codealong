@@ -15,6 +15,10 @@
 // Only tests import this file. Nothing the app's pages load reaches it, so it isn't in the bundle.
 
 import { afterEach, beforeAll } from 'vitest';
+import type { CommandName } from './generated/commands';
+
+/** A known Tauri command name (with plugin / ad-hoc strings still accepted). */
+export type TestedCommand = CommandName | (string & {});
 
 /** A command the page sent, with its arguments. */
 export interface Call {
@@ -38,7 +42,7 @@ const answers = new Map<string, Answer>();
  *  answer. Each is what scripts/preview/fake-tauri.js answers with nothing behind it, and every
  *  read the tests here set off is on the list; a command that only does something answers null
  *  there too. `engine.unanswered` names what got null, for a new read to be found by. */
-const STANDING: Record<string, Answer> = {
+const STANDING: Partial<Record<CommandName, Answer>> = {
   // menus.ts reads the accounts as it loads, and the start options for a session that isn't running.
   get_accounts: () => [],
   start_options: () => ({ accounts: [], codexProjects: [], claudeModels: [] }),
@@ -81,7 +85,7 @@ function asked(cmd: string, args: Record<string, unknown> = {}): Promise<unknown
       listeners.delete(Number(args.eventId));
       return null;
     }
-    const answer = answers.get(cmd) ?? (Object.hasOwn(STANDING, cmd) ? STANDING[cmd] : undefined);
+    const answer = answers.get(cmd) ?? (Object.hasOwn(STANDING, cmd) ? STANDING[cmd as CommandName] : undefined);
     if (answer) return answer(args);
     if (!cmd.startsWith(EVENTS) && !unanswered.includes(cmd)) unanswered.push(cmd);
     return null;
@@ -133,7 +137,7 @@ export const engine = {
    *  is among them (`plugin:event|emit`, `plugin:event|emit_to`); its listening isn't. */
   calls,
   /** The arguments of each `cmd` sent, in order. */
-  sent: (cmd: string): Record<string, unknown>[] => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
+  sent: (cmd: TestedCommand): Record<string, unknown>[] => calls.filter((c) => c.cmd === cmd).map((c) => c.args),
   /** The commands sent since the test began that had no answer but null, each once: right for
    *  one that only does something, and wrong for a read the page shows the answer of, which
    *  wants an `answer` from the test (or a place in `STANDING`, for one many tests set off). */
@@ -141,7 +145,7 @@ export const engine = {
   /** What `cmd` answers from now until the test ends: a value, or what a function makes of the
    *  arguments (a promise the test settles, a throw for one the engine turns down). A command
    *  with no answer resolves null, but for the few in `STANDING`. */
-  answer: (cmd: string, answer: unknown): void => void answers.set(cmd, typeof answer === 'function' ? (answer as Answer) : () => answer),
+  answer: (cmd: TestedCommand, answer: unknown): void => void answers.set(cmd, typeof answer === 'function' ? (answer as Answer) : () => answer),
   /** Which window the page is, by its label (bar.rs, waiting.rs, peek.rs and quick.rs have
    *  theirs): the main window's until a test says. Said before the page listens, since a
    *  listener a window makes for itself hears what's sent to the label it had then. */

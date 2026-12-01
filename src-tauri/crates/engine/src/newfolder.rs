@@ -26,6 +26,8 @@ const BOARD_WAIT: Duration = Duration::from_secs(20);
 
 /// What a folder typed in the worktree menu is.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "FolderLook"))]
 #[serde(rename_all = "camelCase")]
 pub struct Look {
     /// What was typed, as it was: the panel keeps an answer only while it's what's typed.

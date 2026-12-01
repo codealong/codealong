@@ -366,6 +366,8 @@ pub struct TodoStore {
 
 /// The fields a change sets; the rest stay as they are.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields = nullable))]
 #[serde(rename_all = "camelCase")]
 pub struct TodoPatch {
     pub title: Option<String>,
@@ -399,16 +401,28 @@ pub struct TodoPatch {
 /// A change from the UI. Changes are small and specific, so one made in a window never undoes
 /// another made meanwhile, by another window or by the engine linking a session.
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(tag = "op", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum TodoOp {
     /// A new todo, at the top. The window picks the id, so it can show the todo at once.
     Create { todo: Todo },
     Update { id: String, patch: TodoPatch },
     /// Links (or unlinks) a worktree or a session.
-    Link { id: String, worktree: Option<String>, session: Option<String>, linked: bool },
+    Link {
+        id: String,
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        worktree: Option<String>,
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        session: Option<String>,
+        linked: bool,
+    },
     /// Makes a session the todo's primary one, linking it if it isn't; with none, leaves the todo
     /// without one, so the next session linked becomes it.
-    Primary { id: String, session: Option<String> },
+    Primary {
+        id: String,
+        #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+        session: Option<String>,
+    },
     Delete { id: String },
     /// Puts a deleted todo back where it was.
     Restore { todo: Todo, index: usize },

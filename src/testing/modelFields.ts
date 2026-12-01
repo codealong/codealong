@@ -5,86 +5,9 @@
 // types (primitives, nullability, optionality, nested structs, and closed enum unions).
 import type * as Types from '../types';
 import type * as Wire from './generated/wire';
+import type { FieldOk, Holds, Names, SameNames, SameShape } from './wireCompat';
 
-type Holds<T extends true> = T;
-/** A type's keys as JSON has them: numbers as text, distributed across unions. */
-type Names<T> = T extends unknown ? Text<keyof T> : never;
-type Text<Key> = Key extends string | number ? `${Key}` : Key;
-type SameNames<Engine, Windows> = [Exclude<Engine, Windows>, Exclude<Windows, Engine>] extends [never, never]
-  ? true
-  : { onlyTheEngineNames: Exclude<Engine, Windows>; onlyTheWindowsName: Exclude<Windows, Engine> };
-
-/** Structural compatibility between a Rust wire value `W` and its hand-written TS type `T`:
- *  - An optional engine field (`skip_serializing_if`) must be optional in TS.
- *  - A required nullable engine field (`Option<T>` without `skip_serializing_if`) must accept `null` in TS.
- *  - Unconstrained Rust `string` may be narrowed to a TS string-literal union, while Rust enums
- *    must match TS unions in both directions.
- *  - Nested arrays, records and objects are checked recursively. */
-type ValueOk<W, T> = 0 extends 1 & T
-  ? { wire: W; windows: T }
-  : [unknown] extends [T]
-    ? true
-    : [W] extends [T]
-      ? [T] extends [W]
-        ? true
-        : CheckComplex<W, T>
-      : [string] extends [W]
-        ? [T] extends [string]
-          ? true
-          : { wire: W; windows: T }
-        : CheckComplex<W, T>;
-
-type CheckComplex<W, T> =
-  [W] extends [ReadonlyArray<infer WE>]
-    ? [T] extends [ReadonlyArray<infer TE>]
-      ? number extends W['length']
-        ? number extends T['length']
-          ? ValueOk<WE, TE>
-          : { wire: W; windows: T }
-        : TupleOk<W, T>
-      : { wire: W; windows: T }
-    : [W] extends [object]
-      ? [T] extends [object]
-        ? string extends keyof W
-          ? string extends keyof T
-            ? FieldOk<W[keyof W & string], T[keyof T & string]>
-            : { wire: W; windows: T }
-          : NestedStructOk<W, T>
-        : { wire: W; windows: T }
-      : { wire: W; windows: T };
-
-type TupleOk<W extends ReadonlyArray<unknown>, T extends ReadonlyArray<unknown>> =
-  W['length'] extends T['length']
-    ? T['length'] extends W['length']
-      ? { [I in keyof W]: I extends keyof T ? ValueOk<W[I], T[I]> : { wire: W; windows: T } }[number] extends true
-        ? true
-        : { wire: W; windows: T }
-      : { wire: W; windows: T }
-    : { wire: W; windows: T };
-
-type FieldOk<W, T> =
-  undefined extends W
-    ? undefined extends T
-      // `skip_serializing_if = "Option::is_none"` omits the key rather than writing `null`,
-      // while ts-rs emits `?: T | null` for serde round-tripping; check the non-nullish core.
-      ? ValueOk<Exclude<W, undefined | null>, Exclude<T, undefined | null>>
-      : { optionalInEngine: W; requiredInWindows: T }
-    : null extends W
-      ? null extends T
-        ? ValueOk<Exclude<W, null>, Exclude<T, undefined | null>>
-        : { nullableInEngine: W; nonNullInWindows: T }
-      : ValueOk<W, Exclude<T, undefined | null>>;
-
-type BadFields<M> = { [K in keyof M as M[K] extends true ? never : K]: M[K] };
-type AllTrue<M> = keyof BadFields<M> extends never ? true : BadFields<M>;
-type NestedStructOk<W, T> = AllTrue<{
-  [K in keyof W & keyof T]: FieldOk<W[K], T[K]>;
-}>;
-type SameShape<W, T> = AllTrue<{
-  [K in keyof W & keyof T]: FieldOk<W[K], T[K]>;
-}>;
-
-// Self-checks for the helper types above.
+// Self-checks for the helper types in ./wireCompat.
 export type Helpers = [
   Holds<SameNames<"id" | "more", Names<{ id: string } | { id: string; more: string }>>>,
   Holds<SameNames<"0", Names<{ 0: string }>>>,
@@ -99,6 +22,8 @@ export type Helpers = [
   Holds<SameShape<{ a?: string }, { a: string }>>,
   // @ts-expect-error: engine's closed enum has 'b' which windows' union lacks.
   Holds<SameShape<{ a: 'a' | 'b' }, { a: 'a' }>>,
+  // @ts-expect-error: windows' required `b` is missing from engine.
+  Holds<FieldOk<{ a: number }, { a: number; b: string }>>,
 ];
 type Has<Theirs, Name> = Name extends Theirs ? true : { noLongerNamed: Name };
 type Lacks<Theirs, Name> = Name extends Theirs ? { nowNamed: Name } : true;

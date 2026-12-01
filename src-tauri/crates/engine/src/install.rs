@@ -608,6 +608,7 @@ fn stage_marketplace_from(src: &Path, skill: Option<&Path>, dst: &Path, live: bo
 
 /// The plugin in a Claude Code account, as its own files say.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PluginState {
     /// The version installed; None when it isn't.
@@ -738,6 +739,7 @@ fn remove_skill_copy(a: &AccountCfg) -> Result<()> {
 
 /// What Settings › Agents shows: the command link and the skill per account.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentsStatus {
     pub command: CommandStatus,
@@ -751,6 +753,7 @@ pub struct AgentsStatus {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CommandStatus {
     /// The symlink `link_command` made, when it's in place.
@@ -762,6 +765,7 @@ pub struct CommandStatus {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AccountSkill {
     pub name: String,

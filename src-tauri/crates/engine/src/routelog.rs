@@ -30,6 +30,8 @@ const WHAT: &str = "a list of quick panel routes";
 
 /// What a suggestion does, or what you did.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "RouteChoiceKind"))]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// What was typed went to a session.
@@ -46,6 +48,8 @@ pub enum Kind {
 
 /// A suggestion, or what you did: what, and to which session (its key) or worktree (its lane id).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "RouteChoice"))]
 #[serde(rename_all = "camelCase")]
 pub struct Choice {
     pub kind: Kind,
@@ -61,6 +65,8 @@ pub struct Choice {
 
 /// How you got to what you did.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "RouteVia"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Via {
     /// One of Jev's rows.
@@ -75,6 +81,8 @@ pub enum Via {
 
 /// What the panel says when you act on what you typed.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "RouteNote"))]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
     pub project: String,

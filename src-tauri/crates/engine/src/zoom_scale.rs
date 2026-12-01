@@ -12,6 +12,8 @@ pub const MAX: u32 = ZOOMS[ZOOMS.len() - 1];
 
 /// Which way a key or the menu zooms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ZoomStep"))]
 #[serde(rename_all = "lowercase")]
 pub enum Step {
     In,

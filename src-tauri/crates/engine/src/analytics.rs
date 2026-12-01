@@ -15,6 +15,7 @@ use crate::model::Board;
 use crate::turns::Part;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Analytics {
     /// `[experimental] analytics` is on. Off, nothing is kept and the rest is empty.

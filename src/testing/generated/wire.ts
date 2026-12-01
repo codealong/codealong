@@ -93,6 +93,23 @@ signInNote: string | null,
  */
 missingCli?: string | null, };
 
+export type AccountSkill = { name: string, harness: string, 
+/**
+ * The skill's folder for this account; None when the harness has none Codealong knows.
+ */
+path: string | null, installed: boolean, current: boolean, 
+/**
+ * Someone changed the copy; updates leave it alone until it's replaced from here.
+ */
+edited: boolean, 
+/**
+ * For a Claude Code account, the plugin, which is what Codealong installs there; the skill
+ * fields then say whether a copy Codealong made before is still in its skills folder.
+ */
+plugin: PluginState | null, };
+
+export type AccountSkills = { account: string, skills: Array<Skill>, };
+
 export type AgentMove = "ask" | "move";
 
 export type AgentPick = { account: string, model?: string | null, p: number, };
@@ -106,6 +123,184 @@ at: number,
  * What the turn came to, in a sentence, when the agent said.
  */
 note?: string | null, };
+
+export type AgentsStatus = { command: CommandStatus, 
+/**
+ * Whether the skill folder is next to this binary at all.
+ */
+skillFound: boolean, 
+/**
+ * The plugin version this build carries (`shipped_version`), when the plugin is next to it.
+ */
+pluginVersion: string | null, accounts: Array<AccountSkill>, 
+/**
+ * What went wrong in an install pass, one line per failure; empty from `status`.
+ */
+errors: Array<string>, };
+
+export type Analytics = { 
+/**
+ * `[experimental] analytics` is on. Off, nothing is kept and the rest is empty.
+ */
+on: boolean, part: AnalyticsPart, outcomes: AnalyticsOutcomes, 
+/**
+ * When the ledger last caught up with every record; 0 before its first read ends, and
+ * whether that first read is still going.
+ */
+asOf: number, filling: boolean, };
+
+export type AnalyticsCount = { key: string, n: number, };
+
+export type AnalyticsHanging = { session: string, title: string, account: string, folder: string, standing: string, said: string, lastActivity: number, };
+
+export type AnalyticsLeft = { at: number, session: string, title: string, account: string, folder: string, 
+/**
+ * `done`, `archive` or `close-idle`.
+ */
+what: string, 
+/**
+ * `Standing::word`, and what a sentence says of it.
+ */
+standing: string, said: string, 
+/**
+ * You hadn't seen its last reply.
+ */
+unread: boolean, 
+/**
+ * You took it out of the archive, or prompted it again, after.
+ */
+reopened: boolean, };
+
+export type AnalyticsMarks = { 
+/**
+ * Sent while the agent worked, into its turn.
+ */
+mid: number, 
+/**
+ * Sent after you stopped its turn.
+ */
+afterStop: number, 
+/**
+ * Answers to questions the agent asked: the first choice, another one, words of your own.
+ */
+pickedFirst: number, pickedOffered: number, ownWords: number, 
+/**
+ * Calls you allowed and denied from Codealong, and suggested replies you sent as written.
+ */
+allowed: number, denied: number, suggested: number, 
+/**
+ * Characters you typed in all.
+ */
+chars: number, };
+
+export type AnalyticsOutcomes = { 
+/**
+ * Sessions active in the days, by how each began (`Began::word`), an empty key for the ones
+ * nothing was noted of.
+ */
+began: Array<AnalyticsCount>, 
+/**
+ * The sessions you marked done or archived: how many in all, how many stood finished
+ * (for sure, or by the read of their last reply), unfinished, and with nothing known.
+ */
+left: number, finished: number, lookedFinished: number, unfinished: number, unknown: number, 
+/**
+ * Of them, the ones you took up again after.
+ */
+reopened: number, 
+/**
+ * By standing (`Standing::word`).
+ */
+standings: Array<AnalyticsCount>, 
+/**
+ * The ones left unfinished, the newest first, at most `LISTED`.
+ */
+list: Array<AnalyticsLeft>, 
+/**
+ * Sessions an agent marked done from the command, which aren't counted above.
+ */
+byAgents: number, 
+/**
+ * Open sessions of yours with work left undone that nothing has touched for `HANGING_DAYS`.
+ */
+hanging: Array<AnalyticsHanging>, 
+/**
+ * The earliest dismissal kept: before it, nothing is known.
+ */
+since?: number | null, };
+
+export type AnalyticsPart = { days: Array<AnalyticsPartDay>, 
+/**
+ * Everything that came in, by who its record says it was from (`Source::word`).
+ */
+sources: Array<AnalyticsCount>, 
+/**
+ * By what it counts as (`counted`): a turn the session began itself with the one it follows.
+ */
+hands: Array<AnalyticsCount>, 
+/**
+ * Your prompts by stance, an empty key for the ones not read.
+ */
+stances: Array<AnalyticsCount>, marks: AnalyticsMarks, accounts: Array<AnalyticsPartRow>, folders: Array<AnalyticsPartRow>, 
+/**
+ * The sessions you prompted most, at most `SESSIONS` of them.
+ */
+sessions: Array<AnalyticsPartRow>, 
+/**
+ * Your latest prompts that steered or redirected, at most `PROMPTS` of them.
+ */
+prompts: Array<AnalyticsPrompt>, 
+/**
+ * The earliest thing known to have come in: before it, nothing is known.
+ */
+since?: number | null, 
+/**
+ * Prompts of yours still waiting on a read, in all, and whether Jev reads them.
+ */
+unread: number, reading: boolean, };
+
+export type AnalyticsPartDay = { day: string, 
+/**
+ * By `Source::word`: everything that came in, as its record says who from.
+ */
+sources: { [key in string]: number }, 
+/**
+ * By stance (stance.rs `STANCES`), an empty key for the ones not read: the prompts that count
+ * as yours.
+ */
+stances: { [key in string]: number }, };
+
+export type AnalyticsPartRow = { key: string, 
+/**
+ * For a session's row: its title as last seen, its account and its folder.
+ */
+title?: string | null, account?: string | null, folder?: string | null, 
+/**
+ * How the session began (`Began::word`), for a session's row, when noted.
+ */
+began?: string | null, 
+/**
+ * The turns, by what each counts as (`Source::word`: you, agent, codealong; an empty key
+ * where that isn't known). One the session began itself is with the turn it follows, so
+ * `you` here is more than the prompts you typed, which are `stances`.
+ */
+counts: { [key in string]: number }, 
+/**
+ * Your prompts by stance, an empty key for the ones not read.
+ */
+stances: { [key in string]: number }, lastAt: number, };
+
+export type AnalyticsPrompt = { 
+/**
+ * Its row, as text: a number past what a page's numbers hold.
+ */
+id: string, at: number, session: string, title: string, opening: string, 
+/**
+ * What it did, when read; how sure the read was; and what read it (stance.rs).
+ */
+stance?: string | null, sure?: number | null, readBy?: string | null, mid: boolean, afterStop: boolean, };
+
+export type Answer = "allow" | "deny" | "always";
 
 export type ApiError = { 
 /**
@@ -198,6 +393,8 @@ note?: string | null,
  * When it last did, or 0 where its record doesn't say.
  */
 at: number, };
+
+export type AskView = { key: string, short: string, name: string, code: string, };
 
 export type AutoReview = { stage: ReviewStage, 
 /**
@@ -610,6 +807,95 @@ schedules: Array<ScheduleItem>,
  */
 schedulesProblem?: string | null, };
 
+export type BoardApplied = { board: BoardDoc | null, id: string, project: string, left?: string | null, };
+
+export type BoardColumn = { id: string, name: string, rule?: BoardRule | null, sort: BoardSort, folded?: boolean, };
+
+export type BoardDoc = { id: string, name: string, 
+/**
+ * The project it's in, as the app names it.
+ */
+project: string, 
+/**
+ * What comes onto it by itself: none for only what's added by hand.
+ */
+rule: BoardRule | null, 
+/**
+ * Cards added by hand, and taken off by hand (`card_id`).
+ */
+added: Array<string>, removed: Array<string>, 
+/**
+ * When each card was added by hand.
+ */
+addedAt?: { [key in string]: number }, 
+/**
+ * Its Kanban columns; none for the stages.
+ */
+columns?: Array<BoardColumn> | null, 
+/**
+ * The column each card was put in by hand, by card.
+ */
+placed?: { [key in string]: string }, 
+/**
+ * Cards in the order you put them.
+ */
+order?: Array<string>, 
+/**
+ * Its canvas, in the window's shape (canvas/model.ts `CanvasDoc`); null until it's first shown.
+ */
+canvas?: JsonValue, createdAt?: number, };
+
+export type BoardKind = "worktree" | "session" | "todo" | "pr";
+
+export type BoardOp = { "op": "create", board: BoardDoc, } | { "op": "rename", id: string, name: string, } | { "op": "project", id: string, project: string, } | { "op": "delete", id: string, } | { "op": "add", id: string, cards: Array<string>, } | { "op": "remove", id: string, cards: Array<string>, } | { "op": "rule", id: string, rule: BoardRule | null, } | { "op": "columns", id: string, columns: Array<BoardColumn> | null, } | { "op": "place", id: string, card: string, column: string | null, } | { "op": "order", id: string, order: Array<string>, };
+
+export type BoardRule = { kinds?: Array<BoardKind>, stages?: Array<BoardStage>, statuses?: Array<BoardStatus>, 
+/**
+ * Todo labels, by id: todos that have one, and the sessions and worktrees on them.
+ */
+labels?: Array<string>, 
+/**
+ * Repos by GitHub slug (`owner/name`).
+ */
+repos?: Array<string>, accounts?: Array<string>, 
+/**
+ * One of `ACTIVE`.
+ */
+active?: string | null, 
+/**
+ * Words its title has.
+ */
+text?: string | null, };
+
+export type BoardSort = "hand" | "move" | "latest";
+
+export type BoardStage = "todo" | "progress" | "validating" | "review" | "ready" | "done";
+
+export type BoardStatus = "needs" | "unread" | "working";
+
+export type CalendarInfo = { id: string, title: string, source: string, };
+
+export type CalendarSource = { title: string, kind: string, };
+
+export type CalendarStatus = { 
+/**
+ * `[voice] meetings`.
+ */
+on: boolean, access: string, sources: Array<CalendarSource>, meetings: number, nextAt?: number, 
+/**
+ * Why it couldn't be read, when it couldn't.
+ */
+problem?: string, 
+/**
+ * Where your meetings are kept (`root`), as a path from your home.
+ */
+folder: string, 
+/**
+ * Every calendar, by account then name, for Settings to offer: which count is `[voice]
+ * meeting_calendars_off`.
+ */
+calendars: Array<CalendarInfo>, };
+
 export type Checks = { passed: number, failed: number, pending: number, skipped: number, 
 /**
  * Names of failing checks.
@@ -617,6 +903,24 @@ export type Checks = { passed: number, failed: number, pending: number, skipped:
 failing: Array<string>, };
 
 export type Choice = { number: number, words: string, };
+
+export type ChromeProfile = { 
+/**
+ * What config.toml names it by: its name, or its folder when another profile has that name.
+ */
+id: string, 
+/**
+ * The name Chrome's profile picker shows.
+ */
+name: string, 
+/**
+ * Its folder in Chrome's data folder: `Default`, `Profile 12`.
+ */
+dir: string, 
+/**
+ * The Google account signed in to it.
+ */
+email: string | null, };
 
 export type ChromeTabs = { 
 /**
@@ -652,6 +956,34 @@ ok: boolean,
  */
 why?: string, };
 
+export type CloseOutcome = { key: string, title: string, 
+/**
+ * What was to end it, when the plan still listed it.
+ */
+ends?: IdleEnds | null, 
+/**
+ * Its terminal closed or its job stopped.
+ */
+closed: boolean, archived: boolean, 
+/**
+ * Everything asked of it was done.
+ */
+ok: boolean, message: string, };
+
+export type CommandStatus = { 
+/**
+ * The symlink `link_command` made, when it's in place.
+ */
+link: string | null, 
+/**
+ * This binary, which the link points at.
+ */
+target: string, 
+/**
+ * Whether the link's folder is on the login shell's PATH, so a terminal finds it.
+ */
+onPath: boolean, };
+
 export type CommitText = { title: string, body: string, };
 
 export type Config = { scan: Array<string>, apps: AppsCfg, appearance: AppearanceCfg, shortcuts: ShortcutsCfg, accounts: Array<AccountCfg>, projects: Array<ProjectCfg>, decisions: DecisionsCfg, emblems: EmblemsCfg, search: SearchCfg, devices: DevicesCfg, updates: UpdatesCfg, limits: LimitsCfg, routing: RoutingCfg, sessions: SessionsCfg, reviews: ReviewsCfg, pull_requests: PullRequestsCfg, 
@@ -668,6 +1000,35 @@ prices?: { [key in string]: Price },
  * Named experiment presets, `[experiments."<name>"]` (experiments/mod.rs `PresetCfg`).
  */
 experiments?: { [key in string]: ExperimentPresetCfg }, };
+
+export type ConfigView = { config: Config, text: string, path: string, error: string | null, terminals: Array<Profile>, editors: Array<Profile>, 
+/**
+ * Chrome's profiles, for a project's `chrome_profile` and a worktree's preview.
+ */
+chromeProfiles: Array<ChromeProfile>, 
+/**
+ * What a reviewer is told to do while `[reviews] prompt` is empty, for Settings to show and
+ * edit (autoreview.rs `INSTRUCTIONS`).
+ */
+reviewPrompt: string, 
+/**
+ * The sounds `[sounds]` can name (sounds.rs `names`).
+ */
+sounds: Array<string>, 
+/**
+ * The shortcuts a new config.toml has on this OS, which Settings offers to put back.
+ */
+defaultShortcuts: ShortcutsCfg, 
+/**
+ * Whether tmux is where Codealong looks for it, for `[apps] tmux`.
+ */
+tmuxInstalled: boolean, 
+/**
+ * The terminal profiles that keep sessions out of sight and start them while the screen is
+ * locked by themselves (`Terminal::holds_sessions`), for which `[apps] tmux` matters only
+ * when it says always.
+ */
+holdsSessions: Array<string>, };
 
 export type ConnectionLost = { 
 /**
@@ -740,6 +1101,10 @@ prompts: boolean,
  * is there without one, as `jev` on `jev-preview` (`decisions::models`).
  */
 models?: Array<DecisionModelCfg>, };
+
+export type DetectState = "active" | "signedIn" | "idle";
+
+export type DeviceFound = { device: string, name: string, found: Found | null, error: string | null, };
 
 export type DeviceTag = { name: string, short: string, 
 /**
@@ -817,7 +1182,89 @@ port: number,
  */
 automations: Rank, };
 
+export type DevicesView = { enabled: boolean, me: MeView, 
+/**
+ * Linked devices with boards of their own (Macs), in the order they were linked.
+ */
+devices: Array<DeviceView>, 
+/**
+ * Linked phones and tablets, which only watch: no boards, so they're in none of the views.
+ */
+phones: Array<DeviceView>, 
+/**
+ * Your devices on your tailnet running Codealong that aren't linked yet.
+ */
+found: Array<FoundView>, 
+/**
+ * Devices asking to be linked, waiting for your answer here.
+ */
+asks: Array<AskView>, 
+/**
+ * Every linked device's worktrees, each lane id and session key with `@<short>:` in front.
+ */
+lanes: Array<Lane>, 
+/**
+ * The sessions on your other Macs that worked on each PR they list, by the PR's key in
+ * lowercase, each key and lane id with `@<short>:` in front (`peerfeed::pr_sessions_for_windows`).
+ */
+prSessions: { [key in string]: Array<PrSession> }, };
+
+export type DoneOutcome = { 
+/**
+ * The time of the board that shows it archived here; none when nothing moved yet or the
+ * session is on another device.
+ */
+at?: number | null, 
+/**
+ * It was marked seen and archived. False when work under way held it, which `message` says,
+ * and nothing was done: asked again with `stop`, that ends too. False too when its harness
+ * asks something as it exits (whether to keep its worktree, `Pending::exiting`): it stays,
+ * and is archived once that's answered; asked again with `stop`, its terminal closes.
+ */
+done: boolean, 
+/**
+ * One sentence: what ended, or what's under way.
+ */
+message: string, 
+/**
+ * Something didn't go as asked (a terminal left open, say), worth saying even where the
+ * session leaving its list says it was done.
+ */
+noted: boolean, };
+
+export type EarApp = { bundle: string, name: string, recording: boolean, playing: boolean, };
+
 export type EarSource = { name: string, } & ({ "kind": "mic" } | { "kind": "system" } | { "kind": "apps", bundles: Array<string>, } | { "kind": "file", path: string, paced: boolean, });
+
+export type EarStatus = { 
+/**
+ * Whether this Mac can transcribe speech at all.
+ */
+available: boolean, 
+/**
+ * Why not, when it can't.
+ */
+why?: string | null, 
+/**
+ * Whether Codealong may use the microphone: "allowed", "denied", "restricted", or
+ * "unasked" when macOS has yet to ask the person.
+ */
+microphone: string, 
+/**
+ * Whether Codealong may hear what the Mac plays: "allowed", "denied", "unasked", or
+ * "unknown" (and empty from a helper that doesn't say) where macOS has no way to tell, when
+ * all there is to go by is that what isn't allowed is silent.
+ */
+systemAudio: string, 
+/**
+ * The locale speech is transcribed in, for the one asked about. None when macOS has no
+ * model for it.
+ */
+locale?: string | null, 
+/**
+ * Whether that model is on this Mac already. One that isn't is downloaded at the first use.
+ */
+installed: boolean, };
 
 export type Emblem = { 
 /**
@@ -946,6 +1393,47 @@ sure: boolean,
  */
 why: Array<string>, };
 
+export type FolderLook = { 
+/**
+ * What was typed, as it was: the panel keeps an answer only while it's what's typed.
+ */
+typed: string, 
+/**
+ * The folder it names, `~` expanded and `.` and `..` worked out.
+ */
+path: string, 
+/**
+ * As config.toml writes it, `~` for your home folder.
+ */
+shown: string, 
+/**
+ * Its last part: what a project of its own is named.
+ */
+name: string, 
+/**
+ * It's there; adding one that isn't makes it.
+ */
+exists: boolean, 
+/**
+ * Why it can't be added, when it can't.
+ */
+refused: string | null, 
+/**
+ * The worktree on the board it is or is in: that one is started in, and nothing is added.
+ */
+lane: string | null, 
+/**
+ * The project config.toml lists it in already, where adding it leaves it.
+ */
+project: string | null, 
+/**
+ * The folders in the one typed (in its parent, while a name is typed after the last `/`)
+ * whose names start with that name, as `shown` writes them.
+ */
+completions: Array<string>, };
+
+export type FolderSkills = { folder: string, skills: Array<Skill>, };
+
 export type FormField = { 
 /**
  * Its choices are all it takes, with no box for words of your own: a yes or no, or a field
@@ -964,6 +1452,251 @@ hint?: string | null,
  * What's written for it is hidden as it's typed: a key, a password.
  */
 secret?: boolean, };
+
+export type Found = { hits: Array<Hit>, 
+/**
+ * Still reading sessions for the first time, so more may match soon.
+ */
+building: boolean, 
+/**
+ * Searching text is turned off (`days = 0`).
+ */
+off: boolean, };
+
+export type FoundAccount = { 
+/**
+ * What the account would be called: the wrapper or alias that runs it, else its folder's.
+ */
+name: string, harness: string, 
+/**
+ * The config folder, with `~` for the home folder.
+ */
+home: string, 
+/**
+ * What starts it in a terminal; None when that's the name (or it has no command).
+ */
+command: string | null, 
+/**
+ * The file the command comes from, when it's one of yours: `~/.local/bin/claude2`, `~/.zshrc`.
+ */
+via: string | null, state: DetectState, signedIn: boolean, 
+/**
+ * The folder exists; an installed harness that never ran has none yet.
+ */
+folderExists: boolean, email: string | null, 
+/**
+ * What Settings says of its sign-in in place of the email (`Adapter::sign_in_note`).
+ */
+signInNote: string | null, 
+/**
+ * When its sessions last wrote, as far as its files say.
+ */
+lastUsed: number | null, 
+/**
+ * Codealong has never read this folder and nobody dismissed it, so it's worth suggesting.
+ */
+new: boolean, };
+
+export type FoundView = { key: string, short: string, name: string, code: string, 
+/**
+ * You asked it to link; it's waiting for an answer there.
+ */
+asking: boolean, };
+
+export type GhDraft = { id: string, body: string, 
+/**
+ * The commit it was begun on, which its comments' lines are numbered by.
+ */
+commit: string | null, url: string | null, comments: Array<GhDraftComment>, 
+/**
+ * How many comments it has, of which `comments` are the first hundred (`DRAFT_QUERY`).
+ */
+count: number, };
+
+export type GhDraftComment = { id: string, path: string, 
+/**
+ * Its line in the file's new version; none for one on the file as a whole.
+ */
+line: number | null, 
+/**
+ * The PR's changes since have moved or changed its line.
+ */
+outdated: boolean, body: string, };
+
+export type GhMergeBox = { 
+/**
+ * The PR's node id, which every act names it by.
+ */
+id: string, 
+/**
+ * The head commit the box was read at, which a merge or an update names.
+ */
+head: string, branch: string, 
+/**
+ * `OPEN`, `MERGED` or `CLOSED`.
+ */
+state: string, draft: boolean, 
+/**
+ * `MERGEABLE`, `CONFLICTING`, or `UNKNOWN` while GitHub works it out.
+ */
+mergeable: string, 
+/**
+ * `mergeStateStatus` as GitHub says it: `CLEAN`, `HAS_HOOKS`, `UNSTABLE`, `BLOCKED`,
+ * `BEHIND`, `DIRTY` or `UNKNOWN`. The box tells more of them apart than the board's `Merge`.
+ */
+mergeState: string, 
+/**
+ * `APPROVED`, `CHANGES_REQUESTED` or `REVIEW_REQUIRED`; None where the repo needs no review.
+ */
+reviewDecision: string | null, 
+/**
+ * You can write to the repo, which merging needs.
+ */
+canMerge: boolean, 
+/**
+ * The methods the repo allows, in GitHub's order.
+ */
+methods: Array<MergeMethod>, 
+/**
+ * The one GitHub picks for you in this repo, when the repo allows it.
+ */
+defaultMethod: MergeMethod | null, mergeText: MergeCommitText, squashText: MergeCommitText, 
+/**
+ * The emails a commit you make can be under, and the one GitHub picks.
+ */
+emails: Array<string>, defaultEmail: string | null, 
+/**
+ * You can take it out of draft.
+ */
+canReady: boolean, 
+/**
+ * You can merge it before its requirements are met, past the rules.
+ */
+canBypass: boolean, canAuto: boolean, canStopAuto: boolean, auto: MergeAutoMerge | null, 
+/**
+ * Its branch is behind its base and you can bring it up to date.
+ */
+canUpdateBranch: boolean, 
+/**
+ * Its base branch merges through a queue.
+ */
+queue: boolean, queued: MergeQueued | null, 
+/**
+ * GitHub deletes the branch itself once it's merged.
+ */
+deletesBranch: boolean, 
+/**
+ * The branch's ref, while it's there and you can push to its repo: what deleting it names.
+ */
+branchRef: string | null, mergedBy: string | null, };
+
+export type GhPrComment = { id: string, author: string, 
+/**
+ * Written by a GitHub App bot (`__typename == "Bot"` or `[bot]` login).
+ */
+bot?: boolean, 
+/**
+ * As written, in Markdown.
+ */
+body: string, at: number | null, url: string | null, 
+/**
+ * The file a thread on the code is about.
+ */
+path: string | null, 
+/**
+ * A thread on the code: its line in the file's new version, or the old one's when `before`,
+ * none for one on the whole file or one the PR's changes since moved (`outdated`). The
+ * windows show the lines around it from the PR's diff.
+ */
+line: number | null, 
+/**
+ * A thread on the code on the file as it was before the PR (`diffSide: LEFT`): on a line it
+ * removes, or one beside them, numbered as the file was.
+ */
+before: boolean, 
+/**
+ * A thread on the code whose line the PR's changes since moved or changed.
+ */
+outdated: boolean, 
+/**
+ * A thread on the code: how many replies follow its first comment.
+ */
+replies: number, 
+/**
+ * A thread on the code that's been resolved.
+ */
+resolved: boolean, 
+/**
+ * Written by whoever `gh` is signed in as.
+ */
+mine: boolean, 
+/**
+ * A review's own text: that review's state (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`,
+ * `DISMISSED`). `PrDetail::reviews` keeps only each author's latest, and this tells an
+ * earlier approval's words from a comment.
+ */
+review?: string, 
+/**
+ * A thread on the code: the review it was submitted in, by id (a review's own text has that
+ * id as its own). What tells an agent's line comment, which has no mark of its own, as the
+ * agent's (nudges.rs `words`).
+ */
+inReview?: string, };
+
+export type GhPrDetail = { 
+/**
+ * The description as GitHub renders it, sanitized by GitHub.
+ */
+bodyHtml: string, mergeable: string | null, commits: number, 
+/**
+ * Each reviewer's standing review: their last approval or change request, else comment.
+ */
+reviews: Array<GhPrReview>, requested: Array<string>, 
+/**
+ * Comments with something written in them, newest first.
+ */
+comments: Array<GhPrComment>, files: Array<GhPrFile>, 
+/**
+ * More files than the first page holds.
+ */
+moreFiles: boolean, };
+
+export type GhPrFile = { path: string, 
+/**
+ * `added`, `modified`, `removed`, `renamed`…
+ */
+status: string, additions: number, deletions: number, 
+/**
+ * The unified diff; GitHub leaves it out for very large files.
+ */
+patch: string | null, 
+/**
+ * Its path before the PR renamed it, for the side of its diff before (prdiff.rs). Only this
+ * Mac's windows open it, so devices aren't sent it.
+ */
+previous: string | null, };
+
+export type GhPrReview = { author: string, 
+/**
+ * `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or `DISMISSED`.
+ */
+state: string, at: number | null, 
+/**
+ * Given by whoever `gh` is signed in as.
+ */
+mine: boolean, 
+/**
+ * Written by a GitHub App bot (`__typename == "Bot"` or `[bot]` login).
+ */
+bot?: boolean, };
+
+export type GhReviewed = { draft: number | null, commit?: string, };
+
+export type GhSubmitted = { 
+/**
+ * GitHub's word: `APPROVED`, `COMMENTED`, `CHANGES_REQUESTED`.
+ */
+state: string, at: number | null, url: string | null, };
 
 export type GitInfo = { upstream: string | null, ahead: number, behind: number, 
 /**
@@ -1045,6 +1778,47 @@ export type Habit = { new: number, of: number, };
 
 export type Harness = "claude" | "codex" | "opencode" | "antigravity" | "cursor" | "aside";
 
+export type HarnessSchedule = { 
+/**
+ * Unique among them: the harness, the account and its own id.
+ */
+key: string, harness: Harness, account: string, 
+/**
+ * Its id where it's kept: a cron job's, an automation's.
+ */
+id: string, 
+/**
+ * What the harness calls it: Loop, Cron job, Heartbeat, Automation.
+ */
+kind: string, name: string, prompt: string, whenWords: string, 
+/**
+ * When it runs next, where that can be told.
+ */
+nextAt?: number, paused: boolean, 
+/**
+ * The session it wakes, or sends its runs to, where the board has it.
+ */
+session?: string, 
+/**
+ * The folders its runs start sessions in, for one that starts its own: the projects it's in.
+ */
+folders?: Array<string>, 
+/**
+ * A link that opens it where it lives (`Adapter::open_link`).
+ */
+link?: string, 
+/**
+ * What keeps it going, in a sentence: only while a process runs, or an app is open.
+ */
+lasts: string, 
+/**
+ * Why it can't run, where its harness would skip it every time: a Codex heartbeat whose
+ * thread is gone (codex/automations.rs).
+ */
+problem?: string, };
+
+export type HearingStatus = { status: EarStatus, apps: Array<EarApp>, calendar: CalendarStatus, };
+
 export type Helper = { 
 /**
  * The session whose agent started it, by its key: the one its origin names.
@@ -1067,6 +1841,50 @@ report?: boolean,
  * of a review, makes it its agent's again. False from Macs before 2026-10-21.
  */
 yours?: boolean, };
+
+export type Hit = { key: string, 
+/**
+ * The message that matched best, cut to a line around the first match.
+ */
+snippet: string, 
+/**
+ * You wrote it; otherwise the agent did.
+ */
+you: boolean, at: number, 
+/**
+ * How well that message matched (the engine's `search::match_score`): higher is better.
+ * Devices of earlier builds don't send it.
+ */
+score: number, };
+
+export type Idle = { key: string, title: string, account: string, harness: Harness, ends: IdleEnds, 
+/**
+ * The process whose terminal closes.
+ */
+pid: number | null, cwd: string, 
+/**
+ * The worktree it's listed under (a lane id), and its short name.
+ */
+worktree: string, callsign: string, lastActivity: number, 
+/**
+ * Why it can close, in words, and where it stays open when it's only archived.
+ */
+why: string, 
+/**
+ * The other sessions its terminal shows (one OpenCode terminal can show several), which
+ * close with it, and are archived with it when that's asked.
+ */
+with?: Array<string>, };
+
+export type IdleEnds = "terminal" | "job" | "archive";
+
+export type IdleKept = { key: string, title: string, account: string, why: string, };
+
+export type IdlePlan = { afterMs: number, 
+/**
+ * Whether what closes is archived too, and what can't close is archived only.
+ */
+archive: boolean, close: Array<Idle>, kept: Array<IdleKept>, };
 
 export type Improve = { 
 /**
@@ -1101,6 +1919,20 @@ root: string,
  */
 repo?: string | null, };
 
+export type ImproveTab = { 
+/**
+ * The session's title, which names the picture.
+ */
+session: string, 
+/**
+ * The terminal, by its name.
+ */
+terminal: string, 
+/**
+ * Its app, by bundle ID.
+ */
+bundle: string, title: string, };
+
 export type JevDay = { day: string, 
 /**
  * By the feature that asked (`jev::Feature::name`); one that asked nothing that day isn't here.
@@ -1122,6 +1954,58 @@ days: Array<JevDay>,
 since: number | null, };
 
 export type JevUsed = { requests: number, tokens: number, cost: number, };
+
+export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
+
+export type KeptMeeting = { folder: string, 
+/**
+ * The folder's name: when it was and what it was called.
+ */
+name: string, 
+/**
+ * Whether notes were kept of it, and how many lines were said (`listen::spoken`: not the
+ * ones Codealong wrote of the transcript itself).
+ */
+notes: boolean, lines: number, 
+/**
+ * The listening that heard it, and the key of the session that took its notes.
+ */
+listening: string, session: string, role: ListeningRole, takenAt: number, 
+/**
+ * What its server names it with when it starts, which tells the occurrences of one that
+ * repeats apart, and is the same for its copy in each calendar that has it (meetings.rs
+ * `counted`).
+ */
+id: string, title: string, start: number, end: number, 
+/**
+ * The calendar it's in, by name, and by the id that stays when it's renamed.
+ */
+calendar: string, calendarId: string, 
+/**
+ * The others in it, by name, or by address where the calendar has no name for them
+ * (`meetings`).
+ */
+attendees: Array<string>, 
+/**
+ * What the person answered in this calendar's copy of it: no, or yes (a maybe too).
+ * Neither while they haven't.
+ */
+declined: boolean, accepted: boolean, 
+/**
+ * The link to its call, found in its link, its place or its notes.
+ */
+link?: string, 
+/**
+ * For one that repeats, what its occurrences share.
+ */
+series?: string, 
+/**
+ * Not from the calendar: one you had Codealong listen to as it began (meetings.rs `now`),
+ * which has when it started and no end to go by.
+ */
+unplanned: boolean, };
+
+export type KeyAction = "press" | "repeat" | "release";
 
 export type Label = { id: string, name: string, 
 /**
@@ -1223,6 +2107,49 @@ export type LimitsCfg = { when_hit: WhenLimited,
  */
 continue_when_lifted: boolean, };
 
+export type LineComment = { path: string, line: number, body: string, };
+
+export type Link = { url: string, 
+/**
+ * What the page is called.
+ */
+title: string, 
+/**
+ * What the call did with it, in a word or two: "Published · version 3".
+ */
+note?: string | null, };
+
+export type ListenAsk = { 
+/**
+ * The microphone: you.
+ */
+mic: boolean, 
+/**
+ * Everything the Mac plays: everyone else.
+ */
+system: boolean, 
+/**
+ * Only what these apps play, by bundle id, in place of everything.
+ */
+apps: Array<string>, role: ListeningRole, 
+/**
+ * For `Role::Custom`, what to do with what's heard; for the others, anything to add.
+ */
+prompt: string, 
+/**
+ * For `Role::Requests`: a session is started on each todo as it's filed.
+ */
+start: boolean, 
+/**
+ * A recording in place of all of the above: its words are Them's.
+ */
+file?: string | null, 
+/**
+ * The recording is heard at the speed it plays, as a meeting is, rather than as fast as it
+ * can be read: its session is told as it goes.
+ */
+paced?: boolean, };
+
 export type Listening = { id: string, 
 /**
  * The key of the session that listens. Empty for one started ahead of its session
@@ -1296,6 +2223,8 @@ starting?: string, };
 
 export type ListeningRole = "notes" | "coach" | "requests" | "custom";
 
+export type ListeningTail = { listening: Listening, first: number, untold: Array<string>, notes?: string, };
+
 export type Load = { level: LoadLevel, 
 /**
  * Its load average over the last five minutes for each of its CPUs: at 1 every CPU is busy,
@@ -1345,6 +2274,25 @@ from: string,
  */
 tools?: Array<string>, };
 
+export type MeView = { key: string, short: string, name: string, 
+/**
+ * "off", "missing" (not installed), "stopped" (not connected or signed out), "running".
+ */
+tailscale: string, tailnet: string | null, 
+/**
+ * Where this device listens, when it does.
+ */
+address: string | null, 
+/**
+ * "off", "starting", "online", "offline", or why it didn't start.
+ */
+iroh: string, remoteControl: boolean, error: string | null, 
+/**
+ * How busy this device is (load.rs), which the server puts in for the command
+ * (`DevicesSummary`); the windows read it from the board.
+ */
+load?: Load, };
+
 export type Meeting = { 
 /**
  * What its server names it with when it starts, which tells the occurrences of one that
@@ -1379,6 +2327,49 @@ series?: string,
  * which has when it started and no end to go by.
  */
 unplanned: boolean, };
+
+export type MeetingAhead = { takeable: boolean, answered: boolean, heard: boolean, 
+/**
+ * The listening hearing it, while one is. Its folder among your meetings names the same
+ * (`Record::listening`), so the window that lists them tells the folder of the hearing going
+ * on from one of an earlier time it was taken.
+ */
+listening?: string, 
+/**
+ * What its server names it with when it starts, which tells the occurrences of one that
+ * repeats apart, and is the same for its copy in each calendar that has it (meetings.rs
+ * `counted`).
+ */
+id: string, title: string, start: number, end: number, 
+/**
+ * The calendar it's in, by name, and by the id that stays when it's renamed.
+ */
+calendar: string, calendarId: string, 
+/**
+ * The others in it, by name, or by address where the calendar has no name for them
+ * (`meetings`).
+ */
+attendees: Array<string>, 
+/**
+ * What the person answered in this calendar's copy of it: no, or yes (a maybe too).
+ * Neither while they haven't.
+ */
+declined: boolean, accepted: boolean, 
+/**
+ * The link to its call, found in its link, its place or its notes.
+ */
+link?: string, 
+/**
+ * For one that repeats, what its occurrences share.
+ */
+series?: string, 
+/**
+ * Not from the calendar: one you had Codealong listen to as it began (meetings.rs `now`),
+ * which has when it started and no end to go by.
+ */
+unplanned: boolean, };
+
+export type MeetingFiles = { notes: string | null, transcript: string | null, };
 
 export type MeetingOffer = { 
 /**
@@ -1420,6 +2411,8 @@ series?: string,
 unplanned: boolean, };
 
 export type Merge = "clean" | "conflicts" | "behind" | "blocked" | "unstable" | "unknown";
+
+export type MergeAutoMerge = { method: MergeMethod | null, by: string | null, at: number | null, };
 
 export type MergeBox = { 
 /**
@@ -1488,6 +2481,37 @@ deletesBranch: boolean,
  */
 branchRef: string | null, mergedBy: string | null, };
 
+export type MergeCommitText = { title: string, body: string, };
+
+export type MergeDone = { 
+/**
+ * What it couldn't do after (a branch that stayed).
+ */
+note: string | null, 
+/**
+ * The time of the first board that shows the PR merged, for a merge.
+ */
+shownAt: number | null, 
+/**
+ * Merge and done…: what marking its session done said (actions.rs `done`), or why that
+ * wasn't done (`done_error`).
+ */
+done?: DoneOutcome, doneError?: string, };
+
+export type MergeMethod = "merge" | "squash" | "rebase";
+
+export type MergeOp = { "op": "merge", head: string, 
+/**
+ * The branch's ref, to delete once it's merged.
+ */
+deleteBranch: string | null, method: MergeMethod, title: string | null, body: string | null, email: string | null, } | { "op": "auto", head: string, method: MergeMethod, title: string | null, body: string | null, email: string | null, } | { "op": "stop-auto" } | { "op": "enqueue", head: string, } | { "op": "dequeue" } | { "op": "update-branch", rebase: boolean, head: string, } | { "op": "ready" } | { "op": "delete-branch", branchRef: string, };
+
+export type MergeQueued = { position: number | null, 
+/**
+ * `QUEUED`, `AWAITING_CHECKS`, `MERGEABLE`, `UNMERGEABLE` or `LOCKED`.
+ */
+state: string | null, };
+
 export type Meter = { 
 /**
  * `session`, `week`, or `model:<name>`.
@@ -1516,6 +2540,12 @@ export type ModelOption = {
  * What `--model` gets.
  */
 id: string, label: string, };
+
+export type Mods4 = { shift?: boolean, ctrl?: boolean, alt?: boolean, meta?: boolean, };
+
+export type MouseAction = "down" | "up" | "move";
+
+export type MouseButton = "left" | "middle" | "right";
 
 export type MoveAsk = { 
 /**
@@ -1606,12 +2636,12 @@ project?: string,
  * It may message sessions (`session send`, a steer, a resume with a prompt): only when you
  * say so, since what it sends starts a turn you didn't ask for (`refused`).
  */
-send: boolean, 
+send?: boolean, 
 /**
  * It may start sessions (`codealong start`, a helper, a fork): only when you say so, since
  * each spends usage.
  */
-start: boolean, };
+start?: boolean, };
 
 export type Orchestrator = { 
 /**
@@ -1848,6 +2878,23 @@ service: boolean,
  */
 isolatesIn?: Array<string>, };
 
+export type PluginState = { 
+/**
+ * The version installed; None when it isn't.
+ */
+version: string | null, 
+/**
+ * Installed but not turned on: its hooks and skill don't run. Claude Code runs a plugin only
+ * while settings.json's `enabledPlugins` says true: false is turned off (`/plugin`), and none
+ * at all is a write that was lost (another process writing the file over, it looked like).
+ */
+disabled: boolean, 
+/**
+ * Where its marketplace is when it isn't Codealong's folder: a GitHub repo (`owner/name`), a
+ * URL or a folder. Codealong updates only the plugin it installed from its own.
+ */
+from: string | null, };
+
 export type Pr = { number: number, title: string, url: string, state: PrState, checks: Checks, merge: Merge, updatedAt: number, mergedAt: number | null, closedAt: number | null, 
 /**
  * It's approved, but by approvals of an earlier commit than the one it's at, which GitHub
@@ -1857,6 +2904,8 @@ export type Pr = { number: number, title: string, url: string, state: PrState, c
 staleApproval?: StaleApproval | null, };
 
 export type PrAutoMerge = { method: PrMethod | null, by: string | null, at: number | null, };
+
+export type PrCommentIn = { id: string, author: string, body: string, path: string | null, };
 
 export type PrItem = { 
 /**
@@ -2275,6 +3324,26 @@ note?: string | null, };
 
 export type Rank = "first" | "backup";
 
+export type Removal = { 
+/**
+ * It's gone; with `dry_run`, it can go.
+ */
+removed: boolean, 
+/**
+ * One sentence: what was done, or why it stays.
+ */
+message: string, 
+/**
+ * What ran, or would, in order: the repo's teardown or git's commands, then the harness's
+ * for a background job that held it. None for one that stays.
+ */
+steps: Array<string>, 
+/**
+ * It went, but not all as asked: the rest of the repo's teardown failed, or a job's record
+ * stayed. `message` says what, and it's worth showing where "removed" is said for several.
+ */
+noted: boolean, };
+
 export type RepoCfg = { reviews?: ReviewsPatch, pull_requests?: PullRequestsPatch, };
 
 export type RepoSummary = { name: string, lanes: number, folder: boolean, };
@@ -2498,6 +3567,31 @@ model: string, ms: number, inputTokens: number, };
 
 export type RouteAction = "send" | "start" | "find" | "todo";
 
+export type RouteChoice = { kind: RouteChoiceKind, target?: string | null, 
+/**
+ * A start in a new worktree.
+ */
+newWorktree?: boolean, 
+/**
+ * How likely Jev made a suggestion.
+ */
+p?: number | null, };
+
+export type RouteChoiceKind = "send" | "open" | "start" | "todo" | "other";
+
+export type RouteNote = { project: string, 
+/**
+ * As the panel sent it to Jev.
+ */
+text: string, 
+/**
+ * Jev's suggestions as the panel listed them, the likeliest first; none when you acted
+ * before Jev answered.
+ */
+suggested: Array<RouteChoice> | null, did: RouteChoice, via: RouteVia, };
+
+export type RouteVia = "suggested" | "start-row" | "send-to" | "found";
+
 export type RoutingCfg = { 
 /**
  * The group Auto starts from; empty uses the first account's harness by usage room.
@@ -2582,7 +3676,7 @@ catchUp: ScheduleCatchUp,
 /**
  * The most runs a day; none for no limit.
  */
-perDay?: number, 
+perDay?: number | null, 
 /**
  * Each run is told of a notes file in the schedule's folder, to read first and add to, so
  * a new session each time still knows what the last ones found.
@@ -2592,45 +3686,45 @@ notes: boolean, createdAt: number, updatedAt: number,
  * The session whose agent made it with `codealong schedule add`; none when you did. What
  * it sends goes as Codealong's, not as yours.
  */
-createdBy?: string, 
+createdBy?: string | null, 
 /**
  * Which of your machines run it.
  */
-runsOn: ScheduleRunsOn, 
+runsOn?: ScheduleRunsOn, 
 /**
  * When it was last resumed, or changed to run at other times or on something else
  * (`starts_afresh`), kept through later changes: what passed before then isn't run, on every
  * machine that has a copy (machines.rs `merged`), however late it hears.
  */
-resumedAt?: number, 
+resumedAt?: number | null, 
 /**
  * The repo its folder is a checkout of, for your other machines, which run it in a checkout of
  * their own wherever that is (`place`): as the worktree picked says it, on the machine where
  * its folder was picked (`checkout_for`), and passed on as it is by the others.
  */
-checkout?: ScheduleCheckout, 
+checkout?: ScheduleCheckout | null, 
 /**
  * Its folder was picked where its worktree had no repo another machine could tell (none on
  * GitHub, or on no branch): it goes by its folder alone, and no later save says a repo for it.
  */
-folderOnly: boolean, 
+folderOnly?: boolean, 
 /**
  * Then stop: after its first run that goes (a session started or sent to, or a run waiting
  * for its session's turn to end), it's finished, whatever it runs on: a follow-up that goes
  * once a deploy is out, or once its Only if holds. Run now doesn't count, so it can be tried.
  */
-once: boolean, 
+once?: boolean, 
 /**
  * When it finished (`once`), as the scheduler noted its run: nothing runs it from then but Run
  * now, on any of your machines (it's written with `updated_at`, so their copies take it). Kept
  * through saves until it's said to run at other times or on something else, or not just once.
  */
-finishedAt?: number, 
+finishedAt?: number | null, 
 /**
  * It's an orchestrator: it keeps watch over a project's sessions, or every project's without
  * one of its own, and its session is listed first in their Sessions (orchestrate.rs).
  */
-orchestrates?: Orchestrates, };
+orchestrates?: Orchestrates | null, };
 
 export type ScheduleCatchUp = "once" | "skip";
 
@@ -2652,9 +3746,27 @@ repo: string,
 /**
  * A linked worktree's branch; none for the main checkout.
  */
-branch?: string, };
+branch?: string | null, };
 
 export type ScheduleEvent = "pr-merged" | "checks-failed" | "todo-ready" | "changes";
+
+export type ScheduleFired = { 
+/**
+ * The request's own id, to take it off the list once it's run.
+ */
+id: string, schedule: string, at: number, 
+/**
+ * What it's for, so one thing runs once however often it's fired (`--key`): a deploy's id.
+ */
+key: string, title: string, text: string, 
+/**
+ * Asked for in the Schedules view: it runs even while the schedule is paused.
+ */
+byHand: boolean, 
+/**
+ * Its session is started afresh (`Op::Fresh`).
+ */
+fresh: boolean, };
 
 export type ScheduleItem = { 
 /**
@@ -2735,7 +3847,7 @@ catchUp: ScheduleCatchUp,
 /**
  * The most runs a day; none for no limit.
  */
-perDay?: number, 
+perDay?: number | null, 
 /**
  * Each run is told of a notes file in the schedule's folder, to read first and add to, so
  * a new session each time still knows what the last ones found.
@@ -2745,45 +3857,57 @@ notes: boolean, createdAt: number, updatedAt: number,
  * The session whose agent made it with `codealong schedule add`; none when you did. What
  * it sends goes as Codealong's, not as yours.
  */
-createdBy?: string, 
+createdBy?: string | null, 
 /**
  * Which of your machines run it.
  */
-runsOn: ScheduleRunsOn, 
+runsOn?: ScheduleRunsOn, 
 /**
  * When it was last resumed, or changed to run at other times or on something else
  * (`starts_afresh`), kept through later changes: what passed before then isn't run, on every
  * machine that has a copy (machines.rs `merged`), however late it hears.
  */
-resumedAt?: number, 
+resumedAt?: number | null, 
 /**
  * The repo its folder is a checkout of, for your other machines, which run it in a checkout of
  * their own wherever that is (`place`): as the worktree picked says it, on the machine where
  * its folder was picked (`checkout_for`), and passed on as it is by the others.
  */
-checkout?: ScheduleCheckout, 
+checkout?: ScheduleCheckout | null, 
 /**
  * Its folder was picked where its worktree had no repo another machine could tell (none on
  * GitHub, or on no branch): it goes by its folder alone, and no later save says a repo for it.
  */
-folderOnly: boolean, 
+folderOnly?: boolean, 
 /**
  * Then stop: after its first run that goes (a session started or sent to, or a run waiting
  * for its session's turn to end), it's finished, whatever it runs on: a follow-up that goes
  * once a deploy is out, or once its Only if holds. Run now doesn't count, so it can be tried.
  */
-once: boolean, 
+once?: boolean, 
 /**
  * When it finished (`once`), as the scheduler noted its run: nothing runs it from then but Run
  * now, on any of your machines (it's written with `updated_at`, so their copies take it). Kept
  * through saves until it's said to run at other times or on something else, or not just once.
  */
-finishedAt?: number, 
+finishedAt?: number | null, 
 /**
  * It's an orchestrator: it keeps watch over a project's sessions, or every project's without
  * one of its own, and its session is listed first in their Sessions (orchestrate.rs).
  */
-orchestrates?: Orchestrates, };
+orchestrates?: Orchestrates | null, };
+
+export type ScheduleOp = { "op": "save", schedule: Schedule, } | { "op": "remove", id: string, } | { "op": "pause", id: string, paused: boolean, } | { "op": "run", id: string, } | { "op": "fresh", id: string, } | { "op": "fire", id: string, key?: string, title?: string, text?: string, } | { "op": "orchestrate", project?: string | null, account?: string, model?: string | null, 
+/**
+ * Lets it message sessions, or stops it; as it was when not given.
+ */
+send?: boolean | null, 
+/**
+ * Lets it start sessions, or stops it; as it was when not given.
+ */
+start?: boolean | null, };
+
+export type ScheduleOpResult = Schedule | { removed: string, } | ScheduleFired | { schedule: Schedule, added: boolean, };
 
 export type ScheduleOutcome = "started" | "sent" | "resumed" | "queued" | "skipped" | "missed" | "failed";
 
@@ -2822,12 +3946,12 @@ worktree: boolean,
 /**
  * An account, a routing group, or empty for Auto: picked again at each start.
  */
-account: string, model?: string, effort?: string, 
+account: string, model?: string | null, effort?: string | null, 
 /**
  * Where a new session runs; none for out of sight (the harness's background service, else
  * Codealong, else a terminal behind your windows), as a helper starts.
  */
-place?: Place, prompt: string, 
+place?: Place | null, prompt: string, 
 /**
  * For `To::Thread`: once its session started this long ago (`1d`, `12h`), the next run
  * starts a new one, so a session kept going for weeks doesn't carry all of them. Empty
@@ -2887,6 +4011,8 @@ label: string,
  */
 mine: boolean, } | { "kind": "fired" };
 
+export type ScrollTo = "top" | "bottom" | "pageUp" | "pageDown" | "promptUp" | "promptDown";
+
 export type SearchCfg = { 
 /**
  * Sessions active in this many days have their prompts and replies searched; 0 turns it
@@ -2921,6 +4047,16 @@ uncertain: boolean,
  * app's queue), as `Session::queued` lists it: it waits there while that has the id.
  */
 queued?: string | null, };
+
+export type SentFiles = { 
+/**
+ * Each file's full path on the session's Mac, as the call named them.
+ */
+files: Array<string>, 
+/**
+ * What the agent said with them.
+ */
+caption?: string | null, };
 
 export type Session = { 
 /**
@@ -3520,6 +4656,84 @@ show_started: boolean,
  */
 agent_move: AgentMove, };
 
+export type SetupAccount = { 
+/**
+ * config.toml lists it.
+ */
+listed: boolean, 
+/**
+ * It can draw session emblems (emblems.rs): its harness draws (harness.rs `draws`), it's
+ * signed in, and config.toml doesn't have it turned off. The wizard offers drawn emblems only
+ * when one you keep does.
+ */
+draws: boolean, 
+/**
+ * What the account would be called: the wrapper or alias that runs it, else its folder's.
+ */
+name: string, harness: string, 
+/**
+ * The config folder, with `~` for the home folder.
+ */
+home: string, 
+/**
+ * What starts it in a terminal; None when that's the name (or it has no command).
+ */
+command: string | null, 
+/**
+ * The file the command comes from, when it's one of yours: `~/.local/bin/claude2`, `~/.zshrc`.
+ */
+via: string | null, state: DetectState, signedIn: boolean, 
+/**
+ * The folder exists; an installed harness that never ran has none yet.
+ */
+folderExists: boolean, email: string | null, 
+/**
+ * What Settings says of its sign-in in place of the email (`Adapter::sign_in_note`).
+ */
+signInNote: string | null, 
+/**
+ * When its sessions last wrote, as far as its files say.
+ */
+lastUsed: number | null, 
+/**
+ * Codealong has never read this folder and nobody dismissed it, so it's worth suggesting.
+ */
+new: boolean, };
+
+export type SetupFolder = { 
+/**
+ * With `~` for your home folder, as config.toml's `scan` writes it.
+ */
+path: string, 
+/**
+ * It's there: config.toml can list one that isn't.
+ */
+exists: boolean, 
+/**
+ * The repos in it, three levels deep, as the board finds them; none when it couldn't be
+ * read in time.
+ */
+repos: number | null, 
+/**
+ * Of those, the ones your agents worked in lately.
+ */
+worked: number, 
+/**
+ * config.toml's `scan` lists it.
+ */
+scanned: boolean, };
+
+export type SetupView = { 
+/**
+ * The accounts config.toml lists, in its order, then the others on this Mac.
+ */
+accounts: Array<SetupAccount>, 
+/**
+ * The folders config.toml searches, then the ones your agents worked in and the usual
+ * places for code that hold repos.
+ */
+folders: Array<SetupFolder>, };
+
 export type Severity = "normal" | "warning" | "critical";
 
 export type ShortcutsCfg = { 
@@ -3718,6 +4932,46 @@ said: string,
  */
 continues?: boolean, };
 
+export type Since = { 
+/**
+ * `to` follows from `from`. It doesn't once the branch was rebased or force-pushed, which
+ * leaves nothing to compare: the files would hold the base's changes too, so none are given.
+ */
+follows: boolean, commits: number, files: Array<GhPrFile>, 
+/**
+ * A comparison gives its first 300 files.
+ */
+moreFiles: boolean, };
+
+export type Skill = { 
+/**
+ * As it's typed after the slash.
+ */
+name: string, description: string, 
+/**
+ * What may follow its name (`argument-hint`).
+ */
+hint?: string, 
+/**
+ * Meant to be run by name; false for one its file keeps off the menu (`user-invocable`).
+ */
+typed: boolean, 
+/**
+ * The agent may load it by itself; false for one only you run (`disable-model-invocation`).
+ */
+byModel: boolean, 
+/**
+ * What goes in a prompt in place of `/name`, for each harness that reads it and can be
+ * told to run it by name, by the harness's name in config.toml.
+ */
+written: { [key in string]: string }, 
+/**
+ * How often it's been run, and when last, where a harness keeps count.
+ */
+uses: number, lastUsed: number, };
+
+export type SkillsListed = { folders: Array<FolderSkills>, accounts: Array<AccountSkills>, };
+
 export type SnoozeWake = "room" | "checks-done" | "pr-activity" | "turn-done";
 
 export type SoundsCfg = { 
@@ -3774,6 +5028,33 @@ account?: string | null,
  */
 folder?: string | null, };
 
+export type Stale = { 
+/**
+ * What it's closed by: its device and its shell (`ttys004:4821`), so a tab that took the
+ * device since isn't closed in its place.
+ */
+key: string, terminal: string, shows: StaleShows, 
+/**
+ * The session it shows, the program it runs, or its folder.
+ */
+title: string, 
+/**
+ * The sessions it shows, newest first: one OpenCode terminal can show several.
+ */
+sessions?: Array<string>, 
+/**
+ * Its shell.
+ */
+pid: number, cwd: string, opened: number, used: number, 
+/**
+ * Ticked to close: closing it loses nothing.
+ */
+ticked: boolean, 
+/**
+ * Why it may close, or what closing it ends.
+ */
+why: string, };
+
 export type StaleApproval = { 
 /**
  * Who gave them, by login.
@@ -3783,6 +5064,20 @@ by: Array<string>,
  * The commit the latest of them was of.
  */
 commit: string, };
+
+export type StaleOutcome = { key: string, title: string, closed: boolean, message: string, };
+
+export type StalePlan = { afterMs: number, 
+/**
+ * The stale tabs, the longest unused first.
+ */
+tabs: Array<Stale>, 
+/**
+ * How many tabs were used since.
+ */
+fresh: number, };
+
+export type StaleShows = "shell" | "session" | "program";
 
 export type StartAccount = { name: string, harness: Harness, 
 /**
@@ -3993,6 +5288,16 @@ choices: Array<Choice>, };
 
 export type Status = "needs" | "error" | "working" | "unread" | "idle" | "stopped";
 
+export type Stream = { key: string, 
+/**
+ * The reply so far since the turn's last tool call; empty when there's none.
+ */
+text: string, 
+/**
+ * The tool it's running, as a line.
+ */
+tool: string | null, };
+
 export type Suggestions = { 
 /**
  * The replies, best first; none where it picks among the choices of questions it asks.
@@ -4169,6 +5474,25 @@ busy: boolean,
  */
 runAt?: number, };
 
+export type TerminalInput = { "kind": "key", code: string, text?: string | null, 
+/**
+ * The character the key gives with no modifiers on your layout, where the window knows it
+ * (on AZERTY the key that is Q on a US keyboard gives a): what Ctrl and a letter go by.
+ */
+unshifted?: string | null, mods: Mods4, action?: KeyAction, } | { "kind": "text", text: string, } | { "kind": "mouse", action: MouseAction, button?: MouseButton | null, x: number, y: number, mods: Mods4, } | { "kind": "wheel", rows: number, x: number, y: number, mods: Mods4, } | { "kind": "focus", on: boolean, } | { "kind": "scroll", to: ScrollTo, } | { "kind": "select", all: boolean, };
+
+export type TerminalSize = { cols: number, rows: number, cellWidth: number, cellHeight: number, };
+
+export type TerminalTheme = { fg: number, bg: number, cursor?: number | null, 
+/**
+ * The 16 ANSI colors; fewer leaves the rest Ghostty's.
+ */
+palette: Array<number>, 
+/**
+ * Programs that ask whether the theme is dark are told this (CSI ? 996 n).
+ */
+dark: boolean, };
+
 export type Theme = "system" | "light" | "dark";
 
 export type TmuxUse = "always" | "when-locked" | "never";
@@ -4236,6 +5560,38 @@ snoozedUntil?: number | null, };
 
 export type TodoHint = { p: number, why: string, };
 
+export type TodoOp = { "op": "create", todo: Todo, } | { "op": "update", id: string, patch: TodoPatch, } | { "op": "link", id: string, worktree?: string | null, session?: string | null, linked: boolean, } | { "op": "primary", id: string, session?: string | null, } | { "op": "delete", id: string, } | { "op": "restore", todo: Todo, index: number, } | { "op": "order", ids: Array<string>, } | { "op": "labels", labels: Array<Label>, };
+
+export type TodoPatch = { title?: string | null, description?: string | null, status?: TodoStatus | null, labels?: Array<string> | null, project?: string | null, 
+/**
+ * The whole list of todos this one waits on.
+ */
+dependsOn?: Array<string> | null, 
+/**
+ * `Some(None)` (null) says it's ready; `Some(Some(_))` marks it as waiting, keeping the
+ * time it began if it already was. Left out when it doesn't change, since null means ready.
+ */
+waiting?: Waiting | null | null, 
+/**
+ * `Some(None)` (null) sends it back to In progress; `Some(Some(_))` marks it as ready for
+ * review, keeping the time that began if it already was. Left out when it doesn't change.
+ */
+review?: TodoReview | null | null, 
+/**
+ * `Some(None)` (null) takes the due date off; `Some(Some(day))` sets it. Left out when it
+ * doesn't change.
+ */
+due?: string | null | null, 
+/**
+ * Archives it, or brings it back from the archive. Left out when it doesn't change.
+ */
+archived?: boolean | null, 
+/**
+ * `Some(None)` (null) wakes it; `Some(Some(at))` snoozes it until `at`, epoch milliseconds.
+ * Left out when it doesn't change.
+ */
+snoozed?: number | null | null, };
+
 export type TodoPrimary = { 
 /**
  * Its key.
@@ -4268,6 +5624,86 @@ since: number, };
 
 export type TodoStatus = "todo" | "in-progress" | "done";
 
+export type TodoSuggested = { projects: Array<[string, number]>, labels: Array<[string, number]>, dependsOn: Array<[string, number]>, };
+
+export type TokenDay = { 
+/**
+ * `2026-10-12`.
+ */
+day: string, 
+/**
+ * At API prices, by account.
+ */
+api: { [key in string]: number }, 
+/**
+ * Really paid: each plan's share of its month, extra usage, and by the token.
+ */
+paid: number, tokens: number, };
+
+export type TokenPaid = { account: string, 
+/**
+ * Its `monthly` setting.
+ */
+monthly: number | null, perToken: boolean, 
+/**
+ * The plan's share of the days.
+ */
+plan: number, 
+/**
+ * Claude's extra usage in the days, as its readings went up.
+ */
+extra: number, 
+/**
+ * The latest extra usage reading: this period's total and its monthly limit.
+ */
+extraNow?: [number, number | null] | null, 
+/**
+ * By the token: recorded, or at API prices for a `per_token` account.
+ */
+tokens: number, };
+
+export type TokenReport = { days: Array<TokenDay>, total: Spent, 
+/**
+ * What was really paid in all, plans and extra usage included.
+ */
+paid: number, accounts: Array<Spent>, models: Array<Spent>, folders: Array<Spent>, 
+/**
+ * The sessions that cost the most, at most `SESSIONS` of them.
+ */
+sessions: Array<Spent>, paying: Array<TokenPaid>, 
+/**
+ * Models with calls no price was found for.
+ */
+unpriced: Array<string>, 
+/**
+ * Accounts whose harness records no tokens Codealong can read.
+ */
+untracked: Array<string>, 
+/**
+ * When the ledger last caught up with every record; 0 before its first read ends.
+ */
+asOf: number, filling: boolean, 
+/**
+ * What the last read of the records couldn't read (`problem`), which these numbers leave out.
+ */
+problem?: string | null, 
+/**
+ * By how each session began (began.rs `Began::word`: `you`, `fork`, `agent`, `helper`,
+ * `review`, `schedule`, `headless`), an empty key for the sessions nothing was noted of.
+ * Empty while `[experimental] analytics` is off, and so are the two below.
+ */
+origins?: Array<Spent>, 
+/**
+ * By who began the turn each call was made in (turns.rs `Source::word`: `you`, `agent`,
+ * `codealong`), a turn the session began itself counted with the one it follows; an empty
+ * key for calls whose turn isn't known.
+ */
+hands?: Array<Spent>, 
+/**
+ * What subagents' calls came to, of the calls known to be a subagent's or not.
+ */
+subagents?: Spent | null, };
+
 export type ToolDisplay = "folded" | "compact" | "detailed" | "zen";
 
 export type Training = { account: string, state: TrainingState, 
@@ -4295,6 +5731,89 @@ asOf: number | null,
 stale?: string | null, };
 
 export type TrainingState = "on" | "off" | "unset" | "unknown";
+
+export type TranscriptItem = { shell?: boolean, cwd?: string | null, file?: string | null, at: number, 
+/**
+ * `you`, `agent`, `tool` (a call, with its output when the record has it there), `result`
+ * (a call's output, by `id`), `codealong` (what Codealong sent by itself), `peer` (another
+ * session's message, whole) or `note` (compaction, a message held for you to allow…). A
+ * device that doesn't know a kind shows it as a note; Macs before 2026-10-14 sent another
+ * session's message as a note of its first line.
+ */
+kind: string, 
+/**
+ * Prose for you, agent, peer and note; for a tool, a one-line label such as "Bash · `cargo test`".
+ */
+text: string, 
+/**
+ * Who sent a `peer` message: the sending session's name, where its record says.
+ */
+from?: string | null, 
+/**
+ * That session's key on the session's Mac, where the message's byline gave it: a device
+ * names the sender as a link to its session. Macs before 2026-11-18 sent none.
+ */
+fromKey?: string | null, 
+/**
+ * The id of the session's side conversation that sent a `peer` message (`Side::id`), where
+ * its byline gave it: a window links the sender to that side conversation.
+ */
+fromSide?: string | null, 
+/**
+ * What a `codealong` message comes to in a line (`glance`), for its card, which opens to the
+ * whole of it. Macs before 2026-11-18 sent none, and one doesn't come with every message.
+ */
+glance?: Glance | null, id?: string | null, 
+/**
+ * A tool's whole input: the command, the file, the arguments.
+ */
+input?: string | null, output?: string | null, failed: boolean, 
+/**
+ * A prompt of yours the session took back before its agent answered, so the agent never
+ * saw it (Claude Code, when a turn is stopped before any reply).
+ */
+withdrawn?: boolean, 
+/**
+ * A note where the turn was stopped, whose text says who stopped it when the session's Mac
+ * knows. A device from before it shows it as any other note.
+ */
+stop?: boolean, 
+/**
+ * The questions a call asks you (Claude Code's `AskUserQuestion`).
+ */
+questions?: Array<Question>, 
+/**
+ * Your answers to them, on the call's result: each question's text to what you picked or
+ * wrote, several where it took more.
+ */
+answers?: { [key in string]: Array<string> }, 
+/**
+ * What a call made or opened that has a page on the web (a Claude artifact), on the call's
+ * result; on a prompt of yours, the artifact it was about.
+ */
+link?: Link | null, 
+/**
+ * The files a call handed you to look at (Claude Code's `SendUserFile`), on the call.
+ */
+sent?: SentFiles | null, 
+/**
+ * Where its line starts in the record (or its message number); with `n`, unique in the session.
+ */
+cursor: number, n: number, };
+
+export type TranscriptPage<T> = { 
+/**
+ * Oldest first.
+ */
+items: Array<T>, 
+/**
+ * Where the next page back ends; none at the session's start.
+ */
+before: number | null, 
+/**
+ * Where reading on (for what comes next) starts.
+ */
+after: number, };
 
 export type Turn = { kind: TurnKind, 
 /**
@@ -4429,4 +5948,32 @@ note: string,
  */
 since: number, };
 
+export type Way = { "kind": "typed", app: string, } | { "kind": "background" } | { "kind": "message" } | { "kind": "resume", app: string, } | { "kind": "claude-app" } | { "kind": "codex-app" } | { "kind": "opencode" } | { "kind": "antigravity" } | { "kind": "cursor" } | { "kind": "aside" };
+
 export type WhenLimited = "suggest" | "move";
+
+export type WrittenReview = { 
+/**
+ * The commit it reviewed.
+ */
+head: string, stage: ReviewStage, 
+/**
+ * When it was done, or asked for while it isn't.
+ */
+at: number, session: string | null, 
+/**
+ * Who wrote it: its harness, and its model where that's known.
+ */
+agent: string | null, 
+/**
+ * Where it went on GitHub: the PR's files, beside a draft of yours, or the comment.
+ */
+link: string | null, summary: string, comments: Array<LineComment>, 
+/**
+ * What its agent would do with the PR (`verdict_of`).
+ */
+verdict: Verdict | null, };
+
+export type YourReview = { draft: GhDraft | null, submitted: GhSubmitted | null, };
+
+export type ZoomStep = "in" | "out" | "actual";

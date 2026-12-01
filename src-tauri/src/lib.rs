@@ -1529,7 +1529,7 @@ macro_rules! names_of {
 }
 
 /// The app's own commands, by name.
-const APP_COMMANDS: &[&str] = app_commands!(names_of);
+pub(crate) const APP_COMMANDS: &[&str] = app_commands!(names_of);
 
 /// Hands a window's command to the server (calls.rs), with the label of the window it came from,
 /// and answers the window with what the server says, as the command itself would: on a thread of

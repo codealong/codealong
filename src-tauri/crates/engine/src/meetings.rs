@@ -155,6 +155,8 @@ pub struct Status {
 /// A meeting in the day ahead, for the window that lists them: whether it can be taken now
 /// (it's going on, or about to), whether you answered its offer, and whether it's being heard.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MeetingAhead"))]
 #[serde(rename_all = "camelCase")]
 pub struct Ahead {
     #[serde(flatten)]
@@ -168,6 +170,7 @@ pub struct Ahead {
     /// (`Record::listening`), so the window that lists them tells the folder of the hearing going
     /// on from one of an earlier time it was taken.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub listening: Option<String>,
 }
 
@@ -198,6 +201,8 @@ pub fn ahead(cfg: &Config) -> Vec<Ahead> {
 
 /// What a meeting's folder says of it (`meeting.json`): what the calendar had, and what took it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MeetingRecord"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Record {
     #[serde(flatten)]
@@ -211,6 +216,8 @@ pub struct Record {
 
 /// A meeting kept among your meetings: what its folder says of it (`Record`), and what's in it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "KeptMeeting"))]
 #[serde(rename_all = "camelCase")]
 pub struct Kept {
     pub folder: String,
@@ -227,6 +234,8 @@ pub struct Kept {
 /// A kept meeting's notes and transcript, as its files have them: None for one that's empty or
 /// isn't there.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "MeetingFiles"))]
 pub struct Files {
     pub notes: Option<String>,
     pub transcript: Option<String>,
