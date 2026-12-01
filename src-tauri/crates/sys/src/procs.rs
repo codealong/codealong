@@ -130,13 +130,13 @@ pub fn git_bash() -> Option<PathBuf> {
 
 /// `$!` in a test's shell script, as the OS numbers that process: Git Bash on Windows numbers its
 /// processes its own way, and keeps Windows' number for one in `/proc/<its number>/winpid`.
-#[cfg(test)]
+#[cfg(any(test, feature = "in-tests"))]
 pub const LAST_PID: &str = r#"$(cat /proc/$!/winpid 2>/dev/null || echo $!)"#;
 
 /// A POSIX program a test starts as a stand-in (`sleep`, `cat`, `echo`): /bin's, else /usr/bin's
 /// (macOS keeps `true` there), or on Windows the one Git for Windows has (in its `usr\bin`); `sh`
 /// is `sh()`'s.
-#[cfg(test)]
+#[cfg(any(test, feature = "in-tests"))]
 pub fn posix_tool(name: &str) -> String {
     if name == "sh" {
         return sh().unwrap();
@@ -556,7 +556,7 @@ fn ps_lines(out: &str) -> Vec<PsLine> {
 /// Runs a program with the user's PATH and returns stdout. Fails on a non-zero exit (with
 /// stderr in the message) or when `timeout` passes.
 pub fn run(program: &str, args: &[&str], cwd: Option<&Path>, timeout: Duration) -> Result<String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, None, timeout) {
         return answer;
     }
@@ -565,7 +565,7 @@ pub fn run(program: &str, args: &[&str], cwd: Option<&Path>, timeout: Duration) 
 
 /// `run`, with `unset` left out of the program's environment.
 pub fn run_without(program: &str, args: &[&str], cwd: Option<&Path>, unset: &[&str], timeout: Duration) -> Result<String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, None, timeout) {
         return answer;
     }
@@ -620,7 +620,7 @@ fn output_with_path(program: &str, args: &[&str], cwd: Option<&Path>, timeout: D
 /// returns what it printed whether or not it succeeded. Fails only when it can't start or
 /// `timeout` passes.
 pub fn run_in(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)], input: &str, timeout: Duration) -> Result<Output> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, Some(input), timeout) {
         return answer.map(|out| Output { ok: true, out, err: String::new() });
     }
@@ -634,7 +634,7 @@ pub fn run_in(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)]
 
 /// Runs a program with input on stdin (used for AppleScript).
 pub fn run_stdin(program: &str, args: &[&str], input: &str, timeout: Duration) -> Result<String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, Some(input), timeout) {
         return answer;
     }
@@ -675,7 +675,7 @@ struct Raw {
 /// Runs a program with the user's PATH and returns its stdout as the bytes it wrote, for what
 /// isn't necessarily text (a file read from GitHub). Fails as `run` does.
 pub fn run_bytes(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<u8>> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, None, timeout) {
         return answer.map(String::into_bytes);
     }
@@ -745,7 +745,7 @@ pub use crate::os::procs::nonblocking;
 /// a program run there is handed to it (its arguments, what goes in on stdin, how long it would
 /// get) and its answer is what comes back, with nothing started. launch.rs's tests see what the
 /// terminal apps would be sent this way (`launch/stage.rs`).
-#[cfg(test)]
+#[cfg(any(test, feature = "in-tests"))]
 pub mod stand_in {
     use std::cell::RefCell;
     use std::time::Duration;

@@ -120,7 +120,7 @@ fn start_detached_here(_program: &str, _args: &[&str]) -> Result<()> {
     unreachable!("start_detached_here is Windows'")
 }
 
-pub(crate) const START_DETACHED: &str = "command -v \"$0\" >/dev/null || { echo 'is not installed' >&2; exit 127; }; setsid \"$0\" \"$@\" </dev/null >/dev/null 2>&1 & started=$!; sleep 0.3; kill -0 \"$started\" 2>/dev/null && exit 0; wait \"$started\" || { s=$?; echo \"exited with status $s as it started\" >&2; exit $s; }";
+pub const START_DETACHED: &str = "command -v \"$0\" >/dev/null || { echo 'is not installed' >&2; exit 127; }; setsid \"$0\" \"$@\" </dev/null >/dev/null 2>&1 & started=$!; sleep 0.3; kill -0 \"$started\" 2>/dev/null && exit 0; wait \"$started\" || { s=$?; echo \"exited with status $s as it started\" >&2; exit $s; }";
 
 #[cfg(test)]
 mod tests {

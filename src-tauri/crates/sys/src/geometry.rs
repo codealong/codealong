@@ -7,13 +7,13 @@
 use serde::{Deserialize, Serialize};
 
 /// Room kept at the sides of the screen.
-pub(crate) const EDGE: f64 = 8.0;
+pub const EDGE: f64 = 8.0;
 /// Space between a newly placed bar or card and the menu bar.
-pub(crate) const TOP_GAP: f64 = 6.0;
+pub const TOP_GAP: f64 = 6.0;
 /// The room the floating bar's page leaves around its card, for its shadow (Bar.tsx `MARGIN`),
 /// and a desktop card's page around its own (DesktopPin.tsx's `MARGIN`): the card itself is this
 /// far inside its window.
-pub(crate) const CARD_MARGIN: f64 = 12.0;
+pub const CARD_MARGIN: f64 = 12.0;
 
 /// A rectangle in screen points as AppKit gives them: the origin at the bottom left of the main
 /// screen, y growing up.
@@ -26,48 +26,48 @@ pub struct Rect {
 }
 
 impl Rect {
-    pub(crate) fn top(&self) -> f64 {
+    pub fn top(&self) -> f64 {
         self.y + self.h
     }
-    pub(crate) fn right(&self) -> f64 {
+    pub fn right(&self) -> f64 {
         self.x + self.w
     }
-    pub(crate) fn center(&self) -> (f64, f64) {
+    pub fn center(&self) -> (f64, f64) {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
-    pub(crate) fn contains(&self, (x, y): (f64, f64)) -> bool {
+    pub fn contains(&self, (x, y): (f64, f64)) -> bool {
         x >= self.x && x <= self.right() && y >= self.y && y <= self.top()
     }
 
     /// Whether all of another rectangle is inside this one, touching its edges or not.
-    pub(crate) fn holds(&self, r: Rect) -> bool {
+    pub fn holds(&self, r: Rect) -> bool {
         r.x >= self.x && r.right() <= self.right() && r.y >= self.y && r.top() <= self.top()
     }
 
     /// Whether two rectangles overlap with positive area (sharing only an edge does not overlap).
-    pub(crate) fn overlaps(&self, other: Rect) -> bool {
+    pub fn overlaps(&self, other: Rect) -> bool {
         self.x < other.right() && other.x < self.right() && self.y < other.top() && other.y < self.top()
     }
 
     /// The rectangle of this size whose top left corner is at `x`, `top`: how a window that
     /// keeps its top edge is placed, since AppKit places it by its bottom.
-    pub(crate) fn from_top_left(x: f64, top: f64, w: f64, h: f64) -> Rect {
+    pub fn from_top_left(x: f64, top: f64, w: f64, h: f64) -> Rect {
         Rect { x, y: top - h, w, h }
     }
 
     /// This rectangle with `by` more on every side.
-    pub(crate) fn outset(&self, by: f64) -> Rect {
+    pub fn outset(&self, by: f64) -> Rect {
         Rect { x: self.x - by, y: self.y - by, w: self.w + 2.0 * by, h: self.h + 2.0 * by }
     }
 
     /// This rectangle with `by` less on every side.
-    pub(crate) fn inset(&self, by: f64) -> Rect {
+    pub fn inset(&self, by: f64) -> Rect {
         Rect { x: self.x + by, y: self.y + by, w: self.w - 2.0 * by, h: self.h - 2.0 * by }
     }
 
     /// A point on the screen as the page of a window with this frame counts it: from the
     /// window's top left, y growing down.
-    pub(crate) fn page_point(&self, (x, y): (f64, f64)) -> (f64, f64) {
+    pub fn page_point(&self, (x, y): (f64, f64)) -> (f64, f64) {
         (x - self.x, self.top() - y)
     }
 }
@@ -85,17 +85,17 @@ pub struct PageRect {
 
 impl PageRect {
     /// Where it is on the screen, given its window's frame.
-    pub(crate) fn to_screen(&self, host: Rect) -> Rect {
+    pub fn to_screen(&self, host: Rect) -> Rect {
         Rect { x: host.x + self.x, y: host.top() - self.y - self.h, w: self.w, h: self.h }
     }
 
     /// A rectangle on the screen as the page of the window at `host` counts it.
-    pub(crate) fn from_screen(r: Rect, host: Rect) -> PageRect {
+    pub fn from_screen(r: Rect, host: Rect) -> PageRect {
         PageRect { x: r.x - host.x, y: host.top() - r.top(), w: r.w, h: r.h }
     }
 
     /// Whether a point the page counts the same way (`Rect::page_point`) is on it.
-    pub(crate) fn contains(&self, (x, y): (f64, f64)) -> bool {
+    pub fn contains(&self, (x, y): (f64, f64)) -> bool {
         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
     }
 }
@@ -125,7 +125,7 @@ pub fn place(current: Rect, w: f64, h: f64, screen: Rect) -> Rect {
 }
 
 /// Moves the rectangle onto the screen, narrowing it only when it's wider than the screen.
-pub(crate) fn clamp(r: Rect, screen: Rect) -> Rect {
+pub fn clamp(r: Rect, screen: Rect) -> Rect {
     let w = r.w.min(screen.w - 2.0 * EDGE).max(1.0);
     let h = r.h.min(screen.h).max(1.0);
     let x = r.x.min(screen.right() - EDGE - w).max(screen.x + EDGE);
@@ -134,17 +134,17 @@ pub(crate) fn clamp(r: Rect, screen: Rect) -> Rect {
 }
 
 /// The screen a point is on, if it's on one.
-pub(crate) fn screen_holding(p: (f64, f64), screens: &[Screen]) -> Option<Screen> {
+pub fn screen_holding(p: (f64, f64), screens: &[Screen]) -> Option<Screen> {
     screens.iter().find(|s| s.frame.contains(p)).copied()
 }
 
 /// The screen a point is on, else the first: the one with the menu bar.
-pub(crate) fn screen_at(p: (f64, f64), screens: &[Screen]) -> Option<Screen> {
+pub fn screen_at(p: (f64, f64), screens: &[Screen]) -> Option<Screen> {
     screen_holding(p, screens).or(screens.first().copied())
 }
 
 /// The usable area of the screen a rectangle is on: the one holding its center, else the first.
-pub(crate) fn screen_for(r: Rect, screens: &[Screen]) -> Option<Rect> {
+pub fn screen_for(r: Rect, screens: &[Screen]) -> Option<Rect> {
     screen_at(r.center(), screens).map(|s| s.visible)
 }
 
@@ -153,9 +153,9 @@ pub(crate) fn screen_for(r: Rect, screens: &[Screen]) -> Option<Rect> {
 /// grows down). A window that keeps less room than this round its card ends the shadow in a hard
 /// edge, so each window drawn to fit its shadow tests it with this. Each comes with the layer, to
 /// say which one doesn't fit.
-#[cfg(test)]
-pub(crate) fn shadow_reach(name: &str) -> Vec<(String, ShadowReach)> {
-    let tokens: serde_json::Value = serde_json::from_str(include_str!("../../design/tokens.json")).unwrap();
+#[cfg(any(test, feature = "in-tests"))]
+pub fn shadow_reach(name: &str) -> Vec<(String, ShadowReach)> {
+    let tokens: serde_json::Value = serde_json::from_str(include_str!("../../../../design/tokens.json")).unwrap();
     let token = tokens["shadow"]["tokens"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap_or_else(|| panic!("no token {name}"));
     let mut reaches = vec![];
     for scheme in ["light", "dark"] {
@@ -171,8 +171,8 @@ pub(crate) fn shadow_reach(name: &str) -> Vec<(String, ShadowReach)> {
 }
 
 /// How far one layer of a shadow reaches past its card on each side, in points (`shadow_reach`).
-#[cfg(test)]
-pub(crate) struct ShadowReach {
+#[cfg(any(test, feature = "in-tests"))]
+pub struct ShadowReach {
     pub side: f64,
     pub over: f64,
     pub under: f64,

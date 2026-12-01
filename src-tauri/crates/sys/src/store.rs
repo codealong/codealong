@@ -236,7 +236,7 @@ pub fn problems(dir: &Path) -> Vec<(String, String)> {
 }
 
 /// A folder of a test's own under the temporary folder, emptied.
-#[cfg(test)]
+#[cfg(any(test, feature = "in-tests"))]
 pub fn test_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("codealong-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

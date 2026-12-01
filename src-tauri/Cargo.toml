@@ -9,12 +9,13 @@ repository = "https://github.com/codealong/codealong"
 rust-version = "1.96"
 publish = false
 
-# The engine, codealong-peer (peer/: what other devices' apps build on), and codealong-vt (vt/:
-# the ~2,000-line libghostty-vt wrapper and its unit tests, kept in its own crate so edits to
+# The engine, codealong-sys (crates/sys/: headless OS, processes, store, HTTP/RPC and geometry),
+# codealong-peer (peer/: what other devices' apps build on), and codealong-vt (vt/: the
+# ~2,000-line libghostty-vt wrapper and its unit tests, kept in its own crate so edits to
 # codealong_lib don't recompile or re-run it).
 [workspace]
-members = [".", "peer", "vt"]
-default-members = [".", "peer", "vt"]
+members = [".", "crates/sys", "peer", "vt"]
+default-members = [".", "crates/sys", "peer", "vt"]
 
 [lib]
 name = "codealong_lib"
@@ -60,6 +61,7 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = "~2.14"
 # Your other devices (peers.rs): what goes between them, iroh included, is codealong-peer; the
 # engine keeps device keys with iroh's types, and data-encoding writes them.
+codealong-sys = { path = "crates/sys" }
 codealong-peer = { path = "peer" }
 iroh = "1"
 data-encoding = "2"
@@ -105,7 +107,10 @@ uds_windows = "1"
 rfd = { version = "0.18", default-features = false }
 
 # updates.rs's end-to-end test runs the updater in Tauri's mock runtime, which opens no window.
+# Enabling `in-tests` on codealong-sys keeps `os::in_tests()`, `procs::stand_in` and test helpers
+# active when this crate runs `cargo test`.
 [dev-dependencies]
+codealong-sys = { path = "crates/sys", features = ["in-tests"] }
 tauri = { version = "~2.13", features = ["test"] }
 
 # No debug information in development and test builds (the test profile inherits this one): a

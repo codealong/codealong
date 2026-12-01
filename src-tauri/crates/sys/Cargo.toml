@@ -1,0 +1,55 @@
+[package]
+name = "codealong-sys"
+version = "0.1.0"
+description = "Headless OS abstractions, process/PTY/RPC helpers, atomic file store, HTTP/JSON utilities and screen geometry for Codealong."
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.96"
+publish = false
+
+# No doc tests, matching the other workspace crates.
+[lib]
+doctest = false
+
+[features]
+# Enabled in dependent workspace crates' [dev-dependencies] so `os::in_tests()`, `procs::stand_in`,
+# `geometry::shadow_reach`, `store::test_dir` and `os::files::set_modified` stay active when those
+# crates run `cargo test`, while compiling out of production builds.
+in-tests = []
+
+[dependencies]
+anyhow = "1"
+codealong-vt = { path = "../../vt" }
+dirs = "7"
+dunce = "1"
+libc = "0.2"
+memchr = "2"
+plist = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSound"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+uds_windows = "1"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_ProcessStatus",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
