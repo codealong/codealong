@@ -23,6 +23,7 @@ import { scheduleOf } from '../schedules';
 import type { useSectionFolds } from '../sectionFolds';
 import type { TodoItem, useTodoStore } from '../todos';
 import type { Board, DevicesView, Lane, Session, Theme } from '../types';
+import type { useArchivedSessions } from '../useArchivedSessions';
 import type { useBoardLists } from '../useBoardLists';
 import type { useListPicks } from '../useListPicks';
 import type { useMainActions } from '../useMainActions';
@@ -55,6 +56,7 @@ export interface MainBoardListProps {
   searchRef: RefObject<HTMLInputElement | null>;
   prefs: ReturnType<typeof useMainPrefs>;
   lists: ReturnType<typeof useBoardLists>;
+  archivedState: ReturnType<typeof useArchivedSessions>;
   boards: ReturnType<typeof useBoards>;
   boardEdits: ReturnType<typeof useBoardEdits>;
   mainCanvas: ReturnType<typeof useMainCanvas>;
@@ -126,6 +128,7 @@ export function MainBoardList(p: MainBoardListProps) {
     searchRef,
     prefs,
     lists,
+    archivedState,
     boards,
     boardEdits,
     mainCanvas,
@@ -646,6 +649,11 @@ export function MainBoardList(p: MainBoardListProps) {
                 onUnpin={sessionPins.remove}
                 desktop={(r) => (r.lane.device || r.session.archived ? null : { ref: 'session', key: r.session.key })}
                 archived={archivedItems}
+                archivedCount={lists.archivedTotal}
+                archivedHasMore={archivedState.hasMore}
+                archivedLoading={archivedState.loading}
+                archivedLoadingMore={archivedState.loadingMore}
+                onLoadMoreArchived={archivedState.loadMore}
                 sectionFolded={sectionFolds.isFolded}
                 sectionToggle={sectionFolds.toggleFor}
                 todosFor={todosFor}

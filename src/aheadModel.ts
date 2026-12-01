@@ -601,7 +601,9 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
     const keys = c.kind === 'archive' || c.kind === 'rename' || c.kind === 'answer' || c.kind === 'unqueue' ? [c.key] : c.keys;
     const shows = keys.every((k) => {
       const s = v.find(k);
-      if (s === undefined) return false;
+      // Archived sessions leave the live `board.lanes` once the engine confirms them, so
+      // absence from `v` settles an optimistic `archive: true`.
+      if (s === undefined) return c.kind === 'archive' && c.archived;
       if (c.kind === 'answer') return !stillAsked(s, s.statusSince, c);
       if (c.kind === 'unqueue') return !s.queued?.includes(c.id);
       // A side conversation that answered after it was marked seen brings it back, as the

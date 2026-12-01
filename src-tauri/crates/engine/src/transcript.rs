@@ -24,7 +24,7 @@ use serde_json::Value;
 
 use crate::attachments;
 use crate::config::Config;
-use crate::harness::{adapter, find, Ctx};
+use crate::harness::{adapter, find, find_with, Ctx};
 use crate::model::Board;
 use crate::util::{parse_rfc3339_ms, truncate, whole_end};
 
@@ -219,9 +219,17 @@ pub fn page(board: &Board, cfg: &Config, key: &str, before: Option<u64>, limit: 
     Ok(shown(page, key))
 }
 
-/// What came after `after`, oldest first.
-pub fn newer(board: &Board, cfg: &Config, key: &str, after: u64) -> Result<Page> {
-    let (s, account) = find(board, cfg, key)?;
+/// Like `page`, falling back to the on-demand archived session index.
+pub fn page_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, before: Option<u64>, limit: usize) -> Result<Page> {
+    let (s, account) = find_with(board, archived, cfg, key)?;
+    let mut page = adapter(s.harness).conversation(&Ctx { account: &account }, s, before, limit)?;
+    files_from(&mut page, &s.cwd);
+    Ok(shown(page, key))
+}
+
+/// What came after `after`, oldest first, falling back to the on-demand archived session index.
+pub fn newer_with(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, key: &str, after: u64) -> Result<Page> {
+    let (s, account) = find_with(board, archived, cfg, key)?;
     let mut page = adapter(s.harness).conversation_after(&Ctx { account: &account }, s, after)?;
     files_from(&mut page, &s.cwd);
     Ok(shown(page, key))

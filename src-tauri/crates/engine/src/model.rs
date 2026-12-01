@@ -377,6 +377,16 @@ pub struct Board {
     /// The schedules this machine shares with your others, as its feed tells them (peerfeed.rs).
     #[serde(skip)]
     pub shared_schedules: codealong_peer::schedules::Shared,
+    /// Count of archived own sessions per project, for displaying Archived section totals while
+    /// archived sessions stay off `lanes` and load on demand via `archived_sessions`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<std::collections::BTreeMap<String, usize>>", optional))]
+    pub archived_counts: std::collections::BTreeMap<String, usize>,
+    /// Monotonically bumps when the on-demand archived session index changes (archiving,
+    /// unarchiving, renaming, or relabelling an archived session), so open Archived views refresh
+    /// without re-querying on every live session tick.
+    #[serde(default)]
+    pub archived_rev: u64,
     /// PRs (`prlinks::pr_key`) merged recently through Codealong's own merge box (`Engine::merged_here`),
     /// so the nudger knows you merged them rather than the PR's session. Not sent to windows.
     #[serde(skip)]

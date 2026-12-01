@@ -1,6 +1,6 @@
 // Session triage, lifecycle (start/fork/move/resume/done), transcript, control, skills, and routing.
 
-import type { Answers, CloseOutcome, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, TranscriptPage, Unqueued, Way } from '../types';
+import type { Answers, ArchivedPage, ArchivedQuery, CloseOutcome, HostedStream, IdlePlan, ModeSwitched, Pending, ResumeIn, Route, RouteNote, Sent, SkillsListed, SnoozeWake, StaleOutcome, StalePlan, Started, StartOptions, StartPlace, StartSpec, TranscriptPage, Unqueued, Way } from '../types';
 import { serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
 /** Answers what the terminal of a start that hasn't made its session waits on with one of the
@@ -372,6 +372,12 @@ export async function routeQuick(project: string, text: string): Promise<Route> 
 /** Keeps what you did with what you typed beside what Jev suggested for it (routelog.rs). */
 export async function noteRoute(note: RouteNote): Promise<void> {
   if (inTauri) await serverCall('note_route', { note });
+}
+
+/** On-demand cursor-paginated query over archived sessions kept off `Board.lanes` (`archived.rs`). */
+export async function archivedSessions(query: ArchivedQuery = {}): Promise<ArchivedPage> {
+  if (!inTauri) return { items: [], total: 0 };
+  return serverCall('archived_sessions', { query });
 }
 
 /** Which sessions have sat idle for `afterMs` with nothing asked of you, and which stay open;

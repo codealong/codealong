@@ -804,13 +804,13 @@ fn to_value<T: serde::Serialize>(v: T) -> Result<Value, String> {
 /// `before`, else what came before it.
 fn page(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Page = c.read()?;
-    to_value(transcript::page(&engine.board(), &*cfg()?, c.session()?, p.before, 60).map_err(words)?)
+    to_value(transcript::page_with(&engine.board(), &engine.archived(), &*cfg()?, c.session()?, p.before, 60).map_err(words)?)
 }
 
 /// What it said and did after `after`, as it goes on.
 fn newer(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Newer = c.read()?;
-    to_value(transcript::newer(&engine.board(), &*cfg()?, c.session()?, p.after).map_err(words)?)
+    to_value(transcript::newer_with(&engine.board(), &engine.archived(), &*cfg()?, c.session()?, p.after).map_err(words)?)
 }
 
 /// What it waits on you to allow, when Codealong can answer for it (`Adapter::pending`).
@@ -1130,7 +1130,7 @@ fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// itself. A send goes on when this fails, saying nothing of it: the message is what was asked
 /// for, and the session still shows archived.
 fn unarchive_to_send(engine: &Handle, c: &Call, key: &str) {
-    let archived = engine.read(|b| b.session(key).is_some_and(|(_, s)| s.archived));
+    let archived = engine.find_session(key).is_some_and(|(_, s)| s.archived);
     if !unarchives(c.from, archived) {
         return;
     }
@@ -1418,9 +1418,9 @@ fn archive(engine: &Handle, c: &Call) -> Result<Value, String> {
     let key = c.session()?;
     if let From::Command(by) = c.from {
         let board = engine.board();
-        let (_, s) = board.session(key).ok_or("Codealong doesn't list that session.")?;
+        let (_, s) = engine.find_session(key).ok_or("Codealong doesn't list that session.")?;
         if p.archived && !s.archived {
-            crate::agentdone::may_archive_from_command(&board, by.as_deref(), s)?;
+            crate::agentdone::may_archive_from_command(&board, by.as_deref(), &s)?;
         }
     }
     // How it stands as it's archived (dismissed.rs), read before it is.

@@ -385,6 +385,58 @@ tmux: TmuxUse,
  */
 run_in: RunIn, };
 
+export type ArchivedEntry = { lane: Lane, session: Session, };
+
+export type ArchivedPage = { items: Array<ArchivedEntry>, 
+/**
+ * Total number of archived entries matching the query (across all pages).
+ */
+total: number, 
+/**
+ * Cursor to pass for the next page; `None` when no more matching entries remain.
+ */
+nextCursor?: string, };
+
+export type ArchivedQuery = { 
+/**
+ * Project name to filter to; omitted, empty, or `"All projects"` matches every project,
+ * `"Chats"` matches chat lanes (`lane.chats || lane.starts_chats`).
+ */
+project?: string, 
+/**
+ * Case-insensitive whitespace-tokenized search matched against title, account, callsign,
+ * repo, branch, and project (mirroring `src/boardLists.ts` `sessionInQuery`).
+ */
+query?: string, 
+/**
+ * Session keys matched by full-text transcript search (`search_text`), accepted alongside
+ * metadata matches when `query` is non-empty.
+ */
+saidKeys?: Array<string>, 
+/**
+ * Account names to narrow to (matching `facets.agents`).
+ */
+agents?: Array<string>, 
+/**
+ * Lowercased session label names to narrow to (matching `facets.sessionLabels`).
+ */
+labels?: Array<string>, 
+/**
+ * Explicit session keys to hydrate directly (Canvas hand-added cards, open detail panel,
+ * PR links). When non-empty, returns matching archived entries directly without cursor
+ * pagination or project filtering.
+ */
+keys?: Array<string>, 
+/**
+ * Opaque keyset cursor (`"<last_activity>:<session_key>"`) from a previous page's
+ * `nextCursor`. Stable across concurrent archives/unarchives.
+ */
+cursor?: string, 
+/**
+ * Maximum number of entries to return (default 50, capped at 200; 0 returns only `total`).
+ */
+limit?: number, };
+
 export type Artifact = { url: string, 
 /**
  * What the page is called.
@@ -1074,7 +1126,18 @@ schedules: Array<ScheduleItem>,
  * schedules.json or schedule-runs.json doesn't read: why, for the Schedules view, which shows
  * what they held before. Nothing writes over them meanwhile.
  */
-schedulesProblem?: string | null, };
+schedulesProblem?: string | null, 
+/**
+ * Count of archived own sessions per project, for displaying Archived section totals while
+ * archived sessions stay off `lanes` and load on demand via `archived_sessions`.
+ */
+archivedCounts?: { [key in string]: number }, 
+/**
+ * Monotonically bumps when the on-demand archived session index changes (archiving,
+ * unarchiving, renaming, or relabelling an archived session), so open Archived views refresh
+ * without re-querying on every live session tick.
+ */
+archivedRev: number, };
 
 export type BoardApplied = { board: BoardDoc | null, id: string, project: string, left?: string | null, };
 

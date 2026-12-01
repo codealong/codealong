@@ -23,10 +23,17 @@ impl Engine {
         let picked = {
             let move_index = origins.move_index();
             let board = self.board.read();
+            let archived = self.archived.read();
             let keys: Option<HashSet<&str>> = if move_index.is_empty() {
                 None
             } else {
-                board.as_ref().ok().filter(|b| !b.lanes.is_empty()).map(|b| b.lanes.iter().flat_map(|l| l.sessions.iter().filter(|s| s.visitor.is_none()).map(|s| s.key.as_str())).collect())
+                board.as_ref().ok().filter(|b| !b.lanes.is_empty()).map(|b| {
+                    let mut set: HashSet<&str> = b.lanes.iter().flat_map(|l| l.sessions.iter().filter(|s| s.visitor.is_none()).map(|s| s.key.as_str())).collect();
+                    if let Ok(arch) = archived.as_ref() {
+                        set.extend(arch.keys());
+                    }
+                    set
+                })
             };
             let exists = |k: &str| keys.as_ref().map_or(true, |set| set.contains(k));
             prlinks::picks_after_moves(&self.pr_store, |k| move_index.moved_to(k, exists), &mut worked)
@@ -318,6 +325,19 @@ impl Engine {
         self.dirty_git = false;
         let since_last = self.last_publish.map(|t| t.elapsed());
         self.last_publish = Some(Instant::now());
+        // Keep archived sessions off the live Board and serve them on demand via `archived_sessions`.
+        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        let archived_hash = archived.hash();
+        if archived_hash != self.last_archived_hash {
+            self.last_archived_hash = archived_hash;
+            self.archived_rev += 1;
+            let archived = Arc::new(archived);
+            match self.archived.write() {
+                Ok(mut slot) => *slot = archived,
+                Err(poisoned) => *poisoned.into_inner() = archived,
+            }
+        }
+        board.archived_rev = self.archived_rev;
         let hash = board_hash(&mut board);
         let hashed = t.elapsed() - composed;
         let asked_by = std::mem::take(&mut self.asked_by);

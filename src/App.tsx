@@ -99,6 +99,7 @@ import { NewSessionPanel } from './ui/NewSession';
 import { MeetingOffered } from './ui/Meeting';
 import { currentProject, togglePick, projectsOf, type FacetId, type Facets } from './boardLists';
 import { columnShown, type KanbanColumn } from './boardKanban';
+import { neededArchivedKeysOf, useArchivedSessions } from './useArchivedSessions';
 import { useBoardLists } from './useBoardLists';
 import { activeSessionRows, groupOfRow, sectionOfRow, useSectionFolds } from './sectionFolds';
 import { bare, keysIn } from './platform';
@@ -198,6 +199,16 @@ export function App() {
     });
 
   const textSearch = useTextSearch(query, { ready: !!board, devices: deviceLanes.length > 0 });
+  const neededArchivedKeys = useMemo(() => neededArchivedKeysOf(board, shownBoard, selectedKey), [board, shownBoard, selectedKey]);
+  const archivedState = useArchivedSessions({
+    board,
+    project: boardsProject,
+    open: !sectionFolds.isFolded('archived') || !!query,
+    query,
+    said: textSearch.said,
+    facets,
+    neededKeys: neededArchivedKeys,
+  });
 
   const lists = useBoardLists({
     board,
@@ -230,6 +241,7 @@ export function App() {
     prTab: prefs.prTab,
     todoSort: prefs.todoSort,
     showArchived: sectionFolds.showArchived,
+    archived: archivedState,
     sectionFolded: sectionFolds.isFolded,
     showDonePrs,
     todos: todoStore.todos,
@@ -638,6 +650,7 @@ export function App() {
     loading,
     prefs,
     lists,
+    archivedByKey: archivedState.byKey,
     boards,
     schedView,
     todoStore,
@@ -939,6 +952,7 @@ export function App() {
           searchRef={searchRef}
           prefs={prefs}
           lists={lists}
+          archivedState={archivedState}
           boards={boards}
           boardEdits={boardEdits}
           mainCanvas={mainCanvas}

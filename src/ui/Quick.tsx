@@ -117,6 +117,7 @@ import { useViewKeys } from '../mainKeys';
 import { useStartChoice, useStartPicks } from '../useStartChoice';
 import { findFor } from '../threadFind';
 import { useTextSearch } from '../useTextSearch';
+import { useQuickArchived } from '../useArchivedSessions';
 import { cardHeight, HEIGHT, LISTEN_HEIGHT, useQuickSize } from './useQuickSize';
 import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
@@ -508,11 +509,14 @@ export function Quick() {
   const { found: textFound, said } = useTextSearch(inSendTo ? sendTo : query, { ready: !!board, devices: machines.lanes.length > 0 && !inSendTo });
   const searching = !!query && !inSendTo;
   const archivedMode = withArchived ? 'with' : 'without';
-  const foundSessions = useMemo(() => (board && searching ? findSessions(board, current, query, now, FOUND_ALL, said, archivedMode, machines) : []), [board, current, query, searching, said, archivedMode, now, machines]);
-  const archivedFound = useMemo(
-    () => (!board || !query ? 0 : inSendTo ? sendTargets(board, current, sendTo, [], now, said, 'only', 0).count : findSessions(board, current, query, now, FOUND_ALL, said, 'only', machines).length),
-    [board, current, query, inSendTo, sendTo, said, now, machines],
-  );
+  const quickArchived = useQuickArchived(board, current, inSendTo ? sendTo : query, said, withArchived, shown && (searching || inSendTo));
+  const searchBoard = quickArchived.board;
+  const foundSessions = useMemo(() => (searchBoard && searching ? findSessions(searchBoard, current, query, now, FOUND_ALL, said, archivedMode, machines) : []), [searchBoard, current, query, searching, said, archivedMode, now, machines]);
+  const archivedFound = useMemo(() => {
+    if (!searchBoard || !query) return 0;
+    const local = inSendTo ? sendTargets(searchBoard, current, sendTo, [], now, said, 'only', 0).count : findSessions(searchBoard, current, query, now, FOUND_ALL, said, 'only', machines).length;
+    return Math.max(local, quickArchived.extraCount);
+  }, [searchBoard, current, query, inSendTo, sendTo, said, now, machines, quickArchived.extraCount]);
   const [allFor, setAllFor] = useState<string | null>(null);
   const showAll = allFor === query;
   const foundTodos = useMemo(() => (board && searching ? findTodos(board, current, query) : []), [board, current, query, searching]);
@@ -629,7 +633,7 @@ export function Quick() {
   const sendToRow: SendToRow[] = sendable > 0 ? [{ kind: 'sendto', key: 'sendto', group: routeFor && !asSearch ? 'suggested' : 'found', count: sendable }] : [];
   const sendToIn = sendToRow[0]?.group ?? null;
   const jevPicks = (route ?? lastRoute)?.sessions;
-  const sendList = useMemo(() => (board && inSendTo ? sendTargets(board, current, sendTo, jevPicks ?? [], now, said, archivedMode) : null), [board, current, inSendTo, sendTo, jevPicks, said, archivedMode, now]);
+  const sendList = useMemo(() => (searchBoard && inSendTo ? sendTargets(searchBoard, current, sendTo, jevPicks ?? [], now, said, archivedMode) : null), [searchBoard, current, inSendTo, sendTo, jevPicks, said, archivedMode, now]);
   const rows: Row[] = inSendTo
     ? (sendList?.rows ?? [])
     : slash

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::util::{self, words};
-use crate::{acp, actions, analytics, api, autoreview, boards, config, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
+use crate::{acp, actions, analytics, api, archived, autoreview, boards, config, detect, engine, experiments, github, harness, idle, improve_model as improve, install, ledger, model, newfolder, peers, prasks, prlinks, prmerge, resets, route, routelog, runcode, schedules, search, send, setup, side, skills, stale, start, starting, store, terminals, todojev, todos, training, transcript, views, zoom_scale as zoom};
 
 /// What a call runs with: the server's engine, your other devices, and the automatic reviewer.
 #[derive(Clone)]
@@ -154,6 +154,13 @@ calls! {
     /// What one session used and cost, by model, for its panel.
     fn session_tokens(c, key: String) -> Result<ledger::SessionSpent, String> {
         ledger::session(&key).map_err(words)
+    }
+
+    /// On-demand cursor-paginated query over archived sessions kept off the live `Board`
+    /// (`archived.rs`). Supports project filtering, query/transcript-hit search, agent/label
+    /// facets, explicit key hydration (Canvas, PR links, open detail), and keyset pagination.
+    fn archived_sessions(c, query: archived::ArchivedQuery) -> Result<archived::ArchivedPage, String> {
+        Ok(c.engine.archived().query(&query))
     }
 
     /// What "Close idle sessions" would close, sessions quiet for `after_ms` or longer, and with

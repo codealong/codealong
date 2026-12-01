@@ -116,6 +116,7 @@ fn others() -> Vec<Pair> {
     }
     [
         of!(crate::todos: Todo),
+        of!(codealong_engine::archived: ArchivedEntry, ArchivedQuery, ArchivedPage),
         of!(crate::schedules: Schedule),
         of!(crate::ledger: JevReport, JevUsed, SessionSpent, Spent),
         vec![

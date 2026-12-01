@@ -4,3 +4,20 @@
 .ca-archived .ca-lane {
   opacity: 0.8;
 }
+
+.ca-archived-foot {
+  display: flex;
+  justify-content: center;
+  padding: 8px 12px 4px;
+}
+
+.ca-archived-more {
+  font: var(--type-meta);
+  color: var(--ink-2);
+}
+
+.ca-archived-loading {
+  padding: 10px 14px;
+  font: var(--type-meta);
+  color: var(--ink-3);
+}

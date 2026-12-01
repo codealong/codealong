@@ -181,7 +181,7 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
     let mut already = Vec::new();
     let mut kept = Vec::new();
     for key in unique {
-        let Some((_, s)) = board.session(&key) else {
+        let Some((_, s)) = engine.find_session(&key) else {
             kept.push(KeptSession { key, title: String::new(), why: "Codealong doesn't list that session.".into() });
             continue;
         };
@@ -190,12 +190,12 @@ pub fn archive_batch(engine: &Handle, from: &From, keys: &[String], archived: bo
             continue;
         }
         if archived {
-            if let Err(why) = may_archive_from_command(&board, by, s) {
+            if let Err(why) = may_archive_from_command(&board, by, &s) {
                 kept.push(KeptSession { key, title: s.title.clone(), why });
                 continue;
             }
         }
-        let leaving = if archived { crate::dismissed::leaving(&board, s, crate::dismissed::What::Archive, from) } else { None };
+        let leaving = if archived { crate::dismissed::leaving(&board, &s, crate::dismissed::What::Archive, from) } else { None };
         ready.push((key, s.title.clone(), leaving));
     }
     if ready.is_empty() && already.is_empty() {

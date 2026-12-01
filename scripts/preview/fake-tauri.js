@@ -1434,6 +1434,68 @@ window.__TAURI_INTERNALS__ = {
     // for Ghostty, Jev or questions. A terminal's tab closes, a job stops, and an app's session
     // or one Codealong runs is listed only to be archived; nothing is closed. The first key
     // asked to close stays open, as the tab you're in would.
+    if (cmd === 'archived_sessions') {
+      var q = (args && args.query) || {};
+      var runQuery = function (entries) {
+        var list = entries.slice().sort(function (a, b) {
+          return (b.session.lastActivity - a.session.lastActivity) || a.session.key.localeCompare(b.session.key);
+        });
+        if (q.keys && q.keys.length > 0) {
+          var by = {};
+          list.forEach(function (e) { by[e.session.key] = e; });
+          var seenK = {};
+          var got = [];
+          q.keys.forEach(function (k) { if (!seenK[k] && by[k]) { seenK[k] = true; got.push(by[k]); } });
+          return { items: got, total: got.length, nextCursor: null };
+        }
+        var proj = q.project && q.project !== 'All projects' ? q.project : null;
+        var toks = (q.query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        var saidSet = {};
+        (q.saidKeys || []).forEach(function (k) { saidSet[k] = true; });
+        var agentSet = q.agents && q.agents.length ? q.agents : null;
+        var labelSet = q.labels && q.labels.length ? q.labels.map(function (s) { return s.toLowerCase(); }) : null;
+        var after = null;
+        if (q.cursor) {
+          var sep = q.cursor.indexOf(':');
+          if (sep > 0) after = { at: Number(q.cursor.slice(0, sep)), key: q.cursor.slice(sep + 1) };
+        }
+        var limit = q.limit == null ? 50 : Math.min(q.limit, 200);
+        var total = 0;
+        var items = [];
+        var hasMore = false;
+        list.forEach(function (e) {
+          if (proj) {
+            if (proj === 'Chats' ? !(e.lane.chats || e.lane.startsChats) : e.lane.project !== proj) return;
+          }
+          if (agentSet && agentSet.indexOf(e.session.account) < 0) return;
+          if (labelSet && !(e.session.labels || []).some(function (l) { return labelSet.indexOf(l.name.toLowerCase()) >= 0; })) return;
+          if (toks.length > 0 && !saidSet[e.session.key]) {
+            var hay = [e.session.title, e.session.account, e.lane.callsign, e.lane.repo, e.lane.branch || '', e.lane.project].map(function (s) { return (s || '').toLowerCase(); });
+            if (!toks.every(function (t) { return hay.some(function (h) { return h.indexOf(t) >= 0; }); })) return;
+          }
+          total += 1;
+          if (after) {
+            var cmp = after.at !== e.session.lastActivity ? (after.at > e.session.lastActivity ? 1 : -1) : e.session.key.localeCompare(after.key);
+            if (cmp <= 0) return;
+          }
+          if (items.length < limit) items.push(e);
+          else hasMore = true;
+        });
+        var last = items[items.length - 1];
+        return { items: items, total: total, nextCursor: hasMore && last ? last.session.lastActivity + ':' + last.session.key : null };
+      };
+      if (Array.isArray(window.__ARCHIVED__)) return Promise.resolve(runQuery(window.__ARCHIVED__));
+      return fetch('./board.json').then(function (r) { return r.json(); }).then(function (board) {
+        var entries = [];
+        (board.lanes || []).forEach(function (l) {
+          var meta = Object.assign({}, l, { sessions: [] });
+          (l.sessions || []).forEach(function (s) {
+            if (s.archived && !s.visitor) entries.push({ lane: meta, session: s });
+          });
+        });
+        return runQuery(entries);
+      });
+    }
     if (cmd === 'idle_sessions' || cmd === 'close_idle_sessions') {
       return fetch('./board.json').then(function (r) { return r.json(); }).then(function (board) {
         var after = (args || {}).afterMs || 864e5;

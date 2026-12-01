@@ -42,6 +42,7 @@ import {
   type ListRow,
   type Said,
 } from './boardLists';
+import { archivedSectionCount, mergeArchivedItems } from './useArchivedSessions';
 import { canvasCards, DONE_SPAN, kanbanColumns, kanbanSessionCards, type KanbanColumn } from './boardKanban';
 import type { BoardDoc } from './boards/model';
 import { memberTest, ownLabels, subjectsOf } from './boards/rules';
@@ -57,7 +58,7 @@ import { hasSessionSections, visibleSessionRows, type SessionSectionParts } from
 import { isOpen, itemSection, todoIndex, todoInFilter, todoItem, todoSections, type TodoSectionId, type TodoSort } from './todos';
 import type { Board, DevicesView, Label, Lane, PrItem, Todo } from './types';
 import { inPrTab, prIsOpen, prMove, prPlace, prSections, prTabCounts, waitsOnReview, type PrGroupBy, type PrRowItem, type PrSort, type PrTab } from './ui/PrsView';
-import { groupSessions, sessionSections, waitingQueue, type SessionSort, type StartedPlace } from './ui/SessionsView';
+import { groupSessions, sessionSections, waitingQueue, type SessionItem, type SessionSort, type StartedPlace } from './ui/SessionsView';
 import { todoPlace } from './ui/TodoView';
 
 /** The todos at work, which never fold away in their group: in progress, or in review. */
@@ -120,11 +121,13 @@ export interface ListsInput {
   shownBoard: BoardDoc | null;
   /** Whether a column of its Kanban is open: a folded one is a rail until it's opened. */
   columnOpen: (c: KanbanColumn) => boolean;
+  /** On-demand paginated & hydrated archived sessions (useArchivedSessions.ts). */
+  archived?: { items: SessionItem[]; total: number | null; hydrated: readonly SessionItem[] };
 }
 
 /** The lists, each kept while what it's made from stays the same. */
 export function useBoardLists(input: ListsInput) {
-  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen } = input;
+  const { board, deviceLanes, devices, deviceFilter, project, loading, cutoff, since, now, query, said, filter, sessionPins, helpersShown, lanePins, prPins, sessionSort, sessionStarted, sessionGroup, groupOrders, groupCollapsed, openGroups, prGroup, openPrGroups, todoGroup, openTodoGroups, prSort, prTab, todoSort, showArchived, sectionFolded, showDonePrs, todos, labels, facets, showDoneTodos, showArchivedTodos, shownBoard, columnOpen, archived } = input;
 
   const projects = useMemo(() => projectsOf(board?.projects ?? [], deviceLanes), [board?.projects, deviceLanes]);
   const current = currentProject(project, projects, loading);
@@ -136,8 +139,14 @@ export function useBoardLists(input: ListsInput) {
   const deviceWorking = useMemo(() => deviceCountsOf(withDevices(board?.lanes ?? [], deviceLanes, []), devices?.devices ?? [], workingOn), [board?.lanes, deviceLanes, devices?.devices]);
   const lanes = useMemo(() => unarchived(rawLanes), [rawLanes]);
   const projectLanes = useMemo(() => lanes.filter((l) => inProject(l, current)), [lanes, current]);
-  // Archived sessions are narrowed to the agents picked, as the rest are.
-  const archivedItems = useMemo(() => archivedIn(rawLanes, current, query, said).filter((r) => sessionInFacets(r, facets)), [rawLanes, current, query, said, facets]);
+  // Archived sessions are narrowed to the agents picked, as the rest are, and merged with the
+  // on-demand paginated pages loaded from the engine's archive index.
+  const localArchived = useMemo(() => archivedIn(rawLanes, current, query, said).filter((r) => sessionInFacets(r, facets)), [rawLanes, current, query, said, facets]);
+  const archivedItems = useMemo(() => mergeArchivedItems(localArchived, archived?.items ?? [], rawLanes), [localArchived, archived?.items, rawLanes]);
+  const archivedTotal = useMemo(
+    () => archivedSectionCount(board, current, localArchived, archived?.items ?? [], archived?.total ?? null, !!(query || facets.agents?.length || facets.sessionLabels?.length)),
+    [board, current, localArchived, archived?.items, archived?.total, query, facets.agents, facets.sessionLabels],
+  );
   // Worktrees active since the cutoff and pinned ones, each showing only its sessions active
   // since then.
   const recentLanes = useMemo(() => filterByAge(projectLanes, cutoff, lanePins.set, since), [projectLanes, cutoff, lanePins.set, since]);
@@ -181,13 +190,24 @@ export function useBoardLists(input: ListsInput) {
     [orchestratorRows, listeningRows, pinnedRows, topHelpers, sessionSecs, groupedSecs, archivedItems],
   );
   const sessionRows = useMemo<ListRow[]>(() => visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined), [sessionParts, sectionFolded, groupCollapsed]);
-  const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived), [sessionParts, showArchived]);
+  const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived) || archivedTotal > 0, [sessionParts, showArchived, archivedTotal]);
   // What waits on you, for working through it from a session's panel (useWaitingQueue.ts).
   const waitingRows = useMemo(() => waitingQueue([...orchestratorRows, ...shownSessions]), [orchestratorRows, shownSessions]);
 
   // The PRs view: the project's PRs with the worktrees that hold them and the sessions that
-  // worked on them, archived ones too, which the engine lists there with the rest.
-  const sessionIndex = useMemo(() => sessionIndexOf(rawLanes), [rawLanes]);
+  // worked on them, archived ones too (including hydrated on-demand archived entries).
+  const sessionIndex = useMemo(() => {
+    const m = sessionIndexOf(rawLanes);
+    for (const r of archived?.hydrated ?? []) {
+      const k = `${r.lane.id}::${r.session.key}`;
+      if (!m.has(k)) m.set(k, { lane: r.lane, session: r.session });
+    }
+    for (const r of archived?.items ?? []) {
+      const k = `${r.lane.id}::${r.session.key}`;
+      if (!m.has(k)) m.set(k, { lane: r.lane, session: r.session });
+    }
+    return m;
+  }, [rawLanes, archived?.hydrated, archived?.items]);
   const laneById = useMemo(() => new Map(lanes.map((l) => [l.id, l])), [lanes]);
   const elsewhere = devices?.enabled ? devices.prSessions : NO_PR_SESSIONS;
   const prRow = useCallback((pr: PrItem): PrRowItem => prRowOf(pr, laneById, sessionIndex, elsewhere), [laneById, sessionIndex, elsewhere]);
@@ -227,7 +247,12 @@ export function useBoardLists(input: ListsInput) {
   const homes = useMemo<Map<string, Placed>>(() => sessionHomes(lanes), [lanes]);
   // Archived ones too, for what's listed under a schedule (`scheduleSessions`): an archived run's
   // session still has the ones it started under it, and every one is a click away.
-  const allHomes = useMemo<Map<string, Placed>>(() => sessionHomes(rawLanes), [rawLanes]);
+  const allHomes = useMemo<Map<string, Placed>>(() => {
+    const m = sessionHomes(rawLanes);
+    for (const r of archived?.hydrated ?? []) if (!m.has(r.session.key)) m.set(r.session.key, { lane: r.lane, session: r.session });
+    for (const r of archived?.items ?? []) if (!m.has(r.session.key)) m.set(r.session.key, { lane: r.lane, session: r.session });
+    return m;
+  }, [rawLanes, archived?.hydrated, archived?.items]);
   const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
   const projectTodos = useMemo(() => todos.filter((t) => current === ALL_PROJECTS || t.project === current), [todos, current]);
   const todoItems = useMemo(() => projectTodos.map((t) => todoItem(t, laneById, homes, labelById)), [projectTodos, laneById, homes, labelById]);
@@ -276,7 +301,16 @@ export function useBoardLists(input: ListsInput) {
     () => boardPart(boardProject, current, { lanes: projectLanes, sessions: sessionItems, todoItems, todoRows, prs: projectPrs }, lanes),
     [boardProject, current, projectLanes, sessionItems, todoItems, todoRows, projectPrs, lanes],
   );
-  const boardArchived = useMemo(() => (shownBoard ? archivedOn(rawLanes, shownBoard) : []), [rawLanes, shownBoard]);
+  const boardArchived = useMemo(() => {
+    if (!shownBoard) return [];
+    const local = archivedOn(rawLanes, shownBoard);
+    const hydrated = archived?.hydrated ?? [];
+    if (hydrated.length === 0) return local;
+    const added = new Set(shownBoard.added);
+    const seen = new Set(local.map((r) => r.session.key));
+    const extra = hydrated.filter((r) => !seen.has(r.session.key) && inProject(r.lane, shownBoard.project) && added.has(`session:${r.session.key}`));
+    return extra.length > 0 ? [...local, ...extra] : local;
+  }, [rawLanes, shownBoard, archived?.hydrated]);
   const boardSessions = useMemo(() => (boardArchived.length > 0 ? [...part.sessions, ...boardArchived] : part.sessions), [part.sessions, boardArchived]);
   const subjects = useMemo(() => subjectsOf({ todoItems: part.todoItems, todos, sessionItems: boardSessions, lanes: part.lanes, prs: part.prs, labels }), [part.todoItems, todos, boardSessions, part.lanes, part.prs, labels]);
   const member = useMemo(() => (shownBoard ? memberTest(shownBoard, subjects, now) : onNoBoard), [shownBoard, subjects, now]);
@@ -331,6 +365,7 @@ export function useBoardLists(input: ListsInput) {
     deviceNeeds,
     deviceWorking,
     archivedItems,
+    archivedTotal,
     recentLanes,
     shownSessions,
     saidOf,

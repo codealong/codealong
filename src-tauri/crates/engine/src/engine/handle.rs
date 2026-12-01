@@ -24,6 +24,8 @@ pub struct Archived {
 pub struct Handle {
     pub(super) tx: Sender<Msg>,
     pub(super) board: Arc<RwLock<Arc<Board>>>,
+    /// On-demand archived session index (`archived.rs`).
+    pub(super) archived: Arc<RwLock<Arc<crate::archived::ArchivedIndex>>>,
     /// The app's engine's `Engine::terminal_use`.
     pub(super) terminal_use: Option<Arc<Mutex<crate::stale::Uses>>>,
     /// In-memory test handle (`for_tests_archiving`): skips disk/config side effects in archive
@@ -37,7 +39,7 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests() -> Handle {
         let (tx, _) = channel();
-        Handle { tx, board: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: false }
+        Handle { tx, board: Arc::new(RwLock::new(Arc::default())), archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: false }
     }
 
     /// A handle on `board` for tests that observe archives: each `Msg::SetArchived` updates
@@ -106,7 +108,7 @@ impl Handle {
                 }
             }
         });
-        (Handle { tx, board, terminal_use: None, in_memory: true }, archived)
+        (Handle { tx, board, archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: true }, archived)
     }
 
     /// A handle on `board` for tests that observe `Msg::Hosted` refreshes (running `on_hosted` to
@@ -135,7 +137,7 @@ impl Handle {
                 }
             }
         });
-        (Handle { tx, board, terminal_use: None, in_memory: true }, talking)
+        (Handle { tx, board, archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: true }, talking)
     }
 
     /// A handle on a board read once (`snapshot`, `light_snapshot`), with no engine behind it,
@@ -145,9 +147,11 @@ impl Handle {
     pub fn over(board: Board) -> Handle {
         let (tx, rx) = channel();
         std::thread::spawn(move || for _ in rx {});
+        let archived = Arc::new(RwLock::new(Arc::new(crate::archived::ArchivedIndex::from_board(&board))));
         Handle {
             tx,
             board: Arc::new(RwLock::new(Arc::new(board))),
+            archived,
             terminal_use: None,
             #[cfg(test)]
             in_memory: false,
@@ -156,6 +160,19 @@ impl Handle {
 
     pub fn board(&self) -> Arc<Board> {
         self.board.read().map(|b| Arc::clone(&b)).unwrap_or_default()
+    }
+
+    /// Snapshot of the on-demand archived session index (`archived.rs`).
+    pub fn archived(&self) -> Arc<crate::archived::ArchivedIndex> {
+        self.archived.read().map(|a| Arc::clone(&a)).unwrap_or_default()
+    }
+
+    /// Looks up a session on the live board first, falling back to the on-demand archived index.
+    pub fn find_session(&self, key: &str) -> Option<(Lane, Session)> {
+        if let Some((l, s)) = self.board().session(key) {
+            return Some((l.clone(), s.clone()));
+        }
+        self.archived().get(key).map(|(l, s)| (l.clone(), s.clone()))
     }
 
     /// When each terminal tab was last used, as the engine's looks saw it, for Close stale
@@ -554,7 +571,9 @@ impl Handle {
     pub fn rename(&self, key: &str, name: &str) -> Result<Option<i64>> {
         let name = harness::session_name(name)?;
         let cfg = config::current()?;
-        let (session, account) = self.read(|b| harness::find(b, &cfg, key).map(|(s, a)| (s.clone(), a.into_owned())))?;
+        let board = self.board();
+        let archived = self.archived();
+        let (session, account) = harness::find_with(&board, &archived, &cfg, key).map(|(s, a)| (s.clone(), a.into_owned()))?;
         let changed = harness::adapter(session.harness).rename(&harness::Ctx { account: &account }, &session, &name)?;
         let (tx, rx) = channel();
         if self.tx.send(Msg::Reread(changed, tx)).is_err() {
