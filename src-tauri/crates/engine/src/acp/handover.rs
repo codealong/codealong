@@ -345,6 +345,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 no_model: s.no_model,
                                 remembered: s.remembered,
                                 cut_off: None,
+                                ..Default::default()
                             },
                         );
                         if waiting {
@@ -381,6 +382,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 no_model: s.no_model,
                                 remembered: s.remembered,
                                 cut_off: (!waiting).then_some(s.since),
+                                ..Default::default()
                             },
                         );
                     }
@@ -413,6 +415,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             no_model: s.no_model,
                             remembered: s.remembered,
                             cut_off: s.cut_off,
+                            ..Default::default()
                         },
                     );
                     if has_queued {

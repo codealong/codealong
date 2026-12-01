@@ -1738,7 +1738,7 @@ fn prompt_text(v: &Value) -> Option<String> {
 /// What an agent said in an assistant line, its text parts joined; tool calls and thinking
 /// aren't text. Subagents' lines are left out.
 pub fn reply_text(v: &Value) -> Option<String> {
-    if v.get("type").and_then(Value::as_str) != Some("assistant") || v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+    if v.get("type").and_then(Value::as_str) != Some("assistant") || v.get("isSidechain").and_then(Value::as_bool) == Some(true) || is_synthetic_placeholder(v) {
         return None;
     }
     let parts = v.pointer("/message/content")?.as_array()?;
@@ -3273,5 +3273,10 @@ pub(super) mod tests {
         assert_eq!(info.last_text.as_deref(), Some("Audit done."));
         assert_eq!(info.last_ts, parse_rfc3339_ms("2026-11-25T23:08:46.000Z").unwrap());
         assert_eq!(info.ended_at, parse_rfc3339_ms("2026-11-25T23:08:46.000Z"));
+        // `reply_text` (used by search indexing and turns) also excludes the synthetic placeholder
+        // while keeping a genuine model reply with the same words.
+        assert_eq!(reply_text(&serde_json::from_str(placeholder).unwrap()), None);
+        let genuine = serde_json::json!({"type":"assistant","isApiErrorMessage":false,"message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"No response requested."}]}});
+        assert_eq!(reply_text(&genuine).as_deref(), Some("No response requested."));
     }
 }
