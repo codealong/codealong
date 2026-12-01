@@ -9,8 +9,6 @@
 //! already read, so it never waits on a first read.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -649,42 +647,6 @@ fn catch_up(path: &Path, f: &mut FileText) -> u64 {
     catch_up_capped(path, f, MAX_LINE_BYTES)
 }
 
-enum LineRead {
-    Complete(usize),
-    Oversized(u64),
-    Incomplete,
-}
-
-/// Reads up to `cap` bytes of the next `\n`-terminated line into `buf`. If the line exceeds `cap`,
-/// drains the remainder up to `\n` without growing `buf` and returns `Oversized(total_bytes)`.
-/// Returns `Incomplete` on EOF before `\n` (leaving a partial trailing line for the next read).
-fn read_line_capped<R: BufRead>(r: &mut R, buf: &mut Vec<u8>, cap: usize) -> std::io::Result<LineRead> {
-    buf.clear();
-    let mut total: u64 = 0;
-    let mut oversized = false;
-    loop {
-        let avail = r.fill_buf()?;
-        if avail.is_empty() {
-            return Ok(LineRead::Incomplete);
-        }
-        let nl = memchr::memchr(b'\n', avail);
-        let take = nl.map_or(avail.len(), |i| i + 1);
-        total += take as u64;
-        if !oversized {
-            if buf.len() + take <= cap {
-                buf.extend_from_slice(&avail[..take]);
-            } else {
-                oversized = true;
-                buf.clear();
-            }
-        }
-        r.consume(take);
-        if nl.is_some() {
-            return Ok(if oversized { LineRead::Oversized(total) } else { LineRead::Complete(total as usize) });
-        }
-    }
-}
-
 fn catch_up_capped(path: &Path, f: &mut FileText, cap: usize) -> u64 {
     let Ok(meta) = std::fs::metadata(path) else { return 0 };
     let len = meta.len();
@@ -695,32 +657,20 @@ fn catch_up_capped(path: &Path, f: &mut FileText, cap: usize) -> u64 {
     if len == f.offset {
         return 0;
     }
-    let Ok(file) = File::open(path) else { return 0 };
-    let mut r = BufReader::with_capacity(256 * 1024, file);
-    if r.seek(SeekFrom::Start(f.offset)).is_err() {
-        return 0;
-    }
-    let start = f.offset;
-    let mut buf = Vec::new();
-    loop {
-        match read_line_capped(&mut r, &mut buf, cap) {
-            Ok(LineRead::Complete(n)) => {
-                f.offset += n as u64;
-                if let Some(e) = entry_of(&buf, f.harness) {
-                    // Newer Codex versions record a message as an event and as an item.
-                    if f.entries.last().is_some_and(|last| last.you == e.you && last.text == e.text) {
-                        continue;
-                    }
-                    f.entries.push(e);
-                }
+    let harness = f.harness;
+    let Ok(tailed) = crate::tailer::tail_whole_lines(path, f.offset, cap, |buf| {
+        if let Some(e) = entry_of(buf, harness) {
+            // Newer Codex versions record a message as an event and as an item.
+            if f.entries.last().is_some_and(|last| last.you == e.you && last.text == e.text) {
+                return;
             }
-            Ok(LineRead::Oversized(n)) => {
-                f.offset += n;
-            }
-            Ok(LineRead::Incomplete) | Err(_) => break,
+            f.entries.push(e);
         }
-    }
-    f.offset - start
+    }) else {
+        return 0;
+    };
+    f.offset = tailed.offset;
+    tailed.read
 }
 
 /// The prose on one line of a harness's record, if it has any (`Adapter::prose`).

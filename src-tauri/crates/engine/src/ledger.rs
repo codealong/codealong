@@ -37,8 +37,6 @@
 //! speed is.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -185,12 +183,14 @@ CREATE TABLE IF NOT EXISTS calls (
 );
 CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
 CREATE INDEX IF NOT EXISTS calls_session ON calls(session);
-CREATE TABLE IF NOT EXISTS files (
-  path TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS file_cursors (
+  reader TEXT NOT NULL,
+  path TEXT NOT NULL,
   offset INTEGER NOT NULL,
   size INTEGER NOT NULL,
   mtime INTEGER NOT NULL,
-  state TEXT NOT NULL DEFAULT '{}'
+  state TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (reader, path)
 );
 CREATE TABLE IF NOT EXISTS parents (
   key TEXT PRIMARY KEY,
@@ -237,13 +237,6 @@ CREATE TABLE IF NOT EXISTS turns (
 );
 CREATE INDEX IF NOT EXISTS turns_session ON turns(session, at);
 CREATE INDEX IF NOT EXISTS turns_at ON turns(at);
-CREATE TABLE IF NOT EXISTS turn_files (
-  path TEXT PRIMARY KEY,
-  offset INTEGER NOT NULL,
-  size INTEGER NOT NULL,
-  mtime INTEGER NOT NULL,
-  state TEXT NOT NULL DEFAULT '{}'
-);
 CREATE TABLE IF NOT EXISTS dismissals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at INTEGER NOT NULL,
@@ -326,6 +319,27 @@ pub fn session_row(db: &Connection, key: &str, account: &str, folder: &str) -> R
     Ok(db.prepare_cached("SELECT id FROM sessions WHERE key = ?1")?.query_row([key], |r| r.get(0))?)
 }
 
+/// Moves any rows from the legacy twin offset tables (`files` for tokens, `turn_files` for turns)
+/// into the unified `file_cursors` table and drops the legacy tables. Safe to run on every open.
+fn migrate_file_cursors(db: &Connection) -> Result<()> {
+    for (legacy, reader) in [("files", CURSOR_TOKENS), ("turn_files", CURSOR_TURNS)] {
+        let exists: bool = db
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [legacy], |r| r.get::<_, i64>(0))
+            .map(|n| n > 0)?;
+        if exists {
+            db.execute(
+                &format!(
+                    "INSERT OR IGNORE INTO file_cursors (reader, path, offset, size, mtime, state) \
+                     SELECT ?1, path, offset, size, mtime, state FROM {legacy}"
+                ),
+                [reader],
+            )?;
+            db.execute_batch(&format!("DROP TABLE {legacy}"))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -335,6 +349,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.execute_batch(SCHEMA)?;
     add_columns(&db)?;
+    migrate_file_cursors(&db)?;
     Ok(db)
 }
 
@@ -447,6 +462,34 @@ pub(crate) fn row_id(harness: &str, id: &str) -> i64 {
     i64::from_be_bytes(h[..8].try_into().expect("eight bytes"))
 }
 
+pub(crate) const CURSOR_TOKENS: &str = "tokens";
+pub(crate) const CURSOR_TURNS: &str = "turns";
+
+/// Shared incremental cursor row persisted in `file_cursors` for both the token ledger (`tokens`)
+/// and the turn reader (`turns`).
+pub(crate) struct FileCursor {
+    pub offset: u64,
+    pub size: u64,
+    pub mtime: i64,
+    pub state: String,
+}
+
+pub(crate) fn cursor_get(db: &Connection, reader: &str, path: &str) -> Result<Option<FileCursor>> {
+    Ok(db
+        .prepare_cached("SELECT offset, size, mtime, state FROM file_cursors WHERE reader = ?1 AND path = ?2")?
+        .query_row(params![reader, path], |r| Ok(FileCursor { offset: r.get::<_, i64>(0)? as u64, size: r.get::<_, i64>(1)? as u64, mtime: r.get(2)?, state: r.get(3)? }))
+        .optional()?)
+}
+
+pub(crate) fn cursor_put(db: &Connection, reader: &str, path: &str, offset: i64, size: i64, mtime: i64, state: &str) -> Result<()> {
+    db.prepare_cached(
+        "INSERT INTO file_cursors (reader, path, offset, size, mtime, state) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(reader, path) DO UPDATE SET offset = excluded.offset, size = excluded.size, mtime = excluded.mtime, state = excluded.state",
+    )?
+    .execute(params![reader, path, offset, size, mtime, state])?;
+    Ok(())
+}
+
 struct FileRow {
     offset: u64,
     size: u64,
@@ -455,11 +498,12 @@ struct FileRow {
 }
 
 fn file_row(db: &Connection, path: &str) -> Result<Option<FileRow>> {
-    Ok(db
-        .query_row("SELECT offset, size, mtime, state FROM files WHERE path = ?1", [path], |r| {
-            Ok(FileRow { offset: r.get::<_, i64>(0)? as u64, size: r.get::<_, i64>(1)? as u64, mtime: r.get(2)?, state: serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default() })
-        })
-        .optional()?)
+    Ok(cursor_get(db, CURSOR_TOKENS, path)?.map(|c| FileRow {
+        offset: c.offset,
+        size: c.size,
+        mtime: c.mtime,
+        state: serde_json::from_str(&c.state).unwrap_or_default(),
+    }))
 }
 
 /// What a read of every record did: how many bytes it read, and what it couldn't read.
@@ -491,7 +535,7 @@ pub fn reread_for_subagents(db: &Connection) -> Result<()> {
     // Codex rollout that ended on its priority tier would have its earlier calls read as fast
     // otherwise, for good, since a call keeps the fastest it was ever read as. A database's
     // calls are asked for again from the first too (`read_rows`).
-    db.execute("UPDATE files SET offset = 0, size = 0, mtime = 0, state = '{}'", [])?;
+    db.execute("UPDATE file_cursors SET offset = 0, size = 0, mtime = 0, state = '{}' WHERE reader = ?1", [CURSOR_TOKENS])?;
     set_meta(db, "subagents", "1")
 }
 
@@ -555,7 +599,7 @@ fn read_file(
     if had.as_ref().is_some_and(|f| f.size == size && f.mtime == mtime) {
         return Ok(0);
     }
-    let (mut offset, mut state) = match had {
+    let (offset, mut state) = match had {
         Some(f) if f.offset <= size => (f.offset, f.state),
         _ => (0, TokenState::default()),
     };
@@ -566,23 +610,12 @@ fn read_file(
     if !token_file.parent.is_empty() {
         state.parent = token_file.parent.clone();
     }
-    let mut file = File::open(path)?;
-    file.seek(SeekFrom::Start(offset))?;
-    let mut reader = BufReader::with_capacity(256 * 1024, file);
-    let mut line = Vec::new();
     let mut uses = Vec::new();
-    let start = offset;
-    loop {
-        line.clear();
-        let n = reader.read_until(b'\n', &mut line)?;
-        if n == 0 || line.last() != Some(&b'\n') {
-            break;
-        }
-        offset += n as u64;
-        if let Some(u) = parse(&line, &mut state) {
+    let tailed = crate::tailer::tail_whole_lines(path, offset, crate::tailer::MAX_LINE_BYTES, |line| {
+        if let Some(u) = parse(line, &mut state) {
             uses.push(u);
         }
-    }
+    })?;
     if uses.iter().any(|u| u.model.is_empty()) {
         let found = fallback_model(path).filter(|m| !m.is_empty()).or_else(|| (!state.model.is_empty()).then(|| state.model.clone()));
         if state.model.is_empty() {
@@ -607,13 +640,9 @@ fn read_file(
         tx.execute("INSERT OR REPLACE INTO parents (key, parent) VALUES (?1, ?2)", params![&token_file.session, state.owner()])?;
     }
     put_uses(&tx, account, tag, &uses)?;
-    tx.execute(
-        "INSERT INTO files (path, offset, size, mtime, state) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(path) DO UPDATE SET offset = excluded.offset, size = excluded.size, mtime = excluded.mtime, state = excluded.state",
-        params![key, offset as i64, size as i64, mtime, serde_json::to_string(&state)?],
-    )?;
+    cursor_put(&tx, CURSOR_TOKENS, &key, tailed.offset as i64, size as i64, mtime, &serde_json::to_string(&state)?)?;
     tx.commit()?;
-    Ok(offset - start)
+    Ok(tailed.read)
 }
 
 /// Reads the calls a harness keeps in a database, from the newest write the last read saw.
@@ -626,11 +655,7 @@ fn read_rows(db: &Connection, account: &AccountCfg, tag: &str, since: &dyn Fn(i6
     }
     let tx = db.unchecked_transaction()?;
     put_uses(&tx, account, tag, &uses)?;
-    tx.execute(
-        "INSERT INTO files (path, offset, size, mtime, state) VALUES (?1, ?2, 0, 0, '{}')
-         ON CONFLICT(path) DO UPDATE SET offset = excluded.offset",
-        params![key, newest.max(after)],
-    )?;
+    cursor_put(&tx, CURSOR_TOKENS, &key, newest.max(after), 0, 0, "{}")?;
     tx.commit()?;
     Ok(())
 }
@@ -1514,19 +1539,49 @@ mod tests {
     fn records_are_read_again_once_for_subagents_calls_as_if_new() {
         let db = in_memory();
         // A rollout read to its end, on its priority tier by then, and a database's rows.
-        db.execute("INSERT INTO files (path, offset, size, mtime, state) VALUES ('/r/rollout.jsonl', 900, 900, 5, '{\"fast\":true,\"total\":4200}')", []).unwrap();
-        db.execute("INSERT INTO files (path, offset, size, mtime, state) VALUES ('opencode:opencode#rows', 77, 0, 0, '{}')", []).unwrap();
+        cursor_put(&db, CURSOR_TOKENS, "/r/rollout.jsonl", 900, 900, 5, "{\"fast\":true,\"total\":4200}").unwrap();
+        cursor_put(&db, CURSOR_TOKENS, "opencode:opencode#rows", 77, 0, 0, "{}").unwrap();
+        // A turns cursor must not be touched when resetting token cursors.
+        cursor_put(&db, CURSOR_TURNS, "/r/rollout.jsonl", 500, 900, 5, "{}").unwrap();
         reread_for_subagents(&db).unwrap();
-        let row = |path: &str| db.query_row("SELECT offset, size, state FROM files WHERE path = ?1", [path], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))).unwrap();
+        let row = |reader: &str, path: &str| {
+            let c = cursor_get(&db, reader, path).unwrap().unwrap();
+            (c.offset as i64, c.size as i64, c.state)
+        };
         // From its start, with nothing carried over from where it ended: its early calls aren't
         // read as fast, nor its first skipped for a total already seen.
-        assert_eq!(row("/r/rollout.jsonl"), (0, 0, "{}".into()));
+        assert_eq!(row(CURSOR_TOKENS, "/r/rollout.jsonl"), (0, 0, "{}".into()));
         assert_eq!(file_row(&db, "/r/rollout.jsonl").unwrap().unwrap().state, TokenState::default());
-        assert_eq!(row("opencode:opencode#rows").0, 0, "a database's calls are asked for again from the first");
+        assert_eq!(row(CURSOR_TOKENS, "opencode:opencode#rows").0, 0, "a database's calls are asked for again from the first");
+        assert_eq!(row(CURSOR_TURNS, "/r/rollout.jsonl").0, 500, "turns cursor stays untouched");
         // Only once.
-        db.execute("UPDATE files SET offset = 900, size = 900 WHERE path = '/r/rollout.jsonl'", []).unwrap();
+        cursor_put(&db, CURSOR_TOKENS, "/r/rollout.jsonl", 900, 900, 5, "{}").unwrap();
         reread_for_subagents(&db).unwrap();
-        assert_eq!(row("/r/rollout.jsonl").0, 900);
+        assert_eq!(row(CURSOR_TOKENS, "/r/rollout.jsonl").0, 900);
+    }
+
+    #[test]
+    fn migrate_file_cursors_preserves_legacy_files_and_turn_files() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE files (path TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '{}');
+             CREATE TABLE turn_files (path TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '{}');
+             INSERT INTO files VALUES ('/a.jsonl', 120, 200, 9, '{\"fast\":true}');
+             INSERT INTO turn_files VALUES ('/a.jsonl', 80, 200, 9, '{\"session\":\"s1\"}');",
+        )
+        .unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        migrate_file_cursors(&db).unwrap();
+        let tok = cursor_get(&db, CURSOR_TOKENS, "/a.jsonl").unwrap().unwrap();
+        let trn = cursor_get(&db, CURSOR_TURNS, "/a.jsonl").unwrap().unwrap();
+        assert_eq!((tok.offset, tok.size, tok.mtime, tok.state.as_str()), (120, 200, 9, "{\"fast\":true}"));
+        assert_eq!((trn.offset, trn.size, trn.mtime, trn.state.as_str()), (80, 200, 9, "{\"session\":\"s1\"}"));
+        // Legacy tables are gone and re-running migration is a no-op.
+        migrate_file_cursors(&db).unwrap();
+        let legacy: i64 = db
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('files', 'turn_files')", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(legacy, 0);
     }
 
     #[test]

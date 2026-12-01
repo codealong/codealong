@@ -28,12 +28,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use anyhow::Result;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::began::Began;
 use crate::config::AccountCfg;
-use crate::ledger::Caught;
+use crate::ledger::{self, Caught};
 use crate::util::{now_ms, DAY_MS};
 
 /// How much of a prompt is kept for its read, and of the reply before it.
@@ -246,13 +246,12 @@ fn read_file(db: &Connection, account: &AccountCfg, tag: &str, path: &Path, sess
     let size = meta.len();
     let mtime = crate::util::mtime_ms(path).unwrap_or(0);
     let key = path.to_string_lossy().to_string();
-    let had: Option<(u64, u64, i64, String)> =
-        db.prepare_cached("SELECT offset, size, mtime, state FROM turn_files WHERE path = ?1")?.query_row([&key], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64, r.get(2)?, r.get(3)?))).optional()?;
-    if had.as_ref().is_some_and(|f| f.1 == size && f.2 == mtime) {
+    let had = ledger::cursor_get(db, ledger::CURSOR_TURNS, &key)?;
+    if had.as_ref().is_some_and(|f| f.size == size && f.mtime == mtime) {
         return Ok(0);
     }
     let (offset, mut state) = match had {
-        Some((offset, _, _, state)) if offset <= size => (offset, serde_json::from_str::<State>(&state).unwrap_or_default()),
+        Some(f) if f.offset <= size => (f.offset, serde_json::from_str::<State>(&f.state).unwrap_or_default()),
         _ => (0, State::default()),
     };
     state.session = session.to_string();
@@ -262,11 +261,7 @@ fn read_file(db: &Connection, account: &AccountCfg, tag: &str, path: &Path, sess
     })?;
     let tx = db.unchecked_transaction()?;
     put(&tx, account, tag, session, &rows, now, dirty)?;
-    tx.execute(
-        "INSERT INTO turn_files (path, offset, size, mtime, state) VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(path) DO UPDATE SET offset = excluded.offset, size = excluded.size, mtime = excluded.mtime, state = excluded.state",
-        params![key, tailed.offset as i64, size as i64, mtime, serde_json::to_string(&state)?],
-    )?;
+    ledger::cursor_put(&tx, ledger::CURSOR_TURNS, &key, tailed.offset as i64, size as i64, mtime, &serde_json::to_string(&state)?)?;
     tx.commit()?;
     Ok(tailed.read)
 }
@@ -287,8 +282,8 @@ const SAID_KEPT: usize = 400;
 fn read_rows(db: &Connection, account: &AccountCfg, adapter: &dyn crate::harness::Adapter, now: i64, dirty: &mut Dirty) -> Result<()> {
     let tag = adapter.harness().config();
     let key = format!("{tag}:{}#said", account.name);
-    let had: Option<(i64, String)> = db.prepare_cached("SELECT offset, state FROM turn_files WHERE path = ?1")?.query_row([&key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    let (after, mut state) = had.map(|(after, state)| (after, serde_json::from_str::<RowsState>(&state).unwrap_or_default())).unwrap_or_default();
+    let had = ledger::cursor_get(db, ledger::CURSOR_TURNS, &key)?;
+    let (after, mut state) = had.map(|c| (c.offset as i64, serde_json::from_str::<RowsState>(&c.state).unwrap_or_default())).unwrap_or_default();
     let mut said = adapter.said_once(account, after);
     if said.is_empty() {
         return Ok(());
@@ -311,11 +306,7 @@ fn read_rows(db: &Connection, account: &AccountCfg, adapter: &dyn crate::harness
     while state.said.len() > SAID_KEPT {
         state.said.pop_first();
     }
-    tx.execute(
-        "INSERT INTO turn_files (path, offset, size, mtime, state) VALUES (?1, ?2, 0, 0, ?3)
-         ON CONFLICT(path) DO UPDATE SET offset = excluded.offset, state = excluded.state",
-        params![key, newest, serde_json::to_string(&state)?],
-    )?;
+    ledger::cursor_put(&tx, ledger::CURSOR_TURNS, &key, newest, 0, 0, &serde_json::to_string(&state)?)?;
     tx.commit()?;
     Ok(())
 }
