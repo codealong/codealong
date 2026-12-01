@@ -7,7 +7,9 @@
 //! account supports `fresh_side`, or if the verifier errors, times out, or returns unparseable
 //! output.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::config::{AccountCfg, Config, ReviewsCfg};
@@ -16,6 +18,41 @@ use crate::model::{Board, PrItem};
 use crate::side::RunsOn;
 
 use super::{clean, numbered, short, skipped, verdict_of, AUTO};
+
+/// Maximum number of `(pr_key, head) -> (md, numbered_diff)` readings kept in memory so a
+/// verification pass reuses what `execute::review` already fetched instead of hitting GitHub twice.
+const READING_CACHE_CAP: usize = 32;
+
+type ReadingKey = (String, String);
+type ReadingPair = (String, String);
+
+fn reading_cache() -> &'static Mutex<VecDeque<(ReadingKey, ReadingPair)>> {
+    static CACHE: OnceLock<Mutex<VecDeque<(ReadingKey, ReadingPair)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Remembers the Markdown and already-numbered diff fetched for `pr` at `head` so a subsequent
+/// verification pass can reuse them without a second `github::for_reading` call.
+pub(super) fn cache_reading(pr_key: &str, head: &str, md: &str, numbered_diff: &str) {
+    let mut cache = reading_cache().lock().unwrap_or_else(|e| e.into_inner());
+    let key = (pr_key.to_string(), head.to_string());
+    cache.retain(|(k, _)| *k != key);
+    if cache.len() >= READING_CACHE_CAP {
+        cache.pop_front();
+    }
+    cache.push_back((key, (md.to_string(), numbered_diff.to_string())));
+}
+
+/// Returns the cached `(md, numbered_diff)` for `(pr_key, head)` if present (removing it once
+/// consumed), otherwise falls back to `fetch`.
+pub(super) fn take_or_fetch_reading(pr_key: &str, head: &str, fetch: impl FnOnce() -> Option<ReadingPair>) -> Option<ReadingPair> {
+    let key = (pr_key.to_string(), head.to_string());
+    let cached = {
+        let mut cache = reading_cache().lock().unwrap_or_else(|e| e.into_inner());
+        cache.iter().position(|(k, _)| *k == key).and_then(|i| cache.remove(i)).map(|(_, v)| v)
+    };
+    cached.or_else(fetch)
+}
 
 /// Maximum time a verification pass may run before failing open and keeping the original review.
 pub(super) const TIMEOUT: Duration = Duration::from_secs(180);
@@ -115,11 +152,14 @@ pub(super) fn run_verify(engine: &Handle, pr: &PrItem, head: &str, raw_review: &
     let lane = crate::side::pr_lane(&board, pr);
     let project = lane.as_ref().map(|(l, _)| l.project.as_str()).filter(|p| !p.is_empty());
     let (account, model) = pick_account(&cfg, &board, &reviews, project)?;
-    let (md, diff, _) = crate::github::for_reading(pr).ok()?;
+    let (md, numbered_diff) = take_or_fetch_reading(&pr.key, head, || {
+        let (md, diff, _) = crate::github::for_reading(pr).ok()?;
+        Some((md, numbered(&diff)))
+    })?;
     let reads = verify_dir(pr, head);
     std::fs::create_dir_all(&reads).ok()?;
     std::fs::write(reads.join("pr.md"), md).ok()?;
-    std::fs::write(reads.join("pr.diff"), numbered(&diff)).ok()?;
+    std::fs::write(reads.join("pr.diff"), numbered_diff).ok()?;
     let (cwd, holds) = match lane {
         Some((l, holds)) => (PathBuf::from(&l.path), holds),
         None => (reads.clone(), false),
@@ -215,5 +255,25 @@ mod tests {
         assert!(prompt.contains("abcdef1"));
         assert!(prompt.contains("<draft-review>"));
         assert!(prompt.contains("Draft finding"));
+    }
+
+    #[test]
+    fn take_or_fetch_reading_reuses_cached_pr_reading_without_refetching() {
+        cache_reading("acme/web#99", "deadbeef123", "# PR 99", "1 +line");
+        let mut fetched = false;
+        let hit = take_or_fetch_reading("acme/web#99", "deadbeef123", || {
+            fetched = true;
+            Some(("fresh".into(), "fresh-diff".into()))
+        });
+        assert!(!fetched, "cache hit must avoid a redundant GitHub fetch");
+        assert_eq!(hit, Some(("# PR 99".to_string(), "1 +line".to_string())));
+
+        // Once consumed, a second call falls back to fetching.
+        let miss = take_or_fetch_reading("acme/web#99", "deadbeef123", || {
+            fetched = true;
+            Some(("fresh".into(), "fresh-diff".into()))
+        });
+        assert!(fetched);
+        assert_eq!(miss, Some(("fresh".to_string(), "fresh-diff".to_string())));
     }
 }

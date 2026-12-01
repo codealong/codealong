@@ -1,0 +1,372 @@
+//! Board projection and display helpers for automatic pull request reviews.
+
+use super::*;
+
+pub(super) fn end(r: &mut Round, stage: ReviewStage, note: Option<String>, now: i64) {
+    r.stage = stage;
+    r.note = note;
+    r.ended_at = Some(now);
+}
+
+/// The PR each session reviews, by the session's key: every session a round of a PR's reviews
+/// asked, and the one kept for its next round; and among `sessions`, one no round holds whose
+/// first prompt opens as a review of a PR here does, started since its first round
+/// (`opens_review_of`). That one's start named no session and it showed only after its round
+/// gave up on it, or once a later round had begun, so nothing took it up (`Tracked::take_up`);
+/// it's a review of the PR all the same. Each is a helper of that PR (`Session::helper`), out of
+/// your lists and queues while it doesn't need you, and listed on the PR's card.
+pub fn reviewers<'a>(store: &'a Store, sessions: &[Session]) -> HashMap<String, &'a str> {
+    let mut out = HashMap::new();
+    for (pr, t) in &store.prs {
+        for key in t.asked() {
+            out.insert(key.to_string(), pr.as_str());
+        }
+    }
+    // Only a prompt that opens as a review does is matched against each PR.
+    let maybe = |f: &str| f.get(..OPENS.len()).is_some_and(|o| o.eq_ignore_ascii_case(OPENS));
+    for s in sessions {
+        let Some(first) = s.first_prompt.as_deref().filter(|f| s.visitor.is_none() && maybe(f)) else { continue };
+        if out.contains_key(&s.key) {
+            continue;
+        }
+        let started = s.started_at.unwrap_or(s.last_activity);
+        let since = |t: &Tracked| t.rounds.iter().map(|r| r.at).min().is_some_and(|at| started >= at - 60_000);
+        let review_of = |pr: &str| pr.rsplit_once('#').is_some_and(|(slug, number)| opens_review_of(first, slug, number));
+        // An opening cut short in a long repo name can fit more than one: then it's none of them.
+        let mut of = store.prs.iter().filter(|(pr, t)| since(t) && review_of(pr));
+        if let (Some((pr, _)), None) = (of.next(), of.next()) {
+            out.insert(s.key.clone(), pr.as_str());
+        }
+    }
+    out
+}
+
+/// The reviews whose next round is to come in them, by their sessions' keys: each was its PR's
+/// latest round's reviewer, the round made way for commits that came in meanwhile (`made_way`),
+/// and it's the session kept for the next, which hands it the commits since once the branch holds
+/// still (`ask`). One cut off partway then needs nothing from you (board.rs
+/// `apply_round_to_come`): Carry on would only finish a review of a commit the PR has moved on
+/// from. Only while `behind` names, for the PR by its key, the commit it's at, with this
+/// machine's next round to be of newer commits than its last round's (`AutoReview::behind`), and
+/// no round of that commit was had (`had_round_of`), which none would start again: not once its
+/// reviews are turned off, or its branch is back at a commit reviewed before. The next round
+/// starting takes it off the list too.
+pub fn to_come(store: &Store, behind: impl Fn(&str) -> Option<String>) -> HashSet<&str> {
+    store
+        .prs
+        .iter()
+        .filter(|(pr, t)| behind(pr).is_some_and(|head| !t.had_round_of(&head)))
+        .filter_map(|(_, t)| Some((t, t.rounds.last().filter(|r| made_way(r))?)))
+        .flat_map(|(t, r)| r.parts.iter().filter_map(|p| p.session.as_deref()).filter(move |k| t.sessions.values().any(|s| s == k)))
+        .collect()
+}
+
+pub use own::nest_own;
+
+/// Whether session `from` is the automatic review of a PR of yours that goes back to session `to`
+/// (`origin`), with `[reviews.own] send` on for the PR's repo. What it says to that session is
+/// about the work the session is handed its review of anyway, most often an answer to what the
+/// session asked it, so its message claims the session's own permission class, as a helper's
+/// does (send.rs `from_its_helper`), rather than being held for you. Only a session a round of
+/// the PR's reviews asked counts, in any round (`Tracked::asked`): one whose start named it, or,
+/// for a harness that names its sessions itself, the one found where it started, of its account
+/// (`found`). And only one whose first prompt opens in Codealong's words for a review of that PR
+/// (`opens_review_of`): `found` also takes one that has the PR's link in brackets, as reviews
+/// asked before that opening did, which a session of yours about the PR started then could
+/// have. Not one taken for a review by its first prompt alone (`reviewers`), which any session
+/// could open with; and only while it's still the PR's on the board, not one you made your own.
+/// reviews.json is read only for a session the board takes for a review.
+pub fn reviews_for(board: &Board, global: &ReviewsCfg, from: &str, to: &str) -> bool {
+    let Some((_, review)) = board.session(from).filter(|(_, s)| s.helper.as_ref().is_some_and(|h| h.pr.is_some())) else { return false };
+    asked_to_review(board, &crate::store::read_or_default(&path()), global, review, to)
+}
+
+/// `reviews_for`, with reviews.json read.
+pub(super) fn asked_to_review(board: &Board, store: &Store, global: &ReviewsCfg, review: &Session, to: &str) -> bool {
+    let Some(key) = review.helper.as_ref().and_then(|h| h.pr.as_deref()) else { return false };
+    let Some(pr) = board.prs.iter().find(|p| p.mine && pr_key(&p.key) == key) else { return false };
+    let asked = store.prs.get(key).is_some_and(|t| t.asked().any(|s| s == review.key));
+    let opens = review.first_prompt.as_deref().is_some_and(|f| opens_review_of(f, &pr.repo_slug, pr.number));
+    asked && opens && origin(&board.lanes, pr).is_some_and(|(_, s)| s.key == to) && board.repo_settings.reviews(global, pr).own.send
+}
+
+/// Has the PRs that wait on your review again, though GitHub asks nobody, say so: commits came
+/// after the review Codealong submitted for you, here or on another machine of yours
+/// (`back_with_you`, `back_there`), or its author wrote after you did, you or your agent's review
+/// having written on it first (`TurnKind::AuthorReplied`, board.rs `turn_of`), which waits on you
+/// since then. An answer to you left where only its badge said so was lost among the PRs nobody
+/// asked you of (2026-10-22). One assigned to you since your last review says so already, in every
+/// repo (board.rs `pr_item`, `TurnKind::Assigned`). Before the snoozes and `apply`, which go by whether a PR waits on
+/// you, so it's reviewed as any PR that does, once for each commit: an author's words alone start
+/// nothing the agent hasn't done. Only for a PR the board has as GitHub has it now (`read_now`,
+/// `board::read_now`: a repo whose PRs are read, or the PR read by its number): a repo no longer
+/// read keeps its PRs as last read, and GitHub's search has the last word on them
+/// (`board::pr_items`).
+pub fn asked_again(prs: &mut [PrItem], store: &Store, read_now: impl Fn(&PrItem) -> bool, machines: &Machines) {
+    for pr in prs.iter_mut().filter(|p| !p.review_requested && read_now(p)) {
+        if let Some(turn) = pr.turn.as_ref().filter(|t| t.kind == TurnKind::AuthorReplied) {
+            pr.requested_at = turn.since;
+            pr.review_requested = true;
+        } else if store.prs.get(&pr_key(&pr.key)).is_some_and(|t| back_with_you(pr, t)) || back_there(pr, machines) {
+            pr.review_requested = true;
+        }
+    }
+}
+
+/// Whether a review another machine of yours submitted for you brings a PR back to wait on you
+/// here too (`brought_back`), as it does there: so it waits on you on every machine, and if that
+/// machine is away, its review of the commits since is taken up here (`reviewer_of`).
+pub(super) fn back_there(pr: &PrItem, machines: &Machines) -> bool {
+    machines.others.iter().filter_map(|m| m.pr(&pr.key)?.shared_review.as_ref()?.submitted.as_ref()).any(|s| brought_back(pr, s))
+}
+
+/// Whether a PR that doesn't ask for your review waits on it again: Codealong submitted its
+/// agent's review of it for you (`[reviews] submit`, not the PR's box), a comment or a request for
+/// changes, that's still the review GitHub has of yours, and commits have come after the commit
+/// it was of, the author's answer to it. GitHub ends a request to you at any review you submit,
+/// and an author who pushes the fixes and asks for your approval in a comment rather than asking
+/// GitHub again left a PR waiting on nobody (2026-10-20). The commit is the round's: a
+/// draft begun on an earlier one keeps that one on GitHub. Only the machine that submitted it
+/// knows, and tells your other machines (`back_there`); who asked, and since when, is left unsaid.
+/// A submission kept before saying whether it was by hand is taken for `[reviews] submit`'s when it
+/// came as soon as that submits. Where it guesses wrong (one from the box that soon, a review of
+/// yours within `SUBMITTED_SLACK_MS` of Codealong's), the PR asks you to look at the author's new
+/// commits, as an author asking again would; the other way, it would leave their answer waiting on
+/// nobody.
+pub(super) fn back_with_you(pr: &PrItem, t: &Tracked) -> bool {
+    submitted_for_you(t).is_some_and(|s| brought_back(pr, &s))
+}
+
+/// The latest review this machine submitted for you by itself (`[reviews] submit`), unless the
+/// latest was from the PR's box: what brings the PR back to wait on you (`back_with_you`), here
+/// and, through its feed, on your other machines (`back_there`).
+pub(super) fn submitted_for_you(t: &Tracked) -> Option<codealong_peer::pr::Submitted> {
+    let (r, s) = t.rounds.iter().rev().find_map(|r| Some((r, r.submitted.as_ref().filter(|s| s.failed.is_none())?)))?;
+    let by_hand = s.by_hand.unwrap_or_else(|| r.ended_at.is_none_or(|posted| s.at - posted > SUBMITS_WITHIN_MS));
+    (!by_hand).then(|| codealong_peer::pr::Submitted { head: r.head.clone(), verdict: s.verdict.into(), at: s.at })
+}
+
+/// Whether review `s`, submitted for you as a comment or a request for changes, brings a PR that
+/// asks nobody back to wait on you: it's still the review GitHub has of yours, and commits came
+/// after its commit.
+pub(super) fn brought_back(pr: &PrItem, s: &codealong_peer::pr::Submitted) -> bool {
+    if pr.review_requested || pr.mine || !pr.state.is_open() || pr.state == PrState::Draft {
+        return false;
+    }
+    let Some(head) = pr.head_oid.as_deref() else { return false };
+    let state = match Verdict::from(s.verdict) {
+        Verdict::Comment => LastReviewState::Commented,
+        Verdict::RequestChanges => LastReviewState::Changes,
+        Verdict::Approve => return false,
+    };
+    let still = pr.last_review.as_ref().is_some_and(|l| l.state == state && l.at.is_some_and(|at| at <= s.at + SUBMITTED_SLACK_MS));
+    still && s.head != head
+}
+
+/// Each PR's automatic review, for its card, from reviews.json (`Store`): its latest round, else
+/// the round to come for a PR that reviews are on for (`wanted`); whether the PR has moved on
+/// since that round, with another to come; and whether it's held out of what waits on you until
+/// the agent's review is done. It's held while its commit has had no round yet, for `HOLD_MS` at
+/// most from when your review was asked for or the PR last changed, and while its commit's round
+/// is under way, for as long from when that began; a round that's done, or didn't get done, hands
+/// it to you, so what waits on you is only what you can act on: a PR the agent approved before
+/// its author pushed again is held for the new commits' review like any other, its approval
+/// (`approved`) kept for its card to say. A PR of yours is never held: it says where its review
+/// went back to, or why it hasn't, and whether its primary session can be sent it now.
+pub fn apply(prs: &mut [PrItem], store: &Store, global: &ReviewsCfg, sessions: &crate::config::SessionsCfg, settings: &crate::teamfile::RepoSettings, lanes: &[Lane], machines: &Machines, now: i64) {
+    for pr in prs {
+        let cfg = settings.reviews(global, pr);
+        let cfg = cfg.as_ref();
+        let t = store.prs.get(&pr_key(&pr.key));
+        let blocked = review_blocked(lanes, sessions, pr, &seat_for(cfg, t, lanes, pr));
+        let wants_review = wanted(cfg, lanes, pr);
+        let wanted = wants_review && !blocked;
+        let head = pr.head_oid.clone().unwrap_or_default();
+        let since = pr.requested_at.unwrap_or(0).max(pr.updated_at);
+        let own = pr.mine;
+        // A PR of yours is this machine's when its primary session is here (own.rs): another may
+        // review it for this one, as this one may for another. Ownership stays on the card after
+        // merge so another machine's finished review still hands back (`keeps_owner`).
+        let owned = own && wanted;
+        let keeps_owner = own::keeps_owner(owned, cfg, blocked, lanes, pr);
+        let would = if own { (owned && has_checkout(lanes, pr)) || (!blocked && own::would_for(cfg, lanes, pr)) } else { wanted && has_checkout(lanes, pr) };
+        // A review written here goes on the card only for a machine that owns the PR.
+        let handed = (own && !keeps_owner && own::owner(pr, machines).is_some()).then(|| own::handed(t)).flatten();
+        pr.shared_review = SharedReview { owner: keeps_owner, handed, ..shared_review(t, &head, would) };
+        // This machine reviews it: one `cfg` has it review, or one of yours it reviews for another.
+        let here = wanted || (!blocked && own::reviews_here(pr, lanes, machines, now));
+        // Another machine of yours reviews it: its round shows here, and none starts here (`due`).
+        if let Some((m, r)) = wants(cfg, pr).then(|| reviewer_of(pr, &pr.shared_review, machines, now)).flatten() {
+            // What this machine's own rounds replaced before is still this machine's to finish.
+            pr.auto_review = Some(AutoReview { replaced: t.map(Tracked::replaced).unwrap_or_default(), ..elsewhere(&head, m, r, since, now) });
+            continue;
+        }
+        // One of yours: until its review is kept here (`own::import`).
+        if let Some((m, r)) = own.then(|| own::elsewhere(t, pr, &head, keeps_owner, machines, now)).flatten() {
+            pr.auto_review = Some(AutoReview { replaced: t.map(Tracked::replaced).unwrap_or_default(), own: true, holds: false, ..elsewhere(&head, m, r, since, now) });
+            continue;
+        }
+        let approves = t.filter(|_| wants(cfg, pr)).and_then(approved);
+        let paused = blocked && (wants_review || (own && cfg.own.send));
+        let holds = wanted
+            && !own
+            && match t.and_then(|t| t.rounds.iter().rev().find(|r| r.head == head)) {
+                // Until its review is submitted as yours, when it's to be.
+                Some(r) => (r.stage == ReviewStage::Reviewing && now - r.at < HOLD_MS) || (submit_due(cfg, pr, r, &head).is_some() && now - r.at < HOLD_MS),
+                None => now - since < HOLD_MS,
+            };
+        pr.auto_review = match t.and_then(|t| t.rounds.last().map(|r| (t, r))) {
+            Some((t, r)) => Some(AutoReview {
+                stage: r.stage,
+                head: r.head.clone(),
+                parts: parts_of(r),
+                at: r.ended_at.unwrap_or(r.at),
+                comment: r.comment.clone().or_else(|| t.rounds.iter().rev().find_map(|r| r.comment.clone())),
+                note: {
+                    let note = if own && !owned && origin(lanes, pr).is_none() { own::note(r, pr, machines) } else if own { back_note(r, cfg, &head, paused) } else { r.submitted.as_ref().and_then(not_submitted).or_else(|| r.note.clone()) };
+                    if paused { Some(note.map_or_else(|| FLAGGED_REVIEW.into(), |n| format!("{n} {FLAGGED_REVIEW}"))) } else { note }
+                },
+                suggests: round_verdict(r),
+                approves: approves.map(str::to_string),
+                submitted: r.submitted.as_ref().filter(|s| s.failed.is_none()).map(|s| s.verdict),
+                submitted_at: r.submitted.as_ref().filter(|s| s.failed.is_none()).map(|s| s.at),
+                rounds: t.rounds.len(),
+                behind: here && head != r.head,
+                holds,
+                own,
+                sent: r.sent.as_ref().filter(|s| s.failed.is_none()).map(|s| s.session.clone()),
+                sent_at: r.sent.as_ref().filter(|s| s.failed.is_none()).map(|s| s.at),
+                sendable: (own && r.stage == ReviewStage::Kept).then(|| origin(lanes, pr)).flatten().filter(|(_, s)| can_take(s)).map(|(_, s)| s.key.clone()),
+                machine: None,
+                replaced: t.replaced(),
+            }),
+            None if wants_review || here => Some(AutoReview { stage: if blocked { ReviewStage::Skipped } else { ReviewStage::Queued }, head, parts: Vec::new(), at: since, comment: None, note: blocked.then(|| FLAGGED_REVIEW.into()), rounds: 0, behind: false, holds, own, sent: None, sent_at: None, sendable: None, suggests: None, approves: None, submitted: None, submitted_at: None, machine: None, replaced: Vec::new() }),
+            None => None,
+        };
+    }
+}
+
+/// Another machine's round of a PR that waits on your review, as this machine's card shows it
+/// (`reviewer_of`): the one under way or done there, else the one to come there. It holds the PR
+/// out of what waits on you as a round here would, until its review of the PR's commit `head` is
+/// done.
+pub(super) fn elsewhere(head: &str, m: &Machine, r: Option<&codealong_peer::pr::AutoReview>, since: i64, now: i64) -> AutoReview {
+    use codealong_peer::pr::ReviewStage as S;
+    let stage = r.map_or(ReviewStage::Queued, |r| match r.stage {
+        S::Queued | S::Other => ReviewStage::Queued,
+        S::Reviewing => ReviewStage::Reviewing,
+        S::Posted => ReviewStage::Posted,
+        S::Drafted => ReviewStage::Drafted,
+        S::Kept => ReviewStage::Kept,
+        S::Skipped => ReviewStage::Skipped,
+        S::Failed => ReviewStage::Failed,
+    });
+    let of = r.map_or(head, |r| r.head.as_str());
+    let at = r.map_or(since, |r| if r.at > 0 { r.at } else { since });
+    let holds = match stage {
+        _ if of != head => now - since < HOLD_MS,
+        ReviewStage::Queued => now - since < HOLD_MS,
+        ReviewStage::Reviewing => now - at < HOLD_MS,
+        _ => false,
+    };
+    AutoReview {
+        stage,
+        head: of.to_string(),
+        parts: Vec::new(),
+        at,
+        comment: None,
+        note: None,
+        rounds: 1,
+        behind: of != head,
+        holds,
+        own: false,
+        sent: None,
+        sent_at: None,
+        sendable: None,
+        suggests: r.and_then(|r| r.suggests).map(Into::into),
+        approves: None,
+        submitted: r.and_then(|r| r.submitted).map(Into::into),
+        submitted_at: None,
+        machine: Some(m.name.clone()),
+        replaced: Vec::new(),
+    }
+}
+
+/// The commit the agent's latest written review of a PR approved, when that review approves it:
+/// the PR's commit, when it waits on your sign-off; an earlier one, while the commits since are
+/// reviewed. A round that wrote nothing (under way, passed on, never done) doesn't count, so a
+/// review of new commits still to come or cut short leaves the earlier approval standing.
+pub(super) fn approved(t: &Tracked) -> Option<&str> {
+    let r = t.rounds.iter().rev().find(|r| r.parts.iter().any(|p| p.state == PartState::Done && p.review.is_some()))?;
+    (round_verdict(r) == Some(Verdict::Approve)).then_some(r.head.as_str())
+}
+
+/// A round's reviewers, each with its session, for a PR's card and for `codealong pr review`.
+pub(super) fn parts_of(r: &Round) -> Vec<ReviewPart> {
+    r.parts.iter().map(|p| ReviewPart { who: p.who.clone(), session: p.session.clone(), state: p.state, note: p.note.clone() }).collect()
+}
+
+/// Why a round's review wasn't submitted as yours, when it was to be and wasn't.
+pub(super) fn not_submitted(s: &Submission) -> Option<String> {
+    let why = s.failed.as_ref()?;
+    Some(match s.verdict {
+        Verdict::Approve => format!("It wasn't approved for you: {why}"),
+        Verdict::RequestChanges => format!("Changes weren't requested for you: {why}"),
+        Verdict::Comment => format!("It wasn't submitted as a comment for you: {why}"),
+    })
+}
+
+/// Why a review of a PR of yours hasn't gone back to its session, while it hasn't: what the
+/// round says (it found nothing to raise, the PR ended), else that sending is off, it was given
+/// up on, the PR moved on, or it waits for its session.
+pub(super) fn back_note(r: &Round, cfg: &ReviewsCfg, head: &str, paused: bool) -> Option<String> {
+    if r.note.is_some() || r.stage != ReviewStage::Kept {
+        return r.note.clone();
+    }
+    match &r.sent {
+        Some(Sent { failed: Some(why), .. }) => Some(format!("It couldn't be handed to the PR's primary session: {why}")),
+        Some(_) => None,
+        None if !cfg.own.send || !(cfg.own.auto || r.by_hand) => Some("Handing reviews back is off: send it from here.".into()),
+        None if paused => None,
+        None if r.head != head => Some("New commits came in since, so it isn't sent: the next review is.".into()),
+        None => Some("It goes to the PR's primary session once that runs here and doesn't wait on you.".into()),
+    }
+}
+
+/// A round's review as its agent wrote it, for the PR's panel to show whole: its text, and its
+/// comments on particular lines (`parse_reply`), with where it went and the session that wrote it.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WrittenReview {
+    /// The commit it reviewed.
+    pub head: String,
+    pub stage: ReviewStage,
+    /// When it was done, or asked for while it isn't.
+    pub at: i64,
+    pub session: Option<String>,
+    /// Who wrote it: its harness, and its model where that's known.
+    pub agent: Option<String>,
+    /// Where it went on GitHub: the PR's files, beside a draft of yours, or the comment.
+    pub link: Option<String>,
+    pub summary: String,
+    pub comments: Vec<LineComment>,
+    /// What its agent would do with the PR (`verdict_of`).
+    pub verdict: Option<Verdict>,
+}
+
+/// The reviews a PR's rounds wrote, the latest first; a round whose agent wrote none (it's under
+/// way, passed or didn't get done) has none here.
+pub fn written(store: &Store, key: &str) -> Vec<WrittenReview> {
+    let Some(t) = store.prs.get(&pr_key(key)) else { return Vec::new() };
+    t.rounds
+        .iter()
+        .rev()
+        .filter_map(|r| {
+            let p = r.parts.iter().find(|p| p.review.is_some())?;
+            let (summary, comments) = parse_reply(p.review.as_deref().unwrap_or_default());
+            let verdict = verdict_of(p.review.as_deref().unwrap_or_default());
+            Some(WrittenReview { head: r.head.clone(), stage: r.stage, at: r.ended_at.unwrap_or(r.at), session: p.session.clone(), agent: p.agent.clone(), link: r.comment.clone(), summary, comments, verdict })
+        })
+        .collect()
+}
+
