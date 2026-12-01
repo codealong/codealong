@@ -406,16 +406,26 @@ pub fn ending(board: &Board, s: &Session, stop: bool) -> Result<Ending, String> 
 /// `ending`, with `hosted_closable` saying whether a hosted session's ACP adapter can close its
 /// per-session worker (`acp::can_close`).
 pub fn ending_with(board: &Board, s: &Session, stop: bool, hosted_closable: impl Fn(&str, Harness) -> bool) -> Result<Ending, String> {
-    ending_for(board, s, stop, hosted_closable, |k| crate::acp::pending(k).is_some())
+    ending_for(board, s, stop, hosted_closable, |k| crate::acp::pending(k).is_some(), crate::acp::is_running)
 }
 
 /// `ending_with`, with `hosted_waits` saying whether the hosted session holds a pending ACP
-/// permission or form (`acp::pending`), distinguishing blocking Codex `request_user_input`/MCP
-/// forms from asynchronous `asks_aside` questions.
-fn ending_for(board: &Board, s: &Session, stop: bool, hosted_closable: impl Fn(&str, Harness) -> bool, hosted_waits: impl Fn(&str) -> bool) -> Result<Ending, String> {
+/// permission or form (`acp::pending`), and `hosted_running` whether it has an in-flight ACP turn
+/// (`acp::is_running`, which can stay true behind an async Codex `asks_aside` `Status::Needs`).
+fn ending_for(
+    board: &Board,
+    s: &Session,
+    stop: bool,
+    hosted_closable: impl Fn(&str, Harness) -> bool,
+    hosted_waits: impl Fn(&str) -> bool,
+    hosted_running: impl Fn(&str) -> bool,
+) -> Result<Ending, String> {
     if !s.live {
         return Ok(Ending::Nothing(None));
     }
+    let hosted = matches!(s.runs(), Runs::Hosted);
+    let waits = hosted && hosted_waits(&s.key);
+    let active_hosted_turn = hosted && hosted_running(&s.key);
     if !stop {
         // What its turn left running is said first: working or not (one whose reply asks you
         // something Needs you while its agents run), it ends with the session.
@@ -427,13 +437,13 @@ fn ending_for(board: &Board, s: &Session, stop: bool, hosted_closable: impl Fn(&
             let what = if command.trim().is_empty() { "a command".to_string() } else { format!("`{}`", crate::util::truncate(command.trim(), 60)) };
             return Err(format!("“{}” left {what} running in the background.", s.title));
         }
-        if s.status == Status::Working {
+        if s.status == Status::Working || (active_hosted_turn && !waits) {
             return Err(format!("“{}” is still working.", s.title));
         }
     }
     Ok(match s.runs() {
         Runs::Nowhere => Ending::Nothing(None),
-        Runs::Hosted if s.status == Status::Working || hosted_waits(&s.key) => Ending::Turn,
+        Runs::Hosted if s.status == Status::Working || waits || active_hosted_turn => Ending::Turn,
         Runs::Hosted if hosted_closable(&s.key, s.harness) => Ending::Hosted,
         Runs::Hosted => Ending::Nothing(None),
         Runs::Job => Ending::Job,
@@ -474,6 +484,22 @@ fn exits_its_own_way(s: &Session) -> bool {
         && s.stalled_since.is_none()
         && !s.left_running()
         && !crate::send::waits_on_you(s)
+}
+
+/// Waits until the engine's board shows `key`'s turn is no longer running (`harness::turn_running`)
+/// — covering autonomous turns (e.g. Claude woken by a background command) where `acp::cancel`
+/// has no in-flight `session/prompt` RPC to await — so Mark as done does not archive before the
+/// harness writes its interrupt line.
+pub fn wait_turn_stopped(engine: &crate::engine::Handle, key: &str, timeout: std::time::Duration) -> anyhow::Result<()> {
+    let running = || engine.read(|b| b.session(key).is_some_and(|(_, s)| crate::harness::turn_running(s)));
+    let until = std::time::Instant::now() + timeout;
+    while running() {
+        if std::time::Instant::now() >= until {
+            anyhow::bail!("The agent didn't finish stopping its turn in time.");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(())
 }
 
 /// How long a session typed its exit command is given to end before Codealong takes it that
@@ -944,27 +970,44 @@ mod tests {
         assert_eq!(ending(&b, &agents, false), Err("“Session agents” left an agent running in the background.".into()));
         assert_eq!(ending(&b, &agents, true), Ok(Ending::Terminal(10)));
         // A session Codealong runs stops its turn while working or waiting on a pending ACP
-        // permission/form (including blocking Codex forms); async `asks_aside` questions and text
-        // questions don't hold a turn open, so idle closable sessions close their worker instead.
+        // permission/form (including blocking Codex forms); async `asks_aside` questions hold a
+        // turn only while `hosted_running` is still true.
         assert!(ending(&b, &hosted, false).is_err());
         assert_eq!(ending(&b, &hosted, true), Ok(Ending::Turn));
         hosted.status = Status::Needs;
         hosted.excerpt = Some("Bash · `rm -rf tmp`".into());
-        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| true), Ok(Ending::Turn));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| true, |_| true), Ok(Ending::Turn));
         hosted.excerpt = Some(crate::board::asks_you("Consolidate"));
-        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| true), Ok(Ending::Turn));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| true, |_| true), Ok(Ending::Turn));
         let mut codex_asks = hosted.clone();
         codex_asks.harness = Harness::Codex;
-        assert_eq!(ending_for(&b, &codex_asks, false, |_, _| false, |_| true), Ok(Ending::Turn), "blocking Codex form holds the turn open");
-        assert_eq!(ending_for(&b, &codex_asks, false, |_, _| false, |_| false), Ok(Ending::Nothing(None)), "async Codex asks_aside question doesn't hold a turn open");
+        assert_eq!(ending_for(&b, &codex_asks, false, |_, _| false, |_| true, |_| true), Ok(Ending::Turn), "blocking Codex form holds the turn open");
+        assert!(ending_for(&b, &codex_asks, false, |_, _| false, |_| false, |_| true).is_err(), "async Codex question with turn still running warns before stopping");
+        assert_eq!(ending_for(&b, &codex_asks, true, |_, _| false, |_| false, |_| true), Ok(Ending::Turn), "async Codex question with turn still running stops it on stop: true");
+        assert_eq!(ending_for(&b, &codex_asks, false, |_, _| false, |_| false, |_| false), Ok(Ending::Nothing(None)), "async Codex question whose turn finished has no turn to stop");
         hosted.asks = true;
-        assert_eq!(ending_for(&b, &hosted, false, |_, _| false, |_| false), Ok(Ending::Nothing(None)), "a reply ending in a question has no active turn");
-        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| false), Ok(Ending::Hosted));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| false, |_| false, |_| false), Ok(Ending::Nothing(None)), "a reply ending in a question has no active turn");
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| false, |_| false), Ok(Ending::Hosted));
         hosted.asks = false;
         hosted.excerpt = None;
         hosted.status = Status::Idle;
-        assert_eq!(ending_for(&b, &hosted, false, |_, _| false, |_| false), Ok(Ending::Nothing(None)));
-        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| false), Ok(Ending::Hosted));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| false, |_| false, |_| false), Ok(Ending::Nothing(None)));
+        assert_eq!(ending_for(&b, &hosted, false, |_, _| true, |_| false, |_| false), Ok(Ending::Hosted));
+    }
+
+    /// `wait_turn_stopped` keeps Mark as done pending (and errors on timeout) while the harness
+    /// still reports an autonomous turn busy, and succeeds once it stops.
+    #[test]
+    fn wait_turn_stopped_errors_while_busy_and_succeeds_once_idle() {
+        let busy = session("auto", 1, Status::Working, 0);
+        let key = busy.key.clone();
+        let handle = crate::engine::Handle::over(board(vec![busy.clone()]));
+        let err = wait_turn_stopped(&handle, &key, std::time::Duration::from_millis(80)).unwrap_err();
+        assert!(err.to_string().contains("didn't finish stopping"), "{err}");
+
+        let idle = Session { status: Status::Idle, ..busy };
+        let handle_idle = crate::engine::Handle::over(board(vec![idle]));
+        wait_turn_stopped(&handle_idle, &key, std::time::Duration::from_millis(80)).unwrap();
     }
 
     /// An exit typed into a process of this test's own, now, with a lock that's there.

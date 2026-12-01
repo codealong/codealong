@@ -1731,7 +1731,7 @@ fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Chosen, by:
         return to_value(api::Done { done: false, message, noted: true });
     }
     if stops_turn && ended.is_none() {
-        return to_value(api::Done { done: false, message: note.unwrap_or_else(|| "Its turn didn't stop.".into()), noted: true });
+        return Err(note.unwrap_or_else(|| "Its turn didn't stop.".into()));
     }
     let title = s.title.clone();
     engine.mark_seen(vec![key.to_string()]);
@@ -2007,7 +2007,7 @@ fn end(engine: &Handle, s: &crate::model::Session, account: &config::AccountCfg,
             Ok(false) => Ended { what: None, note: None, left_worktree: codealong_tree },
             Err(e) => Ended::said(None, Some(format!("Its session didn't close: {}", words(e)))),
         },
-        Ending::Turn => match stopping(s, who, || if acp::hosts(&s.key) { acp::cancel_and_wait(&s.key).map(|()| String::new()) } else { adapter.interrupt(&ctx, s) }) {
+        Ending::Turn => match stopping(s, who, || if acp::hosts(&s.key) { acp::cancel_and_wait(&s.key).and_then(|()| crate::idle::wait_turn_stopped(engine, &s.key, std::time::Duration::from_secs(10))).map(|()| String::new()) } else { adapter.interrupt(&ctx, s) }) {
             Ok(_) => Ended::said(Some("its turn is stopped".into()), None),
             Err(e) => Ended::said(None, Some(format!("Its turn didn't stop: {}", words(e)))),
         },

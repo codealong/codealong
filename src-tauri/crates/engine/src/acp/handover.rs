@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{client_capabilities, flush_queued, hear, note_turn, notify, package_stamp, resume_turn, state, stopped, Agent, Change, Claim, Hosted, Permission, State, HANDING_OVER};
+use super::{client_capabilities, flush_queued, hear, note_turn, notify, package_stamp, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, Hosted, Permission, State, TurnMark, HANDING_OVER};
 use crate::model::Harness;
 use crate::os::procs::Fd;
 use crate::rpc;
@@ -57,6 +57,10 @@ struct HandedSession {
     no_model: Option<super::NoModel>,
     remembered: bool,
     cut_off: Option<i64>,
+    #[serde(default)]
+    not_cut_off: Option<i64>,
+    #[serde(default)]
+    cancelled: bool,
 }
 
 /// One account's running adapter process and its sessions as handed across a server `exec`.
@@ -238,6 +242,8 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     no_model: h.no_model.clone(),
                     remembered: h.remembered,
                     cut_off: h.cut_off,
+                    not_cut_off: h.not_cut_off,
+                    cancelled: h.turn.as_ref().is_some_and(Claim::is_cancelled),
                 });
             }
             if ok && handed.pending_ids.iter().any(|id| !prompt_ids.contains(id)) {
@@ -310,6 +316,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         let ag = Arc::new(Agent { account: h.account.clone(), who: h.who, packages: h.packages, client, caps: Mutex::new(h.caps) });
         let mut to_resume = Vec::new();
         let mut to_flush = Vec::new();
+        let mut to_sync_turn = Vec::new();
         let mut to_pause_turn = Vec::new();
         {
             let mut st = state();
@@ -317,8 +324,9 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             for s in h.sessions {
                 if s.running {
                     let waiting = !s.permissions.is_empty();
+                    let suppressed = waiting || s.cancelled;
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
-                        let turn = Claim::already_sent();
+                        let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
                         st.sessions.insert(
                             s.key.clone(),
                             Hosted {
@@ -345,15 +353,16 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 no_model: s.no_model,
                                 remembered: s.remembered,
                                 cut_off: None,
+                                not_cut_off: None,
                                 ..Default::default()
                             },
                         );
-                        if waiting {
-                            to_pause_turn.push((s.key.clone(), s.since));
+                        if suppressed {
+                            to_sync_turn.push((s.key.clone(), s.since));
                         }
                         to_resume.push((s.key, turn, req_id, rx, s.since));
                     } else {
-                        if waiting {
+                        if suppressed {
                             to_pause_turn.push((s.key.clone(), s.since));
                         }
                         st.sessions.insert(
@@ -381,7 +390,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 options: s.options,
                                 no_model: s.no_model,
                                 remembered: s.remembered,
-                                cut_off: (!waiting).then_some(s.since),
+                                cut_off: (!suppressed).then_some(s.since),
+                                not_cut_off: suppressed.then_some(s.since),
                                 ..Default::default()
                             },
                         );
@@ -415,6 +425,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             no_model: s.no_model,
                             remembered: s.remembered,
                             cut_off: s.cut_off,
+                            not_cut_off: s.not_cut_off,
                             ..Default::default()
                         },
                     );
@@ -424,8 +435,13 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 }
             }
         }
+        // Reconcile still-running sessions against live state under `TURN_SYNC` so an immediate
+        // `$/cancel_request` -> `on_withdrawn` on `from_handed`'s reader isn't clobbered.
+        for (key, began) in to_sync_turn {
+            sync_turn(&key, began);
+        }
         for (key, began) in to_pause_turn {
-            note_turn(&key, began, false);
+            note_turn(&key, began, TurnMark::Paused);
         }
         for (key, turn, req_id, rx, began) in to_resume {
             resume_turn(ag.clone(), key, turn, req_id, rx, began);
@@ -622,5 +638,44 @@ cat >/dev/null
         let removed = state().agents.remove(account);
         drop((ag, removed));
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+    }
+
+    /// A sent turn that was intentionally cancelled before server handover keeps its cancelled
+    /// state across `hand_over` -> `take_over`, so if the adapter then exits without returning a
+    /// `session/prompt` result, the new server does not mark it `cut_off`.
+    #[cfg(unix)]
+    #[test]
+    fn handing_over_a_cancelled_turn_preserves_cancellation_on_adapter_exit() {
+        let account = "test-acp-handover-cancel";
+        let key = format!("claude:{account}:s-cancel");
+        let ag = fake_adapter(account, "while IFS= read -r _; do :; done");
+        let pid = ag.client.pid();
+        let (req_id, _rx) = ag.client.start_request_if("session/prompt", json!({ "sessionId": "s-cancel", "prompt": [] }), None, || true).unwrap().unwrap();
+        let claim = Claim::already_sent();
+        claim.mark_cancelled();
+        let began = 1_796_150_000_000_i64;
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-cancel".into(), cwd: "/w".into(), loaded: true, held: true, running: true, turn: Some(claim), prompt_id: Some(req_id), since: began, remembered: false, ..Default::default() },
+        );
+
+        let handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        assert!(handed[0].sessions[0].cancelled);
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(handed), 1);
+        // Kill the adapter without returning a prompt result: must NOT mark `cut_off`.
+        let _ = std::process::Command::new(crate::procs::posix_tool("kill")).args(["-9", &pid.to_string()]).status();
+        assert!(wait_until(Duration::from_secs(5), || !state().sessions.get(&key).is_some_and(|h| h.running)));
+        {
+            let st = state();
+            let h = st.sessions.get(&key).unwrap();
+            assert_eq!(h.cut_off, None, "cancelled turn must not become cut_off after handover");
+            assert_eq!(h.not_cut_off, Some(began));
+        }
+        state().sessions.remove(&key);
+        state().agents.remove(account);
     }
 }
