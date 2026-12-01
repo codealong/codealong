@@ -34,7 +34,11 @@ impl Mover {
         if board.when_limited != WhenLimited::Move {
             return Vec::new();
         }
-        let moved_here = |s: &crate::model::Session| s.origin.as_ref().is_some_and(|o| o.key.split(':').nth(1) != Some(s.account.as_str()));
+        // Told by its origin, a move's fork of the session it left, or where its copy goes on with
+        // that session's start instead (origins.rs `carried_start`), by the move that session says
+        // it went on in (`Session::moved_to`).
+        let moved_in: HashSet<&str> = board.lanes.iter().flat_map(|l| &l.sessions).filter_map(|s| s.moved_to.as_deref().filter(|to| crate::origins::is_move(&s.key, to))).collect();
+        let moved_here = |s: &crate::model::Session| s.origin.as_ref().is_some_and(|o| o.key.split(':').nth(1) != Some(s.account.as_str())) || moved_in.contains(s.key.as_str());
         let mut out = Vec::new();
         for s in board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none() && !s.archived && s.live && !moved_here(s)) {
             if board.automation_blocked(&s.key) { continue; }
@@ -130,6 +134,13 @@ mod tests {
         assert!(Mover::default().due(&board(WhenLimited::Move, vec![copy("claude:claude2:orig")]), NOW).is_empty());
         // A fork on its own account is no move.
         assert_eq!(Mover::default().due(&board(WhenLimited::Move, vec![copy("claude:claude:orig")]), NOW).len(), 1);
+        // A copy that goes on with the start of the session it left, by an agent of its new
+        // account, is told by the move that session went on in; a move to another folder of the
+        // same account isn't one.
+        let carried = crate::model::Session { origin: Some(SessionOrigin { key: "claude:claude:boss".into(), how: OriginHow::Started }), ..limited("claude:claude:copy", NOW, Some("claude2")) };
+        let left = |from: &str| crate::model::Session { archived: true, moved_to: Some("claude:claude:copy".into()), ..crate::fixtures::session(from) };
+        assert!(Mover::default().due(&board(WhenLimited::Move, vec![left("claude:claude2:orig"), carried.clone()]), NOW).is_empty());
+        assert_eq!(Mover::default().due(&board(WhenLimited::Move, vec![left("claude:claude:orig"), carried]), NOW).len(), 1);
     }
 
     #[test]

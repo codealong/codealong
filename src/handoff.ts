@@ -27,21 +27,28 @@ export function forkOriginKeys(lanes: readonly Lane[], fromKey: string): Readonl
   return known;
 }
 
-/** Finds the session `fromKey` moved to on `lanes`: by exact `targetKey` when known, else the
- *  newest non-archived fork whose `origin.key === fromKey` that isn't in `knownKeys`. */
+/** Finds the session `fromKey` moved to on `lanes`: by exact `targetKey` when known, else the copy
+ *  the engine says it moved to (`Session.movedTo`), else the newest non-archived fork whose
+ *  `origin.key === fromKey` that isn't in `knownKeys`. A copy that goes on with the start of the
+ *  session it left is noted as started by that session's starter, not as its fork (origins.rs
+ *  `carried_start`), so only the move says it's this one's. */
 export function findMovedCopy(
   lanes: readonly Lane[],
   fromKey: string,
   targetKey: string | null,
   knownKeys?: ReadonlySet<string>,
 ): { lane: Lane; session: Session } | null {
-  if (targetKey) {
+  const byKey = (key: string) => {
     for (const lane of lanes) {
-      const session = lane.sessions.find((s) => s.key === targetKey && !s.visitor);
+      const session = lane.sessions.find((s) => s.key === key && !s.visitor);
       if (session) return { lane, session };
     }
     return null;
-  }
+  };
+  if (targetKey) return byKey(targetKey);
+  const movedTo = lanes.flatMap((l) => (l.device ? [] : l.sessions)).find((s) => s.key === fromKey)?.movedTo;
+  const moved = movedTo && !knownKeys?.has(movedTo) ? byKey(movedTo) : null;
+  if (moved) return moved;
   let best: { lane: Lane; session: Session; at: number } | null = null;
   for (const lane of lanes) {
     if (lane.device) continue;
