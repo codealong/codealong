@@ -117,3 +117,32 @@ describe('SessionThread orchestrator loading and pinned prompt', () => {
     expect(pinnedUser).toBe(userPrompt);
   });
 });
+
+describe('SessionThread call left without a result', () => {
+  // A conversation moved on (handoff.rs) while it waited on a call carries the call without its
+  // result; with another call before it, the folded view's run must not count it as run.
+  it('keeps it out of the folded run and says it has no result', async () => {
+    engine.answer('session_page', () => ({
+      items: [item(0, 'you', 'Deploy it.'), item(10, 'agent', 'Building first.'), item(20, 'tool', 'Bash · `make build`', { id: 'built' }), item(30, 'result', 'ok', { id: 'built', output: 'ok' }), item(40, 'tool', 'Bash · `make deploy`', { id: 'deploy' })],
+      before: null,
+      after: 50,
+    }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 50 }));
+    engine.answer('session_stream', () => null);
+    const moved = session({ key: 'claude:claude2:moved-copy', status: 'needs', asks: true, hosted: true });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => {
+      root.render(createElement(SessionThread, { session: moved, now: 1_700_000_500_000, onOpen: () => {}, fallback: null }));
+    });
+    for (let i = 0; i < 4; i++) await settle();
+
+    const unrun = host.querySelector('.ca-thread-unrun');
+    expect(unrun?.textContent).toBe('No result');
+    expect(unrun?.closest('.ca-thread-tool')?.textContent).toContain('make deploy');
+    expect(host.querySelector('.ca-thread-asks')).toBeNull();
+
+    act(() => root.unmount());
+    host.remove();
+  });
+});

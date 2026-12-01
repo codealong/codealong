@@ -189,8 +189,9 @@ function ToolRunView({ calls, stateOf, inBox, compact = false, onOpen }: { calls
   const last = calls[calls.length - 1];
   const lastState = stateOf(last.item);
   // In compact / folded modes, a finished run collapses all its calls into one plain-English
-  // summary line; only an actively running or waiting call stays exposed underneath it.
-  const exposeLast = !compact || lastState === 'running' || lastState === 'asks';
+  // summary line; only a call running, waiting on you, or left without its result as its turn
+  // ended stays exposed underneath it, rather than be counted among what ran.
+  const exposeLast = !compact || lastState === 'running' || lastState === 'asks' || lastState === 'unrun';
   const folded = exposeLast ? calls.slice(0, -1) : calls;
   const finding = useContext(FindContext);
   const open = opened ?? (!!finding && folded.some((c) => says(finding, shownText(c.item))));
