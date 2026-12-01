@@ -22,178 +22,50 @@ mod bin_check {
     include!("main.rs");
 }
 
-mod accountpoll;
-mod acp;
-mod actions;
-mod analytics;
-mod agentdone;
-mod agentmove;
-mod artifacts;
-mod attachments;
-mod autoreview;
-mod autosnooze;
+// Headless engine, system helpers, and peer protocol re-exported so desktop shell modules keep
+// referring to `crate::<mod>` cleanly without coupling the engine to Tauri or windowing.
+pub(crate) use codealong_engine::{
+    attachments, barfeed, boards, build_info, calls, chrome, claude, cli, codex, config, ear,
+    editors, emblems, engine, geometry, harness, improve_model, install, irohnet, launch, listen,
+    model, peerfeed, perf, prdiff, procs, schedules, serve, server, shown, snapshot, sounds, start,
+    starting, store, todos, util, views, windowfeed, zoom_scale,
+};
+#[cfg(test)]
+pub(crate) use codealong_engine::{
+    experiments, ledger, mcp, peers, resets, shortcut, signin, teamfile, training,
+};
+
 mod bar;
-mod began;
-mod barfeed;
-mod calls;
-pub(crate) use codealong_sys::{carryon, geometry, http, jsonedit, procs, rpc, store, throttle, util};
-mod windowfeed;
-mod board;
 mod board_ask;
-mod boards;
-mod build_info;
-mod boundary;
-mod changes;
-mod chatter;
-mod chrome;
-mod chrometabs;
 mod caret;
-mod claude;
-mod cleanup;
-mod clones;
-mod worktree;
-mod cli;
-mod antigravity;
-mod aside;
-mod cursor;
-mod cycle;
-mod decisions;
-mod codex;
-mod opencode;
-mod orgavatars;
-mod origins;
-mod outbox;
+mod desktop;
+mod dictation;
+#[cfg(test)]
+#[path = "../peer/src/fixtures.rs"]
+mod fixtures;
+mod flash;
+mod frames;
+mod front;
+mod glass;
+mod improve;
+mod kept;
+mod lineage;
+mod logo;
+mod menubar;
 mod os;
 mod panel;
 mod peek;
 mod place_cmd;
-mod config;
-mod detect;
-mod dismissed;
-mod desktop;
-mod devicekey;
-mod dictation;
-mod ear;
-mod editors;
-mod engine;
-mod exhausted;
-mod experiments;
-// The tests' sessions, lanes and scratch folders are codealong-peer's, compiled here too: one
-// crate's tests can't see another's test-only code.
-#[cfg(test)]
-#[path = "../peer/src/fixtures.rs"]
-mod fixtures;
-// A made-up Mac for the browser checks to run against (`--snapshot --fixture`): in debug builds,
-// which is what the checks run (scripts/engine.sh), and not in the app people install.
-#[cfg(debug_assertions)]
-mod fixture;
-mod flash;
-mod frames;
-mod glance;
-mod glass;
-mod front;
-mod ghpoll;
-mod git;
-mod handoff;
-mod harness;
-mod held;
-mod helpers;
-mod hibernate;
-mod hygiene;
-mod idle;
-mod improve;
-mod improve_model;
-mod github;
-mod install;
-mod insights;
-mod emblems;
-// Link codes and iroh, the messages between devices, and the model their feeds carry are in
-// codealong-peer (peer/), which the phone app builds on too.
-use codealong_peer::net as irohnet;
-mod jev;
-mod kept;
-mod launch;
-mod ledger;
-mod limits;
-mod echo;
-mod listen;
-mod load;
-mod meetings;
-mod newfolder;
-mod nudges;
-mod lineage;
-mod logo;
-mod menubar;
-mod mcp;
-mod model;
-mod peerfeed;
-use codealong_peer::proto as peerproto;
-use codealong_peer::api;
-mod peers;
-mod perf;
 mod pointer;
-mod prasks;
-mod prdiff;
-mod previews;
-mod providerflags;
-mod prices;
-mod prlinks;
-mod prmerge;
 mod quick;
-mod reconnect;
-mod repos;
-mod rerequest;
-mod resets;
-mod reusable;
-mod reviewdone;
-mod send;
 mod sentfiles;
-mod route;
-mod routelog;
-mod runcode;
-mod schedules;
-mod search;
-mod setup;
-mod shared;
-mod shortcut;
-mod shown;
-mod side;
-mod signin;
-mod starting;
-mod skills;
-mod sounds;
-mod serve;
-mod server;
-mod snapshot;
-mod snoozewhen;
-mod stale;
-mod stance;
-mod start;
-mod starts;
-mod state;
-mod stops;
-mod suggestions;
-mod tags;
-mod tailnet;
-mod teamfile;
-mod terminal;
-mod terminal_runner;
-mod terminals;
-mod todojev;
-mod todos;
-mod training;
-mod transcript;
-mod turns;
 mod updates;
-mod usage;
 mod view;
-mod views;
 mod waiting;
 // Holds src/types.ts to the model: tests only.
 #[cfg(test)]
 mod wiretypes;
 mod zoom;
-mod zoom_scale;
 
 use tauri::{Emitter, Manager, State};
 use util::words;

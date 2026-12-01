@@ -623,7 +623,7 @@ fn environment() -> Vec<(String, String)> {
     env.push(("TERM".into(), screen::TERM.into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("TERM_PROGRAM".into(), "Codealong".into()));
-    env.push(("TERM_PROGRAM_VERSION".into(), env!("CARGO_PKG_VERSION").into()));
+    env.push(("TERM_PROGRAM_VERSION".into(), crate::APP_VERSION.into()));
     // An app the Dock opens has no locale set, where a terminal app sets one: without it a shell
     // takes text as ASCII and garbles anything else typed or printed.
     if !env.iter().any(|(k, v)| matches!(k.as_str(), "LANG" | "LC_ALL" | "LC_CTYPE") && !v.is_empty()) {

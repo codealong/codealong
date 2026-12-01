@@ -523,7 +523,7 @@ mod tests {
     /// for, is near it.
     #[test]
     fn the_shipped_skills_fit_the_agent_skills_limits() {
-        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugin/skills");
+        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugin/skills");
         for folder in ["codealong", "orchestrate", "visualize", "meetings", "coordinate"] {
             let text = std::fs::read_to_string(plugin.join(folder).join("SKILL.md")).unwrap();
             let (front, _) = front_matter(&text);
@@ -559,7 +559,7 @@ mod tests {
             }
         }
 
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let plugin = repo.join("plugin");
         let mut plugin_all = Vec::new();
         collect(&plugin, "plugin", &mut plugin_all);

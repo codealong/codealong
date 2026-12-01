@@ -1600,7 +1600,7 @@ const CLOUD_CODE: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal";
 /// Google turns away a call whose User-Agent doesn't say Antigravity (403, "The caller does not
 /// have permission"), whatever its sign-in; one that names Codealong and says Antigravity is
 /// let through (2026-10-13).
-const TELEMETRY_AGENT: &str = concat!("User-Agent: codealong/", env!("CARGO_PKG_VERSION"), " (antigravity)");
+const TELEMETRY_AGENT: &str = concat!("User-Agent: codealong/", env!("CODEALONG_VERSION"), " (antigravity)");
 
 /// The access token in the keychain's sign-in, which `agy` refreshes as it runs (Codealong
 /// never does, and never writes the item): go-keyring's `go-keyring-base64:` (or `-encoded:`,

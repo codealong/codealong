@@ -400,18 +400,18 @@ describe('the windows', { timeout: 300_000 }, () => {
 describe('the engine', { timeout: 300_000 }, () => {
   // A harness's own module, and the one that hands out the adapters; codealong-peer only
   // defines the names.
-  const harnesses = (file: string) => /^src-tauri\/src\/(claude|codex|cursor|antigravity|opencode|aside|acp|harness)$/.test(moduleOf(file)) || file.startsWith('src-tauri/peer/');
+  const harnesses = (file: string) => /^src-tauri\/(?:src|crates\/engine\/src)\/(claude|codex|cursor|antigravity|opencode|aside|acp|harness)$/.test(moduleOf(file)) || file.startsWith('src-tauri/peer/');
 
   it('asks the adapter instead of naming a harness outside its module', () => {
     // Every harness named, which is more than every decision made by one: what a branch looks
     // like depends on how it's laid out, and a name doesn't. The ones here that decide nothing
     // (a reader in board/ making its own harness's sessions) are in the list with the rest.
     const allowed: Record<string, number> = {
-      'src-tauri/src/board/headlines.rs': 1,
-      'src-tauri/src/board/sessions.rs': 7,
-      'src-tauri/src/github.rs': 5,
-      'src-tauri/src/server.rs': 1,
-      'src-tauri/src/start.rs': 2,
+      'src-tauri/crates/engine/src/board/headlines.rs': 1,
+      'src-tauri/crates/engine/src/board/sessions.rs': 7,
+      'src-tauri/crates/engine/src/github.rs': 5,
+      'src-tauri/crates/engine/src/server.rs': 1,
+      'src-tauri/crates/engine/src/start.rs': 2,
     };
     const found = inEngine(NAMED, harnesses);
     expect(drift(found, allowed, "Nothing outside a harness's module decides by which harness something is, and naming one is where that starts: ask `harness::adapter(session.harness)` or `harness::of(account)`, with a method on `Adapter` for what differs (.claude/rules/adding-a-harness.md).")).toEqual([]);
@@ -421,12 +421,12 @@ describe('the engine', { timeout: 300_000 }, () => {
     // An assignment to a `status` whose value names a `Status`, however it's worked out
     // (`s.status = if … { Status::Unread } else { … }`).
     const allowed: Record<string, number> = {
-      'src-tauri/src/acp.rs': 5,
-      'src-tauri/src/claude/asks.rs': 1,
-      'src-tauri/src/starting.rs': 1,
-      'src-tauri/src/terminal.rs': 4,
+      'src-tauri/crates/engine/src/acp.rs': 5,
+      'src-tauri/crates/engine/src/claude/asks.rs': 1,
+      'src-tauri/crates/engine/src/starting.rs': 1,
+      'src-tauri/crates/engine/src/terminal.rs': 4,
     };
-    const found = inEngine(STATUS, (file) => moduleOf(file) === 'src-tauri/src/board');
+    const found = inEngine(STATUS, (file) => moduleOf(file) === 'src-tauri/crates/engine/src/board');
     expect(drift(found, allowed, "A session's status is one of the model's rules, which board.rs and board/ hold as pure functions with tests: give the rule what it needs to decide, rather than setting the status after it.")).toEqual([]);
   });
 
@@ -498,14 +498,14 @@ describe('no source file outgrows what one reading can hold', { timeout: 300_000
 
   it('in the engine: 2,000 lines outside a file’s tests', () => {
     const allowed: Record<string, number> = {
-      'src-tauri/src/actions.rs': 2500,
-      'src-tauri/src/antigravity.rs': 2500,
-      'src-tauri/src/autoreview.rs': 3400,
-      'src-tauri/src/claude/mod.rs': 2400,
-      'src-tauri/src/cli.rs': 2200,
-      'src-tauri/src/config.rs': 3600,
-      'src-tauri/src/cursor.rs': 2700,
-      'src-tauri/src/github.rs': 2400,
+      'src-tauri/crates/engine/src/actions.rs': 2500,
+      'src-tauri/crates/engine/src/antigravity.rs': 2500,
+      'src-tauri/crates/engine/src/autoreview.rs': 3400,
+      'src-tauri/crates/engine/src/claude/mod.rs': 2400,
+      'src-tauri/crates/engine/src/cli.rs': 2200,
+      'src-tauri/crates/engine/src/config.rs': 3600,
+      'src-tauri/crates/engine/src/cursor.rs': 2700,
+      'src-tauri/crates/engine/src/github.rs': 2400,
     };
     expect(outgrown(engine, (text) => lines(untested(text)), 2000, allowed, 'lines outside its tests', 'First move a cohesive part of this module that stands by itself into a module of its own (in its own PR; a subsystem is a struct with on_* methods, as ghpoll.rs is), rather than peeling off a tiny file that holds only what you added.')).toEqual([]);
   });

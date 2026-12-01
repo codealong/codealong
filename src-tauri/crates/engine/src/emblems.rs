@@ -520,7 +520,7 @@ fn as_png(bytes: &[u8], ext: &str) -> Option<Vec<u8>> {
 
 /// A PNG's (or on macOS, another image format's) pixels as RGBA, 8 bits a channel: its width,
 /// height and pixels.
-pub(crate) fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
+pub fn decode(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>)> {
     let png_owned;
     let bytes = if crate::attachments::image_kind(bytes) == Some("png") {
         bytes
@@ -1335,7 +1335,7 @@ mod tests {
     /// Settings shows the style a picture is drawn in when you've written none.
     #[test]
     fn settings_shows_the_style_it_draws_in() {
-        let ui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/ui/settings/GeneralPanes.tsx")).unwrap();
+        let ui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../src/ui/settings/GeneralPanes.tsx")).unwrap();
         assert!(ui.contains(&format!("const DRAWN_STYLE = '{DRAWN_STYLE}';")), "GeneralPanes.tsx's DRAWN_STYLE differs from emblems.rs's");
     }
 }

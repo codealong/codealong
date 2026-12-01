@@ -951,8 +951,8 @@ reviews_first = true
     /// with no unknown keys, so team reviews on this repo never silently go unused.
     #[test]
     fn this_repos_team_file_parses_cleanly() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let parsed = read_folder(root).expect(".codealong/config.toml should exist at repo root");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let parsed = read_folder(&root).expect(".codealong/config.toml should exist at repo root");
         let (cfg, skipped) = parsed.expect(".codealong/config.toml should parse without error");
         assert!(skipped.is_empty(), "unknown keys in .codealong/config.toml: {skipped:?}");
         assert!(!cfg.review_instructions.is_empty(), "[reviews] review instructions should be non-empty");

@@ -85,6 +85,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // A model to a line, so a change in prices reads as one in a diff.
   const lines = Object.entries(out.models).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`);
   const head = ['source', 'as_of', 'per'].map((k) => ` ${JSON.stringify(k)}: ${JSON.stringify(out[k])},`);
-  writeFileSync(resolve(root, 'src-tauri/src/prices.json'), `{\n${head.join('\n')}\n "models": {\n${lines.join(',\n')}\n }\n}\n`);
-  console.log(`${Object.keys(out.models).length} models written to src-tauri/src/prices.json`);
+  writeFileSync(resolve(root, 'src-tauri/crates/engine/src/prices.json'), `{\n${head.join('\n')}\n "models": {\n${lines.join(',\n')}\n }\n}\n`);
+  console.log(`${Object.keys(out.models).length} models written to src-tauri/crates/engine/src/prices.json`);
 }

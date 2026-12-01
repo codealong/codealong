@@ -9,13 +9,14 @@ repository = "https://github.com/codealong/codealong"
 rust-version = "1.96"
 publish = false
 
-# The engine, codealong-sys (crates/sys/: headless OS, processes, store, HTTP/RPC and geometry),
+# The desktop app, codealong-engine (crates/engine/: headless engine, harnesses, server & CLI),
+# codealong-sys (crates/sys/: headless OS, processes, store, HTTP/RPC and geometry),
 # codealong-peer (peer/: what other devices' apps build on), and codealong-vt (vt/: the
 # ~2,000-line libghostty-vt wrapper and its unit tests, kept in its own crate so edits to
 # codealong_lib don't recompile or re-run it).
 [workspace]
-members = [".", "crates/sys", "peer", "vt"]
-default-members = [".", "crates/sys", "peer", "vt"]
+members = [".", "crates/sys", "crates/engine", "peer", "vt"]
+default-members = [".", "crates/sys", "crates/engine", "peer", "vt"]
 
 [lib]
 name = "codealong_lib"
@@ -31,54 +32,36 @@ doctest = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-aho-corasick = "1"
-memchr = "2"
 # Tauri's minor and tray-icon's version move together: menubar.rs is handed tray-icon's own type
 # (`with_inner_tray_icon`, tray-icon below), which a later minor can change, so one is taken on
 # purpose, with tray-icon's requirement beside it.
 tauri = { version = "~2.13", features = ["macos-private-api", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
-toml = "1"
-notify = "9"
-ignore = "0.4"
 dirs = "7"
 anyhow = "1"
 libc = "0.2"
-urlencoding = "2"
-# Another app's settings as `defaults export` prints them (launch/rex.rs); Tauri builds it already.
-plist = "1"
 sha2 = "0.11"
-toml_edit = "0.25"
-# OpenCode and Antigravity keep their sessions in SQLite databases.
-rusqlite = { version = "0.43", features = ["bundled"] }
-# The `codealong` command (cli.rs): its --help is the reference the agent skill points at.
-clap = { version = "4", features = ["derive", "wrap_help"] }
+urlencoding = "2"
 # The quick panel's shortcut, which works in every app (Carbon hot keys: no permission needed).
 tauri-plugin-global-shortcut = "2"
 # Automatic updates (updates.rs), on Tauri 2.13: a later updater can need a later Tauri,
 # which Cargo would otherwise upgrade Tauri to without asking.
 tauri-plugin-updater = "~2.14"
-# Your other devices (peers.rs): what goes between them, iroh included, is codealong-peer; the
-# engine keeps device keys with iroh's types, and data-encoding writes them.
+# Headless engine, OS/process/store helpers, and peer protocol crates.
+codealong-engine = { path = "crates/engine" }
 codealong-sys = { path = "crates/sys" }
 codealong-peer = { path = "peer" }
 iroh = "1"
-data-encoding = "2"
-# Pictures drawn for session emblems are shrunk before they're kept (emblems.rs); tauri builds it already.
+# Pictures drawn for session emblems and window captures; tauri builds it already.
 png = "0.18"
-# A path's real form, as std's canonicalize gives it, but on Windows without the `\\?\` it puts
-# before every path, which other programs' settings and git don't take (os/mod.rs's tests keep
-# std's out); tauri builds it already.
+# A path's real form, without Windows' `\\?\` prefix; tauri builds it already.
 dunce = "1"
 # The menu bar item's mark at its pixels per point (menubar.rs), which Tauri's tray doesn't pass
 # on: the version the Tauri above builds, with its features.
 tray-icon = { version = "0.27", default-features = false }
 # Link codes as QR codes, for the phone app to scan (Settings › Devices).
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
-# Codealong's own terminals (terminals.rs): wrapped in codealong-vt (vt/) so the ~2,000-line
-# emulator wrapper and its tests compile and run independently of codealong_lib.
-codealong-vt = { path = "vt" }
 
 # The floating bar, the quick panel and the focus outline (flash.rs): panels, window occlusion, placement and Spaces, which
 # Tauri doesn't expose; and the sounds for what comes to wait on you (sounds.rs).
@@ -97,12 +80,9 @@ objc2-service-management = { version = "0.3", default-features = false, features
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 
-# Win32 for what Codealong asks of Windows (os/*/windows.rs), the version Tauri builds already;
-# and AF_UNIX sockets, which Windows has had since Windows 10 (1803) and std doesn't wrap there,
-# for the server's socket (os/sock.rs).
+# Win32 for what Codealong asks of Windows (os/*/windows.rs), the version Tauri builds already.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Security_Credentials", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_StationsAndDesktops", "Win32_System_Power", "Win32_Storage_FileSystem", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
-uds_windows = "1"
 # Native folder picker on Windows (os/dialog/windows.rs): wraps IFileOpenDialog on windows-sys.
 rfd = { version = "0.18", default-features = false }
 
@@ -110,6 +90,7 @@ rfd = { version = "0.18", default-features = false }
 # Enabling `in-tests` on codealong-sys keeps `os::in_tests()`, `procs::stand_in` and test helpers
 # active when this crate runs `cargo test`.
 [dev-dependencies]
+codealong-engine = { path = "crates/engine", features = ["in-tests"] }
 codealong-sys = { path = "crates/sys", features = ["in-tests"] }
 tauri = { version = "~2.13", features = ["test"] }
 

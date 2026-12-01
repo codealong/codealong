@@ -375,7 +375,7 @@ mod tests {
             serve(stand_in(&heard, ok), |s| f(s)).unwrap();
             std::fs::read_to_string(&heard).unwrap().lines().map(String::from).collect::<Vec<_>>()
         };
-        let hello = format!(r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"codealong","title":"Codealong","version":"{}"}}}}}}"#, env!("CARGO_PKG_VERSION"));
+        let hello = format!(r#"{{"id":1,"method":"initialize","params":{{"clientInfo":{{"name":"codealong","title":"Codealong","version":"{}"}}}}}}"#, crate::APP_VERSION);
         let ready = r#"{"method":"initialized"}"#;
         // Archiving, as `set_archived` asks through `call`.
         let wrote = lines(&|s| s.request("thread/archive", json!({ "threadId": "t9" })).map(|_| ()));
@@ -402,7 +402,7 @@ mod tests {
         let _ = std::fs::remove_file(&heard);
         serve_as(stand_in(&heard, ok), queue_hello(), |s| add_to_queue(s, "t9", "and the docs", "u1")).unwrap();
         let wrote = std::fs::read_to_string(&heard).unwrap();
-        let hello = format!(r#"{{"id":1,"method":"initialize","params":{{"capabilities":{{"experimentalApi":true}},"clientInfo":{{"name":"codealong","title":"Codealong","version":"{}"}}}}}}"#, env!("CARGO_PKG_VERSION"));
+        let hello = format!(r#"{{"id":1,"method":"initialize","params":{{"capabilities":{{"experimentalApi":true}},"clientInfo":{{"name":"codealong","title":"Codealong","version":"{}"}}}}}}"#, crate::APP_VERSION);
         assert_eq!(
             wrote.lines().collect::<Vec<_>>(),
             [hello.as_str(), ready, r#"{"id":2,"method":"thread/queue/add","params":{"clientUserMessageId":"u1","input":[{"text":"and the docs","text_elements":[],"type":"text"}],"threadId":"t9"}}"#]

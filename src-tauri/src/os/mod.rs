@@ -88,5 +88,22 @@ mod tests {
     #[test]
     fn sys_app_version_matches_package_version() {
         assert_eq!(codealong_sys::APP_VERSION, env!("CARGO_PKG_VERSION"));
+        assert_eq!(codealong_engine::APP_VERSION, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn internal_crates_never_report_their_own_pkg_version() {
+        let mut found = Vec::new();
+        for (file, text) in sources(false) {
+            if !file.starts_with("crates/") {
+                continue;
+            }
+            for (i, line) in text.lines().enumerate() {
+                if line.contains("CARGO_PKG_VERSION") {
+                    found.push(format!("{file}:{}", i + 1));
+                }
+            }
+        }
+        assert!(found.is_empty(), "internal crates must use APP_VERSION (or env!(\"CODEALONG_VERSION\")), not CARGO_PKG_VERSION: {found:?}");
     }
 }

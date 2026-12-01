@@ -428,7 +428,7 @@ mod tests {
     fn pushes_fixture_is_current() {
         let boards = boards();
         let made = Value::Array(pushes(&boards).iter().zip(&boards).map(|(p, b)| json!({ "push": value(p), "board": serde_json::to_value(b).unwrap() })).collect());
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/testing/boardPushes.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../src/testing/boardPushes.json");
         if std::env::var_os("CODEALONG_WRITE_FIXTURES").is_some() {
             std::fs::write(&path, serde_json::to_string_pretty(&made).unwrap() + "\n").unwrap();
         }
