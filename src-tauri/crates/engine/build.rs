@@ -60,7 +60,6 @@ fn engine_id() {
         "../sys/build.rs",
         "../../peer/Cargo.toml",
         "../../vt/Cargo.toml",
-        "../../vt/build.rs",
         "../../Cargo.lock",
     ] {
         println!("cargo:rerun-if-changed={file}");

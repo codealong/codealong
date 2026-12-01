@@ -37,7 +37,11 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-pub use pty::Size;
+pub use codealong_vt::Size;
+
+fn pty_size(s: Size) -> pty::Size {
+    pty::Size { cols: s.cols, rows: s.rows, cell_width: s.cell_width, cell_height: s.cell_height }
+}
 pub use screen::{Frame, Input, Theme};
 
 use crate::os::pty;
@@ -353,7 +357,7 @@ pub fn open(o: Open) -> Result<Glance, String> {
         (sane(o.size.unwrap_or(given.0)), o.theme.or_else(|| given.1.clone()))
     };
     // A system with no terminals of Codealong's to open (Windows, for now) says so in its words.
-    let opened = pty::Pty::open(&pty::Spawn { program: Path::new(&shell), arg0: &arg0, args: &args, cwd: &o.folder, env: &env }, size).map_err(|e| if e.kind() == std::io::ErrorKind::Unsupported { e.to_string() } else { format!("Couldn't start {shell_name}: {e}") })?;
+    let opened = pty::Pty::open(&pty::Spawn { program: Path::new(&shell), arg0: &arg0, args: &args, cwd: &o.folder, env: &env }, pty_size(size)).map_err(|e| if e.kind() == std::io::ErrorKind::Unsupported { e.to_string() } else { format!("Couldn't start {shell_name}: {e}") })?;
     let id = new_id();
     let shown = o.shown.or(o.command);
     let now = now_ms();
@@ -1636,7 +1640,7 @@ fn reads_as_asking(before: &str) -> bool {
 fn resize_to(screen: &mut screen::Screen, master: &pty::Master, size: Size) {
     if size != screen.size() {
         screen.resize(size);
-        master.resize(size);
+        master.resize(pty_size(size));
     }
 }
 
