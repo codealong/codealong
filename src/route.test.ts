@@ -694,7 +694,7 @@ describe('resolveSuggestedAgent', () => {
   it('resolves checkout isolation per suggested repo rather than sharing the top repo’s', () => {
     const twoRepos = fx.board({
       lanes: [
-        fx.lane({ id: '/acme/main', project: 'Acme', repo: 'api', callsign: 'api', origin: 'main', reuse: 'free' }),
+        fx.lane({ id: '/acme/main', project: 'Acme', repo: 'api', callsign: 'api', origin: 'main', reuse: 'open', sessions: [fx.session({ key: 'c:acme-busy', status: 'working', live: true })] }),
         fx.lane({ id: '/acme/wt1', project: 'Acme', repo: 'api', callsign: 'wt1', origin: 'script', reuse: 'free' }),
         fx.lane({ id: '/other/main', project: 'Other', repo: 'web', callsign: 'web', origin: 'main', reuse: 'open', sessions: [fx.session({ key: 'c:busy', status: 'working', live: true })] }),
         fx.lane({ id: '/other/wt1', project: 'Other', repo: 'web', callsign: 'wt1', origin: 'script', reuse: 'free' }),
@@ -712,9 +712,10 @@ describe('resolveSuggestedAgent', () => {
         { id: 'Other/web', p: 0.4 },
       ],
     });
-    // Acme's agent isolates out of /acme/main (so Acme starts in /acme/main to isolate on launch),
-    // while Other's terminal agent does NOT isolate (so Other should pick its free reusable /other/wt1).
-    const rows = suggestions(r, twoRepos, (lane) => (lane.project === 'Acme' ? ['/acme/main'] : []));
+    // Both main checkouts are busy and Acme's isolating agent lists both main paths, while Other's
+    // terminal agent lists none: ignoring isolation would pick /acme/wt1, and sharing Acme's list
+    // across repos would pick /other/main instead of /other/wt1.
+    const rows = suggestions(r, twoRepos, (lane) => (lane.project === 'Acme' ? ['/acme/main', '/other/main'] : []));
     expect(rows[0]).toMatchObject({ kind: 'start', lane: { id: '/acme/main' } });
     expect(rows[1]).toMatchObject({ kind: 'start', lane: { id: '/other/wt1' } });
   });
