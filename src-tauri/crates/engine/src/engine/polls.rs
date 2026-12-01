@@ -325,6 +325,7 @@ mod tests {
             chrome_profile: None,
             default: None,
             decisions: None,
+            routing_prompt: None,
         });
         engine.seeds.push(LaneSeed {
             path: PathBuf::from("/work/northwind-app"),

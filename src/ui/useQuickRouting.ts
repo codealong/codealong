@@ -114,7 +114,9 @@ export function useQuickRouting(args: QuickRoutingArgs) {
   // of the agent Jev's starts go to (route.ts `startAgentOf`), else the start row's. Kept by what
   // the checkouts are, not by the list, which is a new one at each render when the place has none.
   const isolatedFor = (r: Route | null) => {
-    const to = r ? startAgentOf(r) : {};
+    const topRepo = r && !(r.noRepo && r.noRepo > (r.repos[0]?.p ?? 0)) ? r.repos[0]?.id : null;
+    const topProject = topRepo ? board?.lanes.find((l) => !l.startsChats && `${l.project}/${l.repo}` === topRepo)?.project : undefined;
+    const to = r ? startAgentOf(r, topProject) : {};
     const c = to.agent ? choiceForAgent(to.agent, false, to.needs?.accounts) : null;
     return (c ? c.isolatesIn : isolatesIn).join('\n');
   };

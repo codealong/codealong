@@ -51,18 +51,27 @@
       check('offers Routing’s rule first, naming its group, then each group', JSON.stringify(options) === JSON.stringify(['=As Routing says (group: personal)', 'personal=Group: personal', 'work=Group: work']), JSON.stringify(options));
       check('follows Routing until picked', select.value === '', select.value);
       pick(select, 'work');
+      var rp = field('Routing instructions');
+      check('offers a Routing instructions field', !!rp && !!rp.querySelector('textarea'), 'missing Routing instructions field');
+      if (rp && rp.querySelector('textarea')) {
+        var ta = rp.querySelector('textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Use work for production.');
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
       button('Save', f.closest('form')).click();
       return until(function () { return saved(); }, 5000, 'the save');
     })
     .then(function (cfg) {
       var p = cfg.projects.filter(function (x) { return x.name === 'Northwind'; })[0];
       check('saves the group as the project’s default', p && p.default === 'work', JSON.stringify(p));
+      check('saves the project’s routing instructions', p && p.routing_prompt === 'Use work for production.', JSON.stringify(p));
       var other = cfg.projects.filter(function (x) { return x.name === 'Atlas'; })[0];
-      check('leaves the other project on Routing’s', other && !('default' in other), JSON.stringify(other));
+      check('leaves the other project on Routing’s', other && !('default' in other) && !('routing_prompt' in other), JSON.stringify(other));
       return until(function () { var c = card('Northwind'); return c && /Group: work/.test(c.textContent) && c; }, 5000, 'the card saying its group');
     })
     .then(function (c) {
       check('the card says Auto’s group', /Auto\s*Group: work/.test(c.textContent), c.textContent);
+      check('the card shows the project’s routing instructions', /Routing\s*Use work for production\./.test(c.textContent), c.textContent);
       button('Routing').click();
       return until(function () { return card('work'); }, 5000, 'the work group’s card in Routing');
     })

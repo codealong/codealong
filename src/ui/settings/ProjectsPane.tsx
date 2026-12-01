@@ -27,11 +27,13 @@ interface ProjectDraft {
   chromeProfile: string;
   /** The routing group Auto starts from here; '' for Routing's. */
   group: string;
+  /** Extra routing instructions for the decision model in the quick panel; '' for none. */
+  routingPrompt: string;
   /** The decision model that may read it; '' for the default. */
   decisions: string;
 }
 
-const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [], chromeProfile: '', group: '', decisions: '' };
+const NO_DRAFT: ProjectDraft = { original: null, name: '', repos: [], folders: [], chromeProfile: '', group: '', routingPrompt: '', decisions: '' };
 
 /** The groups a project's Auto can start from, after Routing's own (''), which says what that is. */
 function projectGroupProfiles(groups: RoutingGroupCfg[], auto: string): Profile[] {
@@ -59,6 +61,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
       folders: draft.folders,
       ...(draft.chromeProfile.trim() ? { chrome_profile: draft.chromeProfile.trim() } : {}),
       ...(draft.group ? { default: draft.group } : {}),
+      ...(draft.routingPrompt.trim() ? { routing_prompt: draft.routingPrompt.trim() } : {}),
       ...(draft.decisions ? { decisions: draft.decisions } : {}),
     };
     const next = draft.original ? cfg.projects.map((p) => (p.name === draft.original ? entry : p)) : [...cfg.projects, entry];
@@ -112,6 +115,16 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
         </label>
       )}
       <label className="ca-field">
+        <span>Routing instructions</span>
+        <textarea
+          rows={3}
+          value={draft.routingPrompt}
+          placeholder="Use the authorized group if the prompt mentions production or customer data."
+          onChange={(e) => setDraft({ ...draft, routingPrompt: e.target.value })}
+        />
+        <small>When Quick panel suggestions are on, tells the decision model when to pick a specific agent, model or routing group for new work in this project. Combined with Settings › Routing’s instructions; when no rule applies, Auto keeps its normal rule.</small>
+      </label>
+      <label className="ca-field">
         <span>Decision model</span>
         <ProfileSelect value={draft.decisions} profiles={choices(decisionsOf(cfg), true)} onChange={(decisions) => setDraft({ ...draft, decisions })} />
         <small>The one model what’s said here may go to, for the quick panel, session status, todos and pull requests (Settings › Decisions): its sessions’ words go nowhere else, and to none with None. A session in a boundary group goes by its group’s, and to none when the two differ.</small>
@@ -158,6 +171,12 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
                     <dd>Group: {p.default}</dd>
                   </>
                 )}
+                {p.routing_prompt && (
+                  <>
+                    <dt>Routing</dt>
+                    <dd>{p.routing_prompt}</dd>
+                  </>
+                )}
                 {p.decisions && (
                   <>
                     <dt>Decisions</dt>
@@ -184,7 +203,7 @@ export function ProjectsPane({ cfg, chromeProfiles, disabled, onSave, lanes, add
                     size="sm"
                     onClick={() => {
                       setRemoving(null);
-                      setDraft({ original: p.name, name: p.name, repos: p.repos, folders: p.folders, chromeProfile: p.chrome_profile ?? '', group: p.default?.trim() ?? '', decisions: p.decisions?.trim() ?? '' });
+                      setDraft({ original: p.name, name: p.name, repos: p.repos, folders: p.folders, chromeProfile: p.chrome_profile ?? '', group: p.default?.trim() ?? '', routingPrompt: p.routing_prompt ?? '', decisions: p.decisions?.trim() ?? '' });
                     }}
                   >
                     Edit

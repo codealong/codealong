@@ -125,6 +125,9 @@ export interface ProjectCfg {
   /** The decision model that may read what's said here: a `[[decisions.models]]` name, or
    *  `none`; missing for `[decisions] default`'s (decisions.rs `for_project`). */
   decisions?: string;
+  /** Extra routing instructions for the decision model in the quick panel when starting new work
+   *  in this project (route.rs); missing uses `[routing] prompt` alone. */
+  routing_prompt?: string;
 }
 
 /** config.toml, as the engine parses it (src-tauri/src/config.rs). Keys are the file's own. */

@@ -145,9 +145,12 @@ export function routeDone(sg: Suggestion, alt: boolean): RouteChoice {
 
 /** The agent the starts Jev suggests start on, and the service they need: work that needs a
  *  service only some accounts reach starts on one of them, Jev's agent when it has one, else the
- *  one Auto would pick of them. Quick.tsx asks it too, for where that agent's place starts. */
-export function startAgentOf(route: Route): { agent?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> } {
-  const top = route.agents?.[0];
+ *  one Auto would pick of them. When `project` has its own entry in `route.projectAgents` (in All
+ *  projects, from `[[projects]] routing_prompt`), that overrides `route.agents` for starts in that
+ *  project. Quick.tsx asks it too, for where that agent's place starts. */
+export function startAgentOf(route: Route, project?: string): { agent?: string; needs?: Pick<NeedPick, 'name' | 'accounts'> } {
+  const picks = project && route.projectAgents && Object.prototype.hasOwnProperty.call(route.projectAgents, project) ? route.projectAgents[project] : route.agents;
+  const top = picks?.[0];
   const agentFor = (account: string, model: string | null | undefined) => (model ? `${account}:${model}` : account);
   const firstNeeding = route.needs?.accounts[0];
   const agent = top ? agentFor(top.account, top.model) : firstNeeding ? agentFor(firstNeeding, route.needs?.model) : undefined;
@@ -212,7 +215,6 @@ export function suggestions(route: Route, board: Board, isolatesIn: readonly str
     const found = pick && findSession(board, pick.id);
     return found ? toSessionSuggestion(found.lane, found.session, p, find) : null;
   };
-  const startFor = startAgentOf(route);
   const [s1, s2] = route.sessions;
   const [l1] = route.lanes;
   const sessionP = (s: RoutePick | undefined) => s?.p ?? 0;
@@ -232,7 +234,7 @@ export function suggestions(route: Route, board: Board, isolatesIn: readonly str
     if (!lanes[0]) return null;
     const newWorktree = !!repoWorktrees(lanes, []).from && (ownWorktree(repo) || !newWorkIn(lanes[0], lanes));
     const lane = startLaneIn(lanes, newWorktree, isolatesIn);
-    return lane && { kind: 'start', key: newWorktree ? `start:new:${lane.project}/${lane.repo}` : `start:${lane.id}`, lane, newWorktree, p: actionP * p, ...startFor };
+    return lane && { kind: 'start', key: newWorktree ? `start:new:${lane.project}/${lane.repo}` : `start:${lane.id}`, lane, newWorktree, p: actionP * p, ...startAgentOf(route, lane.project) };
   };
   // The worktree whose work under way new work joins, when Jev is sure of it and nothing asks
   // for a worktree of its own.
@@ -242,11 +244,11 @@ export function suggestions(route: Route, board: Board, isolatesIn: readonly str
   })();
   /** Starting new work: in the worktree it joins, as likely as Jev thinks that worktree is, else
    *  in Jev's likeliest repo. */
-  const startWork = (actionP: number): Suggestion | null => (joined ? { kind: 'start', key: `start:${joined.id}`, lane: joined, newWorktree: false, p: actionP * sessionP(l1), ...startFor } : startInRepo(r1, actionP));
+  const startWork = (actionP: number): Suggestion | null => (joined ? { kind: 'start', key: `start:${joined.id}`, lane: joined, newWorktree: false, p: actionP * sessionP(l1), ...startAgentOf(route, joined.project) } : startInRepo(r1, actionP));
   // New work that needs no repo, a question about nothing in them, goes to a chat of its own, in
   // no project, when Jev thinks so more than it thinks of any one repo.
   const chats = board.lanes.find((l) => l.startsChats && !l.device);
-  const startChat = (actionP: number): Suggestion | null => (chats && noRepo > 0 ? { kind: 'start', key: 'start:chat', lane: chats, newWorktree: false, p: actionP * noRepo, ...startFor } : null);
+  const startChat = (actionP: number): Suggestion | null => (chats && noRepo > 0 ? { kind: 'start', key: 'start:chat', lane: chats, newWorktree: false, p: actionP * noRepo, ...startAgentOf(route) } : null);
   const inChat = !!chats && noRepo > sessionP(r1);
   const startNew = (actionP: number) => (inChat ? startChat(actionP) : startWork(actionP));
 
