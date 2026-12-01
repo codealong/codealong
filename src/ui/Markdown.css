@@ -59,7 +59,7 @@
 }
 /* What's written under an item's first line: a list nested in it, a paragraph, a code block. Named
    one by one, since an item's own line holds inline elements (code, links, PR chips) too. */
-.ca-md li > :is(ul, ol, p, blockquote, .ca-codeblock, .ca-md-table, hr) {
+.ca-md li > :is(ul, ol, p, blockquote, .ca-codeblock, .ca-md-table, .ca-md-math-block, hr) {
   margin-top: 3px;
 }
 .ca-md blockquote {
@@ -342,4 +342,112 @@ button.ca-md-file:focus-visible {
 }
 .ca-md-carousel-body > :last-child {
   margin-bottom: 0;
+}
+
+/* Native MathML rendered by Temml (math.ts, Markdown.tsx MathInline / MathDisplay): uses the
+   system math font (STIX Two Math on macOS, Cambria Math on Windows) with no bundled webfonts,
+   inherits currentColor across light and dark themes, and scrolls wide display equations sideways
+   so they never push the thread wider. */
+.ca-md .ca-md-math {
+  overflow-wrap: normal;
+}
+.ca-md .ca-md-math-raw {
+  overflow-wrap: anywhere;
+}
+.ca-md .ca-md-math-block {
+  max-width: 100%;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  text-align: center;
+}
+.ca-md math {
+  font-family: 'STIX Two Math', 'Cambria Math', math;
+  font-style: normal;
+  line-height: normal;
+  text-indent: 0;
+  text-transform: none;
+  letter-spacing: normal;
+  direction: ltr;
+  font-feature-settings: 'dtls' off;
+}
+.ca-md math * {
+  border-color: currentColor;
+}
+.ca-md math.tml-display {
+  display: block;
+  width: 100%;
+}
+/* Cramped superscripts in WebKit (Temml-Local.css). */
+.ca-md math mfrac > :nth-child(2),
+.ca-md math msqrt,
+.ca-md math mover > :first-child {
+  math-shift: compact;
+}
+.ca-md math .tml-right {
+  text-align: right;
+}
+.ca-md math .tml-left {
+  text-align: left;
+}
+.ca-md math .tml-sml-pad {
+  padding-left: 0.05em;
+}
+.ca-md math .tml-med-pad {
+  padding-left: 0.1em;
+}
+.ca-md math .tml-lrg-pad {
+  padding-left: 0.15em;
+}
+.ca-md math .tml-overline {
+  padding: 0.1em 0 0;
+  border-top: 0.065em solid;
+}
+.ca-md math .tml-underline {
+  padding: 0 0 0.1em;
+  border-bottom: 0.065em solid;
+}
+.ca-md math .tml-fbox {
+  padding: 3pt;
+  border: 1px solid;
+}
+.ca-md math mtable.tml-jot > mtr > mtd {
+  padding-top: 0.7ex;
+  padding-bottom: 0.7ex;
+}
+.ca-md math mtable.tml-small mtd {
+  padding-top: 0.35ex;
+  padding-bottom: 0.35ex;
+}
+@supports (-webkit-backdrop-filter: blur(1px)) {
+  .ca-md math .wbk-acc {
+    transform: translate(0em, 0.431em);
+  }
+  .ca-md math .wbk-sml {
+    transform: translate(0.07em, 0);
+  }
+  .ca-md math .wbk-sml-acc {
+    transform: translate(0.07em, 0.431em);
+  }
+  .ca-md math .wbk-sml-vec {
+    transform: scale(0.75) translate(0.07em, 0);
+  }
+  .ca-md math .wbk-med {
+    transform: translate(0.14em, 0);
+  }
+  .ca-md math .wbk-med-acc {
+    transform: translate(0.14em, 0.431em);
+  }
+  .ca-md math .wbk-med-vec {
+    transform: scale(0.75) translate(0.14em, 0);
+  }
+  .ca-md math .wbk-lrg {
+    transform: translate(0.21em, 0);
+  }
+  .ca-md math .wbk-lrg-acc {
+    transform: translate(0.21em, 0.431em);
+  }
+  .ca-md math .wbk-lrg-vec {
+    transform: scale(0.75) translate(0.21em, 0);
+  }
 }

@@ -155,6 +155,7 @@ PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/questions-mini
 PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/terminal-asks-check.js
 PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/terminal-run-check.js
 PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-links-check.js
+PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-math-check.js
 PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/thread-table-check.js
 PREVIEW_WAIT=30000 scripts/preview.sh sessions '' scripts/preview/turn-folds-check.js
 PREVIEW_WAIT=30000 scripts/preview.sh terminal '' scripts/preview/terminal-box-check.js

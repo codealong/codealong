@@ -19,6 +19,11 @@ describe('plainOf', () => {
     // Inside one another, as they're drawn, but code as it's written.
     expect(plainOf('__very *important*__, *a __b__ c* and **`__x__`**')).toBe('very important, a b c and __x__');
   });
+
+  it('strips LaTeX math delimiters while keeping currency and code spans intact', () => {
+    expect(plainOf('With $n$ options, a judge awards $n - 1$ points, down to $0$.')).toBe('With n options, a judge awards n - 1 points, down to 0.');
+    expect(plainOf('Costs $5 to $10, use `$n$` in code, or \\(O(n)\\) and $$x^2$$.')).toBe('Costs $5 to $10, use $n$ in code, or O(n) and x^2.');
+  });
 });
 
 describe('shownText', () => {

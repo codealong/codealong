@@ -1,5 +1,6 @@
 // Just enough Markdown for what agents write back: headings, lists, quotes, fenced code, tables,
-// and **bold**, *italics*, `code` and [links](url) inside lines. Your prompts are drawn with it too,
+// LaTeX math (math.ts, rendered as native MathML via Temml), and **bold**, *italics*, `code` and
+// [links](url) inside lines. Your prompts are drawn with it too,
 // kept as you typed them (`written`): their line breaks and indentation stay, and a glob written
 // without backticks isn't read as italics (emphasis.ts). Built as React elements, never as
 // HTML, so nothing in a transcript can put markup on the page. Web links, written as links or bare,
@@ -29,6 +30,7 @@ import { showLinkMenu } from '../menus';
 import { ATTRS, attrsOf, cardAt, cardFields, cardKind, COMMENT, opensCard, tonesOf, toneLabel, type Card } from '../directives';
 import { BOLD, BOLD_UNDER, ITALIC } from '../emphasis';
 import { tildePath } from '../format';
+import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN, mathBlockAt, opensMathBlock, useMath, type MathBlock } from '../math';
 import { prLabel, prRefOf } from '../prLinks';
 import { fenceNamesLanguage, useSyntax, type Run, type Syntax } from '../syntax';
 import { isKeptFile, keptImageOf } from '../todos';
@@ -153,7 +155,9 @@ type Block =
   /** A comment Codex attached to lines of a file (`::code-comment{…}`). */
   | { kind: 'comment'; attrs: Record<string, string> }
   /** A slide carousel (````carousel … <!-- slide --> … ````), as Antigravity artifacts write one. */
-  | { kind: 'carousel'; slides: string[] };
+  | { kind: 'carousel'; slides: string[] }
+  /** A standalone display math block (`$$ … $$` or `\[ … \]`, math.ts). */
+  | ({ kind: 'math' } & MathBlock);
 
 type Align = 'left' | 'center' | 'right' | null;
 
@@ -245,6 +249,12 @@ export function blocks(src: string, written = false): Block[] {
       out.push({ kind: 'code', text, lang, closed, shell: (closed && SHELLS.has(lang)) || session, session, bare: closed && lang === '' && !session });
       continue;
     }
+    const math = mathBlockAt(lines, i);
+    if (math) {
+      out.push({ kind: 'math', text: math.text, closed: math.closed, raw: math.raw });
+      i = math.next;
+      continue;
+    }
     const card = cardAt(lines, i);
     if (card) {
       out.push({ kind: 'card', ...card.card });
@@ -328,7 +338,7 @@ export function blocks(src: string, written = false): Block[] {
       continue;
     }
     const body: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,6})\s|^\s*```|^\s*>/.test(lines[i]) && !ITEM.exec(lines[i]) && !tableAt(lines, i) && !opensCard(lines[i]) && !COMMENT.test(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6})\s|^\s*```|^\s*>/.test(lines[i]) && !ITEM.exec(lines[i]) && !tableAt(lines, i) && !opensMathBlock(lines[i]) && !opensCard(lines[i]) && !COMMENT.test(lines[i])) {
       const line = lines[i++];
       body.push(written ? line.trimEnd() : line.trim());
     }
@@ -337,13 +347,14 @@ export function blocks(src: string, written = false): Block[] {
   return out;
 }
 
-/** A line's inline marks, each its own group: code, bold, a link (words, then where), a bare link
- *  in angle brackets, a Codex follow-up (label, then attributes), a file Codex cites, italics, an
- *  image (words, then where). */
-const INLINE = String.raw`\`([^\`]+)\`|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\(([^)\s]+)[^)]*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
+/** A line's inline marks, each its own group: code, math (display, paren, dollar), bold, a link
+ *  (words, then where), a bare link in angle brackets, a Codex follow-up (label, then attributes),
+ *  a file Codex cites, italics, an image (words, then where). */
+const INLINE = String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|\[([^\]]+)\]\(([^)\s]+)[^)]*\)|<(https?:\/\/[^\s>]+)>|(?<![\w:]):codex-followup\[([^\]]*)\]${ATTRS}|(?<![\w:]):codex-file-citation${ATTRS}|${ITALIC}|!\[([^\]\n]*)\]\(([^)\n]+)\)`;
 
-/** A line's inline marks as elements: code first, so nothing inside backticks is read as a mark.
- *  Inside a link (`links` false) nothing more becomes a link, since links can't nest. Codex's
+/** A line's inline marks as elements: code first, so nothing inside backticks is read as a mark;
+ *  math next, so asterisks, underscores or brackets inside a formula aren't read as emphasis or a
+ *  link. Inside a link (`links` false) nothing more becomes a link, since links can't nest. Codex's
  *  follow-ups (`:codex-followup[label]{prompt="…"}`) and the files it cites
  *  (`:codex-file-citation{path="…"}`) are drawn as theirs. */
 export function inline(text: string, links = true): ReactNode[] {
@@ -360,43 +371,45 @@ export function inline(text: string, links = true): ReactNode[] {
       if (at) out.push(<PathCode key={n++} code={m[1]} at={at} />);
       else if (named) out.push(<OwnLink key={n++} to={named} words={<code className="ca-ic ca-ic-path">{m[1]}</code>} unknown={<code className="ca-ic">{m[1]}</code>} plain />);
       else out.push(<code key={n++} className="ca-ic">{m[1]}</code>);
-    }
-    else if (m[2] != null || m[3] != null) out.push(<strong key={n++}>{inline(m[2] ?? m[3], links)}</strong>);
-    else if (m[4] != null) {
-      const own = links ? codealongLinkOf(m[5]) : null;
-      const fileAt = links && !own ? fileUrlAt(m[5]) : null;
+    } else if (m[2] != null || m[3] != null || m[4] != null) {
+      const expr = (m[2] ?? m[3] ?? m[4]).trim();
+      if (!expr) out.push(m[0]);
+      else out.push(<MathInline key={n++} expr={expr} raw={m[0]} display={m[2] != null} />);
+    } else if (m[5] != null || m[6] != null) out.push(<strong key={n++}>{inline(m[5] ?? m[6], links)}</strong>);
+    else if (m[7] != null) {
+      const own = links ? codealongLinkOf(m[8]) : null;
+      const fileAt = links && !own ? fileUrlAt(m[8]) : null;
       out.push(
-        links && WEB.test(m[5]) ? (
-          <Link key={n++} url={m[5]}>
-            {inline(m[4], false)}
+        links && WEB.test(m[8]) ? (
+          <Link key={n++} url={m[8]}>
+            {inline(m[7], false)}
           </Link>
         ) : own ? (
-          <OwnLink key={n++} to={own} words={inline(m[4], false)} unknown={inline(m[4], links)} />
-        ) : links && isKeptFile(m[5]) ? (
-          <FileChip key={n++} name={m[4]} path={m[5]} />
+          <OwnLink key={n++} to={own} words={inline(m[7], false)} unknown={inline(m[7], links)} />
+        ) : links && isKeptFile(m[8]) ? (
+          <FileChip key={n++} name={m[7]} path={m[8]} />
         ) : fileAt ? (
           <FileHref key={n++} at={fileAt}>
-            {inline(m[4], false)}
+            {inline(m[7], false)}
           </FileHref>
         ) : (
-          <Fragment key={n++}>{inline(m[4], links)}</Fragment>
+          <Fragment key={n++}>{inline(m[7], links)}</Fragment>
         ),
       );
-    }
-    else if (m[6] != null) out.push(links ? <Link key={n++} url={m[6]} /> : m[6]);
-    else if (m[7] != null) out.push(<FollowUp key={n++} label={m[7]} prompt={attrsOf(m[8]).prompt ?? ''} />);
-    else if (m[9] != null) out.push(<FileLink key={n++} path={attrsOf(m[9]).path ?? ''} opens={links} />);
-    else if (m[10] != null) out.push(<em key={n++}>{inline(m[10], links)}</em>);
+    } else if (m[9] != null) out.push(links ? <Link key={n++} url={m[9]} /> : m[9]);
+    else if (m[10] != null) out.push(<FollowUp key={n++} label={m[10]} prompt={attrsOf(m[11]).prompt ?? ''} />);
+    else if (m[12] != null) out.push(<FileLink key={n++} path={attrsOf(m[12]).path ?? ''} opens={links} />);
+    else if (m[13] != null) out.push(<em key={n++}>{inline(m[13], links)}</em>);
     else {
       // Kept images, local image paths (`![alt](/abs/path.png)` or `file:///…`), and anything else
       // as before: its `!`, then its link.
-      const kept = keptImageOf(m[12]);
-      const local = kept ? null : localImagePath(m[12]);
+      const kept = keptImageOf(m[15]);
+      const local = kept ? null : localImagePath(m[15]);
       out.push(
         kept ? (
-          <KeptImage key={n++} name={kept} alt={m[11]} />
+          <KeptImage key={n++} name={kept} alt={m[14]} />
         ) : local ? (
-          <LocalImage key={n++} path={local} alt={m[11]} />
+          <LocalImage key={n++} path={local} alt={m[14]} />
         ) : (
           <Fragment key={n++}>!{inline(m[0].slice(1), links)}</Fragment>
         ),
@@ -758,6 +771,24 @@ function toned(lines: Run[][]): ReactNode {
   ));
 }
 
+/** Inline LaTeX rendered as native MathML once Temml loads (`useMath`); shows its raw source
+ *  until then, or when the expression doesn't parse as LaTeX. */
+function MathInline({ expr, raw, display = false }: { expr: string; raw: string; display?: boolean }) {
+  const engine = useMath(true);
+  const rendered = useMemo(() => (engine ? engine.render(expr, display) : null), [engine, expr, display]);
+  if (!rendered) return <span className="ca-md-math-raw">{raw}</span>;
+  return <span className="ca-md-math">{rendered}</span>;
+}
+
+/** A standalone display equation (`$$ … $$` or `\[ … \]`). Stays plain while still streaming in
+ *  (`closed` false) and falls back to its raw source if Temml can't parse it. */
+function MathDisplay({ block }: { block: Extract<Block, { kind: 'math' }> }) {
+  const engine = useMath(block.closed);
+  const rendered = useMemo(() => (block.closed && engine ? engine.render(block.text, true) : null), [block.closed, block.text, engine]);
+  if (!rendered) return <p className="ca-md-math-raw">{block.raw}</p>;
+  return <div className="ca-md-math-block">{rendered}</div>;
+}
+
 function drawBlock(b: Block, i: number): ReactNode {
   switch (b.kind) {
     case 'heading':
@@ -815,6 +846,8 @@ function drawBlock(b: Block, i: number): ReactNode {
       return <CodeComment key={i} attrs={b.attrs} />;
     case 'carousel':
       return <Carousel key={i} slides={b.slides} />;
+    case 'math':
+      return <MathDisplay key={i} block={b} />;
   }
 }
 

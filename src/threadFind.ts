@@ -7,6 +7,7 @@
 import { plainDirectives } from './directives';
 import { BOLD, BOLD_UNDER, ITALIC } from './emphasis';
 import { fileInLine } from './filePaths';
+import { MATH_DISPLAY_INLINE, MATH_DOLLAR, MATH_PAREN } from './math';
 import type { TranscriptItem } from './types';
 import { countIn, findPattern, says } from './windowFind';
 
@@ -25,21 +26,31 @@ export function findFor(line: string, words: string[]): string {
   return longest.find((w) => lower.includes(w)) ?? longest[0];
 }
 
-/** Code, then bold and italics, as Markdown.tsx reads them: what each holds is its one group. */
-const MARKS = new RegExp(String.raw`\`([^\`]+)\`|${BOLD}|${BOLD_UNDER}|${ITALIC}`, 'g');
+/** Code, math, then bold and italics, as Markdown.tsx reads them: what each holds is its one group. */
+const MARKS = new RegExp(String.raw`\`([^\`]+)\`|${MATH_DISPLAY_INLINE}|${MATH_PAREN}|${MATH_DOLLAR}|${BOLD}|${BOLD_UNDER}|${ITALIC}`, 'g');
 
-/** Text without the marks for code, bold and italics, read inside one another as Markdown.tsx
- *  `inline` reads them, code kept as it's written. */
-const unmarked = (text: string): string => text.replace(MARKS, (_, code?: string, bold?: string, under?: string, italic?: string) => code ?? unmarked(bold ?? under ?? italic ?? ''));
+/** Text without the marks for code, math, bold and italics, read inside one another as
+ *  Markdown.tsx `inline` reads them, code and math kept as written without their delimiters. */
+const unmarked = (text: string): string =>
+  text.replace(
+    MARKS,
+    (full, code?: string, mathD?: string, mathP?: string, mathI?: string, bold?: string, under?: string, italic?: string) => {
+      if (code != null) return code;
+      const math = mathD ?? mathP ?? mathI;
+      if (math != null) return math.trim() || full;
+      return unmarked(bold ?? under ?? italic ?? '');
+    },
+  );
 
 /** Markdown as it reads once laid out, near enough: images gone, links as their words, and the
- *  marks for code, emphasis and headings left out where they're drawn, so a glob written without
- *  them (`apps/*`, `__tests__`) is found as it shows. */
+ *  marks for code, math, emphasis and headings left out where they're drawn, so a glob written
+ *  without them (`apps/*`, `__tests__`) is found as it shows. */
 export function plainOf(markdown: string): string {
   return unmarked(
     markdown
       .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
       .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/^\s*(?:\$\$|\\\[|\\\])\s*$/gm, '')
       .replace(/^ {0,3}(#{1,6}|>+)\s+/gm, ''),
   );
 }
