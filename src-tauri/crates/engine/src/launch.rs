@@ -325,6 +325,25 @@ static LAUNCHES: AtomicU64 = AtomicU64::new(0);
 /// Launchers older than this never ran (their terminal didn't open), so they're swept away.
 const STALE_LAUNCHER: Duration = Duration::from_secs(600);
 
+/// Where `command` is on the user's PATH (with Windows' `PATHEXT` extensions on Windows), or
+/// what a test staged (`stage::on_path`).
+pub(super) fn on_path(command: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(staged) = stage::on_path(command) {
+        return staged;
+    }
+    let names = os::procs::names_to_find(std::ffi::OsStr::new(command));
+    std::env::split_paths(crate::procs::user_path()).flat_map(|d| names.iter().map(move |n| d.join(n)).collect::<Vec<_>>()).find(|p| p.is_file())
+}
+
+/// A fresh launcher script path under the per-user temp directory, sweeping stale ones first.
+fn next_launcher_path() -> PathBuf {
+    let tmp = std::env::temp_dir();
+    sweep_launchers(&tmp);
+    let n = LAUNCHES.fetch_add(1, Ordering::SeqCst);
+    tmp.join(format!("codealong-launch-{}-{}-{n}.sh", std::process::id(), crate::util::now_ms()))
+}
+
 /// A script that sets up a new tab's shell as Ghostty's window configuration does: its folder
 /// and environment, which iTerm2 and Terminal don't take from a script. /bin/sh runs it whatever
 /// the user's shell, so its quoting is sh's; it deletes itself first (it can hold a prompt), then
@@ -332,10 +351,7 @@ const STALE_LAUNCHER: Duration = Duration::from_secs(600);
 /// tab's would. It's in the per-user temporary folder, readable only by you.
 fn launcher(dir: &Path, env: &[(String, String)]) -> Result<PathBuf> {
     use std::io::Write;
-    let tmp = std::env::temp_dir();
-    sweep_launchers(&tmp);
-    let n = LAUNCHES.fetch_add(1, Ordering::SeqCst);
-    let path = tmp.join(format!("codealong-launch-{}-{}-{n}.sh", std::process::id(), crate::util::now_ms()));
+    let path = next_launcher_path();
     let text = launcher_text(&path, dir, env, &login_shell());
     let mut f = os::files::create_mode(std::fs::OpenOptions::new().write(true).create_new(true), 0o600).open(&path)?;
     f.write_all(text.as_bytes())?;
@@ -343,6 +359,12 @@ fn launcher(dir: &Path, env: &[(String, String)]) -> Result<PathBuf> {
 }
 
 fn launcher_text(path: &Path, dir: &Path, env: &[(String, String)], shell: &str) -> String {
+    launcher_script_text(path, dir, env, None, &format!("exec {} -l", sh_quote(shell)))
+}
+
+/// Builds a self-deleting POSIX launcher script: deletes `path`, cds to `dir`, exports valid
+/// `env` names, optionally runs `line`, then finishes with `exec_line`.
+fn launcher_script_text(path: &Path, dir: &Path, env: &[(String, String)], line: Option<&str>, exec_line: &str) -> String {
     let mut s = format!("rm -f {}\ncd {} 2>/dev/null\n", sh_quote(&path.to_string_lossy()), sh_quote(&dir.to_string_lossy()));
     for (k, v) in env {
         // Names come from Codealong; anything else couldn't be exported anyway.
@@ -350,7 +372,12 @@ fn launcher_text(path: &Path, dir: &Path, env: &[(String, String)], shell: &str)
             s.push_str(&format!("export {k}={}\n", sh_quote(v)));
         }
     }
-    s.push_str(&format!("exec {} -l\n", sh_quote(shell)));
+    if let Some(line) = line.filter(|l| !l.is_empty()) {
+        s.push_str(line);
+        s.push('\n');
+    }
+    s.push_str(exec_line);
+    s.push('\n');
     s
 }
 

@@ -87,44 +87,6 @@ pub fn confidence(response: &Value, id: &str) -> Option<f64> {
     response["answers"][id]["confidence"].as_f64()
 }
 
-/* ---- Words for the model ---- */
-
-/// A time as words. Jev reads dates as text and can't compare them; words it can.
-pub fn ago_words(then: i64, now: i64) -> String {
-    let mins = (now - then).max(0) / 60_000;
-    match mins {
-        0..=1 => "just now".into(),
-        2..=59 => format!("{mins} minutes ago"),
-        60..=119 => "an hour ago".into(),
-        120..=1439 => format!("{} hours ago", mins / 60),
-        1440..=2879 => "yesterday".into(),
-        _ => format!("{} days ago", mins / 1440),
-    }
-}
-
-/// Text on one line and at most `max` characters, cut with an ellipsis.
-pub fn clip(s: &str, max: usize) -> String {
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if s.chars().count() <= max {
-        return s;
-    }
-    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
-
-/// The last `max` characters of a text, on one line: where a reply's question or its summary is.
-pub fn tail(s: &str, max: usize) -> String {
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let n = s.chars().count();
-    if n <= max {
-        return s;
-    }
-    let mut out = String::from("…");
-    out.extend(s.chars().skip(n - max + 1));
-    out
-}
-
 /* ---- Images ---- */
 
 /// Each side of an image Jev takes, in pixels, and the fewest pixels in all (280 × 280): one
@@ -416,25 +378,6 @@ fn exif_of(b: &[u8]) -> Option<&[u8]> {
 mod tests {
     use super::*;
 
-    const NOW: i64 = 10 * 24 * 3600 * 1000;
-
-    #[test]
-    fn times_go_in_as_words() {
-        assert_eq!(ago_words(NOW - 30_000, NOW), "just now");
-        assert_eq!(ago_words(NOW - 5 * 60_000, NOW), "5 minutes ago");
-        assert_eq!(ago_words(NOW - 3 * 3_600_000, NOW), "3 hours ago");
-        assert_eq!(ago_words(NOW - 30 * 3_600_000, NOW), "yesterday");
-        assert_eq!(ago_words(NOW - 4 * 86_400_000, NOW), "4 days ago");
-    }
-
-    #[test]
-    fn clips_the_start_and_keeps_the_end() {
-        assert_eq!(clip("one  two\nthree", 20), "one two three");
-        assert_eq!(clip("abcdefghij", 5), "abcd…");
-        assert_eq!(tail("abcdefghij", 5), "…ghij");
-        assert_eq!(tail("short", 10), "short");
-    }
-
     #[test]
     fn reads_answers() {
         let v = json!({ "answers": {
@@ -495,7 +438,7 @@ mod tests {
         let dir = crate::store::test_dir("jev-images-cut");
         std::fs::write(dir.join("0123456789abcdef.png"), b"not read").unwrap();
         let (images, mut b) = with_image("Fix ![image](images/0123456789abcdef.png)");
-        b["state"]["message"] = json!(clip(b["state"]["message"].as_str().unwrap(), 10));
+        b["state"]["message"] = json!(crate::util::clip(b["state"]["message"].as_str().unwrap(), 10));
         images.attach_from(&dir, &mut b);
         assert_eq!((b["state"]["message"].as_str(), b.get("assets")), (Some("Fix image…"), None));
         assert!(!has_images(&b));

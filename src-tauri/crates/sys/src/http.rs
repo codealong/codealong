@@ -29,9 +29,26 @@ impl Reply {
     }
 }
 
-/// A value for a double-quoted string in a curl config file, where backslash escapes apply.
-fn quoted(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+/// Escapes the inner contents of a double-quoted string in a curl config file (`-K -`), where
+/// backslash escapes apply.
+pub fn escape_quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A value wrapped in double quotes for a curl config file (`-K -`), where backslash escapes apply.
+pub fn quoted(s: &str) -> String {
+    format!("\"{}\"", escape_quoted(s))
 }
 
 /// The curl config for one call.
@@ -87,6 +104,7 @@ mod tests {
                 crate::APP_VERSION
             )
         );
+        assert_eq!(quoted("a\nb\rc\td\"e\\f"), "\"a\\nb\\rc\\td\\\"e\\\\f\"");
     }
 
     #[test]

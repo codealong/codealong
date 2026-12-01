@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::jev::{self, ago_words, clip};
+use crate::jev;
+use crate::util::{ago_words, clip};
 use crate::model::{Board, Lane, PrState, Session, Status, TodoHint};
 use crate::todos::{is_open, Label, Todo};
 
@@ -283,7 +284,7 @@ pub fn done_input(board: &Board, t: &Todo) -> Option<DoneInput> {
             c.insert("worktree".into(), json!(l.callsign));
             c.insert("status".into(), json!(status_words(s)));
             if let Some(r) = s.reply_tail.as_deref().or(s.excerpt.as_deref()) {
-                c.insert("end of its last reply".into(), json!(jev::tail(r, 600)));
+                c.insert("end of its last reply".into(), json!(crate::util::tail(r, 600)));
             }
             c.insert("last prompted".into(), json!(ago_words(s.last_prompt_at, now)));
             Value::Object(c)

@@ -967,7 +967,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.interrupted_at = None;
             if let Some(m) = payload.get("last_agent_message").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) {
                 info.last_agent_message = Some(one_line(m, 140));
-                info.last_agent_tail = Some(crate::jev::tail(m, 600));
+                info.last_agent_tail = Some(crate::util::tail(m, 600));
             }
         }
         "turn_aborted" => {

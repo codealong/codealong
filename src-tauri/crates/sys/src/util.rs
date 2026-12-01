@@ -504,6 +504,44 @@ pub fn truncate(s: &str, max: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
+/// A past timestamp relative to `now` (ms) in short human-readable words ("just now", "5 minutes
+/// ago", "yesterday", "4 days ago").
+pub fn ago_words(then: i64, now: i64) -> String {
+    let mins = (now - then).max(0) / 60_000;
+    match mins {
+        0..=1 => "just now".into(),
+        2..=59 => format!("{mins} minutes ago"),
+        60..=119 => "an hour ago".into(),
+        120..=1439 => format!("{} hours ago", mins / 60),
+        1440..=2879 => "yesterday".into(),
+        _ => format!("{} days ago", mins / 1440),
+    }
+}
+
+/// Collapses all whitespace onto one line and cuts to at most `max` characters with an ellipsis.
+pub fn clip(s: &str, max: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= max {
+        return s;
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Collapses all whitespace onto one line and keeps the last `max` characters, prefixed with an
+/// ellipsis when shortened.
+pub fn tail(s: &str, max: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let n = s.chars().count();
+    if n <= max {
+        return s;
+    }
+    let mut out = String::from("…");
+    out.extend(s.chars().skip(n - max + 1));
+    out
+}
+
 /// A command line's program and what follows it: its first word, or the quoted path that starts
 /// it, as Windows writes a program's path that has a space (`"C:\Program Files\x\x.exe" -v`).
 pub fn program_and_rest(command: &str) -> Option<(&str, &str)> {
@@ -1175,6 +1213,24 @@ mod tests {
             .filter(|e| e.file_name() != "target.json" && e.file_name() != "link.json")
             .collect();
         assert!(extras.is_empty(), "leftover temp files: {extras:?}");
+    }
+
+    #[test]
+    fn times_go_in_as_words() {
+        const NOW: i64 = 10 * 24 * 3600 * 1000;
+        assert_eq!(ago_words(NOW - 30_000, NOW), "just now");
+        assert_eq!(ago_words(NOW - 5 * 60_000, NOW), "5 minutes ago");
+        assert_eq!(ago_words(NOW - 3 * 3_600_000, NOW), "3 hours ago");
+        assert_eq!(ago_words(NOW - 30 * 3_600_000, NOW), "yesterday");
+        assert_eq!(ago_words(NOW - 4 * 86_400_000, NOW), "4 days ago");
+    }
+
+    #[test]
+    fn clips_the_start_and_keeps_the_end() {
+        assert_eq!(clip("one  two\nthree", 20), "one two three");
+        assert_eq!(clip("abcdefghij", 5), "abcd…");
+        assert_eq!(tail("abcdefghij", 5), "…ghij");
+        assert_eq!(tail("short", 10), "short");
     }
 }
 

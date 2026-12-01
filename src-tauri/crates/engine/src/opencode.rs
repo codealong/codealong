@@ -176,7 +176,7 @@ fn read_sessions_from(db: &Connection, since_ms: i64, keep: &HashSet<String>) ->
             "assistant" => {
                 let (text, tool) = assistant_summary(&v);
                 row.last_text = text;
-                row.last_text_tail = last_text_part(&v).map(|t| crate::jev::tail(t, 600)).filter(|t| !t.is_empty());
+                row.last_text_tail = last_text_part(&v).map(|t| crate::util::tail(t, 600)).filter(|t| !t.is_empty());
                 row.last_tool = tool;
                 if row.agent.is_none() {
                     row.agent = v.get("agent").and_then(Value::as_str).filter(|a| !a.is_empty()).map(str::to_string);
@@ -733,7 +733,7 @@ fn get(svc: &Service, path: &str) -> Option<Value> {
 
 /// The line of a curl config that signs in to the service, the same for every request.
 fn sign_in(svc: &Service) -> String {
-    format!("user = \"opencode:{}\"\n", curl_quote(&svc.password))
+    format!("user = \"opencode:{}\"\n", crate::http::escape_quoted(&svc.password))
 }
 
 /// A POST of JSON on the service. The password and the body both go to curl on stdin: the body
@@ -754,7 +754,7 @@ fn send(svc: &Service, method: &str, path: &str, body: &Value) -> anyhow::Result
 /// `send`, waiting `secs` for the answer: curl gives up after that, saying so with its exit code
 /// 28 ("Operation timed out"), which `timed_out` reads.
 fn send_waiting(svc: &Service, method: &str, path: &str, body: &Value, secs: u64) -> anyhow::Result<Value> {
-    let config = format!("{}data-binary = \"{}\"\n", sign_in(svc), curl_quote(&body.to_string()));
+    let config = format!("{}data-binary = {}\n", sign_in(svc), crate::http::quoted(&body.to_string()));
     let url = format!("{}{path}", svc.url);
     let wait = secs.to_string();
     let out = procs::run_stdin(
@@ -849,11 +849,6 @@ fn prompt_body_in(text: &str, now: bool, images: &Path, files: &Path) -> Value {
 
 fn prompt_body(text: &str, now: bool) -> Value {
     prompt_body_in(text, now, &crate::attachments::images_dir(), &crate::attachments::files_dir())
-}
-
-/// A value for a double-quoted string in a curl config file, where backslash escapes apply.
-fn curl_quote(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r")
 }
 
 // ---- Terminal sessions ----
@@ -2177,6 +2172,6 @@ mod tests {
     fn signs_in_the_same_way_for_every_request() {
         let svc = Service { url: "http://127.0.0.1:1".into(), pid: 1, password: r#"a\b"c"#.into() };
         assert_eq!(sign_in(&svc), "user = \"opencode:a\\\\b\\\"c\"\n");
-        assert_eq!(curl_quote("two\nlines"), "two\\nlines");
+        assert_eq!(crate::http::escape_quoted("two\nlines"), "two\\nlines");
     }
 }

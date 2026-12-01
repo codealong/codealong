@@ -688,7 +688,7 @@ pub fn apply_tail(info: &mut TranscriptInfo, state: &mut TailState, tail: &str) 
                         Some("text") => {
                             if let Some(t) = str_of(item, "text").filter(|t| !t.trim().is_empty()) {
                                 info.last_text = Some(one_line(&t, 140));
-                                info.last_text_tail = Some(crate::jev::tail(&t, 600));
+                                info.last_text_tail = Some(crate::util::tail(&t, 600));
                             }
                         }
                         _ => {}

@@ -411,10 +411,10 @@ fn emoji_named(name: &str) -> Option<&'static (&'static str, &'static str, &'sta
 pub fn emoji_request<'a>(s: impl Into<Subject<'a>>, model: &str) -> Value {
     let s = s.into();
     let mut state = Map::new();
-    state.insert("session title".into(), json!(jev::clip(s.title, 200)));
+    state.insert("session title".into(), json!(crate::util::clip(s.title, 200)));
     if let Some(p) = s.prompt {
         let said = if s.latest { "latest prompt" } else { "first prompt" };
-        state.insert(said.into(), json!(jev::clip(p, 600)));
+        state.insert(said.into(), json!(crate::util::clip(p, 600)));
     }
     jev::body(
         model,
@@ -444,9 +444,9 @@ pub fn pick_emoji(ranking: &[(String, f64)], taken: &[String]) -> Option<&'stati
 pub fn draw_prompt<'a>(s: impl Into<Subject<'a>>, taken: &[String], style: &str) -> String {
     let s = s.into();
     let mut p = String::from("Draw an emblem for a coding session with your image generation tool: one picture. Use the tool directly; don't read any files or skills, and don't write code.\n\n");
-    p.push_str(&format!("The session is called “{}”.", jev::clip(s.title, 200)));
+    p.push_str(&format!("The session is called “{}”.", crate::util::clip(s.title, 200)));
     if let Some(asked) = s.prompt.filter(|a| a.trim() != s.title.trim()) {
-        p.push_str(&format!(" It was asked: “{}”", jev::clip(asked, 600)));
+        p.push_str(&format!(" It was asked: “{}”", crate::util::clip(asked, 600)));
     }
     p.push_str("\n\nPick one thing you can name in a word or two (an object, an animal, a plant, a place) that stands for what it works on; a pun is welcome. Draw only that thing, big, filling most of a square picture. It's shown at 16 to 20 pixels, so: one bold shape, no text or letters, no fine detail.");
     if !taken.is_empty() {
@@ -485,7 +485,7 @@ fn name_of(said: &str) -> String {
     if name.is_empty() {
         "picture".to_string()
     } else {
-        jev::clip(name, 40)
+        crate::util::clip(name, 40)
     }
 }
 
