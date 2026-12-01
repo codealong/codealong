@@ -225,6 +225,7 @@ describe.each(PLATFORMS)('a session’s chords in the main window, as %s presses
       seen: ['queue seen'],
       done: ['Kestrel: done'],
       mergeDone: ['Kestrel: mergeDone'],
+      snooze: ['Kestrel: snooze 1'],
       unread: ['Kestrel: unread'],
       pin: ['Kestrel: pin'],
       raise: ['Kestrel: raise'],
@@ -246,8 +247,9 @@ describe.each(PLATFORMS)('a session’s chords in the main window, as %s presses
   it('snooze it for one of its menu’s times with ⌃⌘ and a digit', () => {
     setPlatform(platform);
     const w = onSession();
+    // Auto snooze and its separator come first (1, 2), so ⌃⌘1..3 are items 3..5.
     for (const chord of SNOOZE_CHORDS.slice(0, 3)) press(chord);
-    expect(w.did).toEqual(['Kestrel: snooze 1', 'Kestrel: snooze 2', 'Kestrel: snooze 3']);
+    expect(w.did).toEqual(['Kestrel: snooze 3', 'Kestrel: snooze 4', 'Kestrel: snooze 5']);
   });
 
   it('keep ⌃⌘ and a digit for snoozing: with nothing to snooze, it doesn’t open what ⌘ and the digit opens', () => {
@@ -265,9 +267,9 @@ describe.each(PLATFORMS)('a session’s chords in the main window, as %s presses
     field('box');
     expect(press('a').defaultPrevented).toBe(false);
     expect(press('Shift+E').defaultPrevented).toBe(false);
-    for (const chord of ['Ctrl+Cmd+A', 'Shift+Cmd+E', 'Shift+Cmd+M', 'Cmd+E', 'Ctrl+`', 'Ctrl+Cmd+2']) press(chord);
-    // ⌘E from the box leaves the cursor in the next one's.
-    expect(w.did).toEqual(['Kestrel: archive', 'Kestrel: done', 'Kestrel: mergeDone', 'queue seen, into the box', 'Kestrel: terminal', 'Kestrel: snooze 2']);
+    for (const chord of ['Ctrl+Cmd+A', 'Shift+Cmd+E', 'Shift+Cmd+M', 'Shift+Cmd+H', 'Cmd+E', 'Ctrl+`', 'Ctrl+Cmd+2']) press(chord);
+    // ⌘E from the box leaves the cursor in the next one's; ⇧⌘H runs Auto snooze (item 1) and ⌃⌘2 runs 30m (item 4).
+    expect(w.did).toEqual(['Kestrel: archive', 'Kestrel: done', 'Kestrel: mergeDone', 'Kestrel: snooze 1', 'queue seen, into the box', 'Kestrel: terminal', 'Kestrel: snooze 4']);
   });
 
   it('are the field’s own in any other text field, but the ones that work from every field', () => {
@@ -358,8 +360,8 @@ describe.each(PLATFORMS)('a session’s chords in the main window, as %s presses
     setPlatform(platform);
     // Kestrel and Wren, picked together: between them there's something for every one to do.
     const w = onSession(kestrel(), {}, { picked: [kestrel(), wren()] });
-    for (const chord of ['Shift+Cmd+E', 'Cmd+E', 'Ctrl+Cmd+A', 'Ctrl+Cmd+P', 'Ctrl+Cmd+U', 'Ctrl+Cmd+W', 'Ctrl+Cmd+1']) press(chord);
-    expect(w.did).toEqual(['the picked: done', 'the picked: seen', 'the picked: archive', 'the picked: pin', 'the picked: unread', 'the picked: close', 'the picked: snooze 1']);
+    for (const chord of ['Shift+Cmd+E', 'Cmd+E', 'Shift+Cmd+H', 'Ctrl+Cmd+A', 'Ctrl+Cmd+P', 'Ctrl+Cmd+U', 'Ctrl+Cmd+W', 'Ctrl+Cmd+1']) press(chord);
+    expect(w.did).toEqual(['the picked: done', 'the picked: seen', 'the picked: snooze 1', 'the picked: archive', 'the picked: pin', 'the picked: unread', 'the picked: close', 'the picked: snooze 3']);
   });
 
   it('do to one row at a time what can’t be done to several, and never to the row the keyboard is on alone', () => {

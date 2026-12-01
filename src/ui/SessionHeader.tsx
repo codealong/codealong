@@ -52,7 +52,7 @@ import { cameLines, cameLineWords, cameWord, originWord, startingState, starting
 import { CHORDS, chordKeys, chordSigns, type SessionActions } from '../menus';
 import { scopeWords } from '../orchestrators';
 import { showSide } from '../side';
-import { limitSnoozeTitle, SUGGESTED_CHORD, snoozedWords, suggestedIn, suggestedSnooze } from '../snooze';
+import { AUTO_SNOOZE_CHORD, limitSnoozeTitle, snoozedWords, suggestedIn, suggestedSnooze } from '../snooze';
 import { sessionTokens } from '../api';
 import { cacheShare, money, tokenCount, totalTokens } from '../spend';
 import type { Board, DeviceView, Label, Lane, Pr, Session, SessionSpent, SideGlance, Starting, Target, Todo } from '../types';
@@ -653,7 +653,7 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
             {limitPhrase(s.limit, now)}
           </span>
           {snoozeTillLifted && liftsAt && (
-            <Button size="sm" title={`${limitSnoozeTitle(liftsAt, s.limit, now)} (${chordSigns(SUGGESTED_CHORD)})`} onClick={() => snoozeTillLifted.run()}>
+            <Button size="sm" title={`${limitSnoozeTitle(liftsAt, s.limit, now)} (${chordSigns(AUTO_SNOOZE_CHORD)})`} onClick={() => snoozeTillLifted.run()}>
               {liftsAt.why === 'room' ? 'Snooze until it has room' : 'Snooze until it lifts'}
             </Button>
           )}

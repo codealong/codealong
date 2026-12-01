@@ -429,6 +429,9 @@ pub struct PrItem {
     /// out of Review requested, the floating bar's reviews and the mark until the time comes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<i64>,
+    /// What wakes the PR's snooze early before `snoozed_until`, when snoozed until an event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_wake: Option<SnoozeWake>,
     /// Its primary session is told of what happens on it (nudges.rs): turned on for this PR, from
     /// its card or menu or by `codealong pr nudge`, or for every PR of yours by `[pull_requests]
     /// nudge_by_default` unless turned off for this one. Said only while it's open.

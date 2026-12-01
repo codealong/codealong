@@ -165,10 +165,31 @@
 /* An action in ⋯, and ⋯ while nothing is: laid out all the same, unseen and out of the line, so
    they're measured whether they show or not. At the line's end, reaching back over it, where
    nothing can scroll to them. */
-.ca-hotkey.is-folded {
+.ca-hotkey.is-folded,
+.ca-hotkey-split.is-folded {
   position: absolute;
   right: 0;
   visibility: hidden;
+}
+/* Split hotkey button (Snooze · 30m [⇧⌘H] ▾): primary half runs Auto snooze, chevron drops all times. */
+.ca-hotkey-split {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+.ca-hotkey-split .ca-hotkey.is-split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-right: 4px;
+}
+.ca-hotkey-split .ca-hotkey.is-split-more {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  padding: 0 3px;
+}
+.ca-hotkey-hint {
+  color: var(--ink-3);
+  font: var(--type-caption);
 }
 /* Short of room, the buttons draw closer, as the notch's always are, so they all fit at the widths
    a session's panel usually has, before any go into ⋯. */

@@ -575,6 +575,18 @@ pub mod params {
         /// snoozes it until `until`.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub room: bool,
+        /// Event that wakes the snooze early before `until` (`SnoozeWake`). When `Room`, `room`
+        /// is also set so older builds honor it; older callers that set only `room: true` read
+        /// as `Some(SnoozeWake::Room)` via `wake_on`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wake: Option<crate::model::SnoozeWake>,
+    }
+
+    impl Snooze {
+        /// The early wakeup event requested, whether given as `wake` or the legacy `room` flag.
+        pub fn wake_on(&self) -> Option<crate::model::SnoozeWake> {
+            self.wake.or(self.room.then_some(crate::model::SnoozeWake::Room))
+        }
     }
 
     /// `session-quiet`: quiet, or heard again.

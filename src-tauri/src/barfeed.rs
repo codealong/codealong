@@ -171,6 +171,9 @@ pub struct BarItem {
     /// the latest.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub snoozed_for_room: bool,
+    /// What wakes the snooze early before `snoozed_until`, when snoozed until an event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snoozed_wake: Option<crate::model::SnoozeWake>,
     /// Quieted: its turns don't wait on you (`board::apply_quiet`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
@@ -327,6 +330,7 @@ pub fn feed(shown: Shown) -> BarFeed {
                 terminal: s.terminal.clone(),
                 snoozed_until: s.snoozed_until,
                 snoozed_for_room: s.snoozed_for_room,
+                snoozed_wake: s.snoozed_wake,
                 quiet: s.quiet,
                 raised: s.raised.clone(),
                 finished: s.waits_finished(),

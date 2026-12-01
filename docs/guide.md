@@ -67,8 +67,9 @@ and each window keeps its own history across launches. One you mark done or arch
 stop: ⌃- right after ⇧⌘E brings back the one you just finished (in the main window, in the
 Archived fold). A session's or worktree's actions have letters (`p` pin, `a` archive, `r` rename,
 `e` mark seen) and chords that work in every view (⌃⌘P,
-⌃⌘A, ⌃⌘R, ⌘E, and four with no letter of their own: ⌃⌘W closes a session's terminal, ⇧⌘E marks it
-done, ⇧⌘M asks to merge its PR and mark it done (Merge and done, see *Merging*), and ⌃⌘1 to ⌃⌘7
+⌃⌘A, ⌃⌘R, ⌘E, and five with no letter of their own: ⌃⌘W closes a session's terminal, ⇧⌘E marks it
+done, ⇧⌘M asks to merge its PR and mark it done (Merge and done, see *Merging*), ⇧⌘H auto-snoozes
+it (picking the time and wake trigger from its state), and ⌃⌘1 to ⌃⌘7
 snooze it for one of the Snooze menu's times); the right-click menu shows them.
 A click on a row's chips selects the row, as a click anywhere on it does, and a double-click does
 the chip's own thing (the session where it runs, its todo, its app) in place of opening the row; in
@@ -511,7 +512,7 @@ session stopped again straight after it was told a few times running is left for
 notice. `[limits] continue_when_lifted = false` (Settings › Automation) turns that off.
 
 To leave it until then, **Snooze until it lifts** beside its Limit snoozes it until the limit lifts
-(the first line of its Snooze menu too, and ⌃⌘8, in every window). It's back as its Limit then,
+(the first line of its Snooze menu too, and ⇧⌘H or ⌃⌘8, in every window). It's back as its Limit then,
 for the minute or few until it's told to carry on, is in Working while it goes on, and waits on you
 as Your turn once that's done; with `continue_when_lifted` off, it's back for you to send it
 something.
@@ -1328,7 +1329,8 @@ buttons, cut short where they leave it too little room, with all of it under the
 box has to say is in the box: *What the box says*). With nothing else to say it says how many wait
 on you after the session shown and which is next (*2 more waiting · next: Release notes*), so where
 Next goes reads without pointing at it. It has what's commonly done to a session as
-buttons that say their keys: Seen (⌘E), Done (⇧⌘E), Snooze (⌃⌘1 to ⌃⌘7, one for each of its menu's times: 15
+buttons that say their keys: Seen (⌘E), Done (⇧⌘E), Snooze (⇧⌘H auto-snoozes right away with its
+picked hint on the button, and its ▾ menu holds ⌃⌘1 to ⌃⌘7: 15
 minutes, 30 minutes, 1 hour, 3 hours, 5 PM, the next morning, the next week), Close (⌃⌘W, which closes its terminal, or ends a
 background job where the session is one; the conversation stays, to go on with later), Archive (⌃⌘A)
 and Next (⌘]). One that doesn't apply to the session shown is dimmed in its place. Ahead of them,
@@ -1974,9 +1976,10 @@ top; drag a pinned one down to unpin it, or ⌃⌘↑ ⌃⌘↓ to reorder), wha
 reviews asked of you; they're listed for every repo a project has here, one checked out only on its
 default branch too, whose other PRs aren't read. Approve is on the strip over a PR's panel and in
 its menu, not on its row, for any open PR but your own (GitHub doesn't let you approve that), your
-review asked for or not. Snooze review / Snooze (in the menu, or Snooze on the panel's strip, ⌃⌘1 to ⌃⌘7)
-puts a PR waiting on your review or on you to merge off for one of the times a session's Snooze
-offers, or until a day and time you pick: it leaves Review requested or Ready to merge,
+review asked for or not. Snooze review / Snooze (in the menu, or Snooze on the panel's strip:
+⇧⌘H auto-snoozes from its state, or ⌃⌘1 to ⌃⌘7 for a fixed time)
+puts a PR waiting on your review or on you to merge off until its picked time or event (CI finishing
+or new review activity), or until a day and time you pick: it leaves Review requested or Ready to merge,
 the bar's pill, the mark and the sidebar's count, and waits under Snoozed with when it's
 back, the soonest first, until its time or Wake now. PRs picked together open on GitHub one after
 another (⌘O), pin (`p`) and copy their links and branch names; the open ones that aren't yours are
@@ -4007,13 +4010,30 @@ session for a todo (their menus pick which); docked in the notch, they open the 
 #### Snooze
 
 **Snooze** (a session's menu on the bar or in Codealong, the peek's ⋯ menu, or a folded pill's menu
-for all of its sessions): for 15 minutes, half an hour, an hour or three hours; until 5 PM, from the
-morning until an hour before it; until 9 the next morning; or until 9 on the Monday after it (a week
-on, when the next morning is a Monday's). ⌃⌘1 to ⌃⌘7 pick them in that order, 5 PM's ⌃⌘5 doing
-nothing while it isn't offered. **Pick a time…**, at the end of every Snooze menu, brings the main
-window forward asking for a day and a time, whichever window the menu was in. `codealong session
-snooze <session> <when>` snoozes one from a terminal or an agent (`codealong pr snooze <pr> <when>` a
-review asked of you), when being a span (`30m`, `2h`), a time (`5pm`: the next one), a day (`tomorrow`,
+for all of its sessions): **⇧⌘H** (and clicking the **Snooze · …** button on a session's or PR's
+strip, or the first **Auto · …** line of its Snooze menu) auto-snoozes from what the session or PR
+is waiting on, with a fallback time and event-driven early wakeups:
+
+- **Hard facts and events first**: a usage limit snoozes until it lifts (or until the account has
+  room, `room`), an agent-tagged wait until that time, pending CI checks until CI finishes
+  (`checks-done`, with a 30m cap), an actively running turn until the turn ends (`turn-done`, 1h
+  cap), or a live background job until it finishes or 1h.
+- **Content read (Jev)**: when `[decisions]` is on, Jev pre-reads the reply and PR state for a wait
+  date (`waits_until`) or a snooze duration (`15m` to `week`), skipping stale short reads (>2h old),
+  snapping late-evening 3h picks to 9 AM tomorrow, and attaching `pr-activity` on open PRs so new
+  reviews, comments, approvals, or check changes wake it early.
+- **Deterministic fallback**: offline or with `[decisions]` off, sessions and PRs still get a
+  sensible default from their PR state, status and time of day (for example, 30m until checks
+  finish, 1h on an open PR with `pr-activity`, 3h or tomorrow 9 AM in the evening for idle or
+  blocked turns).
+
+For a fixed time, ⌃⌘1 to ⌃⌘7 pick 15 minutes, half an hour, an hour, three hours, 5 PM (from the
+morning until an hour before it; ⌃⌘5 does nothing while it isn't offered), 9 the next morning, or 9
+on the Monday after it (a week on, when the next morning is a Monday's). **Pick a time…**, at the
+end of every Snooze menu, brings the main window forward asking for a day and a time, whichever
+window the menu was in. `codealong session snooze <session> [when]` snoozes one from a terminal or
+an agent (`codealong pr snooze <pr> [when]` a PR), defaulting to auto-snooze when `<when>` is
+omitted or `auto`, or taking a span (`30m`, `2h`), a time (`5pm`: the next one), a day (`tomorrow`,
 `fri`, `2026-11-03`: at 9) or a day and a time (`fri 2pm`, `fri 15:00 utc` for UTC's clock);
 `--wake` wakes it. A
 snoozed session leaves Needs you and Your turn (on the bar, in the quick panel and the waiting
@@ -4033,8 +4053,8 @@ so it's snoozed there too.
 When a session's last reply says its work goes on at a later time, with nothing for you or it to
 do before then ("nothing more to do here until Thursday's cutover", "the freeze lifts
 Monday"), Codealong offers a snooze until then: **Snooze until Thu 9 AM** on a line above its box,
-in suggestions' card, the first line of its Snooze menu (**Until Thu 9 AM, as Jev read its
-reply**), and ⌃⌘8, in every window. It's only offered: nothing snoozes by itself. Who read the
+in suggestions' card, the first line of its Snooze menu (**Auto · Until Thu 9 AM, as Jev read its
+reply**), and ⇧⌘H (or ⌃⌘8), in every window. It's only offered: nothing snoozes by itself. Who read the
 reply that way is under the line's sparkle, as for suggested replies, and in its menu's words.
 Jev reads the day ([Session status from Jev](#session-status-from-jev)): tomorrow, a weekday, a
 date, in so many days or next week, up to a week ahead, and the snooze runs to 9 that morning.

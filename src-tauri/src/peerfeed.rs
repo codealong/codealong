@@ -93,6 +93,7 @@ pub fn pr_cards(board: &Board) -> Vec<PrCard> {
             requested_by: p.requested_by.clone(),
             requested_at: p.requested_at,
             snoozed_until: p.snoozed_until,
+            snoozed_wake: p.snoozed_wake,
             pinned: board.pinned_prs.contains(&p.key),
             head: p.head.clone(),
             base: p.base.clone(),

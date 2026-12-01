@@ -6,7 +6,7 @@ import type { Board, LogoStatus } from './board';
 import type { Profile, Theme, ToolDisplay } from './config';
 import type { DeviceTag, Lane } from './lane';
 import type { PrItem } from './pr';
-import type { Emblem, Raised, Session, Status } from './session';
+import type { Emblem, Raised, Session, SnoozeWake, Status } from './session';
 import type { Label, Todo } from './todos';
 import type { ListeningGlance, Meeting, MeetingOffer } from './voice';
 
@@ -115,6 +115,8 @@ export interface BarItem {
   /** Its snooze is until its account has room (`Session.snoozedForRoom`), `snoozedUntil` the
    *  latest. */
   snoozedForRoom?: boolean;
+  /** Event that wakes this snooze early before `snoozedUntil` (`Session.snoozedWake`). */
+  snoozedWake?: SnoozeWake;
   /** Quieted: its turns don't wait on you. Missing from a feed an older app sent. */
   quiet?: boolean;
   /** Moved to the top of what waits on you (`Session.raised`): first in its group and the

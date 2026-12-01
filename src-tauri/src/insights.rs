@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::jev;
-use crate::model::{Session, SessionInsight, Status};
+use crate::model::{Pr, Session, SessionInsight, Status};
 use crate::schedules::rule::{Local, Zone};
 use crate::util::{civil_from_days, days_from_civil, DAY_MS};
 
@@ -124,10 +124,10 @@ fn moment(s: &Session, now: i64, recent: bool) -> Option<(Kind, String)> {
         let prompt = if reads_reply(s) { s.last_prompt.as_deref().unwrap_or("") } else { "" };
         (Kind::Background, vec![cmd, reply, prompt, BACKGROUND_QUESTIONS])
     } else if s.stalled_since.is_some() {
-        (Kind::Quiet, vec![command_in(s.excerpt.as_deref()?)?])
+        (Kind::Quiet, vec![command_in(s.excerpt.as_deref()?)?, QUIET_QUESTIONS])
     } else if s.status == Status::Needs && !s.asks {
         let excerpt = s.excerpt.as_deref()?;
-        (Kind::Approval, vec![command_in(excerpt).unwrap_or(excerpt), since.as_str()])
+        (Kind::Approval, vec![command_in(excerpt).unwrap_or(excerpt), since.as_str(), APPROVAL_QUESTIONS])
     } else if turn_ended(s) {
         // A helper's last reply is for its agent to read (unless you're talking to it), a
         // headless run's for what ran it, and an orchestrator's is its digest of what others want
@@ -198,9 +198,46 @@ pub fn asking(ending: &str) -> bool {
 
 /// What a turn is asked, by name, in its signature: a change to the questions makes each recent
 /// turn a moment to ask about again, so what the board shows follows the new questions.
-const TURN_QUESTIONS: &str = "endings with waiting, the likeliest kept; the day it waits for";
+const TURN_QUESTIONS: &str = "endings with waiting, the likeliest kept; the day it waits for; auto-snooze duration";
 /// What a background command is asked, in its signature: a change makes live ones asked again.
-const BACKGROUND_QUESTIONS: &str = "background kind, reply ending and finished";
+const BACKGROUND_QUESTIONS: &str = "background kind, reply ending, finished, and auto-snooze duration";
+const QUIET_QUESTIONS: &str = "waits for input and auto-snooze duration";
+const APPROVAL_QUESTIONS: &str = "risk and auto-snooze duration";
+
+/// How long auto-snooze should put a session aside for when the user hits Auto Snooze
+/// (`SessionInsight::snooze_for`): semantic wait horizons matching the Snooze menu's presets so
+/// decision models pick by kind of work without doing date math.
+pub const SNOOZE_FOR: [(&str, &str); 7] = [
+    ("15m", "Short technical wait: CI checks running, merge queue, quick deploy, short build or tests, or the reply mentions roughly 10 to 20 minutes."),
+    ("30m", "Medium technical wait: full test suite, slow build or release, staging rollout, migration, or the reply mentions roughly 30 to 45 minutes."),
+    ("1h", "Brief pause or quick async wait: a question or approval the user wants to come back to soon, a quick Slack/chat reply, or a short meeting."),
+    ("3h", "Half-day wait: a pull request waiting on code review or teammate feedback, or a non-urgent handoff/decision to revisit later today."),
+    ("evening", "End of the working day: work that waits for late afternoon, 5 PM, or an end-of-day wrap-up."),
+    ("tomorrow", "Next morning: overnight job, waiting on external people or email, low-priority cleanup or follow-up offer, or work that waits until tomorrow."),
+    ("week", "Next week or later: low-priority backlog, next sprint, or a multi-day wait or freeze."),
+];
+
+fn snooze_for_question() -> Value {
+    json!({
+        "type": "choice",
+        "instructions": "If the user chooses to snooze this session now so it comes back at the most useful time based on what the session is doing or waiting on, how long should it be snoozed?",
+        "criteria": Value::Object(SNOOZE_FOR.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()),
+    })
+}
+
+/// One-line PR status summary for the decision model's state (`request_with_pr`).
+fn pr_summary(pr: &Pr) -> String {
+    let checks = if pr.checks.pending > 0 {
+        format!("checks {} pending, {} passed, {} failed", pr.checks.pending, pr.checks.passed, pr.checks.failed)
+    } else if pr.checks.failed > 0 {
+        format!("checks {} failed, {} passed", pr.checks.failed, pr.checks.passed)
+    } else if pr.checks.passed > 0 {
+        format!("checks {} passed", pr.checks.passed)
+    } else {
+        "no checks".into()
+    };
+    format!("PR #{} ({:?}, merge {:?}, {checks}): {}", pr.number, pr.state, pr.merge, jev::clip(&pr.title, 120))
+}
 
 /// How sure Jev must be of the day a reply says the work waits for, for a snooze until then to
 /// be offered: only offered, so a wrong day costs a glance. On 22 made-up replies (1.14,
@@ -324,12 +361,18 @@ pub fn waiting_words(p: &crate::harness::Pending) -> Option<String> {
 
 /// The request for a session's moment. `waiting` is the whole call a session waits on you to
 /// allow, when its harness shows it (`waiting_words`), for an approval's risk.
+#[cfg(test)]
 pub fn request(s: &Session, kind: Kind, model: &str, waiting: Option<&str>) -> Value {
-    request_in(s, kind, model, waiting, &Local)
+    request_in(s, None, kind, model, waiting, &Local)
+}
+
+/// `request`, with the session's worktree PR when it has one, so auto-snooze sees CI and PR state.
+pub fn request_with_pr(s: &Session, pr: Option<&Pr>, kind: Kind, model: &str, waiting: Option<&str>) -> Value {
+    request_in(s, pr, kind, model, waiting, &Local)
 }
 
 /// `request`, on a clock of the caller's.
-fn request_in(s: &Session, kind: Kind, model: &str, waiting: Option<&str>, zone: &dyn Zone) -> Value {
+fn request_in(s: &Session, pr: Option<&Pr>, kind: Kind, model: &str, waiting: Option<&str>, zone: &dyn Zone) -> Value {
     let mut state = Map::new();
     state.insert("session title".into(), json!(jev::clip(&s.title, 200)));
     if let Some(p) = s.first_prompt.as_deref().filter(|p| !p.trim().is_empty()) {
@@ -340,8 +383,16 @@ fn request_in(s: &Session, kind: Kind, model: &str, waiting: Option<&str>, zone:
     if let Some(p) = latest {
         state.insert("latest prompt".into(), json!(jev::clip(p, 400)));
     }
+    if let Some(h) = s.reply_head.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+        if !s.reply_tail.as_deref().is_some_and(|t| t.trim_start().starts_with(h)) {
+            state.insert("first line of the agent's last reply".into(), json!(jev::clip(h, 240)));
+        }
+    }
     if let Some(t) = s.reply_tail.as_deref().filter(|t| !t.trim().is_empty()) {
         state.insert("end of the agent's last reply".into(), json!(t));
+    }
+    if let Some(pr) = pr {
+        state.insert("pull request".into(), json!(pr_summary(pr)));
     }
     let questions = match kind {
         Kind::Turn => {
@@ -365,6 +416,7 @@ fn request_in(s: &Session, kind: Kind, model: &str, waiting: Option<&str>, zone:
                 });
             }
             q["waits_until"] = waits_question(reply_day(s, zone));
+            q["snooze_for"] = snooze_for_question();
             q
         }
         Kind::Quiet => {
@@ -374,6 +426,7 @@ fn request_in(s: &Session, kind: Kind, model: &str, waiting: Option<&str>, zone:
                     "type": "noul",
                     "instructions": "Is `command` waiting for someone to type something (a password, a login, a yes or no, an editor, a pager) rather than doing long-running work?",
                 },
+                "snooze_for": snooze_for_question(),
             })
         }
         Kind::Background => {
@@ -384,6 +437,7 @@ fn request_in(s: &Session, kind: Kind, model: &str, waiting: Option<&str>, zone:
                     "instructions": "What is `background command` doing?",
                     "criteria": Value::Object(BACKGROUND.iter().map(|(k, v)| (k.to_string(), json!(v))).collect()),
                 },
+                "snooze_for": snooze_for_question(),
             });
             // The turn itself ended: read its reply beside the background command so a finished
             // turn with a leftover poll, or one asking you a question, isn't hidden behind it.
@@ -411,6 +465,7 @@ fn request_in(s: &Session, kind: Kind, model: &str, waiting: Option<&str>, zone:
                     "instructions": "How risky is it to approve `command waiting for approval`?",
                     "criteria": RISK,
                 },
+                "snooze_for": snooze_for_question(),
             })
         }
     };
@@ -460,6 +515,10 @@ fn read_in(kind: Kind, response: &Value, zone: &dyn Zone) -> SessionInsight {
             &["risk"]
         }
     };
+    if let Some((k, p)) = jev::choice(response, "snooze_for").first() {
+        out.snooze_for = Some(k.clone());
+        out.snooze_for_p = Some(*p);
+    }
     out.confidence = asked.iter().filter_map(|id| jev::confidence(response, id)).reduce(f64::min);
     out
 }
@@ -885,7 +944,7 @@ mod tests {
         s.turn_ended = Some(ms(&z, 2026, 11, 11, 14, 10));
         // Asked about days later, the days are still the reply's.
         s.last_activity = ms(&z, 2026, 11, 13, 8, 0);
-        let q = request_in(&s, Kind::Turn, "m", None, &z)["questions"]["waits_until"].clone();
+        let q = request_in(&s, None, Kind::Turn, "m", None, &z)["questions"]["waits_until"].clone();
         assert_eq!(q["type"], "choice");
         let says = |key: &str| q["criteria"][key].as_str().unwrap_or_default().to_string();
         assert_eq!(says("2026-11-12"), "Tomorrow, in the morning, Thursday, or November 12 (11-12, 11/12, the 12th).");
@@ -896,7 +955,7 @@ mod tests {
         assert!(!says("none").is_empty() && !says("today").is_empty() && !says("later").is_empty());
         // Over a month's end, and the dates that end in 1, 2 and 3.
         s.turn_ended = Some(ms(&z, 2026, 10, 29, 23, 30));
-        let q = request_in(&s, Kind::Turn, "m", None, &z)["questions"]["waits_until"].clone();
+        let q = request_in(&s, None, Kind::Turn, "m", None, &z)["questions"]["waits_until"].clone();
         let says = |key: &str| q["criteria"][key].as_str().unwrap_or_default().to_string();
         assert_eq!(says("2026-10-31"), "Saturday, in two days, or October 31 (10-31, 10/31, the 31st).");
         assert_eq!(says("2026-11-02"), "Monday, in four days, or November 2 (11-2, 11/2, the 2nd), or next week with no day named.");

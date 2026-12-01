@@ -90,7 +90,7 @@
       var keys = l && l.querySelector('.ca-kbds');
       // Keys show as Settings has them by default (keysShown.ts), and with the setting off, only
       // while ⌘ is held.
-      check('its key shows wherever the keyboard is', !!keys && getComputedStyle(keys).display !== 'none' && keys.textContent.replace(/\s/g, '') === '⌃⌘8', keys ? getComputedStyle(keys).display + ' ' + keys.textContent : 'no keys');
+      check('its key shows wherever the keyboard is', !!keys && getComputedStyle(keys).display !== 'none' && keys.textContent.replace(/\s/g, '') === '⇧⌘H', keys ? getComputedStyle(keys).display + ' ' + keys.textContent : 'no keys');
       var was = document.documentElement.dataset.keys;
       delete document.documentElement.dataset.keys;
       check('and with the setting off it’s out of sight until ⌘ is held', !!keys && getComputedStyle(keys).display === 'none', keys ? getComputedStyle(keys).display : 'no keys');
@@ -100,15 +100,15 @@
     .then(function () {
       var group = lastMenu().filter(function (i) { return i.text === 'Snooze' && i.items; })[0];
       var items = texts(group && group.items);
-      check('its Snooze menu has the time first, apart from the rest, saying who read it', /^Until .+, as Jev read its reply$/.test(items[0] || '') && items[1] === '-' && items[2] === 'For 15 minutes', items.join(' | '));
+      check('its Snooze menu has the time first, apart from the rest, saying who read it', /^Auto · Until .+, as Jev read its reply$/.test(items[0] || '') && items[1] === '-' && items[2] === 'For 15 minutes', items.join(' | '));
       return show(1);
     })
     .then(function () {
-      check('a session whose reply names no time is offered none', !line(), line() ? line().textContent : '');
+      check('a session whose reply names no time is offered no proactive banner', !line(), line() ? line().textContent : '');
       var before = snoozes().length;
-      chord('8', 'Digit8');
-      return wait(150).then(function () {
-        check('and ⌃⌘8 does nothing for it', snoozes().length === before, JSON.stringify(snoozes()));
+      (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'h', code: 'KeyH', shiftKey: true, metaKey: true }));
+      return until(function () { return snoozes().length > before; }, 3000, 'auto snooze on ⇧⌘H').then(function () {
+        check('and ⇧⌘H auto-snoozes it anyway', snoozes().length > before, JSON.stringify(snoozes()));
         return show(2);
       });
     })

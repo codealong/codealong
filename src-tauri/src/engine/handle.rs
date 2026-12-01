@@ -245,12 +245,12 @@ impl Handle {
         rx.recv_timeout(SHOWN_WAIT).ok()
     }
 
-    /// Snoozes sessions until `until`, or wakes them with none; with `room`, until each one's
-    /// account has room again, `until` at the latest (`state::Snooze::room`). Returns the time of
-    /// the board that shows it, as `mark_seen_shown` does.
-    pub fn snooze(&self, keys: Vec<String>, until: Option<i64>, room: bool) -> Option<i64> {
+    /// Snoozes sessions until `until`, or wakes them with none; with `wake`, wakes early when that
+    /// event happens (`state::Snooze::wake`), `until` at the latest. Returns the time of the board
+    /// that shows it, as `mark_seen_shown` does.
+    pub fn snooze(&self, keys: Vec<String>, until: Option<i64>, wake: Option<crate::model::SnoozeWake>) -> Option<i64> {
         let (tx, rx) = channel();
-        self.tx.send(Msg::Snooze(keys, until, room, tx)).ok()?;
+        self.tx.send(Msg::Snooze(keys, until, wake, tx)).ok()?;
         rx.recv_timeout(SHOWN_WAIT).ok()
     }
 
@@ -263,11 +263,12 @@ impl Handle {
         rx.recv_timeout(SHOWN_WAIT).ok()
     }
 
-    /// Snoozes your review of PRs (`owner/name#number`) until `until`, or wakes them with none.
-    /// Returns the time of the board that shows it, as `mark_seen_shown` does.
-    pub fn snooze_reviews(&self, keys: Vec<String>, until: Option<i64>) -> Option<i64> {
+    /// Snoozes your review of PRs (`owner/name#number`) until `until`, or wakes them with none;
+    /// with `wake`, wakes early when that event happens. Returns the time of the board that shows
+    /// it, as `mark_seen_shown` does.
+    pub fn snooze_reviews(&self, keys: Vec<String>, until: Option<i64>, wake: Option<crate::model::SnoozeWake>) -> Option<i64> {
         let (tx, rx) = channel();
-        self.tx.send(Msg::SnoozeReviews(keys, until, tx)).ok()?;
+        self.tx.send(Msg::SnoozeReviews(keys, until, wake, tx)).ok()?;
         rx.recv_timeout(SHOWN_WAIT).ok()
     }
 

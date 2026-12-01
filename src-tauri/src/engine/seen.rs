@@ -58,17 +58,21 @@ impl Engine {
         self.save_state();
     }
 
-    /// Wakes the sessions snoozed until their accounts have room whose room is back
-    /// (`board::snoozes_with_room`), as their time coming would. True when any woke, for the
-    /// board to be composed again with them back.
-    pub(super) fn wake_with_room(&mut self, board: &Board) -> bool {
+    /// Wakes sessions and PRs snoozed until an event (`board::snoozes_woken`,
+    /// `board::review_snoozes_woken`) whose event has happened, as their time coming would. True
+    /// when any woke, for the board to be composed again with them back.
+    pub(super) fn wake_events(&mut self, board: &Board) -> bool {
         let now = now_ms();
-        let back = board::snoozes_with_room(board, &self.seen.snoozed, now);
-        if back.is_empty() {
+        let sessions = board::snoozes_woken(board, &self.seen.snoozed, now);
+        let reviews = board::review_snoozes_woken(&board.prs, &self.seen.review_snoozes, now);
+        if sessions.is_empty() && reviews.is_empty() {
             return false;
         }
-        for k in &back {
+        for k in &sessions {
             self.seen.wake(k, now);
+        }
+        for k in &reviews {
+            self.seen.wake_review(k, now);
         }
         self.save_state();
         true

@@ -381,6 +381,11 @@ pub struct Session {
     /// `snoozed_until`, the latest, once the usage limit that stopped it is over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snoozed_for_room: bool,
+    /// What wakes a snooze early before `snoozed_until` (`SnoozeWake`), when snoozed until an
+    /// event: room returning on its account, pending CI checks finishing, new activity on its PR,
+    /// or its running turn ending. `snoozed_until` is the latest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_wake: Option<SnoozeWake>,
     /// Quieted from Codealong (`board::apply_quiet`): a turn it ends is idle rather than Your
     /// turn, so it waits on you only when it needs you (asks you something, waits on a call to
     /// allow, stops with an error). It stays quiet until you turn that off. The status already
@@ -861,6 +866,7 @@ impl Session {
             steerable: false,
             snoozed_until: None,
             snoozed_for_room: false,
+            snoozed_wake: None,
             quiet: false,
             raised: None,
             agent_seen: None,
@@ -1269,6 +1275,28 @@ pub struct SessionInsight {
     /// False from Macs before 2026-11-18.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_by_jev: bool,
+    /// How long auto-snooze should snooze this session (`insights.rs` `SNOOZE_FOR`): one of `15m`,
+    /// `30m`, `1h`, `3h`, `evening`, `tomorrow`, `week`. None where not read, and from older Macs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze_for: Option<String>,
+    /// How sure the decision model was of `snooze_for` (0 to 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze_for_p: Option<f64>,
+}
+
+/// What ends a snooze early before `until` (`Snooze::wake`, `Session::snoozed_wake`,
+/// `PrItem::snoozed_wake`), with `until` as the latest.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SnoozeWake {
+    /// Its account has room again (the usage limit that stopped it is over).
+    Room,
+    /// Pending CI checks on its PR finished (passing or failing).
+    ChecksDone,
+    /// Its PR got new activity (commits, reviews, comments) or was merged/closed.
+    PrActivity,
+    /// The turn it was taking when snoozed ended.
+    TurnDone,
 }
 
 /// That a session's work is done with nothing left for you, and why (`Session::finished`).

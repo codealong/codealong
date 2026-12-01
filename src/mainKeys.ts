@@ -17,7 +17,7 @@ import type { Pins } from './pins';
 import { chordPressed, cmd, ctrl, held, platform, typed } from './platform';
 import { queueKey, type QueueAction } from './queue';
 import { reloadPressed } from './reload';
-import { snoozeChordIndex } from './snooze';
+import { autoSnoozeIn, snoozeChordIndex } from './snooze';
 import type { TodoItem } from './todos';
 import type { ListPicksKeys } from './useListPicks';
 import type { Bay, Lane, ProjectSummary, Session } from './types';
@@ -211,6 +211,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
   const toTerminal = chordPressed(menus.CHORDS.terminal ?? '', e);
   const mergeDone = chordPressed(menus.CHORDS.mergeDone ?? '', e);
+  const autoSnoozeKey = chordPressed(menus.CHORDS.snooze ?? '', e);
   const toView = viewOfKey(e, VIEWS);
   // ⌘= and ⌘- zoom the window and ⌘0 puts it back, as in VS Code, from any field or sheet. The
   // canvas has them for its own zoom wherever its keys work: not in a field or the panel beside it.
@@ -251,7 +252,7 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
   // A text field, a todo's title or description say, keeps its keys but for the window's own ⌘
   // ones, ⌃-, ⌃`, a view's ⌃ and digit, and Sessions' box for the list's chords and the session's
   // ⌘E, ⇧⌘E and ⇧⌘M.
-  if (inField(document.activeElement, searchRef.current) && !(inBox && listChord(e)) && !prMaxKey && !findKey && !historyChord(e) && !toTerminal && !toView && !fieldDigit && !(mergeDone && view === 'sessions') && !(mod && (key === 'k' || key === 'p' || e.key === ',' || (((e.code === 'BracketRight' || e.code === 'BracketLeft') && (view === 'sessions' || view === 'prs' || view === 'todo' || view === 'kanban')) || (key === 'e' && view === 'sessions'))))) return;
+  if (inField(document.activeElement, searchRef.current) && !(inBox && listChord(e)) && !prMaxKey && !findKey && !historyChord(e) && !toTerminal && !toView && !fieldDigit && !((mergeDone || autoSnoozeKey) && view === 'sessions') && !(mod && (key === 'k' || key === 'p' || e.key === ',' || (((e.code === 'BracketRight' || e.code === 'BracketLeft') && (view === 'sessions' || view === 'prs' || view === 'todo' || view === 'kanban')) || (key === 'e' && view === 'sessions'))))) return;
   if (mod && e.key === ',') {
     e.preventDefault();
     openSettings();
@@ -311,6 +312,23 @@ export function onMainKey<V extends string>(e: KeyboardEvent, keys: MainKeys<V>)
     const act = actionsRef.current.session(selected.lane, selected.session, 'session').mergeDone;
     if (act) act.run();
     else say('Nothing to merge: Merge and done… is for a PR’s primary session once the PR is ready to merge.');
+    return;
+  }
+  // ⇧⌘H auto-snoozes the selected session(s) or PR(s) (menus.ts `CHORDS.snooze`), in any view
+  // and from Sessions' box, as ⇧⌘E marks done there. A PR panel (PrStrip.tsx) takes it first.
+  if (!e.defaultPrevented && autoSnoozeKey) {
+    e.preventDefault();
+    if (picking) {
+      const acts = listPicks?.actions();
+      const act = acts && 'snooze' in acts ? autoSnoozeIn(acts.snooze) : null;
+      if (act) act.run();
+      else say('None of them can be snoozed.');
+      return;
+    }
+    if (selected?.kind !== 'agent') return;
+    const act = autoSnoozeIn(actionsRef.current.session(selected.lane, selected.session, 'session').snooze);
+    if (act) act.run();
+    else say('It can’t be snoozed.');
     return;
   }
   // The queue's keys in Sessions (queue.ts `QUEUE_CHORDS`), from the panel's box too: ⌘] or

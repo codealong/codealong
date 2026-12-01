@@ -155,11 +155,13 @@ calls! {
     }
 
     /// Snoozes sessions until `until` (ms since the epoch), or wakes them with none, each on the
-    /// device it's on; with `room`, until each one's account has room again, `until` at the
-    /// latest. Returns the time of the board that shows it once every device has answered: one
-    /// that didn't snooze its sessions is the error.
-    fn snooze_sessions(c, keys: Vec<String>, until: Option<i64>, room: Option<bool>) -> Result<Option<i64>, String> {
-        actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_SNOOZE, keys, actions::params::Snooze { keys: Vec::new(), until, room: room.unwrap_or(false) }).map(|v| v.and_then(shown_at))
+    /// device it's on; with `wake` (or legacy `room`), wakes early when that event happens,
+    /// `until` at the latest. Returns the time of the board that shows it once every device has
+    /// answered: one that didn't snooze its sessions is the error.
+    fn snooze_sessions(c, keys: Vec<String>, until: Option<i64>, room: Option<bool>, wake: Option<crate::model::SnoozeWake>) -> Result<Option<i64>, String> {
+        let wake = wake.or_else(|| room.unwrap_or(false).then_some(crate::model::SnoozeWake::Room));
+        let room = wake == Some(crate::model::SnoozeWake::Room);
+        actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_SNOOZE, keys, actions::params::Snooze { keys: Vec::new(), until, room, wake }).map(|v| v.and_then(shown_at))
     }
 
     /// Sets sessions that need you aside until their side conversations answer, each on the device
@@ -191,9 +193,10 @@ calls! {
         actions::run_keys_heard(&c.engine, &c.peers, api::SESSION_OWN, keys, actions::params::Own { keys: Vec::new() }).map(|v| v.and_then(shown_at))
     }
 
-    /// Snoozes your review of PRs (`owner/name#number`) until `until`, or wakes them with none.
-    fn snooze_reviews(c, keys: Vec<String>, until: Option<i64>) -> Result<Option<i64>, String> {
-        Ok(c.engine.snooze_reviews(keys, until))
+    /// Snoozes your review of PRs (`owner/name#number`) until `until`, or wakes them with none;
+    /// with `wake`, wakes early when that event happens, `until` at the latest.
+    fn snooze_reviews(c, keys: Vec<String>, until: Option<i64>, wake: Option<crate::model::SnoozeWake>) -> Result<Option<i64>, String> {
+        Ok(c.engine.snooze_reviews(keys, until, wake))
     }
 
     /// Turns telling a PR's primary session what happens on it on or off for the PR

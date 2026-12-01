@@ -40,7 +40,7 @@ import { nameShown } from './harness';
 import { heldForAgent } from './prStatus';
 import { queueKinds, WAITS, type Waits } from './queue';
 import { byRaise, needOf, relaned, sessionHeadline, stuckMidTurn, unreadable } from './lanes';
-import type { Answers, BarFeed, BarItem, BarRecent, BarSnoozed, Board, Label, Lane, LastReview, LogoStatus, MergeOp, PrItem, QueuedMessage, ResumeIn, Reviewed, Sent, Session, Status, TodoQueue, TranscriptItem, Verdict } from './types';
+import type { Answers, BarFeed, BarItem, BarRecent, BarSnoozed, Board, Label, Lane, LastReview, LogoStatus, MergeOp, PrItem, QueuedMessage, ResumeIn, Reviewed, Sent, Session, SnoozeWake, Status, TodoQueue, TranscriptItem, Verdict } from './types';
 
 /** A message the board shows no sign of this long after it went stops showing its session as
  *  working; if the session isn't working either, the thread says it may not have reached it. */
@@ -70,7 +70,7 @@ export type Change =
   /** Snoozed until then, or woken now with null. `picked` by Pick a time… (ui/SnoozeDialog.tsx),
    *  which the window it was asked from waits on (`snoozedFrom`); `room` until their accounts
    *  have room, `until` the latest. */
-  | { kind: 'snooze'; keys: string[]; until: number | null; picked?: boolean; room?: boolean }
+  | { kind: 'snooze'; keys: string[]; until: number | null; picked?: boolean; room?: boolean; wake?: SnoozeWake }
   /** Set aside until their side conversations answer: out of Needs you, with what's working. */
   | { kind: 'aside'; keys: string[] }
   /** Quieted, or made heard again with false: a quiet one's finished turn is idle. */
@@ -81,7 +81,7 @@ export type Change =
   | { kind: 'label'; keys: string[]; add: Label[]; remove: string[] }
   /** Your review of these PRs (by PR key) snoozed until then, or woken now with null; `picked`
    *  as a session's snooze is. */
-  | { kind: 'review-snooze'; keys: string[]; until: number | null; picked?: boolean }
+  | { kind: 'review-snooze'; keys: string[]; until: number | null; picked?: boolean; wake?: SnoozeWake }
   /** A PR (by its key) merged: merged from when it was made, and waiting on no review. */
   | { kind: 'pr-merge'; key: string }
   /** Todos (by id) that left what waits on you: marked done, snoozed, or a session started on
@@ -251,11 +251,13 @@ export function sessionAhead(s: Session, changes: Ahead[] | undefined): Session 
     }
     else if (c.kind === 'snooze' && !out.archived) {
       if (c.until != null) {
-        if (out.snoozedUntil !== c.until || !!out.snoozedForRoom !== !!c.room) out = { ...out, snoozedUntil: c.until, snoozedForRoom: c.room || undefined, raised: undefined };
+        const wake = c.wake ?? (c.room ? 'room' : undefined);
+        const room = !!(c.room || wake === 'room');
+        if (out.snoozedUntil !== c.until || !!out.snoozedForRoom !== room || out.snoozedWake !== wake) out = { ...out, snoozedUntil: c.until, snoozedForRoom: room || undefined, snoozedWake: wake, raised: undefined };
       } else if (out.snoozedUntil) {
         // Woken, one with nothing to show for itself is Your turn (board.rs, `apply_snooze`).
         const back = out.status === 'idle' || out.status === 'stopped';
-        out = { ...out, snoozedUntil: undefined, snoozedForRoom: undefined, ...(back ? { status: 'unread' as const, statusSince: a.at } : {}) };
+        out = { ...out, snoozedUntil: undefined, snoozedForRoom: undefined, snoozedWake: undefined, ...(back ? { status: 'unread' as const, statusSince: a.at } : {}) };
       }
     }
     // Set aside, one that needs you waits on its side conversation first (board.rs `apply_aside`).
@@ -327,12 +329,12 @@ export function logoOf(lanes: Lane[], prs: PrItem[], kinds: readonly Waits[] = W
   return LOGO_RANK[best];
 }
 
-/** The last snooze or wake of each review this window's changes snooze or wake: a time, or null
- *  to wake. */
-function reviewSnoozes(changes: Ahead[]): Map<string, number | null> {
-  const until = new Map<string, number | null>();
-  for (const a of changes) if (a.change.kind === 'review-snooze') for (const k of a.change.keys) until.set(k, a.change.until);
-  return until;
+/** The last snooze or wake of each review this window's changes snooze or wake: a time and
+ *  optional wakeup event, or null to wake. */
+function reviewSnoozes(changes: Ahead[]): Map<string, { until: number | null; wake?: SnoozeWake }> {
+  const out = new Map<string, { until: number | null; wake?: SnoozeWake }>();
+  for (const a of changes) if (a.change.kind === 'review-snooze') for (const k of a.change.keys) out.set(k, { until: a.change.until, wake: a.change.wake });
+  return out;
 }
 
 /** The PRs this window's changes review, by PR key, each with the review as it shows: the commit
@@ -371,8 +373,10 @@ export function prsAhead(prs: PrItem[], changes: Ahead[]): PrItem[] {
     // `on_approved`, is a moment later).
     if (review && !p.mine && !((next.lastReview?.at ?? -Infinity) >= review.at)) next = { ...next, lastReview: { state: review.state, commit: review.commit ?? next.headOid ?? null, at: review.at } };
     if (until.has(p.key) && (next.reviewRequested || next.waitsToMerge) && next.state !== 'merged' && next.state !== 'closed') {
-      const snooze = until.get(p.key) ?? null;
-      if ((next.snoozedUntil ?? null) !== snooze) next = { ...next, snoozedUntil: snooze };
+      const s = until.get(p.key);
+      const snooze = s?.until ?? null;
+      const wake = snooze != null ? s?.wake : undefined;
+      if ((next.snoozedUntil ?? null) !== snooze || next.snoozedWake !== wake) next = { ...next, snoozedUntil: snooze, snoozedWake: wake };
     }
     if (next !== p) changed = true;
     return next;
@@ -432,7 +436,7 @@ function barReviews(feed: BarFeed, changes: Ahead[]): BarFeed {
   const done = reviewed(changes);
   if (until.size === 0 && merged.size === 0 && done.size === 0) return feed;
   // A review given takes a review away, not a merge of yours that waits (a comment on it).
-  const reviews = feed.reviews.filter((r) => until.get(r.key) == null && !merged.has(r.key) && !(done.has(r.key) && !r.merge));
+  const reviews = feed.reviews.filter((r) => until.get(r.key)?.until == null && !merged.has(r.key) && !(done.has(r.key) && !r.merge));
   if (reviews.length === feed.reviews.length) return feed;
   return { ...feed, reviews, logoStatus: logoOfBar(feed.items, reviews.length > 0) };
 }
@@ -865,11 +869,13 @@ export function asideAhead(keys: string[]): Promise<void> {
 
 /** Snoozes sessions until `until`, or wakes them now with null, in every window at once; with
  *  `room`, until their accounts have room, `until` at the latest. */
-export function snoozeAhead(keys: string[], until: number | null, picked = false, room = false): Promise<void> {
+export function snoozeAhead(keys: string[], until: number | null, picked = false, room = false, wake?: SnoozeWake): Promise<void> {
   if (keys.length === 0) return Promise.resolve();
-  const a = made({ kind: 'snooze', keys, until, ...(picked && { picked }), ...(room && { room }) });
+  const wakeOn = wake ?? (room ? 'room' : undefined);
+  const forRoom = room || wakeOn === 'room';
+  const a = made({ kind: 'snooze', keys, until, ...(picked && { picked }), ...(forRoom && { room: true }), ...(wakeOn && { wake: wakeOn }) });
   put(a, true);
-  return snoozeSessions(keys, until, room).then(
+  return snoozeSessions(keys, until, forRoom, wakeOn).then(
     (shownAt) => answered(a.id, shownAt),
     (e: unknown) => {
       drop(a.id, true);
@@ -979,11 +985,11 @@ export function snoozedFrom(keys: string[], reviews: boolean, heard: () => void,
 
 /** Snoozes your review of PRs (by PR key) until `until`, or wakes them now with null, in every
  *  window at once. */
-export function snoozeReviewsAhead(keys: string[], until: number | null, picked = false): Promise<void> {
+export function snoozeReviewsAhead(keys: string[], until: number | null, picked = false, wake?: SnoozeWake): Promise<void> {
   if (keys.length === 0) return Promise.resolve();
-  const a = made({ kind: 'review-snooze', keys, until, ...(picked && { picked }) });
+  const a = made({ kind: 'review-snooze', keys, until, ...(picked && { picked }), ...(wake && { wake }) });
   put(a, true);
-  return snoozeReviews(keys, until).then(
+  return snoozeReviews(keys, until, wake).then(
     (shownAt) => answered(a.id, shownAt),
     (e: unknown) => {
       drop(a.id, true);

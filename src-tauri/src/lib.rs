@@ -31,6 +31,7 @@ mod agentmove;
 mod artifacts;
 mod attachments;
 mod autoreview;
+mod autosnooze;
 mod bar;
 mod began;
 mod barfeed;

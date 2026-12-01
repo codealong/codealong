@@ -1030,11 +1030,11 @@ enum PrCmd {
     },
 }
 
-/// When a snooze ends (snoozewhen.rs), or Wake now.
+/// When a snooze ends (snoozewhen.rs), `auto` (the default when omitted), or Wake now.
 #[derive(Args, Debug)]
 struct SnoozeWhen {
-    /// When it comes back, in a word or a few: 30m, 2h, 5pm, tomorrow, tomorrow 2pm, fri 17:00, next week, 2026-11-03 15:00.
-    #[arg(required_unless_present = "wake", conflicts_with = "wake")]
+    /// When it comes back, in a word or a few: auto (default), 30m, 2h, 5pm, tomorrow, tomorrow 2pm, fri 17:00, next week, 2026-11-03 15:00.
+    #[arg(conflicts_with = "wake")]
     when: Vec<String>,
     /// Wake it now, ending its snooze.
     #[arg(long)]
@@ -1042,7 +1042,12 @@ struct SnoozeWhen {
 }
 
 impl SnoozeWhen {
-    /// When the snooze ends, or none for --wake.
+    /// Whether this asks for auto-snooze (no time given, or `auto`).
+    fn is_auto(&self) -> bool {
+        !self.wake && (self.when.is_empty() || self.when.join(" ").trim().eq_ignore_ascii_case("auto"))
+    }
+
+    /// When the snooze ends, or none for --wake. Callers handle `is_auto()` first.
     fn until(&self) -> Result<Option<i64>> {
         if self.wake {
             return Ok(None);
@@ -2283,7 +2288,9 @@ mod tests {
         assert!(matches!(raise(&["abc", "--note", "the deploy waits on it"]), Ok(Cmd::Session { cmd: SessionCmd::Raise(RaiseArgs { ref key, ref note, lower: false }) }) if key == "abc" && note.as_deref() == Some("the deploy waits on it")));
         assert!(matches!(raise(&["abc", "--lower"]), Ok(Cmd::Session { cmd: SessionCmd::Raise(RaiseArgs { lower: true, note: None, .. }) })));
         assert!(raise(&["abc", "--lower", "--note", "x"]).is_err());
-        assert!(Cli::try_parse_from(["codealong", "session", "snooze", "abc"]).is_err());
+        // Without a time, or with `auto`, it asks for auto-snooze; --wake conflicts with a time.
+        assert!(matches!(Cli::try_parse_from(["codealong", "session", "snooze", "abc"]).unwrap().cmd, Cmd::Session { cmd: SessionCmd::Snooze { ref when, .. } } if when.is_auto()));
+        assert!(matches!(Cli::try_parse_from(["codealong", "session", "snooze", "abc", "auto"]).unwrap().cmd, Cmd::Session { cmd: SessionCmd::Snooze { ref when, .. } } if when.is_auto()));
         assert!(Cli::try_parse_from(["codealong", "session", "snooze", "abc", "5pm", "--wake"]).is_err());
         let cli = Cli::try_parse_from(["codealong", "pr", "snooze", "northwind/app#12", "30m"]).unwrap();
         let Cmd::Pr { cmd: PrCmd::Snooze { pr, when } } = cli.cmd else { panic!() };

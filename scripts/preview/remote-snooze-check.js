@@ -74,7 +74,7 @@
     })
     .then(function () {
       var b = hotkey('Snooze');
-      check('the strip offers Snooze for it', !!b && !b.disabled && /^Snooze: it waits apart/.test(b.title), b ? b.title + ' disabled=' + b.disabled : 'no button');
+      check('the strip offers Snooze for it', !!b && !b.disabled && /^(Auto snooze:|Snooze: it waits apart)/.test(b.title), b ? b.title + ' disabled=' + b.disabled : 'no button');
       key({ key: '1', code: 'Digit1', metaKey: true, ctrlKey: true });
       return until(function () { return asked().length === 1; }, 3000, '⌃⌘1 asking the engine').then(function () { return wait(300); });
     })

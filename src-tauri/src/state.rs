@@ -170,6 +170,17 @@ pub struct Snooze {
     /// that stopped it is over (`board::room_back`), `until` being the latest.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub room: bool,
+    /// Event that wakes this snooze early before `until` (`SnoozeWake`). Kept alongside `room` so
+    /// older state.json files with only `room: true` read cleanly via `wake_on`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake: Option<crate::model::SnoozeWake>,
+}
+
+impl Snooze {
+    /// What wakes this snooze early before `until`, whether kept in `wake` or the legacy `room`.
+    pub fn wake_on(&self) -> Option<crate::model::SnoozeWake> {
+        self.wake.or(self.room.then_some(crate::model::SnoozeWake::Room))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -240,16 +251,14 @@ impl SeenState {
     }
 
     /// Snoozes a session until `until`, in place of any snooze it had.
+    #[cfg(test)]
     pub fn snooze(&mut self, key: &str, at: i64, until: i64) {
-        snooze_in(&mut self.snoozed, key, at, until);
+        self.snooze_with_wake(key, at, until, None);
     }
 
-    /// Snoozes a session until its account has room again, `until` at the latest (`Snooze::room`).
-    pub fn snooze_for_room(&mut self, key: &str, at: i64, until: i64) {
-        snooze_in(&mut self.snoozed, key, at, until);
-        if let Some(z) = self.snoozed.iter_mut().find(|z| z.key == key) {
-            z.room = true;
-        }
+    /// Snoozes a session until `until`, waking early if `wake` occurs.
+    pub fn snooze_with_wake(&mut self, key: &str, at: i64, until: i64, wake: Option<crate::model::SnoozeWake>) {
+        snooze_in(&mut self.snoozed, key, at, until, wake);
     }
 
     /// Ends a session's snooze now, as if its time had come: it comes back to the bar.
@@ -412,8 +421,14 @@ impl SeenState {
     }
 
     /// Snoozes your review of a PR until `until`, in place of any snooze it had.
+    #[cfg(test)]
     pub fn snooze_review(&mut self, key: &str, at: i64, until: i64) {
-        snooze_in(&mut self.review_snoozes, key, at, until);
+        self.snooze_review_with_wake(key, at, until, None);
+    }
+
+    /// Snoozes a PR review or merge wait until `until`, waking early if `wake` occurs.
+    pub fn snooze_review_with_wake(&mut self, key: &str, at: i64, until: i64, wake: Option<crate::model::SnoozeWake>) {
+        snooze_in(&mut self.review_snoozes, key, at, until, wake);
     }
 
     /// Ends a review's snooze now: the PR waits on your review again.
@@ -542,9 +557,10 @@ pub fn known_accounts() -> Vec<String> {
     SeenState::load().map(|s| s.known_accounts).unwrap_or_default()
 }
 
-fn snooze_in(list: &mut Vec<Snooze>, key: &str, at: i64, until: i64) {
+fn snooze_in(list: &mut Vec<Snooze>, key: &str, at: i64, until: i64, wake: Option<crate::model::SnoozeWake>) {
     list.retain(|z| z.key != key);
-    list.push(Snooze { key: key.to_string(), at, until, room: false });
+    let room = wake == Some(crate::model::SnoozeWake::Room);
+    list.push(Snooze { key: key.to_string(), at, until, room, wake });
 }
 
 /// A snooze woken stays, ended now, as one whose time has passed does.
@@ -715,7 +731,7 @@ mod tests {
         let mut s = SeenState::default();
         s.snooze("claude:claude:a", 10, 100);
         s.snooze("claude:claude:a", 20, 200);
-        assert_eq!(s.snoozed, vec![Snooze { key: "claude:claude:a".into(), at: 20, until: 200, room: false }]);
+        assert_eq!(s.snoozed, vec![Snooze { key: "claude:claude:a".into(), at: 20, until: 200, room: false , wake: None}]);
         s.wake("claude:claude:a", 50);
         assert_eq!(s.snooze_of("claude:claude:a").map(|z| (z.at, z.until)), Some((20, 50)));
         // A snooze whose time has passed stays as it ended.
@@ -772,7 +788,7 @@ mod tests {
         s.snooze("claude:claude:a", 10, 100);
         s.snooze_review("o/r#12", 10, 100);
         s.snooze_review("o/r#12", 20, 300);
-        assert_eq!(s.review_snoozes, vec![Snooze { key: "o/r#12".into(), at: 20, until: 300, room: false }]);
+        assert_eq!(s.review_snoozes, vec![Snooze { key: "o/r#12".into(), at: 20, until: 300, room: false , wake: None}]);
         assert_eq!(s.snoozed.len(), 1);
         s.wake_review("o/r#12", 50);
         assert_eq!(s.review_snoozes[0].until, 50);

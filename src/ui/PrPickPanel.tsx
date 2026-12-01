@@ -4,11 +4,11 @@
 // and Snooze the ones that ask for your review, and each says how many where that's fewer than
 // all.
 
-import { below, showContextMenu } from '../contextMenu';
-import { KEYS, type PrsActions } from '../menus';
+import { chordSigns, KEYS, type PrsActions } from '../menus';
 import { PickKeys, PickList, PickPanel, PickRow } from './PickPanel';
 import { PrGlyph, prIsOpen, type PrRowItem } from './PrsView';
-import { Hotkey, snoozeKeys, snoozeRange } from './SessionPanel';
+import { AUTO_SNOOZE_CHORD, autoSnoozeIn } from '../snooze';
+import { Hotkey, SplitHotkey, snoozeKeys } from './SessionPanel';
 
 interface PrPickPanelProps {
   /** The PRs picked, in the list's order. */
@@ -38,13 +38,23 @@ export function PrPickPanel({ items, actions, onShow, onLeaveOut, onMoreMenu }: 
       actions={
         <PickKeys>
           <Hotkey label={`Approve${some('approve')}`} title={approve ? `${approve.label}, as you` : 'They’re yours or closed: GitHub doesn’t let you approve your own'} run={approve && (() => approve.run())} />
-          {/* A menu that didn't pop up leaves nothing half done, and the snooze keys beside it still work. */}
-          <Hotkey
-            label={`Snooze${some('snooze')}`}
-            keys={snoozeRange()}
-            title={snooze ? `${snooze.label}: they're out of Review requested and off the floating bar until their time comes. ${snoozeKeys(snooze)}` : 'None of them asks for your review'}
-            run={snooze && ((el) => void showContextMenu(snooze.items, below(el)).catch(() => {}))}
-          />
+          {/* Primary click auto-snoozes each selected PR; chevron opens shared times. */}
+          {(() => {
+            const auto = autoSnoozeIn(snooze);
+            return auto && snooze ? (
+              <SplitHotkey
+                label={`Snooze${some('snooze')}`}
+                hint="auto"
+                keys={chordSigns(AUTO_SNOOZE_CHORD)}
+                title={`Auto snooze: each PR snoozes for its own best duration (${chordSigns(AUTO_SNOOZE_CHORD)})`}
+                menuTitle={`More snooze times. ${snoozeKeys(snooze)}`}
+                run={() => auto.run()}
+                menu={snooze.items}
+              />
+            ) : (
+              <Hotkey label={`Snooze${some('snooze')}`} keys={chordSigns(AUTO_SNOOZE_CHORD)} title="None of them asks for your review" run={undefined} />
+            );
+          })()}
           <Hotkey label="Open" keys="⌘O" title={github?.label ?? 'Open on GitHub'} run={github && (() => github.run())} />
           <Hotkey label={pin?.label.startsWith('Unpin') ? 'Unpin' : 'Pin'} keys={KEYS.pin} title={pin?.label ?? 'Pin'} run={pin && (() => pin.run())} />
         </PickKeys>

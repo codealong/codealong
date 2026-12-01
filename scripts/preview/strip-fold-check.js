@@ -13,12 +13,12 @@
 
   var strip = function () { return q('.ca-sessinsp .ca-reply-queue.has-keys, .ca-waiting .ca-reply-queue.has-keys'); };
   var shows = function (el) { return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'; };
-  var label = function (b) { return (q(':scope > span', b) || {}).textContent || ''; };
+  var label = function (b) { return (q('span:not(.ca-hotkey-hint)', b) || q(':scope > span', b) || {}).textContent || ''; };
   var wide = function (el) { return el.getBoundingClientRect().width; };
 
   // How the strip stands at its width: what's wrong with it, or null.
   var standing = function (s) {
-    var actions = all('.ca-hotkey.is-foldable', s);
+    var actions = all('.ca-hotkeys > .is-foldable', s);
     var more = q('.ca-hotkey.is-more', s);
     var folded = actions.filter(function (b) { return b.classList.contains('is-folded'); });
     var shown = all('.ca-hotkeys > *', s).filter(shows);
@@ -57,7 +57,7 @@
         s.style.width = widths[i] + 'px';
         await wait(120);
         wrong = standing(s);
-        var n = all('.ca-hotkey.is-folded.is-foldable', s).length;
+        var n = all('.ca-hotkeys > .is-folded.is-foldable', s).length;
         most = Math.max(most, n);
         if (!n) none = true;
         if (wrong) check('at ' + widths[i] + 'px the strip is one line, what it hasn’t room for in ⋯', false, wrong);
@@ -67,7 +67,7 @@
       // Narrow enough for some to go into ⋯, and its menu has just those.
       s.style.width = '340px';
       await wait(120);
-      var folded = all('.ca-hotkey.is-folded.is-foldable', s);
+      var folded = all('.ca-hotkeys > .is-folded.is-foldable', s);
       var more = q('.ca-hotkey.is-more', s);
       check('⋯ says what’s in it', more.title === 'More: ' + folded.map(label).join(', '), more.title);
       var before = menus();

@@ -2193,7 +2193,8 @@ fn open(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// Snoozes sessions (`keys`) until `until` (ms since the epoch), or wakes them with none.
 fn snooze(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Snooze = c.read()?;
-    Ok(shown_at(c, engine.snooze(p.keys, p.until, p.room)))
+    let wake = p.wake_on();
+    Ok(shown_at(c, engine.snooze(p.keys, p.until, wake)))
 }
 
 /// A PR's description, reviews, comments and changed files, as this device's `gh` reads them.
@@ -2272,7 +2273,8 @@ fn aside(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// Snoozes your review of PRs (`keys`, `owner/name#number`) until `until`, or wakes it.
 fn pr_snooze(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Snooze = c.read()?;
-    Ok(shown_at(c, engine.snooze_reviews(p.keys, p.until)))
+    let wake = p.wake_on();
+    Ok(shown_at(c, engine.snooze_reviews(p.keys, p.until, wake)))
 }
 
 /// Keeps an image another device will send a session or start one with, as a paste into the

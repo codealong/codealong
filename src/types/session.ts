@@ -246,6 +246,9 @@ export interface Session {
   /** Snoozed until its account has room again (board::room_back): back sooner than
    *  `snoozedUntil`, the latest, once the usage limit that stopped it is over. */
   snoozedForRoom?: boolean;
+  /** Event that wakes the snooze early before `snoozedUntil` (`SnoozeWake`), when snoozed until an
+   *  event: room back, pending CI finishing, PR activity, or the running turn ending. */
+  snoozedWake?: SnoozeWake;
   /** Quieted from Codealong: a turn it ends is idle rather than Your turn, so it waits on you
    *  only when it needs you (board::apply_quiet), until you make it heard again. Missing from
    *  older Macs, whose statuses say nothing of it. */
@@ -468,7 +471,15 @@ export interface SessionInsight {
   /** That `waitsUntil` is Jev's read under an agent's tag that didn't say how the reply ends:
    *  the agent in `by` didn't read it (insights.rs `merged`). */
   waitsByJev?: boolean;
+  /** How long auto-snooze should snooze this session (`insights.rs` `SNOOZE_FOR`): one of `15m`,
+   *  `30m`, `1h`, `3h`, `evening`, `tomorrow`, `week`. */
+  snoozeFor?: '15m' | '30m' | '1h' | '3h' | 'evening' | 'tomorrow' | 'week';
+  /** Probability of `snoozeFor` from the decision model (0 to 1). */
+  snoozeForP?: number;
 }
+
+/** Event that wakes a snooze early before `snoozedUntil` (peer model.rs `SnoozeWake`). */
+export type SnoozeWake = 'room' | 'checks-done' | 'pr-activity' | 'turn-done';
 
 /** How a reply can leave things with you: it asks you something, can't go on until you do
  *  something, offers more, hands you a next step, waits on what it started, or only reports. */

@@ -50,14 +50,14 @@
     try {
       var snooze = await until(button, 20000, 'the limit banner’s snooze');
       check('it offers a snooze until its account has room', snooze.textContent === 'Snooze until it has room', snooze.textContent);
-      check('which says what frees it, the lift the latest, and its key', /^It leaves what waits on you until its account has room again: once credits are bought, its spend limit is raised or a reset is used, and when the limit lifts, .*, at the latest \((⌃⌘|Ctrl\+Alt\+)8\)$/.test(snooze.title), snooze.title);
+      check('which says what frees it, the lift the latest, and its key', /^It leaves what waits on you until its account has room again: once credits are bought, its spend limit is raised or a reset is used, and when the limit lifts, .*, at the latest \((⇧⌘|Ctrl\+Shift\+)H\)$/.test(snooze.title), snooze.title);
       var more = q('.ca-sessinsp-head [aria-label="More"]');
       if (more) {
         var n = menus();
         more.click();
         await until(function () { return menus() > n; }, 3000, 'its menu');
         var labels = menuLabels();
-        check('its Snooze menu offers it first', labels.indexOf('Snooze › Until it has room') >= 0 || labels.indexOf('Until it has room') >= 0, labels.join(' | '));
+        check('its Snooze menu offers it first', labels.indexOf('Snooze › Auto · Until it has room') >= 0 || labels.indexOf('Auto · Until it has room') >= 0, labels.join(' | '));
         key(document.body, { key: 'Escape' });
       } else {
         note('no ⋯ button in the peek to read its menu from');
