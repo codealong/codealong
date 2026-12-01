@@ -176,11 +176,19 @@ function Patch({ path, text, words, seek, view, onLine }: { path: string; text: 
   const split = view.layout === 'split';
   // Split, a selection keeps to the side it begins on (PrFiles.css), so what's copied is that
   // side's code rather than both sides' lines in turn. It's an attribute on the box, which React
-  // leaves alone when the diff renders again.
+  // leaves alone when the diff renders again. A press on the other side lets go of what was
+  // selected first: the lines go one side then the other, so a selection on one side spans the
+  // other's in between, and a press inside a selection drags it rather than beginning a new one.
+  // A right-click changes nothing.
   const from = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     const half = e.target instanceof Element ? e.target.closest('.ca-patch-half') : null;
-    if (half) e.currentTarget.dataset.from = half.previousElementSibling ? 'after' : 'before';
-    else delete e.currentTarget.dataset.from;
+    const side = half ? (half.previousElementSibling ? 'after' : 'before') : undefined;
+    const el = e.currentTarget;
+    if (side === el.dataset.from) return;
+    window.getSelection()?.removeAllRanges();
+    if (side) el.dataset.from = side;
+    else delete el.dataset.from;
   };
   return (
     <>
