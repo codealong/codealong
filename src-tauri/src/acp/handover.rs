@@ -52,6 +52,9 @@ struct HandedSession {
     tool: Option<String>,
     error: Option<String>,
     options: Value,
+    /// None from a server before it was written down.
+    #[serde(default)]
+    unset_model: Option<String>,
     remembered: bool,
     cut_off: Option<i64>,
 }
@@ -232,6 +235,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     tool: h.tool.clone(),
                     error: h.error.clone(),
                     options: h.options.clone(),
+                    unset_model: h.unset_model.clone(),
                     remembered: h.remembered,
                     cut_off: h.cut_off,
                 });
@@ -335,6 +339,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 tool: s.tool,
                                 error: s.error,
                                 options: s.options,
+                                unset_model: s.unset_model,
                                 remembered: s.remembered,
                                 cut_off: None,
                             },
@@ -363,6 +368,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 tool: None,
                                 error: s.error,
                                 options: s.options,
+                                unset_model: s.unset_model,
                                 remembered: s.remembered,
                                 cut_off: Some(s.since),
                             },
@@ -393,6 +399,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             tool: s.tool,
                             error: s.error,
                             options: s.options,
+                            unset_model: s.unset_model,
                             remembered: s.remembered,
                             cut_off: s.cut_off,
                         },
