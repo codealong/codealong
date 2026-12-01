@@ -1325,9 +1325,9 @@ impl Engine {
                     batch.extend(self.on_dropped(std::mem::take(&mut dropped)));
                     if !batch.is_empty() {
                         let n = batch.len();
-                        let busiest = perf::busiest(&batch);
+                        let at = perf::batch_at(&batch);
                         self.apply_fs(batch);
-                        self.perf.fs(n, t.elapsed(), busiest);
+                        self.perf.fs(n, t.elapsed(), at);
                     }
                 }
             }

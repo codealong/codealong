@@ -169,6 +169,47 @@ pub fn probe(post: impl FnOnce(Probe) -> bool, stuck_after: Duration, hung_after
     rx.recv().ok()
 }
 
+/// The main thread's spells in a loop of AppKit's own, a right-click menu's: the menu runs that
+/// loop on the main thread until it closes, and a probe posted meanwhile waits that long, which
+/// is the menu being open, not the main thread stuck. Until 2026-12-01 such waits were logged as
+/// lags and sampled as stalls: on 11-30, most of the main thread's lags of a second or more, and
+/// three of the day's seven samples, were menus held open.
+pub struct Modal {
+    open: AtomicBool,
+    opened: AtomicU64,
+}
+
+impl Modal {
+    pub const fn new() -> Modal {
+        Modal { open: AtomicBool::new(false), opened: AtomicU64::new(0) }
+    }
+
+    /// Runs `spell` (the menu's loop, on the main thread) as one of these spells.
+    pub fn run<T>(&self, spell: impl FnOnce() -> T) -> T {
+        struct Closed<'a>(&'a AtomicBool);
+        impl Drop for Closed<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        self.opened.fetch_add(1, Ordering::AcqRel);
+        self.open.store(true, Ordering::Release);
+        let _closed = Closed(&self.open);
+        spell()
+    }
+
+    /// A mark to ask `since` about, taken before a probe is posted.
+    pub fn mark(&self) -> u64 {
+        self.opened.load(Ordering::Acquire)
+    }
+
+    /// Whether a spell was on at any moment after `mark` was taken: one still on, or one that
+    /// began since.
+    pub fn since(&self, mark: u64) -> bool {
+        self.open.load(Ordering::Acquire) || self.opened.load(Ordering::Acquire) != mark
+    }
+}
+
 /// Where samples of a stuck main thread go.
 pub fn stalls_dir() -> PathBuf {
     crate::config::logs_dir().join("stalls")
@@ -306,14 +347,14 @@ pub struct Counters {
 }
 
 impl Counters {
-    /// A file-watcher batch: how many paths, how long they took, and for a big one where they
-    /// were (`busiest`).
-    pub fn fs(&mut self, paths: usize, took: Duration, busiest: Option<String>) {
+    /// A file-watcher batch: how many paths, how long they took, and for a big or a small one
+    /// where they were (`batch_at`).
+    pub fn fs(&mut self, paths: usize, took: Duration, at: Option<String>) {
         self.fs_batches += 1;
         self.fs_paths += paths as u32;
         self.fs_ms += took.as_millis();
         if took >= LAG_FLOOR {
-            let at = busiest.map(|b| format!(", most in {b}")).unwrap_or_default();
+            let at = at.unwrap_or_default();
             log(&format!("fs batch: {paths} paths, {} ms{at}", took.as_millis()));
         }
     }
@@ -414,13 +455,28 @@ fn date() -> String {
 /// A batch this big says where its paths were.
 const BIG_BATCH: usize = 1000;
 
-/// For a big batch of changed paths, the folders most of them were in (three levels under the
-/// home folder, four elsewhere), with counts: what a build or an install was writing to.
-pub fn busiest(paths: &[PathBuf]) -> Option<String> {
-    if !enabled() || paths.len() < BIG_BATCH {
+/// A batch this small names its paths: when one is slow, which few files held the engine's
+/// thread. On 2026-11-30 three batches of two paths held it 4.4 to 5.1 s at a load of 7, and
+/// nothing said which.
+const FEW_PATHS: usize = 3;
+
+/// Where a batch of changed paths was, for its line in the log when it's slow (said only then):
+/// a small batch's paths by name, and for a big one the folders most of them were in (three
+/// levels under the home folder, four elsewhere), with counts: what a build or an install was
+/// writing to.
+pub fn batch_at(paths: &[PathBuf]) -> Option<String> {
+    if !enabled() {
         return None;
     }
-    Some(busiest_in(paths, &home()))
+    batch_at_in(paths, &home())
+}
+
+fn batch_at_in(paths: &[PathBuf], home: &std::path::Path) -> Option<String> {
+    if paths.len() <= FEW_PATHS {
+        let named: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+        return Some(format!(", in {}", named.join(", ")));
+    }
+    (paths.len() >= BIG_BATCH).then(|| format!(", most in {}", busiest_in(paths, home)))
 }
 
 fn busiest_in(paths: &[PathBuf], home: &std::path::Path) -> String {
@@ -593,5 +649,47 @@ Total number in stack (recursive counted multiple, when >=5):
         // Each folder as the paths' own parts make it, which on Windows are `\`-joined.
         let (modules, out, src) = (home.join("code").join("app").join("node_modules"), std::path::Path::new("/private/tmp/build/out").components().collect::<PathBuf>(), home.join("code").join("app").join("src"));
         assert_eq!(busiest_in(&paths, home), format!("{} (5), {} (2), {} (1)", modules.display(), out.display(), src.display()));
+        let big: Vec<PathBuf> = (0..BIG_BATCH).map(|i| home.join(format!("code/app/node_modules/pkg{i}/index.js"))).collect();
+        assert_eq!(batch_at_in(&big, home), Some(format!(", most in {} ({BIG_BATCH})", modules.display())));
+    }
+
+    #[test]
+    fn a_small_batch_names_its_paths_and_one_in_between_says_nothing() {
+        let home = std::path::Path::new("/Users/me");
+        let (usage, state) = (home.join(".claude/usage.json"), home.join("Library/Codealong/state.json"));
+        assert_eq!(batch_at_in(&[usage.clone(), state.clone()], home), Some(format!(", in {}, {}", usage.display(), state.display())));
+        let some: Vec<PathBuf> = (0..50).map(|i| home.join(format!("code/app/src/f{i}.ts"))).collect();
+        assert_eq!(batch_at_in(&some, home), None);
+    }
+
+    #[test]
+    fn a_probe_that_waited_on_a_menu_is_told_from_a_stuck_main_thread() {
+        let menus = Modal::new();
+        // The main thread: past the moment it counts as stuck, in a right-click menu's loop or
+        // in other work, then the probe.
+        let main_thread = |in_menu: bool| {
+            let mark = menus.mark();
+            let (post_tx, posted) = std::sync::mpsc::channel::<Probe>();
+            let (said_tx, said) = std::sync::mpsc::channel::<bool>();
+            let prober = std::thread::spawn(move || probe(move |p| post_tx.send(p).is_ok(), Duration::from_millis(50), Duration::from_secs(60), |_| {
+                let _ = said_tx.send(true);
+            }));
+            let run = posted.recv().unwrap();
+            let busy = || {
+                said.recv().unwrap();
+                // What the watcher asks when it's told the main thread is stuck.
+                menus.since(mark)
+            };
+            let menu_while_stuck = if in_menu { menus.run(busy) } else { busy() };
+            run();
+            let waited = prober.join().unwrap().unwrap();
+            (waited, menu_while_stuck, menus.since(mark))
+        };
+        let (waited, while_stuck, after) = main_thread(true);
+        assert!(waited >= Duration::from_millis(50));
+        assert!(while_stuck && after, "a menu's loop isn't a stall, while it's open or once it closed");
+        let (waited, while_stuck, after) = main_thread(false);
+        assert!(waited >= Duration::from_millis(50));
+        assert!(!while_stuck && !after, "work of the app's own with no menu up is a stall");
     }
 }

@@ -261,6 +261,10 @@ fn pointer_probe(window: tauri::WebviewWindow, probe: pointer::PageProbe) {
 /// A right-click menu is on its way up or open.
 static MENU_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// While a right-click menu is open, its loop on the main thread, which the main thread's
+/// watcher leaves out of its lags and samples (`watch_main_thread`).
+static MENU_LOOP: perf::Modal = perf::Modal::new();
+
 /// Pops up a menu the page made with `Menu.new`, in place of Tauri's `plugin:menu|popup`, which
 /// keeps the page's resource table locked until the menu closes. The menu runs its own loop on
 /// the main thread, and the page's other menu commands (`Menu.new`, closing one) run there too
@@ -291,10 +295,10 @@ async fn popup_menu(app: tauri::AppHandle, webview: tauri::Webview, window: taur
         move || {
             // On the main thread Tauri shows the menu at once and returns when it has closed, so
             // the flag is down before the click that closed it reaches the page.
-            let shown = match at {
+            let shown = MENU_LOOP.run(|| match at {
                 Some(at) => menu.popup_at(window, at),
                 None => menu.popup(window),
-            };
+            });
             drop(up);
             shown
         },
@@ -1500,13 +1504,19 @@ fn watch_main_thread(app: tauri::AppHandle) {
                 continue;
             }
             let post = |probe: perf::Probe| app.run_on_main_thread(probe).is_ok();
+            // A right-click menu runs its own loop on the main thread until it closes: a wait
+            // one was open in is the menu, not a stall, so it's neither sampled nor logged.
+            let menus = MENU_LOOP.mark();
             let waited = perf::probe(post, STUCK, HUNG, |after| {
+                if MENU_LOOP.since(menus) {
+                    return;
+                }
                 if after >= HUNG || sampled.is_none_or(|s| s.elapsed() >= SAMPLE_GAP) {
                     sampled = Some(Instant::now());
                     perf::sample_stall(format!("main thread stuck for {} s", after.as_secs()));
                 }
             });
-            if let Some(w) = waited {
+            if let Some(w) = waited.filter(|_| !MENU_LOOP.since(menus)) {
                 perf::lag("main thread", w);
             }
         }
