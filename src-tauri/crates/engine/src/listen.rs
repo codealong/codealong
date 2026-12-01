@@ -115,6 +115,8 @@ pub const HEARD: &str = "Heard, ";
 
 /// What the session is asked to make of what it hears.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ListeningRole"))]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     /// Keeps notes of the meeting in a file: decisions, who does what, open questions.
@@ -180,6 +182,8 @@ impl Ask {
 
 /// One listening, as listenings.json keeps it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Listening {
     pub id: String,
@@ -722,6 +726,9 @@ pub const NOTES_WRITTEN: &str = "listening-notes";
 
 /// A listening as the board lists it, under its session's key.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ListeningGlance"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Glance {
     pub id: String,
@@ -1048,6 +1055,7 @@ pub fn refusal(refused: ear::Refused) -> anyhow::Error {
 /// What this Mac can hear with, the apps that record or play now, and where your calendar stands
 /// (`hearing`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", default)]
 pub struct HearingStatus {
     pub status: ear::Status,

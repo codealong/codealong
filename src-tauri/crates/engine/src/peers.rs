@@ -84,6 +84,8 @@ const REQUESTS_MAX: usize = 32;
 pub use codealong_peer::wire::Wire;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PeerVia"))]
 #[serde(rename_all = "lowercase")]
 pub enum Via {
     Tailscale,
@@ -158,6 +160,7 @@ struct Cached {
 
 /// What the windows show of other devices, and what Settings › Devices shows.
 #[derive(Serialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DevicesView {
     pub enabled: bool,
@@ -182,6 +185,7 @@ pub struct DevicesView {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default, rename_all = "camelCase")]
 pub struct MeView {
     pub key: String,
@@ -199,10 +203,12 @@ pub struct MeView {
     /// How busy this device is (load.rs), which the server puts in for the command
     /// (`DevicesSummary`); the windows read it from the board.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub load: Option<crate::model::Load>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default, rename_all = "camelCase")]
 pub struct DeviceView {
     pub key: String,
@@ -239,6 +245,7 @@ pub struct DeviceView {
 /// A project as another device names it, with its repos as config.toml names them
 /// (`github.com/owner/name`), or a checkout's folder there when it has no GitHub remote.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ProjectThere {
     pub name: String,
     pub repos: Vec<String>,
@@ -274,6 +281,7 @@ fn projects_there(lanes: &[Lane]) -> Vec<ProjectThere> {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default, rename_all = "camelCase")]
 pub struct FoundView {
     pub key: String,
@@ -285,6 +293,7 @@ pub struct FoundView {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default, rename_all = "camelCase")]
 pub struct AskView {
     pub key: String,

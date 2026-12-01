@@ -28,7 +28,7 @@ use crate::decisions::default_decider;
 mod pull_requests;
 pub use pull_requests::{NudgeAbout, PullRequestsCfg, PullRequestsPatch};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct Config {
     #[serde(default = "default_scan")]
     pub scan: Vec<String>,
@@ -45,11 +45,11 @@ pub struct Config {
     #[serde(default)]
     pub decisions: DecisionsCfg,
     /// `[jev]` from before `[decisions]` (`LegacyJev`).
-    #[serde(default, skip_serializing)]
+    #[serde(default, skip_serializing)] #[cfg_attr(feature = "ts-bindings", ts(skip))]
     pub jev: Option<LegacyJev>,
     /// `[router]` from before `[jev]`: its `enabled` turns the quick panel's suggestions on.
     /// Read, folded into `decisions`, and never written back.
-    #[serde(default, skip_serializing)]
+    #[serde(default, skip_serializing)] #[cfg_attr(feature = "ts-bindings", ts(skip))]
     pub router: Option<LegacyRouter>,
     #[serde(default)]
     pub emblems: EmblemsCfg,
@@ -215,7 +215,7 @@ fn from_text(text: &str) -> std::result::Result<Config, toml::de::Error> {
 }
 
 /// Searching what was said in sessions (search.rs), not just their titles.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct SearchCfg {
     /// Sessions active in this many days have their prompts and replies searched; 0 turns it
     /// off. The board goes back 14 days, so that's the most.
@@ -233,7 +233,7 @@ pub const MAX_SEARCH_DAYS: u32 = 14;
 
 /// Session emblems (emblems.rs): something you can name beside each session's title, to tell it
 /// from the sessions beside it at a glance and remember it by. Off until you turn it on.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct EmblemsCfg {
     /// What each session gets.
     #[serde(default)]
@@ -248,7 +248,7 @@ pub struct EmblemsCfg {
     pub prompt: String,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum EmblemKind {
     /// None.
@@ -286,7 +286,7 @@ fn default_search_days() -> u32 {
 
 /// Your other devices (peers.rs): Codealong on each finds the others, shows their sessions here,
 /// and reads or acts on them on request. Off until you turn it on.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct DevicesCfg {
     #[serde(default)]
     pub enabled: bool,
@@ -344,7 +344,7 @@ fn yes() -> bool {
 }
 
 /// What Codealong does about a session its account's usage limit stopped (`start::limit_moves`).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct LimitsCfg {
     #[serde(default)]
     pub when_hit: WhenLimited,
@@ -363,7 +363,7 @@ impl Default for LimitsCfg {
 
 /// `suggest`: the session says which account has room and offers to move it there. `move`:
 /// Codealong moves it there itself, as soon as it stops, and it carries on.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum WhenLimited {
     #[default]
@@ -382,7 +382,7 @@ impl WhenLimited {
 
 /// Model groups (`[[routing.groups]]`), which group Auto starts from (`auto`), and what Jev is
 /// told when suggesting an account and model for a start in the quick panel (`prompt`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct RoutingCfg {
     /// The group Auto starts from; empty uses the first account's harness by usage room.
     #[serde(default)]
@@ -401,7 +401,7 @@ pub struct RoutingCfg {
     pub groups: Vec<RoutingGroupCfg>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct RoutingGroupCfg {
     pub name: String,
     #[serde(default)]
@@ -420,7 +420,7 @@ pub struct RoutingGroupCfg {
     pub decisions: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum RoutingStrategy {
     /// The member with the soonest weekly reset or the most room under its `usage_cap`.
@@ -451,7 +451,7 @@ impl RoutingStrategy {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct GroupMemberCfg {
     pub account: String,
     /// Empty for Auto's: the account's own, else the best other with room once its own limit is
@@ -464,7 +464,7 @@ pub struct GroupMemberCfg {
 }
 
 /// What Codealong does for sessions by itself.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct SessionsCfg {
     /// Keep provider-flagged conversations out of automatic sends, resumes and account moves.
     #[serde(default = "yes")]
@@ -543,7 +543,7 @@ impl Default for SessionsCfg {
 
 /// Pull requests that wait on your review, reviewed by an agent of yours without being asked
 /// (autoreview.rs). Off until you turn it on.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ReviewsCfg {
     /// Start a review session for each open PR that waits on your review, and have it review the
     /// PR again when new commits come in while it still waits.
@@ -585,12 +585,12 @@ pub struct ReviewsCfg {
     pub submit: ReviewSubmit,
     /// `auto_approve = true`, from before `submit` (2026-10-11): `submit = "approve"` where the
     /// file has no `submit` (`from_text`). Read and never written.
-    #[serde(default, skip_serializing)]
+    #[serde(default, skip_serializing)] #[cfg_attr(feature = "ts-bindings", ts(skip))]
     pub auto_approve: bool,
     /// `reviewers = [{ account, model }]`, from the day several could review (2026-10-09): the
     /// first becomes `account` and `model` where those aren't set (`from_text`). Read and never
     /// written; `combine` from then is dropped as unknown.
-    #[serde(default, skip_serializing)]
+    #[serde(default, skip_serializing)] #[cfg_attr(feature = "ts-bindings", ts(skip))]
     pub reviewers: Vec<ReviewerCfg>,
     /// Run an adversarial verification pass over a review's findings before posting it or handing
     /// it back (autoreview/verify.rs), dropping false positives and style nits.
@@ -629,7 +629,7 @@ fn default_own_max_rounds() -> u32 {
 /// The pull requests your sessions open, each reviewed by an agent on another model or provider
 /// than its primary session, its review kept here and handed back to that session
 /// (autoreview.rs). Nothing goes on GitHub. Off until you turn it on.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct OwnReviewsCfg {
     /// Review each open PR of yours that a session here opened, and again when new commits come in.
     #[serde(default)]
@@ -681,7 +681,7 @@ impl Default for OwnReviewsCfg {
 }
 
 /// A reviewer as `[reviews] reviewers` named one for a day.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ReviewerCfg {
     pub account: String,
     #[serde(default)]
@@ -692,7 +692,7 @@ pub struct ReviewerCfg {
 /// as a draft, with its comments on the lines they're about, which only you see until you finish
 /// it on GitHub. `comment`: a comment on the PR from your account, each line it's about linked.
 /// `none`: nowhere; it stays in its session for you to read.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum ReviewPost {
     #[default]
@@ -718,7 +718,7 @@ impl ReviewPost {
 /// Background goes, which for a harness with neither (Cursor) is a terminal opened
 /// behind your windows: what reviews did until 2026-10-12. `terminal`: in your terminal, a tab or
 /// a window as `[apps] new_terminal` says, which comes forward.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum ReviewStart {
     #[default]
@@ -746,7 +746,7 @@ impl ReviewStart {
 /// as a comment, which doesn't hold the PR back. `request-changes` and `comment`: those, never
 /// an approval, which stays yours to give. An agent that can't tell (`Verdict: comment`) leaves
 /// it to you whatever this says.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum ReviewSubmit {
     #[default]
@@ -777,7 +777,7 @@ impl ReviewSubmit {
 /// sets for its team (teamfile.rs); what isn't set is as they say (`reviews_for`,
 /// `pull_requests_for`). Taking what the team suggests writes it here (`take_suggestions`), so
 /// nothing the team turns on reaches you until you've said so.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct RepoCfg {
     #[serde(default, skip_serializing_if = "ReviewsPatch::is_empty")]
     pub reviews: ReviewsPatch,
@@ -834,7 +834,7 @@ fn put<T: Clone>(slot: &mut Option<T>, over: &Option<T>) {
 }
 
 /// `[reviews]` for one repo, key by key: none for `[reviews]`'s own.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ReviewsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto: Option<bool>,
@@ -871,7 +871,7 @@ impl ReviewsPatch {
 }
 
 /// `[reviews.own]` for one repo, key by key.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct OwnReviewsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto: Option<bool>,
@@ -1046,7 +1046,7 @@ pub fn check_repos(cfg: &Config) -> std::result::Result<(), String> {
 /// What waits on you, and the order the queue goes to it in (src/queue.ts `byPlace`): the notch,
 /// the waiting window and a session's panel in Sessions go through it, ⌘] from one to the next
 /// (Settings › Queue). Each kind is one of `QUEUE_KINDS`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct QueueCfg {
     /// The kinds that wait on you, the first first. One left out doesn't wait on you: a PR
     /// waiting on your review or ready to merge isn't on the bar or in the notch, nor is a todo,
@@ -1131,7 +1131,7 @@ impl QueueCfg {
 /// A sound when something starts to wait on you (sounds.rs): each the name of one of macOS's
 /// sounds or one in ~/Library/Sounds, or "" for none. The defaults are a pop and a click, not
 /// chimes (asked 2026-10-12).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct SoundsCfg {
     /// A session asks you something, waits on a call to allow, or stopped with an error.
     #[serde(default = "default_needs_you_sound")]
@@ -1174,7 +1174,7 @@ fn default_sound_volume() -> u32 {
 }
 
 /// Automatic updates (updates.rs). Only release builds update themselves.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct UpdatesCfg {
     /// Look for a newer release now and then, and put it in place for the next launch. Asking
     /// (the app menu's Check for updates…) works either way.
@@ -1189,7 +1189,7 @@ impl Default for UpdatesCfg {
 }
 
 /// Features still being tried out, each off until you turn it on (Settings › Experimental).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ExperimentalCfg {
     /// Boards (boards.rs): the main window's Board view, as Kanban and as Canvas, Add to board in
     /// the menus, and `codealong board`.
@@ -1209,7 +1209,7 @@ pub struct ExperimentalCfg {
     pub experiments: bool,
     /// `glass` from 0.22.0, when glass was an experiment: accepted, folded into `[appearance] glass`
     /// as the file has it (`from_text`), and never written back.
-    #[serde(default, skip_serializing)]
+    #[serde(default, skip_serializing)] #[cfg_attr(feature = "ts-bindings", ts(skip))]
     pub glass: bool,
 }
 
@@ -1228,7 +1228,7 @@ impl Config {
 }
 
 /// Voice's settings, which matter once `[experimental] voice` is on (Settings › Experimental).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct VoiceCfg {
     /// The language spoken, as a locale macOS has a speech model for ("en-US"). Empty for the
     /// Mac's own.
@@ -1306,7 +1306,7 @@ fn default_tell_every() -> u32 {
 /// queues what it's told.
 pub const TELL_EVERY_MIN: u32 = 5;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct DebugCfg {
     /// Appends timings to ~/Library/Logs/Codealong/perf.log (see perf.rs).
     #[serde(default)]
@@ -1320,7 +1320,7 @@ pub use sessions::save_show_started;
 use appearance::default_glass;
 
 /// Keyboard shortcuts that work whichever app is in front. An empty one is off.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ShortcutsCfg {
     /// Opens the quick panel: find a session, or start one.
     #[serde(default = "default_quick_panel")]
@@ -1430,7 +1430,7 @@ fn default_waiting() -> String {
     default_shortcuts().waiting.to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct AppsCfg {
     #[serde(default = "default_terminal")]
     pub terminal: String,
@@ -1464,7 +1464,7 @@ impl Default for AppsCfg {
 }
 
 /// Where a session's new terminals and the commands run from it open (`AppsCfg::run_in`).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum RunIn {
     /// A terminal of Codealong's own, in the drawer under the session.
@@ -1487,7 +1487,7 @@ impl RunIn {
 /// with the terminal showing it: for every start, only while the screen is locked (when Ghostty
 /// can't start a terminal, and a start would fail), or never. Linux's terminals are tmux
 /// sessions whatever this says.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum TmuxUse {
     Always,
@@ -1517,7 +1517,7 @@ fn default_close_command_tabs_after() -> u32 {
 /// Where a terminal Codealong opens goes: a window of its own, a tab in the front window (after
 /// its worktree's, repo's or project's tabs there, where the terminal orders tabs), or a tab in a
 /// window already showing the same worktree, repo or project (a window of its own when none does).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum NewTerminal {
     Window,
@@ -1536,7 +1536,7 @@ impl NewTerminal {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct AccountCfg {
     /// What you type, and what chips show: claude, claude-work, codex, opencode, antigravity, cursor.
     pub name: String,
@@ -1597,7 +1597,7 @@ impl AccountCfg {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct ProjectCfg {
     pub name: String,
     /// Repo patterns such as `github.com/acme/*`, or exact `github.com/owner/name`.
@@ -2270,7 +2270,7 @@ fn place_after(doc: &mut toml_edit::DocumentMut, name: &str, after: &str) {
 }
 
 /// A terminal or editor profile the `[apps]` table can name.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct Profile {
     pub id: String,
     pub name: String,

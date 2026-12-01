@@ -67,6 +67,8 @@ describe('prPills', () => {
     expect(chipWord(facts({ state: 'changes', mine: true, turn: { kind: 'rereviewAsked', who: 'ken' } }))).toBe('Re-review asked');
     // A draft says so whatever was said; the agent's approval, which is what you sign off on, wins.
     expect(turn('replyNeeded', { state: 'draft' }).text).toBe('Draft');
+    // An unknown turn kind from a newer peer falls back to the PR's review state cleanly.
+    expect(turn('other').text).toBe('Changes requested');
     const approves = { stage: 'posted' as const, head: '309811a', at: 1, rounds: 1, approves: '309811a' };
     expect(turn('authorReplied', { state: 'open', mine: false, reviewRequested: true, headOid: '309811a', autoReview: approves }).text).toBe('Agent approves');
   });

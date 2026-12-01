@@ -72,6 +72,7 @@ impl NotSaid {
 
 /// Where an account's sign-in stands, for `account check`, boundary groups and Settings.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SignIn {
     pub account: String,

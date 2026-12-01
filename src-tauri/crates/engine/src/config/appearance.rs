@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct AppearanceCfg {
     #[serde(default)]
     pub theme: Theme,
@@ -35,6 +36,7 @@ impl Default for AppearanceCfg {
 
 /// How tool calls appear in a session's conversation (`[appearance] tools`).
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum ToolDisplay {
     /// Finished turns collapse their tool calls and intermediate replies into one expandable line.
@@ -61,6 +63,7 @@ impl ToolDisplay {
 
 /// Light or dark. `System` follows macOS, and changes when macOS does.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
     #[default]

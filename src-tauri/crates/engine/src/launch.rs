@@ -1255,6 +1255,7 @@ pub fn terminal_kind(pid: u32) -> Option<&'static dyn Terminal> {
 /// the title it's found by among that app's windows, which the window server tells only an app
 /// that may record the screen.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct TabWindow {
     /// The terminal, by its name.
     pub terminal: String,

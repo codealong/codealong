@@ -50,6 +50,7 @@ const MATCH_MIN: usize = 12;
 /// A start whose session isn't on the board yet, as the windows list it under the session that
 /// asked for it (`Board.starting`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Starting {
     /// When it was started (`Pending::at`): which start it is, in the same worktree too.
@@ -89,6 +90,7 @@ pub struct Starting {
 
 /// One of the choices a terminal UI's screen lists, as it numbers it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct Choice {
     pub number: u8,
     pub words: String,

@@ -20,6 +20,8 @@ use serde::{Deserialize, Serialize};
 /// One price list, in dollars per million tokens. Every field is optional so that config.toml
 /// can give just the ones it changes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PriceRates"))]
 pub struct Rates {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<f64>,
@@ -37,6 +39,8 @@ pub struct Rates {
 
 /// A prompt size above which a model's calls cost more, and what they cost then.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PriceAbove"))]
 pub struct Above {
     pub tokens: u64,
     #[serde(flatten)]
@@ -48,6 +52,7 @@ pub struct Above {
 
 /// A model's prices: `prices.json`'s entry, or `[prices."<model>"]` in config.toml.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 pub struct Price {
     #[serde(flatten)]
     pub rates: Rates,

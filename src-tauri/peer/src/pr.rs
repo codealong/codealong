@@ -15,6 +15,7 @@ use crate::model::{Checks, Merge, PrLabel, PrState, SnoozeWake};
 /// A PR on a device's board, for a linked device's PR list: open ones, and ones merged or closed in
 /// the last day. Only devices that say they know PRs (`proto::PRS`) are sent them (`FeedMsg::prs`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrCard {
     /// `owner/name#number`, as the requests about it name it with `repo` and `number`.
@@ -111,6 +112,8 @@ pub struct PrCard {
 /// reviews it (the engine's autoreview.rs `reviewer_of`, which weighs a machine's own the same
 /// way), and whether it waits on you again (`brought_back`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
 #[serde(rename_all = "camelCase", default)]
 pub struct SharedReview {
     /// It reviews the PR by itself when that's its to do: its reviews are on for it, and it has a
@@ -141,6 +144,7 @@ pub struct SharedReview {
 /// A review a machine wrote of a PR of yours for the machine that owns it (`SharedReview::owner`),
 /// whole, as its agent wrote it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HandedReview {
     /// The commit it reviewed.
@@ -155,6 +159,7 @@ pub struct HandedReview {
 
 /// A machine's round of a commit, as your machines weigh it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Claim {
     pub head: String,
@@ -164,6 +169,7 @@ pub struct Claim {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum ClaimState {
     /// Its review got done: posted, drafted, kept, or passed on.
@@ -180,6 +186,7 @@ pub enum ClaimState {
 
 /// A review Codealong submitted for you by itself: of which commit, as what, and when.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Submitted {
     pub head: String,
@@ -190,6 +197,8 @@ pub struct Submitted {
 /// The latest round of Codealong's automatic review of a PR (the engine's autoreview.rs), as the
 /// line over a PR's review box says it: the engine's `AutoReview` cut down, in the same shape.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PeerAutoReview"))]
 #[serde(rename_all = "camelCase")]
 pub struct AutoReview {
     pub stage: ReviewStage,
@@ -220,6 +229,8 @@ pub struct AutoReview {
 
 /// Where a round of the automatic review stands.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PeerReviewStage"))]
 #[serde(rename_all = "lowercase")]
 pub enum ReviewStage {
     /// Its commit is to be reviewed, and no session has started on it yet.
@@ -243,6 +254,7 @@ pub enum ReviewStage {
 /// Why a PR's primary session is the one it is (the engine's board.rs `pr_primary`, which makes
 /// these).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum PrimaryBy {
     /// It was picked (`codealong pr nudge --session`, the PR's menu).
@@ -266,6 +278,7 @@ pub enum PrimaryBy {
 /// Whose move an open PR is, where its review state doesn't say, as the Mac's PR pill says it (the
 /// engine's board.rs `turn_of`, which makes these).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
     pub kind: TurnKind,
@@ -280,6 +293,7 @@ pub struct Turn {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum TurnKind {
     /// A PR of yours: a reviewer asked for changes, commits came after their last word, and nobody
@@ -305,6 +319,8 @@ pub enum TurnKind {
 /// A PR's description, reviews, comments and changed files with their diffs, as the Mac's PR panel
 /// shows them (`api::PR_DETAIL`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrDetail"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Detail {
     /// The description as written, in Markdown.
@@ -330,6 +346,8 @@ pub struct Detail {
 
 /// Your review of a PR that you began and haven't submitted.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrDraft"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Draft {
     /// Its text, without Codealong's hidden marks.
@@ -345,6 +363,8 @@ pub struct Draft {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrDraftComment"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct DraftComment {
     pub path: String,
@@ -357,6 +377,8 @@ pub struct DraftComment {
 
 /// What a review did (`api::PR_REVIEW`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrReviewed"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Reviewed {
     /// It submitted your draft review, with this many comments.
@@ -364,6 +386,8 @@ pub struct Reviewed {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrReview"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Review {
     pub author: String,
@@ -377,6 +401,8 @@ pub struct Review {
 /// A comment on a PR: on its conversation, a review's own text, or the first of a thread on the
 /// code.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrComment"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Comment {
     pub id: String,
@@ -408,6 +434,8 @@ pub struct Comment {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrFile"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct File {
     pub path: String,
@@ -422,6 +450,8 @@ pub struct File {
 /// What a review of a PR says: approved, a comment, or changes asked for. A comment or a request for
 /// changes needs something written; an approval's text is optional.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrVerdict"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Verdict {
     Approve,
@@ -431,6 +461,8 @@ pub enum Verdict {
 
 /// How a PR's commits go onto its base: GitHub's three ways.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrMethod"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Method {
     /// A merge commit.
@@ -441,6 +473,7 @@ pub enum Method {
 
 /// A commit's title and message, as GitHub would write them.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", default)]
 pub struct CommitText {
     pub title: String,
@@ -449,6 +482,8 @@ pub struct CommitText {
 
 /// Auto-merge, while it's on: who turned it on and when, and how it'll merge.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrAutoMerge"))]
 #[serde(rename_all = "camelCase")]
 pub struct AutoMerge {
     pub method: Option<Method>,
@@ -458,6 +493,8 @@ pub struct AutoMerge {
 
 /// Its place in the merge queue.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrQueued"))]
 #[serde(rename_all = "camelCase")]
 pub struct Queued {
     pub position: Option<u64>,
@@ -468,6 +505,7 @@ pub struct Queued {
 /// What a PR's merge box offers you, and where the PR stands for it, as GitHub's has it
 /// (`api::PR_MERGE_BOX`; the engine's prmerge.rs reads it).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MergeBox {
     /// The PR's node id, which every act names it by.
@@ -518,6 +556,8 @@ pub struct MergeBox {
 /// What a merge or auto-merge writes: the method, and for a merge commit or a squash the commit's
 /// title, message and email (None leaves each to GitHub).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrCommit"))]
 #[serde(rename_all = "camelCase")]
 pub struct Commit {
     pub method: Method,
@@ -532,6 +572,8 @@ pub struct Commit {
 /// One thing the merge box does (`api::PR_MERGE`). What merges or moves the branch names the head
 /// commit the box was read at, so GitHub refuses it when the branch has moved since.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrOp"))]
 #[serde(tag = "op", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum Op {
     /// Merges it now: past the rules too, for one who may.
@@ -562,6 +604,8 @@ pub enum Op {
 
 /// What a merge box's act did (`api::PR_MERGE`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "PrMerged"))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Merged {
     /// What it couldn't do after (a branch that stayed).

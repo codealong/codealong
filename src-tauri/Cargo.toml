@@ -90,9 +90,11 @@ rfd = { version = "0.18", default-features = false }
 # Enabling `in-tests` on codealong-sys keeps `os::in_tests()`, `procs::stand_in` and test helpers
 # active when this crate runs `cargo test`.
 [dev-dependencies]
-codealong-engine = { path = "crates/engine", features = ["in-tests"] }
+codealong-engine = { path = "crates/engine", features = ["in-tests", "ts-bindings"] }
+codealong-peer = { path = "peer", features = ["ts-bindings"] }
 codealong-sys = { path = "crates/sys", features = ["in-tests"] }
 tauri = { version = "~2.13", features = ["test"] }
+ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
 
 # No debug information in development and test builds (the test profile inherits this one): a
 # panic still names its file and line. On macOS line tables stay in each build's object files,

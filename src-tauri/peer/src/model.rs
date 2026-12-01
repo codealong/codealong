@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Harness {
     Claude,
@@ -59,6 +60,7 @@ impl Harness {
 
 /// Where a session runs: the configured terminal app, or the harness's own app.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Surface {
     Cli,
@@ -67,6 +69,7 @@ pub enum Surface {
 
 /// Session states, in priority order.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     Needs,
@@ -97,6 +100,7 @@ pub enum Runs {
 /// Why a session needs you: the one answer to what it waits on, which a headline, a row's label
 /// and whether typing would answer a prompt all go by (`Session::need`).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum Need {
     /// It waits for you to allow something it wants to do.
@@ -134,6 +138,7 @@ pub const START_WAITS: &str = "Its helper waits · ";
 
 /// Board bays, in board order.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Bay {
     Needs,
@@ -145,6 +150,7 @@ pub enum Bay {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum Origin {
     Main,
@@ -160,6 +166,7 @@ pub enum Origin {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum PrState {
     Draft,
@@ -178,6 +185,7 @@ impl PrState {
 
 /// Whether GitHub would merge an open PR now, as its merge box says (`mergeStateStatus`).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Merge {
     /// Nothing stands in the way: the reviews the repo requires, passing checks, no conflicts.
@@ -196,6 +204,7 @@ pub enum Merge {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     /// `claude:claude2:<id>`, `codex:codex:<id>`, `opencode:opencode:<id>`,
@@ -558,6 +567,7 @@ pub struct Session {
 /// Recent peer-to-peer message activity between this session and another non-helper session
 /// (`Session::peers`, chatter.rs).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PeerTalk {
     /// The other session's key on its device.
@@ -576,6 +586,7 @@ pub struct PeerTalk {
 /// picked or a picture an account drew (emblems.rs), different from the ones of the sessions
 /// beside it where it can be.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Emblem {
     /// The emoji, when it's one, or when it has one beside its picture, shown in place of a
@@ -602,6 +613,7 @@ fn emblem_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Emble
 /// published, made from a type or opened (`Adapter::artifact_made`). One a session published
 /// again is one artifact, as it last stood.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Artifact {
     pub url: String,
@@ -616,6 +628,8 @@ pub struct Artifact {
 
 /// An orchestrator a session is the session of (`Session::orchestrator`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Orchestrator {
     /// Its schedule's id, which the windows pause, resume, run and edit it by.
@@ -633,6 +647,7 @@ pub struct Orchestrator {
 
 /// What a helper session works for: the session whose agent started it, or the PR it reviews.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Helper {
     /// The session whose agent started it, by its key: the one its origin names.
@@ -907,6 +922,7 @@ impl Session {
 
 /// The mode a session runs in, as its harness has it: what it does without asking you.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMode {
     pub kind: ModeKind,
@@ -930,6 +946,7 @@ pub struct SessionMode {
 
 /// How much a mode lets a session do without asking you, from the least.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum ModeKind {
     /// It plans, and changes nothing until you take the plan.
@@ -963,6 +980,7 @@ impl SessionMode {
 /// How full a session's context window is: the tokens its latest call sent, counted as its
 /// harness counts them for its own context meter, and the window, where it's known.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ContextUse {
     pub used: u64,
@@ -972,6 +990,7 @@ pub struct ContextUse {
 
 /// A message a session's harness holds until the turn it's taking ends (`Session::queued`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessage {
     /// Its id in its harness's queue: for one Codealong queued, the one its send said
@@ -985,6 +1004,7 @@ pub struct QueuedMessage {
 
 /// The usage limit a session's last turn ended on, as its harness recorded it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionLimit {
     /// The limit, as its account's `Meter` keys it (`session`, `week`, `model:<name>`), when
@@ -1011,6 +1031,7 @@ pub struct SessionLimit {
 
 /// A turn a lost connection ended, as its harness recorded it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionLost {
     /// When the turn ended.
@@ -1023,6 +1044,7 @@ pub struct ConnectionLost {
 
 /// An error from its API that ended a session's turn, as its harness recorded it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ApiError {
     /// When the turn ended.
@@ -1034,6 +1056,7 @@ pub struct ApiError {
 
 /// A turn its account's sign-in was turned down for, as its harness recorded it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SignedOut {
     /// When the turn ended.
@@ -1052,6 +1075,7 @@ pub struct SignedOut {
 /// picked for you to answer with. Kept on the session's Mac (suggestions.rs) until something is
 /// sent to the session or a turn of its starts.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestions {
     /// The replies, best first; none where it picks among the choices of questions it asks.
@@ -1088,6 +1112,7 @@ pub struct Suggestions {
 /// (`board::raised_order`).
 /// The side conversation that answered last since you saw a session (`Session::side_answer`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SideAnswer {
     /// Its record's id (`api::Side::id`).
@@ -1100,6 +1125,7 @@ pub struct SideAnswer {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Raised {
     /// When it was moved, by the clock of the session's Mac: a prompt sent to it after this, or
@@ -1121,6 +1147,7 @@ pub struct Raised {
 
 /// A finished turn its own agent marked seen (`Session::agent_seen`): when it said so, and why.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSeen {
     /// When the agent marked it, by the clock of the session's Mac, during the turn it marked.
@@ -1134,6 +1161,7 @@ pub struct AgentSeen {
 /// shell (a Bash call run in the background, or one moved there past its timeout) or Monitor, or
 /// a Codex background terminal (a command still running when its call returned).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundTask {
     /// Its harness's id for it: Claude Code's task id (`b…`), Codex's process id.
@@ -1164,6 +1192,7 @@ pub struct BackgroundTask {
 /// A command running in a terminal that a session waits on: one you allowed, which its agent
 /// waits on mid-turn, or one you ran for it yourself (`yours`), whose output it's sent when it ends.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RunningIn {
     /// The terminal app its tab is in (Ghostty, Rex…), or Codealong for a terminal under the
@@ -1180,6 +1209,7 @@ pub struct RunningIn {
 
 /// Where a session came from: the session it was forked from or started by.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionOrigin {
     /// That session's key.
@@ -1188,6 +1218,7 @@ pub struct SessionOrigin {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum OriginHow {
     /// A copy of that session's conversation as far as it went, going on by itself: Claude
@@ -1203,6 +1234,7 @@ pub enum OriginHow {
 
 /// A session's tabs in Chrome, as its record last listed them.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ChromeTabs {
     /// Chrome's ids for its tab group's tabs, the one it last acted on first; empty once
@@ -1224,6 +1256,8 @@ pub struct ChromeTabs {
 /// Jev's read of a session (insights.rs). Each part is there only when it was asked: how a turn
 /// ended when one has, the command's risk while it waits on you.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInsight {
     /// How likely it is that the reply ends asking you something.
@@ -1291,6 +1325,7 @@ pub struct SessionInsight {
 /// What ends a snooze early before `until` (`Snooze::wake`, `Session::snoozed_wake`,
 /// `PrItem::snoozed_wake`), with `until` as the latest.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum SnoozeWake {
     /// Its account has room again (the usage limit that stopped it is over).
@@ -1305,6 +1340,7 @@ pub enum SnoozeWake {
 
 /// That a session's work is done with nothing left for you, and why (`Session::finished`).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Finished {
     /// Something besides its last reply says so: a PR of its merged, a todo of its done, or its
@@ -1316,6 +1352,7 @@ pub struct Finished {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Checks {
     pub passed: u32,
@@ -1329,6 +1366,7 @@ pub struct Checks {
 /// A label of yours, which todos and sessions wear: kept with the todos on each device
 /// (todos.json), by an id of its own so it can be renamed.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Label {
     #[serde(default)]
@@ -1342,6 +1380,7 @@ pub struct Label {
 
 /// A label on a PR, as its repo on GitHub defines it.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PrLabel {
     pub name: String,
@@ -1354,6 +1393,7 @@ pub struct PrLabel {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Pr {
     pub number: u64,
@@ -1375,6 +1415,7 @@ pub struct Pr {
 /// Approvals a PR has from before its latest commits (codealong's github.rs `stale_approval_of`):
 /// GitHub counts them toward its review, and a merge would take in commits none of them saw.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StaleApproval {
     /// Who gave them, by login.
@@ -1384,6 +1425,7 @@ pub struct StaleApproval {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GitInfo {
     pub upstream: Option<String>,
@@ -1423,6 +1465,7 @@ pub struct GitInfo {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     pub id: String,
@@ -1441,6 +1484,7 @@ pub struct Target {
 pub const ELSEWHERE: &str = "Elsewhere";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Lane {
     /// The worktree path, which is also its identity.
@@ -1517,6 +1561,7 @@ pub struct Lane {
 
 /// Whether a worktree can go (`Lane::cleanup`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Cleanup {
     /// Nothing in it would be lost: no uncommitted files, no commit only it has, nothing running
@@ -1572,6 +1617,7 @@ impl Lane {
 
 /// What a reusable worktree holds (`board::reuse_of`).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Reuse {
     /// No work: nothing uncommitted or unlanded, and no agent at work. New work can start here.
@@ -1587,6 +1633,7 @@ pub enum Reuse {
 
 /// A worktree's app: where it opens, and the server behind it while one runs.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
     /// The URL set for the worktree (`codealong preview set`, or its menu), or
@@ -1610,6 +1657,7 @@ pub struct Preview {
 
 /// A process listening on a TCP port, whose folder is in the worktree.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewServer {
     pub pid: u32,
@@ -1627,6 +1675,7 @@ pub struct PreviewServer {
 /// Which of your other devices a lane is on, as the windows mark it: its name, its short id, the
 /// color you gave it (or the one its key picks), and whether it's connected now.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceTag {
     pub name: String,
@@ -1639,6 +1688,7 @@ pub struct DeviceTag {
 
 /// How close a limit is: the usage endpoint's own word, or ours from the percentage.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Normal,
@@ -1648,6 +1698,7 @@ pub enum Severity {
 
 /// One usage limit: the 5-hour session, the week, or a per-model week such as Fable's.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Meter {
     /// `session`, `week`, or `model:<name>`.
@@ -1666,6 +1717,7 @@ pub struct Meter {
 
 /// An account's plan limits, in config order on the board.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub account: String,
@@ -1703,6 +1755,7 @@ pub struct Usage {
 /// session started there would share it with. Its numbers are rounded, so it changes, and goes to
 /// your other machines, only when they move.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Load {
     pub level: LoadLevel,
@@ -1719,6 +1772,7 @@ pub struct Load {
 
 /// A machine's load in a word, from the most room to the least.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum LoadLevel {
     /// CPUs to spare and memory enough: a session started there gets going at once.

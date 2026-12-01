@@ -735,6 +735,8 @@ fn note_extra_in(db: &Connection, account: &str, at: i64, used: f64, monthly_lim
 
 /// Tokens of each kind.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "LedgerTokens"))]
 #[serde(rename_all = "camelCase")]
 pub struct Tokens {
     pub input: u64,
@@ -759,6 +761,7 @@ impl Tokens {
 
 /// What a group of calls used and cost.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Spent {
     /// The account, model, folder or session key the row is for; empty for a total.
@@ -1165,6 +1168,7 @@ pub fn report_in(db: &Connection, cfg: &crate::config::Config, days: u32, accoun
 
 /// What one session used and cost, by model, its subagents' calls included.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSpent {
     pub total: Spent,
@@ -1261,6 +1265,7 @@ fn put_jev(db: &Connection, u: &JevUse) -> Result<()> {
 /// What decision models' requests for one feature, or on one model, used on a day: their input
 /// tokens, which are what the providers charge for, and what those cost at each one's prices.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct JevUsed {
     pub requests: u64,
@@ -1277,6 +1282,7 @@ impl JevUsed {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct JevDay {
     pub day: String,
@@ -1289,6 +1295,7 @@ pub struct JevDay {
 
 /// What decision models' requests used, for Settings › Decisions.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct JevReport {
     /// Each of the report's days, oldest first and today last.

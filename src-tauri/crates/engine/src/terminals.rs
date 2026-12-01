@@ -59,6 +59,9 @@ pub const DEFAULT_SIZE: Size = Size { cols: 100, rows: 24, cell_width: 8, cell_h
 
 /// A terminal as the board lists it.
 #[derive(Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "TerminalGlance"))]
 #[serde(rename_all = "camelCase")]
 pub struct Glance {
     pub id: String,

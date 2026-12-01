@@ -21,6 +21,8 @@ use crate::worktree;
 use super::{folder, gitops, runner, Op, Run, RunStage, Trial, TrialStage};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentCost"))]
 #[serde(rename_all = "camelCase")]
 pub struct CostBreakdown {
     pub total_api: f64,
@@ -33,6 +35,8 @@ pub struct CostBreakdown {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentTrialView"))]
 #[serde(rename_all = "camelCase")]
 pub struct TrialView {
     pub id: String,
@@ -62,6 +66,8 @@ pub struct TrialView {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentPairView"))]
 #[serde(rename_all = "camelCase")]
 pub struct PairView {
     pub trial_a: String,
@@ -76,6 +82,8 @@ pub struct PairView {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentRankView"))]
 #[serde(rename_all = "camelCase")]
 pub struct RankJudgeView {
     pub id: String,
@@ -88,6 +96,8 @@ pub struct RankJudgeView {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentRunView"))]
 #[serde(rename_all = "camelCase")]
 pub struct RunView {
     pub id: String,
@@ -111,6 +121,8 @@ pub struct RunView {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentLeaderboardRow"))]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderboardRow {
     pub key: String,
@@ -134,6 +146,8 @@ pub struct LeaderboardRow {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ExperimentReport"))]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub on: bool,

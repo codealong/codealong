@@ -48,6 +48,8 @@ const ASK: Duration = Duration::from_secs(10);
 
 /// Where a source's audio comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "EarFrom"))]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum From {
     /// The microphone, as it hears: nothing is taken out of it (main.swift `Mic` says why).
@@ -68,6 +70,8 @@ pub enum From {
 
 /// One stream of audio to transcribe, and what its words are filed under.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "EarSource"))]
 pub struct Source {
     pub name: String,
     #[serde(flatten)]
@@ -88,6 +92,8 @@ pub struct Spec {
 /// Why the helper can't do something, with a word that tells the cases apart (`code`), since what
 /// to offer the person depends on which it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "EarRefused"))]
 pub struct Refused {
     pub code: String,
     pub message: String,
@@ -259,6 +265,8 @@ fn handed_over(stopped: &std::result::Result<Value, Failure>) -> bool {
 
 /// What this Mac can hear with, found without asking the person anything.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "EarStatus"))]
 pub struct Status {
     /// Whether this Mac can transcribe speech at all.
     pub available: bool,
@@ -315,6 +323,8 @@ pub fn status(locale: &str) -> Status {
 
 /// An app that records or plays now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "EarApp"))]
 pub struct App {
     pub bundle: String,
     pub name: String,
@@ -334,6 +344,8 @@ pub fn apps() -> Result<Vec<App>, Refused> {
 /// An event in the person's calendar that has a time of day and wasn't called off, as the helper
 /// reads it from macOS's own (EventKit): times in milliseconds since 1970.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(optional_fields))]
 #[serde(rename_all = "camelCase", default)]
 pub struct Meeting {
     /// What its server names it with when it starts, which tells the occurrences of one that
@@ -423,6 +435,7 @@ fn meetings(events: Vec<Invited>) -> Vec<Meeting> {
 /// An account macOS's calendar has calendars from: its name there (often its address) and its
 /// kind ("icloud", "caldav" as Google's are, "exchange", "local", "subscribed", "birthdays").
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct CalendarSource {
     pub title: String,
@@ -431,6 +444,7 @@ pub struct CalendarSource {
 
 /// One of the person's calendars: its id, its name, and the account it's from.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct CalendarInfo {
     pub id: String,

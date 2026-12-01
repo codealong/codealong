@@ -34,6 +34,7 @@ fn is_source_conf(text: &str) -> bool {
 
 /// Where a session that improves Codealong goes, on the board.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Improve {
     /// The project Codealong's source is in, when it's in one of yours.
@@ -56,6 +57,8 @@ pub struct Improve {
 
 /// A checkout of Codealong's source in none of your projects.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ImproveSource"))]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     /// Its main checkout's folder.
@@ -97,6 +100,8 @@ pub fn target(lanes: &[Lane], sources: &[(PathBuf, Option<String>)]) -> Improve 
 /// finds (calls.rs `improve_tab`), and the app pictures, since macOS's Screen Recording
 /// permission is the app's.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-bindings", ts(rename = "ImproveTab"))]
 #[serde(rename_all = "camelCase")]
 pub struct Tab {
     /// The session's title, which names the picture.
