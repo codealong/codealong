@@ -1,0 +1,568 @@
+// Approval prompts, plan reviews, and interactive question flows shown above SessionReply's composer.
+
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { answerAhead } from '../ahead';
+import { dismissSuggestions, sessionPending } from '../api';
+import { shortOf } from '../devices';
+import { answersDraft, onDraftChange, readAnswers, readDraft, writeDraft, writtenAnswers } from '../drafts';
+import { HARNESS_APP, sessionPlace } from '../harness';
+import { useLatest } from '../latest';
+import { REPLY_CHORDS } from '../menus';
+import { chordPressed, held } from '../platform';
+import { askedOf, calledOf, foldQuestions, showCall, useQuestionsFolded } from '../questionsBox';
+import { errorText } from '../report';
+import type { Answers, Pending, Question, Session, Suggestions } from '../types';
+import { CodeBlock } from './CopyButton';
+import { ImagesFrom } from './DescriptionEditor';
+import { dialogUp } from './focusTrap';
+import { Markdown } from './Markdown';
+import { Button, cx, Icon, Rich } from './primitives';
+import { givenBack, QuestionList, QuestionSteps, stillOffered, useQuestionPicks } from './QuestionList';
+import { boundedSet } from './replyWays';
+import { SessionLink } from './SessionLink';
+import { SuggestedPicks, SuggestionNote, useNoteOpen } from './SuggestedReplies';
+
+/** Where an unanswerable approval asks you to go when the session runs on another device:
+ *  sessions there can't open in a terminal on this Mac, and `terminal` is this Mac's configured
+ *  terminal rather than the remote device's. Null for a session on this device. */
+export function remoteAnswerWhere(s: Session, deviceName?: string): string | null {
+  const on = deviceName ?? (shortOf(s.key) ? 'its device' : null);
+  if (!on) return null;
+  const place = s.hosted ? null : s.surface === 'app' ? HARNESS_APP[s.harness] : s.terminal;
+  return place ? `Answer in ${place} on ${on}` : `Answer on ${on}`;
+}
+
+interface ApprovalProps {
+  session: Session;
+  terminal: string;
+  /** The device the session runs on, when that's another of yours: it can't open here. */
+  deviceName?: string;
+  onOpen: () => void;
+  /** After an answer went through, with what happened. */
+  onAnswered?: (said: string) => void;
+  /** ⌘⏎ allows and ⌘⌫ denies from anywhere in the window, where the keyboard is the way in
+   *  (the waiting window, the notch). */
+  keys?: boolean;
+  /** Hands the box the call's keys (null while there's nothing to answer here): ⌘⏎ allows,
+   *  then goes on to the next with `onNext` where there is one, and ⌘⌫ denies. Questions hand it
+   *  only `denySaying`. */
+  onKeys?: (keys: CallKeys | null) => void;
+  onNext?: (done: string) => void;
+}
+
+/** What the box's keys do to the call a session waits on, or the questions it asks. */
+export interface CallKeys {
+  /** None for a call that can't be allowed just this once (`Pending.noOnce`), and for questions,
+   *  which take picks. */
+  allow?: () => void;
+  /** None for questions: declining them without words is their Decline button's. */
+  deny?: () => void;
+  /** Denies it, or declines the questions, telling it `words` instead, then with `next` goes on
+   *  as an allow does: why that didn't go, or null once it did. */
+  denySaying: (words: string, next: boolean) => Promise<string | null>;
+  /** It's questions it asks, not a call. */
+  asked?: boolean;
+}
+
+/** Whether a key press is someone editing words, which ⌘⌫ deletes there. */
+function editingText(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return target.value.trim() !== '';
+  return target instanceof HTMLElement && target.isContentEditable;
+}
+
+/** An answer that didn't go: why, when the session began waiting on the call it was for, and the
+ *  answers given to its questions. */
+interface Unanswered {
+  since: number | null;
+  why: string;
+  answers?: Answers;
+}
+
+/** The last answer to each session that didn't go. An answer that lets it go on shows it working
+ *  at once (`answerAhead`), which takes its box away, so the box that shows as it waits on that
+ *  call again says why, with the picks and words it had. */
+const unanswered = new Map<string, Unanswered>();
+const unansweredHeard = new Set<() => void>();
+
+function sayUnanswered(key: string, said: Unanswered | null): void {
+  if (said) boundedSet(unanswered, key, said);
+  else if (!unanswered.delete(key)) return;
+  for (const heard of unansweredHeard) heard();
+}
+
+function hearUnanswered(heard: () => void): () => void {
+  unansweredHeard.add(heard);
+  return () => unansweredHeard.delete(heard);
+}
+
+/** The last answer to the session that didn't go, while it still waits on the call it was for. */
+function useUnanswered(s: Session): Unanswered | null {
+  const said = useSyncExternalStore(hearUnanswered, () => unanswered.get(s.key));
+  return said && said.since === (s.statusSince ?? null) ? said : null;
+}
+
+/** A session waiting on you: what it wants to do, with Allow and Deny when it can be answered here. */
+export function Approval({ session: s, terminal, deviceName, onOpen, onAnswered, keys, onKeys, onNext }: ApprovalProps) {
+  const [pending, setPending] = useState<Pending | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [told, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const failed = useUnanswered(s);
+  const note = told ?? (failed ? { text: failed.why, error: true } : null);
+  // Asked again when its line changes too: what it asks can reach Codealong a moment after the
+  // session says it waits (the plugin's hook, a background job's record), and the line says so.
+  // And when it does something while it waits, which can leave its line as it was: a background
+  // job's report lets out the question its transcript held back, and with it the questions can be
+  // answered here.
+  useEffect(() => {
+    let live = true;
+    sessionPending(s.key)
+      .then((p) => live && setPending(p))
+      .catch(() => live && setPending(null));
+    return () => {
+      live = false;
+    };
+  }, [s.key, s.statusSince, s.excerpt, s.lastActivity]);
+
+  /** Answers the call; resolves with why that didn't go, or null once it did. A deny with
+   *  `message` tells it what to do instead. One that lets it go on shows it working at once, so
+   *  this box may be gone before it's in; the window goes on once it is. */
+  const answer = (a: 'allow' | 'deny' | 'always', then?: (said: string) => void, answers?: Answers, message?: string): Promise<string | null> => {
+    if (!pending || busy) return Promise.resolve(busy ? 'It’s still answering the last one.' : 'It isn’t waiting on anything Codealong can answer.');
+    setBusy(true);
+    setNote(null);
+    sayUnanswered(s.key, null);
+    const since = s.statusSince ?? null;
+    return answerAhead(s, pending.id, a, answers, message)
+      .then((said) => {
+        // The call is answered, so the answers kept for its questions go (`Questions`).
+        writeDraft(answersDraft(s.key), '');
+        setNote({ text: said, error: false });
+        setPending(null);
+        onAnswered?.(said);
+        then?.(said);
+        return null;
+      })
+      .catch((e: unknown) => {
+        const why = errorText(e);
+        setNote({ text: why, error: true });
+        sayUnanswered(s.key, { since, why, answers });
+        return why;
+      })
+      .finally(() => setBusy(false));
+  };
+
+  const asks = !!pending?.questions?.length;
+  // Questions take picks, so ⌘⏎ doesn't allow them from the box.
+  const answerable = !!pending && !pending.cannot && !asks;
+  // Nor does it allow a call its agent lets through only from now on.
+  const allowable = answerable && !pending.noOnce;
+  const allowRef = useRef(answer);
+  allowRef.current = answer;
+  // Where it goes on to next is read once the answer is in, as it is then.
+  const nextRef = useRef(onNext);
+  nextRef.current = onNext;
+  /** After an answer ⌘⏎ gave: on to the next that waits on you, where there's one to go on to. */
+  const andNext = (said: string) => nextRef.current?.(said);
+  useEffect(() => {
+    if (!keys || !answerable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !held(e, 'Cmd') || dialogUp()) return;
+      // With the keyboard anywhere in the window, as from the box: ⌘⏎ allows and goes on, and
+      // ⌘⌫ denies, unless it's deleting words you wrote.
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (allowable) void allowRef.current('allow', andNext);
+      } else if (e.key === 'Backspace' && !editingText(e.target)) {
+        e.preventDefault();
+        void allowRef.current('deny');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keys, answerable, allowable]);
+  // Questions take only words from the box, which decline them: what you write there may be
+  // something other than an answer, and your own answer to a question goes in its own box.
+  const declinable = !!pending && !pending.cannot && asks;
+  useEffect(() => {
+    if (!onKeys) return;
+    const denySaying = (words: string, next: boolean) => allowRef.current('deny', next ? andNext : undefined, undefined, words);
+    onKeys(answerable ? { allow: allowable ? () => void allowRef.current('allow', andNext) : undefined, deny: () => void allowRef.current('deny'), denySaying } : declinable ? { denySaying, asked: true } : null);
+    return () => onKeys(null);
+  }, [onKeys, answerable, allowable, declinable]);
+
+  // Choices another session picked for the questions it asks (`codealong session suggest
+  // --pick`), until you dismiss them: they go from here at once, and from the session's Mac after.
+  const [dismissed, setDismissed] = useState<number | null>(null);
+  const picked = s.suggestions?.picks && Object.keys(s.suggestions.picks).length > 0 && dismissed !== s.suggestions.at ? s.suggestions : null;
+  const pickedNote = useNoteOpen(picked);
+  const dismissPicked = () => {
+    if (!picked) return;
+    setDismissed(picked.at);
+    dismissSuggestions(s.key).catch((e: unknown) => {
+      setDismissed(null);
+      setNote({ text: errorText(e), error: true });
+    });
+  };
+
+  // The call it shows, which the conversation above leaves out its line for (questionsBox.ts), and
+  // its questions' box minimized to its head, to read the conversation above while you think.
+  const showing = pending ? pending.id : null;
+  const asked = pending ? (pending.questions?.length ? askedOf(pending.questions) : calledOf(pending.label, pending.input)) : '';
+  useEffect(() => (showing === null ? undefined : showCall(s.key, showing, asked)), [s.key, showing, asked]);
+  const asking = pending?.questions?.length ? pending.id : null;
+  const folded = useQuestionsFolded(s.key, asking);
+  const fold = (on: boolean) => {
+    if (asking !== null) foldQuestions(s.key, asking, on);
+  };
+
+  const where = sessionPlace(s, terminal);
+  const remoteWhere = remoteAnswerWhere(s, deviceName);
+  // Questions that can only be answered where it runs still show here, to read before you go.
+  if (pending?.cannot && pending.questions?.length) {
+    return (
+      <div className={cx('ca-composer is-approval is-questions is-elsewhere', folded && 'is-folded')}>
+        {folded ? (
+          <FoldedQuestions question={pending.questions[0].question} more={pending.questions.length - 1} onFold={fold} />
+        ) : (
+          <>
+            <div className="ca-approval-head">
+              {picked && <SuggestedPicks suggestions={picked} note={pickedNote} onDismiss={dismissPicked} />}
+              <FoldQuestions folded={false} onFold={fold} />
+            </div>
+            <SuggestionNote suggestions={picked} note={pickedNote} />
+            <QuestionList questions={pending.questions} suggested={picked?.picks} why={picked?.why} />
+            <div className="ca-composer-foot">
+              <span className="ca-composer-note" title={remoteWhere ? pending.cannot : undefined}>
+                {note?.text ?? remoteWhere}
+              </span>
+              {!remoteWhere && (
+                <Button variant="primary" size="sm" icon="arrow-up-right" title={pending.cannot} onClick={onOpen}>
+                  Answer in {where}
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+  // A held message or a call that can only be answered where it runs still shows here, to read
+  // first: the Claude app's own approvals (its browser's sites) are answered only there.
+  if (pending?.cannot) {
+    return (
+      <div className="ca-composer is-approval is-elsewhere">
+        <div className="ca-approval-head">
+          <Icon name={pending.message ? 'message-circle' : 'alert'} size={14} />
+          <span className="ca-approval-label">
+            <PendingLabel pending={pending} session={s} />
+          </span>
+        </div>
+        {pending.input && pending.input !== pending.label && (pending.message ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
+        {/* Why it can't be answered here is on the button that goes there (or the note on another device). */}
+        <div className="ca-composer-foot">
+          <span className="ca-composer-note" title={remoteWhere ? pending.cannot : undefined}>
+            {note?.text ?? remoteWhere}
+          </span>
+          {!remoteWhere && (
+            <Button variant="primary" size="sm" icon="arrow-up-right" title={pending.cannot} onClick={onOpen}>
+              Answer in {where}
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  if (!pending) {
+    return (
+      <div className="ca-composer is-waiting">
+        <span>{note?.text ?? (pending === null ? remoteWhere : undefined)}</span>
+        {!remoteWhere && (
+          <Button size="sm" icon="arrow-up-right" onClick={onOpen}>
+            Answer in {where}
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (pending.questions?.length) {
+    return (
+      <Questions
+        key={pending.id}
+        draft={answersDraft(s.key)}
+        call={pending.id}
+        questions={pending.questions}
+        keys={keys}
+        busy={busy}
+        note={note}
+        given={failed?.answers}
+        suggested={picked}
+        onDismissSuggested={dismissPicked}
+        onAnswer={(answers, on) => answer('allow', on ? andNext : undefined, answers)}
+        onDecline={() => answer('deny')}
+        exiting={!!pending.exiting}
+        dialog={!!pending.dialog}
+        form={s.hosted ? { says: pending.input, session: s } : undefined}
+        folded={folded}
+        onFold={fold}
+      />
+    );
+  }
+  // A plan or a held message reads as prose, and its answers say what they do to it. A command
+  // for your terminal says where it would run, and as whom. The box's tint says it waits on you,
+  // so its head is only what it wants, and what each answer does is on the button: the foot says
+  // only what changes how you'd answer (a command run as you, a call it can't allow once).
+  const plan = !!pending.plan;
+  const message = !!pending.message;
+  const run = pending.terminal ?? null;
+  const moveTo = pending.moveTo ?? null;
+  const says = run
+    ? `In a new ${run.app} tab in ${run.cwd}, as you, outside any sandbox`
+    : moveTo
+      ? moveTo.escalates
+        ? `${moveTo.account} skips permission prompts (this session doesn’t). ${moveTo.native ? 'Carries the conversation over.' : `Hands off to ${moveTo.harness} with a brief and transcript.`}`
+        : moveTo.native
+          ? `Carries the full conversation over to ${moveTo.account}`
+          : `Hands off to ${moveTo.account} (${moveTo.harness}) with a brief and full transcript`
+      : pending.noOnce
+        ? pending.always
+          ? 'Its agent allows calls like this only from now on'
+          : 'Its agent offers no way to allow this'
+        : null;
+  const denies = plan ? 'Keep it planning, or write below what to change' : run ? 'Tell it no, or write below what to do instead' : moveTo ? 'Stay on this account, or write below what to do instead' : message ? 'Drop it: its sender is told it was declined' : s.hosted || pending.noOnce ? 'Tell it no, and it carries on' : 'Stop the turn, or write below what to do instead';
+  const allows = run ? 'Run it: what it prints goes back to its agent' : moveTo ? `Move this session to ${moveTo.account}` : message ? 'Give it to the session as that session’s message' : plan ? 'Approve the plan' : 'Allow this call once';
+  return (
+    <div className="ca-composer is-approval">
+      <div className="ca-approval-head">
+        <Icon name={run ? 'terminal' : moveTo ? (moveTo.escalates ? 'alert' : 'arrow-up-right') : message ? 'message-circle' : plan ? 'list-check' : 'alert'} size={14} />
+        {run ? (
+          <span>Run in your terminal</span>
+        ) : plan ? (
+          <span>Plan</span>
+        ) : (
+          <span className="ca-approval-label">
+            <PendingLabel pending={pending} session={s} />
+          </span>
+        )}
+      </div>
+      {pending.input && pending.input !== pending.label && (plan || message || moveTo ? <Plan session={s} text={pending.input} /> : <CodeBlock text={pending.input} className="ca-approval-input" />)}
+      <div className="ca-composer-foot">
+        <span className={cx('ca-composer-note', (note?.error || (!note?.text && moveTo?.escalates)) && 'is-error')}>{busy ? 'Answering…' : (note?.text ?? says)}</span>
+        <Button size="sm" kbd={['⌘', '⌫']} disabled={busy} title={denies} onClick={() => answer('deny')}>
+          Deny
+        </Button>
+        {pending.always && (
+          <Button size="sm" disabled={busy} title={pending.alwaysRule ?? 'Allows this call, and calls like it from now on.'} onClick={() => answer('always')}>
+            Always
+          </Button>
+        )}
+        {!pending.noOnce && (
+          <Button variant="primary" size="sm" icon="check" kbd={['⌘', '⏎']} disabled={busy} title={allows} onClick={() => answer('allow')}>
+            {moveTo ? 'Move' : message ? 'Deliver' : 'Allow'}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** What a request says it is. A held message's names the session it's from, in quotes, as a link
+ *  to that session where the engine knows its key, as the conversation names another session's
+ *  message once it's delivered (SessionThread.tsx `PeerLabel`): a key on the Mac `session` runs
+ *  on (`ImagesFrom`), which may be another of yours. */
+function PendingLabel({ pending, session }: { pending: Pending; session: Session }) {
+  const quote = pending.label.indexOf('“');
+  if (!pending.fromKey || quote < 0) return <Rich text={pending.label} now={0} />;
+  const name = pending.label.slice(quote);
+  return (
+    <ImagesFrom.Provider value={shortOf(session.key)}>
+      {pending.label.slice(0, quote)}
+      <SessionLink name={pending.fromKey} unknown={name}>
+        {name}
+      </SessionLink>
+    </ImagesFrom.Provider>
+  );
+}
+
+/** A plan or a held message to read before answering, as the session's conversation shows its
+ *  replies: the files it names are on the session's device (`ImagesFrom`), so one on another
+ *  device's doesn't open here. */
+function Plan({ session, text }: { session: Session; text: string }) {
+  return (
+    <ImagesFrom.Provider value={shortOf(session.key)}>
+      <Markdown text={text} className="ca-approval-plan" />
+    </ImagesFrom.Provider>
+  );
+}
+
+/** The button that minimizes a box of questions it asks you to one line, to read the conversation
+ *  while you think, and shows it again. It ends the box's first row: the box's tint says it asks
+ *  you, and the session's header above has the way to where it runs. */
+function FoldQuestions({ folded, onFold }: { folded: boolean; onFold: (on: boolean) => void }) {
+  return <Button variant="ghost" size="sm" icon={folded ? 'chevron-up' : 'chevron-down'} className="ca-approval-fold" aria-expanded={!folded} aria-label={folded ? 'Show the questions' : 'Minimize'} title={folded ? 'Show the questions' : 'Minimize, to read the conversation while you think'} onClick={() => onFold(!folded)} />;
+}
+
+/** A box of questions minimized: the question showing, on one line, which shows the box again
+ *  when clicked. */
+function FoldedQuestions({ question, more, onFold }: { question: string; more: number; onFold: (on: boolean) => void }) {
+  return (
+    <div className="ca-approval-head">
+      <button type="button" className="ca-approval-folded" title={question} onClick={() => onFold(false)}>
+        <span className="ca-approval-folded-text">
+          <Rich text={question} now={0} />
+        </span>
+        {more > 0 && <span className="ca-approval-folded-more">+{more} more</span>}
+      </button>
+      <FoldQuestions folded onFold={onFold} />
+    </div>
+  );
+}
+
+interface QuestionsProps {
+  questions: Question[];
+  /** ⌘⏎ answers, where the keyboard is the way in (the waiting window). */
+  keys?: boolean;
+  busy: boolean;
+  note: { text: string; error: boolean } | null;
+  /** Where your picks and words are kept as you go (drafts.ts `AnswersDraft`), and the call
+   *  they're for. */
+  draft: string;
+  call: string;
+  /** Answers given before that didn't go: the box starts with their picks and words. */
+  given?: Answers;
+  /** Your picks; `on` when ⌘⏎ gave them, which goes on to the next that waits on you as it
+   *  does from the box. The button answers and stays. */
+  onAnswer: (answers: Answers, on: boolean) => void;
+  onDecline: () => void;
+  /** It's its harness asking whether to keep its worktree as it exits (`Pending.exiting`): its
+   *  choices are all it takes, and declining calls the exit off. */
+  exiting?: boolean;
+  /** It's a dialog of its harness's own, read off its terminal (`Pending.dialog`): its choices
+   *  are all it takes, and declining presses Escape there. */
+  dialog?: boolean;
+  /** It's a form its agent asks a session Codealong runs to fill in (acp/forms.rs), with what it
+   *  says it wants (`Pending.input`) where that's more than its questions say: declining it
+   *  tells its agent, which goes on. */
+  form?: { says?: string | null; session: Session };
+  /** Choices another session picked for them (`Suggestions.picks`), picked here until you pick
+   *  otherwise, so one click on Answer answers with them. */
+  suggested?: Suggestions | null;
+  onDismissSuggested?: () => void;
+  /** Minimized to its head, keeping your picks and words for when it shows again. */
+  folded: boolean;
+  onFold: (on: boolean) => void;
+}
+
+/** Questions a session asks you (Claude Code's AskUserQuestion), answered as `QuestionSteps`
+ *  has you answer them; your picks go back as its answer. */
+function Questions({ questions, draft, call, keys, busy, note, given, onAnswer, onDecline, exiting = false, dialog = false, form, suggested, onDismissSuggested, folded, onFold }: QuestionsProps) {
+  // Your picks and words as you left them, in this window or another, on the question you were
+  // on. Kept as they change, they're as new as an answer that didn't go or newer, which has them
+  // only where nothing was kept (storage turned down, or the suggested picks sent untouched).
+  const [kept] = useState(() => readAnswers(readDraft(draft), call));
+  const offered = (q: Question): string[] => (suggested?.picks?.[q.question] ?? []).filter((l) => q.options.some((o) => o.label === l));
+  const p = useQuestionPicks(questions, () => (kept ? { picks: stillOffered(questions, kept.picks), own: kept.own, at: kept.at } : { ...givenBack(questions, given), at: 0 }), offered);
+  const { picks, own, at, asked, setPicks, setOwn, setStep } = p;
+  const questionsNow = useLatest(questions);
+  const suggesting = !!suggested && questions.some((q) => offered(q).length > 0);
+  // The note the picks came with, opened from their sparkle.
+  const pickNote = useNoteOpen(suggested);
+  // What you pick, write and go on to is kept as it changes, for wherever the box shows next. What
+  // another window kept (a peek and the main window on the same session) shows here as it's
+  // written there, and isn't written back: it may be older by then than what that window has.
+  const heard = useRef<string | null>(null);
+  useEffect(() => {
+    const text = writtenAnswers({ call, picks, own, at });
+    if (text === heard.current) return;
+    heard.current = null;
+    if (text !== readDraft(draft)) writeDraft(draft, text);
+  }, [draft, call, picks, own, at]);
+  useEffect(
+    () =>
+      onDraftChange(draft, (text) => {
+        // None kept there is nothing picked there: gone back to the first question with nothing
+        // picked, or answered, when this box goes too once its session says so.
+        const there = text ? readAnswers(text, call) : { call, picks: {}, own: {}, at: 0 };
+        // Another call's: this box goes once its session says so.
+        if (!there) return;
+        // That window may have them for the questions as they were.
+        const offered = stillOffered(questionsNow.current, there.picks);
+        heard.current = writtenAnswers({ ...there, picks: offered });
+        setPicks(offered);
+        setOwn(there.own);
+        setStep({ asked, at: there.at });
+      }),
+    [draft, call, asked, questionsNow, setPicks, setOwn, setStep],
+  );
+  // Where Next goes, while another question has no answer; with none, the button answers.
+  const { answers, ready, missing, next, go } = p;
+  const answerRef = useRef((_on: boolean) => {});
+  answerRef.current = (on) => {
+    // Minimized, ⌘⏎ shows the questions again rather than answer what you can't see.
+    if (folded) onFold(false);
+    // ⌘⏎ does what the button does: on to the next question while one has no answer.
+    else if (next !== null) go(next);
+    else if (ready && !busy) onAnswer(answers, on);
+  };
+  useEffect(() => {
+    if (!keys) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !chordPressed(REPLY_CHORDS.send, e) || dialogUp()) return;
+      // Not from words being written elsewhere (the message box below): that's a message, and
+      // answering would send whatever was left half typed here instead. An answer box of its own
+      // takes ⌘⏎ before it gets here.
+      if (editingText(e.target)) return;
+      e.preventDefault();
+      answerRef.current(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keys]);
+  const q = questions[at];
+  if (folded)
+    return (
+      <div className="ca-composer is-approval is-questions is-folded">
+        <FoldedQuestions question={q.question} more={questions.length - 1} onFold={onFold} />
+      </div>
+    );
+  // The foot is its buttons, and what's happening or went wrong: what Decline does is on it.
+  return (
+    <div className="ca-composer is-approval is-questions">
+      {form?.says && <Plan session={form.session} text={form.says} />}
+      <QuestionSteps
+        questions={questions}
+        picks={p}
+        busy={busy}
+        choicesOnly={exiting || dialog}
+        suggested={suggested}
+        tools={
+          <>
+            {suggesting && suggested && onDismissSuggested && <SuggestedPicks suggestions={suggested} note={pickNote} onDismiss={onDismissSuggested} />}
+            <FoldQuestions folded={false} onFold={onFold} />
+          </>
+        }
+        onAnswer={() => answerRef.current(true)}
+      />
+      {suggesting && <SuggestionNote suggestions={suggested} note={pickNote} />}
+      <div className="ca-composer-foot">
+        <span className={cx('ca-composer-note', note?.error && 'is-error')}>{busy ? 'Answering…' : note?.text}</span>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={onDecline}
+          title={exiting ? 'Call the exit off: it stays open at its prompt, as Escape in its terminal does' : dialog ? 'Pick one, as you would in its terminal. Cancel presses Escape there.' : form ? 'Don’t answer: its agent is told and goes on, or write below to say something else' : 'Stop the turn without an answer, or write below to say something else'}
+        >
+          {exiting || dialog ? 'Cancel' : 'Decline'}
+        </Button>
+        {next !== null ? (
+          <Button variant="primary" size="sm" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy} onClick={() => go(next)}>
+            Next
+          </Button>
+        ) : (
+          <Button variant="primary" size="sm" icon="check" kbd={keys ? ['⌘', '⏎'] : undefined} disabled={busy || !ready} title={missing.length ? `Answer ${missing.map((q) => `“${q.header || q.question}”`).join(', ')} first: the form needs it` : undefined} onClick={() => answerRef.current(false)}>
+            Answer
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -3,6 +3,7 @@ import * as fx from '../testing/fixtures';
 import { setPlatform } from '../platform';
 import type { Question, Session } from '../types';
 import { bangSays, bangTitle, boxAnswers, boxPlace, remoteAnswerWhere, replyPlaceholder, takesReply, typesCommands } from './SessionReply';
+import { boundedSet } from './replyWays';
 import { givenBack, stillOffered } from './QuestionList';
 
 const session = (over: Partial<Session> = {}): Session => fx.session({ live: true, asks: false, hosted: false, ...over });
@@ -160,5 +161,19 @@ describe('remoteAnswerWhere', () => {
     expect(remoteAnswerWhere(session({ key: '@mini:codex:codex:t1', harness: 'codex', surface: 'app' }), 'Gordon’s Mac mini')).toBe('Answer in Codex on Gordon’s Mac mini');
     // Remote key even without a device name passed in.
     expect(remoteAnswerWhere(session({ key: '@mini:codex:codex:t1', harness: 'codex', surface: 'cli', terminal: undefined }))).toBe('Answer on its device');
+  });
+});
+
+describe('boundedSet', () => {
+  it('bounds cache size by evicting the oldest entry and refreshes recency on update', () => {
+    const cache = new Map<string, number>();
+    boundedSet(cache, 'a', 1, 2);
+    boundedSet(cache, 'b', 2, 2);
+    boundedSet(cache, 'a', 10, 2);
+    boundedSet(cache, 'c', 3, 2);
+    expect([...cache.entries()]).toEqual([
+      ['a', 10],
+      ['c', 3],
+    ]);
   });
 });
