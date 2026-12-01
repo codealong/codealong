@@ -25,7 +25,7 @@ pub fn account() -> String {
 pub fn read(service: &str) -> Option<String> {
     let out = match super::current() {
         Os::MacOs => keychain_read(service, &account(), TIMEOUT)?,
-        Os::Linux => procs::run("secret-tool", &["lookup", "service", service, "account", &account()], None, TIMEOUT).ok()?,
+        Os::Linux => secret_tool_lookup(service, &account(), TIMEOUT)?,
         Os::Windows => credentials::read(service)?,
     };
     Some(out.trim().to_string()).filter(|s| !s.is_empty())
@@ -139,6 +139,11 @@ pub fn keychain_has(service: &str, account: &str, timeout: Duration) -> bool {
 /// (exit 44); stdout, the secret, is never part of an error.
 pub fn keychain_read(service: &str, account: &str, timeout: Duration) -> Option<String> {
     procs::run("/usr/bin/security", &["find-generic-password", "-a", account, "-w", "-s", service], None, timeout).ok()
+}
+
+/// The secret of a Linux Secret Service item (`secret-tool lookup`) for `service` and `account`.
+pub fn secret_tool_lookup(service: &str, account: &str, timeout: Duration) -> Option<String> {
+    procs::run("secret-tool", &["lookup", "service", service, "account", account], None, timeout).ok()
 }
 
 #[cfg(test)]

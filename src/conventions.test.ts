@@ -452,6 +452,13 @@ describe('the engine', { timeout: 300_000 }, () => {
     const found = inEngine(/\bcfg!\s*\(\s*test\s*\)/g, (file) => file.endsWith('/os/mod.rs'));
     expect(drift(found, {}, 'Use `crate::os::in_tests()` instead of `cfg!(test)` so test isolation guards stay active across workspace crates.')).toEqual([]);
   });
+
+  it('keeps platform cfg(unix/windows/target_os) conditions inside os/', () => {
+    // Production code compiles on every OS and branches via `os::current()` / `os::is_macos()`
+    // / `os::is_windows()`, leaving compile-time OS selection exclusively under `os/`.
+    const found = inEngine(/(?:#\[\s*cfg\s*\(|cfg!\s*\()[^)]*\b(?:unix|windows|target_os|target_family)\b/g, (file) => /\/os\//.test(file));
+    expect(drift(found, {}, 'Move platform-specific code into `os/` or branch on `crate::os::current()` so every OS path compiles and tests everywhere.')).toEqual([]);
+  });
 });
 
 describe('no source file outgrows what one reading can hold', { timeout: 300_000 }, () => {

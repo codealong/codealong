@@ -111,7 +111,7 @@ pub(super) fn cli_store_token() -> Option<String> {
     let raw = match os::current() {
         Os::MacOs => os::secrets::keychain_read(CLI_KEYCHAIN_SERVICE, CLI_KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT)?,
         Os::Linux => {
-            let out = procs::run("secret-tool", &["lookup", "service", CLI_SECRET_SERVICE, "account", CLI_KEYCHAIN_ACCOUNT], None, KEYCHAIN_TIMEOUT).ok()?;
+            let out = os::secrets::secret_tool_lookup(CLI_SECRET_SERVICE, CLI_KEYCHAIN_ACCOUNT, KEYCHAIN_TIMEOUT)?;
             serde_json::from_str::<Value>(out.trim()).ok()?.get("accessToken").and_then(Value::as_str)?.to_string()
         }
         Os::Windows => return None,

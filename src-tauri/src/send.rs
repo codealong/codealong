@@ -63,7 +63,6 @@ use crate::config::{AccountCfg, Config};
 use crate::harness::Switch;
 use crate::launch;
 use crate::model::{Board, Session, Status};
-use crate::procs;
 use crate::start::Place;
 
 /// How a send went, and how one would go; they go back to other devices too, so they're in
@@ -1604,7 +1603,7 @@ pub(crate) fn quoted(title: &str) -> String {
 
 /// Puts a prompt on the clipboard, for a way in that leaves it to someone to paste.
 pub(crate) fn copy(text: &str) -> Result<()> {
-    procs::run_stdin("/usr/bin/pbcopy", &[], text, Duration::from_secs(5)).map(|_| ())
+    crate::os::system::copy_clipboard(text)
 }
 
 #[cfg(test)]
