@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::os;
+use codealong_sys::os;
 
 /// Private OSC sequence prefix emitted by the runner script around each sourced command.
 const PREFIX: &[u8] = b"\x1b]7777;";
@@ -255,7 +255,7 @@ pub fn recorded_cwd(dir: &Path) -> Option<PathBuf> {
 /// The shell a persistent runner starts: your login shell when it speaks POSIX sh syntax
 /// (`zsh`, `bash`, `ksh`, `sh`), else `/bin/sh`, matching `terminal::wrapper`.
 pub fn runner_shell() -> PathBuf {
-    let login = crate::launch::login_shell();
+    let login = crate::login_shell();
     let name = Path::new(&login).file_name().and_then(|n| n.to_str()).unwrap_or("");
     match name {
         "zsh" | "bash" | "ksh" | "sh" => PathBuf::from(login),

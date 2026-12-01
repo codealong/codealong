@@ -49,7 +49,7 @@ fn engine_id() {
     }
 
     let mut files = Vec::new();
-    for dir in ["src", "../sys/src", "../../peer/src", "../../vt/src"] {
+    for dir in ["src", "../sys/src", "../terminals/src", "../../peer/src", "../../vt/src"] {
         println!("cargo:rerun-if-changed={dir}");
         walk(Path::new(dir), &mut files);
     }
@@ -58,6 +58,8 @@ fn engine_id() {
         "build.rs",
         "../sys/Cargo.toml",
         "../sys/build.rs",
+        "../terminals/Cargo.toml",
+        "../terminals/build.rs",
         "../../peer/Cargo.toml",
         "../../vt/Cargo.toml",
         "../../Cargo.lock",
