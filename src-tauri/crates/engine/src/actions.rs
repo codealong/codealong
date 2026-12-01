@@ -2418,7 +2418,7 @@ fn set_preview(engine: &Handle, c: &Call) -> Result<Value, String> {
 fn hearing(_: &Handle, _: &Call) -> Result<Value, String> {
     let cfg = crate::config::current().map_err(words)?;
     crate::listen::turned_on(&cfg).map_err(words)?;
-    Ok(crate::listen::hearing(&cfg))
+    to_value(crate::listen::hearing(&cfg))
 }
 
 /// Takes the meeting on offer or passes on it (meetings.rs): the listening it started, or nothing.

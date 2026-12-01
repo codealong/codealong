@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{AccountCfg, Config};
 use crate::harness;
@@ -76,8 +76,8 @@ impl Root {
 }
 
 /// A skill, as the windows list it.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Skill {
     /// As it's typed after the slash.
     pub name: String,
@@ -97,13 +97,15 @@ pub struct Skill {
     pub last_used: i64,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
 pub struct FolderSkills {
     pub folder: String,
     pub skills: Vec<Skill>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
 pub struct AccountSkills {
     pub account: String,
     pub skills: Vec<Skill>,
@@ -111,7 +113,8 @@ pub struct AccountSkills {
 
 /// What `list` answers: each folder's skills (its own and those of the folders above it in its
 /// worktree), and each account's own, plugins' included.
-#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
 pub struct Listed {
     pub folders: Vec<FolderSkills>,
     pub accounts: Vec<AccountSkills>,

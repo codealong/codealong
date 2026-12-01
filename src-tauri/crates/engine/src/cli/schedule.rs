@@ -12,7 +12,6 @@
 use anyhow::{anyhow, bail, Result};
 use clap::ValueEnum;
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::start::lane_for_path;
 use crate::util::{expand, now_ms, one_line, tilde};
@@ -380,13 +379,18 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
     if json {
         return print_json(&done);
     }
-    let name = done.get("name").and_then(Value::as_str).unwrap_or_default().to_string();
-    match () {
+    match done {
         _ if asks_to_run && c.app.is_none() => println!("Asked. Codealong's server isn't running: it runs once the server starts."),
         _ if asks_to_run => println!("Asked: it runs within a few seconds. `codealong schedule show` has how it went."),
-        _ if done.get("removed").is_some() => println!("Removed."),
-        _ => {
-            println!("{}", saved_line(c, &name, done.get("paused").and_then(Value::as_bool) == Some(true))?);
+        schedules::OpResult::Removed { .. } => println!("Removed."),
+        schedules::OpResult::Schedule(s) => {
+            println!("{}", saved_line(c, &s.name, s.paused)?);
+            if c.app.is_none() {
+                println!("Codealong's server isn't running: schedules run in it.");
+            }
+        }
+        schedules::OpResult::Fired(_) | schedules::OpResult::Orchestrated { .. } => {
+            println!("{}", saved_line(c, "", false)?);
             if c.app.is_none() {
                 println!("Codealong's server isn't running: schedules run in it.");
             }
@@ -473,7 +477,7 @@ pub(super) fn orchestrator(cmd: OrchestratorCmd, c: &mut Client, json: bool) -> 
             if json {
                 return print_json(&done);
             }
-            let added = done.get("added").and_then(Value::as_bool) == Some(true);
+            let added = matches!(done, schedules::OpResult::Orchestrated { added: true, .. });
             println!("{} for {}: it takes its first look within a few seconds, then runs whenever something it keeps watch over needs a look.", if added { "Started an orchestrator" } else { "The orchestrator goes on" }, scope.words());
             if c.app.is_none() {
                 println!("Codealong's server isn't running: it runs once the server starts.");

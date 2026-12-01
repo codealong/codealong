@@ -19,7 +19,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::attachments;
@@ -172,18 +172,37 @@ pub struct Item {
     pub n: u32,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+/// A conversation item as a window receives it (`calls::session_page`, `calls::session_newer`):
+/// the cross-device wire shape (`codealong_peer::api::Item`) plus the local-only fields
+/// (`shell`, `cwd`, `file`) that other devices ignore.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WireItem {
+    #[serde(flatten)]
+    pub item: codealong_peer::api::Item,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shell: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PageOf<T> {
     /// Oldest first.
     pub items: Vec<T>,
     /// Where the next page back ends; none at the session's start.
+    #[serde(default)]
     pub before: Option<u64>,
     /// Where reading on (for what comes next) starts.
+    #[serde(default)]
     pub after: u64,
 }
 
 pub type Page = PageOf<Item>;
+pub type WirePage = PageOf<WireItem>;
 
 /// Turns one line of a harness's record into items, given the line's time.
 pub type Parse = fn(&Value, i64) -> Vec<Item>;
@@ -970,5 +989,51 @@ mod tests {
         let long = format!("{}\nthe end", "x\n".repeat(OUTPUT_MAX));
         let clipped = clip_output(&long);
         assert!(clipped.starts_with('…') && clipped.ends_with("the end") && clipped.chars().count() <= OUTPUT_MAX + 2);
+    }
+
+    /// `WirePage` (returned by `calls::session_page` and `calls::session_newer`) preserves every
+    /// field serialized by `transcript::Page`, including local-only `shell`, `cwd`, and `file`,
+    /// while still reading pages from older peers that omit optional fields.
+    #[test]
+    fn wire_page_preserves_every_field_of_transcript_item() {
+        let full = Item {
+            at: 1_700_000_000_000,
+            kind: "tool",
+            text: "Bash · `cargo test`".into(),
+            from: Some("Other".into()),
+            from_key: Some("claude:a:other".into()),
+            from_side: Some("side-1".into()),
+            glance: Some(crate::glance::line(crate::glance::About::CarryOn, "Looks good")),
+            id: Some("call-1".into()),
+            input: Some("cargo test".into()),
+            output: Some("ok".into()),
+            failed: true,
+            shell: true,
+            cwd: Some("/tmp/repo".into()),
+            withdrawn: true,
+            stop: true,
+            questions: vec![crate::harness::Question {
+                question: "Continue?".into(),
+                header: Some("Check".into()),
+                options: vec![codealong_peer::api::Choice { label: "Yes".into(), description: Some("Proceed".into()) }],
+                multi_select: true,
+                form: None,
+            }],
+            answers: BTreeMap::from([("Continue?".into(), vec!["Yes".into()])]),
+            link: Some(crate::harness::Link { url: "https://example.com".into(), title: "Artifact".into(), note: Some("v1".into()) }),
+            sent: Some(crate::harness::SentFiles { files: vec!["/tmp/a.txt".into()], caption: Some("Here".into()) }),
+            file: Some("/tmp/repo/src/lib.rs".into()),
+            images: Vec::new(),
+            cursor: 42,
+            n: 3,
+        };
+        let page = Page { items: vec![full], before: Some(10), after: 99 };
+        let raw = serde_json::to_value(&page).unwrap();
+        let wire: WirePage = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&wire).unwrap(), raw);
+        // Minimal payload from an older peer without optional/local fields still reads cleanly.
+        let minimal = serde_json::json!({ "items": [{ "at": 1, "kind": "agent", "text": "Hi", "cursor": 0, "n": 0 }], "before": null, "after": 5 });
+        let parsed: WirePage = serde_json::from_value(minimal).unwrap();
+        assert_eq!((parsed.items.len(), parsed.items[0].shell, &parsed.items[0].file, parsed.after), (1, false, &None, 5));
     }
 }
