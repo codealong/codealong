@@ -134,7 +134,7 @@ pub fn open_session(home: &Path, id: &str) -> Result<()> {
     }
 }
 
-fn windows_command() -> String {
+pub(crate) fn windows_command() -> String {
     ["LOCALAPPDATA", "ProgramFiles"]
         .iter()
         .filter_map(std::env::var_os)

@@ -312,7 +312,7 @@ pub fn targets(seed: &LaneSeed, sessions: &[Session], pr: Option<&Pr>, preview: 
             None => format!("{at} · not running"),
         };
         if let Some(profile) = &p.chrome_profile {
-            detail.push_str(&format!(" · Chrome's {profile} profile"));
+            detail.push_str(&format!(" · {}", crate::chrome::profile_phrase(profile, None)));
         }
         t.push(target("l|preview".into(), "world", "Open preview".into(), Some(detail), Some(&["⌘", "5"]), false, "lane"));
     }
@@ -606,5 +606,18 @@ mod tests {
         s.status = Status::Needs;
         let (t, _) = targets(&lane, &[s], None, None, &apps);
         assert_eq!(t[0].label, "Respond in main window");
+    }
+
+    #[test]
+    fn preview_target_detail_names_aside_or_chrome_profile() {
+        let apps = AppNames::default();
+        let lane = seed("/r/x", "x");
+        let preview = |profile: &str| Preview { url: "http://localhost:3000".into(), set: true, port: None, chrome_profile: Some(profile.into()), chrome_profile_set: true, server: None };
+        let detail = |profile: &str| {
+            let (t, _) = targets(&lane, &[], None, Some(&preview(profile)), &apps);
+            t.into_iter().find(|x| x.id == "l|preview").and_then(|x| x.detail).unwrap()
+        };
+        assert!(detail("aside:Work").ends_with(" · Aside's Work profile"));
+        assert!(detail("Work").ends_with(" · Chrome's Work profile"));
     }
 }

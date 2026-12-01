@@ -242,8 +242,14 @@ pub(super) fn preview_show(c: &mut Client, worktree: &str, json: bool) -> Result
         None => println!("Not running: nothing listening in {} serves it{}.", tilde(Path::new(&id)), p.port.map(|n| format!(" on port {n}")).unwrap_or_default()),
     }
     match &p.chrome_profile {
-        Some(c) if p.chrome_profile_set => println!("Opens in Chrome's {c} profile, set for this worktree."),
-        Some(c) => println!("Opens in Chrome's {c} profile, set for {} in config.toml.", lane.project),
+        Some(c) if p.chrome_profile_set => {
+            let profiles = crate::chrome::all_profiles(None);
+            println!("Opens in {}, set for this worktree.", crate::chrome::profile_phrase(c, Some(&profiles)));
+        }
+        Some(c) => {
+            let profiles = crate::chrome::all_profiles(None);
+            println!("Opens in {}, set for {} in config.toml.", crate::chrome::profile_phrase(c, Some(&profiles)), lane.project);
+        }
         None => println!("Opens in the default browser."),
     }
     Ok(())
@@ -272,7 +278,10 @@ pub(super) fn preview_set(c: &mut Client, worktree: &str, change: crate::preview
         return print_json(&out);
     }
     let at = tilde(Path::new(&out.worktree));
-    let profile = out.chrome_profile.as_deref().map(|p| format!(", in Chrome's {p} profile")).unwrap_or_default();
+    let profile = out.chrome_profile.as_deref().map(|p| {
+        let profiles = crate::chrome::all_profiles(None);
+        format!(", in {}", crate::chrome::profile_phrase(p, Some(&profiles)))
+    }).unwrap_or_default();
     match (&out.url, changed) {
         (Some(u), true) => println!("{at} opens at {u}{}{profile}.", out.port.map(|p| format!(", served on port {p}")).unwrap_or_default()),
         (Some(u), false) => println!("{at} already opens at {u}{profile}."),

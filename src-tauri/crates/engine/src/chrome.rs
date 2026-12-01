@@ -222,12 +222,26 @@ fn resolve_in(all: &[Profile], wanted: &str) -> Result<Profile> {
     Err(anyhow!("{} has no profile named “{}”. Its profiles: {}.", browser.word(), q, names.join(", ")))
 }
 
+/// Formats a browser profile setting (e.g. `"Work"`, `"aside:Work"`) as `"Chrome's Work profile"`
+/// or `"Aside's Work profile"`, using a matched profile when `profiles` is supplied, else the
+/// `aside:` / `chrome:` prefix (defaulting to Chrome for bare names).
+pub fn profile_phrase(wanted: &str, profiles: Option<&[Profile]>) -> String {
+    if let Some(list) = profiles {
+        if let Some(p) = find(list, wanted) {
+            return format!("{}'s {} profile", p.browser.word(), p.name);
+        }
+    }
+    let (browser, q) = strip_browser_prefix(wanted);
+    let b = browser.unwrap_or(Browser::Chrome);
+    format!("{}'s {q} profile", b.word())
+}
+
 /// Opens a web page in one of Chrome's or Aside's profiles, starting the browser if it isn't running.
 pub fn open(url: &str, profile: &Profile) -> Result<()> {
     let dir = format!("--profile-directory={}", profile.dir);
     let opened = match os::current() {
         Os::MacOs => os::open::launch(App::Id(profile.browser.bundle_id()), true, &[&dir, url], Duration::from_secs(10)),
-        Os::Linux => os::open::start_detached(linux_command(profile.browser), &[&dir, url], Duration::from_secs(10)),
+        Os::Linux => linux_command(profile.browser).and_then(|cmd| os::open::start_detached(cmd, &[&dir, url], Duration::from_secs(10))),
         Os::Windows => os::open::start_detached(&windows_command(profile.browser), &[&dir, url], Duration::from_secs(10)),
     };
     opened.map_err(|e| anyhow!("Couldn't open {url} in {}'s {} profile: {e}", profile.browser.word(), profile.name))
@@ -237,7 +251,7 @@ pub fn open(url: &str, profile: &Profile) -> Result<()> {
 pub fn open_page_in(url: &str, browser: Browser) -> Result<()> {
     let opened = match os::current() {
         Os::MacOs => os::open::in_app(App::Id(browser.bundle_id()), Some(url), Duration::from_secs(10)),
-        Os::Linux => os::open::start_detached(linux_command(browser), &[url], Duration::from_secs(10)),
+        Os::Linux => linux_command(browser).and_then(|cmd| os::open::start_detached(cmd, &[url], Duration::from_secs(10))),
         Os::Windows => os::open::start_detached(&windows_command(browser), &[url], Duration::from_secs(10)),
     };
     opened.map_err(|e| anyhow!("Couldn't open {url} in {}: {e}", browser.word()))
@@ -248,10 +262,12 @@ pub fn open_page(url: &str) -> Result<()> {
     open_page_in(url, Browser::Chrome)
 }
 
-fn linux_command(browser: Browser) -> &'static str {
+fn linux_command(browser: Browser) -> Result<&'static str> {
     match browser {
-        Browser::Chrome => "google-chrome",
-        Browser::Aside => "aside",
+        Browser::Chrome => Ok("google-chrome"),
+        // Aside Browser is not supported on Linux; `aside` on PATH is the agent CLI (`aside::CLI`),
+        // where `aside <url>` would start an agent run instead of opening a browser window.
+        Browser::Aside => Err(os::only_on_macos("Opening Aside Browser")),
     }
 }
 
@@ -263,12 +279,7 @@ fn windows_command(browser: Browser) -> String {
             .map(|d| std::path::PathBuf::from(d).join("Google/Chrome/Application/chrome.exe"))
             .find(|p| p.is_file())
             .map_or_else(|| "chrome".to_string(), |p| p.to_string_lossy().into_owned()),
-        Browser::Aside => ["LOCALAPPDATA", "ProgramFiles"]
-            .iter()
-            .filter_map(std::env::var_os)
-            .map(|d| std::path::PathBuf::from(d).join("Aside/Application/aside.exe"))
-            .find(|p| p.is_file())
-            .map_or_else(|| "aside".to_string(), |p| p.to_string_lossy().into_owned()),
+        Browser::Aside => crate::aside::windows_command(),
     }
 }
 
@@ -334,5 +345,35 @@ mod tests {
         assert!(resolve_in(&all, "Nope").unwrap_err().to_string().contains("Its profiles: Gwen, Work, Dev"));
         assert!(resolve_in(&all, "aside:Nope").unwrap_err().to_string().contains("Aside has no profile named “Nope”"));
         assert!(resolve_in(&[], "Work").unwrap_err().to_string().contains("no profiles"));
+    }
+
+    #[test]
+    fn formats_profile_phrases_for_chrome_and_aside() {
+        let mut all = parse_for(STATE, Browser::Chrome);
+        all.extend(parse_for(ASIDE_STATE, Browser::Aside));
+        assert_eq!(profile_phrase("Work", None), "Chrome's Work profile");
+        assert_eq!(profile_phrase("aside:Work", None), "Aside's Work profile");
+        assert_eq!(profile_phrase("chrome:Dev", None), "Chrome's Dev profile");
+        assert_eq!(profile_phrase("aside:me@home.example", Some(&all)), "Aside's Personal profile");
+        assert_eq!(profile_phrase("Personal", Some(&all)), "Aside's Personal profile");
+    }
+
+    #[test]
+    fn linux_refuses_aside_browser_instead_of_running_the_aside_cli() {
+        let aside_profile = Profile { id: "aside:Work".into(), name: "Work".into(), dir: "Default".into(), email: None, browser: Browser::Aside };
+        let played = crate::launch::stage::play(
+            Default::default(),
+            |_| Ok(String::new()),
+            || {
+                os::as_if(Os::Linux, || {
+                    let page_err = open_page_in("https://example.com", Browser::Aside).unwrap_err().to_string();
+                    let prof_err = open("https://example.com", &aside_profile).unwrap_err().to_string();
+                    (page_err, prof_err)
+                })
+            },
+        );
+        assert!(played.log.is_empty(), "must not spawn `aside` CLI on Linux: {:?}", played.log);
+        assert!(played.got.0.contains("Couldn't open https://example.com in Aside"));
+        assert!(played.got.1.contains("Couldn't open https://example.com in Aside's Work profile"));
     }
 }

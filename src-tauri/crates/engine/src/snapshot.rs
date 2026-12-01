@@ -1133,21 +1133,34 @@ fn open(_: &Args, rest: &[String]) -> Done {
 /// Where a click on a web link opens it, said without opening it.
 fn link(_: &Args, rest: &[String]) -> Done {
     let [url, ..] = rest else { return Err(Stop::Usage) };
-    let accounts = config::current().map_err(failed)?.accounts.clone();
-    Ok(match engine::link_opens(&engine::snapshot(false, false), &accounts, url) {
+    let cfg = config::current().map_err(failed)?;
+    Ok(match engine::link_opens(&engine::snapshot(false, false), &cfg.accounts, url) {
         engine::LinkOpens::Preview(lane) => {
             let name = lane.preview.as_ref().and_then(|p| p.chrome_profile.clone()).unwrap_or_default();
-            match chrome::resolve(&name) {
-                Ok(p) => format!("In Chrome's {} profile ({}), as {}'s preview opens.", p.name, p.dir, lane.path),
-                Err(e) => format!("In the default browser, though it's {}'s app: {}", lane.path, util::words(e)),
-            }
+            describe_preview_link(&lane.path, chrome::resolve(&name))
         }
-        engine::LinkOpens::Account { account, profile } => match engine::account_profile(&account, &profile) {
-            Ok(p) => format!("In Chrome's {} profile ({}), as {account}'s sessions made it.", p.name, p.dir),
-            Err(e) => format!("In the default browser, though {account}'s sessions made it: {}", util::words(e)),
-        },
-        engine::LinkOpens::Default => "In the default browser: it isn't a link into a worktree's app that opens in a Chrome profile, nor a page made on an account that names one.".into(),
+        engine::LinkOpens::Account { account, profile } => describe_account_link(&account, engine::account_profile(&account, &profile)),
+        engine::LinkOpens::Default => describe_default_link(&cfg.apps.browser),
     })
+}
+
+fn describe_preview_link(lane_path: &str, resolved: anyhow::Result<chrome::Profile>) -> String {
+    match resolved {
+        Ok(p) => format!("In {}'s {} profile ({}), as {lane_path}'s preview opens.", p.browser.word(), p.name, p.dir),
+        Err(e) => format!("In the default browser, though it's {lane_path}'s app: {}", util::words(e)),
+    }
+}
+
+fn describe_account_link(account: &str, resolved: anyhow::Result<chrome::Profile>) -> String {
+    match resolved {
+        Ok(p) => format!("In {}'s {} profile ({}), as {account}'s sessions made it.", p.browser.word(), p.name, p.dir),
+        Err(e) => format!("In the default browser, though {account}'s sessions made it: {}", util::words(e)),
+    }
+}
+
+fn describe_default_link(browser: &str) -> String {
+    let where_to = chrome::Browser::from_id(browser).map_or("the default browser", chrome::Browser::word);
+    format!("In {where_to}: it isn't a link into a worktree's app that opens in a browser profile, nor a page made on an account that names one.")
 }
 
 #[cfg(test)]
@@ -1257,5 +1270,16 @@ mod tests {
             let line = format!("`--snapshot {}`", format!("{} {}", m.flag, m.takes).trim());
             assert!(notes.contains(&line), ".claude/rules/snapshot.md has no line starting {line}: say there what the mode does, with its arguments as MODES has them");
         }
+    }
+
+    #[test]
+    fn link_descriptions_name_resolved_browser_and_default_browser() {
+        let aside = chrome::Profile { id: "aside:Work".into(), name: "Work".into(), dir: "Default".into(), email: None, browser: chrome::Browser::Aside };
+        let chrome = chrome::Profile { id: "Work".into(), name: "Work".into(), dir: "Profile 3".into(), email: None, browser: chrome::Browser::Chrome };
+        assert_eq!(describe_preview_link("/r/app", Ok(aside.clone())), "In Aside's Work profile (Default), as /r/app's preview opens.");
+        assert_eq!(describe_preview_link("/r/app", Ok(chrome.clone())), "In Chrome's Work profile (Profile 3), as /r/app's preview opens.");
+        assert_eq!(describe_account_link("claude", Ok(aside)), "In Aside's Work profile (Default), as claude's sessions made it.");
+        assert!(describe_default_link("aside").starts_with("In Aside:"));
+        assert!(describe_default_link("").starts_with("In the default browser:"));
     }
 }
