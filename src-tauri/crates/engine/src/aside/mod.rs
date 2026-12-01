@@ -7,6 +7,7 @@ pub mod child;
 pub mod db;
 pub mod ledger;
 pub mod send;
+pub mod session;
 pub mod transcript;
 
 use std::collections::{HashMap, HashSet};
@@ -632,7 +633,7 @@ impl crate::harness::Reader for Reader {
             .chain(kept)
             .map(|r| {
                 let key = Session::key_for(Harness::Aside, &account.name, &r.id);
-                let mut s = crate::board::aside_session(account, r, self.daemon_alive, look.seen.seen_at(&key), look.now);
+                let mut s = session::aside_session(account, r, self.daemon_alive, look.seen.seen_at(&key), look.now);
                 s.archived |= look.archived_only_here(&key, s.last_activity);
                 s
             })

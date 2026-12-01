@@ -656,6 +656,7 @@ fn helper_parent(lanes: &[Lane], key: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::board::fixtures::{acct, pr, reg, seed, tr, NOW};
+    use crate::claude::session::{claude_session, Quiet};
 
     fn wrote(who: &str, at: i64) -> crate::github::Said {
         crate::github::Said { who: who.into(), at, asked: None, url: None }

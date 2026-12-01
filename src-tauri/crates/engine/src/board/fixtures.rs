@@ -7,6 +7,8 @@
 //! second file comes to need moves here, and each `tests` names the ones it uses.
 
 use super::*;
+use crate::claude::{RegistryEntry, TranscriptInfo};
+use crate::config::AccountCfg;
 
 pub(super) const NOW: i64 = 1_790_200_000_000;
 

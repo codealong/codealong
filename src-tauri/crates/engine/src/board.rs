@@ -40,11 +40,6 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::antigravity::{Conversation, FailedOn, Process};
-use crate::claude::{RegistryEntry, Shell, TranscriptInfo};
-use crate::codex::ThreadInfo;
-use crate::opencode::{Live, SessionRow};
-use crate::config::AccountCfg;
 use crate::github::PrRaw;
 use crate::model::*;
 use crate::state::{Raise, Snooze, UnreadMark};
@@ -945,6 +940,8 @@ pub fn compose(inp: Inputs) -> Board {
 mod tests {
     use super::*;
     use crate::board::fixtures::{acct, insight, pr, reg, seed, tr, NOW};
+    use crate::claude::session::{claude_session, Quiet};
+    use crate::claude::TranscriptInfo;
 
     #[test]
     fn the_orchestrator_is_the_session_started_as_one_and_running_before_stopped() {

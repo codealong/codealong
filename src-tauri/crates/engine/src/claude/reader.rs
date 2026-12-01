@@ -87,7 +87,7 @@ impl Reader {
             let Some(from) = self.moved_copy(&a.name, origins.origin_of(key)) else { continue };
             let info = TranscriptInfo { session_id: id.to_string(), limit: None, connection_lost: None, api_error: None, signed_out: None, ..from.transcript.1.clone() };
             let seen_at = look.seen.seen_at(&from.key).max(look.seen.seen_at(key));
-            let Some(mut s) = crate::board::claude_session(a, None, Some(&info), seen_at, look.now, &crate::board::Quiet::default()) else { continue };
+            let Some(mut s) = session::claude_session(a, None, Some(&info), seen_at, look.now, &session::Quiet::default()) else { continue };
             if s.last_activity < look.since && !pinned.contains(id) {
                 continue;
             }
@@ -124,7 +124,7 @@ impl Reader {
             .registry
             .iter()
             .flat_map(|(acct, entries)| entries.iter().map(move |r| (acct, r)))
-            .filter(|(acct, r)| r.status == "shell" || said(acct, r).is_some_and(|t| crate::board::untold_shell(r, t)))
+            .filter(|(acct, r)| r.status == "shell" || said(acct, r).is_some_and(|t| session::untold_shell(r, t)))
             .map(|(_, r)| (r.pid, r.status_updated_at.unwrap_or(0)))
             .collect();
         self.background.look(&look.ps, &shells, shells::command_trees, look.now, crate::board::BACKGROUND_QUIET_MS);
@@ -280,7 +280,6 @@ impl crate::harness::Reader for Reader {
     }
 
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
-        use crate::board;
         let (a, now) = (account, look.now);
         let mut out = Vec::new();
         let app_archived = self.app_records.archived();
@@ -301,7 +300,7 @@ impl crate::harness::Reader for Reader {
         let pinned = look.seen.pinned_ids("claude", &a.name);
         let live: HashSet<&str> = by_id.iter().filter(|(_, (r, _))| r.is_some()).map(|(id, _)| *id).collect();
         let said: HashMap<&str, &TranscriptInfo> = by_id.iter().filter_map(|(id, (_, t))| t.map(|(_, t)| (*id, t))).collect();
-        let moves = board::claude_moves(&live, &said);
+        let moves = session::claude_moves(&live, &said);
         for (&id, &(reg, tr)) in &by_id {
             // Its conversation went on in a job, which shows it.
             if moves.moved.contains_key(id) {
@@ -318,7 +317,7 @@ impl crate::harness::Reader for Reader {
             // own, the one it goes on from there.
             let from = from.or_else(|| if tr.is_none() && reg.is_some() { self.moved_copy(&a.name, crate::origins::current().origin_of(&key)) } else { None });
             let tr = tr.or(from.as_ref().map(|f| f.transcript));
-            let moved = reg.zip(from.as_ref()).map(|(r, f)| board::moved_registry(r, f.transcript.1));
+            let moved = reg.zip(from.as_ref()).map(|(r, f)| session::moved_registry(r, f.transcript.1));
             let reg = moved.as_ref().or(reg);
             let seen_at = from.as_ref().map(|f| look.seen.seen_at(&f.key)).unwrap_or(0).max(look.seen.seen_at(&key));
             let info = tr.map(|(_, t)| t);
@@ -336,25 +335,25 @@ impl crate::harness::Reader for Reader {
             // tick's processes, since whether the command still runs is what decides it,
             // once they were listed after its shells started (`ps` hasn't failed); until
             // then, as the others are.
-            let background = reg.filter(|r| r.status == "shell" || info.is_some_and(|t| board::untold_shell(r, t)));
-            let listed = |t: &TranscriptInfo| !look.ps.all().is_empty() && board::listed_after_shells(look.ps.at(), t);
-            let (subagent_at, running, background_orphaned) = match board::claude_busy_since(reg, info) {
+            let background = reg.filter(|r| r.status == "shell" || info.is_some_and(|t| session::untold_shell(r, t)));
+            let listed = |t: &TranscriptInfo| !look.ps.all().is_empty() && session::listed_after_shells(look.ps.at(), t);
+            let (subagent_at, running, background_orphaned) = match session::claude_busy_since(reg, info) {
                 _ if background.is_some_and(|r| r.status != "shell") && info.is_some_and(listed) => (None, background.and_then(|r| shells::running_in(look.ps.all(), r.pid)), false),
                 _ if background.is_some() => {
                     let check = background.map(|r| self.stuck_check(r, tr)).unwrap_or_default();
                     (None, check.command, check.orphaned)
                 }
-                Some(since) if now - since > board::CLAUDE_STALL_MS => {
+                Some(since) if now - since > session::CLAUDE_STALL_MS => {
                     let sub = tr.and_then(|(p, _)| subagent_activity(p, id));
-                    let quiet = now - since.max(sub.unwrap_or(0)) > board::CLAUDE_STALL_MS;
+                    let quiet = now - since.max(sub.unwrap_or(0)) > session::CLAUDE_STALL_MS;
                     (sub, if quiet { reg.and_then(|r| self.stuck_check(r, None).command) } else { None }, false)
                 }
                 _ => (None, None, false),
             };
             let background_active_at = background.and_then(|r| self.background.active_at(r.pid, r.status_updated_at?));
             let app_ask = reg.and_then(applog::up_for);
-            let quiet = board::Quiet { app_ask: app_ask.as_ref(), subagent_at, running: running.as_deref(), background_active_at, background_orphaned };
-            if let Some(mut s) = board::claude_session(a, reg, info, seen_at, now, &quiet) {
+            let quiet = session::Quiet { app_ask: app_ask.as_ref(), subagent_at, running: running.as_deref(), background_active_at, background_orphaned };
+            if let Some(mut s) = session::claude_session(a, reg, info, seen_at, now, &quiet) {
                 if !s.live && s.last_activity < look.since && !pinned.contains(id) {
                     continue;
                 }
