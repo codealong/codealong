@@ -33,10 +33,9 @@ pub fn open_team_file(b: &Board, slug: &str) -> Result<()> {
     editors::open(&your_editor(b).id, &file)
 }
 
-/// Opens `url` in `[apps] browser` when set, else the OS default browser.
-fn open_default_browser(url: &str) -> Result<()> {
-    let preferred = config::current().ok().and_then(|c| chrome::Browser::from_id(&c.apps.browser));
-    match preferred {
+/// Opens `url` in the configured `[apps] browser` when set, else the OS default browser.
+fn open_in_configured_browser(url: &str, browser: &str) -> Result<()> {
+    match chrome::Browser::from_id(browser) {
         Some(browser) => chrome::open_page_in(url, browser).or_else(|e| {
             eprintln!("Opening {url} in the default browser: {e:#}");
             launch::open_url(url)
@@ -49,15 +48,15 @@ fn open_default_browser(url: &str) -> Result<()> {
 /// the default browser rather than not at all: a link's click has nowhere to say why, and the
 /// preview's own Open and `codealong config check` say it.
 pub fn open_link(b: &Board, url: &str) -> Result<()> {
-    let accounts = config::current().map(|c| c.accounts.clone()).unwrap_or_default();
-    let opened = match link_opens(b, &accounts, url) {
-        LinkOpens::Preview(lane) => open_as_preview(url, &lane),
+    let cfg = config::current().unwrap_or_default();
+    let opened = match link_opens(b, &cfg.accounts, url) {
+        LinkOpens::Preview(lane) => open_as_preview(url, &lane, &cfg.apps.browser),
         LinkOpens::Account { account, profile } => account_profile(&account, &profile).and_then(|p| chrome::open(url, &p)),
-        LinkOpens::Default => return open_default_browser(url),
+        LinkOpens::Default => return open_in_configured_browser(url, &cfg.apps.browser),
     };
     opened.or_else(|e| {
         eprintln!("Opening {url} in the default browser: {e:#}");
-        open_default_browser(url)
+        open_in_configured_browser(url, &cfg.apps.browser)
     })
 }
 
@@ -186,12 +185,12 @@ fn open_with(board: &Board, cfg: &config::Config, lane_id: &str, target_id: &str
             if !preview.url.starts_with("http://") && !preview.url.starts_with("https://") {
                 bail!("{} isn't a web address.", preview.url);
             }
-            open_as_preview(&preview.url, &lane)?
+            open_as_preview(&preview.url, &lane, &cfg.apps.browser)?
         }
         ["p", which] => {
             let pr = lane.pr.as_ref().ok_or_else(|| anyhow!("This lane has no PR."))?;
             match *which {
-                "github" => launch::open_url(&pr.url)?,
+                "github" => open_in_configured_browser(&pr.url, &cfg.apps.browser)?,
                 "codex-review" => launch::open_codex(&launch::codex_review_url(&pr.url))?,
                 other => bail!("Unknown PR action {other:?}"),
             }
@@ -209,9 +208,9 @@ fn opens_in(apps: &AppNames, id: &str) -> bool {
 
 /// Opens `url` where `lane`'s preview opens: in its browser profile, or with none, `[apps] browser`
 /// / the default browser.
-fn open_as_preview(url: &str, lane: &Lane) -> Result<()> {
+fn open_as_preview(url: &str, lane: &Lane, browser: &str) -> Result<()> {
     let Some((preview, name)) = lane.preview.as_ref().and_then(|p| Some((p, p.chrome_profile.as_ref()?))) else {
-        return open_default_browser(url);
+        return open_in_configured_browser(url, browser);
     };
     let whose = if preview.chrome_profile_set { "this worktree".to_string() } else { format!("{} in config.toml", lane.project) };
     let profile = chrome::resolve(name).map_err(|e| anyhow!("{e} It's set for {whose}."))?;
@@ -261,5 +260,39 @@ mod tests {
         assert!(opens_in(&apps, "cursor"));
         assert!(opens_in(&apps, "zed"));
         assert!(!opens_in(&apps, "Terminal"));
+    }
+
+    #[test]
+    fn pr_github_target_respects_configured_browser() {
+        use super::*;
+        let mut lane = crate::fixtures::lane("/r", vec![]);
+        lane.pr = Some(crate::model::Pr {
+            number: 42,
+            title: "Test PR".into(),
+            url: "https://github.com/acme/app/pull/42".into(),
+            state: crate::model::PrState::Open,
+            checks: crate::model::Checks::default(),
+            merge: crate::model::Merge::Clean,
+            updated_at: 0,
+            merged_at: None,
+            closed_at: None,
+            stale_approval: None,
+        });
+        let board = Board { lanes: vec![lane], ..Board::default() };
+        let mut cfg = config::Config::default();
+        cfg.apps.browser = "aside".into();
+        let ok = |_: &crate::launch::stage::Sent| Ok(String::new());
+        let played = crate::launch::stage::play(Default::default(), ok, || {
+            crate::os::as_if(crate::os::Os::MacOs, || open_with(&board, &cfg, "/r", "p|github"))
+        });
+        played.got.unwrap();
+        assert_eq!(played.log, [r#"/usr/bin/open ["-b", "at.studio.AsideBrowser", "https://github.com/acme/app/pull/42"] (10s)"#]);
+
+        // On Linux, Aside is refused cleanly and open_in_configured_browser falls back to xdg-open.
+        let played_linux = crate::launch::stage::play(Default::default(), ok, || {
+            crate::os::as_if(crate::os::Os::Linux, || open_with(&board, &cfg, "/r", "p|github"))
+        });
+        played_linux.got.unwrap();
+        assert_eq!(played_linux.log, [r#"xdg-open ["https://github.com/acme/app/pull/42"] (10s)"#]);
     }
 }
