@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 
-use super::{typed_line, HostKind, Placement, Submit, Terminal, TerminalHost, Typed};
+use super::{on_path, typed_line, HostKind, Placement, Submit, Terminal, TerminalHost, Typed};
 use crate::procs;
 
 /// A terminal emulator: its command, its name, the name its process has (cut to 15 characters,
@@ -40,15 +40,6 @@ const EMULATORS: &[Emulator] = &[
     Emulator { command: "xfce4-terminal", name: "Xfce Terminal", process: "xfce4-terminal", runs: &["-x"] },
     Emulator { command: "xterm", name: "xterm", process: "xterm", runs: &["-e"] },
 ];
-
-/// Where a program is on the user's PATH.
-fn on_path(command: &str) -> Option<PathBuf> {
-    #[cfg(test)]
-    if let Some(staged) = super::stage::on_path(command) {
-        return staged;
-    }
-    procs::user_path().split(':').map(|d| Path::new(d).join(command)).find(|p| p.is_file())
-}
 
 /// The emulator new windows open in: `$TERMINAL`'s, else the first on the PATH.
 fn emulator() -> Option<(&'static Emulator, PathBuf)> {

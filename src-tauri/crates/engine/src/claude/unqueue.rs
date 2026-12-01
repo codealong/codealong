@@ -171,7 +171,7 @@ fn by_placeholder(text: &str) -> bool {
 }
 
 fn clipped(text: &str) -> String {
-    quoted(&crate::jev::clip(text, 60))
+    quoted(&crate::util::clip(text, 60))
 }
 
 /// A running session's queue: its transcript, and the keys that reach its box.

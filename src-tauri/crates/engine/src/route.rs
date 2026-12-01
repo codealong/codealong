@@ -130,7 +130,7 @@ fn status_words(s: &Session) -> &'static str {
 }
 
 fn clip(s: &str) -> String {
-    crate::jev::clip(s, TEXT_CHARS)
+    crate::util::clip(s, TEXT_CHARS)
 }
 
 /// A lane's own line: `callsign`, or with its repo when the name alone doesn't say.
@@ -170,9 +170,9 @@ fn session_card(lane: &Lane, s: &Session, related: Option<&crate::search::Relate
         card.insert("latest".into(), json!(clip(&doing.replace('`', ""))));
     }
     if let Some(at) = s.started_at {
-        card.insert("started".into(), json!(crate::jev::ago_words(at, now)));
+        card.insert("started".into(), json!(crate::util::ago_words(at, now)));
     }
-    card.insert("last prompted".into(), json!(crate::jev::ago_words(s.last_prompt_at, now)));
+    card.insert("last prompted".into(), json!(crate::util::ago_words(s.last_prompt_at, now)));
     if let Some(r) = related.filter(|r| said && !r.lines.is_empty()) {
         let lines: Vec<String> = r.lines.iter().map(|(you, line)| format!("{}: {}", if *you { "the user" } else { "the agent" }, clip(&line.replace('`', "")))).collect();
         card.insert("lines of its conversation that share words with the message".into(), json!(lines));
@@ -197,7 +197,7 @@ fn lane_card(l: &Lane, now: i64) -> Value {
     if !recent.is_empty() {
         card.insert("recent sessions".into(), json!(recent));
     }
-    card.insert("last active".into(), json!(crate::jev::ago_words(l.last_activity, now)));
+    card.insert("last active".into(), json!(crate::util::ago_words(l.last_activity, now)));
     // New work starts where new work goes in a repo, and in a worktree only to join the work
     // under way there (src/route.ts `suggestions`), so Jev knows which are reusable, and which
     // of those hold no work.

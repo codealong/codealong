@@ -236,7 +236,7 @@ fn pr_summary(pr: &Pr) -> String {
     } else {
         "no checks".into()
     };
-    format!("PR #{} ({:?}, merge {:?}, {checks}): {}", pr.number, pr.state, pr.merge, jev::clip(&pr.title, 120))
+    format!("PR #{} ({:?}, merge {:?}, {checks}): {}", pr.number, pr.state, pr.merge, crate::util::clip(&pr.title, 120))
 }
 
 /// How sure Jev must be of the day a reply says the work waits for, for a snooze until then to
@@ -374,18 +374,18 @@ pub fn request_with_pr(s: &Session, pr: Option<&Pr>, kind: Kind, model: &str, wa
 /// `request`, on a clock of the caller's.
 fn request_in(s: &Session, pr: Option<&Pr>, kind: Kind, model: &str, waiting: Option<&str>, zone: &dyn Zone) -> Value {
     let mut state = Map::new();
-    state.insert("session title".into(), json!(jev::clip(&s.title, 200)));
+    state.insert("session title".into(), json!(crate::util::clip(&s.title, 200)));
     if let Some(p) = s.first_prompt.as_deref().filter(|p| !p.trim().is_empty()) {
-        state.insert("first prompt".into(), json!(jev::clip(p, 400)));
+        state.insert("first prompt".into(), json!(crate::util::clip(p, 400)));
     }
     // The latest prompt is what the last reply answers; the first says what the session is for.
     let latest = s.last_prompt.as_deref().filter(|p| !p.trim().is_empty() && Some(*p) != s.first_prompt.as_deref());
     if let Some(p) = latest {
-        state.insert("latest prompt".into(), json!(jev::clip(p, 400)));
+        state.insert("latest prompt".into(), json!(crate::util::clip(p, 400)));
     }
     if let Some(h) = s.reply_head.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
         if !s.reply_tail.as_deref().is_some_and(|t| t.trim_start().starts_with(h)) {
-            state.insert("first line of the agent's last reply".into(), json!(jev::clip(h, 240)));
+            state.insert("first line of the agent's last reply".into(), json!(crate::util::clip(h, 240)));
         }
     }
     if let Some(t) = s.reply_tail.as_deref().filter(|t| !t.trim().is_empty()) {
@@ -430,7 +430,7 @@ fn request_in(s: &Session, pr: Option<&Pr>, kind: Kind, model: &str, waiting: Op
             })
         }
         Kind::Background => {
-            state.insert("background command".into(), json!(jev::clip(s.background.as_deref().unwrap_or(""), 600)));
+            state.insert("background command".into(), json!(crate::util::clip(s.background.as_deref().unwrap_or(""), 600)));
             let mut q = json!({
                 "background": {
                     "type": "choice",
@@ -458,7 +458,7 @@ fn request_in(s: &Session, pr: Option<&Pr>, kind: Kind, model: &str, waiting: Op
         Kind::Approval => {
             let excerpt = s.excerpt.as_deref().unwrap_or("");
             let call = waiting.map(str::trim).filter(|w| !w.is_empty()).unwrap_or_else(|| command_in(excerpt).unwrap_or(excerpt));
-            state.insert("command waiting for approval".into(), json!(jev::clip(call, WAITING_MOST)));
+            state.insert("command waiting for approval".into(), json!(crate::util::clip(call, WAITING_MOST)));
             json!({
                 "risk": {
                     "type": "score",

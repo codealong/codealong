@@ -85,7 +85,7 @@ pub fn request(model: &str, pr_title: &str, comments: &[&CommentIn]) -> Value {
         if let Some(p) = &c.path {
             comment.insert("on file".into(), json!(p));
         }
-        comment.insert("text".into(), json!(jev::clip(&c.body, BODY_CHARS)));
+        comment.insert("text".into(), json!(crate::util::clip(&c.body, BODY_CHARS)));
         questions.insert(
             format!("c{}", i + 1),
             json!({

@@ -11,22 +11,11 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 
-use super::{typed_line, HostKind, Placement, Submit, Terminal, TerminalHost, Typed};
-use crate::util::sh_quote;
+use super::{launcher_script_text, next_launcher_path, on_path, typed_line, HostKind, Placement, Submit, Terminal, TerminalHost, Typed};
 
 /// The names Windows Terminal's processes have: the window's, and the console host each tab
 /// runs its program under.
 const PROCESSES: [&str; 2] = ["WindowsTerminal", "OpenConsole"];
-
-/// Where a program is on the user's PATH, by its names with Windows' extensions.
-fn on_path(command: &str) -> Option<PathBuf> {
-    #[cfg(test)]
-    if let Some(staged) = super::stage::on_path(command) {
-        return staged;
-    }
-    let names = crate::os::procs::names_to_find(std::ffi::OsStr::new(command));
-    std::env::split_paths(crate::procs::user_path()).flat_map(|d| names.iter().map(move |n| d.join(n)).collect::<Vec<_>>()).find(|p| p.is_file())
-}
 
 fn wt() -> Option<PathBuf> {
     on_path("wt")
@@ -44,19 +33,7 @@ fn bash() -> Option<PathBuf> {
 /// The script a new window's bash runs: it deletes itself, goes to `dir`, sets `env`, runs `line`
 /// and stays as a login shell, as a new tab's shell would once the line was typed.
 fn script_text(path: &Path, dir: &Path, env: &[(String, String)], line: &str) -> String {
-    let mut s = format!("rm -f {}\ncd {} 2>/dev/null\n", sh_quote(&path.to_string_lossy()), sh_quote(&dir.to_string_lossy()));
-    for (k, v) in env {
-        // Names come from Codealong; anything else couldn't be exported anyway.
-        if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()) {
-            s.push_str(&format!("export {k}={}\n", sh_quote(v)));
-        }
-    }
-    if !line.is_empty() {
-        s.push_str(line);
-        s.push('\n');
-    }
-    s.push_str("exec bash -l\n");
-    s
+    launcher_script_text(path, dir, env, Some(line), "exec bash -l")
 }
 
 /// What starts the window: Windows Terminal, in a window of its own at `dir`, named `label`,
@@ -96,7 +73,7 @@ impl Terminal for WindowsTerminal {
     fn run(&self, place: Placement, dir: &Path, input: &str, env: &[(String, String)]) -> Result<()> {
         let wt = wt().ok_or_else(|| anyhow!("Windows Terminal isn't installed, and Codealong opens terminals on Windows in it."))?;
         let bash = bash().ok_or_else(|| anyhow!("Git Bash isn't installed: Codealong runs a new terminal's commands in its bash, as Claude Code needs it on Windows. Install Git for Windows."))?;
-        let script = std::env::temp_dir().join(format!("codealong-launch-{}-{}.sh", std::process::id(), crate::util::now_ms()));
+        let script = next_launcher_path();
         crate::store::write_private(&script, script_text(&script, dir, env, typed_line(input)))?;
         let all = window_args(&wt, dir, place.label, &bash, &script);
         let args: Vec<&str> = all[1..].iter().map(String::as_str).collect();

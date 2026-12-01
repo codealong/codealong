@@ -636,34 +636,16 @@ pub fn worker(done: impl Fn(String, std::result::Result<Value, String>) + Send +
 
 /* ---- The request ---- */
 
-/// Escapes a value for a double-quoted string in a curl config file.
-fn curl_quoted(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 /// The curl config for one request: the key (in a header) and the body both go on curl's stdin.
 fn curl_config(a: &dyn Adapter, key: &str, request: &Value, images: bool) -> String {
-    let mut out = format!("url = {}\nrequest = \"POST\"\n", curl_quoted(a.endpoint()));
+    let mut out = format!("url = {}\nrequest = \"POST\"\n", crate::http::quoted(a.endpoint()));
     for h in a.headers(key, images) {
-        out.push_str(&format!("header = {}\n", curl_quoted(&h)));
+        out.push_str(&format!("header = {}\n", crate::http::quoted(&h)));
     }
     out.push_str(&format!(
         "header = \"Content-Type: application/json\"\nheader = \"Accept: application/json\"\nheader = \"User-Agent: codealong/{}\"\ndata-binary = {}\n",
         crate::APP_VERSION,
-        curl_quoted(&request.to_string())
+        crate::http::quoted(&request.to_string())
     ));
     out
 }

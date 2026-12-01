@@ -158,7 +158,7 @@ impl State {
     pub fn say(&mut self, text: &str) {
         let t = text.trim();
         if !t.is_empty() {
-            self.said = crate::jev::tail(t, BEFORE_MOST);
+            self.said = crate::util::tail(t, BEFORE_MOST);
         }
     }
 
@@ -314,7 +314,7 @@ fn read_rows(db: &Connection, account: &AccountCfg, adapter: &dyn crate::harness
     for m in &said {
         let session = crate::model::Session::key_for(adapter.harness(), &account.name, &m.session);
         if !m.you {
-            state.said.insert(m.session.clone(), crate::jev::tail(m.text.trim(), BEFORE_MOST));
+            state.said.insert(m.session.clone(), crate::util::tail(m.text.trim(), BEFORE_MOST));
             continue;
         }
         let (source, sender) = whose(&m.text);
@@ -371,7 +371,7 @@ fn put(db: &Connection, account: &AccountCfg, tag: &str, session: &str, rows: &[
             c.picked.map(Picked::word),
             c.text.chars().count() as i64,
             yours.then(|| opening(&c.text)),
-            reads.then(|| crate::jev::clip(&c.text, TEXT_MOST)),
+            reads.then(|| crate::util::clip(&c.text, TEXT_MOST)),
             reads.then(|| r.before.clone()),
             stance,
             stance.map(|_| crate::stance::BY_RULE),

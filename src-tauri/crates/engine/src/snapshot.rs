@@ -441,7 +441,7 @@ fn auto_snooze(args: &Args, rest: &[String]) -> Done {
             "status": s.status,
             "pr": lane.pr.as_ref().map(|p| format!("#{} ({:?}, pending={})", p.number, p.state, p.checks.pending)),
             "replyHead": s.reply_head,
-            "replyTail": s.reply_tail.as_deref().map(|t| crate::jev::tail(t, 160)),
+            "replyTail": s.reply_tail.as_deref().map(|t| crate::util::tail(t, 160)),
             "snoozeFor": s.insight.as_ref().and_then(|i| i.snooze_for.as_deref()),
             "snoozeForP": s.insight.as_ref().and_then(|i| i.snooze_for_p),
             "probs": model_probs,

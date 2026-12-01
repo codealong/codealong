@@ -798,7 +798,7 @@ impl Peers {
             let Some(tx) = st.conns.get(&key).map(|c| c.tx.clone()) else {
                 let seen = st.replicas.get(&key).map(|c| c.last_seen).filter(|t| *t > 0);
                 return Err(match seen {
-                    Some(t) => format!("{name} isn't connected; it was last seen {}.", crate::jev::ago_words(t, now_ms())),
+                    Some(t) => format!("{name} isn't connected; it was last seen {}.", crate::util::ago_words(t, now_ms())),
                     None => format!("{name} isn't connected."),
                 });
             };

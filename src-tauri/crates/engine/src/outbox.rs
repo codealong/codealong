@@ -111,7 +111,7 @@ impl Held {
         if self.by == By::Codealong {
             return self.text.clone();
         }
-        format!("Sent {}; Codealong held it while you waited on your user to answer a prompt.\n\n{}", crate::jev::ago_words(self.at, now), self.text.trim())
+        format!("Sent {}; Codealong held it while you waited on your user to answer a prompt.\n\n{}", crate::util::ago_words(self.at, now), self.text.trim())
     }
 }
 
@@ -230,14 +230,14 @@ impl Outbox {
     fn dropped(&mut self, h: &Held, why: &str, now: i64) {
         let why = why.trim().trim_end_matches('.');
         let to = if h.title.trim().is_empty() { format!("the session {}", h.to) } else { quoted(&h.title) };
-        let ago = crate::jev::ago_words(h.at, now);
+        let ago = crate::util::ago_words(h.at, now);
         eprintln!("Codealong dropped a message held for {} since {}: {why}", h.to, h.at);
         self.dropped.push(match h.by {
             By::Codealong => format!("Codealong couldn't tell {to} that a message it sent wasn't sent: {why}."),
             _ => format!("A message for {to}, held from {ago} while it waited on you, wasn't sent: {why}."),
         });
         let (By::Agent, Some(from)) = (&h.by, &h.from) else { return };
-        let said = crate::jev::clip(&h.text, 300);
+        let said = crate::util::clip(&h.text, 300);
         let text = format!("Your message to {to} ({}), sent {ago} while it waited on its user to answer a prompt, wasn't sent: {why}. It began: “{said}”", h.to);
         self.held.push(Held { id: next_id(now), to: from.clone(), title: String::new(), by: By::Codealong, from: None, text, now: false, fyi: false, at: now, failures: 0, next_at: 0 });
     }
