@@ -159,7 +159,7 @@ pub fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
 /// Sets when the file or folder at `path` last changed, for a test that ages one. Windows opens a
 /// folder only with `FILE_FLAG_BACKUP_SEMANTICS`, and changes its times only for a handle with
 /// `FILE_WRITE_ATTRIBUTES`, which reading doesn't ask for.
-#[cfg(test)]
+#[cfg(any(test, feature = "in-tests"))]
 pub fn set_modified(path: &Path, when: std::time::SystemTime) -> std::io::Result<()> {
     #[cfg(unix)]
     return std::fs::File::open(path)?.set_modified(when);

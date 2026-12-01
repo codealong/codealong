@@ -584,6 +584,7 @@ dependencies = [
  "block2",
  "clap",
  "codealong-peer",
+ "codealong-sys",
  "codealong-vt",
  "data-encoding",
  "dirs",
@@ -631,6 +632,27 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "codealong-sys"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codealong-vt",
+ "dirs",
+ "dunce",
+ "libc",
+ "memchr",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "plist",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uds_windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

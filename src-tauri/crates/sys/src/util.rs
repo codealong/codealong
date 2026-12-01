@@ -359,7 +359,7 @@ pub fn parse_rfc3339_ms(s: &str) -> Option<i64> {
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's algorithm).
-pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -370,7 +370,7 @@ pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// The date `days` after 1970-01-01, as (year, month, day): `days_from_civil` undone.
-pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -390,20 +390,20 @@ pub fn iso_utc(ms: i64) -> String {
 }
 
 /// A day, as days since 1970-01-01, as a due date is written: `2026-11-18`.
-pub(crate) fn day_key(days: i64) -> String {
+pub fn day_key(days: i64) -> String {
     let (y, m, d) = civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// Today on this Mac's clock, as days since 1970-01-01.
-pub(crate) fn today_local() -> i64 {
+pub fn today_local() -> i64 {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
     let tm = crate::os::system::localtime(secs);
     days_from_civil(tm.tm_year as i64 + 1900, tm.tm_mon as i64 + 1, tm.tm_mday as i64)
 }
 
 /// A time on this Mac's clock, in its time zone as it was on that day, as epoch milliseconds.
-pub(crate) fn local_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64, millis: i64) -> Option<i64> {
+pub fn local_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64, millis: i64) -> Option<i64> {
     // SAFETY: a zeroed tm is a valid one.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     tm.tm_year = (year - 1900) as libc::c_int;
