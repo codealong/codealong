@@ -15,8 +15,8 @@ use std::time::Duration;
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 
-use crate::procs;
-use crate::util::parse_rfc3339_ms;
+use codealong_sys::procs;
+use codealong_sys::util::parse_rfc3339_ms;
 
 /// What the box reads. `viewerCanDeleteHeadRef` isn't asked: with `mergeStateStatus` and
 /// `viewerCanUpdateBranch` beside it, GitHub fails the whole query for a PR from a fork ("Something

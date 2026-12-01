@@ -1,11 +1,11 @@
 ---
 paths:
   - "src-tauri/crates/engine/src/clones.rs"
-  - "src-tauri/crates/engine/src/github/**"
+  - "src-tauri/crates/engine/src/github.rs"
+  - "src-tauri/crates/github/src/**"
   - "src-tauri/crates/engine/src/ghpoll.rs"
   - "src-tauri/crates/engine/src/prlinks.rs"
   - "src-tauri/crates/engine/src/prasks.rs"
-  - "src-tauri/crates/engine/src/prmerge.rs"
   - "src-tauri/crates/engine/src/autoreview.rs"
   - "src-tauri/crates/engine/src/autoreview/**"
   - "scripts/land.sh"

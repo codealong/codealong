@@ -15,8 +15,8 @@ publish = false
 # ~2,000-line libghostty-vt wrapper and its unit tests, kept in its own crate so edits to
 # codealong_lib don't recompile or re-run it).
 [workspace]
-members = [".", "crates/sys", "crates/model", "crates/terminals", "crates/engine", "peer", "vt"]
-default-members = [".", "crates/sys", "crates/model", "crates/terminals", "crates/engine", "peer", "vt"]
+members = [".", "crates/sys", "crates/model", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
+default-members = [".", "crates/sys", "crates/model", "crates/github", "crates/terminals", "crates/engine", "peer", "vt"]
 
 [lib]
 name = "codealong_lib"

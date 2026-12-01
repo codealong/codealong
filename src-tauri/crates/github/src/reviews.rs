@@ -260,7 +260,7 @@ pub fn request_review(slug: &str, number: u64, reviewer: &str) -> Result<()> {
 }
 
 
-pub use crate::config_types::Verdict;
+pub use codealong_model::config_types::Verdict;
 
 /// What a review did: submitted your draft review, with this many comments, or a review of its
 /// own. `commit` is the draft's, which the review is of: it can be older than the PR's head, where

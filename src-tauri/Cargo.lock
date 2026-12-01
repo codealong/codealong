@@ -617,6 +617,7 @@ dependencies = [
  "aho-corasick",
  "anyhow",
  "clap",
+ "codealong-github",
  "codealong-model",
  "codealong-peer",
  "codealong-sys",
@@ -640,6 +641,20 @@ dependencies = [
  "toml_edit",
  "ts-rs",
  "urlencoding",
+]
+
+[[package]]
+name = "codealong-github"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "codealong-model",
+ "codealong-peer",
+ "codealong-sys",
+ "serde",
+ "serde_json",
+ "sha2",
+ "ts-rs",
 ]
 
 [[package]]

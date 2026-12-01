@@ -272,11 +272,11 @@ pub(super) fn made_mark(made: &[String], who: &str) -> String {
 
 /// One poll: a glance, then the PRs of each repo whose answer no longer stands, and the search
 /// likewise, all at once. Nothing comes for an answer that stands.
-pub fn poll(ask: &Ask, on: &(dyn Fn(Answer) + Sync)) {
-    poll_in(&saved_dir(), ask, on)
+pub fn poll_with(ask: &Ask, match_author: AuthorMatcher, on: &(dyn Fn(Answer) + Sync)) {
+    poll_in(&saved_dir(), ask, match_author, on)
 }
 
-pub(super) fn poll_in(dir: &Path, ask: &Ask, on: &(dyn Fn(Answer) + Sync)) {
+pub(super) fn poll_in(dir: &Path, ask: &Ask, match_author: AuthorMatcher, on: &(dyn Fn(Answer) + Sync)) {
     let now = now_ms();
     let seen = glance(&ask.slugs);
     // Out of points: the reads would be refused too. An asker with nothing gets what's kept,
@@ -284,7 +284,7 @@ pub(super) fn poll_in(dir: &Path, ask: &Ask, on: &(dyn Fn(Answer) + Sync)) {
     if seen.as_ref().is_err_and(Failure::rate_limited) {
         let made = (!ask.made.is_empty()).then_some(MADE);
         for key in ask.slugs.iter().map(String::as_str).chain([REQUESTED]).chain(made).filter(|key| !ask.have.contains_key(*key)) {
-            if let Some(answer) = saved(dir, key).and_then(|kept| kept_answer(key, kept)) {
+            if let Some(answer) = saved(dir, key).and_then(|kept| kept_answer(key, kept, match_author)) {
                 on(answer);
             }
         }
@@ -298,7 +298,8 @@ pub(super) fn poll_in(dir: &Path, ask: &Ask, on: &(dyn Fn(Answer) + Sync)) {
     std::thread::scope(|scope| {
         scope.spawn(move || {
             let mark = glance.map(|g| g.requested.as_str());
-            let read = Reading { dir, ask, key: REQUESTED, mark, now, fetch: &fetch_requested_text, parse: &parse_requested, busy: &|_| false }.read();
+            let parse_req = |s: &str| parse_requested_with(s, match_author);
+            let read = Reading { dir, ask, key: REQUESTED, mark, now, fetch: &fetch_requested_text, parse: &parse_req, busy: &|_| false }.read();
             if let Some((result, stamp)) = read {
                 on(Answer::Requested(result, stamp));
             }
@@ -309,7 +310,8 @@ pub(super) fn poll_in(dir: &Path, ask: &Ask, on: &(dyn Fn(Answer) + Sync)) {
                 // repo's does.
                 let mark = glance.map(|g| made_mark(&ask.made, g.login.as_deref().unwrap_or("")));
                 let busy = |made: &Made| made.prs.iter().any(|(_, p)| busy(std::slice::from_ref(p), now));
-                let read = Reading { dir, ask, key: MADE, mark: mark.as_deref(), now, fetch: &|| fetch_made_text(&ask.made), parse: &parse_made, busy: &busy }.read();
+                let parse_m = |s: &str| parse_made_with(s, match_author);
+                let read = Reading { dir, ask, key: MADE, mark: mark.as_deref(), now, fetch: &|| fetch_made_text(&ask.made), parse: &parse_m, busy: &busy }.read();
                 if let Some((result, stamp)) = read {
                     on(Answer::Made(result, stamp));
                 }
@@ -323,7 +325,8 @@ pub(super) fn poll_in(dir: &Path, ask: &Ask, on: &(dyn Fn(Answer) + Sync)) {
                     Seen::Unknown => None,
                 };
                 let Some((owner, name)) = slug.split_once('/') else { return };
-                let read = Reading { dir, ask, key: slug, mark, now, fetch: &|| fetch_text(owner, name), parse: &parse, busy: &|repo: &RepoPrs| busy(&repo.prs, now) }.read();
+                let parse_repo = |s: &str| parse_with(s, match_author);
+                let read = Reading { dir, ask, key: slug, mark, now, fetch: &|| fetch_text(owner, name), parse: &parse_repo, busy: &|repo: &RepoPrs| busy(&repo.prs, now) }.read();
                 if let Some((result, stamp)) = read {
                     on(Answer::Repo(slug.clone(), result, stamp));
                 }
@@ -396,14 +399,14 @@ impl<T> Reading<'_, T> {
 /// Everything a poll would bring, for an engine that starts with nothing and doesn't stay
 /// (`--snapshot`): the kept answers when an engine that polls confirmed them all lately, which
 /// asks GitHub nothing, else a poll.
-pub fn read_once(slugs: &[String], made: &[String]) -> Vec<Answer> {
+pub fn read_once_with(slugs: &[String], made: &[String], match_author: AuthorMatcher) -> Vec<Answer> {
     let dir = saved_dir();
-    if let Some(kept) = fresh(&dir, slugs, made, SystemTime::now()) {
+    if let Some(kept) = fresh(&dir, slugs, made, SystemTime::now(), match_author) {
         return kept;
     }
     let answers = std::sync::Mutex::new(Vec::new());
     let ask = Ask { slugs: slugs.to_vec(), made: made.to_vec(), ..Ask::default() };
-    poll_in(&dir, &ask, &|answer| {
+    poll_in(&dir, &ask, match_author, &|answer| {
         if let Ok(mut all) = answers.lock() {
             all.push(answer);
         }
@@ -411,8 +414,8 @@ pub fn read_once(slugs: &[String], made: &[String]) -> Vec<Answer> {
     answers.into_inner().unwrap_or_default()
 }
 
-pub(super) fn fresh(dir: &Path, slugs: &[String], made: &[String], now: SystemTime) -> Option<Vec<Answer>> {
-    let lately = |key: &str| saved(dir, key).filter(|kept| kept.current() && now.duration_since(kept.stood).is_ok_and(|d| d < FRESH)).and_then(|kept| kept_answer(key, kept));
+pub(super) fn fresh(dir: &Path, slugs: &[String], made: &[String], now: SystemTime, match_author: AuthorMatcher) -> Option<Vec<Answer>> {
+    let lately = |key: &str| saved(dir, key).filter(|kept| kept.current() && now.duration_since(kept.stood).is_ok_and(|d| d < FRESH)).and_then(|kept| kept_answer(key, kept, match_author));
     let mut answers = vec![lately(REQUESTED)?];
     for slug in slugs {
         answers.push(lately(slug)?);
@@ -431,11 +434,11 @@ pub(super) fn fresh(dir: &Path, slugs: &[String], made: &[String], now: SystemTi
 }
 
 /// A kept answer as a poll's.
-fn kept_answer(key: &str, kept: Saved) -> Option<Answer> {
+fn kept_answer(key: &str, kept: Saved, match_author: AuthorMatcher) -> Option<Answer> {
     Some(match key {
-        REQUESTED => Answer::Requested(Ok(parse_requested(&kept.answer).ok()?), Some(kept.stamp)),
-        MADE => Answer::Made(Ok(parse_made(&kept.answer).ok()?), Some(kept.stamp)),
-        slug => Answer::Repo(slug.to_string(), Ok(parse(&kept.answer).ok()?), Some(kept.stamp)),
+        REQUESTED => Answer::Requested(Ok(parse_requested_with(&kept.answer, match_author).ok()?), Some(kept.stamp)),
+        MADE => Answer::Made(Ok(parse_made_with(&kept.answer, match_author).ok()?), Some(kept.stamp)),
+        slug => Answer::Repo(slug.to_string(), Ok(parse_with(&kept.answer, match_author).ok()?), Some(kept.stamp)),
     })
 }
 
@@ -459,7 +462,7 @@ impl Saved {
 
 /// A cache: macOS may clear it, and a copy of the app with a home of its own has its own.
 pub(super) fn saved_dir() -> PathBuf {
-    crate::config::cache_dir().join("github")
+    codealong_sys::os::dirs::cache_dir().join("github")
 }
 
 pub(super) fn saved_path(dir: &Path, key: &str) -> PathBuf {
@@ -491,7 +494,7 @@ fn kept_as() -> String {
 /// Keeps an answer, in one step, readable only by you: it has private repos' PRs.
 pub(super) fn save(dir: &Path, key: &str, stamp: &Stamp, answer: &str) {
     let text = serde_json::json!({ "glance": stamp.glance, "at": stamp.at, "fields": kept_as(), "answer": answer }).to_string();
-    let _ = crate::store::write_private(&saved_path(dir, key), text);
+    let _ = codealong_sys::store::write_private(&saved_path(dir, key), text);
 }
 
 /// Says a kept answer still stands now.
