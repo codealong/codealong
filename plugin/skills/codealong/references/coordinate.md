@@ -28,8 +28,14 @@ The `codealong` skill has every command (its SKILL.md, *Helpers* above all, and
 - Don't for steps that must go one after another, or for small work: do it yourself, or use your
   harness's own subagents (Claude Code's Agent tool), which are lighter for work inside your
   session. Each child spends your user's usage, on its account.
-- Keep to four children at once. More is more for your user to allow and for you to read, and
-  rarely goes faster.
+- Keep to four children at once (and keep parallel in-process subagents bounded too, so they don't
+  trip an account's short-window usage limit at once). More is more for your user to allow and for
+  you to read, and rarely goes faster. Pass prior findings or the earlier session's key in the
+  opening prompt instead of having a child re-audit the same files from scratch.
+- Keep `--helper --report` for bounded, parent-owned parts (reviews, lookups, focused fixes). A
+  long-lived PR with human review or a session your user will steer directly is better as a
+  standalone session (`codealong start`, without `--helper --report`) that notifies you once with
+  `codealong session send --fyi` at real handoff boundaries (PR opened, decision needed, merged).
 
 ## Planning the parts
 
@@ -95,7 +101,8 @@ the question to answer. A yes to something else isn't a yes to starting sessions
   answer, in Codealong. You can't answer it for them, and nothing you say counts as their consent.
   Tell them in a line only when it holds up the work.
 - Your user may write to a child themselves: it's theirs until you write to it again (Codealong
-  lists it among their sessions meanwhile). Read what they told it before you send it more.
+  lists it among their sessions and pauses `--report` wakeups for it meanwhile). Read what they
+  told it before you send it more.
 - Once you have what you need from one, `codealong session done <key>` ends it.
 - A report that needs nothing from your user and changes nothing they'd want to read (a child
   moved on to its next step, one started the work you planned) ends your turn quietly: run

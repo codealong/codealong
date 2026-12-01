@@ -521,7 +521,9 @@ worked in a worktree on the PR's branch while the PR was open. So there's usuall
   repo's team keep nudges to, for this PR alone. Use it when what you do next hangs on what happens
   to the PR, above all when you're waiting on its approval or the user asked you to do something
   once it's approved or merged, since a plain nudge may never tell you of either. Then end your
-  turn rather than polling GitHub, and take it from there when the message comes. It makes you the
+  turn rather than polling GitHub — never spawn background `gh pr checks --watch` or `gh run watch`
+  loops alongside `pr watch` or `pr nudge`, which duplicate wakeups and churn context — and take it
+  from there when the message comes. It makes you the
   one told as `pr nudge` does (`--take`, by the same rule), one approved already says so at once,
   and an approval in the message still isn't a go-ahead to merge. Your session may stop while you
   wait: it's resumed to be told, unless the user archived it, another of the PR's sessions runs, or
@@ -579,7 +581,12 @@ user's sessions with nothing tying them to yours.
 - Or start it with `--report` too and end your turn: Codealong sends you a message when its
   turn ends or it waits on your user, naming it and the command that prints its reply. Use
   one or the other, not both, or you'll hear of it twice. A turn that ends with the helper
-  messaging you itself isn't told of again: its message is its report.
+  messaging you itself isn't told of again: its message is its report. Once your user writes to a
+  helper directly, Codealong pauses `--report` wakeups for it until you write to it again. Keep
+  `--helper --report` for bounded, parent-owned work (reviews, lookups, focused fixes); a
+  long-lived PR or session your user will steer directly is better as a standalone session
+  (`codealong start`, without `--helper --report`) that notifies you with `session send --fyi` at
+  real handoff boundaries.
 - Leave `--in` out unless your user asked for a place: out of sight is already where a helper
   goes. Don't pass `--in background` for a harness with no background service of its own (Codex,
   OpenCode, Antigravity, Cursor): for those it means a terminal behind your user's windows, where
