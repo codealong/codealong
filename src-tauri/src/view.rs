@@ -108,7 +108,7 @@ struct Event<'a> {
 /// which the `codealong` command brings it forward by; `since` when it opened.
 pub fn info(bundle: Option<String>, since: i64) -> views::Info {
     let exe = serve::this_binary().map(|p| p.to_string_lossy().into_owned());
-    views::Info { pid: std::process::id(), version: env!("CARGO_PKG_VERSION").to_string(), engine: serve::ENGINE.to_string(), bundle, since, exe }
+    views::Info { pid: std::process::id(), version: env!("CARGO_PKG_VERSION").to_string(), engine: serve::ENGINE.to_string(), bundle, since, exe, board_push: true }
 }
 
 /// The last app opened wins, as it always has: one connected to the server is asked to quit, and
@@ -237,6 +237,7 @@ fn wait_connected(within: Duration) -> bool {
 /// start lock (`one`) is let go once it has, so this app is on the server before any other app
 /// starting decides whether to replace it.
 fn listen(mirror: &Mirror, me: &views::Info, hooks: &Hooks, taken: &mut Taken, one: crate::store::Lock) -> std::io::Result<()> {
+    taken.server_rev = 0;
     let mut one = Some(one);
     let mut stream = UnixStream::connect(server::path())?;
     stream.set_read_timeout(Some(SILENT))?;
@@ -258,7 +259,7 @@ fn listen(mirror: &Mirror, me: &views::Info, hooks: &Hooks, taken: &mut Taken, o
         };
         match e.event.as_str() {
             "foreign" => return Err(std::io::Error::other("the server is another build's")),
-            "board" => {
+            "board" | "board-push" => {
                 if set_connected(true) {
                     (hooks.connected)(true);
                 }
@@ -275,6 +276,8 @@ fn listen(mirror: &Mirror, me: &views::Info, hooks: &Hooks, taken: &mut Taken, o
 #[derive(Default)]
 struct Taken {
     rev: u64,
+    /// The server's own board revision as last applied, for chaining `board-push` deltas.
+    server_rev: u64,
     notices: Vec<Notice>,
     local: Vec<(String, String)>,
 }
@@ -328,9 +331,41 @@ fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload:
                 Ok(b) => b,
                 Err(e) => return eprintln!("The server's board didn't read: {e}"),
             };
+            taken.server_rev = board.rev;
             taken.notices = board.notices.clone();
             taken.local = local_problems();
             taken.hand_on(mirror, hooks, board, Some(payload.get()));
+        }
+        "board-push" => {
+            crate::config::follow_file();
+            let prev = if taken.server_rev > 0 {
+                let mut b = (*mirror.board()).clone();
+                // Restore the server's notices before applying a delta so local app notices aren't
+                // baked into `taken.notices` when the push didn't touch `notices`.
+                b.notices = taken.notices.clone();
+                Some(b)
+            } else {
+                None
+            };
+            let applied = crate::windowfeed::apply_push_from(prev.as_ref().map(|b| (b, taken.server_rev)), payload.get());
+            let board = match applied {
+                Ok(Some(b)) => b,
+                Ok(None) => {
+                    // Base revision diverged: read a full board snapshot once to resync.
+                    match server::ask_within(&Request::Board, Duration::from_secs(10)) {
+                        Some(Ok(v)) => match serde_json::from_value::<Board>(v) {
+                            Ok(b) => b,
+                            Err(e) => return eprintln!("The server's board resync didn't read: {e}"),
+                        },
+                        _ => return,
+                    }
+                }
+                Err(e) => return eprintln!("The server's board-push didn't read: {e}"),
+            };
+            taken.server_rev = board.rev;
+            taken.notices = board.notices.clone();
+            taken.local = local_problems();
+            taken.hand_on(mirror, hooks, board, None);
         }
         "devices" => {
             #[derive(Deserialize, Default)]
@@ -483,7 +518,7 @@ mod tests {
     #[test]
     fn the_apps_own_problems_go_beside_the_servers_notices() {
         let server = crate::engine::store_notice("todos.json", "todos.json doesn't read.");
-        let taken = Taken { rev: 0, notices: vec![server.clone()], local: vec![("desktop.json".into(), "Couldn't write desktop.json.".into()), ("todos.json".into(), "here too".into())] };
+        let taken = Taken { rev: 0, server_rev: 0, notices: vec![server.clone()], local: vec![("desktop.json".into(), "Couldn't write desktop.json.".into()), ("todos.json".into(), "here too".into())] };
         let keys: Vec<String> = taken.notices().into_iter().map(|n| n.key).collect();
         assert_eq!(keys, ["todos.json", "desktop.json"]);
     }

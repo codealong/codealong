@@ -407,8 +407,9 @@ fn connection(stream: UnixStream, ctx: &Ctx) {
                 if let Ok(stream) = out.try_clone() {
                     let (engine, peers) = (ctx.engine.clone(), ctx.peers.clone());
                     // The board as it is and your other devices' worktrees: what a view starts from.
-                    let first = move || [crate::views::line("board", &engine.board()), crate::views::line("devices", &peers.view())].into_iter().flatten().collect();
-                    crate::views::serve(stream, view, first);
+                    let initial = move || engine.board();
+                    let extra = move || crate::views::line("devices", &peers.view()).into_iter().collect();
+                    crate::views::serve_with_board(stream, view, initial, extra);
                 }
                 None
             }

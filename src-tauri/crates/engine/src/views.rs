@@ -38,6 +38,10 @@ pub struct Info {
     /// The binary it runs, which with `engine` says whether it's this server's build.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exe: Option<String>,
+    /// Whether this view accepts incremental `board-push` delta events (`windowfeed.rs`) instead
+    /// of a full `board` snapshot on every publish.
+    #[serde(default)]
+    pub board_push: bool,
 }
 
 /// Whether a view is of another build than this server's: another app replaced its server with
@@ -69,13 +73,20 @@ enum Item {
     Board,
 }
 
+/// A pending board update queued for a view (coalescing so a busy view gets only the latest).
+#[derive(Clone)]
+enum PendingBoard {
+    Line(Arc<str>),
+    Snapshot(Arc<crate::model::Board>),
+}
+
 struct View {
     id: u64,
     info: Info,
     tx: SyncSender<Item>,
     /// The latest board not yet written to it. A board that comes while one waits takes its
     /// place, so an app busy with one is sent the latest next, not every one it missed.
-    board: Arc<Mutex<Option<Arc<str>>>>,
+    board: Arc<Mutex<Option<PendingBoard>>>,
 }
 
 impl View {
@@ -84,10 +95,10 @@ impl View {
     }
 
     /// A board, in place of one that waits, else queued.
-    fn send_board(&self, line: Arc<str>) -> Result<(), mpsc::TrySendError<Item>> {
+    fn send_board(&self, next: PendingBoard) -> Result<(), mpsc::TrySendError<Item>> {
         let mut waiting = self.board.lock().unwrap_or_else(|e| e.into_inner());
         let queued = waiting.is_some();
-        *waiting = Some(line);
+        *waiting = Some(next);
         if queued {
             Ok(())
         } else {
@@ -138,7 +149,28 @@ pub fn emit(event: &str, payload: &impl Serialize) {
     // A view whose queue is full has fallen behind: it's let go, and reads the board whole as it
     // connects again.
     let board = event == "board";
-    v.views.retain(|view| match if board { view.send_board(line.clone()) } else { view.send(line.clone()) } {
+    v.views.retain(|view| match if board { view.send_board(PendingBoard::Line(line.clone())) } else { view.send(line.clone()) } {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("Let a view go (pid {}): {}", view.info.pid, if matches!(e, mpsc::TrySendError::Full(_)) { "it fell behind" } else { "it's gone" });
+            false
+        }
+    });
+}
+
+/// Delivers `board` to every connected view: views opting into `board_push` compute incremental
+/// `board-push` deltas on their own writer thread (`windowfeed::Feed`), avoiding a ~2 MB full
+/// serialization and socket transfer on every tick.
+pub fn emit_board(board: &crate::model::Board) {
+    if !any() {
+        return;
+    }
+    let snapshot = Arc::new(board.clone());
+    let Ok(mut v) = views().lock() else { return };
+    if v.views.is_empty() {
+        return;
+    }
+    v.views.retain(|view| match view.send_board(PendingBoard::Snapshot(Arc::clone(&snapshot))) {
         Ok(()) => true,
         Err(e) => {
             eprintln!("Let a view go (pid {}): {}", view.info.pid, if matches!(e, mpsc::TrySendError::Full(_)) { "it fell behind" } else { "it's gone" });
@@ -162,7 +194,26 @@ pub fn list() -> Vec<Info> {
 /// Serves a view on its connection until it goes: `first` (the board as it is, and the rest of
 /// what a view starts from), then whatever is emitted. `first` is worked out as the view is taken
 /// on, so nothing emitted meanwhile comes before it.
-pub fn serve(mut stream: UnixStream, info: Info, first: impl FnOnce() -> Vec<Arc<str>>) {
+pub fn serve(stream: UnixStream, info: Info, first: impl FnOnce() -> Vec<Arc<str>>) {
+    serve_inner(stream, info, None::<fn() -> Arc<crate::model::Board>>, first);
+}
+
+/// Like `serve`, seeding the view's `windowfeed::Feed` from `initial_board` so views with
+/// `info.board_push` receive a `board-push` full frame followed immediately by incremental deltas.
+pub fn serve_with_board(stream: UnixStream, info: Info, initial_board: impl FnOnce() -> Arc<crate::model::Board>, extra_first: impl FnOnce() -> Vec<Arc<str>>) {
+    serve_inner(stream, info, Some(initial_board), extra_first);
+}
+
+fn board_push_line(push: &crate::windowfeed::Push) -> Arc<str> {
+    format!("{{\"event\":\"board-push\",\"payload\":{}}}\n", push.json.get()).into()
+}
+
+fn serve_inner(
+    mut stream: UnixStream,
+    info: Info,
+    initial_board: Option<impl FnOnce() -> Arc<crate::model::Board>>,
+    first: impl FnOnce() -> Vec<Arc<str>>,
+) {
     // An app of another build is told so, and starts its own server, or gives way to the newer
     // app this one is (view.rs `follow`), rather than showing what it doesn't know.
     if foreign(&info) {
@@ -171,10 +222,23 @@ pub fn serve(mut stream: UnixStream, info: Info, first: impl FnOnce() -> Vec<Arc
         }
         return;
     }
+    let uses_push = info.board_push;
+    let mut feed = crate::windowfeed::Feed::default();
     let (tx, rx) = mpsc::sync_channel(QUEUE);
-    let board: Arc<Mutex<Option<Arc<str>>>> = Default::default();
+    let board: Arc<Mutex<Option<PendingBoard>>> = Default::default();
     let id = {
         let Ok(mut v) = views().lock() else { return };
+        if let Some(get_board) = initial_board {
+            let b = get_board();
+            let first_board = if uses_push {
+                feed.push(&b).ok().map(|p| board_push_line(&p)).or_else(|| line("board", &*b))
+            } else {
+                line("board", &*b)
+            };
+            if let Some(l) = first_board {
+                let _ = tx.try_send(Item::Line(l));
+            }
+        }
         for line in first() {
             let _ = tx.try_send(Item::Line(line));
         }
@@ -210,7 +274,21 @@ pub fn serve(mut stream: UnixStream, info: Info, first: impl FnOnce() -> Vec<Arc
             Ok(Item::Line(line)) => line,
             // The latest board, whichever came last before it's written.
             Ok(Item::Board) => match board.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                Some(line) => line,
+                Some(PendingBoard::Line(line)) => {
+                    feed = crate::windowfeed::Feed::default();
+                    line
+                }
+                Some(PendingBoard::Snapshot(b)) => {
+                    let encoded = if uses_push {
+                        feed.push(&b).ok().map(|p| board_push_line(&p)).or_else(|| line("board", &*b))
+                    } else {
+                        line("board", &*b)
+                    };
+                    match encoded {
+                        Some(l) => l,
+                        None => continue,
+                    }
+                }
                 None => continue,
             },
             Err(RecvTimeoutError::Timeout) => ping.clone(),
@@ -484,5 +562,59 @@ mod tests {
         drop(r);
         emit("ping", &Value::Null);
         gone(4_000_003);
+    }
+
+    #[test]
+    fn board_push_view_receives_full_then_deltas_and_reconstructs_boards() {
+        let _t = turn();
+        let b1 = crate::model::Board {
+            rev: 1,
+            generated_at: 1_000,
+            lanes: vec![crate::fixtures::lane("/work/app", vec![crate::fixtures::session("claude:a:1")])],
+            ..Default::default()
+        };
+        let mut b2 = b1.clone();
+        b2.rev = 2;
+        b2.generated_at = 2_000;
+        b2.lanes[0].sessions[0].title = "Updated title".into();
+
+        let (server, client) = UnixStream::pair().unwrap();
+        let pid = 4_000_055;
+        let before = holding(pid);
+        let first_board = Arc::new(b1.clone());
+        std::thread::spawn(move || {
+            serve_with_board(
+                server,
+                Info { pid, board_push: true, ..Default::default() },
+                move || first_board,
+                Vec::new,
+            )
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        while holding(pid) == before && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut r = BufReader::new(client);
+
+        // First message is a `board-push` full frame.
+        let e1 = next(&mut r);
+        assert_eq!(e1["event"], "board-push");
+        assert!(e1["payload"].get("full").is_some(), "{e1}");
+        let rec1 = crate::windowfeed::apply_push(None, &serde_json::to_string(&e1["payload"]).unwrap()).unwrap().unwrap();
+        assert_eq!(rec1.rev, 1);
+
+        // Subsequent `emit_board` sends a delta referencing base=1, rev=2.
+        emit_board(&b2);
+        let e2 = next(&mut r);
+        assert_eq!(e2["event"], "board-push");
+        assert!(e2["payload"].get("full").is_none(), "expected delta: {e2}");
+        assert_eq!((e2["payload"]["base"].as_u64(), e2["payload"]["rev"].as_u64()), (Some(1), Some(2)));
+        let rec2 = crate::windowfeed::apply_push(Some(&rec1), &serde_json::to_string(&e2["payload"]).unwrap()).unwrap().unwrap();
+        assert_eq!(rec2.lanes[0].sessions[0].title, "Updated title");
+        assert_eq!(rec2.rev, 2);
+
+        drop(r);
+        emit("ping", &Value::Null);
+        gone(pid);
     }
 }
