@@ -44,6 +44,11 @@ impl Rect {
         r.x >= self.x && r.right() <= self.right() && r.y >= self.y && r.top() <= self.top()
     }
 
+    /// Whether two rectangles overlap with positive area (sharing only an edge does not overlap).
+    pub(crate) fn overlaps(&self, other: Rect) -> bool {
+        self.x < other.right() && other.x < self.right() && self.y < other.top() && other.y < self.top()
+    }
+
     /// The rectangle of this size whose top left corner is at `x`, `top`: how a window that
     /// keeps its top edge is placed, since AppKit places it by its bottom.
     pub(crate) fn from_top_left(x: f64, top: f64, w: f64, h: f64) -> Rect {
@@ -270,5 +275,14 @@ mod tests {
         assert_eq!(screen_for(r(-200.0, 100.0, 300.0, 80.0), &screens), Some(left.visible));
         assert_eq!(screen_for(r(-100.0, 100.0, 300.0, 80.0), &screens), Some(main.visible));
         assert_eq!(screen_for(r(9000.0, 100.0, 300.0, 80.0), &screens), Some(main.visible));
+    }
+
+    #[test]
+    fn overlaps_requires_positive_area() {
+        let a = r(0.0, 0.0, 100.0, 50.0);
+        assert!(a.overlaps(r(50.0, 25.0, 100.0, 50.0)));
+        assert!(!a.overlaps(r(100.0, 0.0, 100.0, 50.0)), "touching right edge");
+        assert!(!a.overlaps(r(0.0, 50.0, 100.0, 50.0)), "touching top edge");
+        assert!(!a.overlaps(r(200.0, 200.0, 10.0, 10.0)), "disjoint");
     }
 }

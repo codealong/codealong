@@ -18,6 +18,7 @@
 // How each is done, on each OS.
 pub use crate::os::windows::*;
 
+use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
@@ -224,6 +225,43 @@ pub fn poll(app: &AppHandle, every: Duration, going: impl Fn(&AppHandle) -> bool
     });
 }
 
+/// Runs a panel state save off the UI main thread, serialized in FIFO order on one worker thread
+/// so a later position write never overtakes an earlier one.
+pub fn save_later(job: impl FnOnce() + Send + 'static) {
+    static TX: OnceLock<mpsc::Sender<Box<dyn FnOnce() + Send>>> = OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let _ = std::thread::Builder::new().name("codealong-panel-save".into()).spawn(move || {
+            for job in rx {
+                job();
+            }
+        });
+        tx
+    });
+    let _ = tx.send(Box::new(job));
+}
+
+/// Runs all floating panels' periodic `keep_up` checks on one shared watchdog thread instead of
+/// spawning a separate 1-second loop per panel subsystem.
+pub fn start_watchdog(app: &AppHandle, steps: &'static [fn(&AppHandle)]) -> std::io::Result<()> {
+    let handle = app.clone();
+    std::thread::Builder::new().name("codealong-panels".into()).spawn(move || loop {
+        std::thread::sleep(CHECK_EVERY);
+        let app = handle.clone();
+        if handle
+            .run_on_main_thread(move || {
+                for step in steps {
+                    step(&app);
+                }
+            })
+            .is_err()
+        {
+            break;
+        }
+    })?;
+    Ok(())
+}
+
 /// The top of a screen, as a notch is found from it: the safe area the screen keeps from its
 /// top, and how wide the menu bar is on either side of the camera (`auxiliaryTopLeftArea` and
 /// `…RightArea`). A screen without a notch has no safe area and empty sides. `id` names the
@@ -234,4 +272,24 @@ pub struct Top {
     pub safe_top: f64,
     pub sides: (f64, f64),
     pub id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_later_runs_off_caller_thread_in_fifo_order() {
+        let caller = std::thread::current().id();
+        let (tx, rx) = mpsc::channel();
+        for i in 0..8usize {
+            let tx = tx.clone();
+            save_later(move || {
+                let _ = tx.send((i, std::thread::current().id()));
+            });
+        }
+        let got: Vec<_> = (0..8).map(|_| rx.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+        assert_eq!(got.iter().map(|(i, _)| *i).collect::<Vec<_>>(), (0..8).collect::<Vec<_>>());
+        assert!(got.iter().all(|(_, tid)| *tid != caller));
+    }
 }

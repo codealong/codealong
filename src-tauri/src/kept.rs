@@ -104,9 +104,11 @@ impl Saved {
         crate::store::load_whole(&support_dir().join("kept.json"), "the sessions kept on the desktop")
     }
 
-    fn save(&self) {
+    fn save(self) {
         // A failure is a notice (`store::save_whole`); the windows stay up either way.
-        let _ = crate::store::save_whole(&support_dir().join("kept.json"), self);
+        panel::save_later(move || {
+            let _ = crate::store::save_whole(&support_dir().join("kept.json"), &self);
+        });
     }
 }
 
@@ -176,7 +178,7 @@ impl Inner {
     }
 }
 
-/// Makes a window for each session kept before, and starts the loop that keeps them up.
+/// Makes a window for each session kept before.
 pub fn setup(app: &AppHandle) -> Result<()> {
     app.manage(State::default());
     for kept in Saved::load().sessions {
@@ -186,14 +188,6 @@ pub fn setup(app: &AppHandle) -> Result<()> {
             eprintln!("Couldn't put a kept session back on the desktop: {e:#}");
         }
     }
-    let handle = app.clone();
-    std::thread::Builder::new().name("codealong-kept".into()).spawn(move || loop {
-        std::thread::sleep(panel::CHECK_EVERY);
-        let app = handle.clone();
-        if handle.run_on_main_thread(move || keep_up(&app)).is_err() {
-            break;
-        }
-    })?;
     Ok(())
 }
 
@@ -602,15 +596,10 @@ fn remember_frame(app: &AppHandle, label: &str) {
     };
 }
 
-/// Whether two rectangles overlap.
-fn overlap(a: Rect, b: Rect) -> bool {
-    a.x < b.right() && b.x < a.right() && a.y < b.top() && b.y < a.top()
-}
-
 /// Puts back up a window macOS left off the Space in front, unless another kept one covers it
 /// (showing it each time would swap them every second), and writes down where they were moved
 /// to. On the main thread.
-fn keep_up(app: &AppHandle) {
+pub(crate) fn keep_up(app: &AppHandle) {
     let Some(state) = app.try_state::<State>() else { return };
     let up: Vec<(String, Rect)> = {
         let Ok(mut inner) = state.inner.lock() else { return };
@@ -621,7 +610,7 @@ fn keep_up(app: &AppHandle) {
     };
     for (label, frame) in &up {
         let Some(window) = app.get_webview_window(label) else { continue };
-        let covered = up.iter().any(|(l, o)| l != label && overlap(*frame, *o));
+        let covered = up.iter().any(|(l, o)| l != label && frame.overlaps(*o));
         if !covered && !panel::on_screen(&window) {
             panel::present(&window, false);
         }
