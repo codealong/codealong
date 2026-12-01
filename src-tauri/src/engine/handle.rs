@@ -107,6 +107,35 @@ impl Handle {
         (Handle { tx, board, terminal_use: None, in_memory: true }, archived)
     }
 
+    /// A handle on `board` for tests that observe `Msg::Hosted` refreshes (running `on_hosted` to
+    /// build the replacement board, then swapping it in) and `Msg::Talking` updates.
+    #[cfg(test)]
+    pub fn for_tests_refreshing(board: Board, on_hosted: impl Fn() -> Board + Send + 'static) -> (Handle, Arc<Mutex<Vec<(String, bool)>>>) {
+        let (tx, rx) = channel();
+        let board = Arc::new(RwLock::new(board));
+        let talking: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+        let (b, log) = (board.clone(), talking.clone());
+        std::thread::spawn(move || {
+            for msg in rx {
+                match msg {
+                    Msg::Hosted => {
+                        let next = on_hosted();
+                        if let Ok(mut guard) = b.write() {
+                            *guard = next;
+                        }
+                    }
+                    Msg::Talking(key, yours) => {
+                        if let Ok(mut guard) = log.lock() {
+                            guard.push((key, yours));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+        (Handle { tx, board, terminal_use: None, in_memory: true }, talking)
+    }
+
     /// A handle on a board read once (`snapshot`, `light_snapshot`), with no engine behind it,
     /// for `--snapshot`'s modes: what goes through a handle does the same over it. A message
     /// for the engine is taken and dropped, so whoever waits for the board that shows a change

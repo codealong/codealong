@@ -672,36 +672,79 @@ impl crate::harness::Adapter for Codex {
         models::listed(&account.home_path())
     }
 
-    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path) -> bool {
-        let mut cmd_profile: Option<&str> = None;
+    fn starts_skipping_permissions(&self, account: &AccountCfg, cwd: &Path, _place: crate::start::Place) -> bool {
+        let mut cmd_profile: Option<String> = None;
+        let mut cmd_sandbox: Option<String> = None;
         if let Some(cmd) = account.command.as_deref() {
             let mut words = cmd.split_whitespace().peekable();
             while let Some(w) = words.next() {
-                if matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo" | "--sandbox=danger-full-access" | "-s=danger-full-access") {
+                if matches!(w, "--dangerously-bypass-approvals-and-sandbox" | "--yolo") {
                     return true;
                 }
-                if matches!(w, "--sandbox" | "-s") && words.peek().copied() == Some("danger-full-access") {
-                    return true;
-                }
-                if matches!(w, "-p" | "--profile") {
-                    cmd_profile = words.next();
-                } else if let Some(p) = w.strip_prefix("--profile=") {
-                    cmd_profile = Some(p);
+                if let Some(s) = w.strip_prefix("--sandbox=").or_else(|| w.strip_prefix("-s=")) {
+                    cmd_sandbox = Some(s.to_string());
+                } else if matches!(w, "--sandbox" | "-s") {
+                    let Some(val) = words.next() else { return true };
+                    cmd_sandbox = Some(val.to_string());
+                } else if let Some(s) = w.strip_prefix("-s").filter(|s| !s.is_empty()) {
+                    cmd_sandbox = Some(s.to_string());
+                } else if let Some(p) = w.strip_prefix("--profile=").or_else(|| w.strip_prefix("-p=")) {
+                    cmd_profile = Some(p.to_string());
+                } else if matches!(w, "-p" | "--profile") {
+                    let Some(val) = words.next() else { return true };
+                    cmd_profile = Some(val.to_string());
+                } else if let Some(p) = w.strip_prefix("-p").filter(|p| !p.is_empty()) {
+                    cmd_profile = Some(p.to_string());
+                } else {
+                    let kv = w
+                        .strip_prefix("--config=")
+                        .or_else(|| w.strip_prefix("-c="))
+                        .map(str::to_string)
+                        .or_else(|| matches!(w, "-c" | "--config").then(|| words.next().unwrap_or("").to_string()))
+                        .or_else(|| w.strip_prefix("-c").filter(|s| !s.is_empty()).map(str::to_string));
+                    if let Some(kv) = kv {
+                        let Some((k, v)) = kv.split_once('=') else { return true };
+                        let k = k.trim();
+                        let v = v.trim().trim_matches('"').trim_matches('\'');
+                        if k == "profile" {
+                            if v.is_empty() { return true; }
+                            cmd_profile = Some(v.to_string());
+                        } else if k == "sandbox_mode" {
+                            if v.is_empty() { return true; }
+                            cmd_sandbox = Some(v.to_string());
+                        } else if k.contains("sandbox") || k.contains("profile") {
+                            return true;
+                        }
+                    }
                 }
             }
         }
-        let path = account.home_path().join("config.toml");
-        if !path.is_file() {
-            return false;
+        if cmd_sandbox.as_deref() == Some("danger-full-access") {
+            return true;
         }
-        let Ok(text) = std::fs::read_to_string(&path) else { return true };
-        if text.trim().is_empty() {
-            return false;
+        // Parse account config, then project `.codex/config.toml` overriding it.
+        let mut configs = Vec::new();
+        for path in [account.home_path().join("config.toml"), cwd.join(".codex/config.toml")] {
+            if !path.is_file() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { return true };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let Ok(config) = toml::from_str::<toml::Table>(&text) else { return true };
+            configs.push(config);
         }
-        let Ok(config) = toml::from_str::<toml::Table>(&text) else { return true };
-        let profile = cmd_profile.or_else(|| config.get("profile").and_then(|p| p.as_str()));
-        let profiled = profile.and_then(|p| config.get("profiles")?.get(p)?.get("sandbox_mode"));
-        profiled.or_else(|| config.get("sandbox_mode")).and_then(|v| v.as_str()) == Some("danger-full-access")
+        let effective_profile = cmd_profile.or_else(|| {
+            configs.iter().rev().find_map(|c| c.get("profile").and_then(|p| p.as_str()).map(String::from))
+        });
+        let effective_sandbox = cmd_sandbox
+            .or_else(|| {
+                let p = effective_profile.as_deref()?;
+                configs.iter().rev().find_map(|c| c.get("profiles")?.get(p)?.get("sandbox_mode")?.as_str().map(String::from))
+            })
+            .or_else(|| configs.iter().rev().find_map(|c| c.get("sandbox_mode")?.as_str().map(String::from)));
+        effective_sandbox.as_deref() == Some("danger-full-access")
     }
 
     fn takes_model(&self) -> bool {

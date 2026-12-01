@@ -283,6 +283,10 @@ pub struct Status {
     /// It takes `HandOver`: one from before can only quit.
     #[serde(default)]
     pub hand_over: bool,
+    /// It defers agent self-moves (`codealong session handoff me`) until the current turn ends
+    /// and enforces `[sessions] agent_move` confirmation policy.
+    #[serde(default)]
+    pub deferred_handoff: bool,
     /// The apps connected to it, the latest last.
     #[serde(default)]
     pub views: Vec<crate::views::Info>,
@@ -560,6 +564,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 commit: crate::updates::built_commit().map(str::to_string),
                 exe: crate::serve::this_binary().map(|p| p.to_string_lossy().into_owned()),
                 hand_over: true,
+                deferred_handoff: true,
                 views: crate::views::list(),
             })
         }

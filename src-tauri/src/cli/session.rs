@@ -569,12 +569,17 @@ pub(super) fn session_act(c: &mut Client, key: &str, name: &str, params: impl Se
 
 /// Deferred self-moves (`codealong session handoff me` without `--keep` or `--dry-run`) rely on
 /// Codealong's server to watch for the current turn to end and execute or prompt for confirmation;
-/// running locally in a short-lived CLI process would drop the queued request on exit.
-pub(super) fn ensure_handoff_server(via_app: bool, self_move: bool) -> Result<()> {
-    if self_move && !via_app {
-        bail!("Moving this session once its turn ends needs Codealong's server, which couldn't be started here (`codealong server start` says why).");
+/// running locally in a short-lived CLI process would drop the queued request on exit, and talking
+/// to an older server without `deferred_handoff` would interrupt the current turn immediately.
+pub(super) fn ensure_handoff_server(app: Option<&server::Status>, self_move: bool) -> Result<()> {
+    if !self_move {
+        return Ok(());
     }
-    Ok(())
+    match app {
+        None => bail!("Moving this session once its turn ends needs Codealong's server, which couldn't be started here (`codealong server start` says why)."),
+        Some(st) if !st.deferred_handoff => bail!("The running Codealong server is from an older build that doesn't support deferred self-moves. Restart it (`codealong server restart`) first."),
+        Some(_) => Ok(()),
+    }
 }
 
 /// `codealong session handoff`: hands off or moves a session to another account/provider, or
@@ -588,7 +593,7 @@ pub(super) fn session_handoff(c: &mut Client, a: HandoffArgs, json: bool) -> Res
     };
     let me = find_me(c)?.0;
     let self_move = !a.dry_run && !a.keep && me.as_deref() == Some(key.as_str());
-    ensure_handoff_server(c.app.is_some(), self_move)?;
+    ensure_handoff_server(c.app.as_ref(), self_move)?;
     let params = params::Handoff {
         account: a.to.unwrap_or_default(),
         mcp: a.mcp,
@@ -1425,9 +1430,14 @@ mod tests {
 
     #[test]
     fn deferred_self_move_requires_a_live_server() {
-        assert!(ensure_handoff_server(true, true).is_ok());
-        assert!(ensure_handoff_server(false, false).is_ok(), "non-self moves or dry-runs do not need deferred server watch");
-        let err = ensure_handoff_server(false, true).unwrap_err().to_string();
+        let modern = server::Status { deferred_handoff: true, ..Default::default() };
+        let legacy = server::Status { deferred_handoff: false, ..Default::default() };
+        assert!(ensure_handoff_server(Some(&modern), true).is_ok());
+        assert!(ensure_handoff_server(None, false).is_ok(), "non-self moves or dry-runs do not need deferred server watch");
+        assert!(ensure_handoff_server(Some(&legacy), false).is_ok());
+        let err = ensure_handoff_server(None, true).unwrap_err().to_string();
         assert!(err.contains("needs Codealong's server"), "{err}");
+        let err = ensure_handoff_server(Some(&legacy), true).unwrap_err().to_string();
+        assert!(err.contains("older build"), "{err}");
     }
 }

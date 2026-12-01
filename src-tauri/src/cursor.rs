@@ -2562,7 +2562,7 @@ impl crate::harness::Adapter for Cursor {
         matches!(place, Place::Terminal | Place::Background)
     }
 
-    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path) -> bool {
+    fn starts_skipping_permissions(&self, account: &AccountCfg, _cwd: &Path, _place: crate::start::Place) -> bool {
         if account.command.as_deref().is_some_and(|cmd| cmd.split_whitespace().any(|w| matches!(w, "--force" | "-f" | "--yolo"))) {
             return true;
         }
