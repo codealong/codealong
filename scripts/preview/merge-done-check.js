@@ -230,10 +230,19 @@
       check('never in the session’s header', !inHeader());
       var doneAt = null;
       var stripHeight = null;
+      var stripBox = null;
       if (stripped) {
         var button = await until(mergeButton, 5000, 'no Merge and done on the strip over “' + picked.title + '”');
         check('the strip has it first, before Seen, saying its key', all('.ca-hotkeys .ca-hotkey')[0] === button && stripButton('Seen') && !!(button.compareDocumentPosition(stripButton('Seen')) & Node.DOCUMENT_POSITION_FOLLOWING) && (q('kbd', button) || {}).textContent === (linux ? 'Ctrl+Shift+M' : '⇧⌘M'), button.textContent);
         await sweep(button);
+        // Check that Merge and done's coming and going moves no other button at a width that fits
+        // the strip without folding (SessionPanel.tsx `fitFor`), rather than straddling the narrow
+        // band where Merge and done's icon tips Archive into ⋯ depending on time-of-day snooze hints.
+        stripBox = button.closest('.ca-reply-queue.has-keys');
+        if (stripBox) {
+          stripBox.style.width = '900px';
+          await wait(120);
+        }
         doneAt = stripButton('Done').getBoundingClientRect().left;
         stripHeight = q('.ca-hotkeys').getBoundingClientRect().height;
       } else {
@@ -249,6 +258,10 @@
         var gone = await until(function () { return !mergeButton(); }, 5000).then(function () { return true; }, function () { return false; });
         check('and from the strip, its other buttons where they were', gone && stripButton('Done').getBoundingClientRect().left === doneAt, stripButton('Done').getBoundingClientRect().left + ' vs ' + doneAt);
         check('it took no line of the strip’s own', q('.ca-hotkeys').getBoundingClientRect().height === stripHeight, stripHeight + ' with it, ' + q('.ca-hotkeys').getBoundingClientRect().height + ' without');
+        if (stripBox) {
+          stripBox.style.width = '';
+          await wait(120);
+        }
       }
       mergeKey();
       await wait(300);

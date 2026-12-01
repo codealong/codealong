@@ -91,7 +91,7 @@
       check('the sidebar counts the reviews under Review requested', count === rowsOf('Review requested').length, count + ' for ' + numbers('Review requested').join());
       return menuOf(row).then(function (labels) {
         var approve = labels.indexOf('Approve ' + n);
-        check('its menu has Approve and Snooze review together', approve >= 0 && labels[approve + 1] === 'Snooze review › For 15 minutes', labels.slice(Math.max(approve, 0)).join(' | '));
+        check('its menu has Approve and Snooze review together', approve >= 0 && /^Snooze review › Auto · /.test(labels[approve + 1] || '') && labels[approve + 2] === 'Snooze review › For 15 minutes', labels.slice(Math.max(approve, 0)).join(' | '));
         var at = Date.now();
         menuItem('Snooze review › For 1 hour')();
         return wait(100).then(function () {
@@ -111,12 +111,16 @@
         var tag = all('.ca-prinsp-status .ca-tag', panel).map(function (t) { return t.textContent; });
         check('its panel says until when its review is snoozed', tag.some(function (t) { return /^Review snoozed until /.test(t); }) && tag.indexOf('Your review requested') < 0, tag.join(' | '));
         var hotkey = function (name) { return all('.ca-prpanel > .ca-reply-queue .ca-hotkey').filter(function (b) { var s = q(':scope > span', b); return s && s.textContent === name; })[0]; };
-        check('and keeps Approve on its strip, and Snooze', !!hotkey('Approve') && !hotkey('Approve').disabled && !!hotkey('Snooze') && !hotkey('Snooze').disabled, hotkey('Snooze') ? hotkey('Snooze').title : 'no Snooze');
+        var snoozeMore = function () {
+          var b = hotkey('Snooze');
+          return b && b.closest('.ca-hotkey-split') ? q('.is-split-more', b.closest('.ca-hotkey-split')) : null;
+        };
+        check('and keeps Approve on its strip, and Snooze', !!hotkey('Approve') && !hotkey('Approve').disabled && !!hotkey('Snooze') && !hotkey('Snooze').disabled && !!snoozeMore() && !snoozeMore().disabled, hotkey('Snooze') ? hotkey('Snooze').title : 'no Snooze');
         var made = menus();
-        hotkey('Snooze').click();
+        snoozeMore().click();
         return until(function () { return menus() > made; }, 3000, 'no menu from Snooze').then(function () {
           var labels = menuLabels();
-          check('Snooze drops the times, Pick a time… and Wake now', labels.join('|').indexOf('For 15 minutes|For 30 minutes|For 1 hour|For 3 hours|Until ') === 0 && labels.slice(-2).join('|') === 'Pick a time…|Wake now', labels.join(' | '));
+          check('Snooze drops Auto snooze, the times, Pick a time… and Wake now', /^Auto · [^|]+\|For 15 minutes\|For 30 minutes\|For 1 hour\|For 3 hours\|Until /.test(labels.join('|')) && labels.slice(-2).join('|') === 'Pick a time…|Wake now', labels.join(' | '));
           menuItem('Wake now')();
           return wait(100);
         });
