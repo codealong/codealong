@@ -143,7 +143,8 @@ pub(crate) fn archive_moved(engine: &Handle, key: &str) {
 
 /// Closes its terminal tab, or stops it when it's a background job (idle.rs). Says what happened.
 pub(super) fn close(engine: &Handle, c: &Call) -> Result<Value, String> {
-    crate::idle::close_one(&engine.board(), &*cfg()?, c.session()?).map(Value::String).map_err(words)
+    let (board, archived) = engine.snapshot();
+    crate::idle::close_one_in(&board, &archived, &*cfg()?, c.session()?).map(Value::String).map_err(words)
 }
 
 /// Done with it, from its menu, its key or the strip: it ends as far as Codealong can end it
@@ -194,9 +195,9 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
 /// from the command, which the message says.
 pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Chosen, by: Option<&str>) -> Result<Value, String> {
     let cfg = cfg()?;
-    let board = engine.board();
+    let (board, archived_idx) = engine.snapshot();
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let ends = match crate::idle::ending(&board, s, stop) {
+    let ends = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
         // Helpers you chose to keep may work in the worktree its harness made for it, which its
         // own exit would remove when clean, though one finished its turn as you chose: it hangs
         // up instead, leaving the worktree.
@@ -314,7 +315,7 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, c
         let helpers: Vec<String> = crate::board::helpers_of(&engine.board().lanes, &parent).iter().map(|h| h.key.clone()).collect();
         for helper in helpers {
             // Still its helper: not archived meanwhile, nor made yours.
-            let board = engine.board();
+            let (board, archived_idx) = engine.snapshot();
             let Some((_, h)) = board.session(&helper).filter(|(_, h)| !h.archived && h.helper.as_ref().and_then(|x| x.parent.as_deref()) == Some(parent.as_str())) else { continue };
             if !ends_with_it(h, chosen) {
                 kept.push(helper);
@@ -322,7 +323,7 @@ pub(super) fn finish_helpers(engine: &Handle, cfg: &config::Config, key: &str, c
             }
             let Some(account) = harness::account_of(cfg, h) else { continue };
             let unfinished = h.unfinished();
-            match crate::idle::ending(&board, h, unfinished) {
+            match crate::idle::ending_in(&board, &archived_idx, h, unfinished) {
                 Ok(ends) => {
                     let exits = matches!(ends, crate::idle::Ending::Exit(_));
                     let Ended { what: ended, note, left_worktree } = end(engine, h, &account, ends, who, true, None);
@@ -525,9 +526,9 @@ pub(super) fn stopping<T, E: std::fmt::Display>(s: &crate::model::Session, who: 
 /// running) is no reason to keep it, as for Mark as done. Says what happened, or why nothing did.
 pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<String, String> {
     let cfg = cfg()?;
-    let board = engine.board();
+    let (board, archived_idx) = engine.snapshot();
     let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
-    let ends = crate::idle::ending(&board, s, false)?;
+    let ends = crate::idle::ending_in(&board, &archived_idx, s, false)?;
     let can_end = !matches!(ends, crate::idle::Ending::Nothing(_));
     // Its own agent asked, and a turn that has ended has nothing to stop.
     let who = "its own agent, with the codealong command";

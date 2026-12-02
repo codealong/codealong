@@ -76,23 +76,44 @@ pub(super) fn find_me(c: &mut Client) -> Result<(Option<String>, Option<&'static
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let var = std::env::var(start::SESSION_VAR).ok();
-    let cfg = c.cfg()?.clone();
-    let me = session_running(c.raw_board()?, &cfg, std::process::id(), &args, var.as_deref(), now_ms());
+    let me = find_me_for(c, std::process::id(), &args, var.as_deref(), now_ms())?;
     c.me = Some(me.clone());
     Ok(me)
 }
 
+pub(super) fn find_me_for(c: &mut Client, pid: u32, args: &[String], var: Option<&str>, now: i64) -> Result<(Option<String>, Option<&'static str>)> {
+    let cfg = c.cfg()?.clone();
+    let active: Vec<Session> = c.active_archived_sessions()?.iter().map(|e| e.session.clone()).collect();
+    let known_in_archive = var
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .is_some_and(|k| active.iter().any(|s| s.key == k) || c.raw_has_archived_key(k));
+    let board = c.raw_board()?;
+    Ok(session_running_with(board, active.iter(), |_| known_in_archive, &cfg, pid, args, var, now))
+}
+
 /// `find_me`'s rules for the command `pid`, run with `args`, given its `CODEALONG_SESSION`
-/// (`var`): the server's answer to `account check` too, by the process at its socket's other end.
-pub(crate) fn session_running(board: &Board, cfg: &Config, pid: u32, args: &[String], var: Option<&str>, now: i64) -> (Option<String>, Option<&'static str>) {
-    if let Some(key) = by_process(board, &chain_of(pid)) {
+/// (`var`), across both live `board` sessions and `extra` running archived sessions (with
+/// `has_archived` checking whether a `CODEALONG_SESSION` key already exists in the archive):
+/// the server's answer to `account check` too, by the process at its socket's other end.
+pub(crate) fn session_running_with<'a>(
+    board: &'a Board,
+    extra: impl IntoIterator<Item = &'a Session>,
+    has_archived: impl Fn(&str) -> bool,
+    cfg: &Config,
+    pid: u32,
+    args: &[String],
+    var: Option<&str>,
+    now: i64,
+) -> (Option<String>, Option<&'static str>) {
+    if let Some(key) = by_process_with(board, extra, &chain_of(pid)) {
         return (Some(key), Some("process"));
     }
     if let Some(key) = running_in(board, cfg, args, now) {
         return (Some(key), Some("record"));
     }
     match var {
-        Some(key) if !key.trim().is_empty() && !all_sessions(board).iter().any(|(s, _)| s.key == key) => (Some(key.to_string()), Some("environment")),
+        Some(key) if !key.trim().is_empty() && !all_sessions(board).iter().any(|(s, _)| s.key == key) && !has_archived(key) => (Some(key.to_string()), Some("environment")),
         _ => (None, None),
     }
 }
@@ -102,9 +123,11 @@ pub(super) fn chain_of(pid: u32) -> Vec<(u32, String)> {
     procs::ancestors(pid).into_iter().filter_map(|p| procs::parent_and_name(p).map(|(_, name)| (p, name))).collect()
 }
 
-/// The live session above a chain of processes, or the hosted one it runs under.
-pub(super) fn by_process(board: &Board, chain: &[(u32, String)]) -> Option<String> {
-    let live: Vec<&Session> = all_sessions(board).into_iter().map(|(s, _)| s).filter(|s| s.live).collect();
+/// The live session above a chain of processes, or the hosted one it runs under, across both
+/// live `board` lanes and `extra` extracted archived sessions so a running archived agent still
+/// resolves by PID or hosted session env.
+pub(super) fn by_process_with<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, chain: &[(u32, String)]) -> Option<String> {
+    let live: Vec<&Session> = all_sessions(board).into_iter().map(|(s, _)| s).chain(extra).filter(|s| s.live).collect();
     session_above(chain, &live).or_else(|| hosted_above(chain, &live, |p| procs::environment(p).map(|env| crate::harness::started_under(&env)).unwrap_or_default()))
 }
 
@@ -198,8 +221,15 @@ fn runs_command(call: &str, args: &[String]) -> bool {
 pub(super) fn whoami(c: &mut Client, context: bool, json: bool) -> Result<()> {
     let (key, how) = find_me(c)?;
     let cwd = std::env::current_dir().ok();
+    let archived_self = match key.as_deref() {
+        Some(k) if c.board()?.session(k).is_none() => c.archived_by_key(k)?,
+        _ => None,
+    };
     let board = c.board()?;
-    let session = key.as_deref().and_then(|k| all_sessions(board).into_iter().find(|(s, _)| s.key == k));
+    let session = key
+        .as_deref()
+        .and_then(|k| all_sessions(board).into_iter().find(|(s, _)| s.key == k))
+        .or_else(|| archived_self.as_ref().map(|(s, l)| (s, l)));
     let lane = session.map(|(_, l)| l).or_else(|| cwd.as_deref().and_then(|d| lane_for_path(board, d)));
     let out = Whoami {
         found: session.is_some(),

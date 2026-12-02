@@ -464,6 +464,11 @@ now?: number,
  */
 activePid?: boolean, 
 /**
+ * When true, omits unattended sessions (`Session::unattended`) so Quick's Send to picker and
+ * availability count include only eligible archived recipients before truncation.
+ */
+sendable?: boolean, 
+/**
  * Opaque keyset cursor (`"<last_activity>:<session_key>"`) from a previous page's
  * `nextCursor`. Stable across concurrent archives/unarchives.
  */

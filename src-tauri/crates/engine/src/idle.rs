@@ -154,29 +154,47 @@ pub fn verdict(s: &Session, now: i64, after_ms: i64) -> Result<String, String> {
 /// close and resume it (`hosted_closable`) closes its worker. With `archive`, a session that could
 /// close but that Codealong can't end is listed to be archived only. `closable` says whether a
 /// process runs in a tab Codealong can close: Ghostty's, iTerm2's, Terminal's or Rex's.
+#[cfg(test)]
 pub fn plan(board: &Board, now: i64, after_ms: i64, archive: bool, closable: impl Fn(u32) -> bool, hosted_closable: impl Fn(&str, Harness) -> bool) -> Plan {
+    plan_in(board, &crate::archived::ArchivedIndex::default(), now, after_ms, archive, closable, hosted_closable)
+}
+
+/// `plan` across both the live board and extracted `archived` sessions, so a running archived
+/// session sharing a terminal PID holds the terminal open and isn't closed out from under it.
+pub fn plan_in(
+    board: &Board,
+    archived: &crate::archived::ArchivedIndex,
+    now: i64,
+    after_ms: i64,
+    archive: bool,
+    closable: impl Fn(u32) -> bool,
+    hosted_closable: impl Fn(&str, Harness) -> bool,
+) -> Plan {
     let mut seen = HashSet::new();
     let mut by_pid: BTreeMap<u32, Vec<(&Session, &Lane)>> = BTreeMap::new();
     let mut out = Plan { after_ms, archive, ..Plan::default() };
-    for lane in &board.lanes {
-        for s in &lane.sessions {
-            if s.visitor.is_some() || !s.live || !seen.insert(s.key.as_str()) {
-                continue;
-            }
-            match s.runs() {
-                Runs::Job => match verdict(s, now, after_ms) {
-                    Ok(why) => out.close.push(idle(s, lane, Ends::Job, why)),
-                    Err(why) => out.kept.push(kept(s, why)),
-                },
-                Runs::Tab(pid) => by_pid.entry(pid).or_default().push((s, lane)),
-                Runs::App => out.stays(s, lane, now, format!("in {}", crate::harness::adapter(s.harness).app())),
-                Runs::Hosted if hosted_closable(&s.key, s.harness) => match verdict(s, now, after_ms) {
-                    Ok(why) => out.close.push(idle(s, lane, Ends::Hosted, why)),
-                    Err(why) => out.kept.push(kept(s, why)),
-                },
-                Runs::Hosted => out.stays(s, lane, now, "in Codealong".into()),
-                Runs::NoTab | Runs::Nowhere => out.stays(s, lane, now, NO_TAB.into()),
-            }
+    let all = board
+        .lanes
+        .iter()
+        .flat_map(|lane| lane.sessions.iter().map(move |s| (s, lane)))
+        .chain(archived.iter().map(|(lane, s)| (s, lane)));
+    for (s, lane) in all {
+        if s.visitor.is_some() || !s.live || !seen.insert(s.key.as_str()) {
+            continue;
+        }
+        match s.runs() {
+            Runs::Job => match verdict(s, now, after_ms) {
+                Ok(why) => out.close.push(idle(s, lane, Ends::Job, why)),
+                Err(why) => out.kept.push(kept(s, why)),
+            },
+            Runs::Tab(pid) => by_pid.entry(pid).or_default().push((s, lane)),
+            Runs::App => out.stays(s, lane, now, format!("in {}", crate::harness::adapter(s.harness).app())),
+            Runs::Hosted if hosted_closable(&s.key, s.harness) => match verdict(s, now, after_ms) {
+                Ok(why) => out.close.push(idle(s, lane, Ends::Hosted, why)),
+                Err(why) => out.kept.push(kept(s, why)),
+            },
+            Runs::Hosted => out.stays(s, lane, now, "in Codealong".into()),
+            Runs::NoTab | Runs::Nowhere => out.stays(s, lane, now, NO_TAB.into()),
         }
     }
     for (pid, sessions) in by_pid {
@@ -248,7 +266,12 @@ fn kept(s: &Session, why: String) -> Kept {
 
 /// The plan for the board as it is now, with where each process runs asked of the kernel.
 pub fn plan_now(board: &Board, after_ms: i64, archive: bool) -> Plan {
-    plan(board, crate::util::now_ms(), after_ms, archive, |pid| crate::launch::terminal_kind(pid).is_some_and(|t| t.closes_tabs()), crate::acp::can_hibernate)
+    plan_now_in(board, &crate::archived::ArchivedIndex::default(), after_ms, archive)
+}
+
+/// `plan_now` across both the live board and extracted `archived` sessions.
+pub fn plan_now_in(board: &Board, archived: &crate::archived::ArchivedIndex, after_ms: i64, archive: bool) -> Plan {
+    plan_in(board, archived, crate::util::now_ms(), after_ms, archive, |pid| crate::launch::terminal_kind(pid).is_some_and(|t| t.closes_tabs()), crate::acp::can_hibernate)
 }
 
 /// Archives sessions, each marked seen first, as Mark as done does: each key's result, in order.
@@ -258,8 +281,13 @@ pub type Archiver<'a> = &'a dyn Fn(&[String]) -> Vec<anyhow::Result<()>>;
 /// with `archive` archives them, and the ones listed to be archived only. One outcome a key, and
 /// one for each other session a closed terminal showed.
 pub fn close(board: &Board, cfg: &crate::config::Config, keys: &[String], after_ms: i64, archive: Option<Archiver>) -> Vec<Outcome> {
+    close_in(board, &crate::archived::ArchivedIndex::default(), cfg, keys, after_ms, archive)
+}
+
+/// `close` across both the live board and extracted `archived` sessions.
+pub fn close_in(board: &Board, archived_idx: &crate::archived::ArchivedIndex, cfg: &crate::config::Config, keys: &[String], after_ms: i64, archive: Option<Archiver>) -> Vec<Outcome> {
     use crate::util::words;
-    let fresh = plan_now(board, after_ms, archive.is_some());
+    let fresh = plan_now_in(board, archived_idx, after_ms, archive.is_some());
     let chosen: Vec<&Idle> = keys.iter().filter_map(|k| fresh.close.iter().find(|c| &c.key == k)).collect();
     // How each ended: the terminals together, each told by a script, then the jobs one by one.
     let mut ended: HashMap<&str, Result<(), String>> = HashMap::new();
@@ -269,7 +297,8 @@ pub fn close(board: &Board, cfg: &crate::config::Config, keys: &[String], after_
         ended.insert(&c.key, result.map_err(words));
     }
     for c in chosen.iter().filter(|c| c.ends == Ends::Job) {
-        let stopped = crate::harness::find(board, cfg, &c.key).and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s));
+        let stopped = crate::harness::find_with(board, archived_idx, cfg, &c.key)
+            .and_then(|(s, account)| crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s));
         ended.insert(&c.key, stopped.map(|_| ()).map_err(words));
     }
     for c in chosen.iter().filter(|c| c.ends == Ends::Hosted) {
@@ -290,7 +319,7 @@ pub fn close(board: &Board, cfg: &crate::config::Config, keys: &[String], after_
             archived = keys.into_iter().zip(results.into_iter().map(|r| r.map_err(words))).collect();
         }
     }
-    let title = |key: &str| board.session(key).map(|(_, s)| s.title.clone()).unwrap_or_default();
+    let title = |key: &str| board.session(key).or_else(|| archived_idx.get(key)).map(|(_, s)| s.title.clone()).unwrap_or_default();
     let mut out = Vec::new();
     for key in keys {
         let Some(c) = chosen.iter().find(|c| &c.key == key) else {
@@ -329,9 +358,9 @@ fn outcome(key: &str, title: String, ends: Ends, ended: Option<&Result<(), Strin
 /// Mark as done does.
 pub fn close_on(engine: &crate::engine::Handle, keys: &[String], after_ms: i64, archive: bool) -> Result<Vec<Outcome>, String> {
     let cfg = crate::config::current().map_err(crate::util::words)?;
-    let board = engine.board();
+    let (board, archived_idx) = engine.snapshot();
     // How each stands as it's closed (dismissed.rs), noted for the ones that are archived.
-    let leaving = |key: &String| board.session(key).and_then(|(_, s)| crate::dismissed::leaving(&board, s, crate::dismissed::What::CloseIdle, &crate::actions::From::Here));
+    let leaving = |key: &String| board.session(key).or_else(|| archived_idx.get(key)).and_then(|(_, s)| crate::dismissed::leaving(&board, s, crate::dismissed::What::CloseIdle, &crate::actions::From::Here));
     let archiver = |keys: &[String]| {
         let leaving: Vec<_> = keys.iter().map(leaving).collect();
         engine.mark_seen(keys.to_vec());
@@ -343,15 +372,20 @@ pub fn close_on(engine: &crate::engine::Handle, keys: &[String], after_ms: i64, 
         }
         archived
     };
-    Ok(close(&board, &cfg, keys, after_ms, archive.then_some(&archiver as Archiver)))
+    Ok(close_in(&board, &archived_idx, &cfg, keys, after_ms, archive.then_some(&archiver as Archiver)))
 }
 
 /// Closes one session because you picked Close from its menu, whatever it's doing: its terminal
 /// tab closes with it, or, for a background job, its harness stops it. Its conversation stays
 /// and resumes like any other. Returns what happened, in a sentence.
 pub fn close_one(board: &Board, cfg: &crate::config::Config, key: &str) -> anyhow::Result<String> {
+    close_one_in(board, &crate::archived::ArchivedIndex::default(), cfg, key)
+}
+
+/// `close_one` across both the live board and extracted `archived` sessions.
+pub fn close_one_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &crate::config::Config, key: &str) -> anyhow::Result<String> {
     use anyhow::{anyhow, bail};
-    let (s, account) = crate::harness::find(board, cfg, key)?;
+    let (s, account) = crate::harness::find_with(board, archived, cfg, key)?;
     let pid = match s.runs() {
         Runs::Nowhere => bail!("It isn't running."),
         Runs::Job => return crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s),
@@ -399,21 +433,48 @@ pub enum Ending {
 /// OpenCode terminal can show several), and an app's session stays open in the app, which has
 /// no way for another program to close it. One that holds a worktree its harness made for it
 /// exits its own way when it can (`exits_its_own_way`), so that worktree doesn't outlive it.
+#[cfg(test)]
 pub fn ending(board: &Board, s: &Session, stop: bool) -> Result<Ending, String> {
-    ending_with(board, s, stop, crate::acp::can_close)
+    ending_in(board, &crate::archived::ArchivedIndex::default(), s, stop)
+}
+
+/// `ending` across both the live board and extracted `archived` sessions, so an archived live
+/// session sharing a terminal tab or worktree keeps it from being closed or removed.
+pub fn ending_in(board: &Board, archived: &crate::archived::ArchivedIndex, s: &Session, stop: bool) -> Result<Ending, String> {
+    ending_with_archived(board, archived, s, stop, crate::acp::can_close)
 }
 
 /// `ending`, with `hosted_closable` saying whether a hosted session's ACP adapter can close its
-/// per-session worker (`acp::can_close`).
-pub fn ending_with(board: &Board, s: &Session, stop: bool, hosted_closable: impl Fn(&str, Harness) -> bool) -> Result<Ending, String> {
-    ending_for(board, s, stop, hosted_closable, |k| crate::acp::pending(k).is_some(), crate::acp::is_running)
+/// per-session worker (`acp::can_close`), across both the live board and extracted `archived`
+/// sessions.
+pub fn ending_with_archived(
+    board: &Board,
+    archived: &crate::archived::ArchivedIndex,
+    s: &Session,
+    stop: bool,
+    hosted_closable: impl Fn(&str, Harness) -> bool,
+) -> Result<Ending, String> {
+    ending_for_in(board, archived, s, stop, hosted_closable, |k| crate::acp::pending(k).is_some(), crate::acp::is_running)
+}
+
+#[cfg(test)]
+fn ending_for(
+    board: &Board,
+    s: &Session,
+    stop: bool,
+    hosted_closable: impl Fn(&str, Harness) -> bool,
+    hosted_waits: impl Fn(&str) -> bool,
+    hosted_running: impl Fn(&str) -> bool,
+) -> Result<Ending, String> {
+    ending_for_in(board, &crate::archived::ArchivedIndex::default(), s, stop, hosted_closable, hosted_waits, hosted_running)
 }
 
 /// `ending_with`, with `hosted_waits` saying whether the hosted session holds a pending ACP
 /// permission or form (`acp::pending`), and `hosted_running` whether it has an in-flight ACP turn
 /// (`acp::is_running`, which can stay true behind an async Codex `asks_aside` `Status::Needs`).
-fn ending_for(
+fn ending_for_in(
     board: &Board,
+    archived: &crate::archived::ArchivedIndex,
     s: &Session,
     stop: bool,
     hosted_closable: impl Fn(&str, Harness) -> bool,
@@ -453,11 +514,17 @@ fn ending_for(
         Runs::Hosted => Ending::Nothing(None),
         Runs::Job => Ending::Job,
         Runs::App => Ending::Nothing(Some(format!("It's still open in {}.", crate::harness::adapter(s.harness).app()))),
-        Runs::Tab(pid) => match board.lanes.iter().flat_map(|l| &l.sessions).find(|o| o.key != s.key && o.live && o.pid == Some(pid)) {
+        Runs::Tab(pid) => match board
+            .lanes
+            .iter()
+            .flat_map(|l| &l.sessions)
+            .chain(archived.iter().map(|(_, o)| o))
+            .find(|o| o.key != s.key && o.live && o.pid == Some(pid))
+        {
             Some(o) => Ending::Nothing(Some(format!("Its terminal stays open: it shows “{}” too.", o.title))),
             // Not while another session works in that worktree (a helper of its, kept as yours
             // as it's marked done): its harness's exit removes a clean one from under it.
-            None if exits_its_own_way(s) && !shares_its_worktree(board, s) => Ending::Exit(pid),
+            None if exits_its_own_way(s) && !shares_its_worktree(board, archived, s) => Ending::Exit(pid),
             None => Ending::Terminal(pid),
         },
         Runs::NoTab => Ending::Nothing(Some("It has no terminal Codealong can close.".into())),
@@ -468,11 +535,17 @@ fn ending_for(
 /// by its path, as cleanup.rs `after_end` finds it, links and all: `s` may be listed where it
 /// worked last), not one that only visits it: one that runs, archived or not, or one whose work
 /// isn't over though it doesn't run (an app's thread between turns, waiting on you).
-fn shares_its_worktree(board: &Board, s: &Session) -> bool {
+fn shares_its_worktree(board: &Board, archived: &crate::archived::ArchivedIndex, s: &Session) -> bool {
     let Some(own) = s.own_worktree.as_deref().map(Path::new) else { return false };
     let real = dunce::canonicalize(own).ok();
-    let holds = |l: &&Lane| l.device.is_none() && (Path::new(&l.path) == own || real.as_deref().is_some_and(|r| dunce::canonicalize(&l.path).is_ok_and(|p| p == r)));
-    board.lanes.iter().filter(holds).flat_map(|l| &l.sessions).any(|o| o.key != s.key && o.visitor.is_none() && (o.live || (!o.archived && o.unfinished())))
+    let holds = |l: &Lane| l.device.is_none() && (Path::new(&l.path) == own || real.as_deref().is_some_and(|r| dunce::canonicalize(&l.path).is_ok_and(|p| p == r)));
+    board
+        .lanes
+        .iter()
+        .filter(|l| holds(l))
+        .flat_map(|l| &l.sessions)
+        .chain(archived.iter().filter(|(l, _)| holds(l)).map(|(_, o)| o))
+        .any(|o| o.key != s.key && o.visitor.is_none() && (o.live || (!o.archived && o.unfinished())))
 }
 
 /// Whether being done with `s` types its harness's exit command rather than hanging it up: it
@@ -1227,6 +1300,42 @@ mod tests {
         assert_eq!(ending(&worktree(vec![waits]), &own, false), Ok(Ending::Terminal(1)));
         // Where it's listed doesn't matter: only who runs in the worktree it holds.
         assert_eq!(ending(&board(vec![own.clone(), helper]), &own, false), Ok(Ending::Exit(1)));
+    }
+
+    #[test]
+    fn ending_and_plan_keep_shared_terminal_and_worktree_when_archived_live_session_is_extracted() {
+        // Shared terminal PID: live unarchived session + live archived session on the same PID.
+        // Once published via `ArchivedIndex::extract`, the archived session leaves `board.lanes`,
+        // but `ending_in` must still refuse to close the shared terminal and `plan_in` must keep
+        // the terminal open while the archived live session is working.
+        let mine = session("mine", 42, Status::Idle, 2 * DAY_MS);
+        let peer_archived = Session { archived: true, live: true, title: "Archived live peer".into(), ..session("arch-peer", 42, Status::Working, 0) };
+        let mut published = board(vec![mine.clone(), peer_archived.clone()]);
+        let archived = crate::archived::ArchivedIndex::extract(&mut published);
+        assert!(published.session("arch-peer").is_none(), "archived session is stripped off published Board.lanes");
+        assert_eq!(
+            ending_in(&published, &archived, &mine, false),
+            Ok(Ending::Nothing(Some("Its terminal stays open: it shows “Archived live peer” too.".into())))
+        );
+        let p = plan_in(&published, &archived, NOW, DAY_MS, false, |_| true, |_, _| false);
+        assert!(p.close.is_empty(), "working archived session on same PID keeps terminal tab open: {:?}", p.close);
+        assert!(p.kept.iter().any(|k| k.key == "mine" && k.why == "working"));
+
+        // Shared own_worktree: a live archived session extracted off `board.lanes` must still
+        // keep `ending_in` from returning `Ending::Exit` (which would delete the worktree).
+        let mut own = session("own", 1, Status::Unread, 0);
+        own.own_worktree = Some("/work/.claude/worktrees/brave-otter".into());
+        let archived_in_wt = Session { archived: true, live: true, ..session("wt-arch", 2, Status::Working, 0) };
+        let mut wt_board = Board {
+            lanes: vec![
+                crate::fixtures::lane("/work", vec![own.clone()]),
+                crate::fixtures::lane("/work/.claude/worktrees/brave-otter", vec![archived_in_wt]),
+            ],
+            ..Board::default()
+        };
+        let wt_archived = crate::archived::ArchivedIndex::extract(&mut wt_board);
+        assert!(wt_board.session("wt-arch").is_none());
+        assert_eq!(ending_in(&wt_board, &wt_archived, &own, false), Ok(Ending::Terminal(1)));
     }
 
     /// What would close or be archived on this Mac now, doing nothing:

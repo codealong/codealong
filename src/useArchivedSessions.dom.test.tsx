@@ -518,6 +518,58 @@ describe('useArchivedSessions', () => {
     expect(res!.extraCount).toBe(0);
   });
 
+  it('useQuickArchived queries eligible archived Send to count independently of prompt words and filters inSendTo', async () => {
+    const recipient = {
+      lane: makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] }),
+      session: makeSession({ key: 'claude:claude:arch-recipient', title: 'Refactor auth', archived: true }),
+    };
+    const helper = {
+      lane: makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] }),
+      session: makeSession({ key: 'claude:claude:arch-helper', title: 'Helper job', archived: true, helper: { parent: 'boss', yours: false } }),
+    };
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }) => {
+      const q = args.query ?? {};
+      const pool = q.sendable ? [recipient] : [recipient, helper];
+      if (q.query) {
+        const hit = pool.filter((e) => e.session.title.toLowerCase().includes(q.query!.toLowerCase()));
+        return { items: hit.slice(0, q.limit ?? 50), total: hit.length } satisfies ArchivedPage;
+      }
+      return { items: pool.slice(0, q.limit ?? 50), total: pool.length } satisfies ArchivedPage;
+    });
+
+    const board = makeBoard({ lanes: [makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] })], archivedCounts: { Northwind: 2 }, archivedRev: 1 });
+    const said = new Map();
+    let setInSendToExt: (v: boolean) => void = () => {};
+    let res: ReturnType<typeof useQuickArchived> | null = null;
+
+    function Harness() {
+      const [inSendTo, setInSendTo] = useState(false);
+      setInSendToExt = setInSendTo;
+      res = useQuickArchived(board, 'Northwind', inSendTo ? '' : 'fix the flaky checkout test', said, true, true, null, [], undefined, {
+        inSendTo,
+        wantSendableCount: !inSendTo,
+      });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    // Even though the prompt doesn't match "Refactor auth", sendableExtra reports the 1 eligible recipient.
+    expect(res!.extraCount).toBe(0);
+    expect(res!.sendableExtra).toBe(1);
+    const sendableReq = engine.sent('archived_sessions').find((c) => (c.query as ArchivedQuery)?.sendable)?.query as ArchivedQuery;
+    expect(sendableReq).toEqual({ project: 'Northwind', devices: ['local'], sendable: true, limit: 0 });
+
+    // Entering Send to fetches local sendable archived entries so the picker lists "Refactor auth".
+    act(() => setInSendToExt(true));
+    await settle();
+    const pickerReq = engine.sent('archived_sessions').at(-1)?.query as ArchivedQuery;
+    expect(pickerReq).toEqual({ project: 'Northwind', devices: ['local'], sendable: true, limit: 100 });
+    expect(res!.board?.lanes[0].sessions.map((s) => s.key)).toEqual(['claude:claude:arch-recipient']);
+  });
+
   it('mergeArchivedItems drops sessions currently live on rawLanes', () => {
     const lane = makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [makeSession({ key: 'k1', archived: false })] });
     const entries = makeEntries(2);

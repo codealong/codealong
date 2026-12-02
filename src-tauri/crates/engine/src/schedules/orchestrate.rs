@@ -248,7 +248,11 @@ pub fn refused(request: &str, may: &Orchestrates) -> Option<String> {
 /// runs asks for, and the command itself of what it asks with no session named (a start, a fork,
 /// removing a worktree). A schedule that doesn't read lets it only what it may without leave.
 pub fn refused_to(board: &Board, caller: &str, request: &str) -> Option<String> {
-    let theirs = board.session(caller).and_then(|(_, s)| s.orchestrator.clone())?;
+    refused_to_in(board, &crate::archived::ArchivedIndex::default(), caller, request)
+}
+
+pub fn refused_to_in(board: &Board, archived: &crate::archived::ArchivedIndex, caller: &str, request: &str) -> Option<String> {
+    let theirs = board.session(caller).or_else(|| archived.get(caller)).and_then(|(_, s)| s.orchestrator.clone())?;
     let may = load().ok().and_then(|f| f.schedules.into_iter().find(|s| s.id == theirs.schedule)).and_then(|s| s.orchestrates).unwrap_or_else(|| Orchestrates::of(theirs.project.as_deref()));
     refused(request, &may)
 }

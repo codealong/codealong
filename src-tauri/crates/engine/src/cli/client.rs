@@ -89,6 +89,9 @@ pub(super) struct Client {
     pub(super) said: bool,
     /// The session running this command and how it was found, once `find_me` has looked.
     pub(super) me: Option<(Option<String>, Option<&'static str>)>,
+    /// Live or PID-owning archived sessions fetched from the server (`active_pid: true`) for
+    /// caller identification (`find_me`) before boundary veiling runs.
+    pub(super) active_archived: Option<Vec<crate::archived::ArchivedEntry>>,
     /// Your other Macs' worktrees with their sessions, once `elsewhere` has asked the server.
     pub(super) elsewhere: Option<Vec<Lane>>,
     /// The sessions on the board whose text the session running this command may not have
@@ -131,6 +134,7 @@ impl Client {
             started,
             said: false,
             me: None,
+            active_archived: None,
             elsewhere: None,
             veiled: None,
             #[cfg(test)]
@@ -140,14 +144,29 @@ impl Client {
 
     #[cfg(test)]
     pub(super) fn over_server(engine: engine::Handle, cfg: Option<Config>, me: Option<&str>) -> Client {
+        let mut c = Self::over_server_with(engine, cfg, false);
+        c.me = Some((me.map(String::from), me.map(|_| "process")));
+        c
+    }
+
+    #[cfg(test)]
+    pub(super) fn over_server_with(engine: engine::Handle, cfg: Option<Config>, answer_account_check: bool) -> Client {
         let ctx = crate::calls::Ctx {
             engine,
             peers: crate::peers::Peers::for_tests(),
             reviews: std::sync::Arc::new(std::sync::Mutex::new(crate::autoreview::Reviewer::default())),
         };
+        let cfg_arc = std::sync::Arc::new(cfg.unwrap_or_default());
+        let check_cfg = cfg_arc.clone();
         let mock = move |req: &Request| -> Option<Result<Value, String>> {
-            if matches!(req, Request::AccountCheck { .. }) {
-                return None;
+            if let Request::AccountCheck { pid, args, session_var, group } = req {
+                if !answer_account_check {
+                    return None;
+                }
+                return Some(
+                    account_check_on_with(&ctx.engine, &check_cfg, *pid, args, session_var.as_deref(), group.as_deref())
+                        .and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string())),
+                );
             }
             let wire = serde_json::to_string(req).ok()?;
             let decoded: Request = serde_json::from_str(&wire).ok()?;
@@ -161,12 +180,13 @@ impl Client {
         Client {
             app: Some(server::Status { version: crate::APP_VERSION.into(), pid: std::process::id(), generated_at: 0, loading: false, ..Default::default() }),
             verbose: false,
-            cfg: Some(std::sync::Arc::new(cfg.unwrap_or_default())),
+            cfg: Some(cfg_arc),
             board: None,
             from_app: false,
             started: false,
             said: false,
-            me: Some((me.map(String::from), me.map(|_| "process"))),
+            me: None,
+            active_archived: None,
             elsewhere: None,
             veiled: None,
             mock_ask: Some(Box::new(mock)),
@@ -253,8 +273,36 @@ impl Client {
             self.board = Some(board);
             self.from_app = from_app;
             self.veiled = None;
+            self.active_archived = None;
         }
         Ok(self.board.as_ref().unwrap())
+    }
+
+    /// Live or PID-owning archived sessions fetched from the server (`active_pid: true`) for
+    /// caller identification (`find_me`, `account_check_here`) before boundary veiling runs.
+    pub(super) fn active_archived_sessions(&mut self) -> Result<&[crate::archived::ArchivedEntry]> {
+        self.raw_board()?;
+        if self.active_archived.is_none() {
+            let has_archived = self.from_app && self.board.as_ref().is_some_and(|b| !b.archived_counts.is_empty());
+            let entries = if has_archived {
+                let query = crate::archived::ArchivedQuery { active_pid: Some(true), ..Default::default() };
+                self.ask_archived_page(&query)?.map(|p| p.items).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            self.active_archived = Some(entries);
+        }
+        Ok(self.active_archived.as_deref().unwrap_or(&[]))
+    }
+
+    /// Whether `key` exists in the server's archive index, used by `find_me` to avoid treating a
+    /// stale `CODEALONG_SESSION` pointing at an archived session as an unshown new session.
+    pub(super) fn raw_has_archived_key(&mut self, key: &str) -> bool {
+        if !self.from_app || self.board.as_ref().is_none_or(|b| b.archived_counts.is_empty() || b.session(key).is_some()) {
+            return false;
+        }
+        let query = crate::archived::ArchivedQuery { keys: Some(vec![key.to_string()]), ..Default::default() };
+        self.ask_archived_page(&query).ok().flatten().is_some_and(|p| p.total > 0)
     }
 
     /// Cuts the sessions of a boundary group the session running this command isn't in to their
@@ -294,7 +342,8 @@ impl Client {
             None => {
                 let me = find_me(self)?;
                 let cfg = self.cfg()?.clone();
-                account_check_of(self.raw_board()?, &cfg, me, None, crate::signin::Ask::IfStale, now_ms()).map_err(|e| anyhow!(e))?
+                let active: Vec<Session> = self.active_archived_sessions()?.iter().map(|e| e.session.clone()).collect();
+                account_check_of_with(self.raw_board()?, active.iter(), &cfg, me, None, crate::signin::Ask::IfStale, now_ms()).map_err(|e| anyhow!(e))?
             }
         };
         // Found by the variable alone, which an agent can set itself, it reads as a session
@@ -674,7 +723,7 @@ mod tests {
         let member = Session { account: "claude-work".into(), excerpt: Some("SELECT * FROM customers".into()), ..crate::fixtures::session("claude:claude-work:k1") };
         let outside = Session { excerpt: Some("Fixing the parser".into()), ..crate::fixtures::session("claude:claude:k2") };
         let board = Board { lanes: vec![lane("/work/atlas", vec![member, outside])], ..Board::default() };
-        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), elsewhere: None, veiled: None, mock_ask: None };
+        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
         let mut c = client(Some("claude:claude:k2"));
         let b = c.board().unwrap();
         let excerpts: Vec<Option<&str>> = b.lanes[0].sessions.iter().map(|s| s.excerpt.as_deref()).collect();
@@ -682,5 +731,88 @@ mod tests {
         assert!(c.veils("claude:claude-work:k1").unwrap() && !c.veils("claude:claude:k2").unwrap());
         let mut person = client(None);
         assert_eq!(person.board().unwrap().lanes[0].sessions[0].excerpt.as_deref(), Some("SELECT * FROM customers"));
+    }
+
+    /// An archived agent that is still running and has no `CODEALONG_SESSION` env hint must still
+    /// be identified by both server-side `account_check_on` and client-side `find_me`, retaining
+    /// boundary veiling on live and archived CLI reads instead of appearing as a person's terminal.
+    #[test]
+    fn running_archived_agent_retains_caller_identity_and_boundary_veiling() {
+        let my_pid = std::process::id();
+        let chain = chain_of(my_pid);
+        let my_name = chain[0].1.as_str();
+        let parent_pid = chain.iter().skip(1).find(|(_, n)| n != my_name).expect("ancestor process").0;
+
+        let member_live = Session {
+            account: "claude-work".into(),
+            excerpt: Some("SELECT * FROM customers".into()),
+            ..crate::fixtures::session("claude:claude-work:secret-live")
+        };
+        let member_arch = Session {
+            account: "claude-work".into(),
+            excerpt: Some("Archived secret".into()),
+            archived: true,
+            live: false,
+            ..crate::fixtures::session("claude:claude-work:secret-arch")
+        };
+        let archived_caller = Session {
+            account: "claude".into(),
+            title: "Archived runner".into(),
+            archived: true,
+            live: true,
+            pid: Some(parent_pid),
+            ..crate::fixtures::session("claude:claude:arch-caller")
+        };
+        let dead_archived = Session {
+            account: "claude".into(),
+            archived: true,
+            live: false,
+            ..crate::fixtures::session("claude:claude:dead-arch")
+        };
+        let board = Board {
+            lanes: vec![lane("/work/atlas", vec![member_live, member_arch, archived_caller, dead_archived])],
+            ..Board::default()
+        };
+        let engine = engine::Handle::for_tests_extracted(board);
+        assert!(engine.board().session("claude:claude:arch-caller").is_none(), "caller is extracted off live Board.lanes");
+        let cfg = boundary_cfg();
+
+        // 1. Server-side `account_check_on_with` identifies the archived running caller with no env hint.
+        let check = account_check_on_with(&engine, &cfg, my_pid, &[], None, Some("authorized")).unwrap();
+        assert!(check.found, "archived live agent must not look like a person's terminal");
+        assert_eq!(check.how.as_deref(), Some("process"));
+        assert_eq!(check.session.as_deref(), Some("claude:claude:arch-caller"));
+        assert_eq!(check.account.as_deref(), Some("claude"));
+        assert_eq!(check.in_group, Some(false));
+
+        // 2. Client-side `find_me_for` identifies the archived running caller with no env hint
+        //    and rejects a stale CODEALONG_SESSION pointing at a dead archived session.
+        let mut c_find = Client::over_server_with(engine.clone(), Some(cfg.clone()), false);
+        assert_eq!(
+            find_me_for(&mut c_find, my_pid, &[], None, 1_000).unwrap(),
+            (Some("claude:claude:arch-caller".into()), Some("process"))
+        );
+        // Without a live ancestor PID, a stale env var naming a dead archived session is not accepted.
+        let mut c_stale = Client::over_server_with(engine.clone(), Some(cfg.clone()), false);
+        assert_eq!(
+            find_me_for(&mut c_stale, u32::MAX, &[], Some("claude:claude:dead-arch"), 1_000).unwrap(),
+            (None, None)
+        );
+
+        // 3. End-to-end CLI reads retain boundary veiling for BOTH server-answered AccountCheck
+        //    and the client-side `find_me` fallback path.
+        for answer_account_check in [true, false] {
+            let mut c = Client::over_server_with(engine.clone(), Some(cfg.clone()), answer_account_check);
+            let b = c.board().unwrap();
+            assert_eq!(
+                b.session("claude:claude-work:secret-live").unwrap().1.excerpt.as_deref(),
+                None,
+                "live protected session veiled (server AccountCheck={answer_account_check})"
+            );
+            assert!(c.veils("claude:claude-work:secret-live").unwrap());
+            assert!(c.veils("claude:claude-work:secret-arch").unwrap());
+            let (arch_s, _) = c.archived_by_key("claude:claude-work:secret-arch").unwrap().expect("archived entry found");
+            assert_eq!(arch_s.excerpt.as_deref(), None, "archived protected session veiled");
+        }
     }
 }

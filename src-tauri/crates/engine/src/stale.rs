@@ -143,8 +143,21 @@ pub struct Outcome {
 }
 
 /// What would close: every tab unused for `after_ms`, ticked where closing it loses nothing.
+#[cfg(test)]
 pub fn plan(board: &Board, tabs: &[Tab], now: i64, after_ms: i64) -> Plan {
-    let live: Vec<&Session> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.live && s.visitor.is_none() && s.surface == Surface::Cli && !s.hosted).collect();
+    plan_in(board, &crate::archived::ArchivedIndex::default(), tabs, now, after_ms)
+}
+
+/// `plan` across both the live board and extracted `archived` sessions, so a tab running a live
+/// archived session is still treated as showing that session.
+pub fn plan_in(board: &Board, archived: &crate::archived::ArchivedIndex, tabs: &[Tab], now: i64, after_ms: i64) -> Plan {
+    let live: Vec<&Session> = board
+        .lanes
+        .iter()
+        .flat_map(|l| &l.sessions)
+        .chain(archived.iter().map(|(_, s)| s))
+        .filter(|s| s.live && s.visitor.is_none() && s.surface == Surface::Cli && !s.hosted)
+        .collect();
     let mut out = Plan { after_ms, ..Plan::default() };
     for tab in tabs {
         let unused = now - tab.used;
@@ -447,14 +460,25 @@ fn tabs_in(lines: &[PsLine], terminal: impl Fn(u32) -> Option<&'static str>, is_
 
 /// The plan for the tabs open now, with what the engine saw of them (`Uses`).
 pub fn plan_now(board: &Board, uses: Uses, after_ms: i64) -> Plan {
-    plan(board, &tabs_now(uses), crate::util::now_ms(), after_ms)
+    plan_now_in(board, &crate::archived::ArchivedIndex::default(), uses, after_ms)
+}
+
+/// `plan_now` across both the live board and extracted `archived` sessions.
+pub fn plan_now_in(board: &Board, archived: &crate::archived::ArchivedIndex, uses: Uses, after_ms: i64) -> Plan {
+    plan_in(board, archived, &tabs_now(uses), crate::util::now_ms(), after_ms)
 }
 
 /// Closes the tabs of `keys` that are still stale, looked at again now, whether they were
 /// ticked or not: you picked them. One outcome a key, in order.
+#[cfg(test)]
 pub fn close(board: &Board, uses: Uses, keys: &[String], after_ms: i64) -> Vec<Outcome> {
+    close_in(board, &crate::archived::ArchivedIndex::default(), uses, keys, after_ms)
+}
+
+/// `close` across both the live board and extracted `archived` sessions.
+pub fn close_in(board: &Board, archived: &crate::archived::ArchivedIndex, uses: Uses, keys: &[String], after_ms: i64) -> Vec<Outcome> {
     let tabs = tabs_now(uses);
-    let fresh = plan(board, &tabs, crate::util::now_ms(), after_ms);
+    let fresh = plan_in(board, archived, &tabs, crate::util::now_ms(), after_ms);
     let chosen: Vec<(&Stale, &Tab)> = keys.iter().filter_map(|k| Some((fresh.tabs.iter().find(|t| &t.key == k)?, tabs.iter().find(|t| &key_of(t) == k)?))).collect();
     let closing: Vec<crate::launch::Closing> = chosen.iter().map(|(_, tab)| crate::launch::Closing { pid: tab.shell, cwd: Path::new(&tab.cwd), hang_up: tab.runs.iter().map(|r| r.0).collect(), unasked: None }).collect();
     let ended: Vec<Result<(), String>> = crate::launch::close_terminals(&closing).into_iter().map(|r| r.map_err(crate::util::words)).collect();
@@ -742,6 +766,19 @@ mod tests {
         let b = board(vec![session("idle", 43, Status::Idle, 4 * day), needs]);
         let p = plan(&b, &[tab("ttys004", 42, &[(43, 42, "opencode")], &[43], 3 * day)], NOW, day);
         assert_eq!((p.tabs[0].ticked, p.tabs[0].why.as_str()), (false, "/work/northwind · unused 3 days · “Fix login” needs you"));
+    }
+
+    #[test]
+    fn an_archived_live_session_extracted_off_the_board_still_holds_its_tab() {
+        let day = DAY_MS;
+        let mut working = session("arch-working", 43, Status::Working, 0);
+        working.title = "Background fix".into();
+        working.archived = true;
+        let mut b = board(vec![session("idle", 43, Status::Idle, 4 * day), working]);
+        let archived = crate::archived::ArchivedIndex::extract(&mut b);
+        assert!(b.session("arch-working").is_none());
+        let p = plan_in(&b, &archived, &[tab("ttys004", 42, &[(43, 42, "opencode")], &[43], 3 * day)], NOW, day);
+        assert_eq!((p.tabs[0].ticked, p.tabs[0].why.as_str()), (false, "/work/northwind · unused 3 days · “Background fix” working"));
     }
 
     /// Opens a Ghostty window running a long `sleep` and a plain window in front of it (the tab

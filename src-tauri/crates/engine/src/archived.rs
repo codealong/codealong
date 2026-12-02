@@ -106,9 +106,14 @@ pub struct ArchivedQuery {
     /// When true, returns every archived session that is still live (`session.live`) or owns a
     /// process (`session.pid.is_some()`), bypassing page limits so process hygiene never drops
     /// live archived PIDs.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub active_pid: Option<bool>,
+    /// When true, omits unattended sessions (`Session::unattended`) so Quick's Send to picker and
+    /// availability count include only eligible archived recipients before truncation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub sendable: Option<bool>,
     /// Opaque keyset cursor (`"<last_activity>:<session_key>"`) from a previous page's
     /// `nextCursor`. Stable across concurrent archives/unarchives.
     #[serde(default)]
@@ -333,13 +338,14 @@ impl ArchivedIndex {
         let agents: HashSet<&str> = q.agents.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
         let labels: Vec<String> = q.labels.as_deref().unwrap_or(&[]).iter().map(|s| s.to_lowercase()).collect();
         let lane_ids: HashSet<&str> = q.lane_ids.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
+        let sendable_only = q.sendable == Some(true);
         let limit = q.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
 
         // Quick search mode: search across ALL projects and rank by Quick match closeness +
         // project affinity + recency before truncating to `limit`.
         if let Some(rank_project) = q.rank_project.as_deref().map(str::trim) {
             if !tokens.is_empty() {
-                return self.query_ranked(rank_project, &tokens, &said, q.said_scores.as_ref(), &agents, &labels, &lane_ids, q.now, limit);
+                return self.query_ranked(rank_project, &tokens, &said, q.said_scores.as_ref(), &agents, &labels, &lane_ids, sendable_only, q.now, limit);
             }
         }
 
@@ -351,6 +357,9 @@ impl ArchivedIndex {
         let mut has_more = false;
 
         for e in &self.entries {
+            if sendable_only && e.session.unattended() {
+                continue;
+            }
             if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
                 continue;
             }
@@ -402,6 +411,7 @@ impl ArchivedIndex {
         agents: &HashSet<&str>,
         labels: &[String],
         lane_ids: &HashSet<&str>,
+        sendable_only: bool,
         now: Option<i64>,
         limit: usize,
     ) -> ArchivedPage {
@@ -411,6 +421,9 @@ impl ArchivedIndex {
         let mut scored: Vec<(f64, usize)> = Vec::new();
 
         for (idx, e) in self.entries.iter().enumerate() {
+            if sendable_only && e.session.unattended() {
+                continue;
+            }
             if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
                 continue;
             }
@@ -1035,5 +1048,55 @@ mod tests {
         });
         assert_eq!(page.total, 121);
         assert_eq!(page.items[0].session.key, "arch:exact-other", "cross-project exact title beats 120 newer repo-only hits");
+    }
+
+    #[test]
+    fn sendable_filter_omits_unattended_archived_sessions() {
+        let normal = archived_session("arch:normal", "Refactor auth", "claude", 1_000);
+        let helper = Session {
+            helper: Some(crate::model::Helper { parent: Some("boss".into()), ..Default::default() }),
+            status: crate::model::Status::Idle,
+            ..archived_session("arch:helper", "Refactor auth helper", "claude", 2_000)
+        };
+        let headless = Session {
+            headless: true,
+            status: crate::model::Status::Idle,
+            ..archived_session("arch:headless", "Refactor auth judge", "claude", 3_000)
+        };
+        let yours_helper = Session {
+            helper: Some(crate::model::Helper { parent: Some("boss".into()), yours: true, ..Default::default() }),
+            status: crate::model::Status::Idle,
+            ..archived_session("arch:yours", "Refactor auth yours", "claude", 4_000)
+        };
+        let mut l = lane("/p/north", vec![normal, helper, headless, yours_helper]);
+        l.project = "Northwind".into();
+        let mut b = Board { lanes: vec![l], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        let all = idx.query(&ArchivedQuery { project: Some("Northwind".into()), limit: Some(0), ..Default::default() });
+        assert_eq!(all.total, 4);
+
+        let sendable = idx.query(&ArchivedQuery {
+            project: Some("Northwind".into()),
+            sendable: Some(true),
+            limit: Some(10),
+            ..Default::default()
+        });
+        assert_eq!(sendable.total, 2);
+        assert_eq!(
+            sendable.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(),
+            vec!["arch:yours", "arch:normal"]
+        );
+
+        let ranked = idx.query(&ArchivedQuery {
+            query: Some("refactor".into()),
+            rank_project: Some("Northwind".into()),
+            sendable: Some(true),
+            now: Some(10_000),
+            limit: Some(10),
+            ..Default::default()
+        });
+        assert_eq!(ranked.total, 2);
+        assert_eq!(ranked.items.len(), 2);
     }
 }

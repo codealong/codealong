@@ -125,7 +125,7 @@ function unmount(): void {
 afterEach(unmount);
 
 /** What the page reads of the engine by itself, as it comes up and as it lists. */
-const READS = ['get_accounts', 'quick_shortcut', 'desktop_pins', 'start_options', 'quick_ready', 'devices', 'device_start_options', 'observe', 'skills', 'search_text', 'search_devices', 'route_quick'];
+const READS = ['get_accounts', 'quick_shortcut', 'desktop_pins', 'start_options', 'quick_ready', 'devices', 'device_start_options', 'observe', 'skills', 'search_text', 'search_devices', 'route_quick', 'archived_sessions'];
 /** What it keeps for the routing log of what you did with a prompt (routelog.rs), which isn't the keys' own. */
 const NOTES = ['note_route'];
 let told = 0;
@@ -816,5 +816,69 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     await key('Cmd+T');
     act(() => box().blur());
     expect(await key('Cmd+Enter')).toEqual([true, [HIDE, listen('')]]);
+  });
+
+  it('shows Send to and lets ⌘F enter the picker when archived results are on and the project’s only recipient is archived, even on an unrelated prompt', async () => {
+    setPlatform(platform);
+    const ARCHIVED_ONLY = 'claude:northwind:archived-auth';
+    const ARCHIVED_HELPER = 'claude:northwind:archived-helper';
+    const archivedLane = fx.lane({ id: APP, project: 'Northwind', repo: 'app', repoSlug: 'northwind/app', origin: 'main', path: APP, sessions: [] });
+    const recipient = {
+      lane: archivedLane,
+      session: fx.session({ key: ARCHIVED_ONLY, id: 'archived-auth', account: 'northwind', title: 'Refactor auth', archived: true, live: false, status: 'idle', lastActivity: fx.NOW - DAY, lastPromptAt: fx.NOW - DAY }),
+    };
+    const helper = {
+      lane: archivedLane,
+      session: fx.session({ key: ARCHIVED_HELPER, id: 'archived-helper', account: 'northwind', title: 'Background helper', archived: true, live: false, status: 'idle', helper: { parent: 'boss', yours: false }, lastActivity: fx.NOW - DAY, lastPromptAt: fx.NOW - DAY }),
+    };
+    const archivedOnlyBoard = board({
+      lanes: [
+        fx.lane({ id: APP, project: 'Northwind', repo: 'app', repoSlug: 'northwind/app', origin: 'main', path: APP, sessions: [] }),
+        fx.lane({ id: SITE, project: 'Atlas', repo: 'site', repoSlug: 'atlas/site', origin: 'main', path: SITE, sessions: [] }),
+      ],
+      archivedCounts: { Northwind: 2 },
+      archivedRev: 1,
+    });
+    const stubArchived = (entries: (typeof recipient)[]) => {
+      engine.answer('archived_sessions', (args: { query?: { sendable?: boolean; query?: string; limit?: number } }) => {
+        const q = args.query ?? {};
+        let list = q.sendable ? entries.filter((e) => !((e.session.helper && !e.session.helper.yours) || e.session.headless)) : entries;
+        if (q.query) {
+          const toks = q.query.toLowerCase().split(/\s+/).filter(Boolean);
+          list = list.filter((e) => toks.every((t) => e.session.title.toLowerCase().includes(t)));
+        }
+        const limit = q.limit ?? 50;
+        return { items: list.slice(0, limit), total: list.length };
+      });
+    };
+
+    // 1. With one eligible archived recipient + one unattended archived helper in Northwind,
+    //    enabling archived results (⇧⌘A) on a prompt unrelated to "Refactor auth" exposes Send to
+    //    (count 1) and lets ⌘F enter the picker showing "Refactor auth".
+    await panel({ board: archivedOnlyBoard });
+    stubArchived([recipient, helper]);
+    await write('please fix the flaky checkout test');
+    // Archived results off: no live recipient in Northwind, so Send to is hidden and ⌘F is ignored.
+    expect(rows()).not.toContain('sendto');
+    expect(await key('Cmd+F')).toEqual([false, []]);
+    // Enable archived results: Send to appears for the eligible archived recipient, and ⌘F opens it.
+    await key('Shift+Cmd+A');
+    await settle();
+    expect(rows()).toContain('sendto');
+    expect(document.querySelector('[data-row="sendto"]')?.textContent).toContain('1');
+    expect(await key('Cmd+F')).toEqual([true, []]);
+    await settle();
+    expect(box().placeholder).toBe(SEND_TO_PLACEHOLDER);
+    expect(rows()).toContain(ARCHIVED_ONLY);
+    expect(rows()).not.toContain(ARCHIVED_HELPER);
+
+    // 2. When the project's only archived session is an unattended helper, Send to stays hidden.
+    await panel({ board: archivedOnlyBoard });
+    stubArchived([helper]);
+    await write('please fix the flaky checkout test');
+    await key('Shift+Cmd+A');
+    await settle();
+    expect(rows()).not.toContain('sendto');
+    expect(await key('Cmd+F')).toEqual([false, []]);
   });
 });

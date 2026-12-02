@@ -181,7 +181,8 @@ calls! {
     /// What "Close idle sessions" would close, sessions quiet for `after_ms` or longer, and with
     /// `archive` what it would only archive (idle.rs).
     fn idle_sessions(c, after_ms: i64, archive: bool) -> Result<idle::Plan, String> {
-        Ok(idle::plan_now(&c.engine.board(), after_ms, archive))
+        let (board, archived) = c.engine.snapshot();
+        Ok(idle::plan_now_in(&board, &archived, after_ms, archive))
     }
 
     /// Closes these sessions, each checked again first, and with `archive` archives them.
@@ -192,12 +193,14 @@ calls! {
     /// What "Close stale terminals" would close: the terminal tabs unused for `after_ms` or longer
     /// (stale.rs).
     fn stale_terminals(c, after_ms: i64) -> Result<stale::Plan, String> {
-        Ok(stale::plan_now(&c.engine.board(), c.engine.terminal_use(), after_ms))
+        let (board, archived) = c.engine.snapshot();
+        Ok(stale::plan_now_in(&board, &archived, c.engine.terminal_use(), after_ms))
     }
 
     /// Closes these tabs, each looked at again first.
     fn close_stale_terminals(c, keys: Vec<String>, after_ms: i64) -> Result<Vec<stale::Outcome>, String> {
-        Ok(stale::close(&c.engine.board(), c.engine.terminal_use(), &keys, after_ms))
+        let (board, archived) = c.engine.snapshot();
+        Ok(stale::close_in(&board, &archived, c.engine.terminal_use(), &keys, after_ms))
     }
 
     /// Closes one session from its menu: its terminal tab, or a background job stopped (idle.rs).

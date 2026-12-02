@@ -395,7 +395,7 @@ pub(crate) struct AccountCheck {
     pub(super) found: bool,
     /// How it was found, as `whoami` says: `process`, `record` or `environment`.
     pub(super) how: Option<String>,
-    session: Option<String>,
+    pub(super) session: Option<String>,
     pub(super) account: Option<String>,
     harness: Option<String>,
     pub(super) sign_in: Option<crate::signin::SignIn>,
@@ -404,7 +404,7 @@ pub(crate) struct AccountCheck {
     /// With a group asked about: whether the account is in it, which for a boundary takes a
     /// sign-in that qualifies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    in_group: Option<bool>,
+    pub(super) in_group: Option<bool>,
 }
 
 /// How long `account check` waits on the server: a guard hook gives it 3 seconds in all.
@@ -458,8 +458,9 @@ fn account_check_here(group: Option<&str>) -> std::result::Result<AccountCheck, 
     let mut c = Client::new(false, false, false);
     let me = find_me(&mut c).map_err(|e| format!("{e:#}"))?;
     let cfg = c.cfg().map_err(|e| format!("{e:#}"))?.clone();
+    let active: Vec<crate::model::Session> = c.active_archived_sessions().map_err(|e| format!("{e:#}"))?.iter().map(|e| e.session.clone()).collect();
     let board = c.raw_board().map_err(|e| format!("{e:#}"))?;
-    let found = me.0.as_deref().and_then(|k| account_of_session(board, k));
+    let found = me.0.as_deref().and_then(|k| account_of_session_with(board, active.iter(), k));
     account_check_for(&cfg, me, found, group, |a| crate::signin::current_within(a, now_ms(), PROVIDER_WAIT))
 }
 
@@ -472,30 +473,50 @@ const PROVIDER_WAIT: std::time::Duration = std::time::Duration::from_millis(1800
 /// The server's answer to `account check` for the command `pid`: the session found as `whoami`
 /// finds it, by the board as it is, and the account's sign-in as it's kept (signin.rs).
 pub(crate) fn account_check_on(engine: &engine::Handle, pid: u32, args: &[String], var: Option<&str>, group: Option<&str>) -> std::result::Result<AccountCheck, String> {
-    let asked = std::time::Instant::now();
     let cfg = config::current().map_err(|e| format!("{e:#}"))?;
-    // By its processes under a read of the board; the records only when they don't say.
-    let chain = chain_of(pid);
-    let me = match engine.read(|b| by_process(b, &chain)) {
-        Some(key) => (Some(key), Some("process")),
-        None => session_running(&engine.board(), &cfg, pid, args, var, now_ms()),
-    };
-    // The board's lock is let go before a provider is asked.
-    let found = me.0.as_deref().and_then(|k| engine.read(|b| account_of_session(b, k)));
-    // What finding the session took comes off the provider's time.
-    let left = CHECK_BUDGET.saturating_sub(asked.elapsed()).min(PROVIDER_WAIT);
-    account_check_for(&cfg, me, found, group, |a| crate::signin::current_within(a, now_ms(), left))
+    account_check_on_with(engine, &cfg, pid, args, var, group)
 }
 
-/// `account check`'s answer from a board, the provider asked as `ask` says.
-pub(crate) fn account_check_of(board: &Board, cfg: &Config, me: (Option<String>, Option<&'static str>), group: Option<&str>, ask: crate::signin::Ask, now: i64) -> std::result::Result<AccountCheck, String> {
-    let found = me.0.as_deref().and_then(|k| account_of_session(board, k));
+/// `account_check_on` against an explicit `cfg`, consulting one atomic `(board, archived)`
+/// snapshot so running archived agents retain caller identity and boundary restrictions.
+pub(crate) fn account_check_on_with(engine: &engine::Handle, cfg: &Config, pid: u32, args: &[String], var: Option<&str>, group: Option<&str>) -> std::result::Result<AccountCheck, String> {
+    let asked = std::time::Instant::now();
+    // Read one consistent `(board, archived)` snapshot without holding any lock across provider I/O.
+    let (board, archived) = engine.snapshot();
+    let chain = chain_of(pid);
+    let me = match by_process_with(&board, archived.iter().map(|(_, s)| s), &chain) {
+        Some(key) => (Some(key), Some("process")),
+        None => session_running_with(&board, archived.iter().map(|(_, s)| s), |k| archived.contains(k), cfg, pid, args, var, now_ms()),
+    };
+    let found = me.0.as_deref().and_then(|k| account_of_session_with(&board, archived.iter().map(|(_, s)| s), k));
+    // What finding the session took comes off the provider's time.
+    let left = CHECK_BUDGET.saturating_sub(asked.elapsed()).min(PROVIDER_WAIT);
+    account_check_for(cfg, me, found, group, |a| crate::signin::current_within(a, now_ms(), left))
+}
+
+/// `account check`'s answer from a board and `extra` extracted archived sessions, the provider
+/// asked as `ask` says.
+pub(crate) fn account_check_of_with<'a>(
+    board: &'a Board,
+    extra: impl IntoIterator<Item = &'a crate::model::Session>,
+    cfg: &Config,
+    me: (Option<String>, Option<&'static str>),
+    group: Option<&str>,
+    ask: crate::signin::Ask,
+    now: i64,
+) -> std::result::Result<AccountCheck, String> {
+    let found = me.0.as_deref().and_then(|k| account_of_session_with(board, extra, k));
     account_check_for(cfg, me, found, group, |a| crate::signin::current(a, now, ask))
 }
 
-/// The account and harness of the session `key` on the board.
-fn account_of_session(board: &Board, key: &str) -> Option<(String, String)> {
-    all_sessions(board).into_iter().find(|(s, _)| s.key == key).map(|(s, _)| (s.account.clone(), lower_debug(&s.harness)))
+/// The account and harness of the session `key` across live `board` lanes and `extra` sessions.
+fn account_of_session_with<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a crate::model::Session>, key: &str) -> Option<(String, String)> {
+    all_sessions(board)
+        .into_iter()
+        .map(|(s, _)| s)
+        .chain(extra)
+        .find(|s| s.key == key)
+        .map(|s| (s.account.clone(), lower_debug(&s.harness)))
 }
 
 /// `account check`'s answer, given the session found (`me`) and how, its account and harness

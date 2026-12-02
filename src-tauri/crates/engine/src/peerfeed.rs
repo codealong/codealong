@@ -620,6 +620,7 @@ pub fn remote_archived_query(q: &crate::archived::ArchivedQuery, short: &str, re
         rank_project: ranked.then(|| "All projects".to_string()),
         now: q.now,
         active_pid: None,
+        sendable: q.sendable,
         cursor: crate::archived::cursor_for_source(q.cursor.as_deref(), Some(short)),
         limit: q.limit,
     })
