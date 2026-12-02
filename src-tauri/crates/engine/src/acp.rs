@@ -1685,17 +1685,15 @@ pub fn cancel(key: &str) -> Result<()> {
         let mut st = state();
         cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))?
     };
-    let Some((account, id, permissions, began)) = asked else {
+    let Some((account, id, permissions, began, at)) = asked else {
         notify(Change::Board);
         return Ok(());
     };
     struct Cancelling<'a>(&'a str);
     impl Drop for Cancelling<'_> { fn drop(&mut self) { set(self.0, |h| h.cancelling = h.cancelling.saturating_sub(1)); } }
     let _cancelling = Cancelling(key);
-    if let Some(b) = began {
-        note_turn(key, b, TurnMark::Paused(now_ms()));
-    }
     let ag = state().agents.get(&account).cloned().ok_or_else(|| anyhow!("That session isn't running."))?;
+    note_turn(key, began, TurnMark::Paused(at));
     for p in permissions {
         ag.client.respond(&p.rpc, p.called_off())?;
     }
@@ -1706,10 +1704,11 @@ pub fn cancel(key: &str) -> Result<()> {
 
 /// Checks `handing_over` under `state()` before mutating session state so `hand_over()` can never
 /// freeze stdin between `cancel` draining `permissions` and writing their replies.
-fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<Option<(String, String, Vec<Permission>, Option<i64>)>> {
+fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<Option<(String, String, Vec<Permission>, i64, i64)>> {
     if handing_over {
         bail!("Codealong is updating its server.");
     }
+    let has_agent = st.sessions.get(key).is_some_and(|h| st.agents.contains_key(&h.account));
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     h.queue.clear();
     if h.turn.as_ref().is_some_and(Claim::stop) {
@@ -1724,8 +1723,19 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<Option<
         if let Some(turn) = h.turn.as_ref() {
             turn.mark_cancelled();
         }
+        let at = now_ms();
+        // Record a pause boundary for harness-observed turns (`!h.running`, e.g. Codex steering's
+        // `startedNewTurn`) too, so an adapter exit before `turn_aborted` won't trigger Carry on.
+        let began = if h.running {
+            h.since
+        } else {
+            if has_agent {
+                h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
+            }
+            at.max(h.since)
+        };
         h.cancelling += 1;
-        Ok(Some((h.account.clone(), h.id.clone(), std::mem::take(&mut h.permissions), h.running.then_some(h.since))))
+        Ok(Some((h.account.clone(), h.id.clone(), std::mem::take(&mut h.permissions), began, at)))
     }
 }
 
@@ -2628,6 +2638,67 @@ done"#,
         assert_eq!(h.queue, vec!["next"]);
         assert_eq!(h.cancelling, 0);
         assert!(!claim.is_cancelled());
+    }
+
+    /// Cancelling a harness-observed Codex turn (`h.running == false`, e.g. started by steering's
+    /// `startedNewTurn`) records a pause boundary in memory and `hosted.json`, so if the adapter
+    /// exits on `session/cancel` before writing `turn_aborted`, neither immediate overlay nor a
+    /// server restart triggers automatic "Carry on" — while a later genuine turn still does.
+    #[test]
+    fn cancelling_a_steered_new_turn_suppresses_cut_off_on_adapter_exit_and_restart() {
+        init(|_| {});
+        let dir = store::test_dir("acp-cancel-steered-new-turn");
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-cancel-steered-codex";
+        let key = key_of(Harness::Codex, account, "c-steer");
+        remember_in(&hosted_path, Remembered::new(Harness::Codex, account.into(), "c-steer".into(), "/w".into())).unwrap();
+        let script = r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in
+  *'"method":"session/cancel"'*) exit 0 ;;
+esac
+done"#;
+        let prior_end = now_ms() - 10_000;
+        let steered_start = now_ms() - 5_000;
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "c-steer".into(), cwd: "/w".into(), loaded: true, held: true, running: false, since: prior_end, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+        stand_in(account, script, &dir);
+
+        cancel_and_wait(&key).unwrap();
+        wait_until("adapter to exit on session/cancel", 10, || !state().sessions.get(&key).is_some_and(|h| h.loaded));
+        let paused_at = state().sessions[&key].not_cut_off.expect("cancel must record pause boundary for non-running turn");
+        assert!(paused_at >= steered_start);
+
+        let acct = AccountCfg { name: account.into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let open = crate::codex::ThreadInfo { id: "c-steer".into(), cwd: "/w".into(), last_ts: steered_start + 1_000, turn_open: true, turn_started_at: Some(steered_start), last_prompt_at: Some(prior_end - 5_000), ..Default::default() };
+        let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, prior_end - 20_000, paused_at + 1_000, None);
+        assert!(s.cut_off.is_some());
+        overlay(&mut s, prior_end - 20_000);
+        assert_eq!(s.cut_off, None, "cancelled steered turn must not auto-carry-on after adapter exit");
+        assert!(!crate::reconnect::cut_off_here(&s));
+
+        // Simulate a server restart reloading from `hosted.json`.
+        let reloaded = load_remembered_in(&hosted_path, paused_at + 2_000).into_iter().find(|r| r.id == "c-steer").unwrap().into_hosted(paused_at + 2_000);
+        assert_eq!((reloaded.cut_off, reloaded.not_cut_off), (None, Some(paused_at)));
+        state().sessions.insert(key.clone(), reloaded);
+
+        let mut after_restart = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, prior_end - 20_000, paused_at + 2_000, None);
+        overlay(&mut after_restart, prior_end - 20_000);
+        assert_eq!(after_restart.cut_off, None, "restart must keep suppressing the cancelled steered turn");
+        assert!(!crate::reconnect::cut_off_here(&after_restart));
+
+        // A later genuine turn started after the cancellation keeps its cut-off.
+        let later_turn = crate::codex::ThreadInfo { turn_started_at: Some(paused_at + 10_000), last_prompt_at: Some(paused_at + 10_000), last_ts: paused_at + 15_000, ..open };
+        let mut later = crate::codex::session::codex_session(&acct, &later_turn, None, None, Some(false), false, prior_end - 20_000, paused_at + 20_000, None);
+        overlay(&mut later, prior_end - 20_000);
+        assert!(later.cut_off.is_some(), "a genuine later turn must preserve its cut-off");
+        assert!(crate::reconnect::cut_off_here(&later));
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An intentional `cancel` on an already-sent turn marks the turn cancelled, so an adapter
