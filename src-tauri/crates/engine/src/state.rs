@@ -478,6 +478,14 @@ impl SeenState {
         self.archived.iter().find(|a| a.key == key).map(|a| a.at)
     }
 
+    /// Whether a moved session is still archived in Codealong, regardless of trailing post-move
+    /// activity after `ArchivedSession::at`. Explicit unarchiving removes the entry; for a harness
+    /// with its own archive (`harness_owns_archive`), only an `only_here` entry counts so an
+    /// unarchive made in that harness directly still takes effect.
+    pub fn archived_moved(&self, key: &str, harness_owns_archive: bool) -> bool {
+        self.archived.iter().any(|a| a.key == key && (!harness_owns_archive || a.only_here))
+    }
+
     /// Adds account folders to the known ones. True when one wasn't known before.
     pub fn know_accounts(&mut self, keys: impl IntoIterator<Item = String>) -> bool {
         let mut added = false;
@@ -863,6 +871,20 @@ mod tests {
         assert!(s.archived_ids("codex", "codex").contains("t1"));
         s.set_archived("codex:codex:t1", false, 60, false);
         assert_eq!(s.archived_at("codex:codex:t1"), None);
+    }
+
+    #[test]
+    fn archived_moved_keeps_moved_sessions_archived_respecting_own_archive_and_unarchive() {
+        let mut s = SeenState::default();
+        s.set_archived("claude:claude:a", true, 50, false);
+        assert!(s.archived_moved("claude:claude:a", false));
+        s.set_archived("claude:claude:a", false, 60, false);
+        assert!(!s.archived_moved("claude:claude:a", false), "explicit unarchive clears it");
+
+        s.set_archived("codex:codex:native", true, 50, false);
+        s.set_archived("codex:codex:local", true, 50, true);
+        assert!(!s.archived_moved("codex:codex:native", true), "harness with own archive owns native archive state");
+        assert!(s.archived_moved("codex:codex:local", true), "only_here entry still holds");
     }
 
     #[test]

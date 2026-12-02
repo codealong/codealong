@@ -219,6 +219,16 @@ impl Engine {
             }
         }
         store.mark_moves(&mut sessions);
+        // A session that moved on (`moved_to`) and is still archived in Codealong stays archived
+        // even if trailing post-move writes (a denied approval, a closed terminal flushing, a late
+        // error) bumped `last_activity` past `archived_at`. Explicit unarchiving removes it from
+        // `seen.archived`, and a harness with its own archive keeps the say unless Codealong
+        // archived it `only_here`.
+        for s in sessions.iter_mut() {
+            if !s.archived && s.moved_to.is_some() && self.seen.archived_moved(&s.key, harness::adapter(s.harness).has_own_archive()) {
+                s.archived = true;
+            }
+        }
         board::scratch_helpers(&mut sessions, crate::harness::scratch_owner, |k| self.seen.is_own(k));
         if !self.seen.talking.is_empty() {
             for s in sessions.iter_mut() {
@@ -327,7 +337,7 @@ impl Engine {
     fn with_connections(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         let on = self.cfg.sessions.continue_after_network_error;
         for s in &mut sessions {
-            let live = s.live && !self.cfg.sessions.blocks(s);
+            let live = s.live && s.moved_to.is_none() && !self.cfg.sessions.blocks(s);
             if let Some(lost) = s.connection_lost.as_mut() {
                 lost.continues = on && live && harness::adapter(s.harness).api_address().is_some();
             }
@@ -639,5 +649,70 @@ mod tests {
         let unwritten = Session { continues: Some("job".into()), ..sess("kestrel", "copy", false) };
         let out = e.apply_origins(vec![sess("atlas", "job", true), unwritten], &store);
         assert_eq!(origin_of(&out, "claude:kestrel:copy"), fork("claude:atlas:job"));
+    }
+
+    #[test]
+    fn moved_session_stays_archived_after_trailing_activity_until_explicitly_unarchived() {
+        use super::*;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut store = origins::Store::default();
+        // Move old -> copy; archive old at t=100, then trailing writes bump old's last_activity
+        // past 100 so the reader built it with `archived: false`.
+        store.record_move("claude:claude-work:old", "claude:claude-work2:copy", 100, Some(90));
+        e.seen.set_archived("claude:claude-work:old", true, 100, false);
+
+        // Kept handoff (no moved_to) and native-archived Codex session (unarchived in Codex app).
+        e.seen.set_archived("claude:claude-work:kept", true, 100, false);
+        store.record_move("codex:codex:native", "claude:claude:cx_copy", 100, Some(90));
+        e.seen.set_archived("codex:codex:native", true, 100, false);
+        store.record_move("codex:codex:local", "claude:claude:cx_copy2", 100, Some(90));
+        e.seen.set_archived("codex:codex:local", true, 100, true);
+
+        let sess = |harness, account, id| Session { last_activity: 200, ..Session::new(harness, account, id) };
+        let out = e.apply_origins(
+            vec![
+                sess(Harness::Claude, "claude-work", "old"),
+                sess(Harness::Claude, "claude-work2", "copy"),
+                sess(Harness::Claude, "claude-work", "kept"),
+                sess(Harness::Codex, "codex", "native"),
+                sess(Harness::Claude, "claude", "cx_copy"),
+                sess(Harness::Codex, "codex", "local"),
+                sess(Harness::Claude, "claude", "cx_copy2"),
+            ],
+            &store,
+        );
+        let find = |k: &str| out.iter().find(|s| s.key == k).unwrap();
+        assert!(find("claude:claude-work:old").archived, "moved Claude session stays archived after trailing writes");
+        assert!(!find("claude:claude-work2:copy").archived, "destination copy stays live");
+        assert!(!find("claude:claude-work:kept").archived, "unmoved session still unarchives on new activity");
+        assert!(!find("codex:codex:native").archived, "Codex session unarchived in Codex app stays unarchived");
+        assert!(find("codex:codex:local").archived, "Codex session archived only_here stays archived when moved");
+
+        // Explicitly unarchiving in Codealong removes it from `seen.archived` so it stays visible.
+        e.seen.set_archived("claude:claude-work:old", false, 250, false);
+        let unarchived = e.apply_origins(
+            vec![
+                sess(Harness::Claude, "claude-work", "old"),
+                sess(Harness::Claude, "claude-work2", "copy"),
+            ],
+            &store,
+        );
+        assert!(!unarchived.iter().find(|s| s.key == "claude:claude-work:old").unwrap().archived);
+
+        // Move back (old -> copy -> old): old is the active head (`moved_to: None`), so even with
+        // a stale archive entry it is not forced archived, while copy is.
+        store.record_move("claude:claude-work2:copy", "claude:claude-work:old", 300, Some(200));
+        e.seen.set_archived("claude:claude-work:old", true, 100, false);
+        e.seen.set_archived("claude:claude-work2:copy", true, 300, false);
+        let back = e.apply_origins(
+            vec![
+                sess(Harness::Claude, "claude-work", "old"),
+                sess(Harness::Claude, "claude-work2", "copy"),
+            ],
+            &store,
+        );
+        assert!(!back.iter().find(|s| s.key == "claude:claude-work:old").unwrap().archived);
+        assert!(back.iter().find(|s| s.key == "claude:claude-work2:copy").unwrap().archived);
     }
 }

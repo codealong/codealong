@@ -183,7 +183,7 @@ pub fn glance(text: &str) -> Option<crate::glance::Glance> {
 /// any other here (`owed`). One cut off in a terminal or another app is left for you: closing its
 /// terminal may have been you.
 pub fn cut_off_here(s: &Session) -> bool {
-    s.hosted && !s.live && s.cut_off.is_some()
+    s.moved_to.is_none() && s.hosted && !s.live && s.cut_off.is_some()
 }
 
 /// Whether a session a usage limit stopped is still open where it stopped, so that Codealong tells
@@ -197,7 +197,7 @@ pub fn cut_off_here(s: &Session) -> bool {
 /// it). One that stopped in a terminal or another app and isn't running is left for you: closing
 /// it may have been you.
 pub fn open_where_it_stopped(s: &Session) -> bool {
-    s.live || (s.hosted && !s.archived)
+    s.moved_to.is_none() && (s.live || (s.hosted && !s.archived))
 }
 
 /// What `s` is owed at `now` (ms), when anything: what stopped it and when, and where its API is
@@ -274,7 +274,7 @@ impl Continuer {
         self.runs.retain(|k, r| r.sending || listed.contains(k.as_str()));
         let mut due = Due::default();
         for s in here {
-            if s.archived || board.automation_blocked(&s.key) {
+            if s.archived || s.moved_to.is_some() || board.automation_blocked(&s.key) {
                 continue;
             }
             let Some((why, at, address)) = owed(s, &board.usage, now, cut_offs, self.ended.get(&s.key).copied()) else { continue };
@@ -634,13 +634,20 @@ mod tests {
         assert_eq!(lifted(&board(vec![hosted.clone()]), NOW), [A]);
         let due = c.due(&board(vec![hosted.clone()]), NOW, true);
         assert_eq!(due.jobs, vec![Job { session: A.into(), at, why: Why::Limit, address: None }]);
-        // Not one that stopped in a terminal and isn't running, nor one you archived.
+        // Not one that stopped in a terminal and isn't running, nor one you archived, nor one that moved.
         let closed = Session { hosted: false, ..hosted.clone() };
         let archived = Session { archived: true, ..hosted.clone() };
-        for s in [closed, archived] {
+        let moved = Session { live: true, moved_to: Some("claude:claude2:copy".into()), ..hosted.clone() };
+        for s in [closed, archived, moved] {
             assert!(!open_where_it_stopped(&s), "{s:?}");
             assert!(Continuer::default().due(&board(vec![s.clone()]), NOW, true).is_empty(), "{s:?}");
         }
+        // A moved session cut off partway or with a lost connection is never auto-continued either.
+        let moved_cut = Session { moved_to: Some("claude:claude2:copy".into()), ..cut(B, NOW - 1_000) };
+        assert!(!cut_off_here(&moved_cut));
+        assert!(Continuer::default().due(&board(vec![moved_cut]), NOW, true).is_empty());
+        let moved_lost = Session { moved_to: Some("claude:claude2:copy".into()), ..lost(B, NOW - 1_000) };
+        assert!(Continuer::default().due(&board(vec![moved_lost]), NOW, true).is_empty());
         // A lost connection is still answered only while it runs.
         let dropped = Session { hosted: true, live: false, ..lost(B, NOW - 1_000) };
         assert!(Continuer::default().due(&board(vec![dropped]), NOW, true).is_empty());

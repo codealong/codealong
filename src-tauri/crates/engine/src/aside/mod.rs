@@ -397,6 +397,10 @@ impl crate::harness::Adapter for Aside {
         send::archive(account, id, archived)
     }
 
+    fn has_own_archive(&self) -> bool {
+        true
+    }
+
     fn records_tokens(&self) -> bool {
         true
     }

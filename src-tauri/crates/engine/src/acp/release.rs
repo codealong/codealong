@@ -321,13 +321,37 @@ fn unremember_in(path: &Path, harness: Harness, account: &str, id: &str) -> Resu
 }
 
 #[cfg(test)]
+pub(crate) fn with_held_running_for_test(account: &str, key: &str, f: impl FnOnce() -> bool) -> bool {
+    let ag = tests::fake_agent(account, serde_json::json!({ "sessionCapabilities": { "close": {} } }), "sleep 5");
+    {
+        let mut st = state();
+        st.agents.insert(account.into(), ag.clone());
+        st.sessions.insert(key.into(), Hosted { account: account.into(), id: "t1".into(), cwd: "/w".into(), loaded: true, held: true, running: true, ..Default::default() });
+    }
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = f();
+        state().sessions.get(key).is_some_and(|h| h.close_after_turn)
+    }));
+    {
+        let mut st = state();
+        st.sessions.remove(key);
+        st.agents.remove(account);
+    }
+    drop(ag);
+    match result {
+        Ok(v) => v,
+        Err(p) => std::panic::resume_unwind(p),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::acp::{remember_in, Agent, Permission};
     use crate::rpc;
     use std::sync::{Arc, Mutex};
 
-    fn fake_agent(account: &str, caps: serde_json::Value, script: &str) -> Arc<Agent> {
+    pub(super) fn fake_agent(account: &str, caps: serde_json::Value, script: &str) -> Arc<Agent> {
         let mut cmd = std::process::Command::new(crate::procs::posix_tool("sh"));
         cmd.args(["-c", script]);
         // A folder each: `test_dir` empties its folder, under another test writing its log there.
