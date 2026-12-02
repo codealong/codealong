@@ -342,8 +342,15 @@ pub fn start(engine: Handle) {
     RUNS.store(true, Ordering::SeqCst);
     let started = std::thread::Builder::new().name("codealong-outbox".into()).spawn(move || loop {
         std::thread::sleep(LOOK_EVERY);
-        if outbox().lock().is_ok_and(|o| !o.held.is_empty()) {
-            send_due(&engine, &engine.board(), crate::util::now_ms());
+        match outbox().lock() {
+            Ok(o) if o.held.is_empty() => continue,
+            Ok(o) => {
+                drop(o);
+                if let Err(why) = send_due(&engine, &engine.board(), crate::util::now_ms()) {
+                    engine.automation_fault("outbox", Some(why));
+                }
+            }
+            Err(_) => engine.automation_fault("outbox", Some(POISONED_MSG.to_string())),
         }
     });
     if let Err(e) = started {
@@ -419,30 +426,38 @@ fn held_words(title: &str, holding: Holding, told: bool) -> Result<String> {
     })
 }
 
+const POISONED_MSG: &str = "The outbox automation stopped after an internal error (its state was left inconsistent). Quitting Codealong and its server starts it afresh.";
+
 /// Sends what's held for sessions `board` shows no longer waiting on their user, at `now` (ms),
 /// in the server (serve.rs, for each board the engine publishes, and `start`'s clock): one thread
 /// for the batch, in the order they were sent, since two sends typing into one terminal at once
-/// would interleave.
-pub fn send_due(engine: &Handle, board: &Board, now: i64) {
+/// would interleave. Returns `Err` if the outbox mutex is poisoned so `automate::Supervisor` keeps
+/// the outage visible instead of clearing it.
+pub fn send_due(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
     if !RUNS.load(Ordering::SeqCst) {
-        return;
+        return Ok(());
     }
-    let due = match outbox().lock() {
-        Ok(mut out) if !out.held.is_empty() => {
-            if out.expire(now) {
-                let _ = save(&out);
-            }
-            let due = out.due(board, now);
-            // What expired is said now when nothing goes, else with how the batch went.
-            if due.is_empty() {
-                report(engine, &mut out, false);
-            }
-            due
+    send_due_on(outbox(), engine, board, now)
+}
+
+pub(crate) fn send_due_on(outbox_lock: &Mutex<Outbox>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
+    let due = {
+        let mut out = outbox_lock.lock().map_err(|_| POISONED_MSG.to_string())?;
+        if out.held.is_empty() {
+            return Ok(());
         }
-        _ => return,
+        if out.expire(now) {
+            let _ = save(&out);
+        }
+        let due = out.due(board, now);
+        // What expired is said now when nothing goes, else with how the batch went.
+        if due.is_empty() {
+            report(engine, &mut out, false);
+        }
+        due
     };
     if due.is_empty() {
-        return;
+        return Ok(());
     }
     let ids: Vec<String> = due.iter().map(|h| h.id.clone()).collect();
     let engine = engine.clone();
@@ -460,6 +475,7 @@ pub fn send_due(engine: &Handle, board: &Board, now: i64) {
             }
         },
     );
+    Ok(())
 }
 
 /// Sends each held message as it would have gone, and notes how it went. Once one for a session

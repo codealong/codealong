@@ -206,6 +206,9 @@ pub enum Msg {
     /// How something Codealong does by itself in the background went (`Handle::went`): why it
     /// didn't work if it didn't, and which didn't if it was several.
     Went(Trouble, Option<String>),
+    /// An internal supervisor/mutex fault for a named background automation (`Handle::automation_fault`),
+    /// tracked apart from operational `Trouble` notices so recovery never clears delivery errors.
+    AutomationFault(String, Option<String>),
     /// The PRs another of your devices runs a session on (nudges.rs `running_elsewhere`), and the
     /// ones a session is actively working on there (board/prs.rs `working_elsewhere`).
     RunningElsewhere(std::collections::BTreeSet<String>, std::collections::BTreeSet<String>),
@@ -459,6 +462,9 @@ struct Engine {
     config_text: Option<String>,
     /// What's going wrong in the background, each with why, until it goes right again.
     troubles: BTreeMap<Trouble, String>,
+    /// Internal supervisor/mutex faults keyed by automation name (`automate::Supervisor`, `serve.rs`),
+    /// kept apart from `troubles` so supervisor recovery never clears a worker's delivery notice.
+    automation_faults: BTreeMap<String, String>,
     /// How often the engine's thread has fallen over and been carried on (`run_guarded`).
     fell: u32,
     /// A board has gone out since this was last asked (`run_guarded` asks at each fall): what
@@ -680,6 +686,7 @@ impl Engine {
             cfg: Config::default(),
             config_text: None,
             troubles: BTreeMap::new(),
+            automation_faults: BTreeMap::new(),
             fell: 0,
             passed: false,
             got_going: false,
@@ -1053,6 +1060,12 @@ impl Engine {
                     if self.trouble(what) != why.as_ref() {
                         self.set_trouble(what, why);
                         self.mark_dirty("a background job went");
+                    }
+                }
+                Ok(Msg::AutomationFault(name, why)) => {
+                    if self.automation_fault(&name) != why.as_ref() {
+                        self.set_automation_fault(name, why);
+                        self.mark_dirty("an automation fault changed");
                     }
                 }
                 Ok(Msg::PrLinksChanged) => {

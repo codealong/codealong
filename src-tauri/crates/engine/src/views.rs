@@ -100,12 +100,17 @@ impl View {
     }
 }
 
+enum AskWaiter {
+    Channel(mpsc::Sender<Result<Value, String>>),
+    Callback(Box<dyn FnOnce(u64, Result<Value, String>) + Send>),
+}
+
 #[derive(Default)]
 struct Views {
     next: u64,
     views: Vec<View>,
     /// Asks waiting for a view's answer, by id.
-    asks: HashMap<u64, mpsc::Sender<Result<Value, String>>>,
+    asks: HashMap<u64, AskWaiter>,
     /// A session asked to be shown while no view was connected, for the next one to show.
     show: Option<(Instant, Value)>,
 }
@@ -317,6 +322,25 @@ pub fn show(reveal: Value) -> Option<Option<String>> {
     }
 }
 
+/// Sends `what` to the latest view without blocking the caller, invoking `on_answer(id, result)`
+/// when `Request::ViewAnswer` arrives unless cancelled first via [`cancel_ask`].
+pub fn start_ask(what: &str, payload: Value, on_answer: impl FnOnce(u64, Result<Value, String>) + Send + 'static) -> Result<u64, String> {
+    let mut v = views().lock().map_err(|_| "Codealong's views are stuck.".to_string())?;
+    let id = v.next;
+    v.next += 1;
+    let line = line("ask", &json!({ "id": id, "ask": what, "payload": payload })).ok_or("Couldn't write the question out.")?;
+    let view = v.views.last().ok_or_else(|| format!("{NO_VIEW}, and its main window works that out."))?;
+    view.send(line).map_err(|_| "Codealong's app isn't keeping up; ask again in a moment.".to_string())?;
+    v.asks.insert(id, AskWaiter::Callback(Box::new(on_answer)));
+    Ok(id)
+}
+
+/// Cancels a pending ask `id` if it has not already been answered. Returns `true` if `id` was
+/// removed and `false` if an answer already claimed it.
+pub fn cancel_ask(id: u64) -> bool {
+    views().lock().ok().and_then(|mut v| v.asks.remove(&id)).is_some()
+}
+
 /// Asks the latest view `what` and waits, at most `wait`, for its answer.
 pub fn ask(what: &str, payload: Value, wait: Duration) -> Result<Value, String> {
     let (tx, rx) = mpsc::channel();
@@ -327,20 +351,24 @@ pub fn ask(what: &str, payload: Value, wait: Duration) -> Result<Value, String> 
         let line = line("ask", &json!({ "id": id, "ask": what, "payload": payload })).ok_or("Couldn't write the question out.")?;
         let view = v.views.last().ok_or_else(|| format!("{NO_VIEW}, and its main window works that out."))?;
         view.send(line).map_err(|_| "Codealong's app isn't keeping up; ask again in a moment.".to_string())?;
-        v.asks.insert(id, tx);
+        v.asks.insert(id, AskWaiter::Channel(tx));
         id
     };
     let got = rx.recv_timeout(wait);
-    if let Ok(mut v) = views().lock() {
-        v.asks.remove(&id);
-    }
+    let _ = cancel_ask(id);
     got.unwrap_or_else(|_| Err("Codealong's app didn't answer in time. Ask again once its main window is open.".into()))
 }
 
 /// A view's answer to ask `id`; one nobody waits for any more is dropped.
 pub fn answer(id: u64, answer: Result<Value, String>) {
-    if let Some(tx) = views().lock().ok().and_then(|mut v| v.asks.remove(&id)) {
-        let _ = tx.send(answer);
+    let waiter = views().lock().ok().and_then(|mut v| v.asks.remove(&id));
+    if let Some(waiter) = waiter {
+        match waiter {
+            AskWaiter::Channel(tx) => {
+                let _ = tx.send(answer);
+            }
+            AskWaiter::Callback(cb) => cb(id, answer),
+        }
     }
 }
 

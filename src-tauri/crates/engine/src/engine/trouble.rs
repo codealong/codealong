@@ -102,6 +102,18 @@ pub fn store_notice(file: &str, why: &str) -> Notice {
     Notice { key: file.to_string(), title: format!("{file} has a problem"), text: why.to_string(), ..Default::default() }
 }
 
+/// The notice for a background automation that panicked or whose state mutex was poisoned
+/// (`automate::Supervisor`, `serve.rs`): kept apart from operational `Trouble` notices so
+/// supervisor recovery never clears a worker's delivery failure (or vice versa).
+pub fn automation_notice(name: &str, why: &str) -> Notice {
+    let title = if name == "supervisor" {
+        "Background automations stopped".to_string()
+    } else {
+        format!("The {name} automation stopped")
+    };
+    Notice { key: format!("automation-{name}"), title, text: why.to_string(), ..Default::default() }
+}
+
 impl Engine {
     /// Why `what` is going wrong, while it is.
     pub(super) fn trouble(&self, what: Trouble) -> Option<&String> {
@@ -113,6 +125,19 @@ impl Engine {
         match why {
             Some(why) => self.troubles.insert(what, why),
             None => self.troubles.remove(&what),
+        };
+    }
+
+    /// Why automation `name` is faulted under `Supervisor`, while it is.
+    pub(super) fn automation_fault(&self, name: &str) -> Option<&String> {
+        self.automation_faults.get(name)
+    }
+
+    /// Records or clears an internal supervisor/mutex fault for automation `name`.
+    pub(super) fn set_automation_fault(&mut self, name: String, why: Option<String>) {
+        match why {
+            Some(why) => self.automation_faults.insert(name, why),
+            None => self.automation_faults.remove(&name),
         };
     }
 
@@ -172,6 +197,7 @@ impl Engine {
         .into_iter()
         .flatten()
         .chain(self.store_warnings.iter().map(|(file, why)| store_notice(file, why)))
+        .chain(self.automation_faults.iter().map(|(name, why)| automation_notice(name, why)))
         .collect()
     }
 }
