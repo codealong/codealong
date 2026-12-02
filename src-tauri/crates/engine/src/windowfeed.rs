@@ -258,14 +258,22 @@ fn quoted(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
-/// Reads only the top-level `rev` from a `BoardPush` JSON payload so a subscriber can discard
-/// stale queued frames after an out-of-band resync without reconstructing or rolling back.
-pub fn push_rev(push_json: &str) -> serde_json::Result<u64> {
+/// Reads only the top-level `rev` and optional `base` from a `BoardPush` JSON payload so a
+/// subscriber can discard stale queued frames or detect a straddling delta after an out-of-band
+/// resync without reconstructing or rolling back.
+pub fn push_meta(push_json: &str) -> serde_json::Result<(u64, Option<u64>)> {
     #[derive(serde::Deserialize)]
-    struct RevOnly {
+    struct HeaderOnly {
         rev: u64,
+        base: Option<u64>,
     }
-    Ok(serde_json::from_str::<RevOnly>(push_json)?.rev)
+    let h: HeaderOnly = serde_json::from_str(push_json)?;
+    Ok((h.rev, h.base))
+}
+
+/// Reads only the top-level `rev` from a `BoardPush` JSON payload.
+pub fn push_rev(push_json: &str) -> serde_json::Result<u64> {
+    push_meta(push_json).map(|(rev, _)| rev)
 }
 
 /// Encodes `board` as a full `BoardPush` frame carrying `rev`.
@@ -343,12 +351,31 @@ pub fn translate_push(
     }
     out.push('}');
 
-    let lane_heads = top.get("lanes").and_then(|r| serde_json::from_str::<Vec<&RawValue>>(r.get()).ok()).map_or(0, |v| v.len());
-    let (session_lanes, sessions) = top
-        .get("sessions")
-        .and_then(|r| serde_json::from_str::<HashMap<&str, Vec<&RawValue>>>(r.get()).ok())
-        .map_or((0, 0), |m| (m.len(), m.values().map(Vec::len).sum()));
-    Ok(Push { json: RawValue::from_string(out)?, whole: false, lanes: lane_heads.max(session_lanes), sessions })
+    #[derive(serde::Deserialize)]
+    struct IdOnly {
+        id: String,
+    }
+    let mut changed_lanes: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if let Some(raw) = top.get("lanes") {
+        if let Ok(heads) = serde_json::from_str::<Vec<IdOnly>>(raw.get()) {
+            changed_lanes.extend(heads.into_iter().map(|h| h.id));
+        }
+    }
+    if let Some(raw) = top.get("sessionsOf") {
+        if let Ok(orders) = serde_json::from_str::<HashMap<String, &RawValue>>(raw.get()) {
+            changed_lanes.extend(orders.into_keys());
+        }
+    }
+    let mut sessions = 0usize;
+    if let Some(raw) = top.get("sessions") {
+        if let Ok(groups) = serde_json::from_str::<HashMap<String, Vec<&RawValue>>>(raw.get()) {
+            for (id, list) in groups {
+                changed_lanes.insert(id);
+                sessions += list.len();
+            }
+        }
+    }
+    Ok(Push { json: RawValue::from_string(out)?, whole: false, lanes: changed_lanes.len(), sessions })
 }
 
 /// Applies a `BoardPush` JSON payload (`Feed::push`) onto `prev` (whose server revision is
@@ -843,5 +870,46 @@ mod tests {
             mirror_board = Some(applied);
             window_board = Some(next_win);
         }
+    }
+
+    #[test]
+    fn translate_push_counts_union_of_changed_lanes_including_disjoint_and_reorder_only() {
+        let lane_a = lane("/work/a", vec![with("claude:a:1", Status::Idle), with("claude:a:2", Status::Idle)]);
+        let lane_b = lane(r"C:\work\b", vec![with("claude:b:1", Status::Idle)]);
+        let b0 = Board { rev: 1, lanes: vec![lane_a.clone(), lane_b.clone()], ..Default::default() };
+
+        let mut feed = Feed::default();
+        let _ = feed.push(&b0).unwrap();
+
+        // 1. Disjoint lanes: head change in lane A + session change in lane B (with Windows backslashes).
+        let mut b1 = b0.clone();
+        b1.rev = 2;
+        b1.lanes[0].headline = "Updated headline".into();
+        b1.lanes[1].sessions[0].title = "Updated session".into();
+        let p1 = feed.push(&b1).unwrap();
+        let t1 = translate_push(p1.json.get(), &b1, 1, 2, &[], false).unwrap();
+        assert_eq!((p1.lanes, p1.sessions), (2, 1));
+        assert_eq!((t1.lanes, t1.sessions), (2, 1));
+
+        // 2. Reorder-only in lane A: only `sessionsOf` is emitted (no `lanes` and no `sessions`).
+        let mut b2 = b1.clone();
+        b2.rev = 3;
+        b2.lanes[0].sessions.swap(0, 1);
+        let p2 = feed.push(&b2).unwrap();
+        let t2 = translate_push(p2.json.get(), &b2, 2, 3, &[], false).unwrap();
+        assert!(p2.json.get().contains("\"sessionsOf\"") && !p2.json.get().contains("\"lanes\"") && !p2.json.get().contains("\"sessions\":"), "{}", p2.json.get());
+        assert_eq!((p2.lanes, p2.sessions), (1, 0));
+        assert_eq!((t2.lanes, t2.sessions), (1, 0));
+
+        // 3. Same lane changing head, session, and session order counts once (union, not sum).
+        let mut b3 = b2.clone();
+        b3.rev = 4;
+        b3.lanes[0].headline = "Another headline".into();
+        b3.lanes[0].sessions[0].title = "Renamed".into();
+        b3.lanes[0].sessions.swap(0, 1);
+        let p3 = feed.push(&b3).unwrap();
+        let t3 = translate_push(p3.json.get(), &b3, 3, 4, &[], false).unwrap();
+        assert_eq!((p3.lanes, p3.sessions), (1, 1));
+        assert_eq!((t3.lanes, t3.sessions), (1, 1));
     }
 }

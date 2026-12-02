@@ -392,6 +392,7 @@ fn take_with(
             if taken.min_server_rev.is_some_and(|min| board.rev <= min) {
                 return TakeOutcome::Continue;
             }
+            taken.min_server_rev = None;
             taken.server_rev = Some(board.rev);
             taken.notices = board.notices.clone();
             taken.local = problems();
@@ -407,15 +408,25 @@ fn take_with(
         }
         "board-push" => {
             crate::config::follow_file();
-            let incoming_rev = match crate::windowfeed::push_rev(payload.get()) {
-                Ok(rev) => rev,
+            let (incoming_rev, incoming_base) = match crate::windowfeed::push_meta(payload.get()) {
+                Ok(meta) => meta,
                 Err(e) => {
                     eprintln!("The server's board-push didn't read: {e}");
                     return TakeOutcome::Reconnect;
                 }
             };
-            if taken.min_server_rev.is_some_and(|min| incoming_rev <= min) {
-                return TakeOutcome::Continue;
+            if let Some(min) = taken.min_server_rev {
+                if incoming_rev <= min {
+                    return TakeOutcome::Continue;
+                }
+                // If an out-of-band resync landed on `min` while the writer coalesced across it
+                // (e.g. `base=11, rev=14` over `min=12`), the stream's delta chain no longer
+                // aligns with `min`: reconnect for an ordered snapshot instead of looping full
+                // `Request::Board` resyncs.
+                if incoming_base.is_some_and(|base| base != min) {
+                    eprintln!("The server's board-push straddled resync rev {min} (got base={incoming_base:?}, rev={incoming_rev}); reconnecting.");
+                    return TakeOutcome::Reconnect;
+                }
             }
             // Borrow the mirror's `Arc<Board>` directly without cloning it; server-only notices
             // are supplied out-of-band so local app notices never leak into `taken.notices`.
@@ -427,22 +438,26 @@ fn take_with(
             );
             let (board, resynced) = match applied {
                 Ok(Some(b)) => (b, false),
-                Ok(None) => match resync() {
-                    Ok(b) => (b, true),
-                    Err(e) => {
-                        eprintln!("{e}; reconnecting.");
+                Ok(None) => {
+                    if taken.min_server_rev.is_some() {
+                        eprintln!("The server's board-push failed to chain after resync; reconnecting.");
                         return TakeOutcome::Reconnect;
                     }
-                },
+                    match resync() {
+                        Ok(b) => (b, true),
+                        Err(e) => {
+                            eprintln!("{e}; reconnecting.");
+                            return TakeOutcome::Reconnect;
+                        }
+                    }
+                }
                 Err(e) => {
                     eprintln!("The server's board-push didn't read: {e}; reconnecting.");
                     return TakeOutcome::Reconnect;
                 }
             };
             taken.server_rev = Some(board.rev);
-            if resynced {
-                taken.min_server_rev = Some(board.rev);
-            }
+            taken.min_server_rev = resynced.then_some(board.rev);
             taken.notices = board.notices.clone();
             taken.local = problems();
             let has_local = !taken.local.is_empty();
@@ -722,6 +737,52 @@ mod tests {
             take_with(&mirror, &h, &mut taken, "board-push", &raw(diverged_again), || Err("timeout".into()), no_problems),
             TakeOutcome::Reconnect
         );
+    }
+
+    #[test]
+    fn straddling_delta_after_resync_reconnects_without_repeating_resync() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (mirror, h, mut taken) = (Mirror::new(), hooks(heard.clone()), Taken::default());
+        let mut feed = crate::windowfeed::Feed::default();
+        let b1 = Board { rev: 1, loading: false, generated_at: 1_000, ..Default::default() };
+        let p1 = feed.push(&b1).unwrap();
+        let no_problems = Vec::new;
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(p1.json.get()), || panic!("unexpected resync"), no_problems),
+            TakeOutcome::Continue
+        );
+
+        // Diverged delta triggers a single resync returning rev 12; a second resync call fails the test.
+        let resync_calls = std::cell::Cell::new(0usize);
+        let b12 = Board { rev: 12, loading: false, generated_at: 12_000, ..Default::default() };
+        let mut resync_once = || -> Result<Board, String> {
+            let n = resync_calls.get() + 1;
+            resync_calls.set(n);
+            assert_eq!(n, 1, "must reconnect rather than looping Request::Board resyncs");
+            Ok(b12.clone())
+        };
+        let diverged = r#"{"rev":10,"base":9,"fields":{"generatedAt":10000}}"#;
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(diverged), &mut resync_once, no_problems),
+            TakeOutcome::Continue
+        );
+        assert_eq!(resync_calls.get(), 1);
+
+        // Stale queued delta (rev 11 <= 12) is discarded without resyncing.
+        let stale11 = r#"{"rev":11,"base":10,"fields":{"generatedAt":11000}}"#;
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(stale11), &mut resync_once, no_problems),
+            TakeOutcome::Continue
+        );
+
+        // Writer coalesced 11..=14 into a delta straddling resync rev 12 (`base=11, rev=14`):
+        // must request reconnection immediately without calling `resync` a second time.
+        let straddling = r#"{"rev":14,"base":11,"fields":{"generatedAt":14000}}"#;
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(straddling), &mut resync_once, no_problems),
+            TakeOutcome::Reconnect
+        );
+        assert_eq!(resync_calls.get(), 1);
     }
 
     #[test]

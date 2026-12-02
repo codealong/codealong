@@ -188,7 +188,7 @@ pub fn start() -> Result<Ctx, String> {
                         engine.peer_lanes(&view.lanes, &view.pr_sessions);
                         engine.peer_machines(view.machines.clone());
                     }
-                    views::emit("devices", view);
+                    views::emit_devices(view);
                 }),
                 side: Box::new(|s| views::emit("side", &s)),
             },
