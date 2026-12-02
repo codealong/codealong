@@ -1,11 +1,11 @@
 // Modal dialogs and background hosts rendered at the root of the main window (App.tsx).
 
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { showQuick, windowLabel, type Reveal } from '../api';
 import { homeOf } from '../lanes';
 import { orchestratorOn, startOrchestrator } from '../orchestrators';
 import { askWords } from '../snooze';
-import type { Board, DevicesView, Lane, Session, TeamFile } from '../types';
+import type { Board, DevicesView, Lane, TeamFile } from '../types';
 import type { useBoardEdits } from '../boards/useBoardEdits';
 import type { useMainWindowChrome } from '../useMainWindowChrome';
 import type { useSchedulesView } from '../useSchedulesView';
@@ -18,7 +18,7 @@ import { MeetingsDialog } from './Meetings';
 import { PreviewDialog } from './PreviewBits';
 import { RenameDialog } from './RenameDialog';
 import { ScheduleDialog } from './ScheduleDialog';
-import { SettingsDialog, type SettingsSection } from './SettingsDialog';
+import { SettingsDialog } from './SettingsDialog';
 import { SetupDialog } from './SetupDialog';
 import { SnoozeDialog } from './SnoozeDialog';
 import { StartOrchestratorDialog } from './StartOrchestrator';
@@ -38,13 +38,6 @@ export interface MainDialogsProps {
   chrome: ReturnType<typeof useMainWindowChrome>;
   boardEdits: ReturnType<typeof useBoardEdits>;
   schedView: ReturnType<typeof useSchedulesView>;
-  settings: { section: SettingsSection; focus: string | null } | null;
-  setSettings: (next: { section: SettingsSection; focus: string | null } | null) => void;
-  openSettings: (section?: SettingsSection, focus?: string | null) => void;
-  closeSettings: () => void;
-  editConfig: () => void;
-  previewLane: Lane | undefined;
-  renamed: { lane: Lane; session: Session } | null;
   mergingDialog: ReactNode;
   helpersDialog: ReactNode;
   reveal: { current: (r: Reveal) => void };
@@ -52,10 +45,14 @@ export interface MainDialogsProps {
 }
 
 export function MainDialogs(p: MainDialogsProps) {
-  const { board, deviceLanes, devices, current, projectNow, now, chrome, boardEdits, schedView, settings, setSettings, openSettings, closeSettings, editConfig, previewLane, renamed, mergingDialog, helpersDialog, reveal, setToast } = p;
-  const { theme, pickTheme, closeIdle, setCloseIdle, orchestratorAsk, setOrchestratorAsk, closeStale, setCloseStale, setup, setSetup, usageOf, setUsageOf, setPreviewFor, cleaning, setCleaning, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
+  const { board, deviceLanes, devices, current, projectNow, now, chrome, boardEdits, schedView, mergingDialog, helpersDialog, reveal, setToast } = p;
+  const { settings, setSettings, openSettings, closeSettings, editConfig, theme, pickTheme, closeIdle, setCloseIdle, orchestratorAsk, setOrchestratorAsk, closeStale, setCloseStale, setup, setSetup, usageOf, setUsageOf, previewFor, setPreviewFor, cleaning, setCleaning, renaming, setRenaming, snoozing, setSnoozing, meetingsOpen, setMeetingsOpen } = chrome;
   const { boardEdit, setBoardEdit, saveBoard, columnEdit, setColumnEdit, saveColumn, ruleChoices } = boardEdits;
   const { scheduleEdit, setScheduleEdit, setScheduleId } = schedView;
+  // The worktree the preview URL sheet is for, as the latest board has it.
+  const previewLane = previewFor ? board?.lanes.find((l) => l.id === previewFor) : undefined;
+  // The session the rename sheet is for, in its own worktree.
+  const renamed = useMemo(() => homeOf(board?.lanes ?? [], renaming), [renaming, board]);
   return (
     <>
       {settings && (

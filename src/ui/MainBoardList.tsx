@@ -2,27 +2,27 @@
 // loading states, canvas host, schedules view, and the active list (`KanbanView`, `TodoView`,
 // `PrsView`, or `SessionsView`).
 
-import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction } from 'react';
+import { useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { answerLink, openUrl, type Reveal } from '../api';
 import type { KanbanColumn } from '../boardKanban';
 import { facetsOn, labelPick, onlyPick, scheduleSessions, type Facets } from '../boardLists';
-import { columnsOf } from '../boards/model';
+import { columnsOf, takesAll } from '../boards/model';
+import { columnOf } from '../boards/rules';
 import type { useBoardEdits } from '../boards/useBoardEdits';
 import type { useBoards } from '../boards/useBoards';
-import type { RefItem } from '../canvas/model';
-import type { SelectionMultiBatch } from '../canvas/selection';
-import { showContextMenu, type MenuSpec } from '../contextMenu';
+import { cardActsOf } from '../canvas/cardActs';
+import { showContextMenu } from '../contextMenu';
 import { applyKanbanDrop, kanbanCardId } from '../kanban';
 import { runsShownKey, sidesShownKey, type BoardRow, type Filter } from '../lanes';
 import type { useMainPrefs } from '../mainPrefs';
 import { AGES, FIND_IN, READING, VIEWS } from '../mainViews';
-import { compassTitle } from '../orchestrators';
+import { compassTitle, freeScopes } from '../orchestrators';
 import type { SelectHow } from '../picks';
 import type { usePins } from '../pins';
 import { scheduleOf } from '../schedules';
 import type { useSectionFolds } from '../sectionFolds';
 import type { TodoItem, useTodoStore } from '../todos';
-import type { Board, DevicesView, Lane, Session, Theme } from '../types';
+import type { Board, DevicesView, Lane, Theme } from '../types';
 import type { useArchivedSessions } from '../useArchivedSessions';
 import type { useBoardLists } from '../useBoardLists';
 import type { useListPicks } from '../useListPicks';
@@ -39,6 +39,7 @@ import type { GroupActs } from './Groups';
 import { KanbanView } from './KanbanView';
 import { byWords, ListBar, ListFind, ListTools, rowsSetting, ViewMenu, viewSetting } from './ListBar';
 import type { Drill } from './MainPanel';
+import { ALL_PROJECTS } from './ProjectSwitcher';
 import { PR_GROUPS, PR_ROWS, PR_SORTS, PR_TABS, PrsView, type PrRowItem } from './PrsView';
 import { Button, cx, Icon, Tabs } from './primitives';
 import { SCHEDULE_GROUPS, SCHEDULE_ROWS, SCHEDULE_SORTS, SchedulesView } from './SchedulesView';
@@ -46,7 +47,7 @@ import { OrchestratorButton, SessionsBar, SessionsView } from './SessionsView';
 import { startingMenu } from './StartingPanel';
 import { Reading } from './Tip';
 import type { useToasts } from './Toasts';
-import { TODO_GROUPS, TODO_ROWS, TODO_SORTS, TodoView } from './TodoView';
+import { TODO_GROUPS, TODO_ROWS, TODO_SORTS, TodoComposer, TodoView } from './TodoView';
 
 type Row = BoardRow | PrRowItem | TodoItem;
 
@@ -96,14 +97,8 @@ export interface MainBoardListProps {
   setToast: (msg: string) => void;
   setTodoUndo: ReturnType<typeof useToasts>['setTodoUndo'];
   reveal: MutableRefObject<(r: Reveal) => void>;
-  openCard: (it: RefItem) => void;
-  cardMenu: (it: RefItem) => MenuSpec;
-  multiCardMenu: (batch: SelectionMultiBatch) => MenuSpec;
   columnOpen: (c: KanbanColumn) => boolean;
   toggleColumn: (c: { id: string }) => void;
-  composerColumn: string | null;
-  todoComposer: ReactNode;
-  freeOrchestrators: (string | null)[];
   setOrchestratorAsk: (a: { scopes: (string | null)[] } | null) => void;
   groupActs: GroupActs;
   prGroupActs: GroupActs;
@@ -112,7 +107,6 @@ export interface MainBoardListProps {
   focusBox: () => void;
   drill: Drill | null;
   setDrill: Dispatch<SetStateAction<Drill | null>>;
-  showSessionFromPanel: (lane: Lane, session: Session) => void;
   showDonePrs: boolean;
   setShowDonePrs: (v: boolean) => void;
   showDoneTodos: boolean;
@@ -168,14 +162,8 @@ export function MainBoardList(p: MainBoardListProps) {
     setToast,
     setTodoUndo,
     reveal,
-    openCard,
-    cardMenu,
-    multiCardMenu,
     columnOpen,
     toggleColumn,
-    composerColumn,
-    todoComposer,
-    freeOrchestrators,
     setOrchestratorAsk,
     groupActs,
     prGroupActs,
@@ -184,7 +172,6 @@ export function MainBoardList(p: MainBoardListProps) {
     focusBox,
     drill,
     setDrill,
-    showSessionFromPanel,
     showDonePrs,
     setShowDonePrs,
     showDoneTodos,
@@ -233,6 +220,7 @@ export function MainBoardList(p: MainBoardListProps) {
   } = prefs;
   const {
     current,
+    laneById,
     hasSessions,
     orchestratorRows,
     listeningRows,
@@ -247,6 +235,7 @@ export function MainBoardList(p: MainBoardListProps) {
     sidesOf,
     sideGlancesOf,
     saidOf,
+    prRowOf,
     prRows,
     githubPrs,
     prCounts,
@@ -255,6 +244,7 @@ export function MainBoardList(p: MainBoardListProps) {
     groupedPrs,
     labelById,
     projectTodos,
+    todoItems,
     todoSecs,
     groupedTodos,
     kanbanCols,
@@ -263,6 +253,7 @@ export function MainBoardList(p: MainBoardListProps) {
   } = lists;
   const shownBoard = boards.board;
   const {
+    boardProject,
     barLayout: boardBarLayout,
     pickBoardLayout,
     startWorkingSetBoard,
@@ -280,13 +271,61 @@ export function MainBoardList(p: MainBoardListProps) {
     fit: canvasFit,
   } = mainCanvas;
   const { boardMenu, setBoardEdit, columnMenu, setColumnEdit } = boardEdits;
-  const { sessionMenu, showPrOf, openLanePr, kanbanActs, showSideOf, helperActions, movedByKey } = mainActs;
-  const { pickedKeys, pickedRows, selectTodoRow, clearPick: clearTodoPick, pickMenu, todoMenu, moveTodo, showTodo } = todoView;
+  const { sessionMenu, sessionMenuSpec, laneMenuSpec, showPrOf, openLanePr, kanbanActs, showSideOf, helperActions, movedByKey, showSessionFromPanel } = mainActs;
+  const { pickedKeys, pickedRows, selectTodoRow, clearPick: clearTodoPick, pickMenu, pickMenuSpec, todoMenu, todoMenuSpec, moveTodo, showTodo } = todoView;
   const { scheduleListed, shownHarnessSchedules, selectedHarness, selectedSchedule, scheduleSessionShown, sessionTitle, schedulesAll, setSchedulesAll, showFinished, setShowFinished, setScheduleId, setScheduleSession, openHarness, setScheduleEdit, scheduleMenu, newSchedule } = schedView;
-  const { prMenu, lanePrMenu } = prMenus;
+  const { prMenu, prMenuSpec, lanePrMenu } = prMenus;
+
+  // What an orchestrator can be started for from this view, which Sessions' compass offers.
+  const freeOrchestrators = useMemo(() => freeScopes(current, board?.projects, board?.schedules), [current, board?.projects, board?.schedules]);
+
+  // The box that adds a todo: at the top of the Todo view, and of the column of a board's Kanban
+  // a new todo lands in. On a board that doesn't take everything, a new todo is put on it.
+  const composerColumn = useMemo(() => {
+    const fresh = { card: 'todo:', ref: 'todo' as const, title: '', activity: now, stage: 'todo' as const, statuses: [], labels: (facets.labels ?? []).slice(0, 1), repos: [], accounts: [] };
+    return shownBoard ? columnOf(fresh, columnsOf(shownBoard), undefined, now) : null;
+  }, [shownBoard, facets.labels, now]);
+  // A todo made on a board's Kanban is in the board's project, which under All projects may not be the window's.
+  const todoProject = view === 'kanban' ? boardProject : current;
+  const todoComposer = (
+    <TodoComposer
+      ref={todoView.composerRef}
+      value={todoView.composer.text}
+      onChange={(text) => todoView.setComposer((c) => ({ ...c, text }))}
+      context={todoView.composer.context}
+      onClearContext={() => todoView.setComposer((c) => ({ ...c, context: null }))}
+      onCreate={(title) => {
+        const id = todoView.createTodo(title, todoView.composer.context, todoProject);
+        if (view === 'kanban' && shownBoard && !takesAll(shownBoard.rule)) void applyBoard({ op: 'add', id: shownBoard.id, cards: [`todo:${id}`] });
+      }}
+      where={current !== ALL_PROJECTS ? null : todoProject !== ALL_PROJECTS ? todoProject : todoView.composer.context?.worktree ? (laneById.get(todoView.composer.context.worktree)?.project ?? null) : 'no project'}
+    />
+  );
+
+  // What a card on the canvas does (canvas/cardActs.ts): opened where it lives, as a double-click on
+  // its row would, and its right-click menu, the one its row has in the other views.
+  const { openCard, cardMenu, multiCardMenu } = cardActsOf({
+    canvasEntities,
+    todoItems,
+    open,
+    openRow,
+    setToast,
+    laneMenuSpec,
+    sessionMenuSpec,
+    todoMenuSpec,
+    prMenuSpec,
+    prRowOf,
+    sessionsMenuSpec: picks.batch.sessionsMenuSpec,
+    lanesMenuSpec: picks.batch.lanesMenuSpec,
+    prsMenuSpec: picks.batch.prsMenuSpec,
+    todosMenuSpec: pickMenuSpec,
+    showTodo,
+  });
 
   return (
+    // Where you are for the finds (findKeys.ts): ⌘F starts here, and ⌥⌘F filters the list from here, but not while a panel takes the whole window.
     <main ref={boardRef} className={cx('ca-board', view === 'canvas' && 'is-canvas', view === 'kanban' && 'is-kanban')} aria-label={VIEWS.find((v) => v.id === view)?.label} data-find={maxed ? undefined : 'window'}>
+      {/* One strip in every view, so the find keeps the keyboard as the view changes under it. */}
       {!loading && (view === 'sessions' || view === 'prs' || view === 'todo' || view === 'schedules' || ((view === 'kanban' || view === 'canvas') && shownBoard) || findShown) && (
         <ListBar>
           {(view === 'kanban' || view === 'canvas') && shownBoard && (
@@ -356,6 +395,8 @@ export function MainBoardList(p: MainBoardListProps) {
               }}
             />
           )}
+          {/* Offered while the view's project, or All projects, has none running: once one runs,
+              its session leads the list and its menu turns it off. */}
           {view === 'sessions' && freeOrchestrators.length > 0 && <OrchestratorButton title={compassTitle(freeOrchestrators)} run={() => setOrchestratorAsk({ scopes: freeOrchestrators })} />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
         </ListBar>
@@ -385,6 +426,7 @@ export function MainBoardList(p: MainBoardListProps) {
           </div>
         )}
         {loadError && <div className="ca-board-empty">{loadError}</div>}
+        {/* One reading from launch until the PRs view has its PRs, so its tip carries on through. */}
         {reading && <Reading what={loading ? READING[view] : 'Reading PRs from GitHub…'} place={view === 'prs' ? 'pr' : 'board'} className="ca-board-loading" />}
         {board && !board.loading && view === 'sessions' && !hasSessions && (
           <div className="ca-board-empty">
@@ -459,6 +501,7 @@ export function MainBoardList(p: MainBoardListProps) {
                 return next;
               })
             }
+            // A press on the row whose panel shows a worktree in its place brings its own back.
             onSelect={(id) => {
               pressRow(`schedule:${id}`, 'one');
               setScheduleId(id);
@@ -480,6 +523,7 @@ export function MainBoardList(p: MainBoardListProps) {
         {view !== 'canvas' && view !== 'schedules' && !(view === 'kanban' && !shownBoard) && !loading && (
           <div
             role="listbox"
+            // The PRs' tabs control the list they show.
             id={view === 'prs' ? `ca-prtabs-${prTab}` : undefined}
             aria-label={view === 'sessions' ? 'Sessions' : view === 'prs' ? 'Pull requests' : view === 'todo' ? 'Todos' : 'Todos and sessions'}
             aria-activedescendant={selected ? domId(selected) : undefined}
@@ -553,6 +597,8 @@ export function MainBoardList(p: MainBoardListProps) {
                   openRow(r);
                 }}
                 onContextMenu={(r) => {
+                  // On one of the todos picked, the menu is for all of them; on another, for that
+                  // one, and the selection stays where it was.
                   if (pickedKeys.has(r.key)) {
                     pickMenu(pickedRows);
                     return;
@@ -605,6 +651,7 @@ export function MainBoardList(p: MainBoardListProps) {
                   openRow(r);
                 }}
                 onOpenSession={(lane, session) => open(lane, session.openTarget)}
+                // On one of the PRs picked, the menu is for all of them.
                 onContextMenu={(r) => (picks.prs.keys.has(r.key) ? picks.prs.menu() : prMenu(r))}
               />
             )}
@@ -638,6 +685,8 @@ export function MainBoardList(p: MainBoardListProps) {
                   openRow(r);
                 }}
                 onContextMenu={(r) => {
+                  // On one of the sessions picked, the menu is for all of them; on another, for
+                  // that one, and the selection stays where it was.
                   if (picks.sessions.keys.has(r.key)) picks.sessions.menu();
                   else sessionMenu(r.lane, r.session, 'session');
                 }}

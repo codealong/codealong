@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import { showContextMenu } from './contextMenu';
-import { homeOf, type BoardRow, type Filter } from './lanes';
+import type { BoardRow, Filter } from './lanes';
 import { openUrl, orderAccounts, refreshUsage, setPinned, setPinnedPrs, setPinnedWorktrees, showQuick, windowLabel, type Reveal } from './api';
 import * as menus from './menus';
 import { prRefOf } from './prLinks';
@@ -22,7 +22,7 @@ import { seenAhead } from './ahead';
 import { usePins } from './pins';
 import { tryAgain } from './review';
 import { statusSection, useTodoStore, type TodoItem } from './todos';
-import type { Lane, ScheduleItem, Session, Todo } from './types';
+import type { ScheduleItem, Session } from './types';
 import { useKeptSessions } from './kept';
 import { shortOf, type DeviceFilter } from './devices';
 import { NEW_PROJECT } from './ui/SettingsDialog';
@@ -30,23 +30,17 @@ import { useMergeDone } from './ui/MergeDone';
 import { focusAtEnd } from './ui/focusTrap';
 import { useDoneHelpers } from './ui/DoneHelpers';
 import { Button, cx } from './ui/primitives';
-import { ALL_PROJECTS, ProjectSwitcher } from './ui/ProjectSwitcher';
+import { ProjectSwitcher } from './ui/ProjectSwitcher';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ui/ProjectSaid';
 import { usePrLinks } from './ui/PrLink';
 import type { PrRowItem } from './ui/PrsView';
 import { Resizer } from './ui/Resizer';
-import { freeScopes } from './orchestrators';
 import { headItem, type SessionItem } from './ui/SessionsView';
 import type { RepoName } from './groups';
 import { useGroupPrefs } from './groupPrefs';
 import { FilterChips } from './ui/ListBar';
-import { TodoComposer } from './ui/TodoView';
 import { HarnessSchedulePanel, SchedulePanel } from './ui/SchedulePanel';
 import { scheduleOf } from './schedules';
-import { kanbanStep } from './kanban';
-import { refId } from './canvas/model';
-import { columnsOf, takesAll } from './boards/model';
-import { columnOf } from './boards/rules';
 import { useBoardAsks } from './boards/useBoardAsks';
 import { useBoardEdits } from './boards/useBoardEdits';
 import { useBoards } from './boards/useBoards';
@@ -66,15 +60,12 @@ import { useBoard } from './useBoard';
 import { useDeviceLanes, useDevices, useObserve } from './useDevices';
 import { useTextSearch } from './useTextSearch';
 import { useLatest } from './latest';
-import { reorderKey, useMainKeys } from './mainKeys';
+import { useMainKeys } from './mainKeys';
 import { HISTORY_KEY, useMainPrefs, WINDOW_PROJECT } from './mainPrefs';
-import { accountActsOf } from './accountActs';
-import { cardActsOf } from './canvas/cardActs';
 import type { MovingSession } from './mainCan';
 import { panelKindOf, panelMaxed, selectedRow, shownSessionOf } from './mainSelection';
 import { viewGroupActs, type GroupsHas } from './mainGroups';
 import { AGES, type Age, type View } from './mainViews';
-import { useBarPlace } from './useBarPlace';
 import { useListFind } from './useListFind';
 import { useListPicks } from './useListPicks';
 import type { SelectHow } from './picks';
@@ -84,25 +75,23 @@ import { useRevealAsks } from './useRevealAsks';
 import { useRevealFind } from './useRevealFind';
 import { useSavedViews } from './useSavedViews';
 import { useSchedulesView } from './useSchedulesView';
-import { useSettingsAt } from './useSettingsAt';
 import { useShownNotices } from './useShownNotices';
 import { useShownTerminal } from './useShownTerminal';
-import { useZoomReload } from './useZoomReload';
 import { useTodoView } from './useTodoView';
 import { MainBar } from './ui/MainBar';
 import { MainBoardList } from './ui/MainBoardList';
 import { MainDialogs } from './ui/MainDialogs';
-import { canvasBatchKeys, canvasPanelKind, canvasPicked, MainPanel, type Drill } from './ui/MainPanel';
+import { canvasBatchKeys, canvasPanelKind, MainPanel, type Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { Toasts, useToasts } from './ui/Toasts';
 import { NewSessionPanel } from './ui/NewSession';
 import { MeetingOffered } from './ui/Meeting';
-import { currentProject, togglePick, projectsOf, type FacetId, type Facets } from './boardLists';
+import { currentProject, projectsOf, type Facets } from './boardLists';
 import { columnShown, type KanbanColumn } from './boardKanban';
 import { neededArchivedKeysOf, useArchivedSessions } from './useArchivedSessions';
 import { useBoardLists } from './useBoardLists';
 import { activeSessionRows, groupOfRow, sectionOfRow, useSectionFolds } from './sectionFolds';
-import { bare, keysIn } from './platform';
+import { keysIn } from './platform';
 import { domIdOf, useMainReveal } from './useMainReveal';
 import { useMainActions, useMainBasicActions } from './useMainActions';
 import { useMainCanvas } from './useMainCanvas';
@@ -112,12 +101,17 @@ import { useMainWindowChrome, useNewWindowMenu } from './useMainWindowChrome';
 const NO_PICKS: readonly string[] = [];
 
 type Row = BoardRow | PrRowItem | TodoItem;
+/** No rows, as one list, so what's keyed on the rows shown doesn't see a new one on every render. */
 const NO_ROWS: Row[] = [];
 
+/** A dragged panel width for the grid's style; left out, the panel takes its default from the CSS. */
 const widthVar = (width: number | null) => (width == null ? undefined : `${width}px`);
 
 export function App() {
+  // The board, with changes you made that the engine hasn't shown yet on top (useBoard.ts).
   const { engine: engineBoard, board, ahead, loadError, loading } = useBoard();
+  // Your other devices (useDevices.ts): their worktrees join this device's in every view, with
+  // your changes to their sessions too, and the sidebar's Devices narrow the views to one of them.
   const devices = useDevices();
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>([]);
   const deviceLanes = useDeviceLanes(devices, ahead);
@@ -126,30 +120,40 @@ export function App() {
   const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
 
   const [bayFilter, setBayFilter] = useState<readonly Filter[]>([]);
+  // What else the sidebar narrows a view to: agents and labels in Sessions, repos and labels in PRs,
+  // labels in Todo and Kanban (boardLists.ts `Facets`). Each view keeps its own while another shows.
   const [facets, setFacets] = useState<Facets>({});
+  /** Nothing in the sidebar hides anything: for showing a row wherever it is. */
   const clearFilters = useCallback(() => {
     setBayFilter([]);
     setFacets({});
   }, []);
   const [query, setQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // The session shown in Sessions as you moved it (menus.ts `moving`) until its copy takes its place.
   const [moving, setMoving] = useState<MovingSession | null>(null);
   const [savedViews, keepSaved] = useSavedViews();
   const sectionFolds = useSectionFolds(!!query);
   const groupPrefs = useGroupPrefs(!!query);
   const [showDonePrs, setShowDonePrs] = useState(false);
+  // What went wrong with something you did here, what's under way, and the ways back (Toasts.tsx),
+  // said in the usage bar.
   const toasts = useToasts();
   const { setToast, track, report, setTodoUndo } = toasts;
+  // What isn't working in the background (useShownNotices.ts): the engine's and this window's own,
+  // less the ones dismissed, which stay dismissed across launches while they still stand.
   const { notices, setDismissed } = useShownNotices(board);
   const boardRead = !!board && !board.loading;
-  const { settings, setSettings, openSettings, closeSettings } = useSettingsAt();
 
   const chrome = useMainWindowChrome(board, toasts);
-  const { setOrchestratorAsk, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, openRepo, theme, logoStatus, pickTheme, openWindow } = chrome;
+  const { settings, openSettings, setOrchestratorAsk, usageOf, setUsageOf, setMeetingsOpen, previewFor, setPreviewFor, renaming, setRenaming, setSnoozing, setCleaning, openRepo, zoom, reload, theme, logoStatus, pickTheme, barPlace, pickBarPlace, startSignIn, turnOffTraining, resetLimits, openWindow } = chrome;
+  // Merge and done…'s dialog (ui/MergeDone.tsx), over whatever the window shows, so one GitHub
+  // refused comes back in front of you.
   const mergingDone = useMergeDone(true);
+  // Mark as done's question about helpers whose work isn't over (menus.ts `doneHelpers`).
   const askingHelpers = useDoneHelpers();
   const doneHelpers = board ? { lanes: [...board.lanes, ...deviceLanes], ask: askingHelpers.ask } : undefined;
-  const { zoom, reload } = useZoomReload(board, setToast);
+  /** Marks sessions seen, shown at once; the engine turning it down puts them back and says why. */
   const markSeen = useCallback(
     (keys: string[]) => {
       seenAhead(keys).catch((e: unknown) => setToast(errorText(e)));
@@ -157,6 +161,9 @@ export function App() {
     [setToast],
   );
   const now = useNow(15_000);
+  // The list's find (useListFind.ts, ui/ListBar.tsx): open from ⌥⌘F or / until the keyboard leaves
+  // it, and shown as long as it has words. It's over the list, so a panel taking the whole window
+  // (⇧⌘F, `maxed` below) gives the list its place back as it opens.
   const { boardRef, searchRef, findShown, openFind, setFindOpen } = useListFind({ query, view, loading, setPanelMax: prefs.setPanelMax, setPrPanelMax: prefs.setPrPanelMax });
   const gPending = useRef(false);
 
@@ -170,22 +177,33 @@ export function App() {
     [setProject, clearFilters],
   );
 
+  // Pinned sessions head the Sessions view, and pinned worktrees and PRs are kept in your order
+  // too. Groups have an order of their own (groupPrefs.ts), so a repo has no pin.
   const sessionPins = usePins(board?.pinned, setPinned, setToast);
   const lanePins = usePins(board?.pinnedWorktrees, setPinnedWorktrees, setToast);
   const prPins = usePins(board?.pinnedPrs, setPinnedPrs, setToast);
+  // Each view's groups opened past their fold, until the window closes (groups.ts).
   const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [openPrGroups, setOpenPrGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [openTodoGroups, setOpenTodoGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [openScheduleGroups, setOpenScheduleGroups] = useState<ReadonlySet<string>>(() => new Set());
 
+  // The age filter: worktrees and sessions active since the cutoff. Pinned worktrees always
+  // show on the board and in the sidebar, and pinned sessions in Sessions.
   const ageMs = AGES.find((a) => a.id === age)?.ms ?? 0;
   const cutoff = ageMs > 0 ? now - ageMs : 0;
   const since = (AGES.find((a) => a.id === age)?.title ?? '').replace(/^Active /, '');
 
+  // The Todo view: the project's todos as the engine has them, with this window's changes on top
+  // until the engine's board shows them.
   const todoStore = useTodoStore(board, setToast);
   const [showDoneTodos, setShowDoneTodos] = useState(false);
   const [showArchivedTodos, setShowArchivedTodos] = useState(false);
+  // The columns of a board's Kanban that start folded (Done) and that you opened, by board and
+  // column: each is a rail until it's opened.
   const [openedColumns, setOpenedColumns] = useState<ReadonlySet<string>>(() => new Set());
+  // The board the Board view shows, of the project's boards (boards/useBoards.ts), none while the
+  // project has none. The project is worked out as the lists work it out, which need the board.
   const boardsProject = currentProject(prefs.project, projectsOf(board?.projects ?? [], deviceLanes), loading);
   const boards = useBoards(boardsProject);
   const shownBoard = boards.board;
@@ -198,6 +216,7 @@ export function App() {
       return next;
     });
 
+  // What was said in sessions, here and on your other devices, for the search to find them by.
   const textSearch = useTextSearch(query, { ready: !!board, devices: deviceLanes.length > 0 });
   const neededArchivedKeys = useMemo(() => neededArchivedKeysOf(board, shownBoard, selectedKey), [board, shownBoard, selectedKey]);
   const archivedState = useArchivedSessions({
@@ -210,6 +229,7 @@ export function App() {
     neededKeys: neededArchivedKeys,
   });
 
+  // What each view lists, from the board, the filters and the search (boardLists.ts).
   const lists = useBoardLists({
     board,
     deviceLanes,
@@ -265,10 +285,12 @@ export function App() {
     },
     [lists.sessionParts, lists.groupedSecs, unfoldSection, groupPrefs],
   );
-  const freeOrchestrators = useMemo(() => freeScopes(current, board?.projects, board?.schedules), [current, board?.projects, board?.schedules]);
+  // New session opens the quick panel (ui/Quick.tsx) at a worktree, maybe for a todo, in the
+  // project this window shows. The panel tells this window how the start goes.
   const projectNow = useLatest(current);
   const newSession = useCallback(
     (at: { laneId: string | null; todo?: string | null; todos?: string[]; prompt?: string }) => {
+      // The quick panel starts sessions on this device; one on another device's worktree starts without one.
       const laneId = at.laneId && shortOf(at.laneId) ? null : at.laneId;
       void showQuick({ ...at, laneId, project: projectNow.current, opener: windowLabel() });
     },
@@ -276,16 +298,37 @@ export function App() {
   );
 
   const mainCanvas = useMainCanvas({ board, loading, now, prefs, lists, boards, todoStore, query, said: textSearch.said, bayFilter, since, facets, setToast });
-  const { boardProject, entities: canvasEntities, canvas, applyBoard, focusIds: focusCanvasIds, keys: canvasKeys, setSelection: setCanvasSelection, sel: canvasSel, selCtrl: canvasSelCtrl, setFit: setCanvasFit, lane: canvasLane, showOnCanvas, barLayout: boardBarLayout, canvasFacetOptions, hasSpatial } = mainCanvas;
+  const { canvas, applyBoard, focusIds: focusCanvasIds, keys: canvasKeys, setSelection: setCanvasSelection, sel: canvasSel, selCtrl: canvasSelCtrl, setFit: setCanvasFit, lane: canvasLane, pick: canvasPick, barLayout: boardBarLayout, canvasFacetOptions } = mainCanvas;
+  // Making and changing the boards (boards/useBoardEdits.ts): the board or the column its dialog
+  // makes or changes, what its menus and the dialogs' Save do, and Add to board › in the other
+  // menus (one thing's or several of a kind picked together).
   const boardEdits = useBoardEdits({ boards, applyBoard, boardsOn, view, setView, lastLayout, current, projects, pickProject, setSelectedKey, setToast, board, rawLanes: lists.rawLanes, projectLanes: lists.projectLanes, todoStore, member: lists.member, allSubjects: lists.allSubjects, now });
+  // What's pinned to the desktop, so menus offer to take it off (desktop.rs).
   const onDesktop = menus.useDesktopPins();
+  // The sessions kept in windows of their own, so a session's menu offers to pop it out or show
+  // its window (kept.rs `pop_session`).
   const keptSessions = useKeptSessions();
 
+  // Nothing is listed until the board is read, so nothing can be selected: not the other devices'
+  // rows that come first.
   const visible = loading ? NO_ROWS : view === 'sessions' ? lists.sessionRows : view === 'prs' ? lists.prVisible : view === 'todo' ? lists.todoVisible : view === 'kanban' ? lists.kanbanVisible : NO_ROWS;
+  // The PRs view with none of its PRs yet, while GitHub's are on their way: it says it's reading
+  // them, as the board does before its first read, rather than that there are none.
   const prsComing = boardRead && view === 'prs' && lists.prRows.length === 0 && lists.githubPrs === 'coming';
   const reading = loading || prsComing;
+  // A session listed under another worktree now (its commands moved there) stays selected. When
+  // the selected agent's line goes (you marked it seen, it stopped), the selection stays
+  // on its worktree rather than jumping to the top. A todo that leaves the list (marked done
+  // while Done is folded, or no longer matching the search or a filter) stays in the panel: the
+  // next key you press is still about the todo you see, and an edit in progress isn't cut off. A
+  // PR that leaves it stays the same way: one you merge moves under Merged & closed, folded,
+  // as you confirm it (ahead.ts `mergeAhead`), and its panel says how the merge went. A session
+  // you're moving stays in Sessions' panel as it was until its copy takes its place (`moving`).
   const [, selectedSessionKey] = selectedKey?.split('::') ?? [];
   const held = view === 'sessions' && moving && moving.from.session.key === selectedSessionKey ? moving.from : undefined;
+  // In Sessions, a worktree selected by its id is selected whether the list has its heading or not
+  // (one shown from elsewhere, `focusLane`, in a list not grouped by worktree or with no session of
+  // it): its panel shows, and ⌘N, ⌃`, Enter and its chords act on it.
   const chosenLane = useMemo(() => {
     const lane = view === 'sessions' && selectedKey && !selectedKey.includes('::') ? laneById.get(selectedKey) : undefined;
     return lane ? headItem(lane) : undefined;
@@ -302,12 +345,23 @@ export function App() {
     chosenLane,
     preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id,
   });
+  // With nothing picked yet (the window just opened, or you changed projects) the panel shows
+  // the top session (grouped, not its worktree's heading), and it holds there: a session that
+  // comes to the top later doesn't take it.
+  // A click in the moment before this runs has picked a row already: it isn't taken back.
   useEffect(() => {
     const top = selected?.key;
     if (selectedKey === null && top !== undefined) setSelectedKey((k) => k ?? top);
   }, [selectedKey, selected?.key]);
   const selectedLane = selected?.lane ?? null;
+  // What the find bar in a session's panel opens on, wherever the panel shows it (useRevealFind.ts):
+  // for a session this window's search found by what was said in it, the words it found there; else
+  // the words the quick panel found it by (`Reveal.find`), until another session is selected or a
+  // search is typed here.
   const { findIn, setRevealFind } = useRevealFind({ selectedSessionKey, query, saidOf: lists.saidOf });
+  // The runs of todos listed in your order, which ⌃⌘↑ ⌃⌘↓ move one within: the Todo view's open
+  // sections while it's sorted by status. The Kanban view moves a card in its column itself
+  // (`kanbanKeys`).
   const todoRuns = useMemo(
     () => (view === 'kanban' || prefs.todoGroup !== 'none' ? [] : lists.todoSecs.filter((s) => s.id !== 'done' && s.id !== 'archived' && statusSection(s.id)).map((s) => s.rows)),
     [view, lists.todoSecs, prefs.todoGroup],
@@ -315,6 +369,8 @@ export function App() {
 
   // Shared ref synced to `useMainReveal`'s latest handler once `focusLane` and `takeLink` exist.
   const reveal = useRef<(r: Reveal) => void>(() => {});
+  // A terminal of Codealong's the server asked to show (useShownTerminal.ts): its session's panel,
+  // or a window of its own for one that's no session's, once the board says whose it is.
   const { showTerminal } = useShownTerminal({ board, reveal, setToast });
   const { open, openRow, approve, approveAll, copy, move, setArchived } = useMainBasicActions({
     visible,
@@ -330,6 +386,7 @@ export function App() {
     reveal,
   });
 
+  // The Todo view's picks and its box, and what's done to todos from here (useTodoView.ts).
   const todoView = useTodoView({
     store: todoStore,
     selected,
@@ -362,30 +419,24 @@ export function App() {
     boardItems: boardEdits.boardItems,
   });
 
-  const composerColumn = useMemo(() => {
-    const fresh = { card: 'todo:', ref: 'todo' as const, title: '', activity: now, stage: 'todo' as const, statuses: [], labels: (facets.labels ?? []).slice(0, 1), repos: [], accounts: [] };
-    return shownBoard ? columnOf(fresh, columnsOf(shownBoard), undefined, now) : null;
-  }, [shownBoard, facets.labels, now]);
-  const todoProject = view === 'kanban' ? boardProject : current;
-  const todoComposer = (
-    <TodoComposer
-      ref={todoView.composerRef}
-      value={todoView.composer.text}
-      onChange={(text) => todoView.setComposer((c) => ({ ...c, text }))}
-      context={todoView.composer.context}
-      onClearContext={() => todoView.setComposer((c) => ({ ...c, context: null }))}
-      onCreate={(title) => {
-        const id = todoView.createTodo(title, todoView.composer.context, todoProject);
-        if (view === 'kanban' && shownBoard && !takesAll(shownBoard.rule)) void applyBoard({ op: 'add', id: shownBoard.id, cards: [`todo:${id}`] });
-      }}
-      where={current !== ALL_PROJECTS ? null : todoProject !== ALL_PROJECTS ? todoProject : todoView.composer.context?.worktree ? (laneById.get(todoView.composer.context.worktree)?.project ?? null) : 'no project'}
-    />
-  );
-
+  // A PR in a session's, worktree's or todo's panel, from its chip (`showPrOf`), or a worktree in
+  // any panel, from its chip or a link (`focusLane`), until you go back or press its row again
+  // (`pressRow`). It's tied to the panel it came from: selecting another row leaves it. Rows
+  // picked together show their own panel over it (MainPanel.tsx). A session a PR's or todo's panel
+  // lists shows in the peek instead (MainPanel.tsx `peekFromPanel`), and the canvas shows each
+  // thing on its own card, so nothing there shows in another's place.
   const [drill, setDrill] = useState<Drill | null>(null);
+  /** A press on a list's row, before it selects the row. On the row whose panel shows a PR or
+   *  worktree in its place, it brings the row's own panel back, which selecting a row that's
+   *  selected already wouldn't. */
   const pressRow = (key: string, how: SelectHow) => {
     if (how === 'one' && drill?.from === key) setDrill(null);
   };
+  // The Schedules view (useSchedulesView.ts): the schedule selected and a session selected under
+  // it, whose panel shows meanwhile; the project's schedules as the find narrows them and as the
+  // view lists them, and the ones the harnesses keep themselves; and what's done to them from its
+  // rows, panel and menus. In the Schedules view, that session is what the window's keys act on
+  // (`scheduleRow`), as a row selected in a list is elsewhere (mainKeys.ts).
   const schedView = useSchedulesView({
     view,
     board,
@@ -402,6 +453,9 @@ export function App() {
     setToast,
     open,
   });
+  // What the panel beside the list shows, which what a chip or a group's heading shows in its
+  // place (`drill`) belongs to: the row selected, and in Schedules the schedule selected or the
+  // session shown under it.
   const scheduleFrom = schedView.selectedHarness ?? schedView.selectedSchedule;
   const panelFrom =
     view === 'schedules'
@@ -415,6 +469,8 @@ export function App() {
     if (drill && drill.from !== panelFrom) setDrill(null);
   }, [drill, panelFrom]);
 
+  // Where a new session starts: the selected worktree, session or PR's worktree; for a PR with
+  // no worktree on this Mac, its repo's main checkout.
   const startLaneId = useMemo(() => {
     if (view === 'canvas') return canvasLane;
     if (view === 'schedules') return schedView.scheduleRow?.lane.id ?? null;
@@ -429,14 +485,29 @@ export function App() {
     document.title = lists.counts.needs > 0 ? `${base} · ${lists.counts.needs} need you` : base;
   }, [lists.counts.needs, current]);
 
+  // Keyed on the row's key, which is all its id is made of: the row itself is a new object on
+  // every push, and scrolling then would pull the list back from where you'd scrolled it.
   useEffect(() => {
     const key = selected?.key;
     if (key !== undefined) document.getElementById(domIdOf(key))?.scrollIntoView({ block: 'nearest' });
   }, [selected?.key]);
 
+  // Working through what waits on you from a session's panel in Sessions (useWaitingQueue.ts,
+  // which the notch and the quick panel go by too): ⌘⏎ in its box sends (or allows the call it
+  // waits on) and goes on to the next listed that waits on you, ⌘E marks a finished turn seen and
+  // goes on, and ⌘] (or ⌥⇧↓) skips to it, ⌘[ (or ⌥⇧↑) back; a skipped one comes round again after the
+  // rest. The ones dealt with stay out until they wait on you anew, since an allowed call isn't
+  // shown ahead of the board.
+  // The row gone on to, whose box takes the cursor.
   const [boxFocus, setBoxFocus] = useState<string | null>(null);
+  // What differs here: ⌘E is this window's to run (it marks seen in every view), a session that
+  // leaves what waits on you without having waited stays selected (archiving down a list of old
+  // sessions doesn't jump to one that needs you), and ⌥↑ ⌥↓ and ⌃- ⌃⇧- are the window's own,
+  // which work in every view (`move`, `travel`). The one gone on to takes the cursor in its box
+  // unless the caller says the keyboard stays where it is.
   const queue = useWaitingQueue<SessionItem, boolean>({
     waiting: lists.waitingRows,
+    // In the order `[queue]` puts what waits on you in: of the sessions', needs you and Your turn.
     reads: inOrder(SESSION_READS, queueKinds(board?.queue?.order)),
     shown: view === 'sessions' && selected?.kind === 'agent' ? queueShown(selected.session) : null,
     show: (row, box = true) => {
@@ -447,6 +518,8 @@ export function App() {
     markSeen: (key) => markSeen([key]),
     leftStays: true,
   });
+  // Next in PRs, Todo and Kanban, and on from each view to the next where its own run out
+  // (useViewQueues.ts), the strip over every panel going by it.
   const viewQueues = useViewQueues<SessionItem>({
     view,
     selected,
@@ -468,67 +541,58 @@ export function App() {
       },
     },
     setView,
+    // One row, as a click selects it: what was picked together isn't picked again as it comes back.
     select: (key) => {
       unpick.current();
       setSelectedKey(key);
     },
   });
   const stepView = useLatest(viewQueues.step);
+  /** A session's menu, its chords or the strip's buttons took it off what waits on you (snoozed,
+   *  closed, archived, marked seen): from the one shown in Sessions, on to the next that waits, as
+   *  ⌘E goes, the keyboard staying where it was. */
   const leftAndOn = (s: Session, done: menus.Left) => void queue.left(s.key, done, !!document.activeElement?.closest('.ca-sessinsp .ca-composer'));
+  // Only when the selection moves: the row gone on to keeps its claim on the cursor until then.
   useEffect(() => {
     const key = selected?.key;
     setBoxFocus((box) => (box && key !== box ? null : box));
   }, [selected?.key]);
 
+  // A start the quick panel left for its first prompt (useNewSession.ts, newSession.ts): Sessions'
+  // panel shows it in place of the selected row's until another row is picked, and once sent, until
+  // the board lists the session it started, which then takes its place with the cursor in its box.
   const { newShown, setNewShown, sendNew, placeNew, openNew } = useNewSession({ selectedKey, board, deviceLanes, reveal, setBoxFocus, setToast });
+  // A session you click in Sessions is one you mean to answer: the cursor goes to its panel's box,
+  // once the click has given the list the keyboard, as a press does. The list's chords work from
+  // the box too (`listChord`), and Escape in the box gives the list the keyboard back.
   const listRef = useRef<HTMLDivElement>(null);
   const focusBox = () => window.setTimeout(() => focusAtEnd('.ca-sessinsp .ca-composer textarea'));
 
+  // Back and forward through the sessions you looked at (history.ts): the one whose conversation
+  // the panel shows, in Sessions, under a schedule, or as the canvas's selected card. One a PR's or
+  // todo's panel shows in the peek isn't among them: the panel stays on the PR or todo.
   const shownSession = shownSessionOf(view, { scheduleSession: schedView.scheduleSessionShown?.session.key ?? null, drilled: !!drill, selected, canvasSel });
+  // Where ⌃` opens a terminal (mainKeys.ts): in the folder of that session, or of the session whose
+  // line is selected on the board, else of the worktree a new session would start in.
   const terminalAt = useMemo(() => {
     const home = shownSession ? (homes.get(shownSession) ?? allHomes.get(shownSession)) : selected?.kind === 'agent' ? selected : undefined;
     if (home) return { lane: home.lane, session: home.session };
     const lane = startLaneId ? laneById.get(startLaneId) : undefined;
     return lane ? { lane, session: null } : null;
   }, [shownSession, homes, allHomes, selected, startLaneId, laneById]);
+  // Back/forward history across sessions and Boards (useBoardHistory.ts, boardHistory.ts, history.ts).
   const { history: sessionHistory, travel, historyTitle } = useBoardHistory({
-    storageKey: HISTORY_KEY,
-    view,
-    shownBoard,
-    boardBarLayout,
-    shownSession,
-    selected,
-    selectedKey,
-    pendingKanbanNonAgent,
-    setPendingKanbanNonAgent,
-    kanbanVisible: lists.kanbanVisible,
-    boardsOn,
-    allBoards: boards.all,
-    current,
-    cutoff,
-    pinnedKeys: sessionPins.set,
-    showArchived: sectionFolds.showArchived,
-    activeSessions,
-    archivedItems: lists.archivedItems,
-    homeOf: (key) => homes.get(key) ?? allHomes.get(key),
-    pickProject,
-    pickBoard: boards.pick,
-    setView,
-    setCanvasMode,
-    setSelectedKey,
-    clearDrill: () => setDrill(null),
-    setCanvasSelection,
-    focusCanvas: (id) => focusCanvasIds([id]),
-    clearCanvasSelection: () => {
-      mainCanvas.setFocus(null);
-      canvasSelCtrl.current?.clear();
-    },
-    unfoldSessionRow,
-    revealSession: (laneId, key) => reveal.current({ kind: 'session', laneId, key }),
-    sayQueue: queue.say,
-    setBoxFocus,
+    storageKey: HISTORY_KEY, view, shownBoard, boardBarLayout, shownSession, selected, selectedKey,
+    pendingKanbanNonAgent, setPendingKanbanNonAgent, kanbanVisible: lists.kanbanVisible, boardsOn, allBoards: boards.all,
+    current, cutoff, pinnedKeys: sessionPins.set, showArchived: sectionFolds.showArchived, activeSessions, archivedItems: lists.archivedItems,
+    homeOf: (key) => homes.get(key) ?? allHomes.get(key), pickProject, pickBoard: boards.pick, setView, setCanvasMode, setSelectedKey,
+    clearDrill: () => setDrill(null), setCanvasSelection, focusCanvas: (id) => focusCanvasIds([id]),
+    clearCanvasSelection: () => { mainCanvas.setFocus(null); canvasSelCtrl.current?.clear(); },
+    unfoldSessionRow, revealSession: (laneId, key) => reveal.current({ kind: 'session', laneId, key }), sayQueue: queue.say, setBoxFocus,
   });
 
+  // Rows picked together in Sessions, on the Worktrees board and in PRs, and what's done to all
+  // of them (useListPicks.ts); the Todo view's are its own.
   const picks = useListPicks({
     view,
     loading,
@@ -551,6 +615,7 @@ export function App() {
     labels: todoStore.labels,
     doneHelpers,
   });
+  // What Next takes the window to is one row (useViewQueues.ts): nothing stays picked in any list.
   const unpick = useLatest(() => {
     picks.sessions.clear();
     picks.worktrees.clear();
@@ -559,73 +624,15 @@ export function App() {
   });
 
   const mainActs = useMainActions({
-    board,
-    prefs,
-    lists,
-    boards,
-    toasts,
-    todoStore,
-    todoView,
-    groupPrefs,
-    selected,
-    setSelectedKey,
-    panelFrom,
-    drill,
-    setDrill,
-    moving,
-    setMoving,
-    activeSessions,
-    canvasEntities,
-    applyBoard,
-    showOnCanvas,
-    unfoldSessionRow,
-    clearFilters,
-    setQuery,
-    open,
-    openRow,
-    setArchived,
-    newSession,
-    reveal,
-    queue,
-    leftAndOn,
-    picks,
-    sessionPins,
-    lanePins,
-    onDesktop,
-    keptSessions,
-    mergingDone,
-    doneHelpers,
-    boardItems: boardEdits.boardItems,
-    facets,
-    setFacets,
-    focusBox,
-    setRenaming,
-    setPreviewFor,
-    openSettings,
-    setCleaning,
+    board, prefs, lists, boards, toasts, todoStore, todoView, groupPrefs, mainCanvas, columnOpen,
+    selected, setSelectedKey, panelFrom, drill, setDrill, moving, setMoving, activeSessions,
+    unfoldSessionRow, clearFilters, setQuery, open, openRow, setArchived, newSession, reveal, queue, leftAndOn,
+    picks, sessionPins, lanePins, onDesktop, keptSessions, mergingDone, doneHelpers, boardItems: boardEdits.boardItems,
+    facets, setFacets, focusBox, setRenaming, setPreviewFor, openSettings, setCleaning,
   });
 
-  const kanbanKeys = useLatest((e: KeyboardEvent): boolean => {
-    const reorder = view === 'kanban' ? reorderKey(e) : 0;
-    if (reorder) {
-      const col = lists.kanbanCols.find((c) => c.cards.some((x) => x.key === selected?.key));
-      const at = col?.cards.findIndex((x) => x.key === selected?.key) ?? -1;
-      if (!col || at < 0 || col.column?.sort !== 'hand' || todoView.pickedKeys.size > 0) return false;
-      e.preventDefault();
-      mainActs.kanbanActs.order(col.cards[at], col.id, reorder < 0 ? at - 1 : at + 2);
-      return true;
-    }
-    const dir = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const)[e.key as 'ArrowUp'];
-    if (view !== 'kanban' || !dir || !bare(e)) return false;
-    e.preventDefault();
-    const to = kanbanStep(lists.kanbanCols, selected?.key ?? null, dir, columnOpen);
-    if (to) {
-      todoView.clearPick();
-      setSelectedKey(to);
-    }
-    return true;
-  });
-
+  // A PR's menus (usePrMenus.ts): its right-click menu with this window's own, the same menu
+  // where a worktree or a session shows the PR on a chip, and Review with… dropped from a button.
   const prMenus = usePrMenus({
     board,
     lanes,
@@ -642,9 +649,14 @@ export function App() {
     focusLane: mainActs.focusLane,
   });
 
+  // What `codealong board …` asks of the main window: a board's Kanban and canvas, moving a card,
+  // arranging its canvas (boards/useBoardAsks.ts).
   useBoardAsks({ deviceLanes, deviceFilter, shown: shownBoard, canvas, apply: boards.apply });
 
-  const { barPlace, pickBarPlace } = useBarPlace(setToast);
+  // What's asked of this window from outside it (useRevealAsks.ts): what the bar, the quick panel
+  // or a card on the desktop asks it to show, and a link to a session or a todo clicked in another
+  // app, which macOS opens with Codealong: taken once this window hears what it's told to show,
+  // and whenever the app says there's one (`takeLink`).
   const takeLink = useRevealAsks({ board, devices, deviceLanes, reveal, setToast, todoStore });
   const { reveal: mainReveal } = useMainReveal({
     board,
@@ -686,8 +698,6 @@ export function App() {
   });
   reveal.current = mainReveal.current;
 
-  const canvasPick = view === 'canvas' ? canvasPicked(mainCanvas.selection, canvasEntities, lists.todoItems, lists.prRowOf, board?.schedules ?? []) : null;
-
   useMainKeys({
     view,
     views,
@@ -695,9 +705,12 @@ export function App() {
     previewFor,
     renaming,
     panelMax: prefs.panelMax,
+    // Under a schedule, the session selected there (`scheduleRow`): Return opens it, and its menu's
+    // and its worktree's keys act on it.
     selected: view === 'schedules' ? schedView.scheduleRow : selected,
     visible,
     pickedRows: todoView.pickedRows,
+    // The Todo view's keys act on its picks themselves (useTodoView.ts): ⌘A and Esc are the lists' own.
     listPicks: picks.keys ?? (view === 'canvas' ? canvasBatchKeys(canvasPick, picks.batch, canvasSelCtrl) : view === 'todo' || view === 'kanban' ? { count: todoView.pickedRows.length, step: () => {}, all: todoView.pickAll, clear: todoView.clearPick, actions: () => null } : null),
     selectedLane: view === 'schedules' ? (schedView.scheduleRow?.lane ?? null) : selectedLane,
     startLaneId,
@@ -711,7 +724,7 @@ export function App() {
     searchRef,
     listRef,
     canvasKeys,
-    kanbanKeys,
+    kanbanKeys: mainActs.kanbanKeys,
     gPending,
     todoKeys: todoView.todoKeys,
     travel,
@@ -744,75 +757,36 @@ export function App() {
     reload,
   });
 
-  const toggleBay = (f: Filter) => {
-    setBayFilter((fs) => (fs.includes(f) ? fs.filter((x) => x !== f) : [...fs, f]));
-    if (view === 'canvas' && !bayFilter.includes(f)) setCanvasFit((n) => n + 1);
-  };
-  const toggleFacet = (id: FacetId, pick: string) => {
-    const adding = !(facets[id] ?? NO_PICKS).includes(pick);
-    setFacets((f) => togglePick(f, id, pick));
-    if (view === 'canvas' && adding) setCanvasFit((n) => n + 1);
-  };
-  const toggleDevice = (id: string) => setDeviceFilter((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id]));
   useNewWindowMenu(current, openWindow);
+  // In the switcher, the button on the project you're looking at does the same (its tooltip
+  // says ⌘⇧N); on another project it brings that project's window forward if it has one.
   const switcherWindow = (name: string) => openWindow(name, name === current);
-  const { editConfig, startSignIn, turnOffTraining, resetLimits } = accountActsOf({ setToast, track });
 
-  const { openCard, cardMenu, multiCardMenu } = cardActsOf({
-    canvasEntities,
-    todoItems: lists.todoItems,
-    open,
-    openRow,
-    setToast,
-    laneMenuSpec: mainActs.laneMenuSpec,
-    sessionMenuSpec: mainActs.sessionMenuSpec,
-    todoMenuSpec: todoView.todoMenuSpec,
-    prMenuSpec: prMenus.prMenuSpec,
-    prRowOf: lists.prRowOf,
-    sessionsMenuSpec: picks.batch.sessionsMenuSpec,
-    lanesMenuSpec: picks.batch.lanesMenuSpec,
-    prsMenuSpec: picks.batch.prsMenuSpec,
-    todosMenuSpec: todoView.pickMenuSpec,
-    showTodo: todoView.showTodo,
-  });
-
-  const showLaneFromPanel = (lane: Lane) => {
-    if (hasSpatial('worktree', lane.id)) focusCanvasIds([refId('worktree', lane.id)]);
-    else mainActs.focusLane(lane);
-  };
-  const showSessionFromPanel = (lane: Lane, session: Session) => {
-    if (hasSpatial('session', session.key)) focusCanvasIds([refId('session', session.key)]);
-    else reveal.current({ kind: 'session', laneId: lane.id, key: session.key });
-  };
-  const showTodoFromPanel = (t: Todo) => {
-    if (hasSpatial('todo', t.id)) focusCanvasIds([refId('todo', t.id)]);
-    else {
-      setDrill(null);
-      todoView.showTodo(t);
-    }
-  };
-
+  /** Opens a folded group, or folds it again. */
   const toggleIn = (set: Dispatch<SetStateAction<ReadonlySet<string>>>) => (key: string) =>
     set((o) => {
       const next = new Set(o);
       if (!next.delete(key)) next.add(key);
       return next;
     });
+  /** A repo's menu, on its heading: its page on GitHub, its name. */
   const repoMenu = (_key: string, repo: RepoName) => void showContextMenu(menus.repoMenu(repo, { report })).catch((e: unknown) => setToast(String(e)));
+  /** What a group's heading does (Groups.tsx, mainGroups.ts). */
   const groupsHas: GroupsHas = { focusLane: mainActs.focusLane, picks, pressRow, setSelectedKey, open, repoMenu, laneMenu: mainActs.laneMenu, lanePrMenu: prMenus.lanePrMenu, showPrOf: mainActs.showPrOf, openLanePr: mainActs.openLanePr };
   const groupActs = viewGroupActs(groupsHas, 'sessions', true, prefs.sessionGroup, lists.groupedSecs, groupPrefs, toggleIn(setOpenGroups));
   const prGroupActs = viewGroupActs(groupsHas, 'prs', false, prefs.prGroup, lists.groupedPrs, groupPrefs, toggleIn(setOpenPrGroups));
   const todoGroupActs = viewGroupActs(groupsHas, 'todo', false, prefs.todoGroup, lists.groupedTodos, groupPrefs, toggleIn(setOpenTodoGroups));
   const scheduleGroupActs = viewGroupActs(groupsHas, 'schedules', false, prefs.scheduleGroup, schedView.scheduleListed.grouped, groupPrefs, toggleIn(setOpenScheduleGroups));
 
+  // The Board view with no board to show: nothing can be selected, so it has no panel.
   const boardless = (view === 'kanban' || view === 'canvas') && !shownBoard;
   const boardHidden = (view === 'kanban' || view === 'canvas') && prefs.boardPanelHidden;
+  // Which panel is on the right, for its width: the view's own, or on the canvas the selected card's.
   const panelKind = panelKindOf(view, { boardless, boardPanelHidden: prefs.boardPanelHidden, scheduleSession: !!schedView.scheduleSessionShown, canvasKind: canvasPanelKind(canvasPick), selectedKind: picks.sessions.rows.length > 0 ? 'agent' : selected?.kind });
   const panelWidth = { pr: prefs.prPanelWidth, todo: prefs.todoPanelWidth, session: prefs.sessionPanelWidth, schedule: prefs.schedulePanelWidth, lane: prefs.inspectorWidth };
   const setPanelWidth = { pr: prefs.setPrPanelWidth, todo: prefs.setTodoPanelWidth, session: prefs.setSessionPanelWidth, schedule: prefs.setSchedulePanelWidth, lane: prefs.setInspectorWidth };
+  // The panel takes the whole window: one session's in Sessions, one PR's in PRs (⇧⌘F).
   const maxed = panelMaxed(view, panelKind, { panelMax: prefs.panelMax, prPanelMax: prefs.prPanelMax, pickedSessions: picks.sessions.rows.length, pickedPrs: picks.prs.rows.length, selectedKind: selected?.kind });
-  const previewLane = previewFor ? board?.lanes.find((l) => l.id === previewFor) : undefined;
-  const renamed = useMemo(() => homeOf(board?.lanes ?? [], renaming), [renaming, board]);
 
   const sidebar = useMainSidebar({
     prefs,
@@ -822,15 +796,14 @@ export function App() {
     schedView,
     todoStore,
     canvasFacetOptions,
+    setCanvasFit,
     facets,
     setFacets,
     devices,
     deviceFilter,
     setDeviceFilter,
-    toggleDevice,
     bayFilter,
     setBayFilter,
-    toggleBay,
     pickProject,
     savedViews,
     keepSaved,
@@ -838,6 +811,10 @@ export function App() {
   });
   const filterChips = <FilterChips filters={sidebar.listFilters} onClearAll={sidebar.clearListFilters} />;
 
+  // PR links in conversations and descriptions (PrLink.tsx): a click shows the PR as its chip
+  // does, and their cards show the PR and its sessions here. A link to a session or a todo
+  // (SessionLink.tsx) shows it here the same way.
+  // Its worktrees with their archived sessions, which a PR lists with the rest.
   usePrLinks(
     board?.prs,
     lists.rawLanes,
@@ -866,7 +843,7 @@ export function App() {
       item={item}
       now={now}
       sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null}
-      onShowSession={showSessionFromPanel}
+      onShowSession={mainActs.showSessionFromPanel}
       onRun={() => item && schedView.runSchedule(item)}
       onPause={(paused) => item && schedView.pauseSchedule(item, paused)}
       onEdit={() => item && schedView.setScheduleEdit(scheduleOf(item))}
@@ -874,6 +851,8 @@ export function App() {
     />
   );
 
+  // Everything in it says a worktree's or a PR's project where it isn't the one shown
+  // (ProjectSaid.tsx): under All projects, everywhere.
   const page = (
     <div className="ca-win ca-win--app">
       <MainBar
@@ -914,7 +893,7 @@ export function App() {
           onNewBoard={() => boardEdits.setBoardEdit({ board: null })}
           devices={devices}
           deviceFilter={deviceFilter}
-          onDevice={toggleDevice}
+          onDevice={sidebar.toggleDevice}
           onClearDevices={() => setDeviceFilter([])}
           deviceNeeds={lists.deviceNeeds}
           deviceWorking={lists.deviceWorking}
@@ -924,10 +903,10 @@ export function App() {
           onAge={(id) => setAge(id as Age)}
           statuses={sidebar.sideStatuses}
           filter={bayFilter}
-          onFilter={toggleBay}
+          onFilter={sidebar.toggleBay}
           onClearFilters={() => setBayFilter([])}
           facets={sidebar.sideFacets}
-          onFacet={toggleFacet}
+          onFacet={sidebar.toggleFacet}
           onClearFacet={(id) => setFacets((f) => ({ ...f, [id]: [] }))}
           saved={savedViews}
           savedOn={sidebar.savedOn}
@@ -996,14 +975,8 @@ export function App() {
           setToast={setToast}
           setTodoUndo={setTodoUndo}
           reveal={reveal}
-          openCard={openCard}
-          cardMenu={cardMenu}
-          multiCardMenu={multiCardMenu}
           columnOpen={columnOpen}
           toggleColumn={toggleColumn}
-          composerColumn={composerColumn}
-          todoComposer={todoComposer}
-          freeOrchestrators={freeOrchestrators}
           setOrchestratorAsk={setOrchestratorAsk}
           groupActs={groupActs}
           prGroupActs={prGroupActs}
@@ -1012,7 +985,6 @@ export function App() {
           focusBox={focusBox}
           drill={drill}
           setDrill={setDrill}
-          showSessionFromPanel={showSessionFromPanel}
           showDonePrs={showDonePrs}
           setShowDonePrs={setShowDonePrs}
           showDoneTodos={showDoneTodos}
@@ -1020,6 +992,7 @@ export function App() {
           showArchivedTodos={showArchivedTodos}
           setShowArchivedTodos={setShowArchivedTodos}
         />
+        {/* Until the board is read, or the PRs view's PRs, the panel has nothing to show either: the board takes its room. */}
         {panelKind && !reading && <Resizer panel="after" cssVar="--panel-w" onResize={setPanelWidth[panelKind]} />}
         {!reading && !boardless && !boardHidden && (
           <MainPanel
@@ -1084,9 +1057,9 @@ export function App() {
                 />
               )
             }
-            showLaneFromPanel={showLaneFromPanel}
-            showSessionFromPanel={showSessionFromPanel}
-            showTodoFromPanel={showTodoFromPanel}
+            showLaneFromPanel={mainActs.showLaneFromPanel}
+            showSessionFromPanel={mainActs.showSessionFromPanel}
+            showTodoFromPanel={mainActs.showTodoFromPanel}
             laneMenu={mainActs.laneMenu}
             sessionMenu={mainActs.sessionMenu}
             sessionMenuSpec={mainActs.sessionMenuSpec}
@@ -1115,7 +1088,7 @@ export function App() {
             scheduleFrom={view === 'schedules' && panelFrom ? { key: panelFrom, label: schedView.scheduleSessionShown?.session.title ?? schedView.selectedHarness?.name ?? schedView.selectedSchedule?.name ?? '' } : null}
             schedulePanel={
               schedView.selectedHarness ? (
-                <HarnessSchedulePanel item={schedView.selectedHarness} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={showSessionFromPanel} onOpen={() => schedView.openHarness(schedView.selectedHarness!)} />
+                <HarnessSchedulePanel item={schedView.selectedHarness} now={now} sessionOf={(key) => homes.get(key) ?? allHomes.get(key) ?? null} onShowSession={mainActs.showSessionFromPanel} onOpen={() => schedView.openHarness(schedView.selectedHarness!)} />
               ) : (
                 renderSchedulePanel(schedView.selectedSchedule)
               )
@@ -1123,6 +1096,8 @@ export function App() {
           />
         )}
       </div>
+      {/* The window's status bar: what every account has left, what's under way
+          and what isn't working, at its foot, out of the way of what you read and act on. */}
       <StatusBar
         usage={board?.usage ?? []}
         loading={loading}
@@ -1146,6 +1121,8 @@ export function App() {
         toast={<Toasts state={toasts} onUnarchive={(u) => setArchived(u.keys, false, u.title)} />}
         notices={
           <>
+            {/* The meeting about to start (meetings.rs), to take its notes: where there's room for it
+                whatever the window's width, beside what else the window has to say. */}
             {board?.meeting && <MeetingOffered offer={board.meeting} look="line" />}
             <Notices
               notices={notices}
@@ -1166,13 +1143,6 @@ export function App() {
         chrome={chrome}
         boardEdits={boardEdits}
         schedView={schedView}
-        settings={settings}
-        setSettings={setSettings}
-        openSettings={openSettings}
-        closeSettings={closeSettings}
-        editConfig={editConfig}
-        previewLane={previewLane}
-        renamed={renamed}
         mergingDialog={mergingDone.dialog}
         helpersDialog={askingHelpers.dialog}
         reveal={reveal}

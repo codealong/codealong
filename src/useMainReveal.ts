@@ -32,6 +32,8 @@ import type { useTodoView } from './useTodoView';
 
 type Row = BoardRow | PrRowItem | TodoItem;
 
+/** A row's element id, for the list's active descendant. From its key, not its place in the
+ *  list, so a row keeps its id when others move and needn't render again. */
 export function domIdOf(key: string): string {
   return `row-${key}`;
 }
@@ -80,6 +82,12 @@ export interface MainRevealDeps {
 }
 
 export function useMainReveal(deps: MainRevealDeps) {
+  // The floating bar, the quick panel or a card on the desktop asks to show a session, worktree,
+  // PR or todo here: in its project, with no search or machine filter hiding it, nor a PR or
+  // worktree shown in its panel's place (`drill`), which selecting what's selected already would
+  // leave.
+  // Each time something asks to show a row here, which opens the group that folds it away even
+  // when it's the row selected already.
   const [revealed, setRevealed] = useState(0);
   const [pendingUnfold, setPendingUnfold] = useState<string | null>(null);
   const [scrollTo, setScrollTo] = useState<string | null>(null);
@@ -157,6 +165,7 @@ export function useMainReveal(deps: MainRevealDeps) {
       takeLink();
       return;
     }
+    // Sessions, with the new session in its panel: the cursor in its box, or on its way already.
     if (r.kind === 'new') {
       setView('sessions');
       setDrill(null);
@@ -167,15 +176,20 @@ export function useMainReveal(deps: MainRevealDeps) {
       showTerminal(r.id, !!r.wait);
       return;
     }
+    // A view's chord pressed in a window that floats: that view, as the chord goes to it here.
+    // One this window doesn't have (a board's, with boards off) leaves it on the one it shows.
     if (r.kind === 'view') {
       const to = views.find((v) => v.id === r.view);
       if (to) setView(to.id);
       return;
     }
+    // Pick a time… in a Snooze menu: the window it was in is left as it is, and this one asks.
     if (r.kind === 'snooze') {
       setSnoozing({ keys: r.keys, reviews: r.reviews });
       return;
     }
+    // A board `codealong board open` asked for, or the canvas `board arrange --show` laid out,
+    // with the frames it made in view. The command turns these down while boards are off.
     if (r.kind === 'board') {
       setRevealed((n) => n + 1);
       setRevealFind(null);
@@ -192,6 +206,8 @@ export function useMainReveal(deps: MainRevealDeps) {
       }
       return;
     }
+    // A schedule a session came from: the Schedules view, on it, in the project that lists it
+    // (All projects for one in none).
     if (r.kind === 'schedule') {
       setRevealed((n) => n + 1);
       setRevealFind(null);
@@ -206,9 +222,11 @@ export function useMainReveal(deps: MainRevealDeps) {
       }
       schedView.setScheduleId(r.id);
       schedView.setScheduleSession(null);
+      // Its own panel, not what a heading showed in its place.
       setDrill(null);
       return;
     }
+    // A todo the quick panel found: the Todo view, in its project.
     if (r.kind === 'todo') {
       setRevealed((n) => n + 1);
       setRevealFind(null);
@@ -219,12 +237,16 @@ export function useMainReveal(deps: MainRevealDeps) {
       }
       return;
     }
+    // A worktree on a machine the sidebar's machine filter leaves out shows with the filter
+    // cleared, as the sidebar's other filters are, and is looked for among every machine's.
     const everyLane = [...(board?.lanes ?? []), ...deviceLanes];
     const laneId = r.kind === 'session' || r.kind === 'worktree' ? r.laneId : null;
     const offMachine = laneId != null && !rawLanes.some((l) => l.id === laneId) && everyLane.some((l) => l.id === laneId);
     const listed = offMachine ? unarchived(everyLane) : lanes;
     const lane = listed.find((l) => l.id === laneId);
     const session = lane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : ''));
+    // An archived session isn't in the lists the views show (`unarchived`): it's in Sessions'
+    // Archived fold, so it's looked for on the board as the engine sent it.
     const archivedHit = r.kind === 'session' && !session ? archivedByKey.get(r.key) : undefined;
     const archivedLane = archivedHit?.lane ?? (r.kind === 'session' && !session ? everyLane.find((l) => l.id === r.laneId) : undefined);
     const archived = archivedHit?.session ?? archivedLane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : '') && s.archived);
@@ -253,8 +275,11 @@ export function useMainReveal(deps: MainRevealDeps) {
     setQuery('');
     setDrill(null);
     if (lane && r.kind === 'worktree') {
+      // In another project, or on a machine that wasn't listed, what's listed now isn't what will be.
       focusLane(lane, undefined, (current !== ALL_PROJECTS && current !== home) || offMachine);
     } else if (archivedLane && archived) {
+      // Its row in the Archived fold, opened, with its conversation in the panel; the age
+      // filter doesn't apply there.
       setView('sessions');
       clearFilters();
       setShowArchived(true);
@@ -262,8 +287,13 @@ export function useMainReveal(deps: MainRevealDeps) {
       setSelectedKey(key);
       setScrollTo(key);
     } else if (lane && session) {
+      // Its own row in Sessions, with its conversation in the panel, whichever view was showing:
+      // the board would only show its line on its worktree's row.
       setView('sessions');
       clearFilters();
+      // One older than the age filter lets through: the filter widens as far as it, as for a PR,
+      // and as far as the sessions a helper or a run is listed under. A finished helper, or a run
+      // its session's row only counts, is listed under its session.
       const item = sessionItemOf({ lane, session });
       const items = sessionItemsOf(listed);
       const wider = ageListingChain(chainOf(item, items).map((r) => r.session), sessionPins.set, AGES, age, Date.now());
@@ -278,10 +308,15 @@ export function useMainReveal(deps: MainRevealDeps) {
       setView('prs');
       clearFilters();
       if (prInDone(pr, prPins.set)) setShowDonePrs(true);
+      // Under its own tab when the one shown doesn't list it (a pinned one shows in every tab).
+      // Only as it's shown: a tab picked after it stays, with it selected out of sight.
       if (!prPins.set.has(pr.key) && !inPrTab(pr, prTab)) setPrTab(pr.mine ? 'mine' : 'others');
+      // One older than the age filter lets through: the filter widens as far as it.
       const wider = ageListingPr(pr, prPins.set, AGES, age, Date.now());
       if (wider) setAge(wider);
       setSelectedKey(`pr:${pr.key}`);
+      // The list goes to it, though it was selected already: under a tab picked since, or
+      // scrolled out of sight, its selection alone wouldn't move the list.
       setScrollTo(`pr:${pr.key}`);
     }
   });
@@ -320,6 +355,8 @@ export function useMainReveal(deps: MainRevealDeps) {
 
   useEffect(() => {
     if (!scrollTo) return;
+    // Only while it's still the row selected: another selected meanwhile is scrolled to as it's
+    // selected, and a later push mustn't take the list back to this one.
     if (scrollTo !== selectedKey) {
       setScrollTo(null);
       return;

@@ -5,29 +5,32 @@
 import { useCallback, useEffect, useMemo, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { openUrl, type Reveal } from './api';
 import { archiveAhead, reviewAhead } from './ahead';
+import type { KanbanColumn } from './boardKanban';
 import { sessionItemOf, type Facets } from './boardLists';
 import type { useBoards } from './boards/useBoards';
-import type { Entities, RefKind } from './canvas/model';
+import { refId } from './canvas/model';
 import { showContextMenu, type MenuSpec } from './contextMenu';
 import { useEditorIcons } from './editors';
 import { count } from './format';
 import { orderedGroupKeys, type useGroupPrefs } from './groupPrefs';
 import { findMovedCopy } from './handoff';
-import { boardOrderWith, columnWith, kanbanCardId, orderedIds, type KanbanActs } from './kanban';
+import { boardOrderWith, columnWith, kanbanCardId, kanbanStep, orderedIds, type KanbanActs } from './kanban';
 import type { BoardRow } from './lanes';
 import { useLatest } from './latest';
 import { movedTargets } from './lineage';
 import { laneCanOf, sessionCanOf, type MainHas, type MovingSession } from './mainCan';
 import { helperActsOf } from './mainHelpers';
+import { reorderKey } from './mainKeys';
 import type { useMainPrefs } from './mainPrefs';
 import type { View } from './mainViews';
 import * as menus from './menus';
 import { openWhere, where } from './open';
 import type { usePins } from './pins';
+import { bare } from './platform';
 import { reviewedWords } from './prDraft';
 import { errorText, type Report } from './report';
 import { itemPrimaryHolds, todoAgent, todoPrompt, type TodoItem, type useTodoStore } from './todos';
-import type { Board, Lane, Pr, PrItem, Session } from './types';
+import type { Board, Lane, Pr, PrItem, Session, Todo } from './types';
 import type { Drill } from './ui/MainPanel';
 import type { useMergeDone } from './ui/MergeDone';
 import type { PrRowItem } from './ui/PrsView';
@@ -35,6 +38,7 @@ import type { SessionItem } from './ui/SessionsView';
 import type { useToasts } from './ui/Toasts';
 import type { useBoardLists } from './useBoardLists';
 import type { useListPicks } from './useListPicks';
+import type { useMainCanvas } from './useMainCanvas';
 import type { useSettingsAt } from './useSettingsAt';
 import type { useTodoView } from './useTodoView';
 import type { useWaitingQueue } from './useWaitingQueue';
@@ -67,10 +71,12 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
   const open = useCallback(
     (lane: Lane | null, targetId: string | null | undefined) => {
       if (!lane || !targetId) return;
+      // A session Codealong runs lives in its panel here: Sessions, with it selected.
       if (targetId.startsWith('s|') && targetId.endsWith('|hosted')) {
         const key = targetId.slice(2, -'|hosted'.length);
         reveal.current({ kind: 'session', laneId: lane.id, key });
         setView('sessions');
+        // What a side conversation answered goes with being seen, and its panel has yet to show it.
         if (!lane.sessions.some((s) => s.key === key && s.sideAnswer)) markSeen([key]);
         return;
       }
@@ -87,6 +93,8 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
         return;
       }
       if (row.kind === 'todo') {
+        // A todo opens its agent where it lives: its primary session while that runs, else the
+        // live one, else the latest. Without one, it's time to start one.
         const s = todoAgent(row);
         if (s) open(s.lane, s.session.openTarget);
         else newSession({ laneId: row.lane?.id ?? null, todo: row.todo.id, prompt: todoPrompt(row.todo, itemPrimaryHolds(row, Date.now())) });
@@ -97,6 +105,7 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
     [open, newSession, setToast],
   );
 
+  /** Approves a PR as you, in one click. */
   const approve = useCallback(
     (pr: PrItem) => {
       reviewAhead(pr, 'approve', '')
@@ -106,10 +115,12 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
     [setToast],
   );
 
+  /** Approves several PRs as you, one after another, and says how it went. */
   const approveAll = useCallback(
     (prs: PrItem[]) => {
       const wrong: string[] = [];
       let approved = 0;
+      // All of them show approved, and on their way, at once; GitHub is asked one after another.
       const each = prs.reduce<Promise<void>>(
         (before, p) =>
           reviewAhead(p, 'approve', '', false, null, before).then(
@@ -144,6 +155,8 @@ export function useMainBasicActions(deps: BasicActionsDeps) {
     [visible, selected, setSelectedKey],
   );
 
+  /** Archives sessions (Codex threads in Codex itself), or unarchives them; archived, they can
+   *  be put back from the toast. `title` is what it says of one. */
   const setArchived = useCallback(
     (keys: string[], archived: boolean, title: string) => {
       setArchivedUndo(archived ? { keys, title, message: keys.length > 1 ? `Archived ${keys.length} sessions.` : undefined } : null);
@@ -167,6 +180,8 @@ export interface MainActionsDeps {
   todoStore: ReturnType<typeof useTodoStore>;
   todoView: ReturnType<typeof useTodoView>;
   groupPrefs: ReturnType<typeof useGroupPrefs>;
+  mainCanvas: ReturnType<typeof useMainCanvas>;
+  columnOpen: (c: KanbanColumn) => boolean;
   selected: Row | null;
   setSelectedKey: Dispatch<SetStateAction<string | null>>;
   panelFrom: string | null;
@@ -175,9 +190,6 @@ export interface MainActionsDeps {
   moving: MovingSession | null;
   setMoving: Dispatch<SetStateAction<MovingSession | null>>;
   activeSessions: SessionItem[];
-  canvasEntities: Entities;
-  applyBoard: (op: Parameters<ReturnType<typeof useBoards>['apply']>[0]) => Promise<unknown>;
-  showOnCanvas: (ref: RefKind, key: string) => void;
   unfoldSessionRow: (key: string) => boolean;
   clearFilters: () => void;
   setQuery: (q: string) => void;
@@ -215,6 +227,8 @@ export function useMainActions(deps: MainActionsDeps) {
     todoStore,
     todoView,
     groupPrefs,
+    mainCanvas,
+    columnOpen,
     selected,
     setSelectedKey,
     panelFrom,
@@ -223,9 +237,6 @@ export function useMainActions(deps: MainActionsDeps) {
     moving,
     setMoving,
     activeSessions,
-    canvasEntities,
-    applyBoard,
-    showOnCanvas,
     unfoldSessionRow,
     clearFilters,
     setQuery,
@@ -255,8 +266,14 @@ export function useMainActions(deps: MainActionsDeps) {
   const { view, setView, sessionGroup, helpersShown, toggleHelpers, setHelpersShownList } = prefs;
   const { lanes, rawLanes, homes, allHomes, archivedItems, pinnedRows, groupedSecs, kanbanCols, helpersOf, runsOf, sidesOf } = lists;
   const { report, setToast, setArchived: setArchivedUndo, setTodoUndo } = toasts;
+  const { entities: canvasEntities, applyBoard, showOnCanvas, hasSpatial, focusIds: focusCanvasIds } = mainCanvas;
   const shownBoard = boards.board;
 
+  // A session moved from Sessions' panel (`moving`): once the board lists its copy, the copy is
+  // selected where the list has it, else shown as Open in main window shows a session, since the
+  // filters may leave it out. A PR opened from its chip meanwhile stays in the panel, its way
+  // back going to the copy. Another row selected or rows picked together let it go, as does a
+  // copy that isn't listed within a minute.
   const picking = picks.sessions.rows.length > 0;
   useEffect(() => {
     if (!moving) return;
@@ -275,6 +292,7 @@ export function useMainActions(deps: MainActionsDeps) {
     } else {
       reveal.current({ kind: 'session', laneId: copyFound.lane.id, key: copyFound.session.key });
     }
+    // After the reveal, which puts away whatever the panel was showing in the session's place.
     if (drill?.from === moving.from.key) setDrill({ ...drill, from: row?.key ?? sessionItemOf(copyFound).key });
   }, [moving, selected?.key, picking, rawLanes, homes, activeSessions, unfoldSessionRow, reveal, drill, setMoving, setSelectedKey, setDrill]);
 
@@ -284,10 +302,17 @@ export function useMainActions(deps: MainActionsDeps) {
     return () => window.clearTimeout(t);
   }, [moving?.to, setMoving]);
 
+  /** Opens a worktree's PR on GitHub: a double-click on its chip. */
   const openLanePr = (lane: Lane) => {
     if (lane.pr) openUrl(lane.pr.url).catch((e: unknown) => setToast(String(e)));
   };
 
+  /** A click on a PR's chip, or on a link to it in a panel (PrLink.tsx), wherever this window shows
+   *  one. In Sessions, Todo and Kanban, the PR's panel shows in place of the one beside the
+   *  list, with the way back to it (`drill`), so the list stays as it was; a chip on a list's row
+   *  selects the row first (`row`), so the way back is to its panel. In PRs and on the canvas, its
+   *  row or card (`reveal`). A PR the board doesn't list has no panel here, so it opens on GitHub
+   *  instead. */
   const showPrOf = (p: Pick<Pr, 'url'>, row?: { key: string; select: () => void }) => {
     const item = board?.prs.find((x) => x.url === p.url);
     if (!item) {
@@ -303,11 +328,20 @@ export function useMainActions(deps: MainActionsDeps) {
     setDrill({ from, key: item.key, kind: 'pr' });
   };
 
+  /** Pins or unpins a worktree. Its lines keep their keys as the row moves, so what was selected stays selected. */
   const toggleLanePin = useCallback((lane: Lane) => lanePins.toggle(lane.id), [lanePins]);
 
+  /**
+   * A session's right-click menu, as every window has it (menus.ts), with what only this window
+   * does: rename it in a sheet, add it to a todo, pin it, add it to the canvas, undo an archive. Each list pins what it
+   * shows: Sessions pins the session; the board and the sidebar, lists of worktrees, pin the
+   * session's worktree.
+   */
   const todoItemsRef = useLatest(todoView.todoMenuItems);
   const editorIcons = useEditorIcons(board?.apps);
   const editors = board ? { apps: board.apps, icons: editorIcons } : undefined;
+  /** What this window can do to a session and to a worktree, for their menus and its keys, which
+   *  run the same actions (mainCan.ts), from what this render has. */
   const mainHas: MainHas = {
     report,
     view,
@@ -345,17 +379,26 @@ export function useMainActions(deps: MainActionsDeps) {
   const sessionMenuSpec = (lane: Lane, s: Session, pin: 'session' | 'worktree'): MenuSpec => menus.sessionMenu(lane, s, sessionCan(lane, s, pin));
   const sessionMenu = (lane: Lane, s: Session, pin: 'session' | 'worktree') => void showContextMenu(sessionMenuSpec(lane, s, pin)).catch((e: unknown) => setToast(String(e)));
 
+  // A helpers chip's card (HelpersCard.tsx, mainHelpers.ts): a helper shown in Sessions, under its
+  // session, which lists it first when it doesn't yet (a finished one), with its conversation in
+  // the panel; opened where it runs, listed so too, since one Codealong runs opens in its panel
+  // here; its menu. And a side conversation's row under its session, or a row of its chip's card:
+  // the session selected, and the side conversation above its box, which takes what's typed.
   const movedByKey = useMemo(() => movedTargets(allHomes), [allHomes]);
   const { showSideOf, helperActions } = helperActsOf({ homes, archivedItems, picks, focusBox, facets, setFacets, setHelpersShownList, sessionRows: activeSessions, lanes, openRow, sessionMenu });
 
+  /** A worktree's right-click menu, as every window has it (menus.ts), with this window's own. */
   const laneCan = (lane: Lane) => laneCanOf(mainHas, lane);
   const laneMenuSpec = (lane: Lane): MenuSpec => menus.laneMenu(lane, laneCan(lane));
+  // The keys run the same actions, as this render has them.
   const actionsRef = useLatest({
     session: (lane: Lane, s: Session, pin: 'session' | 'worktree') => menus.sessionActions(lane, s, sessionCan(lane, s, pin)),
     lane: (lane: Lane) => menus.laneActions(lane, laneCan(lane)),
   });
   const laneMenu = (lane: Lane) => void showContextMenu(laneMenuSpec(lane)).catch((e: unknown) => setToast(String(e)));
 
+  // What a card dropped on the Kanban view does it with (kanban.ts): the todo store, the quick
+  // panel, a session's own Mark as done, and the toast's Undo.
   const markSessionDone = (r: SessionItem) => {
     const done = actionsRef.current.session(r.lane, r.session, 'session').done;
     if (done) done.run();
@@ -376,13 +419,44 @@ export function useMainActions(deps: MainActionsDeps) {
     said: (message, undo) => setTodoUndo({ message, undo }),
   };
 
+  // The Kanban view's arrows: up and down a column, left and right across them (kanban.ts); and
+  // ⌃⌘↑ ⌃⌘↓, which move the card selected up or down a column that keeps your order, as a drag does.
+  const kanbanKeys = useLatest((e: KeyboardEvent): boolean => {
+    const reorder = view === 'kanban' ? reorderKey(e) : 0;
+    if (reorder) {
+      const col = kanbanCols.find((c) => c.cards.some((x) => x.key === selected?.key));
+      const at = col?.cards.findIndex((x) => x.key === selected?.key) ?? -1;
+      if (!col || at < 0 || col.column?.sort !== 'hand' || todoView.pickedKeys.size > 0) return false;
+      e.preventDefault();
+      // Insertion points: one up is the card's own index less one; one down is two past it.
+      kanbanActs.order(col.cards[at], col.id, reorder < 0 ? at - 1 : at + 2);
+      return true;
+    }
+    const dir = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const)[e.key as 'ArrowUp'];
+    if (view !== 'kanban' || !dir || !bare(e)) return false;
+    e.preventDefault();
+    const to = kanbanStep(kanbanCols, selected?.key ?? null, dir, columnOpen);
+    if (to) {
+      todoView.clearPick();
+      setSelectedKey(to);
+    }
+    return true;
+  });
+
+  /** Moves a pinned session to insertion point `index` among the pinned ones showing. */
   const movePinnedSession = useCallback(
     (key: string, index: number) => sessionPins.move(pinnedRows.map((r) => r.session.key), key, index),
     [sessionPins, pinnedRows],
   );
+  // The worktree headings showing in Sessions grouped by worktree, for ⌃⌘↑ / ⌃⌘↓ reordering.
   const orderedLanes = useMemo(() => (sessionGroup === 'worktree' ? orderedGroupKeys(groupedSecs) : NO_PICKS), [sessionGroup, groupedSecs]);
   const moveGroupLane = useCallback((id: string, index: number) => groupPrefs.placeGroup('worktree', orderedLanes, id, index), [groupPrefs, orderedLanes]);
 
+  /** Shows a worktree: on the canvas its card; in Sessions grouped by worktree its heading,
+   *  selected; else its panel in place of the one beside the list, with the way back to it
+   *  (`drill`), from `row` where a row's menu asked (selecting the row), or from what the panel
+   *  shows. With no panel to show it from, or in another project than the one shown (`moved`),
+   *  selected in Sessions, its heading or not (`chosenLane`). */
   const focusLane = (lane: Lane, row?: { key: string; select: () => void }, moved = false) => {
     if (!moved && view === 'canvas' && shownBoard && canvasEntities.lanes.has(lane.id)) {
       showOnCanvas('worktree', lane.id);
@@ -406,6 +480,23 @@ export function useMainActions(deps: MainActionsDeps) {
     setSelectedKey(lane.id);
   };
 
+  const showLaneFromPanel = (lane: Lane) => {
+    if (hasSpatial('worktree', lane.id)) focusCanvasIds([refId('worktree', lane.id)]);
+    else focusLane(lane);
+  };
+  const showSessionFromPanel = (lane: Lane, session: Session) => {
+    if (hasSpatial('session', session.key)) focusCanvasIds([refId('session', session.key)]);
+    else reveal.current({ kind: 'session', laneId: lane.id, key: session.key });
+  };
+  const showTodoFromPanel = (t: Todo) => {
+    if (hasSpatial('todo', t.id)) focusCanvasIds([refId('todo', t.id)]);
+    else {
+      // From a session shown in this todo's own panel: back to the todo.
+      setDrill(null);
+      todoView.showTodo(t);
+    }
+  };
+
   return {
     openLanePr,
     showPrOf,
@@ -419,9 +510,13 @@ export function useMainActions(deps: MainActionsDeps) {
     showSideOf,
     helperActions,
     kanbanActs,
+    kanbanKeys,
     movePinnedSession,
     orderedLanes,
     moveGroupLane,
     focusLane,
+    showLaneFromPanel,
+    showSessionFromPanel,
+    showTodoFromPanel,
   };
 }
