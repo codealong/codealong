@@ -69,8 +69,7 @@
   var searchBox = function () { return q('.ca-listfind input'); };
 
   say('archived pagination check: waiting for the Sessions view');
-  until(function () { return !!archivedToggle(); }, 20000, 'the Archived section header')
-    .then(function () { return wait(250); })
+  until(function () { return !!archivedToggle() && archivedHeader().textContent.indexOf(String(TOTAL)) >= 0; }, 20000, 'the Archived section header with count')
     .then(function () {
       check('zero archived_sessions calls while the Archived fold is closed', calls('archived_sessions').length === 0, String(calls('archived_sessions').length));
       check('the folded Archived header shows the total count from board.archivedCounts', archivedHeader().textContent.indexOf(String(TOTAL)) >= 0, archivedHeader().textContent);

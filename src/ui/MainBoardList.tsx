@@ -702,7 +702,9 @@ export function MainBoardList(p: MainBoardListProps) {
                 archivedHasMore={archivedState.hasMore}
                 archivedLoading={archivedState.loading}
                 archivedLoadingMore={archivedState.loadingMore}
+                archivedError={archivedState.error}
                 onLoadMoreArchived={archivedState.loadMore}
+                onRetryArchived={archivedState.retry}
                 sectionFolded={sectionFolds.isFolded}
                 sectionToggle={sectionFolds.toggleFor}
                 todosFor={todosFor}

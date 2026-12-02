@@ -18,7 +18,7 @@ import { errorText } from './report';
 import { scheduleProject } from './schedules';
 import type { SnoozeAsk } from './snooze';
 import type { TodoItem, useTodoStore } from './todos';
-import type { ArchivedEntry, Board, Lane } from './types';
+import type { ArchivedEntry, Board, DevicesView, Lane } from './types';
 import type { Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
@@ -44,6 +44,7 @@ export function domId(r: { key: string }): string {
 
 export interface MainRevealDeps {
   board: Board | null;
+  devices?: DevicesView | null;
   deviceLanes: Lane[];
   loading: boolean;
   prefs: ReturnType<typeof useMainPrefs>;
@@ -251,7 +252,7 @@ export function useMainReveal(deps: MainRevealDeps) {
     const archivedLane = archivedHit?.lane ?? (r.kind === 'session' && !session ? everyLane.find((l) => l.id === r.laneId) : undefined);
     const archived = archivedHit?.session ?? archivedLane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : '') && s.archived);
     if (r.kind === 'session' && !session && !archived) {
-      if (!hasServerArchived(board)) return;
+      if (!hasServerArchived(board, deps.devices)) return;
       const id = archivedAsk.current;
       void archivedSessions({ keys: [r.key] })
         .then((page) => {
