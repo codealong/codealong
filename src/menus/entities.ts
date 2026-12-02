@@ -240,6 +240,11 @@ export interface FileCan {
   /** In your editor, at the path's line where it gave one. */
   edit: () => void;
   reveal: () => void;
+  /** Opens a terminal of Codealong's own at the folder, or at a file's parent folder. */
+  ownTerminal?: () => void;
+  /** Opens your terminal app (`[apps] terminal`, when it isn't Codealong) at the folder, or at a
+   *  file's parent folder. */
+  terminal?: { name: string; run: () => void };
 }
 
 /** A file's menu, wherever a conversation names one (Markdown.tsx `PathCode`, `FileLink`). A
@@ -247,8 +252,12 @@ export interface FileCan {
 export function fileMenu(path: string, kind: PathKind, can: FileCan): MenuSpec {
   const preview: MenuSpec = kind === 'file' && can.preview ? [{ label: 'Preview', run: can.preview }] : [];
   const open: MenuSpec = kind === 'file' ? [{ label: 'Open', run: can.open }] : [];
+  const terminals: MenuAction[] = [
+    ...(can.ownTerminal ? [{ label: 'New terminal in Codealong', run: can.ownTerminal }] : []),
+    ...(can.terminal ? [{ label: kind === 'file' ? `Open folder in ${can.terminal.name}` : `Open in ${can.terminal.name}`, run: can.terminal.run }] : []),
+  ];
   const copy = copyItem('Copy path', path, 'path', can.report);
-  return sections([...preview, ...open, { label: `Open in ${can.editor.name}`, run: can.edit }, { label: 'Reveal in Finder', run: can.reveal }], copy ? [copy] : []);
+  return sections([...preview, ...open, { label: `Open in ${can.editor.name}`, run: can.edit }, { label: 'Reveal in Finder', run: can.reveal }], terminals, copy ? [copy] : []);
 }
 
 /** A web link's menu, wherever a window shows one (Markdown.tsx `Link`, a session's pages in its

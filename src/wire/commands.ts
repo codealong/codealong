@@ -254,6 +254,7 @@ export interface AppCommands {
   take_opened_link: { args: Record<string, never>; result: string | null };
   talk: { args: { on: boolean; drop?: number | null }; result: number | null };
   terminal_awake: { args: { terminal: string }; result: boolean | null };
+  terminal_file: { args: { path: string }; result: void };
   terminal_put_back: { args: { id: string }; result: void };
   terminal_window: { args: { key: string; id: string; keys?: boolean | null }; result: void };
   terminal_windows: { args: Record<string, never>; result: Array<string> };
@@ -262,6 +263,7 @@ export interface AppCommands {
   waiting_asked: { args: Record<string, never>; result: JsonValue };
   window_keys: { args: Record<string, never>; result: boolean };
   your_editor: { args: Record<string, never>; result: Profile };
+  your_terminal: { args: Record<string, never>; result: Profile };
 }
 
 export type AppCommandName = keyof AppCommands;

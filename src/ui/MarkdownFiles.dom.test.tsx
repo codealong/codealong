@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { act, engine, settle } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
+import * as contextMenu from '../contextMenu';
+import { drawerOf } from '../terminals';
 import { ImagesFrom } from './DescriptionEditor';
+import { FileTerminalSession } from './fileActions';
 import { Markdown } from './Markdown';
 import { SentFiles } from './SentFiles';
 
@@ -146,5 +149,84 @@ describe('local file links, images and Markdown previews', () => {
     expect(dlg.textContent).toContain('Ready to build.');
 
     view.unmount();
+  });
+
+  it('offers Codealong and external terminal options when right-clicking a file or folder path', async () => {
+    const FOLDER = '~/projects/atlas';
+    const FILE = '/Users/me/projects/atlas/README.md';
+    engine.answer('path_kinds', (args: Record<string, unknown>) =>
+      (args.paths as string[]).map((p) => (p === FOLDER ? 'folder' : p === FILE ? 'file' : null)),
+    );
+    engine.answer('your_editor', () => ({ id: 'zed', name: 'Zed' }));
+    engine.answer('your_terminal', () => ({ id: 'rex', name: 'Rex' }));
+    engine.answer('terminal_open', (args: Record<string, unknown>) => ({
+      id: 't-new',
+      session: args.key,
+      title: '',
+      shell: 'zsh',
+      folder: args.folder,
+      startedAt: 1,
+      running: true,
+    }));
+
+    let shown: contextMenu.MenuSpec = [];
+    const spy = vi.spyOn(contextMenu, 'showContextMenu').mockImplementation(async (spec) => {
+      shown = spec;
+    });
+    const labels = () => shown.map((i) => (i === 'separator' ? '-' : i.label));
+    const pick = (label: string) => {
+      const item = shown.find((i): i is contextMenu.MenuAction => i !== 'separator' && !('items' in i) && i.label === label);
+      expect(item, `menu item ${label}`).toBeDefined();
+      item!.run();
+    };
+
+    try {
+      // Inside a session panel: Codealong opens in the session's drawer; Rex opens via terminal_file.
+      const inSession = mount(
+        <FileTerminalSession.Provider value="claude:claude:s1">
+          <Markdown text={`Open \`${FOLDER}\` or \`${FILE}\`.`} />
+        </FileTerminalSession.Provider>,
+      );
+      await settle();
+      await settle();
+
+      const codes = [...inSession.el.querySelectorAll('.ca-ic-path')];
+      expect(codes).toHaveLength(2);
+
+      act(() => codes[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      await settle();
+      expect(labels()).toEqual(['Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', 'Open in Rex', '-', 'Copy path']);
+      pick('New terminal in Codealong');
+      await settle();
+      expect(engine.sent('terminal_open')[0]).toMatchObject({ key: 'claude:claude:s1', folder: FOLDER });
+      expect(drawerOf('claude:claude:s1')).toMatchObject({ open: true, active: 't-new' });
+      pick('Open in Rex');
+      await settle();
+      expect(engine.sent('terminal_file')).toEqual([{ path: FOLDER }]);
+
+      act(() => codes[1].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      await settle();
+      expect(labels()).toEqual(['Open', 'Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', 'Open folder in Rex', '-', 'Copy path']);
+      pick('Open folder in Rex');
+      await settle();
+      expect(engine.sent('terminal_file')).toEqual([{ path: FOLDER }, { path: FILE }]);
+      inSession.unmount();
+
+      // Outside a session, Codealong opens a standalone terminal (key: '') and deduplicates when terminal is codealong.
+      engine.answer('your_terminal', () => ({ id: 'codealong', name: 'Codealong' }));
+      const outside = mount(<Markdown text={`See \`${FOLDER}\`.`} />);
+      await settle();
+      await settle();
+      const folderCode = outside.el.querySelector('.ca-ic-path')!;
+      act(() => folderCode.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      await settle();
+      expect(labels()).toEqual(['Open in Zed', 'Reveal in Finder', '-', 'New terminal in Codealong', '-', 'Copy path']);
+      pick('New terminal in Codealong');
+      await settle();
+      expect(engine.sent('terminal_open')[1]).toMatchObject({ key: '', folder: FOLDER });
+      outside.unmount();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -93,15 +93,21 @@
       return menuOf(linkTo(STEPS));
     })
     .then(function (labels) {
-      check('a right-click offers its own menu, not the message’s', labels.join('|') === 'Open|Open in Cursor|Reveal in Finder|Copy path', labels.join('|'));
+      check('a right-click offers its own menu, not the message’s', labels.join('|') === 'Open|Open in Cursor|Reveal in Finder|New terminal in Codealong|Open folder in Ghostty|Copy path', labels.join('|'));
       menuItem('Reveal in Finder')();
       check('Reveal in Finder shows it', (last('reveal_file') || {}).path === STEPS, JSON.stringify(last('reveal_file')));
       menuItem('Open in Cursor')();
       check('Open in Cursor opens it there', JSON.stringify(last('edit_file')) === JSON.stringify({ path: STEPS, line: null }), JSON.stringify(last('edit_file')));
+      menuItem('Open folder in Ghostty')();
+      check('Open folder in Ghostty opens a terminal there', (last('terminal_file') || {}).path === STEPS, JSON.stringify(last('terminal_file')));
+      menuItem('New terminal in Codealong')();
+      check('New terminal in Codealong opens under the session', (last('terminal_open') || {}).folder === STEPS && (last('terminal_open') || {}).key === picked.key, JSON.stringify(last('terminal_open')));
       return menuOf(linkTo(FOLDER));
     })
     .then(function (labels) {
-      check('a folder’s has no Open', labels.indexOf('Open') < 0 && labels.indexOf('Open in Cursor') >= 0, labels.join('|'));
+      check('a folder’s has no Open and offers both terminals', labels.join('|') === 'Open in Cursor|Reveal in Finder|New terminal in Codealong|Open in Ghostty|Copy path', labels.join('|'));
+      menuItem('Open in Ghostty')();
+      check('Open in Ghostty opens a terminal at the folder', (last('terminal_file') || {}).path === FOLDER, JSON.stringify(last('terminal_file')));
       return menuOf(q('button.ca-md-file', reply()));
     })
     .then(function (labels) {

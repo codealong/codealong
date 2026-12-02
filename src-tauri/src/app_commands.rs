@@ -1169,6 +1169,28 @@ fn your_editor(mirror: State<'_, view::Mirror>) -> config::Profile {
     mirror.read(engine::your_editor)
 }
 
+/// Opens a new terminal in your terminal app at `path`, or at its parent folder when `path` is a
+/// file.
+#[tauri::command]
+async fn terminal_file(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, path: String) -> Result<(), String> {
+    let mirror = mirror.inner().clone();
+    blocking(move || {
+        let board = mirror.board();
+        engine::terminal_at_file(&board, &util::expand(&path)).map_err(words)?;
+        if let Some(bundle) = launch::bundle_id(&engine::your_terminal(&board).id) {
+            front::bring_forward(&app, bundle);
+        }
+        Ok(())
+    })
+    .await?
+}
+
+/// Your terminal (`[apps] terminal`), which a file's menu names.
+#[tauri::command]
+fn your_terminal(mirror: State<'_, view::Mirror>) -> config::Profile {
+    mirror.read(engine::your_terminal)
+}
+
 /// What each path a conversation names is on this Mac, a file, a folder or nothing, which the
 /// windows ask before making one open on a click. Off the main thread: a path on a network volume
 /// can take its time to look up.
@@ -1198,7 +1220,7 @@ async fn read_markdown(path: String, asked: Option<bool>) -> Result<sentfiles::M
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, update_status, check_for_updates, restart_to_update, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, path_kinds, sent_files, read_markdown]
+        $($then)*![open_project_window, get_board, open_target, open_config, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, update_status, check_for_updates, restart_to_update, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
     };
 }
 
@@ -1463,6 +1485,8 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(reveal_file(path: String) -> ()),
         app_cmd!(edit_file(path: String, line: Option<u64>) -> ()),
         app_cmd!(your_editor() -> config::Profile),
+        app_cmd!(terminal_file(path: String) -> ()),
+        app_cmd!(your_terminal() -> config::Profile),
         app_cmd!(path_kinds(paths: Vec<String>) -> Vec<Option<launch::PathKind>>),
         app_cmd!(sent_files(paths: Vec<String>) -> Vec<sentfiles::State>),
         app_cmd!(read_markdown(path: String, asked: Option<bool>) -> sentfiles::MarkdownRead),

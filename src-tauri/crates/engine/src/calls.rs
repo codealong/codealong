@@ -942,15 +942,22 @@ calls! {
         actions::run(&c.engine, &c.peers, api::SIDE_FORGET, &key, actions::params::SideForget { id, ..Default::default() }).map(|_| ())
     }
 
-    /// Opens a terminal of Codealong's own for a session (terminals.rs), in `folder`: a shell, or
-    /// `command` run in one. `size` and `theme` are the window's, which it measured.
+    /// Opens a terminal of Codealong's own (terminals.rs) in `folder` (or its parent folder when
+    /// `folder` names a file): a shell, or `command` run in one. For a session when `key` is
+    /// non-empty, or standalone (`""`, shown in a window of its own). `size` and `theme` are the
+    /// window's, which it measured.
     fn terminal_open(c, key: String, folder: String, command: Option<String>, size: Option<terminals::Size>, theme: Option<terminals::Theme>) -> Result<terminals::Glance, String> {
-        if c.engine.read(|b| b.session(&key).is_none()) {
+        if !key.is_empty() && c.engine.read(|b| b.session(&key).is_none()) {
             return Err("Codealong doesn't list that session.".into());
         }
+        let dir = crate::launch::folder_of_file(&util::expand(&folder)).map_err(words)?;
         // A shell closes when it exits, as a tab does; a command stays to say how it ended.
         let close_on_exit = command.is_none();
-        terminals::open(terminals::Open { session: key, folder: folder.into(), command, size, theme, close_on_exit, ..Default::default() })
+        let opened = terminals::open(terminals::Open { session: key.clone(), folder: dir, command, size, theme, close_on_exit, ..Default::default() })?;
+        if key.is_empty() {
+            views::show(serde_json::json!({ "kind": "terminal", "id": opened.id, "wait": false }));
+        }
+        Ok(opened)
     }
 
     /// A window shows a terminal (`on`), and is sent its frames while it says so again every few

@@ -1573,6 +1573,20 @@ pub fn edit_file(id: &str, path: &Path, line: Option<u64>) -> Result<()> {
     crate::editors::open_at(id, path, line)
 }
 
+/// The folder to open a terminal in for a path a conversation names: the folder itself, or its
+/// parent when it's a file. Checked with `named_file` so missing or relative paths fail cleanly.
+pub fn folder_of_file(path: &Path) -> Result<PathBuf> {
+    let (name, real) = named_file(path)?;
+    if real.is_dir() {
+        return Ok(path.to_path_buf());
+    }
+    path.parent()
+        .filter(|p| p.is_dir())
+        .or_else(|| real.parent())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| anyhow!("Couldn't find a folder for {name}."))
+}
+
 /// What a path a conversation names is on this Mac.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1686,6 +1700,10 @@ mod tests {
         assert_eq!(named_file(&dir.join("plans/steps.md")).unwrap().0, "steps.md");
         assert!(edit_file("cursor", &dir.join("plans/gone.md"), Some(3)).is_err());
         assert!(reveal_file(Path::new("steps.md")).is_err());
+        assert_eq!(folder_of_file(&dir.join("plans")).unwrap(), dir.join("plans"));
+        assert_eq!(folder_of_file(&dir.join("plans/steps.md")).unwrap(), dir.join("plans"));
+        assert_eq!(folder_of_file(&dir.join("plans/gone.md")).unwrap_err().to_string(), "gone.md isn't on this machine any more.");
+        assert_eq!(folder_of_file(Path::new("plans/steps.md")).unwrap_err().to_string(), "plans/steps.md isn't a full path.");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1174,11 +1174,43 @@ describe('fileMenu', () => {
     expect(labels(fileMenu('/Users/me/projects/atlas', 'folder', { ...can, editor: { id: 'zed', name: 'Zed' } }))).toEqual(['Open in Zed', 'Reveal in Finder', '-', 'Copy path']);
   });
 
+  it('offers both Codealong and your terminal app on files and folders', () => {
+    const terms = { ownTerminal: noop, terminal: { name: 'Rex', run: noop } };
+    expect(labels(fileMenu('/Users/me/projects/atlas/plan.md', 'file', { ...can, ...terms }))).toEqual([
+      'Open',
+      'Open in Cursor',
+      'Reveal in Finder',
+      '-',
+      'New terminal in Codealong',
+      'Open folder in Rex',
+      '-',
+      'Copy path',
+    ]);
+    expect(labels(fileMenu('/Users/me/projects/atlas', 'folder', { ...can, editor: { id: 'zed', name: 'Zed' }, ...terms }))).toEqual([
+      'Open in Zed',
+      'Reveal in Finder',
+      '-',
+      'New terminal in Codealong',
+      'Open in Rex',
+      '-',
+      'Copy path',
+    ]);
+    // With Codealong as the terminal app, only one terminal item shows.
+    expect(labels(fileMenu('/Users/me/projects/atlas', 'folder', { ...can, ownTerminal: noop }))).toEqual([
+      'Open in Cursor',
+      'Reveal in Finder',
+      '-',
+      'New terminal in Codealong',
+      '-',
+      'Copy path',
+    ]);
+  });
+
   it('runs what it was given for each', () => {
-    const run = { open: vi.fn(), edit: vi.fn(), reveal: vi.fn() };
-    const menu = fileMenu('/Users/me/a.md', 'file', { ...can, ...run }).filter((i): i is MenuAction => i !== 'separator' && !('items' in i));
-    menu.slice(0, 3).forEach((i) => i.run());
-    expect([run.open, run.edit, run.reveal].map((f) => f.mock.calls.length)).toEqual([1, 1, 1]);
+    const run = { open: vi.fn(), edit: vi.fn(), reveal: vi.fn(), ownTerminal: vi.fn(), term: vi.fn() };
+    const menu = fileMenu('/Users/me/a.md', 'file', { ...can, ...run, terminal: { name: 'Rex', run: run.term } }).filter((i): i is MenuAction => i !== 'separator' && !('items' in i));
+    menu.slice(0, 5).forEach((i) => i.run());
+    expect([run.open, run.edit, run.reveal, run.ownTerminal, run.term].map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
   });
 });
 
