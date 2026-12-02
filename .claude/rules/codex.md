@@ -147,7 +147,10 @@ checked on this Mac, most of them by reading the apps' own bundles and files. Pa
   in 0.162.1's program, not tried). A conversation of its own about a
   PR is `thread/start {ephemeral: true, cwd, sandbox: "read-only", approvalPolicy: "never",
   developerInstructions}` on the same app-server (`SideThread::fresh`); read-only, it read and
-  `rg`'d files under Codealong's support folder outside its `cwd` (0.160, 2026-10-07).
+  `rg`'d files under Codealong's support folder outside its `cwd` (0.160, 2026-10-07). With its
+  input and output closed partway through a turn, as a server becoming a new build closes them,
+  the app-server ended within 4 seconds, exit 0, and an ephemeral thread writes no rollout: a
+  copy doesn't outlive the server that started it (0.172.0, 2026-12-02).
 - Drawing pictures (session emblems): `codex/draw.rs` (module header). Not there (0.162.1,
   2026-10-27): `codex features list` has `image_generation` stable and on; a turn asked for a
   picture read the bundled `imagegen` skill (`~/.codex/skills/.system/imagegen/SKILL.md`) before
