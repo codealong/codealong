@@ -304,10 +304,6 @@ pub fn in_a_bundle(exe: &Path) -> bool {
     exe.ends_with("Contents/MacOS/codealong") && exe.ancestors().nth(3).and_then(Path::extension).is_some_and(|e| e == "app")
 }
 
-/// What an app opened by hand keeps of its opener's environment, besides the home and user: the
-/// settings it reads from there (devicekey.rs, updates.rs), for a copy started to try something.
-const CARRIED: [&str; 2] = ["CODEALONG_DEVICE_KEY", "CODEALONG_UPDATE_URL"];
-
 /// Typing `codealong` with nothing after it, in a terminal or an agent's shell, opens the app as
 /// the Dock does: this copy hands its bundle to macOS with the Dock's environment and leaves, and
 /// the copy macOS opens takes over from any that's running (view.rs `take_over`). Run as the
@@ -377,12 +373,12 @@ fn opened_by_hand(by_macos: bool, parent: Option<(u32, &str)>, me: &str) -> bool
 }
 
 /// The environment the Dock gives an app, for one opened in its place: the opener's home, user,
-/// text encoding and `CARRIED` settings (`caller`), the login shell, the system's PATH (the app
+/// text encoding and `CARRIED_SESSION_ENV` settings (`caller`), the login shell, the system's PATH (the app
 /// adds the login shell's, procs::user_path), the per-user temporary folder and launchd's SSH
 /// agent, whatever the opener's shell set those to.
 fn dock_environment(caller: impl Fn(&str) -> Option<String>, shell: &str, temp: Option<&str>, ssh_agent: Option<&str>) -> Vec<(String, String)> {
     let mut env = vec![("SHELL".to_string(), shell.to_string()), ("PATH".to_string(), "/usr/bin:/bin:/usr/sbin:/sbin".to_string())];
-    for name in ["HOME", "USER", "LOGNAME", "__CF_USER_TEXT_ENCODING"].into_iter().chain(CARRIED) {
+    for name in ["HOME", "USER", "LOGNAME", "__CF_USER_TEXT_ENCODING"].into_iter().chain(crate::util::CARRIED_SESSION_ENV) {
         if let Some(value) = caller(name) {
             env.push((name.to_string(), value));
         }
@@ -401,15 +397,8 @@ fn dock_environment(caller: impl Fn(&str) -> Option<String>, shell: &str, temp: 
 pub fn server_environment() -> Vec<(String, String)> {
     match crate::os::current() {
         crate::os::Os::MacOs => dock_environment(|name| std::env::var(name).ok(), &crate::launch::login_shell(), crate::os::dirs::user_temp_dir().as_deref(), launchd_ssh_agent().as_deref()),
-        crate::os::Os::Linux | crate::os::Os::Windows => std::env::vars().filter(|(name, _)| !of_a_session(name)).collect(),
+        crate::os::Os::Linux | crate::os::Os::Windows => std::env::vars().filter(|(name, _)| !crate::util::is_session_env(name)).collect(),
     }
-}
-
-/// A variable that belongs to the session or terminal it was set in: an agent's (its session's ID,
-/// its message socket), Codealong's own but those carried on purpose, tmux's.
-pub(crate) fn of_a_session(name: &str) -> bool {
-    const PREFIXES: [&str; 8] = ["CLAUDE", "CODEX", "OPENCODE", "CURSOR", "ANTIGRAVITY", "AGY_", "TMUX", "CODEALONG_"];
-    PREFIXES.iter().any(|p| name.starts_with(p)) && !CARRIED.contains(&name)
 }
 
 /// The SSH agent launchd gives apps, where a shell may point SSH_AUTH_SOCK at another.

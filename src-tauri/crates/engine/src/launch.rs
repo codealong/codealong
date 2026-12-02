@@ -316,7 +316,7 @@ fn fresh_line(line: &str) -> String {
 
 /// The login shell, as the user database has it: what a terminal app starts in a new tab.
 pub(crate) fn login_shell() -> String {
-    os::tty::login_shell().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/zsh".to_string())
+    os::tty::resolved_login_shell()
 }
 
 /// Where the next launcher goes, one number per launch so two at once never share a file.

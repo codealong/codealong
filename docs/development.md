@@ -349,7 +349,7 @@ there.
 
 ## Ghostty's terminal library
 
-Codealong's own terminals (`src-tauri/crates/engine/src/terminals.rs`) run on libghostty-vt, Ghostty's terminal
+Codealong's own terminals (`src-tauri/crates/terminals/src/lib.rs`) run on libghostty-vt, Ghostty's terminal
 emulator as a library: the server parses what a terminal's shell prints with it, encodes keys,
 the mouse and pastes for the program's modes, and sends the windows the screen to draw
 (`src/ui/terminal/`, which draws with WebGL2, or Canvas 2D where there's none). It comes through
@@ -365,7 +365,7 @@ That revision fixes the Ghostty commit and so the Zig it needs (its `build.zig.z
 `scripts/linux/lima.yaml`). Taking a newer one is a change of its own: move the revision, match
 the Zig version everywhere it's named, and run `cargo test -p codealong-vt` (whose tests feed the
 emulator escape sequences and check the screens, keys, mouse and pastes that come of them) and
-`cargo test terminals` (for PTY and hand-over tests).
+`cargo test -p codealong-terminals` (for PTY and hand-over tests).
 `.claude/rules/libghostty.md` has what the library does and doesn't do that the code relies on.
 
 The snapshot format isn't among 1.0's promises: it's versioned apart from the library, and its
@@ -374,7 +374,7 @@ version 1 has no binary-compatibility guarantee yet. So a newer revision may wri
 a server handing its terminals to a new build (`serve.rs` `hand_over`) writes them with the old
 library and the new build reads them with its own. One it can't read leaves its program to draw
 the screen again (`terminals.rs` `run`), its scrollback lost, so a revision that changes the
-format is worth a word in the release notes. `cargo test -p codealong-vt` and `cargo test terminals`
+format is worth a word in the release notes. `cargo test -p codealong-vt` and `cargo test -p codealong-terminals`
 check a snapshot round trip within one build; across two builds, a server in a home of its own
 handed over to the next is the check (`.claude/rules/terminals.md`, *Codealong's own terminals*).
 
@@ -558,7 +558,7 @@ Rust files in the headless engine live under `src-tauri/crates/engine/src/`, sha
 | `src-tauri/crates/engine/src/repos.rs`, `git.rs`, `github.rs`, `ghpoll.rs` | Repo discovery, callsigns, worktrees, git status, PRs, and when GitHub is asked for them |
 | `src-tauri/crates/engine/src/held.rs` | The repo scan's reads of folders it doesn't own, each on a thread of its own, so one macOS holds for a privacy prompt holds up only that folder |
 | `src-tauri/crates/engine/src/launch.rs`, `launch/ghostty.rs`, `launch/iterm.rs`, `launch/terminal_app.rs`, `launch/rex.rs`, `launch/tmux.rs`, `launch/codealong.rs`, `launch/linux.rs`, `launch/windows.rs`, `launch/stage.rs` | Terminal profiles: Ghostty, iTerm2 and Terminal through AppleScript, Rex through its command (a session's tab found exactly, typing, closing), tmux, Codealong's own terminals, on Linux tmux shown in the desktop's emulator, on Windows Windows Terminal running Git Bash, deep links, and staged launch tests (`stage.rs`) |
-| `src-tauri/crates/engine/src/terminals.rs`, `src-tauri/vt/`, `src/ui/terminal/` | Codealong's own terminals: PTY threads and server hand-over (`terminals.rs`), the `codealong-vt` workspace crate wrapping `libghostty-vt` (`vt/src/{lib,screen,keys,queries}.rs`), and the windows' WebGL2/Canvas 2D terminal renderer (`src/ui/terminal/`, `src/clipboard.ts`) |
+| `src-tauri/crates/terminals/src/`, `src-tauri/vt/`, `src/ui/terminal/` | Codealong's own terminals: PTY threads, server hand-over and persistent command runner (`codealong-terminals`: `lib.rs`, `runner.rs`), the `codealong-vt` workspace crate wrapping `libghostty-vt` (`vt/src/{lib,screen,keys,queries}.rs`), and the windows' WebGL2/Canvas 2D terminal renderer (`src/ui/terminal/`, `src/clipboard.ts`) |
 | `src-tauri/crates/engine/src/editors.rs`, `src/editors.ts` | The editors a folder opens in: the ones Codealong knows, found where Mac apps are installed, and the Open in menus |
 | `src-tauri/src/flash.rs` | Outlines a focused terminal that came forward on another screen |
 | `src-tauri/src/caret.rs`, `src/caret.ts` | A text cursor WebKit stopped drawing in a window you type in: typing into a page that says it isn't focused hands it its focus again, and the perf log says what macOS said of the window |
