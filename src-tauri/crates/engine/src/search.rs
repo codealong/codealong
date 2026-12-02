@@ -731,24 +731,13 @@ fn catch_up_with(
     len: u64,
     tail: impl FnOnce(u64, &mut dyn FnMut(crate::tailer::TailEvent<'_>)) -> std::io::Result<crate::tailer::TailResult>,
 ) -> u64 {
-    let mut reset = false;
-    let start = if len < f.offset {
-        reset = true;
-        0
-    } else {
-        f.offset
-    };
-    if len == start {
-        if reset {
-            f.offset = 0;
-            f.text = Arc::new(FileText::new(f.text.key.clone()));
-        }
+    if len == f.offset {
         return 0;
     }
     let harness = f.harness;
     let mut new_entries: Vec<Entry> = Vec::new();
-    let mut prev_last = (!reset).then(|| f.text.last()).flatten();
-    let Ok(tailed) = tail(start, &mut |ev| match ev {
+    let mut prev_last = f.text.last();
+    let Ok(tailed) = tail(f.offset, &mut |ev| match ev {
         crate::tailer::TailEvent::Reset => {
             prev_last = None;
             new_entries.clear();
@@ -767,7 +756,7 @@ fn catch_up_with(
         return 0;
     };
     f.offset = tailed.offset;
-    if reset || tailed.reset {
+    if tailed.reset {
         let mut fresh = FileText::new(f.text.key.clone());
         if !new_entries.is_empty() {
             fresh.chunks.push(Arc::from(new_entries));
@@ -1240,15 +1229,15 @@ mod tests {
         let rep_len = rep_body.len() as u64;
         assert!(rep_len < old_offset);
         let failed = catch_up_with(&mut f, rep_len, |start, _| {
-            assert_eq!(start, 0);
+            assert_eq!(start, old_offset);
             Err(std::io::Error::other("transient read error"))
         });
         assert_eq!(failed, 0);
         assert_eq!(f.offset, old_offset, "failed truncated read must not zero f.offset before replacing f.text");
         assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["stale first", "shared boundary text"]);
 
-        // Retry with the truncated file replaces old entries (and keeps `shared boundary text`
-        // rather than falsely deduplicating it against the old file's last entry).
+        // Retry with the truncated file replaces old entries through `TailEvent::Reset` (and keeps
+        // `shared boundary text` rather than falsely deduplicating it against the old file's last entry).
         std::fs::write(&path, &rep_body).unwrap();
         catch_up(&path, &mut f);
         assert_eq!(f.offset, rep_len);
@@ -1260,7 +1249,7 @@ mod tests {
         std::fs::write(&path, &pad).unwrap();
         catch_up(&path, &mut f);
         let grown_offset = f.offset;
-        // Grow past grown_offset so catch_up_with enters tail() instead of returning early at len == start.
+        // Grow past grown_offset so catch_up_with enters tail() instead of returning early at len == f.offset.
         std::fs::write(&path, format!("{pad}{old1}\n")).unwrap();
         let replacement2 = format!("{rep2}\n");
         assert!((replacement2.len() as u64) < grown_offset);
@@ -1275,5 +1264,11 @@ mod tests {
         assert_eq!(read, replacement2.len() as u64);
         assert_eq!(f.offset, replacement2.len() as u64);
         assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["replacement second"]);
+
+        // Case C: truncating to 0 bytes clears f.offset and f.text through `TailEvent::Reset`.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(catch_up(&path, &mut f), 0);
+        assert_eq!(f.offset, 0);
+        assert_eq!(f.text.entries().count(), 0);
     }
 }
