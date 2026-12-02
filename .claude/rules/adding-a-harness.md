@@ -6,9 +6,8 @@ paths:
 # Adding a harness
 
 A harness is a module that knows its files, sockets and commands: a folder split by subject
-for the big ones (`claude/`, `codex/`, the adapter and the reader in `mod.rs` and each file's
-first lines saying what it holds), a file (or small folder, `antigravity/side.rs`) for the others
-(`opencode.rs`, `antigravity.rs`, `cursor.rs`). Two
+(`claude/`, `codex/`, `opencode/`, `antigravity/`, `cursor/`, the adapter and reader in `mod.rs`
+and each file's first lines saying what it holds). Two
 things in it are what the rest of the app goes through (`harness.rs`): an `Adapter`, which
 answers for a session and for an account, and a `Reader`, which reads its sessions for the
 board. Nothing outside a harness's module branches on which harness it is: it asks

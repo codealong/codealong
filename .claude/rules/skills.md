@@ -19,7 +19,7 @@ facts (from the harnesses' docs, 2026-09-24, and their code and runs on this Mac
 under `src-tauri/src/` unless they start with `plugin/`.
 
 - Each harness's personal skills folder: its adapter's `skills_dir` (`claude/mod.rs`,
-  `codex/mod.rs`, `opencode.rs`, `antigravity.rs`, `cursor.rs`). Why the skill is copied rather than linked:
+  `codex/mod.rs`, `opencode/mod.rs`, `antigravity/mod.rs`, `cursor/mod.rs`). Why the skill is copied rather than linked:
   `install.rs` (header).
 - Where Claude Code finds the skills and commands a prompt can run by name (`/name args`, as a
   first prompt too), and how often each ran: `claude/skills.rs` (header, `plugins`, `plugin_dirs`,
@@ -54,7 +54,7 @@ under `src-tauri/src/` unless they start with `plugin/`.
 - Antigravity reads `.agents/skills` and `~/.gemini/config/skills` and has `/skills` in its TUI;
   nothing found runs one by name.
 - Where Cursor finds skills (the app 3.22.7's `cursor-agent-exec` extension and the command line
-  2026.08.11's bundle) and `/name` in a prompt: `cursor.rs` (`SKILL_FOLDERS`, `OWN_SKILLS`,
+  2026.08.11's bundle) and `/name` in a prompt: `cursor/mod.rs` (`SKILL_FOLDERS`, `OWN_SKILLS`,
   `skill_root`, `skill_mention`, `worktree_skills`: the workspace's own folder, none above it),
   `skills.rs` (`AsCommands`, `command_skills`, `surfaces`). Not there: the app also finds
   `.cursor/skills` and the others nested anywhere under the workspace, ten folders down,
