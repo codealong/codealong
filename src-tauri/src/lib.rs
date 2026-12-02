@@ -676,6 +676,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             front::on_window_event(window, event);
             frames::on_window_event(window, event);
+            glass::on_window_event(window, event);
             bar::on_window_event(window, event);
             quick::on_window_event(window, event);
             waiting::on_window_event(window, event);
