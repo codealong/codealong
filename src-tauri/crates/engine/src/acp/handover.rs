@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,9 @@ struct HandedSession {
     #[serde(default)]
     no_model: Option<super::NoModel>,
     remembered: bool,
+    #[cfg(test)]
+    #[serde(skip)]
+    remembered_file: Option<PathBuf>,
     cut_off: Option<i64>,
     #[serde(default)]
     not_cut_off: Option<i64>,
@@ -110,7 +113,7 @@ pub fn any_running() -> bool {
 fn has_control_in_flight(st: &State, account: &str, ag: &Agent) -> bool {
     let mut prompt_ids: HashSet<u64> = HashSet::new();
     for h in st.sessions.values().filter(|h| h.account == account) {
-        if h.deleting || h.replaying || h.permissions.iter().any(|p| p.answering) {
+        if h.deleting || h.replaying || h.cancelling > 0 || h.permissions.iter().any(|p| p.answering) {
             return true;
         }
         if h.running {
@@ -207,7 +210,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
             let mut ok = true;
             let mut list = Vec::new();
             for (key, h) in st.sessions.iter().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
-                if h.deleting || h.replaying || h.permissions.iter().any(|p| p.answering) {
+                if h.deleting || h.replaying || h.cancelling > 0 || h.permissions.iter().any(|p| p.answering) {
                     ok = false;
                     break;
                 }
@@ -241,6 +244,8 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     options: h.options.clone(),
                     no_model: h.no_model.clone(),
                     remembered: h.remembered,
+                    #[cfg(test)]
+                    remembered_file: h.remembered_file.clone(),
                     cut_off: h.cut_off,
                     not_cut_off: h.not_cut_off,
                     cancelled: h.turn.as_ref().is_some_and(Claim::is_cancelled),
@@ -294,12 +299,24 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             continue;
         }
         let of = h.account.clone();
+        // Gate the reader thread's callbacks until `ag` and its sessions are installed in `state()`
+        // so a buffered `$/cancel_request` or update isn't dropped by `current()`.
+        let ready = Arc::new((Mutex::new(false), Condvar::new()));
+        let gate = ready.clone();
         // SAFETY: `serve.rs::take_handover` received both fds from `HandOverSocket` and passed
         // exclusive ownership here.
         let restored = unsafe {
-            rpc::Client::from_handed(h.pid, h.stdin_fd, h.stdout_fd, h.next_id, &h.pending_ids, h.unread, rpc::Wire::JsonRpc2, move |link, heard| match heard {
-                rpc::Heard::Line(msg) => hear(&of, link, msg),
-                rpc::Heard::Closed(_) => stopped(&of, link),
+            rpc::Client::from_handed(h.pid, h.stdin_fd, h.stdout_fd, h.next_id, &h.pending_ids, h.unread, rpc::Wire::JsonRpc2, move |link, heard| {
+                let (lock, cv) = &*gate;
+                let mut open = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*open {
+                    open = cv.wait(open).unwrap_or_else(|e| e.into_inner());
+                }
+                drop(open);
+                match heard {
+                    rpc::Heard::Line(msg) => hear(&of, link, msg),
+                    rpc::Heard::Closed(_) => stopped(&of, link),
+                }
             })
         };
         h.stdin_fd = -1;
@@ -352,6 +369,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 options: s.options,
                                 no_model: s.no_model,
                                 remembered: s.remembered,
+                                #[cfg(test)]
+                                remembered_file: s.remembered_file,
                                 cut_off: None,
                                 not_cut_off: None,
                                 ..Default::default()
@@ -362,8 +381,9 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         }
                         to_resume.push((s.key, turn, req_id, rx, s.since));
                     } else {
+                        let now = crate::util::now_ms();
                         if suppressed {
-                            to_pause_turn.push((s.key.clone(), s.since));
+                            to_pause_turn.push((s.key.clone(), s.since, now));
                         }
                         st.sessions.insert(
                             s.key,
@@ -390,8 +410,10 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 options: s.options,
                                 no_model: s.no_model,
                                 remembered: s.remembered,
+                                #[cfg(test)]
+                                remembered_file: s.remembered_file,
                                 cut_off: (!suppressed).then_some(s.since),
-                                not_cut_off: suppressed.then_some(s.since),
+                                not_cut_off: suppressed.then_some(now),
                                 ..Default::default()
                             },
                         );
@@ -424,6 +446,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             options: s.options,
                             no_model: s.no_model,
                             remembered: s.remembered,
+                            #[cfg(test)]
+                            remembered_file: s.remembered_file,
                             cut_off: s.cut_off,
                             not_cut_off: s.not_cut_off,
                             ..Default::default()
@@ -435,13 +459,19 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 }
             }
         }
+        // Release the reader callback gate now that `ag` and all sessions are in `state()`.
+        {
+            let (lock, cv) = &*ready;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cv.notify_all();
+        }
         // Reconcile still-running sessions against live state under `TURN_SYNC` so an immediate
         // `$/cancel_request` -> `on_withdrawn` on `from_handed`'s reader isn't clobbered.
         for (key, began) in to_sync_turn {
             sync_turn(&key, began);
         }
-        for (key, began) in to_pause_turn {
-            note_turn(&key, began, TurnMark::Paused);
+        for (key, began, at) in to_pause_turn {
+            note_turn(&key, began, TurnMark::Paused(at));
         }
         for (key, turn, req_id, rx, began) in to_resume {
             resume_turn(ag.clone(), key, turn, req_id, rx, began);
@@ -643,9 +673,11 @@ cat >/dev/null
     /// A sent turn that was intentionally cancelled before server handover keeps its cancelled
     /// state across `hand_over` -> `take_over`, so if the adapter then exits without returning a
     /// `session/prompt` result, the new server does not mark it `cut_off`.
-    #[cfg(unix)]
     #[test]
     fn handing_over_a_cancelled_turn_preserves_cancellation_on_adapter_exit() {
+        if crate::os::is_windows() {
+            return;
+        }
         let account = "test-acp-handover-cancel";
         let key = format!("claude:{account}:s-cancel");
         let ag = fake_adapter(account, "while IFS= read -r _; do :; done");
@@ -667,15 +699,116 @@ cat >/dev/null
 
         assert_eq!(take_over(handed), 1);
         // Kill the adapter without returning a prompt result: must NOT mark `cut_off`.
-        let _ = std::process::Command::new(crate::procs::posix_tool("kill")).args(["-9", &pid.to_string()]).status();
+        crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).unwrap();
         assert!(wait_until(Duration::from_secs(5), || !state().sessions.get(&key).is_some_and(|h| h.running)));
         {
             let st = state();
             let h = st.sessions.get(&key).unwrap();
             assert_eq!(h.cut_off, None, "cancelled turn must not become cut_off after handover");
-            assert_eq!(h.not_cut_off, Some(began));
+            assert!(h.not_cut_off.is_some());
         }
         state().sessions.remove(&key);
         state().agents.remove(account);
+    }
+
+    /// A `$/cancel_request` already buffered at takeover waits on the callback gate until
+    /// `take_over` has installed the agent and sessions, so `on_withdrawn` removes the permission,
+    /// responds to the adapter, and `hosted.json` converges to active instead of paused.
+    #[test]
+    fn take_over_handles_buffered_withdrawal_without_dropping_it() {
+        if crate::os::is_windows() {
+            return;
+        }
+        let dir = crate::store::test_dir("acp-handover-withdraw");
+        let hosted_path = dir.join("hosted.json");
+        let heard_path = dir.join("heard");
+        let account = "test-acp-handover-withdraw";
+        let key = format!("claude:{account}:s-withdraw");
+        super::super::remember_in(&hosted_path, super::super::Remembered::new(Harness::Claude, account.into(), "s-withdraw".into(), "/w".into())).unwrap();
+        let script = format!("while IFS= read -r line; do printf '%s\\n' \"$line\" >> '{}'; done", heard_path.display());
+        let ag = fake_adapter(account, &script);
+        let pid = ag.client.pid();
+        let (req_id, _rx) = ag.client.start_request_if("session/prompt", json!({ "sessionId": "s-withdraw", "prompt": [] }), None, || true).unwrap().unwrap();
+        let began = 1_796_150_000_000_i64;
+        let perm = Permission { rpc: json!(77), tool_call: "call-77".into(), label: "Run".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: began + 1, form: None };
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-withdraw".into(), cwd: "/w".into(), loaded: true, held: true, running: true, turn: Some(Claim::already_sent()), prompt_id: Some(req_id), since: began, permissions: vec![perm], remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+
+        let mut handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        // Simulate a `$/cancel_request` already sitting in the pipe at takeover.
+        handed[0].unread = b"{\"jsonrpc\":\"2.0\",\"method\":\"$/cancel_request\",\"params\":{\"requestId\":77}}\n".to_vec();
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(handed), 1);
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| h.permissions.is_empty())));
+        assert!(
+            wait_until(Duration::from_secs(5), || std::fs::read_to_string(&heard_path).unwrap_or_default().contains(r#""id":77"#)),
+            "withdrawn permission must receive its cancelled JSON-RPC response"
+        );
+        // `take_over` and `on_withdrawn` both synced against `hosted_path`; disk must converge to active.
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                let disk: Vec<super::super::Remembered> = crate::store::read_or_default(&hosted_path);
+                disk.iter().find(|r| r.account == account && r.id == "s-withdraw").is_some_and(|r| r.turn == Some(began) && r.paused_turn.is_none())
+            }),
+            "withdrawn permission must leave hosted.json active, not paused"
+        );
+
+        // End the fake adapter so `resume_turn` drops its `Arc<Agent>` and reaps the child.
+        crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || !state().sessions.get(&key).is_some_and(|h| h.running)));
+        state().sessions.remove(&key);
+        let ag = state().agents.remove(account);
+        drop(ag);
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `hand_over` treats in-flight `cancel()` writes (`Hosted::cancelling > 0`) as a control
+    /// operation so it waits rather than freezing stdin between draining `permissions` and writing
+    /// the cancellation replies / `session/cancel`.
+    #[test]
+    fn hand_over_waits_for_in_flight_cancel_writes() {
+        if crate::os::is_windows() {
+            return;
+        }
+        let account = "test-acp-handover-cancelling";
+        let key = format!("claude:{account}:s-cancelling");
+        let ag = fake_adapter(account, "cat >/dev/null");
+        let pid = ag.client.pid();
+        let (req_id, _rx) = ag.client.start_request_if("session/prompt", json!({ "sessionId": "s-cancelling", "prompt": [] }), None, || true).unwrap().unwrap();
+        let claim = Claim::already_sent();
+        claim.mark_cancelled();
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-cancelling".into(), cwd: "/w".into(), loaded: true, held: true, running: true, cancelling: 1, turn: Some(claim), prompt_id: Some(req_id), since: 1_000, ..Default::default() },
+        );
+        assert!(has_control_in_flight(&state(), account, &ag));
+
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done_bg = done.clone();
+        let bg = std::thread::spawn(move || {
+            let handed = hand_over_matching(|a| a == account);
+            done_bg.store(true, Ordering::SeqCst);
+            handed
+        });
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(!done.load(Ordering::SeqCst), "hand_over must wait while cancel writes are in flight");
+        // Finish the cancel writes -> hand_over can now freeze and succeed.
+        state().sessions.get_mut(&key).unwrap().cancelling = 0;
+        let mut handed = bg.join().unwrap();
+        assert_eq!(handed.len(), 1);
+        for h in &mut handed {
+            h.close_fds();
+        }
+        state().sessions.remove(&key);
+        drop(ag);
+        crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).unwrap();
+        crate::os::pty::reap(pid);
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
     }
 }

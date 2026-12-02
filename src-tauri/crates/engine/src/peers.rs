@@ -43,6 +43,8 @@ use crate::tailnet;
 use crate::util::now_ms;
 
 const APP: &str = crate::APP_VERSION;
+/// Prefix of the refusal returned when a peer asks for an action requiring remote control while it is off.
+pub const REMOTE_CONTROL_OFF: &str = "Remote control is off on ";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// A connection with nothing coming in for this long is gone (a device that slept, a network that
 /// changed); pings go out well within it.
@@ -980,7 +982,7 @@ impl Inner {
         // driving an agent only with remote control on here.
         let acts = codealong_peer::api::reach(method) == Some(codealong_peer::api::Reach::Control);
         if acts && !control {
-            return Err(format!("Remote control is off on {me}; turn it on there in Settings › Devices."));
+            return Err(format!("{REMOTE_CONTROL_OFF}{me}; turn it on there in Settings › Devices."));
         }
         let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
         // Before it's answered, so the question it asks and the answer as it's written reach it.
@@ -2042,7 +2044,8 @@ mod tests {
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" => Ok(Value::Null),
                     // As a Mac does that knows it, asked to end work under way; else as one from
-                    // before it does.
+                    // before it does (and a stop timeout reaches the caller without archiving).
+                    "session-done" if params["key"] == "claude:claude:stuck" => Err("Its turn didn't stop: The agent didn't finish stopping its turn in time.".into()),
                     "session-done" if params["stop"] == true => Ok(json!({ "done": true, "message": "Done with “s2”: its turn is stopped and it's archived.", "noted": false })),
                     "session-done" => Err("Codealong on this device doesn't know how to session-done yet; update it here.".into()),
                     // A request that takes a while, as a side question does.
@@ -2522,6 +2525,14 @@ mod tests {
         let answer = done(true);
         assert_eq!(answer, json!({ "done": true, "message": "Done with “s2”: its turn is stopped and it's archived.", "noted": false }));
         assert_eq!(asked(), vec![("session-done".to_string(), json!({ "key": "claude:claude:s2", "stop": true }))]);
+
+        // A stop timeout from the peer must reach the caller without falling back to
+        // `mark-seen` + `session-archive`.
+        b.asked.lock().unwrap().clear();
+        let stuck_key = format!("@{}:claude:claude:stuck", short_of(&key_of(&b)));
+        let err = crate::actions::run(&engine, &a.peers, codealong_peer::api::SESSION_DONE, &stuck_key, codealong_peer::api::params::Done { stop: true, ..Default::default() }).unwrap_err();
+        assert!(err.contains("Its turn didn't stop"), "{err}");
+        assert_eq!(asked(), vec![("session-done".to_string(), json!({ "key": "claude:claude:stuck", "stop": true }))]);
         for m in [&a, &b] {
             let _ = std::fs::remove_dir_all(&m.dir);
         }

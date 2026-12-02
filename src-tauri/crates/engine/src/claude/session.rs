@@ -302,6 +302,7 @@ pub fn claude_session(
     };
     // What Claude Code holds for the turn it's taking, which only a turn that's running has.
     let held = tr.filter(|_| reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "waiting"))).map(TranscriptInfo::held).unwrap_or_default();
+    let turn_open = !left_running && agents.is_empty() && reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "waiting" | "blocked" | "shell"));
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &id);
     Some(board::finalize_session(
         Session {
@@ -342,6 +343,7 @@ pub fn claude_session(
             api_error,
             signed_out,
             cut_off,
+            turn_open,
             flagged: tr.is_some_and(|t| t.flagged),
             model: tr.and_then(|t| t.model.clone()),
             effort: tr.and_then(|t| t.effort.clone()),

@@ -11,6 +11,7 @@ use super::{key_of, state, Claim, Hosted};
 use crate::config;
 use crate::model::Harness;
 use crate::store;
+use crate::util::now_ms;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub(super) struct Remembered {
@@ -21,17 +22,33 @@ pub(super) struct Remembered {
     /// When its running turn began, while it runs (`note_turn`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) turn: Option<i64>,
-    /// When a turn that paused on a permission/form or was intentionally cancelled began, so a
-    /// restart suppresses only that turn's harness-inferred `cut_off`.
+    /// When a paused/cancelled turn began (for turn ordering in `note_turn_in`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) paused_turn: Option<i64>,
+    /// When that turn paused, was cancelled, or died (`apply_hosted_status` suppresses only turns at/before this).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) paused_at: Option<i64>,
+    /// Set by builds that record `paused_turn` explicitly; absent on legacy entries that only cleared `turn`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) tracks_pause: bool,
 }
 
-/// How a hosted turn stands in `hosted.json`: actively working, paused/cancelled, or finished.
+impl Remembered {
+    pub(super) fn new(harness: Harness, account: String, id: String, cwd: String) -> Self {
+        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true }
+    }
+
+    pub(super) fn into_hosted(self, now: i64) -> Hosted {
+        let not_cut_off = self.paused_at.or_else(|| (self.paused_turn.is_some() || (!self.tracks_pause && self.turn.is_none())).then_some(now));
+        Hosted { account: self.account, id: self.id, cwd: self.cwd, remembered: true, cut_off: self.turn, not_cut_off, ..Default::default() }
+    }
+}
+
+/// How a hosted turn stands in `hosted.json`: actively working, paused/cancelled at `at`, or finished.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TurnMark {
     Active,
-    Paused,
+    Paused(i64),
     Done,
 }
 
@@ -100,7 +117,7 @@ pub(super) fn sync_turn(key: &str, began: i64) {
     let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
     let Some((account, id, mark, path)) = state().sessions.get(key).filter(|h| h.remembered && h.running && h.since == began).map(|h| {
         let active = !h.turn.as_ref().is_some_and(Claim::is_cancelled) && h.permissions.iter().all(|p| p.answering);
-        let mark = if active { TurnMark::Active } else { TurnMark::Paused };
+        let mark = if active { TurnMark::Active } else { TurnMark::Paused(now_ms()) };
         (h.account.clone(), h.id.clone(), mark, hosted_file_of(h))
     }) else {
         return;
@@ -111,13 +128,19 @@ pub(super) fn sync_turn(key: &str, began: i64) {
 pub(super) fn note_turn_in(path: &Path, account: &str, id: &str, began: i64, mark: TurnMark) -> Result<()> {
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
         let Some(r) = all.iter_mut().find(|r| r.account == account && r.id == id) else { return false };
-        let (to_turn, to_paused) = match mark {
-            TurnMark::Active => (r.turn.max(Some(began)), r.paused_turn.filter(|&p| p > began)),
-            TurnMark::Paused => (r.turn.filter(|&t| t != began), if r.turn.is_some_and(|t| t > began) { r.paused_turn } else { r.paused_turn.max(Some(began)) }),
-            TurnMark::Done => (r.turn.filter(|&t| t != began), r.paused_turn.filter(|&p| p != began)),
+        let latest = r.turn.max(r.paused_turn);
+        let (to_turn, to_paused, to_at) = match mark {
+            TurnMark::Active if latest.is_some_and(|t| t > began) => (r.turn, r.paused_turn, r.paused_at),
+            TurnMark::Active => (Some(began), None, None),
+            TurnMark::Paused(_) if latest.is_some_and(|t| t > began) => (r.turn.filter(|&t| t != began), r.paused_turn, r.paused_at),
+            TurnMark::Paused(at) => (None, Some(began), if r.paused_turn == Some(began) { r.paused_at.max(Some(at)) } else { Some(at) }),
+            TurnMark::Done => {
+                let keep_paused = r.paused_turn.filter(|&p| p != began);
+                (r.turn.filter(|&t| t != began), keep_paused, r.paused_at.filter(|_| keep_paused.is_some()))
+            }
         };
-        let changed = r.turn != to_turn || r.paused_turn != to_paused;
-        (r.turn, r.paused_turn) = (to_turn, to_paused);
+        let changed = r.turn != to_turn || r.paused_turn != to_paused || r.paused_at != to_at || !r.tracks_pause;
+        (r.turn, r.paused_turn, r.paused_at, r.tracks_pause) = (to_turn, to_paused, to_at, true);
         changed
     })?;
     Ok(())
@@ -158,8 +181,8 @@ mod tests {
         let account = "shared-acct";
         let claude_key = key_of(Harness::Claude, account, "s1");
         let codex_key = key_of(Harness::Codex, account, "s1");
-        remember_in(&path, Remembered { harness: Harness::Claude, account: account.into(), id: "s1".into(), cwd: "/old-claude".into(), turn: None, paused_turn: None }).unwrap();
-        remember_in(&path, Remembered { harness: Harness::Codex, account: account.into(), id: "s1".into(), cwd: "/old-codex".into(), turn: None, paused_turn: None }).unwrap();
+        remember_in(&path, Remembered::new(Harness::Claude, account.into(), "s1".into(), "/old-claude".into())).unwrap();
+        remember_in(&path, Remembered::new(Harness::Codex, account.into(), "s1".into(), "/old-codex".into())).unwrap();
 
         state().sessions.insert(
             claude_key.clone(),
