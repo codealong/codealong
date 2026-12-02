@@ -34,6 +34,7 @@ mod forms;
 mod handover;
 mod install;
 mod modelless;
+mod options;
 mod release;
 mod remember;
 mod start_mode;
@@ -45,7 +46,13 @@ pub(crate) use install::package_program;
 pub(crate) use install::TEST_INSTALLED;
 pub use install::{adapter_command, install_adapters, refresh_adapters};
 use install::{package_stamp, runs_a_package, INSTALLING};
-use modelless::{listed_again, lists_no_model, no_model, ready_model, NoModel};
+use modelless::{no_model, ready_model, NoModel};
+#[cfg(test)]
+use modelless::lists_no_model;
+pub use options::{switch, switch_mode, Switched};
+use options::{active_model, apply_queued_switch, current_option, modes_offered, offered_option, set_config, set_model, tune, with_current};
+#[cfg(test)]
+use options::can_set_model;
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
 #[cfg(test)]
 pub(crate) use release::with_held_running_for_test;
@@ -62,10 +69,12 @@ use serde_json::{json, Value};
 #[cfg(test)]
 use crate::config;
 use crate::config::AccountCfg;
-use crate::harness::{Answer, Pending, Switch};
-use crate::model::{Harness, ModeKind, Session, SessionMode};
+use crate::harness::{Answer, Pending};
 #[cfg(test)]
-use crate::model::Status;
+use crate::harness::Switch;
+use crate::model::{Harness, Session};
+#[cfg(test)]
+use crate::model::{ModeKind, SessionMode, Status};
 use crate::rpc::{self, Failure};
 #[cfg(test)]
 use crate::store;
@@ -940,212 +949,6 @@ fn rollback_adopt(key: &str, had_prior: bool, turn: Option<&Claim>, was: (i64, O
     keep
 }
 
-/// Asks for `model` and `effort` of session `id`, where the agent's answer about the session
-/// (`answer`, which lists its `configOptions`) offers them: Claude Code's aliases (opus,
-/// sonnet…) are among its models, and a compound `<model>-<level>` name (Antigravity's
-/// `gemini-4-neon-xhigh`) splits across `model` and `thought_level` (`set_model`). The effort
-/// levels are the model's, so they're looked up in the options the model's answer lists. Returns
-/// the options as the agent lists them after.
-fn tune(ag: &Agent, id: &str, answer: &Value, model: Option<&str>, effort: Option<&str>) -> Result<Value> {
-    let mut options = answer.get("configOptions").cloned().unwrap_or(Value::Null);
-    if let Some(m) = model {
-        if let Some(next) = set_model(ag, id, options.clone(), m)? {
-            options = next;
-        }
-    }
-    if let Some((v, config_id)) = effort.and_then(|v| Some((v, offered_option(&options, "thought_level", v)?))) {
-        options = set_config(ag, id, options, &config_id, v)?;
-    }
-    Ok(options)
-}
-
-/// Sets session `id`'s model to `model`, returning the updated options or None when the agent
-/// doesn't offer it. Where the agent splits a compound `<model>-<level>` name across `model` and
-/// `thought_level` (as `agy acp` does for `gemini-4-neon-xhigh`), both are set in turn; if the
-/// target model doesn't take that level, the previous model is restored before returning None.
-fn set_model(ag: &Agent, id: &str, options: Value, model: &str) -> Result<Option<Value>> {
-    let options = listed_again(ag, id, options);
-    if let Some(config_id) = offered_option(&options, "model", model) {
-        return Ok(Some(set_config(ag, id, options, &config_id, model)?));
-    }
-    let Some((base, level)) = model.rsplit_once('-') else { return Ok(None) };
-    let Some(config_id) = offered_option(&options, "model", base) else { return Ok(None) };
-    let prev = current_option(&options, "model");
-    let changed = prev.as_deref() != Some(base);
-    let next = if changed { set_config(ag, id, options, &config_id, base)? } else { options };
-    if let Some(level_id) = offered_option(&next, "thought_level", level) {
-        return Ok(Some(set_config(ag, id, next, &level_id, level)?));
-    }
-    if changed {
-        if let Some(was) = prev.as_deref() {
-            let _ = set_config(ag, id, next, &config_id, was);
-        }
-    }
-    Ok(None)
-}
-
-/// Sets session `id`'s config option `config_id` to `value`. Returns its options as the agent
-/// lists them after, or as they were (`options`) when its answer doesn't list them.
-fn set_config(ag: &Agent, id: &str, options: Value, config_id: &str, value: &str) -> Result<Value> {
-    let got = ag.request("session/set_config_option", json!({ "sessionId": id, "configId": config_id, "value": value }), Some(REQUEST_TIMEOUT))?;
-    Ok(got.get("configOptions").cloned().unwrap_or(options))
-}
-
-/// How a model or effort switch on a hosted session went (`switch`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Switched {
-    /// Applied to the agent right away (between turns).
-    Now,
-    /// Queued while a turn runs; applied as soon as it ends, before any queued prompt.
-    Queued,
-    /// Already on that model or effort (cancelling any queued switch).
-    Unchanged,
-}
-
-/// Whether `options` can be switched to `model` directly or by splitting a compound
-/// `<model>-<level>` name (as `set_model` does). When `base` differs from the current model,
-/// its available `thought_level` values aren't known until `model` switches, so `set_model`
-/// verifies the level when applied. Options listing no model can't say (`listed_again`).
-fn can_set_model(options: &Value, model: &str) -> bool {
-    if lists_no_model(options) || offered_option(options, "model", model).is_some() {
-        return true;
-    }
-    let Some((base, level)) = model.rsplit_once('-') else { return false };
-    if offered_option(options, "model", base).is_none() {
-        return false;
-    }
-    if current_option(options, "model").as_deref() == Some(base) {
-        return offered_option(options, "thought_level", level).is_some();
-    }
-    true
-}
-
-/// The model `options` currently reports, combined with `thought_level` for harnesses without a
-/// separate effort picker (like Antigravity's `gemini-4-neon-high`).
-fn active_model(options: &Value, harness: Harness) -> Option<String> {
-    let model = current_option(options, "model")?;
-    if crate::harness::adapter(harness).efforts().is_empty() {
-        let effort = current_option(options, "thought_level").filter(|e| e != "default");
-        Some(match effort {
-            Some(e) if !model.ends_with(&format!("-{e}")) => format!("{model}-{e}"),
-            _ => model,
-        })
-    } else {
-        Some(model)
-    }
-}
-
-/// Switches a session Codealong runs to a model or an effort level (`send::switch_model`,
-/// `switch_effort`). Between turns the agent switches at once; while a turn runs (including
-/// while it waits on a permission), the switch is queued on the session and applied as soon as
-/// that turn ends, before any queued prompt starts its turn.
-pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) -> Result<Switched> {
-    in_app()?;
-    let harness = Harness::from_config(&a.harness);
-    let queued = {
-        let mut st = state();
-        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-        if h.deleting {
-            bail!("It's being archived.");
-        }
-        if h.running {
-            let result = match to {
-                Switch::Model(value) => {
-                    if h.options.is_array() && !can_set_model(&h.options, value) {
-                        bail!("{}'s agent doesn't offer {value}.", a.name);
-                    }
-                    if active_model(&h.options, harness).as_deref() == Some(value) {
-                        h.pending_model = None;
-                        Switched::Unchanged
-                    } else {
-                        h.pending_model = Some(value.to_string());
-                        Switched::Queued
-                    }
-                }
-                Switch::Effort(value) => {
-                    if h.options.is_array() && h.pending_model.is_none() && offered_option(&h.options, "thought_level", value).is_none() {
-                        bail!("{}'s agent doesn't offer {value}.", a.name);
-                    }
-                    if h.pending_model.is_none() && current_option(&h.options, "thought_level").as_deref() == Some(value) {
-                        h.pending_effort = None;
-                        Switched::Unchanged
-                    } else {
-                        h.pending_effort = Some(value.to_string());
-                        Switched::Queued
-                    }
-                }
-            };
-            Some(result)
-        } else {
-            None
-        }
-    };
-    if let Some(result) = queued {
-        notify(Change::Board);
-        return Ok(result);
-    }
-    match to {
-        Switch::Model(value) => {
-            let (ag, id, options) = ready_options(a, key, fallback)?;
-            let Some(options) = set_model(&ag, &id, options, value)? else {
-                bail!("{}'s agent doesn't offer {value}.", a.name);
-            };
-            set(key, |h| (h.options, h.no_model) = (options, None));
-            notify(Change::Board);
-            Ok(Switched::Now)
-        }
-        Switch::Effort(value) => {
-            set_option(a, key, "thought_level", value, fallback)?;
-            Ok(Switched::Now)
-        }
-    }
-}
-
-/// Switches a session Codealong runs to another of the modes its agent offers
-/// (`send::switch_mode`): its config option in the category `mode`, which claude-agent-acp
-/// passes on to its `claude` at once, mid-turn too, as Shift+Tab does in a terminal. Returns the
-/// mode it's in now, as its agent says: claude-agent-acp offers Auto to a model that doesn't take
-/// it, and puts the session in Accept edits instead.
-pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path>) -> Result<String> {
-    set_option(a, key, "mode", mode, fallback)?;
-    let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or_default();
-    Ok(current_option(&options, "mode").unwrap_or_else(|| mode.to_string()))
-}
-
-/// Picks session `key` up in the account's process when needed and returns its agent, id and
-/// current config options.
-fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(Arc<Agent>, String, Value)> {
-    in_app()?;
-    let (id, cwd, loaded) = {
-        let mut guard = state();
-        let st = &mut *guard;
-        let is_alive = alive(st, &a.name);
-        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-        if h.deleting { bail!("It's being archived."); }
-        let loaded = h.loaded && is_alive;
-        if !loaded { a.ensure_on()?; h.loading += 1; }
-        (h.id.clone(), h.cwd.clone(), loaded)
-    };
-    let _loading = (!loaded).then(|| Loading(key));
-    let ag = agent(a)?;
-    if !loaded { load(&ag, key, &id, &resume_cwd(&cwd, fallback)?)?; }
-    let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or_default();
-    Ok((ag, id, options))
-}
-
-/// Sets a session's config option in `category` to `value`, one its agent offers, picking the
-/// session up in the account's process first when that's new since.
-fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: Option<&Path>) -> Result<()> {
-    let (ag, id, options) = ready_options(a, key, fallback)?;
-    let Some(config_id) = offered_option(&options, category, value) else {
-        bail!("{}'s agent doesn't offer {value}.", a.name);
-    };
-    let options = set_config(&ag, &id, options, &config_id, value)?;
-    set(key, |h| h.options = options);
-    notify(Change::Board);
-    Ok(())
-}
-
 /// Forks session `id` into a new one Codealong runs (`session/fork`): a copy of its
 /// conversation that goes on in `cwd`, on `prompt` when there's one. Returns the copy's key.
 /// With `through`, the copy goes only as far as that message of the agent's, and everything after
@@ -1186,42 +989,6 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
 /// id it doesn't find.
 fn fork_point(message: &str) -> Value {
     json!({ "jetbrains": { "air": { "fork": { "version": 1, "messageId": message } } } })
-}
-
-/// The id of a session's config option in `category` (ACP's `model`, `thought_level`) when it
-/// offers `value`.
-fn offered_option(options: &Value, category: &str, value: &str) -> Option<String> {
-    let o = options.as_array()?.iter().find(|o| o.get("category").and_then(Value::as_str) == Some(category))?;
-    let id = o.get("id")?.as_str()?.to_string();
-    o.get("options")?.as_array()?.iter().any(|x| x.get("value").and_then(Value::as_str) == Some(value)).then_some(id)
-}
-
-/// The modes a session's agent offers (its config option in the category `mode`), in its order,
-/// each named as its harness names it, or in the agent's own words where the harness doesn't
-/// know it, and with its id for a switch.
-fn modes_offered(options: &Value, harness: Harness) -> Vec<SessionMode> {
-    let Some(o) = options.as_array().and_then(|os| os.iter().find(|o| o.get("category").and_then(Value::as_str) == Some("mode"))) else { return Vec::new() };
-    let adapter = crate::harness::adapter(harness);
-    let said = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    o.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(|v| {
-        let id = v.get("value")?.as_str()?;
-        let named = adapter.mode(id).unwrap_or_else(|| SessionMode::new(ModeKind::Other, &said(v, "name"), &said(v, "description")));
-        Some(named.with_id(id))
-    }).collect()
-}
-
-/// A session's config options with the one in `category` set to `value`; None when it has none.
-fn with_current(options: &Value, category: &str, value: &str) -> Option<Value> {
-    let mut options = options.clone();
-    let o = options.as_array_mut()?.iter_mut().find(|o| o.get("category").and_then(Value::as_str) == Some(category))?;
-    o["currentValue"] = json!(value);
-    Some(options)
-}
-
-/// The value a session's config option in `category` is set to (`currentValue`).
-fn current_option(options: &Value, category: &str) -> Option<String> {
-    let o = options.as_array()?.iter().find(|o| o.get("category").and_then(Value::as_str) == Some(category))?;
-    o.get("currentValue")?.as_str().filter(|v| !v.is_empty()).map(String::from)
 }
 
 /// Whether `pid` is a process one of the adapters started: claude-agent-acp runs a `claude` for
@@ -1467,40 +1234,6 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>, Opti
     }
     drop(st);
     notify(Change::Board);
-}
-
-/// Applies one batch of queued model/effort switches for `key` while `h.running` is still true,
-/// updating `h.options` and clearing only the entries that haven't been superseded meanwhile.
-/// Returns a note when a queued switch failed.
-fn apply_queued_switch(ag: &Agent, key: &str, id: &str, model: Option<String>, effort: Option<String>, mut options: Value) -> Option<String> {
-    let mut failed = Vec::new();
-    if let Some(m) = model.as_deref() {
-        match set_model(ag, id, options.clone(), m) {
-            Ok(Some(next)) => options = next,
-            Ok(None) => failed.push(format!("its agent doesn't offer {m}")),
-            Err(e) => failed.push(format!("{e:#}")),
-        }
-    }
-    if let Some(e) = effort.as_deref() {
-        if let Some(config_id) = offered_option(&options, "thought_level", e) {
-            match set_config(ag, id, options.clone(), &config_id, e) {
-                Ok(next) => options = next,
-                Err(e) => failed.push(format!("{e:#}")),
-            }
-        } else {
-            failed.push(format!("its agent doesn't offer {e} effort"));
-        }
-    }
-    set(key, |h| {
-        (h.options, h.no_model) = (options, h.no_model.take().filter(|_| !failed.is_empty()));
-        if h.pending_model.as_deref() == model.as_deref() {
-            h.pending_model = None;
-        }
-        if h.pending_effort.as_deref() == effort.as_deref() {
-            h.pending_effort = None;
-        }
-    });
-    (!failed.is_empty()).then(|| format!("Queued switch failed: {}.", failed.join("; ")))
 }
 
 /// Runs a turn `begin` marked on a thread of its own, then any queued model/effort switches and
