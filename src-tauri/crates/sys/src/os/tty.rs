@@ -49,6 +49,15 @@ pub fn login_shell() -> Option<String> {
     None
 }
 
+/// The login shell from the user database when its binary exists on disk, else `/bin/zsh`.
+pub fn resolved_login_shell() -> String {
+    resolve_shell(login_shell(), |p| p.is_file())
+}
+
+fn resolve_shell(raw: Option<String>, is_file: impl Fn(&Path) -> bool) -> String {
+    raw.filter(|s| is_file(Path::new(s))).unwrap_or_else(|| "/bin/zsh".to_string())
+}
+
 /// Your home folder as the user database has it, whatever `$HOME` says: the one a throwaway home
 /// (a test's, a script's) isn't (dirs.rs `home_is_yours`).
 #[cfg(unix)]
@@ -176,4 +185,16 @@ pub fn read_stdin(buf: &mut [u8]) -> std::io::Result<usize> {
 pub fn read_stdin(buf: &mut [u8]) -> std::io::Result<usize> {
     use std::io::Read;
     std::io::stdin().read(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_shell_keeps_existing_binary_and_falls_back_to_zsh() {
+        assert_eq!(resolve_shell(Some("/opt/homebrew/bin/fish".into()), |p| p == Path::new("/opt/homebrew/bin/fish")), "/opt/homebrew/bin/fish");
+        assert_eq!(resolve_shell(Some("/nonexistent/shell".into()), |_| false), "/bin/zsh");
+        assert_eq!(resolve_shell(None, |_| true), "/bin/zsh");
+    }
 }

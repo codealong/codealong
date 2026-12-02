@@ -28,13 +28,12 @@ const _CHECKOUT: Option<&str> = option_env!("CODEALONG_CHECKOUT");
 
 pub mod runner;
 #[cfg(test)]
+#[path = "../../sys/src/fixtures.rs"]
 mod fixtures;
 
 use codealong_sys::{os, procs, store, util, APP_VERSION};
 
-pub(crate) fn login_shell() -> String {
-    os::tty::login_shell().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/zsh".to_string())
-}
+pub(crate) use os::tty::resolved_login_shell as login_shell;
 
 use codealong_vt::queries;
 pub use codealong_vt::screen;
@@ -2318,5 +2317,17 @@ mod tests {
         assert!(dirty_tail);
         assert_eq!(std::fs::read_to_string(dir_tail.join("output")).unwrap(), "drained-tail\r\n");
         assert!(screen_tail.text().contains("drained-tail"));
+    }
+
+    #[test]
+    fn scratch_folder_is_removed_when_dropped() {
+        let path = {
+            let dir = crate::fixtures::scratch("drop-check");
+            let file = dir.join("marker");
+            std::fs::write(&file, "x").unwrap();
+            assert!(file.is_file());
+            dir.to_path_buf()
+        };
+        assert!(!path.exists(), "scratch folder must be cleaned up on drop");
     }
 }
