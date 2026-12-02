@@ -16,13 +16,15 @@ paths:
 
 How Codealong asks GitHub through `gh` and what GitHub's answers mean, moved from CLAUDE.md's
 Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name is under
-`src-tauri/src/`.
+`src-tauri/crates/engine/src/`; `github/…` is under `src-tauri/crates/github/src/` (the engine's
+`github.rs` is a thin facade wiring `harness::author_of_line`).
 
-- What's asked of `gh`, and how: `github.rs` (module header, `OPEN_QUERY`, `DONE_QUERY`,
-  `REQUESTED_QUERY`, `PAGE`, `asker_of`, `detail`, `approve`) and `board/prs.rs` (`polled_slugs`).
+- What's asked of `gh`, and how: `github/lib.rs` (module header, `OPEN_QUERY`, `DONE_QUERY`,
+  `REQUESTED_QUERY`, `PAGE`, `asker_of`), `github/detail.rs` (`detail`), `github/reviews.rs`
+  (`review`), and `board/prs.rs` (`polled_slugs`).
 - GraphQL points (5,000 an hour, charged for the connections a query could return) and how a
   poll glances first and reads in full only what changed, keeping answers in
-  `~/Library/Caches/Codealong/github`: `github.rs` ("Asking only for what changed",
+  `~/Library/Caches/Codealong/github`: `github/poll.rs` ("Asking only for what changed",
   `GLANCE_FIELDS`, `stands`, `busy`, `Points`). The points are shared with everything else that
   uses `gh` (you, the agents, your other Macs). A query costs the connections it could return
   over a hundred, at least 1, whatever comes back (the review search 2); `rateLimit { cost
@@ -31,22 +33,22 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   within the hour (`BUSY_FOR_MS`): checks pending longer are waiting on someone, or stuck.
 - When GitHub is asked, how long it's left alone after a refusal for want of points, and what
   `gh` failing is called: `ghpoll.rs` (`EVERY`, `ASKED_LATELY`, `HOLD`, `Schedule`,
-  `Event::PollEnded`) and `github.rs` (`Failure`, `RESERVE`).
+  `Event::PollEnded`), `github/lib.rs` (`Failure`), and `github/poll.rs` (`RESERVE`).
 - `gh api graphql` exits 1 when any part of a query failed (a repo you can't see is `null` under
-  its alias, with a `NOT_FOUND` error) and still prints the rest: `github.rs` (`glance_some`).
+  its alias, with a `NOT_FOUND` error) and still prints the rest: `github/poll.rs` (`glance_some`).
   A PR number a repo doesn't have is `{"pullRequest": null}` under its alias, `NOT_FOUND` too.
   `gh api rate_limit` isn't to go by: it disagreed with the queries' own `rateLimit`, a second
   counter that one query in ten lands on.
 - PRs sessions worked on in repos whose PRs aren't read are read by their numbers, one alias each
   (`repository(owner:, name:) { pullRequest(number:) { ...pr mergeStateStatus ...asked } }`):
-  `github.rs` ("The PRs sessions made…", `made_query`, `fetch_made_text`), `ghpoll.rs`
+  `github/lib.rs` ("The PRs sessions made…", `made_query`, `fetch_made_text`), `ghpoll.rs`
   (`made_to_read`). 26 of them in one query, 24 there to see, cost 2 points and took 7.9 s; the
   same as a glance (`number state updatedAt headRefOid isDraft reviewDecision statusCheckRollup {
   state }`), 1 point and 2.6 s (2026-11-03), so they have none and are read again on a timer.
 - Whether a worktree's HEAD is the last commit of a PR that merged, for removing it with its
   commits on no remote (GitHub deletes a merged PR's branch): `object(oid:) { ... on Commit {
   associatedPullRequests(first: 5) { nodes { number merged headRefOid } } } }`, a repo's commits as
-  aliases of one query (`github.rs` "Whether a commit is the last of a PR that merged",
+  aliases of one query (`github/lib.rs` "Whether a commit is the last of a PR that merged",
   `merged_heads`; `ghpoll.rs` `Heads`). It still ties a commit to its squash-merged PR after the
   branch is deleted, and a PR's `headRefOid` is the commit it merged at: over 31 worktrees' HEADs
   in one repo, the 27 whose PR had merged were each their PR's `headRefOid` exactly, a commit
@@ -61,18 +63,18 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   file of 474 lines before and 447 after, matching its +14 −41): `prdiff_reads_github`, an
   ignored test.
 - REST `repos/<owner>/<name>` answers to a repo's old names with the repo as it is now:
-  `github.rs` (`current_slug`), `ghpoll.rs` (`Names`), and the lane's `repo_slug_now`
+  `github/lib.rs` (`current_slug`), `ghpoll.rs` (`Names`), and the lane's `repo_slug_now`
   (`src-tauri/peer/src/model.rs`), which other devices line a checkout with an old remote up
   by (`peers.rs`).
 - What a conversation about a PR is handed to read (it can ask `gh` for little or nothing
-  itself; Claude Code's only its lookups, `claude/side.rs` `PR_LOOKUPS`): `github.rs`
+  itself; Claude Code's only its lookups, `claude/side.rs` `PR_LOOKUPS`): `github/detail.rs`
   (`for_reading`, `reading_md`), `side.rs` (`pr_recipe`, `reading_dir`). `gh pr diff` is REST and
   costs no GraphQL points; it gave a 985 KB diff for 87 files whose `pulls/<n>/files` patches came
   to 290 KB, GitHub leaving out the patches of its largest files there (2026-10-07).
-- What `mergeStateStatus` says: `src-tauri/peer/src/model.rs` (`Merge`) and `github.rs`
+- What `mergeStateStatus` says: `src-tauri/peer/src/model.rs` (`Merge`) and `github/lib.rs`
   (`merge_of`). It needs no preview header, and a PR approved with passing checks can still be
   `DIRTY`.
-- Merging, as GitHub's merge box does: `prmerge.rs` (module header, `QUERY`, `Op`). The box's
+- Merging, as GitHub's merge box does: `github/prmerge.rs` (module header, `QUERY`, `Op`). The box's
   defaults are GitHub's own: `viewerMergeHeadlineText`/`viewerMergeBodyText(mergeType:)` give the
   title and message GitHub would write for a merge commit or a squash with the repo's settings
   applied (`Add teams (#7)`, `Merge pull request #7 from ana/teams`; empty for a rebase),
@@ -90,7 +92,7 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   PRs that wait on your review lists only open ones, so one it found stays in it, merged, until
   GitHub is asked again.
 - Automatic reviews (autoreview.rs) never submit a review unless `[reviews] submit` says to
-  submit the agent's verdict (`Job::Submit`, through `github.rs` `review_with`, which submits your
+  submit the agent's verdict (`Job::Submit`, through `github/reviews.rs` `review_with`, which submits your
   draft with it; not run for real): any review you submit, a comment one too, takes you off the
   PR's requested reviewers, and the review is otherwise still yours to give. Commits after the
   round's commit, while `viewerLatestReview` is still that comment or request for changes, bring
@@ -100,7 +102,7 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   words go before the agent's from the box. Not the review's commit either: a draft begun on an
   earlier commit keeps it. Only in repos whose PRs are read, or for a PR read by its number (one a
   session is linked to: `board::read_now`): the search (`review-requested:@me`) never lists it. By
-  default they go into a pending review on your account (`github.rs` `draft_review`,
+  default they go into a pending review on your account (`github/reviews.rs` `draft_review`,
   `add_to_draft`, `pending_review`): GraphQL `addPullRequestReview` with no `event` leaves it
   `PENDING`, which only its author sees, its `threads` each a `path`, a `line` in the file's new
   version and `side: RIGHT`. GitHub keeps one pending review per person and PR, found under
@@ -125,7 +127,7 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   posted (from another Mac, or before a restart) is found among the PR's comments and not
   posted twice. A drafted one's mark line names its round after that (`autoreview::draft_mark`),
   so a second review of a commit, asked for by hand, goes into the draft beside the first.
-- Your draft review, read for a PR's Review tab, and submitting it: `github.rs` (`DRAFT_QUERY`,
+- Your draft review, read for a PR's Review tab, and submitting it: `github/reviews.rs` (`DRAFT_QUERY`,
   `your_review`, `review`, `edit_draft`). The query asks the pending review's
   `comments(first: 100) { totalCount nodes { id path line outdated body } }` and the PR's
   `viewerLatestReview { state body submittedAt url }`, which was `null` before any review of
@@ -203,7 +205,7 @@ Harness facts (from GitHub's answers on this Mac, 2026-10-01). A bare file name 
   (2026-11-20, from GitHub's documentation and from two pull requests made to try it, #5 and
   #6, each with a unit test that always fails so that neither could land):
   - A place in the queue is asked for one commit: `enqueuePullRequest(pullRequestId,
-    expectedHeadOid)`, as `prmerge.rs` asks too; asked for a commit the branch isn't at,
+    expectedHeadOid)`, as `github/prmerge.rs` asks too; asked for a commit the branch isn't at,
     GitHub answers `UNPROCESSABLE`, "expected head oid does not match". It goes from `QUEUED`
     to `AWAITING_CHECKS` within half a minute. "Merge when ready" is something else, a
     standing request (`autoMergeRequest`) that GitHub offers on a queue's branch even with the
