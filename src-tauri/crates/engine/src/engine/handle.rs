@@ -23,9 +23,8 @@ pub struct Archived {
 #[derive(Clone)]
 pub struct Handle {
     pub(super) tx: Sender<Msg>,
-    pub(super) board: Arc<RwLock<Arc<Board>>>,
-    /// On-demand archived session index (`archived.rs`).
-    pub(super) archived: Arc<RwLock<Arc<crate::archived::ArchivedIndex>>>,
+    /// Single atomic `(Board, ArchivedIndex)` snapshot updated together on every publish.
+    pub(super) published: Arc<RwLock<Published>>,
     /// The app's engine's `Engine::terminal_use`.
     pub(super) terminal_use: Option<Arc<Mutex<crate::stale::Uses>>>,
     /// In-memory test handle (`for_tests_archiving`): skips disk/config side effects in archive
@@ -39,7 +38,48 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests() -> Handle {
         let (tx, _) = channel();
-        Handle { tx, board: Arc::new(RwLock::new(Arc::default())), archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: false }
+        Handle { tx, published: Arc::default(), terminal_use: None, in_memory: false }
+    }
+
+    /// A handle on a published board whose archived sessions have been extracted into
+    /// `ArchivedIndex` (matching production `Engine::publish`, unlike `Handle::over`). Handles
+    /// `Msg::SetArchived` atomically so archive/unarchive tests observe real extraction.
+    #[cfg(test)]
+    pub fn for_tests_extracted(mut board: Board) -> Handle {
+        let (tx, rx) = channel();
+        let archived = Arc::new(crate::archived::ArchivedIndex::extract(&mut board));
+        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived }));
+        let p = published.clone();
+        std::thread::spawn(move || {
+            for msg in rx {
+                if let Msg::SetArchived(keys, on, _, reply) = msg {
+                    if let Ok(mut guard) = p.write() {
+                        let mut full = (*guard.board).clone();
+                        for (lane, s) in guard.archived.iter() {
+                            if let Some(target) = full.lanes.iter_mut().find(|l| l.id == lane.id) {
+                                target.sessions.push(s.clone());
+                            } else {
+                                let mut added = lane.clone();
+                                added.sessions = vec![s.clone()];
+                                full.lanes.push(added);
+                            }
+                        }
+                        for lane in &mut full.lanes {
+                            for s in &mut lane.sessions {
+                                if keys.iter().any(|k| k == &s.key) {
+                                    s.archived = on;
+                                }
+                            }
+                        }
+                        let next_archived = Arc::new(crate::archived::ArchivedIndex::extract(&mut full));
+                        guard.board = Arc::new(full);
+                        guard.archived = next_archived;
+                    }
+                    let _ = reply.send(1);
+                }
+            }
+        });
+        Handle { tx, published, terminal_use: None, in_memory: true }
     }
 
     /// A handle wired to an in-memory `Engine` for tests that inspect how `Handle::went`
@@ -47,9 +87,9 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests_engine() -> (Handle, Box<dyn FnMut() -> Board>) {
         let (tx, rx) = channel();
-        let board = Arc::new(RwLock::new(Arc::default()));
-        let mut engine = Engine::new(Box::new(|_| {}), tx.clone(), board.clone());
-        let handle = Handle { tx, board, archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: true };
+        let published: Arc<RwLock<Published>> = Arc::default();
+        let mut engine = Engine::new(Box::new(|_| {}), tx.clone(), published.clone());
+        let handle = Handle { tx, published, terminal_use: None, in_memory: true };
         let next_board = Box::new(move || {
             while let Ok(msg) = rx.try_recv() {
                 if let Msg::Went(what, why) = msg {
@@ -69,15 +109,18 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests_archiving(board: Board) -> (Handle, Arc<Mutex<Vec<(String, bool)>>>) {
         let (tx, rx) = channel();
-        let board = Arc::new(RwLock::new(Arc::new(board)));
+        let published = Arc::new(RwLock::new(Published {
+            archived: Arc::new(crate::archived::ArchivedIndex::from_board(&board)),
+            board: Arc::new(board),
+        }));
         let archived: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
-        let (b, log) = (board.clone(), archived.clone());
+        let (p, log) = (published.clone(), archived.clone());
         std::thread::spawn(move || {
             for msg in rx {
                 match msg {
                     Msg::SetArchived(keys, on, _, reply) => {
-                        if let Ok(mut guard) = b.write() {
-                            let board = Arc::make_mut(&mut *guard);
+                        if let Ok(mut guard) = p.write() {
+                            let board = Arc::make_mut(&mut guard.board);
                             for key in &keys {
                                 for lane in &mut board.lanes {
                                     for s in &mut lane.sessions {
@@ -94,6 +137,7 @@ impl Handle {
                                     }
                                 }
                             }
+                            guard.archived = Arc::new(crate::archived::ArchivedIndex::from_board(board));
                         }
                         if let Ok(mut guard) = log.lock() {
                             for key in keys {
@@ -103,8 +147,8 @@ impl Handle {
                         let _ = reply.send(0);
                     }
                     Msg::HandOver { from, reply, .. } => {
-                        if let Ok(mut guard) = b.write() {
-                            let board = Arc::make_mut(&mut *guard);
+                        if let Ok(mut guard) = p.write() {
+                            let board = Arc::make_mut(&mut guard.board);
                             for lane in &mut board.lanes {
                                 for s in &mut lane.sessions {
                                     if s.key == from {
@@ -117,6 +161,7 @@ impl Handle {
                                     pr.primary = None;
                                 }
                             }
+                            guard.archived = Arc::new(crate::archived::ArchivedIndex::from_board(board));
                         }
                         if let Ok(mut guard) = log.lock() {
                             guard.push((from, true));
@@ -127,7 +172,7 @@ impl Handle {
                 }
             }
         });
-        (Handle { tx, board, archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: true }, archived)
+        (Handle { tx, published, terminal_use: None, in_memory: true }, archived)
     }
 
     /// A handle on `board` for tests that observe `Msg::Hosted` refreshes (running `on_hosted` to
@@ -135,16 +180,21 @@ impl Handle {
     #[cfg(test)]
     pub fn for_tests_refreshing(board: Board, on_hosted: impl Fn() -> Board + Send + 'static) -> (Handle, Arc<Mutex<Vec<(String, bool)>>>) {
         let (tx, rx) = channel();
-        let board = Arc::new(RwLock::new(Arc::new(board)));
+        let published = Arc::new(RwLock::new(Published {
+            archived: Arc::new(crate::archived::ArchivedIndex::from_board(&board)),
+            board: Arc::new(board),
+        }));
         let talking: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
-        let (b, log) = (board.clone(), talking.clone());
+        let (p, log) = (published.clone(), talking.clone());
         std::thread::spawn(move || {
             for msg in rx {
                 match msg {
                     Msg::Hosted => {
-                        let next = Arc::new(on_hosted());
-                        if let Ok(mut guard) = b.write() {
-                            *guard = next;
+                        let next = on_hosted();
+                        let archived = Arc::new(crate::archived::ArchivedIndex::from_board(&next));
+                        if let Ok(mut guard) = p.write() {
+                            guard.board = Arc::new(next);
+                            guard.archived = archived;
                         }
                     }
                     Msg::Talking(key, yours) => {
@@ -156,7 +206,7 @@ impl Handle {
                 }
             }
         });
-        (Handle { tx, board, archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: true }, talking)
+        (Handle { tx, published, terminal_use: None, in_memory: true }, talking)
     }
 
     /// A handle on a board read once (`snapshot`, `light_snapshot`), with no engine behind it,
@@ -166,32 +216,42 @@ impl Handle {
     pub fn over(board: Board) -> Handle {
         let (tx, rx) = channel();
         std::thread::spawn(move || for _ in rx {});
-        let archived = Arc::new(RwLock::new(Arc::new(crate::archived::ArchivedIndex::from_board(&board))));
+        let archived = Arc::new(crate::archived::ArchivedIndex::from_board(&board));
+        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived }));
         Handle {
             tx,
-            board: Arc::new(RwLock::new(Arc::new(board))),
-            archived,
+            published,
             terminal_use: None,
             #[cfg(test)]
             in_memory: false,
         }
     }
 
+    /// Returns one consistent `(Board, ArchivedIndex)` generation published atomically together.
+    pub fn snapshot(&self) -> (Arc<Board>, Arc<crate::archived::ArchivedIndex>) {
+        self.published
+            .read()
+            .map(|p| (Arc::clone(&p.board), Arc::clone(&p.archived)))
+            .unwrap_or_default()
+    }
+
     pub fn board(&self) -> Arc<Board> {
-        self.board.read().map(|b| Arc::clone(&b)).unwrap_or_default()
+        self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default()
     }
 
     /// Snapshot of the on-demand archived session index (`archived.rs`).
     pub fn archived(&self) -> Arc<crate::archived::ArchivedIndex> {
-        self.archived.read().map(|a| Arc::clone(&a)).unwrap_or_default()
+        self.published.read().map(|p| Arc::clone(&p.archived)).unwrap_or_default()
     }
 
-    /// Looks up a session on the live board first, falling back to the on-demand archived index.
+    /// Looks up a session on the live board first, falling back to the on-demand archived index
+    /// from the same published snapshot generation.
     pub fn find_session(&self, key: &str) -> Option<(Lane, Session)> {
-        if let Some((l, s)) = self.board().session(key) {
+        let (board, archived) = self.snapshot();
+        if let Some((l, s)) = board.session(key) {
             return Some((l.clone(), s.clone()));
         }
-        self.archived().get(key).map(|(l, s)| (l.clone(), s.clone()))
+        archived.get(key).map(|(l, s)| (l.clone(), s.clone()))
     }
 
     /// When each terminal tab was last used, as the engine's looks saw it, for Close stale
@@ -590,8 +650,7 @@ impl Handle {
     pub fn rename(&self, key: &str, name: &str) -> Result<Option<i64>> {
         let name = harness::session_name(name)?;
         let cfg = config::current()?;
-        let board = self.board();
-        let archived = self.archived();
+        let (board, archived) = self.snapshot();
         let (session, account) = harness::find_with(&board, &archived, &cfg, key).map(|(s, a)| (s.clone(), a.into_owned()))?;
         let changed = harness::adapter(session.harness).rename(&harness::Ctx { account: &account }, &session, &name)?;
         let (tx, rx) = channel();
@@ -714,10 +773,10 @@ impl Handle {
         config::take_suggestions(slug, &offers)
     }
 
-    /// Opens a lane's target where it lives (`open_here`), marking its session seen.
+    /// Opens a lane's target where it lives (`open_here_with`), marking its session seen.
     pub fn open(&self, lane_id: &str, target_id: &str) -> Result<()> {
-        let board = self.board.read().map(|b| Arc::clone(&b)).map_err(|_| anyhow!("board unavailable"))?;
-        if let Some(key) = open_here(&board, lane_id, target_id)? {
+        let (board, archived) = self.snapshot();
+        if let Some(key) = open_here_with(&board, Some(&archived), lane_id, target_id)? {
             self.mark_seen(vec![key]);
         }
         Ok(())

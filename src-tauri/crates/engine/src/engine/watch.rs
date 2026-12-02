@@ -503,7 +503,7 @@ mod tests {
         std::fs::create_dir_all(&admin).unwrap();
         std::fs::create_dir_all(&wt).unwrap();
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let checkout = repos::Checkout { root: root.clone(), git_dir: git_dir.clone(), name: "repo".into(), identity: None, github: None, github_owners: Vec::new() };
         engine.checkouts = vec![("P".into(), checkout)];
         engine.gitdir_to_lane.insert(admin.clone(), wt.clone());
@@ -532,7 +532,7 @@ mod tests {
     fn dropped_events_run_git_in_the_folders_worktrees_now_and_then() {
         use super::*;
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         // No worker takes the jobs: each run stays running, to be counted.
         let (jobs, _held) = channel::<GitJob>();
         engine.git_jobs = jobs;
@@ -568,7 +568,7 @@ mod tests {
     fn a_worktree_gone_while_events_were_dropped_has_the_repos_read_again() {
         use super::*;
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let gone = PathBuf::from("/nowhere/codealong-gone-worktree");
         engine.seeds = vec![LaneSeed { origin: Origin::Main, ..folder_seed(gone.clone(), "P", "repo", false) }];
         let rest = engine.on_dropped(vec![gone.clone()]);

@@ -109,41 +109,65 @@ async fn open_target(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, lan
     blocking(move || open_and_bring(&app, &mirror.board(), &lane_id, &target_id)).await?
 }
 
-/// Opens a target where it lives (`engine::open_here`) and has the server mark the session it
-/// opened seen. It's opened here, by the app you clicked in, which macOS lets bring what it opens
-/// forward, and the app it landed in is asked to come forward too: the terminals Codealong scripts
-/// bring themselves forward; Rex, driven through its command, can't.
+/// Fetches a single archived session entry on demand from the server when a key is not present
+/// in the app's live `Mirror` (must run off the main thread, e.g. inside `blocking`).
+fn archived_entry(key: &str) -> Option<codealong_engine::archived::ArchivedEntry> {
+    let query = codealong_engine::archived::ArchivedQuery { keys: Some(vec![key.to_string()]), ..Default::default() };
+    let page: codealong_engine::archived::ArchivedPage = view::call_as("archived_sessions", serde_json::json!({ "query": query })).ok()?;
+    page.items.into_iter().next()
+}
+
+/// Opens a target where it lives (`engine::open_here_with`) and has the server mark the session
+/// it opened seen. Resolves archived session keys on demand from the server when they aren't on
+/// the live mirror board. It's opened here, by the app you clicked in, which macOS lets bring what
+/// it opens forward, and the app it landed in is asked to come forward too: the terminals
+/// Codealong scripts bring themselves forward; Rex, driven through its command, can't.
 fn open_and_bring(app: &tauri::AppHandle, board: &model::Board, lane_id: &str, target_id: &str) -> Result<(), String> {
     if peerfeed::split_remote(lane_id).is_some() {
         return Err("That's on another device: it opens there, and its sessions show in their panel here.".into());
     }
+    let archived = target_id
+        .strip_prefix("s|")
+        .and_then(|t| t.rsplit_once('|'))
+        .map(|(key, _)| key)
+        .filter(|key| board.lanes.iter().find(|l| l.id == lane_id).and_then(|l| l.sessions.iter().find(|s| s.key == *key)).is_none())
+        .and_then(archived_entry)
+        .map(codealong_engine::archived::ArchivedIndex::from_entry);
     let from = flash::pointer();
-    if let Some(key) = engine::open_here(board, lane_id, target_id).map_err(words)? {
+    if let Some(key) = engine::open_here_with(board, archived.as_ref(), lane_id, target_id).map_err(words)? {
         if let Err(e) = view::call("mark_seen", serde_json::json!({ "keys": [key] })) {
             eprintln!("Couldn't mark {key} seen: {e}");
         }
     }
-    if let Some(bundle) = target_app(board, lane_id, target_id) {
+    if let Some(bundle) = target_app(board, archived.as_ref(), lane_id, target_id) {
         front::bring_forward(app, bundle);
     }
-    flash_focused(app, board, lane_id, target_id, from);
+    flash_focused(app, board, archived.as_ref(), lane_id, target_id, from);
     Ok(())
 }
 
 /// After a session's terminal came forward, shows where when it's on another screen (flash.rs).
-fn flash_focused(app: &tauri::AppHandle, board: &model::Board, lane_id: &str, target_id: &str, from: Option<(f64, f64)>) {
+fn flash_focused(app: &tauri::AppHandle, board: &model::Board, archived: Option<&codealong_engine::archived::ArchivedIndex>, lane_id: &str, target_id: &str, from: Option<(f64, f64)>) {
     if !target_id.ends_with("|focus") {
         return;
     }
-    if let Some(bundle) = target_app(board, lane_id, target_id) {
+    if let Some(bundle) = target_app(board, archived, lane_id, target_id) {
         flash::after_focus(app, from, bundle);
     }
 }
 
 /// The app an open target lands in (`bar::target_app`): for a session's terminal, the app its
 /// process runs under, whichever terminal config.toml names.
-fn target_app(board: &model::Board, lane_id: &str, target_id: &str) -> Option<&'static str> {
-    let session = target_id.strip_prefix("s|").and_then(|t| t.rsplit_once('|')).and_then(|(key, action)| Some((board.lanes.iter().find(|l| l.id == lane_id)?.sessions.iter().find(|s| s.key == key)?, action)));
+fn target_app(board: &model::Board, archived: Option<&codealong_engine::archived::ArchivedIndex>, lane_id: &str, target_id: &str) -> Option<&'static str> {
+    let session = target_id.strip_prefix("s|").and_then(|t| t.rsplit_once('|')).and_then(|(key, action)| {
+        let s = board
+            .lanes
+            .iter()
+            .find(|l| l.id == lane_id)
+            .and_then(|l| l.sessions.iter().find(|s| s.key == key))
+            .or_else(|| archived.and_then(|a| a.get(key)).map(|(_, s)| s))?;
+        Some((s, action))
+    });
     // A start whose session isn't here yet is in the tab of its harness's process too.
     let start = target_id.strip_prefix("start|").and_then(|t| t.split('|').next()?.parse().ok()).and_then(|at| starting::find(board, at));
     let host = session.and_then(|(s, _)| launch::session_app(s.pid?)).or_else(|| launch::session_app(start?.pid?));
@@ -291,21 +315,36 @@ async fn open_from_bar(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, l
 /// main window's PR or todo panel; with `focus` ready to type into, with `rename` its name ready
 /// to change, and with `find` its conversation's find bar open on those words (peek.rs).
 #[tauri::command]
-fn peek_open(app: tauri::AppHandle, window: tauri::WebviewWindow, mirror: State<'_, view::Mirror>, floating: State<'_, Floating>, key: String, pill: Option<geometry::PageRect>, beside: Option<bool>, focus: Option<bool>, rename: Option<bool>, find: Option<String>) -> Result<(), String> {
-    let target = mirror.read(|b| floating.read(b, |shown| peek::target(shown, &key))).ok_or_else(|| "That session isn't on the board any more.".to_string())?;
+async fn peek_open(app: tauri::AppHandle, window: tauri::WebviewWindow, mirror: State<'_, view::Mirror>, floating: State<'_, Floating>, key: String, pill: Option<geometry::PageRect>, beside: Option<bool>, focus: Option<bool>, rename: Option<bool>, find: Option<String>) -> Result<(), String> {
+    let mut target = mirror.read(|b| floating.read(b, |shown| peek::target(shown, &key)));
+    if target.is_none() {
+        let lookup_key = key.clone();
+        if let Some(entry) = blocking(move || archived_entry(&lookup_key)).await? {
+            target = Some(mirror.read(|b| peek::target_entry(b, entry.lane, entry.session)));
+        }
+    }
+    let target = target.ok_or_else(|| "That session isn't on the board any more.".to_string())?;
     let target = peek::Target { find, ..target };
     let rename = rename.unwrap_or(false);
-    // Kept on the desktop, it's up already: its own window comes forward, to type into if asked.
-    if !rename && kept::raise_session(&app, &key, focus.unwrap_or(false)) {
-        return Ok(());
-    }
-    // The pill is in the window that asked: the bar or a card on the desktop, measured from its
-    // frame, or a row in a board window's page, from its inside, which is under the title bar on
-    // Linux and Windows.
-    let beside = beside.unwrap_or(false).then(|| window.label().to_string());
-    let host = if beside.is_some() { panel::content(&window) } else { panel::frame(&window) };
-    let pill = pill.and_then(|p| host.map(|host| (host, p)));
-    peek::open(&app, target, pill, beside, focus.unwrap_or(false) || rename, rename).map_err(words)
+    let focus = focus.unwrap_or(false);
+    let app_main = app.clone();
+    answer_from(
+        |run| app_main.run_on_main_thread(run).map_err(|e| e.to_string()),
+        move || {
+            // Kept on the desktop, it's up already: its own window comes forward, to type into if asked.
+            if !rename && kept::raise_session(&app, &key, focus) {
+                return Ok(());
+            }
+            // The pill is in the window that asked: the bar or a card on the desktop, measured from its
+            // frame, or a row in a board window's page, from its inside, which is under the title bar on
+            // Linux and Windows.
+            let beside = beside.unwrap_or(false).then(|| window.label().to_string());
+            let host = if beside.is_some() { panel::content(&window) } else { panel::frame(&window) };
+            let pill = pill.and_then(|p| host.map(|host| (host, p)));
+            peek::open(&app, target, pill, beside, focus || rename, rename).map_err(words)
+        },
+    )
+    .await?
 }
 
 /// A session with its worktree and the apps, as the board has them: for a window that doesn't
@@ -338,15 +377,23 @@ fn pr_at(mirror: State<'_, view::Mirror>, key: String) -> Option<PrAt> {
     })
 }
 
-#[tauri::command(async)]
-fn session_at(mirror: State<'_, view::Mirror>, floating: State<'_, Floating>, key: String) -> Option<SessionAt> {
-    // From the worktree it runs in, not one it only visits, on whichever Mac it's on.
-    mirror.read(|b| {
+#[tauri::command]
+async fn session_at(mirror: State<'_, view::Mirror>, floating: State<'_, Floating>, key: String) -> Result<Option<SessionAt>, String> {
+    // From the worktree it runs in, not one it only visits, on whichever Mac it's on; falls back
+    // to on-demand archived session lookup when not on the live mirror.
+    let found = mirror.read(|b| {
         floating.read(b, |shown| {
             let (lane, session) = shown.session(&key)?;
             Some(SessionAt { lane: lane.clone(), session: session.clone(), apps: b.apps.clone() })
         })
-    })
+    });
+    if found.is_some() {
+        return Ok(found);
+    }
+    let Some(entry) = blocking(move || archived_entry(&key)).await? else {
+        return Ok(None);
+    };
+    Ok(Some(SessionAt { lane: entry.lane, session: entry.session, apps: mirror.read(|b| b.apps.clone()) }))
 }
 
 /// The peek's page is laid out for the open `id`, at this height.

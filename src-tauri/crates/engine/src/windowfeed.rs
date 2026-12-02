@@ -493,84 +493,13 @@ fn apply_lanes(
         };
         let mut lane = match (head, old) {
             (Some(h), _) => h,
-            (None, Some(o)) => clone_lane_header(o),
+            (None, Some(o)) => crate::model::clone_lane_header(o),
             (None, None) => return Ok(None),
         };
         lane.sessions = next_sessions;
         out.push(lane);
     }
     Ok(Some(out))
-}
-
-/// Clones a `Lane` without cloning `sessions`, avoiding a redundant copy of every session in a
-/// modified lane right before replacing `lane.sessions`.
-fn clone_lane_header(lane: &crate::model::Lane) -> crate::model::Lane {
-    let crate::model::Lane {
-        id,
-        project,
-        repo,
-        repo_slug,
-        repo_slug_now,
-        path,
-        callsign,
-        origin,
-        branch,
-        detached,
-        bay,
-        glyph,
-        parked,
-        hidden,
-        headline,
-        detail,
-        sessions: _,
-        pr,
-        git,
-        last_activity,
-        looks_finished,
-        targets,
-        default_target,
-        device,
-        preview,
-        reuse,
-        looks_reusable,
-        starts_chats,
-        chats,
-        codealong,
-        cleanup,
-    } = lane;
-    crate::model::Lane {
-        id: id.clone(),
-        project: project.clone(),
-        repo: repo.clone(),
-        repo_slug: repo_slug.clone(),
-        repo_slug_now: repo_slug_now.clone(),
-        path: path.clone(),
-        callsign: callsign.clone(),
-        origin: *origin,
-        branch: branch.clone(),
-        detached: detached.clone(),
-        bay: *bay,
-        glyph: *glyph,
-        parked: *parked,
-        hidden: *hidden,
-        headline: headline.clone(),
-        detail: detail.clone(),
-        sessions: Vec::new(),
-        pr: pr.clone(),
-        git: git.clone(),
-        last_activity: *last_activity,
-        looks_finished: *looks_finished,
-        targets: targets.clone(),
-        default_target: default_target.clone(),
-        device: device.clone(),
-        preview: preview.clone(),
-        reuse: reuse.clone(),
-        looks_reusable: *looks_reusable,
-        starts_chats: *starts_chats,
-        chats: *chats,
-        codealong: *codealong,
-        cleanup: cleanup.clone(),
-    }
 }
 
 fn apply_sessions(

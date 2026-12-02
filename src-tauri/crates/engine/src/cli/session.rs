@@ -120,25 +120,7 @@ pub(super) fn session_row(s: &Session, lane: &Lane, todos: &[Todo]) -> SessionRo
 }
 
 pub(super) fn sessions(c: &mut Client, f: &SessionFilter, query: &[String], json: bool) -> Result<()> {
-    let since = parse_since(&f.since)?;
-    let status = f.status.as_deref().map(parse_status).transpose()?;
-    let worktree = f.worktree.as_deref().map(|w| resolve_worktree(c, w)).transpose()?;
-    let words: Vec<String> = query.iter().flat_map(|q| q.split_whitespace()).map(str::to_lowercase).collect();
-    let said = if words.is_empty() { HashMap::new() } else { c.search_text(&words) };
-    let me = if words.is_empty() { None } else { find_me(c)?.0 };
-    let wanted = Wanted { status, worktree, since, words, said, me, now: now_ms() };
-    // The board first, so your other Macs' sessions come veiled as this Mac's do.
-    c.board()?;
-    let elsewhere = if f.devices { c.elsewhere().to_vec() } else { Vec::new() };
-    // A search doesn't say what a session it may not read said, nor that it said the words.
-    let mut wanted = wanted;
-    let veiled = c.veiled.clone().unwrap_or_default();
-    wanted.said.retain(|k, _| !veiled.contains(k));
-    let board = c.board()?;
-    let mut found: Vec<(&Session, &Lane)> = all_sessions(board).into_iter().chain(all_in(&elsewhere)).filter(|(s, lane)| wanted.lists(f, s, lane)).collect();
-    wanted.sort(&mut found);
-    found.truncate(f.limit);
-    let rows: Vec<SessionRow> = found.into_iter().map(|(s, lane)| SessionRow { said: wanted.said.get(&s.key).cloned(), ..session_row(s, lane, &board.todos) }).collect();
+    let (rows, now) = sessions_rows(c, f, query)?;
     if json {
         return print_json(&rows);
     }
@@ -149,10 +131,53 @@ pub(super) fn sessions(c: &mut Client, f: &SessionFilter, query: &[String], json
     };
     let table: Vec<Vec<String>> = rows
         .iter()
-        .map(|r| vec![status(r), r.account.clone(), ago(wanted.now - r.last_activity), r.worktree_short(), truncate(&r.title, 50), truncate(r.said.as_deref().or(r.excerpt.as_deref()).unwrap_or(""), 60), r.key.clone()])
+        .map(|r| vec![status(r), r.account.clone(), ago(now - r.last_activity), r.worktree_short(), truncate(&r.title, 50), truncate(r.said.as_deref().or(r.excerpt.as_deref()).unwrap_or(""), 60), r.key.clone()])
         .collect();
     print!("{}", table_text(&["STATUS", "ACCOUNT", "AGO", "WORKTREE", "TITLE", "EXCERPT", "KEY"], table));
     Ok(())
+}
+
+fn sessions_rows(c: &mut Client, f: &SessionFilter, query: &[String]) -> Result<(Vec<SessionRow>, i64)> {
+    let since = parse_since(&f.since)?;
+    let status = f.status.as_deref().map(parse_status).transpose()?;
+    let worktree = f.worktree.as_deref().map(|w| resolve_worktree(c, w)).transpose()?;
+    let words: Vec<String> = query.iter().flat_map(|q| q.split_whitespace()).map(str::to_lowercase).collect();
+    let said = if words.is_empty() { HashMap::new() } else { c.search_text(&words) };
+    let me = if words.is_empty() { None } else { find_me(c)?.0 };
+    let mut wanted = Wanted { status, worktree, since, words, said, me, now: now_ms() };
+    // The board first, so your other Macs' and archived sessions come veiled as this Mac's do.
+    c.board()?;
+    let elsewhere = if f.devices { c.elsewhere().to_vec() } else { Vec::new() };
+    // Fetch archived sessions before reading `c.veiled` so any boundary-group archived sessions
+    // are veiled and their transcript hits stripped from `wanted.said`.
+    let archived = if f.archived && c.from_app {
+        let q = crate::archived::ArchivedQuery {
+            query: (!query.is_empty()).then(|| query.join(" ")),
+            said_keys: (!wanted.said.is_empty()).then(|| wanted.said.keys().cloned().collect()),
+            agents: f.account.as_ref().map(|a| vec![a.clone()]),
+            labels: (!f.labels.is_empty()).then(|| f.labels.iter().map(|l| l.trim().to_lowercase()).collect()),
+            ..Default::default()
+        };
+        c.all_archived_entries(q)?
+    } else {
+        Vec::new()
+    };
+    // A search doesn't say what a session it may not read said, nor that it said the words.
+    let veiled = c.veiled.clone().unwrap_or_default();
+    wanted.said.retain(|k, _| !veiled.contains(k));
+    let board = c.board()?;
+    let mut seen = std::collections::HashSet::new();
+    let mut found: Vec<(&Session, &Lane)> = all_sessions(board)
+        .into_iter()
+        .chain(all_in(&elsewhere))
+        .chain(archived.iter().map(|(s, lane)| (s, lane)))
+        .filter(|(s, _)| seen.insert(s.key.as_str()))
+        .filter(|(s, lane)| wanted.lists(f, s, lane))
+        .collect();
+    wanted.sort(&mut found);
+    found.truncate(f.limit);
+    let rows: Vec<SessionRow> = found.into_iter().map(|(s, lane)| SessionRow { said: wanted.said.get(&s.key).cloned(), ..session_row(s, lane, &board.todos) }).collect();
+    Ok((rows, wanted.now))
 }
 
 /// What `sessions` was asked for, read: a filter's status, worktree and age, and for a search its
@@ -1443,5 +1468,81 @@ mod tests {
         assert!(err.contains("needs Codealong's server"), "{err}");
         let err = ensure_handoff_server(Some(&legacy), true).unwrap_err().to_string();
         assert!(err.contains("older build"), "{err}");
+    }
+
+    #[test]
+    fn server_backed_cli_lists_searches_and_unarchives_extracted_archived_sessions() {
+        let now = now_ms();
+        let mut live = session("claude:claude:live111", false, None);
+        live.id = "live111".into();
+        live.short_id = "live".into();
+        live.title = "Active work".into();
+        live.last_activity = now;
+
+        let mut arch_a = session("claude:claude:arch222", false, None);
+        arch_a.id = "arch222".into();
+        arch_a.short_id = "arch".into();
+        arch_a.archived = true;
+        arch_a.title = "Harbor migration".into();
+        arch_a.excerpt = Some("Completed billing switchover".into());
+        arch_a.last_activity = now - 10_000;
+
+        let mut arch_b = session("claude:claude-work:secret333", false, None);
+        arch_b.id = "secret333".into();
+        arch_b.short_id = "secr".into();
+        arch_b.account = "claude-work".into();
+        arch_b.archived = true;
+        arch_b.title = "Quarterly review".into();
+        arch_b.excerpt = Some("SELECT * FROM private_customers".into());
+        arch_b.last_activity = now - 20_000;
+
+        let board = Board { lanes: vec![lane("/work/atlas", vec![live, arch_a, arch_b])], ..Board::default() };
+        // Publish with archive extraction (unlike `Handle::over`, which leaves archived rows in `board.lanes`).
+        let handle = crate::engine::Handle::for_tests_extracted(board);
+        assert_eq!(handle.board().lanes[0].sessions.len(), 1, "archived sessions must be off live board.lanes");
+        assert!(handle.archived().contains("claude:claude:arch222"));
+        assert!(handle.archived().contains("claude:claude-work:secret333"));
+
+        // 1. `codealong sessions --archived` returns both live and extracted archived sessions.
+        let mut c = Client::over_server(handle.clone(), None, None);
+        let Cmd::Sessions(SessionsArgs { filter, .. }) = Cli::try_parse_from(["codealong", "sessions", "--archived"]).unwrap().cmd else { panic!() };
+        let (rows, _) = sessions_rows(&mut c, &filter, &[]).unwrap();
+        let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+        assert!(keys.contains(&"claude:claude:live111"), "live session missing: {keys:?}");
+        assert!(keys.contains(&"claude:claude:arch222"), "extracted archived session missing: {keys:?}");
+        assert!(keys.contains(&"claude:claude-work:secret333"), "second archived session missing: {keys:?}");
+
+        // 2. `codealong sessions find --archived` matches archived sessions by title/excerpt.
+        let Cmd::Sessions(SessionsArgs { cmd: Some(SessionsCmd::Find { filter, query }), .. }) =
+            Cli::try_parse_from(["codealong", "sessions", "find", "--archived", "harbor", "migration"]).unwrap().cmd
+        else {
+            panic!()
+        };
+        let (rows, _) = sessions_rows(&mut c, &filter, &query).unwrap();
+        assert_eq!(rows.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), ["claude:claude:arch222"]);
+
+        // 3. Boundary veiling still hides out-of-group archived excerpts in `sessions --archived` and `veils()`.
+        let mut outside = Client::over_server(handle.clone(), Some(super::super::tests::boundary_cfg()), Some("claude:claude:live111"));
+        let Cmd::Sessions(SessionsArgs { filter, .. }) = Cli::try_parse_from(["codealong", "sessions", "--archived"]).unwrap().cmd else { panic!() };
+        let (rows, _) = sessions_rows(&mut outside, &filter, &[]).unwrap();
+        let secret_row = rows.iter().find(|r| r.key == "claude:claude-work:secret333").expect("secret metadata listed");
+        assert_eq!(secret_row.excerpt, None, "archived boundary session excerpt must be veiled");
+        assert!(outside.veils("claude:claude-work:secret333").unwrap());
+        assert!(!outside.veils("claude:claude:arch222").unwrap());
+
+        // 4. `codealong session archive --unarchive` resolves both exact key and short id prefix
+        // against the extracted archive and unarchives back onto live `board.lanes`.
+        assert_eq!(resolve_session(&mut c, "claude:claude:arch222").unwrap(), "claude:claude:arch222");
+        assert_eq!(resolve_session(&mut c, "arch22").unwrap(), "claude:claude:arch222");
+        assert!(c.session_anywhere("claude:claude:arch222").unwrap().is_some());
+
+        let Cmd::Session { cmd: SessionCmd::Archive(args) } =
+            Cli::try_parse_from(["codealong", "session", "archive", "--unarchive", "claude:claude:arch222"]).unwrap().cmd
+        else {
+            panic!()
+        };
+        session_archive(&mut c, args, true).unwrap();
+        assert!(!handle.archived().contains("claude:claude:arch222"), "unarchived session should leave ArchivedIndex");
+        assert!(handle.board().session("claude:claude:arch222").is_some(), "unarchived session should return to live Board.lanes");
     }
 }

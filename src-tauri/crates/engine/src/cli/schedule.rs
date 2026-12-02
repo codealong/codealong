@@ -758,7 +758,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         let board = Board { lanes: vec![lane("/work/atlas", vec![crate::fixtures::session("claude:claude:kestrel")]), lane("/work/northwind", vec![])], ..Board::default() };
-        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(board), from_app: false, started: false, said: false, me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), elsewhere: None, veiled: None };
+        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(board), from_app: false, started: false, said: false, me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), elsewhere: None, veiled: None, mock_ask: None };
         let daily = Schedule {
             id: "s-1".into(),
             name: "standup".into(),

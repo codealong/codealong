@@ -400,12 +400,13 @@ nextCursor?: string, };
 export type ArchivedQuery = { 
 /**
  * Project name to filter to; omitted, empty, or `"All projects"` matches every project,
- * `"Chats"` matches chat lanes (`lane.chats || lane.starts_chats`).
+ * `"codealong:general-chat"` matches chat lanes (`lane.chats`).
  */
 project?: string, 
 /**
- * Case-insensitive whitespace-tokenized search matched against title, account, callsign,
- * repo, branch, and project (mirroring `src/boardLists.ts` `sessionInQuery`).
+ * Case-insensitive whitespace-tokenized search matched against title, name, excerpt,
+ * account, labels, orchestrator, callsign, repo, branch, project, and PR (mirroring
+ * `src/boardLists.ts` `sessionDescribed` and `src/quick.ts` `findSessions`).
  */
 query?: string, 
 /**
@@ -413,6 +414,10 @@ query?: string,
  * metadata matches when `query` is non-empty.
  */
 saidKeys?: Array<string>, 
+/**
+ * Best match score (0..=7) per transcript hit key, for Quick ranking (`rank_project`).
+ */
+saidScores?: { [key in string]: number }, 
 /**
  * Account names to narrow to (matching `facets.agents`).
  */
@@ -423,10 +428,25 @@ agents?: Array<string>,
 labels?: Array<string>, 
 /**
  * Explicit session keys to hydrate directly (Canvas hand-added cards, open detail panel,
- * PR links). When non-empty, returns matching archived entries directly without cursor
- * pagination or project filtering.
+ * PR links, schedule runs, native peek/open). When non-empty, returns matching archived
+ * entries directly without cursor pagination or project filtering.
  */
 keys?: Array<string>, 
+/**
+ * When set, searches across ALL projects and ranks matches by Quick closeness + project
+ * affinity (`ANOTHER_PROJECT`) + recency before truncating to `limit`.
+ */
+rankProject?: string, 
+/**
+ * Reference timestamp (epoch ms) for Quick recency decay; defaults to current wall time.
+ */
+now?: number, 
+/**
+ * When true, returns every archived session that is still live (`session.live`) or owns a
+ * process (`session.pid.is_some()`), bypassing page limits so process hygiene never drops
+ * live archived PIDs.
+ */
+activePid?: boolean, 
 /**
  * Opaque keyset cursor (`"<last_activity>:<session_key>"`) from a previous page's
  * `nextCursor`. Stable across concurrent archives/unarchives.
