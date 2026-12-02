@@ -236,6 +236,59 @@ function curlFirst(rustFile: string): (string | null)[] {
   });
 }
 
+/** Every top-level module name referenced through `crate::` in a Rust file's non-test code,
+ *  whether written directly (`crate::codex::foo`, `crate::r#board`) or inside a grouped import
+ *  (`use crate::{codex, harness::Adapter}`). Nested brace groups under a named module
+ *  (`crate::{foo::{board, codex}}`) only yield the top-level module (`foo`), while anonymous
+ *  nested groups (`crate::{{codex, harness}}`) recurse into their entries. */
+function crateModules(rustFile: string): string[] {
+  const src = code(rustFile);
+  const out: string[] = [];
+  const identAt = (pos: number): [string, number] | null => {
+    const m = /^(?:r#)?([A-Za-z_]\w*)/.exec(src.slice(pos));
+    return m ? [m[1], pos + m[0].length] : null;
+  };
+  const readGroup = (open: number): number => {
+    let i = open + 1;
+    while (i < src.length) {
+      while (i < src.length && (src[i] === ' ' || src[i] === ',')) i++;
+      if (i >= src.length || src[i] === '}') return i + 1;
+      if (src[i] === '{') {
+        i = readGroup(i);
+      } else {
+        const id = identAt(i);
+        if (id) {
+          if (id[0] !== 'self') out.push(id[0]);
+          i = id[1];
+        }
+      }
+      // Skip the rest of this group entry (e.g. `::{board, codex}`, ` as b`), ignoring nested braces.
+      for (let depth = 0; i < src.length; i++) {
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}') {
+          if (depth === 0) return i + 1;
+          depth--;
+        } else if (src[i] === ',' && depth === 0) {
+          i++;
+          break;
+        }
+      }
+    }
+    return i;
+  };
+  const root = /\bcrate\s*::\s*/g;
+  for (let hit = root.exec(src); hit; hit = root.exec(src)) {
+    const at = hit.index + hit[0].length;
+    if (src[at] === '{') {
+      root.lastIndex = readGroup(at);
+    } else {
+      const id = identAt(at);
+      if (id && id[0] !== 'self') out.push(id[0]);
+    }
+  }
+  return out;
+}
+
 // ── What's there against what a list allows ─────────────────────────────────────────────────
 
 /** How many each file has, for the files that have any and that aren't the rule's home. */
@@ -247,9 +300,10 @@ function counted(files: string[], home: (file: string) => boolean, count: (file:
   }
   return out;
 }
-const inEngine = (pattern: RegExp, home: (file: string) => boolean) => {
-  const texts = Object.fromEntries(Object.entries(engine).map(([path, text]) => [named(path), text]));
-  return counted(Object.keys(texts), home, (file) => code(texts[file]).match(pattern)?.length ?? 0);
+const engineFiles = Object.fromEntries(Object.entries(engine).map(([path, text]) => [named(path), text]));
+const inEngine = (count: RegExp | ((text: string) => number), home: (file: string) => boolean) => {
+  const measure = typeof count === 'function' ? count : (text: string) => code(text).match(count)?.length ?? 0;
+  return counted(Object.keys(engineFiles), home, (file) => measure(engineFiles[file]));
 };
 
 /** What's wrong between what's there and what the list allows, a line for each file. */
@@ -364,6 +418,18 @@ describe('what the rules are read from', { timeout: 300_000 }, () => {
     expect(curlFirst('fn a() { Command::new(http::curl()).arg("-sS").args(["-q"]).spawn(); }')).toEqual(['-sS']);
     expect(curlFirst('fn a() { let args = ["-q"]; Command::new(http::curl()).args(args).spawn(); let b = ["-q"]; }')).toEqual([null]);
   });
+
+  it('is every crate:: module referenced, direct or in a grouped import', () => {
+    // Direct paths and grouped `crate::{…}` imports, across lines and comments.
+    expect(crateModules('use crate::codex::foo; let x = crate::harness::Adapter; let y = my_crate::claude::z;')).toEqual(['codex', 'harness']);
+    expect(crateModules('use crate::{codex, harness};')).toEqual(['codex', 'harness']);
+    expect(crateModules('use crate::{\n    // crate::cursor\n    claude::ClaudeCode,\n    config::{self, Config},\n    board as b,\n    self,\n    r#harness::Adapter,\n};')).toEqual(['claude', 'config', 'board', 'harness']);
+    // Nested brace groups under a named module only count the top-level module; anonymous nested
+    // groups still unpack their entries.
+    expect(crateModules('use crate::{foo::{board, codex}, {aside, opencode}};')).toEqual(['foo', 'aside', 'opencode']);
+    // Comments, strings and test modules are ignored.
+    expect(crateModules('let s = "use crate::{codex, harness};"; // use crate::{board};\n#[cfg(test)]\nmod tests {\n    use crate::{codex, harness};\n}\n')).toEqual([]);
+  });
 });
 
 describe('the windows', { timeout: 300_000 }, () => {
@@ -463,7 +529,8 @@ describe('the engine', { timeout: 300_000 }, () => {
       'src-tauri/crates/engine/src/server.rs': 8,
       'src-tauri/src/quick.rs': 2,
     };
-    const found = inEngine(/\bcrate::(?:claude|codex|cursor|antigravity|opencode|aside)\b/g, harnesses);
+    const harnessMods = new Set(['claude', 'codex', 'cursor', 'antigravity', 'opencode', 'aside']);
+    const found = inEngine((text) => crateModules(text).filter((m) => harnessMods.has(m)).length, harnesses);
     expect(drift(found, allowed, 'Route through `crate::harness::Adapter` instead of importing a harness module directly (`crate::<harness>::`).')).toEqual([]);
   });
 
@@ -471,17 +538,17 @@ describe('the engine', { timeout: 300_000 }, () => {
     // Core layering target: `model` (0) -> `config` (1) -> `board` (2) -> `harness` (3).
     // Upward references (`fromLayer < toLayer`) form the engine's SCC and are pinned so no new
     // cycle edges are added while the remaining ones are severed.
-    const rank: Record<string, number> = { model: 0, config: 1, board: 2, harness: 3 };
+    const rank = new Map([['model', 0], ['config', 1], ['board', 2], ['harness', 3]]);
     const found: Record<string, number> = {};
     for (const [path, text] of Object.entries(engine)) {
       const file = named(path);
       const m = /^src-tauri\/crates\/engine\/src\/(model|config|board|harness)(?:\.rs|\/)/.exec(file);
       if (!m) continue;
       const from = m[1];
-      const code = rustRead(untested(text), false);
-      for (const hit of code.matchAll(/\bcrate::(model|config|board|harness)\b/g)) {
-        const to = hit[1];
-        if (rank[from] < rank[to]) {
+      const fromRank = rank.get(from)!;
+      for (const to of crateModules(text)) {
+        const toRank = rank.get(to);
+        if (toRank !== undefined && fromRank < toRank) {
           const edge = `${from} -> ${to}`;
           found[edge] = (found[edge] ?? 0) + 1;
         }
