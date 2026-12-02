@@ -1317,7 +1317,8 @@ into the turn, or queued to start once it ends when Codex is set to queue follow
 after the turn), and Send now (the bolt beside Send, or ⌃⏎ as in Claude Code) sends it
 into the turn at once where the session can take it so: Claude Code's send now in its terminal or
 background job, which moves a running command to the background so the agent reads it straight away,
-and Codex's, OpenCode's, and Aside's steer (`aside session steer`; regular ⏎ queues via `aside session queue` after the current step, or resumes an idle session via `aside session resume`). A message the Codex app already holds in its queue has a Send now
+hosted Codealong sessions whose ACP adapter supports steering (Claude Code and Codex, where Send now on a queued message steers just that message into the running turn while leaving any others queued),
+and Codex's, OpenCode's, and Aside's steer (`aside session steer`; regular ⏎ queues via `aside session queue` after the current step, or resumes an idle session via `aside session resume`). A message the Codex app or Codealong already holds in its queue has a Send now
 of its own in the conversation (above). A stuck session takes a message too, as its own terminal would:
 one stuck mid-turn once the step it's stuck on ends, as its placeholder says (no Send now there),
 and one whose turn ended on a command left running, such as a sign-in, as its next prompt.

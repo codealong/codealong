@@ -80,10 +80,10 @@ pub(super) fn cancel(engine: &Handle, c: &Call) -> Result<Value, String> {
     stops::noted(Stop::Stop, key, &s.title, &who, || harness::adapter(s.harness).interrupt(&harness::Ctx { account: &account }, s)).map(Value::String).map_err(words)
 }
 
-/// Sends a message its harness holds until the turn ends into the turn it's taking now
-/// (`Adapter::steer_queued`), holding the session's input box meanwhile as a send does
-/// (`send::at_the_box`). Where that stops the step the turn is on, it's logged as a stop
-/// (stops.rs). Says what happened.
+/// Sends a message its harness or Codealong holds until the turn ends into the turn it's taking
+/// now (`acp::steer_queued` for hosted ACP sessions, `Adapter::steer_queued` otherwise), holding
+/// the session's input box meanwhile as a send does (`send::at_the_box`). Where that stops the
+/// step the turn is on, it's logged as a stop (stops.rs). Says what happened.
 pub(super) fn steer(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Steer = c.read()?;
     let key = c.session()?;
@@ -91,10 +91,16 @@ pub(super) fn steer(engine: &Handle, c: &Call) -> Result<Value, String> {
     crate::send::at_the_box(key, || {
         let (cfg, board) = (cfg()?, engine.board());
         let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+        let adapter = harness::adapter(s.harness);
+        if crate::acp::hosts(key) {
+            let fallback = board.session(key).map(|(l, _)| std::path::Path::new(&l.path));
+            let steer = || crate::acp::steer_queued(&account, key, &p.id, fallback);
+            let said = if adapter.steer_queued_stops() { stops::noted(Stop::SendNow, &s.key, &s.title, &stops::who(&board, c.from), steer) } else { steer() };
+            return said.map(Value::String).map_err(words);
+        }
         if !harness::turn_running(s) {
             return Err("Its turn has already ended, so it takes what's held next.".into());
         }
-        let adapter = harness::adapter(s.harness);
         let steer = || adapter.steer_queued(&harness::Ctx { account: &account }, s, &p.id);
         let said = if adapter.steer_queued_stops() { stops::noted(Stop::SendNow, &s.key, &s.title, &stops::who(&board, c.from), steer) } else { steer() };
         said.map(Value::String).map_err(words)

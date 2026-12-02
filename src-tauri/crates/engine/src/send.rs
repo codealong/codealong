@@ -918,9 +918,16 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
         if for_its_shell {
             bail!("Codealong runs {} itself, with no shell of its own to run a command that starts with ! in, so nothing was sent.", quoted(&session.title));
         }
-        // Codealong runs it: the prompt goes in over its adapter, after the running turn if
-        // there is one, and a question it waits on is answered from its panel.
-        return crate::acp::send_as(&account, session_key, &attachments::expand(&msg.text, Style::Path), Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender));
+        // Codealong runs it: the prompt goes in over its adapter — into the running turn when
+        // asked with Send now and the adapter supports steering, otherwise after the running turn
+        // if there is one. A question it waits on is answered from its panel.
+        let expanded = attachments::expand(&msg.text, Style::Path);
+        if msg.now {
+            if let Some(said) = crate::acp::steer(session_key, &expanded)? {
+                return Ok(sent(said));
+            }
+        }
+        return crate::acp::send_as(&account, session_key, &expanded, Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender));
     }
     // One that isn't running goes on when it's sent something, whichever way it goes (a resume,
     // OpenCode's service, the Codex app), which nothing does on an account turned off; one at
