@@ -141,20 +141,8 @@ pub fn name(scope: &Orchestrates) -> String {
     }
 }
 
-/// The default name for the All-projects orchestrator, and the unprefixed name older sessions or
-/// Macs may carry for a project orchestrator (`session_title`).
+/// The default name for the All-projects orchestrator.
 pub const NAME: &str = "Orchestrator";
-
-/// The title a linked peer's orchestrator session shows (`peerfeed.rs`): keeps a project-prefixed
-/// name ("Northwind orchestrator") and any custom title, and restores the project prefix when an
-/// older Mac sent the stripped bare default `NAME` ("Orchestrator") for a project orchestrator.
-/// Local sessions keep their harness title as-is so explicit user renames are preserved.
-pub fn session_title<'a>(title: &'a str, project: Option<&str>) -> std::borrow::Cow<'a, str> {
-    match project.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(p) if title.trim() == NAME => std::borrow::Cow::Owned(format!("{p} orchestrator")),
-        _ => std::borrow::Cow::Borrowed(title),
-    }
-}
 
 /// When it runs, in words.
 pub fn when_words(scope: &Orchestrates) -> String {
@@ -440,19 +428,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_project_orchestrator_keeps_its_project_prefix_and_upgrades_bare_orchestrator() {
+    fn a_project_orchestrator_is_named_with_its_project_prefix_and_all_projects_is_orchestrator() {
         let project = Orchestrates { project: Some("Northwind".into()), ..Default::default() };
         assert_eq!(name(&project), "Northwind orchestrator");
         assert_eq!(name(&Orchestrates::default()), "Orchestrator");
-        assert_eq!(session_title(&name(&project), Some("Northwind")), "Northwind orchestrator");
-        assert_eq!(session_title("Orchestrator", Some("Northwind")), "Northwind orchestrator");
-        assert_eq!(session_title(" Orchestrator ", Some("Northwind")), "Northwind orchestrator");
-        // All projects stays Orchestrator, and custom titles stay as they are.
-        assert_eq!(session_title("Orchestrator", None), "Orchestrator");
-        assert_eq!(session_title("Orchestrator", Some("   ")), "Orchestrator");
-        assert_eq!(session_title("Night watch", Some("Northwind")), "Night watch");
-        assert_eq!(session_title("Atlas orchestrator", Some("Northwind")), "Atlas orchestrator");
-        assert_eq!(session_title("Northwind Orchestrator", Some("Northwind")), "Northwind Orchestrator");
     }
     use crate::model::{Harness, PrItem, PrState};
     use crate::schedules::{File, Item, Runs, Track};
