@@ -109,7 +109,18 @@ pub fn close_when_idle(key: &str) {
         let mut guard = state();
         let st = &mut *guard;
         let Some(h) = st.sessions.get(key) else { return };
-        if !h.held || h.deleting {
+        if h.deleting {
+            return;
+        }
+        // A session still being resumed/loaded (`h.loading > 0`) isn't `held` yet; record the
+        // deferred close so `Loading::drop` or `run_turn` sends `session/close` once pickup lands.
+        if h.loading > 0 {
+            if let Some(h) = st.sessions.get_mut(key) {
+                h.close_after_turn = true;
+            }
+            return;
+        }
+        if !h.held {
             return;
         }
         let Some(ag) = st.agents.get(&h.account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() else { return };

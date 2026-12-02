@@ -420,9 +420,10 @@ fn ending_for(
     hosted_waits: impl Fn(&str) -> bool,
     hosted_running: impl Fn(&str) -> bool,
 ) -> Result<Ending, String> {
-    // A hosted session claimed by `acp::send` before `session/load` / `session/resume` finishes
-    // isn't `live` yet (`acp::overlay`), but its pending prompt must still be stopped before archive.
-    let pickup_running = s.hosted && hosted_running(&s.key);
+    // A session claimed by `acp::send` or `acp::adopt` before `session/load` / `session/resume`
+    // finishes may still have `!s.live` (and `!s.hosted` during `adopt`) on the board, but its
+    // pending prompt must still be stopped before archiving.
+    let pickup_running = hosted_running(&s.key);
     if !s.live && !pickup_running {
         return Ok(Ending::Nothing(None));
     }
@@ -445,7 +446,7 @@ fn ending_for(
         }
     }
     Ok(match s.runs() {
-        Runs::Nowhere if pickup_running => Ending::Turn,
+        _ if pickup_running && !matches!(s.runs(), Runs::Hosted) => Ending::Turn,
         Runs::Nowhere => Ending::Nothing(None),
         Runs::Hosted if s.status == Status::Working || waits || active_hosted_turn => Ending::Turn,
         Runs::Hosted if hosted_closable(&s.key, s.harness) => Ending::Hosted,

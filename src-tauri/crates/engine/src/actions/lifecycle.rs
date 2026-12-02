@@ -584,7 +584,8 @@ pub(super) fn own_worktree_after(engine: &Handle, cfg: &config::Config, s: &crat
 /// goes: it's marked seen and archived there, and the rest is left as it is. For one that isn't
 /// running, that's all Done would have done.
 pub(super) fn done_anyway(engine: &Handle, peers: &Peers, device: &str, own: &str, why: &str) -> Result<Value, String> {
-    if !why.contains(UNKNOWN) && !why.starts_with(crate::peers::REMOTE_CONTROL_OFF) {
+    let unknown_done = why.contains(&format!("{UNKNOWN} {}", api::SESSION_DONE));
+    if !unknown_done && !why.starts_with(crate::peers::REMOTE_CONTROL_OFF) {
         return Err(why.to_string());
     }
     let ask_for = |name: &str, params: Value| ask(peers, find(name).expect("what any linked device may ask is in the table"), device, params);
@@ -598,7 +599,7 @@ pub(super) fn done_anyway(engine: &Handle, peers: &Peers, device: &str, own: &st
         return to_value(api::Done { done: true, message: format!("Done with “{title}”: it's archived."), noted: false });
     }
     let mac = mac.unwrap_or_else(|| "its machine".into());
-    let why = if why.contains(UNKNOWN) { format!("Codealong there is from before it could be asked to close it: update it on {mac}.") } else { why.to_string() };
+    let why = if unknown_done { format!("Codealong there is from before it could be asked to close it: update it on {mac}.") } else { why.to_string() };
     let message = format!("Done with “{title}”: it's archived, but still open on {mac}. {why}");
     to_value(api::Done { done: true, message, noted: true })
 }
