@@ -1,6 +1,8 @@
 ---
 paths:
   - "src-tauri/crates/engine/src/claude/mod.rs"
+  - "src-tauri/crates/engine/src/claude/reader.rs"
+  - "src-tauri/crates/engine/src/claude/session.rs"
   - "src-tauri/crates/engine/src/claude/registry.rs"
   - "src-tauri/crates/engine/src/claude/shells.rs"
   - "src-tauri/crates/engine/src/claude/usage.rs"
@@ -27,7 +29,7 @@ over all seven. Before changing one of them, read the file that names it below; 
 
 - `claude-transcript.md`: a transcript's lines: which are prompts, how a turn begins and ends,
   the errors and limits it stops at, usage, compaction, names and wakeups. In the adapter:
-  `subagent_logs`, `subagent_logs_under`, `rename`, `sign_in_command`.
+  `rename`, `sign_in_command` (and `subagent_logs`, `subagent_logs_under` in `claude/reader.rs`).
 - `claude-conversation.md`: what a prompt and a call's result record, as a conversation shows
   them (images, answers, artifacts, files, the PR a call made). Nothing in the adapter.
 - `claude-start.md`: starting, resuming, copying and moving a session, the folders an account
@@ -35,7 +37,7 @@ over all seven. Before changing one of them, read the file that names it below; 
   `/background`'s `parked_job`). In the adapter: `start_in_terminal`, `background_command`,
   `before_start`, `isolates`, `start_trusts`, `offers_model`, `fork_from`, `move_folder`,
   `move_folder_background`, `move_to`, `move_to_background`, `resume_args`, `session_var`, and
-  the reader's `moved_copy`, `closed_copies` and `parent_key`.
+  in `claude/reader.rs`: `moved_copy`, `closed_copies` and `parent_key`.
 - `claude-send.md`: the input box, the socket for other sessions' messages and what it holds,
   the background service's socket, the queue, `/model` and `/effort`. In the adapter:
   `clears_before_typing`, `typed_shell_commands`, `SEND_NOW`, `steer_queued`, `steers`,
@@ -43,9 +45,9 @@ over all seven. Before changing one of them, read the file that names it below; 
 - `claude-asks.md`: permission prompts (`PERMISSION_PROMPT`), questions (a blocked job's
   `job_questions`), the permission mode a session runs in (`launched_with`, the Claude app's
   `Records::modes`), the plugin's hooks, and the worktree a session made, as it ends. In the
-  adapter: `answer`, `waiting_call`, `waiting_on`, `helper_logs`, `helper_waiting`,
-  `keyed_questions`, `job_pending`, `answer_job_questions`, `press_in_job`,
-  `clears_context_first`, `setup_worktree`, `teardown`, `forget_worktree`.
+  adapter: `answer`, `press_in_job`, `clears_context_first`, `setup_worktree`, `teardown`,
+  `forget_worktree` (and in `claude/pending.rs`: `waiting_call`, `waiting_on`, `helper_logs`,
+  `helper_waiting`, `keyed_questions`, `job_pending`, `answer_job_questions`).
 - `claude-side.md`: side conversations, and why `read_registry` skips a copy's entry. In the
   adapter: `side`, `fresh_side`.
 

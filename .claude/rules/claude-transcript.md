@@ -1,5 +1,6 @@
 ---
 paths:
+  - "src-tauri/crates/engine/src/claude/reader.rs"
   - "src-tauri/crates/engine/src/claude/transcript.rs"
   - "src-tauri/crates/engine/src/claude/conversation.rs"
   - "src-tauri/crates/engine/src/claude/turns.rs"
@@ -20,7 +21,7 @@ this Mac's transcripts; read it before changing how a transcript is read (`claud
   `agent-*.meta.json` beside each: `description`, `requestShape: "background"` for one run in
   the background), the `ai-title` lines and `gitBranch`
   fields that repeat through them, and their deletion after about 30 days:
-  `claude/transcript.rs` (module header, `TranscriptInfo`, `apply_tail`), `claude/mod.rs`
+  `claude/transcript.rs` (module header, `TranscriptInfo`, `apply_tail`), `claude/reader.rs`
   (`subagent_logs`, `subagent_logs_under`), `origins.rs` (`KEEP_MS`). A subagent's log is under
   the project of the folder its session was in as it started it, not always its transcript's: 3
   of 105 sessions' here (2026-10-12).

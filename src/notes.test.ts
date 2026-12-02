@@ -58,8 +58,20 @@ describe('the notes every session reads and the files the bundle copies', () => 
     const rulesFor = (file: string) => [...byRule.entries()].filter(([, globs]) => globs.some((g) => matchesGlob(file, g))).map(([name]) => name);
     expect(rulesFor('src-tauri/crates/engine/src/cursor/mod.rs')).toContain('cursor.md');
     expect(rulesFor('src-tauri/crates/engine/src/claude/transcript.rs')).toContain('claude-transcript.md');
+    expect(rulesFor('src-tauri/crates/engine/src/claude/pending.rs')).toContain('claude-asks.md');
+    expect(rulesFor('src-tauri/crates/engine/src/claude/reader.rs')).toEqual(
+      expect.arrayContaining(['claude-code.md', 'claude-transcript.md']),
+    );
     expect(rulesFor('src-tauri/crates/sys/src/os/pty/windows.rs')).toContain('microsoft-windows.md');
     expect(rulesFor('src-tauri/crates/sys/src/os/pty/posix.rs')).toContain('linux.md');
+    // .claude/rules/claude-code.md: every new file under claude/ belongs to its subject's paths.
+    const uncoveredClaude = tracked
+      .filter((file) => file.startsWith('src-tauri/crates/engine/src/claude/') && file.endsWith('.rs'))
+      .filter((file) => rulesFor(file).length === 0);
+    expect(
+      uncoveredClaude,
+      `files under claude/ not matched by any .claude/rules/*.md paths (add each to its subject's rules file per claude-code.md):\n${uncoveredClaude.join('\n')}`,
+    ).toEqual([]);
   });
 
   it('has every file tauri.conf.json lists under bundle.resources and THIRD_PARTY_NOTICES.md', () => {

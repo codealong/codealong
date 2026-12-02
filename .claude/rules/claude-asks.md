@@ -1,6 +1,7 @@
 ---
 paths:
   - "src-tauri/crates/engine/src/claude/asks.rs"
+  - "src-tauri/crates/engine/src/claude/pending.rs"
   - "src-tauri/crates/engine/src/claude/questions.rs"
   - "src-tauri/crates/engine/src/claude/mode.rs"
   - "src-tauri/crates/engine/src/claude/live.rs"
@@ -35,7 +36,7 @@ under `src-tauri/src/`.
   for gone, and `asks.log` had the hook's side alone. The server raises its limit now
   (`os::system::more_open_files`), a registry entry that doesn't read is read again
   (`registry::entry_of`), and the first time a server runs out it logs what it held, by kind
-  (`server.rs` `out_of_files`), since what ran it out wasn't caught): `claude/registry.rs` (`job_questions`), `claude/mod.rs` (`job_pending`,
+  (`server.rs` `out_of_files`), since what ran it out wasn't caught): `claude/registry.rs` (`job_questions`), `claude/pending.rs` (`job_pending`,
   `answer_job_questions`). Several are answered with the dialog's keys (`claude/questions.rs`) typed
   through `attach` once the transcript has the call: two Haiku 5.5 jobs on 2.1.317 took a pick,
   ticks and words of your own that way (2026-11-03). Still on 2.1.317, `block` says no more than
@@ -78,7 +79,7 @@ under `src-tauri/src/`.
 - A permission prompt in a terminal (2.1.283, in tmux) and answering it with a key: the
   registry's `waiting` / `permission prompt` (`claude/registry.rs` `PERMISSION_PROMPT`), `1` for
   Yes and Escape for No, pressed only while the registry and the transcript agree the prompt is
-  up for the call you saw: `claude/mod.rs` (`ClaudeCode`, `answer`, `waiting_call`). The prompt
+  up for the call you saw: `claude/mod.rs` (`ClaudeCode`, `answer`), `claude/pending.rs` (`waiting_call`). The prompt
   lists `1. Yes`, `2. Yes, and always allow…`, `3. No`, and the digit alone answers it (no
   Return); Escape ends the turn with "Interrupted · What should Claude do instead?". A stray
   digit with no prompt up lands in the input box. A plan's prompt (`ExitPlanMode`, 2.1.292's
@@ -103,10 +104,10 @@ under `src-tauri/src/`.
   lets a background subagent's request go, its prompt shows in its session, which the registry
   then says waits on a permission prompt, while the call is only in the subagent's own log, under
   the project of the folder the session was in when it started the subagent (a session gone on
-  into a worktree writes them there): `claude/mod.rs` finds it there when plainly the one and
-  answers it with the same keys, a background job's typed through its daemon (`waiting_on`,
-  `helper_logs`, `helper_waiting`; reproduced and allowed in a `--bg` Haiku job, 2.1.295,
-  2026-10-08). Each request's way through the hook and the server, and why one was let go, is in
+  into a worktree writes them there): `claude/pending.rs` finds it there when plainly the one
+  (`waiting_on`, `helper_logs`, `helper_waiting`) and `claude/mod.rs` answers it with the same keys,
+  a background job's typed through its daemon (reproduced and allowed in a `--bg` Haiku job,
+  2.1.295, 2026-10-08). Each request's way through the hook and the server, and why one was let go, is in
   `asks.log` (`claude/asks.rs` `note`). An allow shows
   "Allowed by PermissionRequest hook", and a `setMode` suggestion in `updatedPermissions`
   switches the session's mode. A deny with `"interrupt":true` ends the turn as the prompt's No
@@ -118,7 +119,7 @@ under `src-tauri/src/`.
   session's `requires_action` state, in a terminal and under the Claude app alike (an
   `AskUserQuestion` says `input needed`). The call's own transcript line can be missing while
   its prompt is up, written only with its result once it's answered, so the keypress path in
-  `claude/mod.rs` may not find it there until then; the hook has it.
+  `claude/pending.rs` may not find it there until then; the hook has it.
 - While a turn runs, Claude Code's writer holds back every line from the first assistant line
   whose `stop_reason` is still null (2.1.291's code). An `AskUserQuestion`'s message often stays
   so until it's answered: its thinking, the text written before the question and the call all
@@ -135,7 +136,7 @@ under `src-tauri/src/`.
   have only the call.
 - Claude Code's question dialog in a terminal (2.1.317, in tmux, 2026-11-03), its keys, and
   answering one the hook didn't hand over by pressing them: `claude/questions.rs` (module header,
-  `keys`), `claude/mod.rs` (`keyed_questions`). With the call held back as above, such questions
+  `keys`), `claude/pending.rs` (`keyed_questions`). With the call held back as above, such questions
   can't be read at all, so they're answered in the terminal.
 - The one live copy of a reply outside Claude Code is a `MessageDisplay` hook, which gets its
   text in batches of finished lines as the terminal shows them (at most ten a second), and which
