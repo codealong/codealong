@@ -245,18 +245,27 @@ pub fn lifted(board: &Board, now: i64) -> Vec<String> {
 }
 
 /// Where each session that stopped stands, so each stop is answered once.
-#[derive(Default)]
 pub struct Continuer {
     runs: HashMap<String, Run>,
     /// Sessions that ended with the last server's terminals, and when this server took over from it
     /// (`ended_with_server`).
     ended: HashMap<String, i64>,
+    /// Whether a session Codealong runs is still in a turn its adapter hasn't settled
+    /// (`acp::in_turn`), whatever the board says.
+    in_turn: fn(&str) -> bool,
+}
+
+impl Default for Continuer {
+    fn default() -> Self {
+        Continuer { runs: HashMap::new(), ended: HashMap::new(), in_turn: crate::acp::in_turn }
+    }
 }
 
 impl Continuer {
     /// What's due at `now` (ms): each session here whose last turn a lost connection, a limit that
     /// has lifted, a sign-in its account has again or a cut (with `cut_offs` on) stopped (`owed`) and that Codealong is to carry on,
-    /// unless it's been answered, waits on you, has a job under way or a wait that isn't over. A
+    /// unless it's been answered, waits on you, is in a turn Codealong's adapter hasn't settled
+    /// (`in_turn`), has a job under way or a wait that isn't over. A
     /// session the board no longer lists is forgotten; one that stopped running and came back
     /// keeps its answers, so no stop is answered twice. They're kept only while the app runs, so
     /// a cut by each relaunch is answered afresh.
@@ -273,6 +282,7 @@ impl Continuer {
         let listed: HashSet<&str> = here.iter().map(|s| s.key.as_str()).collect();
         self.runs.retain(|k, r| r.sending || listed.contains(k.as_str()));
         let mut due = Due::default();
+        let in_turn = self.in_turn;
         for s in here {
             if s.archived || s.moved_to.is_some() || board.automation_blocked(&s.key) {
                 continue;
@@ -289,6 +299,13 @@ impl Continuer {
                 }
             }
             if run.done || run.sending || run.retry.is_waiting(now) || crate::send::waits_on_you(s) {
+                continue;
+            }
+            // One whose turn its adapter hasn't settled takes a message only once that turn is over
+            // (acp.rs `send` queues it), and each server it outlives would queue one more: on
+            // 2026-12-02 a turn left open by a lost connection overnight took 17 in a row as it
+            // closed. It's told once its turn is over, if it still stands where it stopped.
+            if in_turn(&s.key) {
                 continue;
             }
             run.sending = true;
@@ -463,6 +480,22 @@ mod tests {
         assert_eq!(keys(&again), [A]);
         assert!(!c.told(&again.jobs[0], Went::Sent, NOW + OFFLINE_RETRY_MS));
         assert!(c.due(&b, NOW + 10 * OFFLINE_RETRY_MS, true).is_empty(), "answered once");
+    }
+
+    /// A session Codealong runs whose turn its adapter hasn't settled (one a lost connection left
+    /// open overnight) would only queue the message behind that turn, one more from each server
+    /// it outlived, all of them coming as the turn closed: it's told once the turn is over.
+    #[test]
+    fn a_session_still_in_its_adapters_turn_is_told_once_the_turn_is_over() {
+        let b = board(vec![Session { hosted: true, ..lost(A, NOW - 60_000) }, lost(B, NOW - 60_000)]);
+        let mut c = Continuer { in_turn: |key| key == A, ..Continuer::default() };
+        assert_eq!(keys(&c.due(&b, NOW, true)), [B], "A's turn is still open");
+        assert!(c.due(&b, NOW + 10 * OFFLINE_RETRY_MS, true).jobs.is_empty(), "nor later while it stays open");
+        c.in_turn = |_| false;
+        let due = c.due(&b, NOW + 11 * OFFLINE_RETRY_MS, true);
+        assert_eq!(keys(&due), [A]);
+        assert!(!c.told(&due.jobs[0], Went::Sent, NOW + 11 * OFFLINE_RETRY_MS));
+        assert!(c.due(&b, NOW + 12 * OFFLINE_RETRY_MS, true).jobs.is_empty(), "answered once");
     }
 
     #[test]
