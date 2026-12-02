@@ -1171,7 +1171,8 @@ mod tests {
     }
 
     /// `scripts/checks.sh --fixture` runs the `// @fixture-run:` lines declared in each check's
-    /// header. None may be duplicated, refer to another script, or be a hand-run line (`<key>`).
+    /// header. None may appear outside the header, be malformed, refer to another script, be a
+    /// hand-run line (`<key>`), or be duplicated.
     #[test]
     fn every_run_the_gate_lists_is_a_line_of_its_checks_header() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -1185,11 +1186,52 @@ mod tests {
             }
             let rel = format!("scripts/preview/{name}");
             let check = std::fs::read_to_string(&path).unwrap_or_default();
-            for line in check.lines().take_while(|l| l.starts_with("//")) {
-                let Some(run) = line.strip_prefix("// @fixture-run: ") else { continue };
+            let mut in_header = true;
+            for (i, line) in check.lines().enumerate() {
+                if !line.starts_with("//") {
+                    in_header = false;
+                }
+                let trimmed = line.strip_prefix("//").map(str::trim_start);
+                let is_tag = trimmed.is_some_and(|t| {
+                    t == "@fixture-run"
+                        || t.starts_with("@fixture-run:")
+                        || t.starts_with("@fixture-run ")
+                        || t.starts_with("@fixture-run\t")
+                });
+                if !is_tag {
+                    continue;
+                }
+                assert!(in_header, "{rel}:{} has @fixture-run outside the leading comment header: {line}", i + 1);
+                let run = line.strip_prefix("// @fixture-run: ").unwrap_or_else(|| {
+                    panic!("{rel}:{} has malformed @fixture-run header: {line}", i + 1)
+                });
                 assert!(!run.contains('<'), "{rel} tags a hand-run line with @fixture-run:, which the gate can't run: {run}");
-                let script = run.rsplit(' ').next().unwrap_or_default();
-                assert_eq!(script, rel, "{rel} has @fixture-run: targeting another script: {run}");
+                let mut seen = 0u8;
+                for word in run.split_whitespace() {
+                    match seen {
+                        0 if word == "scripts/preview.sh" => seen = 1,
+                        0 => {
+                            let (k, v) = word.split_once('=').unwrap_or_else(|| {
+                                panic!("{rel}:{} has malformed @fixture-run command: {run}", i + 1)
+                            });
+                            assert!(
+                                k.starts_with("PREVIEW_")
+                                    && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                                    && !v.is_empty(),
+                                "{rel}:{} has malformed @fixture-run env var {word}: {run}",
+                                i + 1
+                            );
+                        }
+                        1 => seen = 2,
+                        2 => seen = 3,
+                        3 => {
+                            assert_eq!(word, rel, "{rel} has @fixture-run: targeting another script: {run}");
+                            seen = 4;
+                        }
+                        _ => panic!("{rel}:{} has extra trailing args in @fixture-run: {run}", i + 1),
+                    }
+                }
+                assert_eq!(seen, 4, "{rel}:{} has incomplete @fixture-run command: {run}", i + 1);
                 assert!(!runs.contains(&run.to_string()), "duplicate @fixture-run: {run}");
                 runs.push(run.to_string());
             }

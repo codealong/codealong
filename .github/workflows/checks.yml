@@ -197,11 +197,14 @@ jobs:
           name: checks-engine
           path: .preview/engine
       - name: scripts/checks.sh --fixture, this set's checks
+        shell: bash
         env:
           SET: ${{ matrix.set }}
         run: |
+          set -o pipefail
           chmod +x .preview/engine/codealong
-          names="$(scripts/checks.sh --list-fixture | awk -v set="$SET" 'NR % 4 == set % 4')"
+          all_names="$(scripts/checks.sh --list-fixture)"
+          names="$(printf '%s\n' "$all_names" | awk -v set="$SET" 'NR % 4 == set % 4')"
           echo "This set: $(echo $names)"
           export PREVIEW_BIN="$PWD/.preview/engine/codealong"
           # shellcheck disable=SC2086

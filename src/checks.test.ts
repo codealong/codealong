@@ -9,7 +9,9 @@
 // @ts-expect-error no @types/node
 import { spawn } from 'node:child_process';
 // @ts-expect-error no @types/node
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+// @ts-expect-error no @types/node
+import { join } from 'node:path';
 // @ts-expect-error no @types/node
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
@@ -781,4 +783,161 @@ test('a page asked for a day is on that day, at noon, whatever the hour and the 
     if (zone === undefined) delete env.TZ;
     else env.TZ = zone;
   }
+});
+
+test('a failing run-plan build or malformed @fixture-run header fails discovery and the gate', { timeout: WAIT + 20_000 }, async () => {
+  const lines = await said(
+    `${CHECKS}
+says
+printf '// @fixture-run: %s\\n' "$(light alpha)" >scripts/preview/alpha-check.js
+cat >scripts/preview/runner.mjs <<'EOF'
+import { readFileSync } from 'node:fs';
+const plan = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--plan') + 1], 'utf8'));
+for (const r of plan) console.log(JSON.stringify({ id: r.id, status: 0, result: 'PASS 2/2' }));
+EOF
+step mkdir -p .preview/fixture
+
+# 1. Plan-writer node failure in run_cdp must exit non-zero, never 0 with "0 passed, 0 failed.";
+#    and if a plan writer exits 0 with an empty plan, gate reconciliation must still fail it.
+REAL_NODE="$(command -v node)" || exit 9
+export REAL_NODE
+cat >"$tmp/bin/node" <<'EOF'
+#!/usr/bin/env bash
+if [ "\${1:-}" = "-" ] && [ -n "\${FAIL_PLAN:-}" ]; then
+  echo "simulated plan-writer crash" >&2
+  exit 1
+fi
+if [ "\${1:-}" = "-" ] && [ -n "\${EMPTY_PLAN:-}" ] && [ "\${2:-}" != "" ] && [[ "\${2:-}" == *.plan.json ]]; then
+  echo '[]' >"\$2"
+  echo '[]' >"\$3"
+  exit 0
+fi
+exec "$REAL_NODE" "$@"
+EOF
+step chmod +x "$tmp/bin/node"
+FAIL_PLAN=1 scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "plan writer failed: $?, zero-passed $(grep -c '^0 passed, 0 failed' "$tmp/out"), failed-msg $(grep -c "couldn't build the check run plan" "$tmp/out")"
+EMPTY_PLAN=1 scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "empty plan reconciled: $?: $(count) missing-msg $(grep -c '@fixture-run: produced no result' "$tmp/out")"
+
+# 2. Malformed @fixture-run commands (typo in scripts/preview.sh, wrong trailing script, bad prefix,
+#    outside leading header) must fail --list-fixture, run_cdp, and CHECKS_LEGACY=1 run_here.
+printf '// @fixture-run: scripts/previews.sh sessions '\''\'''\'' scripts/preview/alpha-check.js\\n' >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "typo --list-fixture: $?, err $(grep -c 'malformed @fixture-run command' "$tmp/err")"
+scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "typo run_cdp: $?: $(count)"
+CHECKS_LEGACY=1 scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "typo run_here: $?: $(count)"
+
+printf '// @fixture-run: scripts/preview.sh sessions '\''\'''\'' scripts/preview/other-check.js\\n' >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "wrong-target --list-fixture: $?, err $(grep -c 'malformed @fixture-run command' "$tmp/err")"
+scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "wrong-target run_cdp: $?: $(count)"
+CHECKS_LEGACY=1 scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "wrong-target run_here: $?: $(count)"
+
+printf '// @fixture-run scripts/preview.sh sessions '\''\'''\'' scripts/preview/alpha-check.js\\n' >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "bad-prefix --list-fixture: $?, err $(grep -c 'malformed @fixture-run header' "$tmp/err")"
+scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "bad-prefix run_cdp: $?: $(count)"
+
+printf '// alpha-check.js\\n//   %s\\ndone();\\n// @fixture-run: %s\\n' "$(light alpha)" "$(dark alpha)" >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "outside-header --list-fixture: $?, err $(grep -c 'outside the leading comment header' "$tmp/err")"
+scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "outside-header run_cdp: $?: $(count)"
+CHECKS_LEGACY=1 scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "outside-header run_here: $?: $(count)"
+
+# 3. Hand-run tagged with @fixture-run fails --list-fixture too.
+printf '// @fixture-run: PREVIEW_TRANSCRIPT=<key> scripts/preview.sh sessions '\''\'''\'' scripts/preview/alpha-check.js\\n' >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "hand-run --list-fixture: $?, err $(grep -c 'hand-run command' "$tmp/err")"
+
+# 4. Duplicate @fixture-run fails --list-fixture.
+printf '// @fixture-run: %s\\n// @fixture-run: %s\\n' "$(light alpha)" "$(light alpha)" >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "duplicate --list-fixture: $?, err $(grep -c 'duplicate @fixture-run command' "$tmp/err")"
+
+# 5. A valid @fixture-run check passes cleanly through --list-fixture and run_cdp.
+printf '// @fixture-run: %s\\n' "$(light alpha)" >scripts/preview/alpha-check.js
+echo "valid --list-fixture: $(scripts/checks.sh --list-fixture)"
+scripts/checks.sh --fixture --prepared --listed alpha >"$tmp/out" 2>&1
+echo "valid run_cdp: $?: $(count)"
+
+# 6. A check with zero @fixture-run lines fails --fixture --listed instead of exiting 0.
+printf '// beta-check.js\\n//   %s\\n' "$(light beta)" >scripts/preview/beta-check.js
+scripts/checks.sh --fixture --prepared --listed beta >"$tmp/out" 2>&1
+echo "empty-gate run_cdp: $?: $(count)"
+`,
+    checks,
+  );
+  expect(lines).toEqual([
+    'plan writer failed: 1, zero-passed 0, failed-msg 1',
+    'empty plan reconciled: 1: 0 passed, 1 failed. missing-msg 1',
+    'typo --list-fixture: 1, err 1',
+    'typo run_cdp: 1: 0 passed, 1 failed.',
+    'typo run_here: 1: 0 passed, 1 failed.',
+    'wrong-target --list-fixture: 1, err 1',
+    'wrong-target run_cdp: 1: 0 passed, 1 failed.',
+    'wrong-target run_here: 1: 0 passed, 1 failed.',
+    'bad-prefix --list-fixture: 1, err 1',
+    'bad-prefix run_cdp: 1: 0 passed, 1 failed.',
+    'outside-header --list-fixture: 1, err 1',
+    'outside-header run_cdp: 1: 0 passed, 1 failed.',
+    'outside-header run_here: 1: 0 passed, 1 failed.',
+    'hand-run --list-fixture: 1, err 1',
+    'duplicate --list-fixture: 1, err 1',
+    'valid --list-fixture: alpha',
+    'valid run_cdp: 0: 1 passed, 0 failed.',
+    'empty-gate run_cdp: 1: 0 passed, 1 failed.',
+  ]);
+});
+
+test('every @fixture-run header in scripts/preview/*-check.js is well-formed and unique', () => {
+  // Runs in the UI test suite (which CI runs on check-only PRs where cargo test does not run)
+  // so a typo in a check's @fixture-run line fails before landing rather than silently dropping
+  // the check from every CI shard.
+  const previewDir: string = fileURLToPath(new URL('../scripts/preview', import.meta.url));
+  const files: string[] = (readdirSync(previewDir) as string[]).filter((f) => f.endsWith('-check.js')).sort();
+  const tagRe = /^\/\/[ \t]*@fixture-run(?:[ \t:]|$)/;
+  const cmdRe = /^(?:PREVIEW_[A-Za-z0-9_]+=\S+\s+)*scripts\/preview\.sh\s+\S+\s+\S+\s+(\S+)$/;
+  const seen = new Map<string, string>();
+  const problems: string[] = [];
+  for (const name of files) {
+    const rel = `scripts/preview/${name}`;
+    const lines = text(join(previewDir, name)).split('\n');
+    let inHeader = true;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.startsWith('//')) inHeader = false;
+      if (!tagRe.test(line)) continue;
+      if (!inHeader) {
+        problems.push(`${rel}:${i + 1}: @fixture-run outside leading comment header`);
+        continue;
+      }
+      if (!line.startsWith('// @fixture-run: ')) {
+        problems.push(`${rel}:${i + 1}: malformed prefix (${line})`);
+        continue;
+      }
+      const cmd = line.slice('// @fixture-run: '.length);
+      if (cmd.includes('<')) {
+        problems.push(`${rel}:${i + 1}: hand-run command tagged @fixture-run (${cmd})`);
+        continue;
+      }
+      const match = cmdRe.exec(cmd);
+      if (!match || match[1] !== rel) {
+        problems.push(`${rel}:${i + 1}: malformed preview.sh command (${cmd})`);
+        continue;
+      }
+      const prev = seen.get(cmd);
+      if (prev) problems.push(`${rel}:${i + 1}: duplicate @fixture-run (also in ${prev})`);
+      else seen.set(cmd, `${rel}:${i + 1}`);
+    }
+  }
+  expect(problems).toEqual([]);
+  expect(seen.size).toBeGreaterThan(0);
 });
