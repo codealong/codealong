@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use crate::config::WhenLimited;
 use crate::engine::{Handle, Trouble};
-use crate::model::Board;
+use crate::model::{Board, OriginHow};
 
 /// A limit hit longer ago than this was hit before Codealong was watching, or was offered and
 /// left as it was: it's offered, not moved.
@@ -36,9 +36,10 @@ impl Mover {
         }
         // Told by its origin, a move's fork of the session it left, or where its copy goes on with
         // that session's start instead (origins.rs `carried_start`), by the move that session says
-        // it went on in (`Session::moved_to`).
+        // it went on in (`Session::moved_to`). Started by a session on another account isn't
+        // moved: that one's own move to an account with room takes its start's key along.
         let moved_in: HashSet<&str> = board.lanes.iter().flat_map(|l| &l.sessions).filter_map(|s| s.moved_to.as_deref().filter(|to| crate::origins::is_move(&s.key, to))).collect();
-        let moved_here = |s: &crate::model::Session| s.origin.as_ref().is_some_and(|o| o.key.split(':').nth(1) != Some(s.account.as_str())) || moved_in.contains(s.key.as_str());
+        let moved_here = |s: &crate::model::Session| s.origin.as_ref().is_some_and(|o| o.how == OriginHow::Fork && o.key.split(':').nth(1) != Some(s.account.as_str())) || moved_in.contains(s.key.as_str());
         let mut out = Vec::new();
         for s in board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none() && !s.archived && s.live && !moved_here(s)) {
             if board.automation_blocked(&s.key) { continue; }
@@ -141,6 +142,10 @@ mod tests {
         let left = |from: &str| crate::model::Session { archived: true, moved_to: Some("claude:claude:copy".into()), ..crate::fixtures::session(from) };
         assert!(Mover::default().due(&board(WhenLimited::Move, vec![left("claude:claude2:orig"), carried.clone()]), NOW).is_empty());
         assert_eq!(Mover::default().due(&board(WhenLimited::Move, vec![left("claude:claude:orig"), carried]), NOW).len(), 1);
+        // One its starter's agent started from another account, or that one's copy moved there to
+        // an account with room, is moved as any other.
+        let started = crate::model::Session { origin: Some(SessionOrigin { key: "claude:claude2:boss".into(), how: OriginHow::Started }), ..limited("claude:claude:child", NOW, Some("claude2")) };
+        assert_eq!(Mover::default().due(&board(WhenLimited::Move, vec![started]), NOW), vec![("claude:claude:child".to_string(), "claude2".to_string())]);
     }
 
     #[test]
