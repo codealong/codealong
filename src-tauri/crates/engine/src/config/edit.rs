@@ -8,8 +8,8 @@ use anyhow::{anyhow, Context, Result};
 use crate::util::expand;
 
 use super::{
-    check, check_accounts, check_projects, config_path, default_decider, default_glass,
-    default_listen, default_show_keys, default_talk, default_talk_orchestrator, from_text, parse,
+    check_accounts, check_projects, check_with, config_path, default_decider, default_glass,
+    default_listen, default_show_keys, default_talk, default_talk_orchestrator, from_text, parse_with,
     project_with_folder, rank_word, repo_key, reviews::default_own_max_rounds, update, update_at,
     AccountCfg, AgentMove, AsideCfg, Config, DecisionModelCfg, DecisionsCfg, DevicesCfg, EmblemsCfg,
     ExperimentalCfg, LimitsCfg, OwnReviewsCfg, ProjectCfg, PullRequestsCfg, QueueCfg, Rank,
@@ -363,8 +363,8 @@ fn place_after(doc: &mut toml_edit::DocumentMut, name: &str, after: &str) {
 
 
 /// Saves every setting in config.toml, in place. The watcher sees the change and reloads.
-pub fn save(cfg: &Config) -> Result<()> {
-    check(cfg).map_err(anyhow::Error::msg)?;
+pub fn save_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<()> {
+    check_with(cfg, efforts_of).map_err(anyhow::Error::msg)?;
     update(|text| Ok((with_config(text, cfg)?, ())))
 }
 
@@ -425,8 +425,8 @@ pub fn with_queue_merges(text: &str) -> Result<Option<String>> {
 
 /// Saves config.toml as typed, once it parses as settings: the whole of it, as you see it in
 /// Settings, but after any other change Codealong is making to it (`update`).
-pub fn save_text(text: &str) -> Result<()> {
-    parse(text)?;
+pub fn save_text_with(text: &str, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<()> {
+    parse_with(text, efforts_of)?;
     update(|_| Ok((text.to_string(), ())))
 }
 

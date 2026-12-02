@@ -7,9 +7,9 @@ use anyhow::Result;
 /// is read under its lock (`update`) and written as Settings writes it (`with_config`), so a
 /// change saved a moment before isn't lost, and a file without a `[sessions]` table gets one,
 /// commented as a new file would be.
-pub fn save_show_started(on: bool) -> Result<()> {
+pub fn save_show_started_with(on: bool, efforts_of: impl Fn(&super::AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<()> {
     super::update(|text| {
-        let mut cfg = super::parse(text)?;
+        let mut cfg = super::parse_with(text, &efforts_of)?;
         cfg.sessions.show_started = on;
         Ok((super::with_config(text, &cfg)?, ()))
     })
@@ -17,7 +17,8 @@ pub fn save_show_started(on: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{parse, with_config};
+    use super::super::with_config;
+    use crate::harness::parse_config as parse;
 
     #[test]
     fn the_switch_reads_off_until_set_and_writes_back() {

@@ -141,7 +141,7 @@ const API_SLUG: &str = "northwind/northwind-api";
 const ATLAS_SLUG: &str = "atlas-labs/atlas-core";
 const SITE_SLUG: &str = "kestrel-hq/kestrel-site";
 
-/// The settings `CONFIG` holds. Read, not checked as a saved config.toml is (`config::parse`):
+/// The settings `CONFIG` holds. Read, not checked as a saved config.toml is (`harness::parse_config`):
 /// that asks the machine it runs on for its sounds and its terminals, and this Mac is made up.
 pub fn config() -> Config {
     config::load_text(CONFIG).expect("the fixture's config.toml parses")
@@ -1111,7 +1111,7 @@ mod tests {
             let cfg = as_if(os, config);
             assert_eq!((cfg.accounts.len(), cfg.projects.len(), cfg.apps.terminal.as_str()), (6, 3, "ghostty"), "{os:?}");
             // And they're ones a config.toml can hold, by the checks that go by the settings alone.
-            assert_eq!((config::check_accounts(&cfg.accounts), config::check_routing(&cfg), config::check_projects(&cfg.projects), config::check_repos(&cfg)), (Ok(()), Ok(()), Ok(()), Ok(())), "{os:?}");
+            assert_eq!((config::check_accounts(&cfg.accounts), crate::harness::check_routing(&cfg), config::check_projects(&cfg.projects), config::check_repos(&cfg)), (Ok(()), Ok(()), Ok(()), Ok(())), "{os:?}");
         }
     }
 

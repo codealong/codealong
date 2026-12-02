@@ -687,7 +687,7 @@ calls! {
     /// The quick panel's switch for whether a session it starts in the background or in Codealong
     /// is shown in the main window as it starts: `[sessions] show_started` in config.toml.
     fn keep_show_started(c, on: bool) -> Result<(), String> {
-        config::save_show_started(on).map_err(words)
+        config::save_show_started_with(on, crate::harness::efforts_of).map_err(words)
     }
 
     /// What the setup wizard offers (setup.rs).

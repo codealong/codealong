@@ -556,7 +556,6 @@ describe('the engine', { timeout: 300_000 }, () => {
     }
     const allowed: Record<string, number> = {
       'board -> harness': 2,
-      'config -> harness': 1,
     };
     expect(drift(found, allowed, 'Core engine layers flow downward only (`model` <- `config` <- `board` <- `harness`): move shared types down or pass callbacks/traits instead of adding an upward edge.')).toEqual([]);
   });
