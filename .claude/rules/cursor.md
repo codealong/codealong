@@ -8,9 +8,9 @@ paths:
 What the Cursor app 3.22.7 and its command line, `cursor-agent` 2026.08.11, record and accept,
 from the app's bundle (`Contents/Resources/app/out/vs/workbench/workbench.desktop.main.js` and
 `workbench.glass.main.js`, the Agents window's), the command line's bundle (its `*.index.js`
-chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
+chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/crates/engine/src/`.
 
-- One account, `~/.cursor`, read as the app's chats and the command line's: `cursor.rs`
+- One account, `~/.cursor`, read as the app's chats and the command line's: `cursor/mod.rs`
   (header, `app_db`). The app's data folder is `~/Library/Application Support/Cursor`; the
   command line's config folder is `CURSOR_CONFIG_DIR`, else `$XDG_CONFIG_HOME/cursor`, else
   `~/.cursor`. Neither lists the other's chats: the command line never writes `composerHeaders`,
@@ -19,7 +19,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
 - Every app chat is in the global `User/globalStorage/state.vscdb` (SQLite in WAL mode, ~97 MB
   here); the per-workspace databases have an empty `composerHeaders`. `composerHeaders` is a row
   a chat (`composerId`, `workspaceId`, `createdAt`, `lastUpdatedAt`, `isArchived`, `isSubagent`,
-  `recency`, `checkpointAt`, `value` JSON): `cursor.rs` (`read_app_chats`). A new window makes
+  `recency`, `checkpointAt`, `value` JSON): `cursor/app.rs` (`read_app_chats`). A new window makes
   empty composers (no name, no `lastUpdatedAt`), and drafts have `isDraft`; subagents' chats are
   `task-…` ids or have `subagentInfo.parentComposerId`. A deleted chat is kept archived with its
   name gone. The folder is `value.workspaceIdentifier.uri.fsPath` (a multi-root workspace has
@@ -29,7 +29,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
 - `cursorDiskKV`'s `composerData:<id>`: `status` (`none`, `generating`, `completed`,
   `aborted`, the only four the code sets), `fullConversationHeadersOnly` (the messages' order),
   `hasBlockingPendingActions`, `gitWorktree {worktreePath, branchName}`, `modelConfig`,
-  `generatingBubbleIds`: `cursor.rs` (`read_state`, `message_ids`). The model is
+  `generatingBubbleIds`: `cursor/app.rs` (`read_state`, `message_ids`). The model is
   `modelConfig.selectedModels[0].modelId`, else `modelConfig.modelName` (`default` is Auto), as
   the app reads it: older chats keep a legacy `modelName` (`claude-4.5-sonnet`) beside a newer
   pick. The effort is that entry's `parameters` (`[{id, value}]`): `reasoning_effort`, `effort` or
@@ -40,7 +40,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   every 30 seconds while a turn runs, so its length says whether to read it again (`written`).
   On loading a chat the app rewrites a `generating` left by a crash to `aborted`; until then it
   stays, which is why a generating chat counts only while the app runs and has written lately
-  (`board/sessions.rs` `cursor_session`, `CURSOR_STALE_MS`).
+  (`cursor/session.rs` `cursor_session`, `CURSOR_STALE_MS`).
 - Values are declared BLOB but stored as JSON text (the `agentKv` blobs aside), so they're read
   through `CAST(value AS TEXT)`. `LIKE 'bubbleId:<id>:%'` passes over the key's index (210 ms
   here); exact keys and `IN` lists use it. Don't scan `agentKv` (48 MB of protobuf blobs).
@@ -49,7 +49,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   own with `toolFormerData` (`name` such as `run_terminal_command_v2`, `edit_file_v2`,
   `read_file_v2`, `ripgrep_raw_search`, `mcp-<server>-<tool>`; `params` and `result` strings of
   JSON; `status` `completed`, `cancelled`, `error` or `loading`; `userDecision`;
-  `additionalData`): `cursor.rs` (`bubble`, `call`, `tool_word`). A call that waits to be allowed
+  `additionalData`): `cursor/app.rs` (`bubble`, `call`, `tool_word`). A call that waits to be allowed
   is `loading` with `additionalData.reviewData.status: "Requested"` (and a `blockReason`); a
   question (`ask_question`) waits with `additionalData.status: "pending"`. The app's sidebar says
   "needs attention" for `hasBlockingPendingActions` or a pending plan, else in progress while
@@ -59,7 +59,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
 - The transcript both write, `~/.cursor/projects/<slug>/agent-transcripts/<id>/<id>.jsonl`
   (subagents' under `subagents/`): `{role, message: {content: [text, tool_use{name, input}]}}`
   lines and `{"type": "turn_ended", "status": "success|error|aborted"}`, no tool results and no
-  times but the one in each prompt's `<timestamp>`, the words in `<user_query>`: `cursor.rs`
+  times but the one in each prompt's `<timestamp>`, the words in `<user_query>`: `cursor/cli_chats.rs`
   (`line`, `prompt_of`, `prompt_time`, `transcript_tail`). That time is the minute the prompt
   was written in (`1:12 PM` for 13:12:47), so a review's reply is dated by its prompt, from the
   minute it was asked for in (`autoreview::reply_after`; a review read none until 2026-10-20).
@@ -71,7 +71,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   (`Shell`, `Read`, `StrReplace`…). The app writes it at checkpoints. The slug is the folder's
   path with each run of other characters one `-`, so the folder is found by walking the disk
   (`slug`, `unslug`).
-- A turn that ended on an error has its reason on the `turn_ended` line, `error`: `cursor.rs`
+- A turn that ended on an error has its reason on the `turn_ended` line, `error`: `cursor/cli_chats.rs`
   (`turn_error`). Seen here: "[resource_exhausted] Error", Cursor's servers turning a review's
   request away while its plan was at 7% (2026-10-22), and "Agent turn stopped after repeated
   resume attempts made no progress". Sending `continue` rewrote the transcript without that
@@ -89,10 +89,10 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   no round goes to a session that shows such an error (`autoreview.rs` `past_error`).
 - A command line chat is `chats/<md5 of its folder>/<id>/store.db` (`blobs`, sha256-addressed
   protobufs, and `meta`, one row `"0"` whose value is hex for JSON: `name`, `createdAt`,
-  `lastUsedModel`, `mode`…, no folder): `cursor.rs` (`read_cli_chats`, `parse_meta`). Beside it
+  `lastUsedModel`, `mode`…, no folder): `cursor/cli_chats.rs` (`read_cli_chats`, `parse_meta`). Beside it
   is `meta.json` (`{schemaVersion, createdAtMs, updatedAtMs, hasConversation, title, cwd,
   isSubagent}`, 2026.08.11 to 2026.10.16), which has the folder and is written as the chat is
-  made, before the transcript: `cursor.rs` (`Sidecar`, `parse_sidecar`). Its own list of chats
+  made, before the transcript: `cursor/cli_chats.rs` (`Sidecar`, `parse_sidecar`). Its own list of chats
   leaves out subagents' and ones with no conversation yet. A subagent's chat is in the same
   `chats/<hash>` folder with no `meta.json` (2026.10.16), its `meta` row naming it a subagent's
   (`subagentInfo {parentAgentId, rootParentAgentId}`, name "New Agent"): a review's agent started
@@ -111,7 +111,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   ACP yet.
 - Two folders (2026.08.11's code): `chats` and `cli-config.json` are in
   `CURSOR_CONFIG_DIR`, else `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`; `projects` (transcripts
-  and trust) in `CURSOR_DATA_DIR`, else `~/.cursor`: `cursor.rs` (`config_dir_of`, `data_dir`,
+  and trust) in `CURSOR_DATA_DIR`, else `~/.cursor`: `cursor/mod.rs` (`config_dir_of`, `data_dir`,
   `launch_var`: a start gets it from the account's command or the login shell, not from Codealong).
   An account of its own is `CURSOR_CONFIG_DIR=<folder> cursor-agent` (detect.rs `naming`), so
   its transcripts are with everyone's, where its reader doesn't look for them yet. A folder's
@@ -121,26 +121,26 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   trust "Workspace Trust Required" (`a` trusts, `q` quits), for each folder it works in, one
   `--add-dir` adds too; then, in a trusted one, "MCP Server Approval Required" for servers in the
   workspace's `.cursor/mcp.json` not yet approved. Nothing is written while it waits there:
-  `cursor.rs` (`Chat::unwritten`), `board/sessions.rs` (`CURSOR_STARTING_MS`). Trust is a
+  `cursor/mod.rs` (`Chat::unwritten`), `cursor/session.rs` (`CURSOR_STARTING_MS`). Trust is a
   `.workspace-trusted` file (`{trustedAt, workspacePath}`; `trustMethod` too from `--trust`) in
   the folder's `projects/<slug>` in the data folder, or in that of a folder above that isn't your home or one of the
-  top two: `cursor.rs` (`TRUSTED`, `trust_folder`, `Cursor::before_start`). `--trust` trusts
+  top two: `cursor/mod.rs` (`TRUSTED`, `trust_folder`, `Cursor::before_start`). `--trust` trusts
   every folder it works in, in the terminal UI from 2026.08.11 (2026.07.x took it with `-p`
   only). Started behind your windows without either, a review's `cursor-agent` sat at the trust
   box and wrote nothing (2026-10-18; 2026.08.11 and 2026.10.16 alike, in tmux).
 - The command line's launcher runs its bundled node as the name it was run by (`exec -a`), so
   `ps` shows that name, `--use-system-ca`, the bundle's `index.js`, and the arguments; the
   version folder's `.running` holds an empty file a pid while one runs, with no chat in it:
-  `cursor.rs` (`cli_args`, `held_chat`, `processes`).
+  `cursor/mod.rs` (`cli_args`, `held_chat`, `processes`).
 - Starting and resuming: `--new-session-id <uuid>` (hidden; a v4 UUID, not with `--resume`),
   `--resume <id>`, `--model`, `--add-dir`, `-w/--worktree [name]` (the name is optional, so it
-  goes after the prompt): `cursor.rs` (`Cursor::start_in_terminal`, `Cursor::resume`). It has
+  goes after the prompt): `cursor/mod.rs` (`Cursor::start_in_terminal`, `Cursor::resume`). It has
   `-p` with `--output-format stream-json`, `--mode plan|ask`, `-f/--yolo`, `--trust`, `ls` and
   `resume` (pickers only), `create-chat`, `models`, and a hidden `acp` command, a full Agent
   Client Protocol server (`loadSession`, `unstable_listSessions`, permission options
   `allow-once`, `allow-always`, `reject-once`).
-- A chat's mode and auto-run setting: `cursor.rs` (`Chat::mode`, `Chat::approval`, `AutoRun`,
-  `read_auto_run`, `chat_mode`). The app's modes are `agent`, `chat` (Ask), `edit` (Manual),
+- A chat's mode and auto-run setting: `cursor/mod.rs` (`Chat::mode`, `Chat::approval`) and
+  `cursor/app.rs` (`AutoRun`, `read_auto_run`, `chat_mode`). The app's modes are `agent`, `chat` (Ask), `edit` (Manual),
   `plan`, `spec`, `debug`, `multitask`, `triage`, `project` and `background` (read as `agent`
   on load), and ones you make; `forceMode`, `isAgentic` and each message's `unifiedMode` number
   are kept in step with it and say nothing more. The agent's `switch_mode` tool changes it, and
@@ -157,7 +157,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   instead), `p`, Tab (allow from now on), Shift+Tab (run everything) and arrows with Return; a
   call waiting there isn't written anywhere (the transcript has its `tool_use` line, then nothing
   until it's answered; the session reads as working), so Codealong reads the prompt off the
-  chat's terminal: `cursor.rs` (`Asked`, `asked_on`, `Reader::poll`), `launch.rs`
+  chat's terminal: `cursor/asks.rs` (`Asked`, `asked_on`), `cursor/mod.rs` (`Reader::poll`), `launch.rs`
   (`Terminal::screen`). What its box looks like and how it ends: `Asked`. Not said there
   (2026.11.05 in tmux, 2026-11-09): under auto-review a `curl` to example.com ran without asking
   while a `rm -rf … && sudo -n true` was asked about ("Retrying with approval so you can authorize
@@ -173,8 +173,8 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   transcript and `meta.json` stay as they were, the terminal UI shows the conversation up to where
   it stopped, and it waits at `→ Add a follow-up` without asking again (2026.11.05, a reviewer
   resumed 16 hours after it was closed at a web search's prompt, 2026-11-10). So an open turn is
-  the process's only when the transcript was written since that process began: `board/sessions.rs`
-  (`cursor_turn_under_way`), `cursor.rs` (`Process::started`).
+  the process's only when the transcript was written since that process began: `cursor/session.rs`
+  (`cursor_turn_under_way`), `cursor/mod.rs` (`Process::started`).
 - A web search asks every time, whatever the approval mode short of Run Everything: the policy
   (2026.11.05's `requestWebSearchApproval`) approves one only for `forceApprove`, Run Everything
   (`-f`, `--yolo`) or `autoAcceptWebSearch` in `cli-config.json`, which is every chat's; there's no
@@ -204,9 +204,9 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   `AGENT_CLI_CREDENTIAL_STORE=file`. Usage and Privacy Mode try `auth.json`, then the app's
   plaintext token (skipping `cursor-safe-storage:`), then the command line's OS secret store,
   falling through when a token is turned down (`cursor/auth.rs` `ask_tokens`, `call_dashboard`;
-  `cursor.rs` `Cursor::signed_in`).
+  `cursor/mod.rs` `Cursor::signed_in`).
 - Usage: `GetCurrentPeriodUsage` on the DashboardService with `{}`, as the app's
-  `UsageDataService` asks it, and `GetPlanInfo` for the plan's name: `cursor.rs` (Plan usage
+  `UsageDataService` asks it, and `GetPlanInfo` for the plan's name: `cursor/usage.rs` (Plan usage
   section, `read_usage`, `usage_meters`). Spends are cents, percents out of 100, times strings of
   epoch milliseconds. How Settings shows them is the app's settings' (`usage_display`, 3.22.7's
   `usageDisplay`): a plan that spills over (`hasTieredSelfServeTeamSpillover`, or
@@ -232,7 +232,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   data sharing there resets the limits, which Codealong's turn-off never does.
 - Privacy Mode (whether Cursor trains on the account) is the account's on Cursor's servers,
   read and set with the same sign-in as usage (the token order above, `cursor/auth.rs`
-  `call_dashboard`): `cursor.rs` (Privacy Mode section). The enum is
+  `call_dashboard`): `cursor/usage.rs` (Privacy Mode section). The enum is
   `aiserver.v1.PrivacyMode`: 0 unspecified, 1 `NO_STORAGE` (Legacy, offered only to accounts
   already on it), 2 `NO_TRAINING` (Privacy Mode), 3 `USAGE_DATA_TRAINING_ALLOWED` and 4
   `USAGE_CODEBASE_TRAINING_ALLOWED` (Share Data). The answer can also carry
@@ -246,7 +246,7 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   and doesn't send it, in the Agents window too; `/agent?id=<composer id>` opens the Agents
   window on that chat (`glass.openCloudAgentById`, which looks the id up among the chats the
   window lists, local ones included, and hydrates only `bc-` cloud ids; tried on a local chat
-  2026-10-14). So an app chat opens there (`cursor.rs` `chat_link`, `open_chat`) and a prompt
+  2026-10-14). So an app chat opens there (`cursor/mod.rs` `chat_link`, `open_chat`) and a prompt
   for it goes on the clipboard (`OnClipboard`). The extension activates `onUri`, so the link
   opens Cursor when it isn't running.
 - The app runs Claude Code's hooks from `~/.claude/settings.json` and a project's
@@ -297,15 +297,15 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/src/`.
   its `models` text.
 - MCP servers: `~/.cursor/mcp.json` (`mcpServers`), the app's and the command line's; a workspace's
   `.cursor/mcp.json` beside it asks approval first. One turned off in Cursor's settings stays in
-  the file: `cursor.rs` (`Cursor::mcp`). The file was empty (0 bytes) here, 2026-10-20.
+  the file: `cursor/mod.rs` (`Cursor::mcp`). The file was empty (0 bytes) here, 2026-10-20.
 - A background task its agent started ending writes a prompt into the chat's transcript as a
   prompt of yours is written, opening "Briefly inform the user about the task result and perform
   any follow-up actions (if needed)." (seen 2026-11-11): nobody typed it, so the analytics count
-  it as the session's own doing: `cursor.rs` (`TASK_ENDED`, `Cursor::turn_step`). Whether the
+  it as the session's own doing: `cursor/mod.rs` (`TASK_ENDED`, `Cursor::turn_step`). Whether the
   app's own chats in `state.vscdb` have the same wasn't looked into.
 - Two more kinds of line are written as prompts of yours with no `<user_query>` (seen 2026-11-29 in
   this Mac's transcripts: 28 of some 1,000 such lines in 355 chats, every typed or sent prompt
   having one): a `<timestamp>` alone, just before the task-ended prompt above, and Cursor's list
   of subagents and tools (`<available_subagent_types>`…`</dynamic_tools>`), just before a prompt.
-  Neither is read as a line (`cursor.rs` `cursors_own`). Which versions write them, and why the
+  Neither is read as a line (`cursor/cli_chats.rs` `cursors_own`). Which versions write them, and why the
   list comes before some prompts and not others, wasn't looked into.
