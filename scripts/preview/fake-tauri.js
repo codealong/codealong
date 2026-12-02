@@ -914,6 +914,7 @@ window.__TAURI_INTERNALS__ = {
       });
     }
     if (cmd === 'your_editor') return Promise.resolve({ id: 'cursor', name: 'Cursor' });
+    if (cmd === 'your_terminal') return Promise.resolve({ id: 'ghostty', name: 'Ghostty' });
     // Chrome's profiles, for a link's menu and an account's pages: this Mac's, as Settings has them.
     if (cmd === 'chrome_profiles') return fetch('./config.json').then(function (r) { return r.ok ? r.json() : {}; }).then(function (v) { return v.chromeProfiles || []; });
     // Try again on an agent review that didn't get done says what the engine did.

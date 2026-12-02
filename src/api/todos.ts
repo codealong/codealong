@@ -99,6 +99,19 @@ export async function yourEditor(): Promise<Profile> {
   return appCall('your_editor');
 }
 
+/** Opens a new terminal in your terminal app (`[apps] terminal`) at `path`, or at its parent
+ *  folder when `path` is a file. */
+export async function terminalFile(path: string): Promise<void> {
+  if (!inTauri) return;
+  await appCall('terminal_file', { path });
+}
+
+/** Your terminal (`[apps] terminal`), as a file's menu names it. */
+export async function yourTerminal(): Promise<Profile> {
+  if (!inTauri) return { id: 'terminal', name: 'Terminal' };
+  return appCall('your_terminal');
+}
+
 /** What each path is on this Mac, a file, a folder or nothing (launch.rs `path_kinds`). */
 export async function pathKinds(paths: string[]): Promise<(PathKind | null)[]> {
   if (!inTauri) return paths.map(() => null);

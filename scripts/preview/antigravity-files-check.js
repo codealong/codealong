@@ -125,7 +125,7 @@
       return menuOf(panel('.ca-thread-agent a.ca-md-a')[0]);
     })
     .then(function (labels) {
-      check('file:// Markdown context menu offers Preview', labels.join('|') === 'Preview|Open|Open in Cursor|Reveal in Finder|Copy path', labels.join('|'));
+      check('file:// Markdown context menu offers Preview', labels.join('|') === 'Preview|Open|Open in Cursor|Reveal in Finder|New terminal in Codealong|Open folder in Ghostty|Copy path', labels.join('|'));
 
       // Clicking the sent Markdown artifact opens the preview dialog with its carousel.
       panel('.ca-thread-sent button.ca-md-file')[0].click();

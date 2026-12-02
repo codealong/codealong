@@ -42,6 +42,7 @@ import { AWAY_CHORD, QUEUE_CHORDS, type QueueAction } from '../queue';
 import { AUTO_SNOOZE_CHORD, autoSnoozeIn, SNOOZE_CHORDS } from '../snooze';
 import type { Question, Sent, Session, TerminalGlance, TranscriptItem } from '../types';
 import { TerminalDrawer } from './terminal/TerminalDrawer';
+import { FileTerminalSession } from './fileActions';
 import { besideOf, homeTerminalOf, idleRunnerOf, setDrawer, useSessionView } from '../terminals';
 import { useSideAnswering } from '../side';
 import { SessionTerminal, SessionViewSwitch, showView } from './terminal/SessionTerminal';
@@ -587,7 +588,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const away = useKeptSessions(variant === 'panel').has(key);
   const popOut = variant === 'panel' && !away ? header.actions?.window?.run : undefined;
   const body = (
-    <>
+    <FileTerminalSession.Provider value={folder !== null && terminals && !away ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
           <SessionHeader {...header} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onMove={moves && (() => ask(null))} onPopOut={popOut} />
@@ -674,7 +675,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
           {edit && editing?.key === key && <EditDialog session={s} prompt={editing.prompt} onEdit={edit} onClose={() => setEditing(null)} />}
           {edit && rewinding?.key === key && <RewindDialog session={s} answered={rewinding.answered} questions={rewinding.questions} onRewind={edit} onClose={() => setRewinding(null)} />}
           {dialog}
-    </>
+    </FileTerminalSession.Provider>
   );
   // `data-shows-session` says which session is shown here, for Improve Codealong to picture the
   // terminal tab it runs in beside the windows (improve.rs `SHOWN`).

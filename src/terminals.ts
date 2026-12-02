@@ -327,9 +327,10 @@ export async function sendToTheSession(s: Session, text: string): Promise<Sent |
 }
 
 /** Opens a terminal for a session in `folder`, a shell or `command`, and shows it in the session's
- *  drawer with the keyboard. */
+ *  drawer with the keyboard. With an empty `key`, opens a standalone terminal window in `folder`
+ *  (the server asks the main window to show it). */
 export async function openTerminal(key: string, folder: string, command: string | null = null): Promise<TerminalGlance> {
   const t = await terminalOpen(key, folder, command, lastSize, themeOf());
-  setDrawer(key, { open: true, active: t.id, focusAt: Date.now() });
+  if (key) setDrawer(key, { open: true, active: t.id, focusAt: Date.now() });
   return t;
 }

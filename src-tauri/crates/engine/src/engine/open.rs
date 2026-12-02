@@ -16,6 +16,25 @@ pub fn your_editor(b: &Board) -> config::Profile {
     config::Profile { id: b.apps.editor_id.clone(), name: b.apps.editor.clone() }
 }
 
+/// Your terminal (`[apps] terminal`), as the board names it: the OS default until the board has
+/// one.
+pub fn your_terminal(b: &Board) -> config::Profile {
+    if b.apps.terminal_id.is_empty() {
+        let id = launch::default_terminal();
+        return config::Profile { id: id.into(), name: launch::terminal_name(id) };
+    }
+    config::Profile { id: b.apps.terminal_id.clone(), name: b.apps.terminal.clone() }
+}
+
+/// Opens a new terminal in your terminal app at `path`, or at its parent folder when `path` is a
+/// file, placed beside the same repo or project as `[apps] new_terminal` says.
+pub fn terminal_at_file(b: &Board, path: &Path) -> Result<()> {
+    let folder = launch::folder_of_file(path)?;
+    let near = board::terminal_neighbours(&b.lanes, &folder);
+    let place = launch::Placement { new_terminal: b.apps.new_terminal, near: &near, behind: false, label: None };
+    launch::terminal_open(&your_terminal(b).id, place, &folder, None)
+}
+
 /// Opens config.toml in your editor.
 pub fn open_config(b: &Board) -> Result<()> {
     editors::open(&your_editor(b).id, &config::config_path())
@@ -355,5 +374,39 @@ mod tests {
         });
         played_linux.got.unwrap();
         assert_eq!(played_linux.log, [r#"xdg-open ["https://github.com/acme/app/pull/42"] (10s)"#]);
+    }
+
+    #[test]
+    fn terminal_at_file_opens_folder_or_files_parent_in_your_terminal() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("codealong-open-term-{}", std::process::id()));
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("notes.md");
+        std::fs::write(&file, "# notes").unwrap();
+
+        let mut board = Board::default();
+        board.apps.terminal_id = "ghostty".into();
+        board.apps.terminal = "Ghostty".into();
+        assert_eq!(your_terminal(&board).id, "ghostty");
+        assert_eq!(your_terminal(&board).name, "Ghostty");
+
+        let ok = |_: &crate::launch::stage::Sent| Ok("ok\n".into());
+        let for_file = crate::launch::stage::play(Default::default(), ok, || {
+            crate::os::as_if(crate::os::Os::MacOs, || terminal_at_file(&board, &file))
+        });
+        for_file.got.unwrap();
+        assert!(for_file.log.iter().any(|l| l.contains(&sub.to_string_lossy().to_string())), "{:?}", for_file.log);
+
+        let for_dir = crate::launch::stage::play(Default::default(), ok, || {
+            crate::os::as_if(crate::os::Os::MacOs, || terminal_at_file(&board, &sub))
+        });
+        for_dir.got.unwrap();
+        assert!(for_dir.log.iter().any(|l| l.contains(&sub.to_string_lossy().to_string())), "{:?}", for_dir.log);
+
+        let missing = terminal_at_file(&board, &sub.join("gone.md")).unwrap_err().to_string();
+        assert_eq!(missing, "gone.md isn't on this machine any more.");
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
