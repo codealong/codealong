@@ -43,6 +43,8 @@ struct HandedSession {
     held: bool,
     running: bool,
     prompt_id: Option<u64>,
+    #[serde(default)]
+    prompt_sent_at: Option<i64>,
     since: i64,
     #[serde(default)]
     last_update_at: i64,
@@ -240,6 +242,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     held: h.held,
                     running: h.running,
                     prompt_id: h.prompt_id,
+                    prompt_sent_at: h.prompt_sent_at,
                     since: h.since,
                     last_update_at: h.last_update_at,
                     note_seq: h.note_seq,
@@ -368,6 +371,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 running: true,
                                 turn: Some(turn.clone()),
                                 prompt_id: Some(req_id),
+                                prompt_sent_at: s.prompt_sent_at.or(Some(s.since)),
                                 since: s.since,
                                 last_update_at: s.last_update_at.max(s.since),
                                 note_seq: s.note_seq.max(s.since),
@@ -845,13 +849,17 @@ cat >/dev/null
     }
 
     /// An orphaned `session/prompt` carried across a server hand-over (including from an older
-    /// server build that omitted `last_update_at`) closes once the new server observes Claude's
-    /// live registry reporting `idle` past the grace window, clearing `hosted.json`'s open turn.
-    #[cfg(unix)]
+    /// server build that omitted `last_update_at` and `prompt_sent_at`) closes once the new server
+    /// observes the adapter-owned Claude process reporting `idle` past the grace window, clearing
+    /// `hosted.json`'s open turn.
     #[test]
     fn orphaned_prompt_closes_after_handover_once_harness_is_idle() {
+        if crate::os::is_windows() {
+            return;
+        }
         super::super::init(|_| {});
         let dir = crate::store::test_dir("acp-handover-reconcile");
+        let home_dir = dir.join("claude-home");
         let hosted_path = dir.join("hosted.json");
         let account = "test-acp-handover-reconcile";
         let key = format!("claude:{account}:s-stuck");
@@ -886,8 +894,12 @@ done
 
         let mut handed = hand_over_matching(|a| a == account);
         assert_eq!(handed.len(), 1);
-        // Simulate an older server build that did not serialize `last_update_at`.
+        // Simulate an older server build that did not serialize `last_update_at` or `prompt_sent_at`,
+        // running Codealong's managed `claude-agent-acp` package for `home_dir`.
+        handed[0].who = Some((Harness::Claude, home_dir.clone()));
+        handed[0].packages = Some(package_stamp());
         handed[0].sessions[0].last_update_at = 0;
+        handed[0].sessions[0].prompt_sent_at = None;
         let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
         let json = serde_json::to_vec(&handed).unwrap();
         let mut restored: Vec<Handed> = serde_json::from_slice(&json).unwrap();
@@ -899,8 +911,16 @@ done
 
         assert_eq!(take_over(restored), 1);
         assert_eq!(state().sessions[&key].last_update_at, began, "missing last_update_at must fall back to since");
+        assert_eq!(state().sessions[&key].prompt_sent_at, Some(began), "missing prompt_sent_at must fall back to since");
 
         let ended_at = began + 10_000;
+        let sessions_dir = home_dir.join("sessions");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("{pid}.json")),
+            format!(r#"{{"pid":{pid},"sessionId":"s-stuck","cwd":"/w","status":"idle","entrypoint":"sdk-ts","statusUpdatedAt":{ended_at}}}"#),
+        )
+        .unwrap();
         let now = ended_at + super::super::HARNESS_IDLE_GRACE_MS + 1_000;
         let mut idle = crate::model::Session {
             harness: Harness::Claude,
@@ -913,15 +933,19 @@ done
             last_activity: ended_at,
             ..crate::fixtures::session(&key)
         };
-        super::super::overlay_with(&mut idle, 0, now, super::super::HARNESS_IDLE_GRACE_MS, Duration::from_millis(500));
+        super::super::overlay_with(&mut idle, 0, now, super::super::HARNESS_IDLE_GRACE_MS);
         assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| !h.running)), "handed-over orphaned prompt did not close");
         {
             let st = state();
             let h = &st.sessions[&key];
             assert_eq!((h.since, h.error.as_deref(), h.cut_off), (ended_at, None, None));
         }
-        let disk: Vec<super::super::Remembered> = crate::store::read_or_default(&hosted_path);
-        assert_eq!(disk[0].turn, None, "hosted.json open turn must be cleared after handover reconciliation");
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                crate::store::read_or_default::<Vec<super::super::Remembered>>(&hosted_path).first().is_some_and(|r| r.turn.is_none())
+            }),
+            "hosted.json open turn must be cleared after handover reconciliation"
+        );
 
         state().sessions.remove(&key);
         let ag = state().agents.remove(account);

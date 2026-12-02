@@ -231,18 +231,15 @@ impl crate::harness::Adapter for ClaudeCode {
         Ok(acp_launch(crate::acp::package_program("claude-agent-acp", self.harness())?, &account.home_path()))
     }
 
-    fn acp_turn_ended(&self, s: &crate::model::Session, began: i64) -> Option<i64> {
-        // Claude's live `sessions/<pid>.json` says `busy` while a turn or any background subagent
-        // (`agents`) runs, `waiting`/`blocked` on a prompt, and `idle` once the turn ends (kept
-        // `idle` for `sdk-ts` even while a background Bash shell runs, which `claude_session`
-        // promotes to `background: Some(_)` via `untold_shell`).
+    fn acp_turn_ended(&self, s: &crate::model::Session, home: &Path, adapter_pid: u32, prompt_sent_at: i64) -> Option<i64> {
         if !s.live || !s.agents.is_empty() || s.status == crate::model::Status::Needs || s.stalled_since.is_some() {
             return None;
         }
         if s.turn_open && s.background.is_none() {
             return None;
         }
-        s.status_since.filter(|&at| at > began)
+        let entries = read_registry(home);
+        acp_turn_ended_from_entries(s, &entries, adapter_pid, prompt_sent_at, |pid, root| crate::procs::ancestors(pid).contains(&root))
     }
 
     /// In Codealong by default; the Claude app runs the account in `~/.claude`.
@@ -1379,6 +1376,40 @@ fn acp_launch(program: String, home: &Path) -> (String, Vec<(String, String)>) {
     }
 }
 
+/// Positive idle check against the hosted adapter's own live `sessions/<pid>.json` entries:
+/// requires at least one live entry for `s.id` owned by `adapter_pid`, requires every such entry
+/// to report explicit `"idle"` (never collapsing unknown statuses or trusting transcript-rewritten
+/// compaction/restart times), and returns its raw `status_updated_at` strictly after
+/// `prompt_sent_at`.
+fn acp_turn_ended_from_entries(
+    s: &crate::model::Session,
+    entries: &[RegistryEntry],
+    adapter_pid: u32,
+    prompt_sent_at: i64,
+    is_owned: impl Fn(u32, u32) -> bool,
+) -> Option<i64> {
+    if !s.live || !s.agents.is_empty() || s.status == crate::model::Status::Needs || s.stalled_since.is_some() {
+        return None;
+    }
+    if s.turn_open && s.background.is_none() {
+        return None;
+    }
+    let mut ended_at: Option<i64> = None;
+    let mut matched = false;
+    for e in entries {
+        if e.session_id != s.id || !is_owned(e.pid, adapter_pid) {
+            continue;
+        }
+        matched = true;
+        if e.status != "idle" {
+            return None;
+        }
+        let at = e.status_updated_at?;
+        ended_at = Some(ended_at.map_or(at, |prev| prev.max(at)));
+    }
+    matched.then_some(ended_at).flatten().filter(|&at| at > prompt_sent_at)
+}
+
 /// A headless Claude Code on the account in `home`, run with `args` and talked to in `dialect`
 /// (a side conversation's copy, or a PR's conversation).
 fn headless(home: &Path, args: &[&str], dialect: SideCopy) -> crate::side::Recipe {
@@ -2264,12 +2295,15 @@ done
     #[test]
     fn acp_turn_ended_follows_live_claude_registry_state() {
         use super::session::{claude_session, Quiet, CLAUDE_STALL_MS};
-        use crate::harness::Adapter;
         let a = AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: Some("claude".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        let began = 10_000_i64;
+        let adapter_pid = 100_u32;
+        let child_pid = 42_u32;
+        let foreign_pid = 999_u32;
+        let is_owned = |pid: u32, root: u32| pid == child_pid && root == adapter_pid;
+        let prompt_sent_at = 10_000_i64;
         let now = 50_000_i64;
-        let reg = |status: &str, updated: i64| RegistryEntry {
-            pid: 42,
+        let reg_pid = |pid: u32, status: &str, updated: i64| RegistryEntry {
+            pid,
             session_id: "s1".into(),
             cwd: "/w".into(),
             status: status.into(),
@@ -2278,46 +2312,73 @@ done
             status_updated_at: Some(updated),
             ..Default::default()
         };
+        let reg = |status: &str, updated: i64| reg_pid(child_pid, status, updated);
         let tr = TranscriptInfo { session_id: "s1".into(), cwd: "/w".into(), last_ts: 20_000, ended_at: Some(20_000), ..Default::default() };
 
-        // Idle strictly after `began` proves the turn ended.
-        let idle_after = claude_session(&a, Some(&reg("idle", 20_000)), Some(&tr), 0, now, &Quiet::default()).unwrap();
-        assert_eq!(ClaudeCode.acp_turn_ended(&idle_after, began), Some(20_000));
+        // Explicit `"idle"` owned by `adapter_pid` strictly after `prompt_sent_at` proves the turn ended.
+        let r_idle = reg("idle", 20_000);
+        let idle_after = claude_session(&a, Some(&r_idle), Some(&tr), 0, now, &Quiet::default()).unwrap();
+        assert_eq!(acp_turn_ended_from_entries(&idle_after, std::slice::from_ref(&r_idle), adapter_pid, prompt_sent_at, is_owned), Some(20_000));
 
-        // Idle from before or at `began` (prompt not yet picked up) must not fire.
-        let idle_before = claude_session(&a, Some(&reg("idle", began)), Some(&tr), 0, now, &Quiet::default()).unwrap();
-        assert_eq!(ClaudeCode.acp_turn_ended(&idle_before, began), None);
+        // Idle from before or at `prompt_sent_at` (prompt written after earlier turn ended) must not fire.
+        let r_before = reg("idle", prompt_sent_at);
+        let idle_before = claude_session(&a, Some(&r_before), Some(&tr), 0, now, &Quiet::default()).unwrap();
+        assert_eq!(acp_turn_ended_from_entries(&idle_before, &[r_before], adapter_pid, prompt_sent_at, is_owned), None);
+
+        // An unrecognized registry status gives `turn_open = false` in `claude_session`, but must
+        // NOT count as positive idle evidence.
+        let r_unknown = reg("compacting", 20_000);
+        let unknown = claude_session(&a, Some(&r_unknown), Some(&tr), 0, now, &Quiet::default()).unwrap();
+        assert!(!unknown.turn_open);
+        assert_eq!(acp_turn_ended_from_entries(&unknown, &[r_unknown], adapter_pid, prompt_sent_at, is_owned), None);
+
+        // A different PID (not owned by `adapter_pid`) with the same session ID must NOT close the hosted turn.
+        let r_foreign = reg_pid(foreign_pid, "idle", 20_000);
+        let foreign = claude_session(&a, Some(&r_foreign), Some(&tr), 0, now, &Quiet::default()).unwrap();
+        assert_eq!(acp_turn_ended_from_entries(&foreign, &[r_foreign], adapter_pid, prompt_sent_at, is_owned), None);
+
+        // After compaction, `claude_session` rewrites `status_since` from transcript activity; the
+        // recovery check must use the raw registry `status_updated_at` instead.
+        let mut compacted_tr = tr.clone();
+        compacted_tr.compacted = Some(25_000);
+        compacted_tr.last_ts = 25_000;
+        let r_compacted = reg("idle", 5_000);
+        let compacted = claude_session(&a, Some(&r_compacted), Some(&compacted_tr), 0, now, &Quiet::default()).unwrap();
+        assert_eq!(compacted.status_since, Some(25_000));
+        assert_eq!(acp_turn_ended_from_entries(&compacted, &[r_compacted], adapter_pid, prompt_sent_at, is_owned), None);
 
         // Busy, waiting, stalled, or offline sessions have not ended.
-        let busy = claude_session(&a, Some(&reg("busy", 20_000)), Some(&tr), 0, now, &Quiet::default()).unwrap();
-        assert_eq!(ClaudeCode.acp_turn_ended(&busy, began), None);
-        let waiting = claude_session(&a, Some(&reg("waiting", 20_000)), Some(&tr), 0, now, &Quiet::default()).unwrap();
-        assert_eq!(ClaudeCode.acp_turn_ended(&waiting, began), None);
-        let stalled = claude_session(&a, Some(&reg("busy", 20_000)), Some(&tr), 0, 20_000 + CLAUDE_STALL_MS + 1_000, &Quiet::default()).unwrap();
-        assert_eq!(ClaudeCode.acp_turn_ended(&stalled, began), None);
+        let r_busy = reg("busy", 20_000);
+        let busy = claude_session(&a, Some(&r_busy), Some(&tr), 0, now, &Quiet::default()).unwrap();
+        assert_eq!(acp_turn_ended_from_entries(&busy, std::slice::from_ref(&r_busy), adapter_pid, prompt_sent_at, is_owned), None);
+        let r_waiting = reg("waiting", 20_000);
+        let waiting = claude_session(&a, Some(&r_waiting), Some(&tr), 0, now, &Quiet::default()).unwrap();
+        assert_eq!(acp_turn_ended_from_entries(&waiting, &[r_waiting], adapter_pid, prompt_sent_at, is_owned), None);
+        let stalled = claude_session(&a, Some(&r_busy), Some(&tr), 0, 20_000 + CLAUDE_STALL_MS + 1_000, &Quiet::default()).unwrap();
+        assert_eq!(acp_turn_ended_from_entries(&stalled, &[r_busy], adapter_pid, prompt_sent_at, is_owned), None);
         let offline = claude_session(&a, None, Some(&tr), 0, now, &Quiet::default()).unwrap();
-        assert_eq!(ClaudeCode.acp_turn_ended(&offline, began), None);
+        assert_eq!(acp_turn_ended_from_entries(&offline, &[r_idle.clone()], adapter_pid, prompt_sent_at, is_owned), None);
 
         // Background subagents intentionally hold `session/prompt` open (`Turn.deferredSettle`).
         let mut with_agent = tr.clone();
         with_agent.background.agents.push(BackgroundAgent { id: "a1".into(), about: "research".into(), at: 15_000 });
         let agents = claude_session(&a, Some(&reg("busy", 20_000)), Some(&with_agent), 0, now, &Quiet::default()).unwrap();
         assert!(!agents.agents.is_empty());
-        assert_eq!(ClaudeCode.acp_turn_ended(&agents, began), None);
+        assert_eq!(acp_turn_ended_from_entries(&agents, &[r_idle.clone()], adapter_pid, prompt_sent_at, is_owned), None);
 
         // A background Bash shell (`untold_shell`) runs while the registry is `idle` and never holds
         // `session/prompt` open; once ended, the session should show Waiting on the shell.
         let mut with_shell = tr.clone();
         with_shell.background.shells.push(Shell { id: "b12345678".into(), command: "gh run watch".into(), at: 15_000, ..Default::default() });
-        let shell = claude_session(&a, Some(&reg("idle", 20_000)), Some(&with_shell), 0, now, &Quiet { running: Some("gh run watch"), ..Default::default() }).unwrap();
+        let shell = claude_session(&a, Some(&r_idle), Some(&with_shell), 0, now, &Quiet { running: Some("gh run watch"), ..Default::default() }).unwrap();
         assert_eq!(shell.background.as_deref(), Some("gh run watch"));
-        assert_eq!(ClaudeCode.acp_turn_ended(&shell, began), Some(20_000));
+        assert_eq!(acp_turn_ended_from_entries(&shell, &[r_idle.clone()], adapter_pid, prompt_sent_at, is_owned), Some(20_000));
 
         // A turn that ended on a lost connection (`isApiErrorMessage`) still went `idle` in registry.
         let mut lost = tr.clone();
         lost.connection_lost = Some(20_000);
-        let api_err = claude_session(&a, Some(&reg("idle", 20_000)), Some(&lost), 0, now, &Quiet::default()).unwrap();
+        let api_err = claude_session(&a, Some(&r_idle), Some(&lost), 0, now, &Quiet::default()).unwrap();
         assert!(api_err.connection_lost.is_some());
-        assert_eq!(ClaudeCode.acp_turn_ended(&api_err, began), Some(20_000));
+        assert_eq!(acp_turn_ended_from_entries(&api_err, &[r_idle], adapter_pid, prompt_sent_at, is_owned), Some(20_000));
     }
 }

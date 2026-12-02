@@ -85,10 +85,12 @@ on 2026-09-27. Paths are under `src-tauri/src/`.
   ends, its `result` still carries the autonomous origin (`AUTONOMOUS_RESULT_ORIGINS`), so the
   adapter skips settling the pending prompt and increments `owedTrailingIdles`, absorbing the
   trailing `idle` as well and leaving `session/prompt` unanswered indefinitely (fixed upstream in
-  later adapter releases such as 0.114.0 via `answersPendingPrompt`). Codealong recovers any
-  orphaned `session/prompt` once the harness's live record reports the turn ended after it began
-  and quiet past `HARNESS_IDLE_GRACE_MS` (`Adapter::acp_turn_ended`, `acp.rs` `settle_ended_turn`,
-  `rpc::Link::resolve_pending`), through a server hand-over too.
+  later adapter releases such as 0.114.0 via `answersPendingPrompt`). Scoped to that managed
+  package (`FOLDED_PROMPT_PACKAGE`), Codealong recovers an orphaned `session/prompt` once the
+  adapter-owned Claude process reports an explicit `"idle"` transition after the prompt was
+  written and stays quiet past `HARNESS_IDLE_GRACE_MS` (`Adapter::acp_turn_ended`, `acp.rs`
+  `settle_ended_turn`, serialized via `rpc::Link::notify_if` and waiting for adapter settlement),
+  through a server hand-over too.
 - claude-agent-acp's modes are its config option `mode` (category `mode`), each `{value, name,
   description}` (`dist/session-mode.js` `buildAvailableModes`: default "Manual", acceptEdits,
   plan, auto, and bypassPermissions when bypass is allowed, as Codealong's launch allows it). A
@@ -98,8 +100,8 @@ on 2026-09-27. Paths are under `src-tauri/src/`.
   with `configId: "mode"` switches it at once, mid-turn too (`query.setPermissionMode`), and the
   agent says of switches it makes itself (a plan approved "and use auto mode", a model that
   doesn't take auto) with `current_mode_update {currentModeId}` and `config_option_update
-  {configOptions}`, which also comes before its answer to a `set_config_option`: `acp.rs`
-  (`switch_mode`, `on_update`, `modes_offered`).
+  {configOptions}`, which also comes before its answer to a `set_config_option`: `acp/options.rs`
+  (`switch_mode`, `modes_offered`) and `acp.rs` (`on_update`).
 - A plan to approve is a `session/request_permission` whose `toolCall.kind` is `switch_mode`,
   the plan in `rawInput.plan` (`acp.rs` `is_plan`). claude-agent-acp 0.81.2 asks so for
   `ExitPlanMode` (`toolCall.name` too, title "Approve Plan", `_meta.permission.title` "Ready to
@@ -144,7 +146,7 @@ on 2026-09-27. Paths are under `src-tauri/src/`.
   writing the usual `antigravity-cli` records (`conversation_summaries.db`, `conversations/<id>.db`,
   `transcript_full.jsonl`) and passing `ANTIGRAVITY_CONVERSATION_ID` to commands it runs. Its
   `configOptions` split `agy models`'s compound names across `model` and `thought_level` (recombined
-  in `acp.rs` `overlay` and split in `set_model` for harnesses with no separate effort picker), and
+  in `acp.rs` `overlay` and split in `acp/options.rs` `set_model` for harnesses with no separate effort picker), and
   offer `mode` (`default`, `accept-edits`, `auto`, `plan`); `session/new` and `session/resume`
   start a session in `default` whatever `settings.json`'s `agentMode` says, so Codealong switches it
   (`acp/start_mode.rs`, `Adapter::acp_start_mode`). Its `session/request_permission` puts

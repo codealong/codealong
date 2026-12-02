@@ -79,12 +79,7 @@ pub enum Switched {
 /// `<model>-<level>` name (as `set_model` does). When `base` differs from the current model,
 /// its available `thought_level` values aren't known until `model` switches, so `set_model`
 /// verifies the level when applied. Options listing no model can't say (`listed_again`).
-#[cfg(test)]
 pub(super) fn can_set_model(options: &Value, model: &str) -> bool {
-    can_set_model_impl(options, model)
-}
-
-fn can_set_model_impl(options: &Value, model: &str) -> bool {
     if lists_no_model(options) || offered_option(options, "model", model).is_some() {
         return true;
     }
@@ -129,7 +124,7 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) ->
         if h.running {
             let result = match to {
                 Switch::Model(value) => {
-                    if h.options.is_array() && !can_set_model_impl(&h.options, value) {
+                    if h.options.is_array() && !can_set_model(&h.options, value) {
                         bail!("{}'s agent doesn't offer {value}.", a.name);
                     }
                     if active_model(&h.options, harness).as_deref() == Some(value) {
