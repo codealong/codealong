@@ -163,6 +163,12 @@ pub trait Adapter: Sync {
         false
     }
 
+    /// Whether a running turn takes in a held message between steps (rather than waiting for the
+    /// turn to end).
+    fn takes_between_steps(&self) -> bool {
+        false
+    }
+
     /// Whether what you send can reach the agent in the turn it's taking at once, rather than
     /// once the step it's on ends: its box's Send now. Asked of every session whose turn is
     /// running each time the board is put together, so it only looks, cheaply. `send` carries it
@@ -538,6 +544,11 @@ pub trait Adapter: Sync {
         bail!("{} can't fork a session in the background.", self.harness().word())
     }
 
+    /// Whether `fork_from` (Edit from here) is supported for this harness.
+    fn supports_edit_from(&self) -> bool {
+        false
+    }
+
     /// What Edit from here does: a copy of the session's conversation up to just before your
     /// prompt at `cursor` (its item's `cursor` in `conversation`), going on with no window coming
     /// forward in `cwd` on `prompt`, your edit of that prompt. The session itself is left as it
@@ -547,11 +558,6 @@ pub trait Adapter: Sync {
     /// that have one. Rewind to this question goes back the same way from your answers to a
     /// call's questions (its result's `cursor`), `prompt` being your new answers: the copy has the
     /// call that asked, without its result.
-    /// Whether `fork_from` (Edit from here) is supported for this harness.
-    fn supports_edit_from(&self) -> bool {
-        false
-    }
-
     fn fork_from(&self, _ctx: &Ctx, _session: &Session, _cwd: &Path, _cursor: u64, _prompt: &str) -> Result<Option<String>> {
         bail!("{} can't fork a session from an earlier message.", self.harness().word())
     }
@@ -592,15 +598,15 @@ pub trait Adapter: Sync {
         bail!("{} can't move a session to another account in Codealong.", self.harness().word())
     }
 
-    /// What a new terminal in another folder types to go on with the session there as itself,
-    /// keeping its ID and its conversation, on `prompt`, which tells it where it is now. `keep`
-    /// is a folder it may still read without asking: the chat it came from. Moving it
-    /// (start.rs) closes the session's own process first: one conversation runs in one place.
     /// Whether `move_folder` is supported for this harness.
     fn supports_move_folder(&self) -> bool {
         false
     }
 
+    /// What a new terminal in another folder types to go on with the session there as itself,
+    /// keeping its ID and its conversation, on `prompt`, which tells it where it is now. `keep`
+    /// is a folder it may still read without asking: the chat it came from. Moving it
+    /// (start.rs) closes the session's own process first: one conversation runs in one place.
     fn move_folder(&self, _ctx: &Ctx, _session: &Session, _keep: Option<&Path>, _prompt: &str) -> Result<Typed> {
         bail!("Codealong can't move a {} session to another folder.", self.harness().word())
     }
@@ -621,6 +627,11 @@ pub trait Adapter: Sync {
         bail!("{} has no side conversations.", self.harness().word())
     }
 
+    /// Whether this harness supports a read-only conversation of its own (`fresh_side`).
+    fn supports_fresh_side(&self) -> bool {
+        false
+    }
+
     /// A throwaway conversation of its own, not a copy of any session: what asks about a PR
     /// (side.rs `ask_pr`). The process that runs it in `cwd`, told `rules` with its first
     /// question, able to read the files in `reads` too, on the model and effort in `on` (the
@@ -629,11 +640,6 @@ pub trait Adapter: Sync {
     /// to ask, where what would ask is refused but the lookups the adapter lets through (and
     /// tells it of). The harness keeps no record of it.
     /// `src/harness.ts` `FRESH_SIDES` lists the harnesses that have one.
-    /// Whether this harness supports a read-only conversation of its own (`fresh_side`).
-    fn supports_fresh_side(&self) -> bool {
-        false
-    }
-
     fn fresh_side(&self, _ctx: &Ctx, _cwd: &Path, _rules: &str, _reads: &Path, _on: crate::side::RunsOn) -> Result<crate::side::Recipe> {
         bail!("{} can't answer questions about a PR here.", self.harness().word())
     }
@@ -658,9 +664,6 @@ pub trait Adapter: Sync {
         bail!("Codealong can't close this {} session; close it where it runs.", self.harness().word())
     }
 
-    /// Names the session where the harness keeps its name, so the harness shows it too, and
-    /// returns the files that changed, for the engine to read again at once. `name` is one line
-    /// (`session_name`).
     /// Whether `rename` is supported, and whether it applies to archived sessions too.
     fn rename_support(&self) -> RenameSupport {
         RenameSupport::None
@@ -671,12 +674,9 @@ pub trait Adapter: Sync {
         ""
     }
 
-    /// Whether a running turn takes in a held message between steps (rather than waiting for the
-    /// turn to end).
-    fn takes_between_steps(&self) -> bool {
-        false
-    }
-
+    /// Names the session where the harness keeps its name, so the harness shows it too, and
+    /// returns the files that changed, for the engine to read again at once. `name` is one line
+    /// (`session_name`).
     fn rename(&self, _ctx: &Ctx, _session: &Session, _name: &str) -> Result<Vec<PathBuf>> {
         bail!("Codealong can't rename {} sessions yet.", self.harness().word())
     }
