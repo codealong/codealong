@@ -80,6 +80,15 @@ on 2026-09-27. Paths are under `src-tauri/src/`.
   leaves a session waiting on one waiting. The adapter publishes background tasks
   (`dist/async-tasks.js`) only to a client that says it takes AIR's async tasks, which Codealong
   doesn't yet.
+  In claude-agent-acp 0.81.2, a `session/prompt` sent while such an autonomous turn is already
+  running is folded by `claude` into that turn as a `queued_command` attachment; when the turn
+  ends, its `result` still carries the autonomous origin (`AUTONOMOUS_RESULT_ORIGINS`), so the
+  adapter skips settling the pending prompt and increments `owedTrailingIdles`, absorbing the
+  trailing `idle` as well and leaving `session/prompt` unanswered indefinitely (fixed upstream in
+  later adapter releases such as 0.114.0 via `answersPendingPrompt`). Codealong recovers any
+  orphaned `session/prompt` once the harness's live record reports the turn ended after it began
+  and quiet past `HARNESS_IDLE_GRACE_MS` (`Adapter::acp_turn_ended`, `acp.rs` `settle_ended_turn`,
+  `rpc::Link::resolve_pending`), through a server hand-over too.
 - claude-agent-acp's modes are its config option `mode` (category `mode`), each `{value, name,
   description}` (`dist/session-mode.js` `buildAvailableModes`: default "Manual", acceptEdits,
   plan, auto, and bypassPermissions when bypass is allowed, as Codealong's launch allows it). A

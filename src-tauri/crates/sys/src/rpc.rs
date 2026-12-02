@@ -585,6 +585,20 @@ impl Link {
         got.and_then(|a| a)
     }
 
+    /// Resolves pending request `id` locally with `result` when the child never answers it.
+    /// Returns true if `id` was still waiting and was settled here; false if its answer already
+    /// arrived or the client closed. Any late answer the child writes afterward goes to `on`.
+    pub fn resolve_pending(&self, id: u64, result: Value) -> bool {
+        let asker = lock(&self.waiting).as_mut().and_then(|w| w.remove(&id));
+        match asker {
+            Some(asker) => {
+                let _ = asker.send(Ok(result));
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Tells the child something that takes no answer.
     pub fn notify(&self, method: &str, params: Value) -> io::Result<()> {
         self.send(&self.marked(note_line(method, params)))
@@ -924,5 +938,18 @@ mod tests {
         // Dropping the resumed client kills and reaps the child.
         drop(resumed);
         assert!(gone(pid), "resumed client drop must kill and reap the child");
+    }
+
+    #[test]
+    fn resolving_a_pending_request_locally_unblocks_it_and_keeps_the_client_working() {
+        let (client, rx) = child("read one; read go; answer \"$one\"; read two; answer \"$two\"; cat >/dev/null", Wire::JsonRpc2);
+        let (id, answer_rx) = client.start_request_if("session/prompt", json!({}), None, || true).unwrap().unwrap();
+        assert!(client.resolve_pending(id, json!({ "stopReason": "end_turn" })));
+        assert!(!client.resolve_pending(id, json!({ "stopReason": "end_turn" })));
+        assert_eq!(client.finish_request(id, answer_rx, Some(Instant::now() + Duration::from_secs(5))).unwrap(), json!({ "stopReason": "end_turn" }));
+        // A late answer for the settled id does not disturb later requests.
+        client.notify("go", Value::Null).unwrap();
+        assert_eq!(next(&rx).0, Some(json!({ "id": id, "result": { "method": "session/prompt" } })));
+        assert_eq!(client.request("after", json!({}), SOON).unwrap(), json!({ "method": "after" }));
     }
 }
