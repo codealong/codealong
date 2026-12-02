@@ -22,8 +22,10 @@ a change to what's sent shows there. What each harness records and accepts is in
 lists, a subject each). Adding one:
 
 1. A variant of `model::Harness` with its name in `Harness::word` and its config string in
-   `Harness::config` and `from_config` (codealong-peer's `model.rs`), in `config::HARNESSES`, and
-   in `src/types/session.ts` and `src/harness.ts`.
+   `Harness::config` and `from_config` (codealong-peer's `model.rs`), in `config::HARNESSES`,
+   regenerate `src/wire/` via `CODEALONG_WRITE_FIXTURES=1 cargo test -p codealong --lib wiretypes`
+   (which exports `Harness` and `HARNESS_CAPS` into `src/wire/`), and update UI labels in
+   `src/harness.ts`.
 2. A module with a struct implementing `harness::Adapter`, listed in `harness::ADAPTERS`. It must
    say `harness`, `spec` (its folder, the variable that moves it and its command, which is how
    detect.rs finds its accounts), `records`, `targets` (the ways to open a session) and `reader`;
@@ -110,7 +112,8 @@ lists, a subject each). Adding one:
    `processes` once the processes are listed after a tick, `poll` for what's asked off the
    engine's thread; none of them runs a program, as the engine's thread would wait for it:
    processes come in `Look::ps`, open files from `procs::open_files`), `archives_changed`, and
-   `sessions`, put together with a `board::*_session` constructor for its status rules, with
+   `sessions`, put together in the module's session builder using `board::StatusFacts` and
+   `board::resolve_status` for its status rules, with
    where each came from (`Session::origin`: what it's a fork of, or which session started it)
    when its records say; `cwds` (the folders sessions ran in, for their lanes) and `logs` (records that are files
    of lines, searched for a session's worktrees and PRs). Plan usage that comes with the
@@ -125,8 +128,8 @@ lists, a subject each). Adding one:
    place a session starts is a `Place` there too; a worktree folder the harness makes for itself
    is known by its path in repos.rs (`callsign`, `origin`, with an `Origin` of its own in
    codealong-peer); `board::session_headline`'s words for an approval, mirrored in
-   `src/lanes.ts`; and the UI's own lists, which the engine doesn't send: names and apps in
-   `src/harness.ts` (and there which can answer questions about a PR, `FRESH_SIDES`, and which
-   fork from before a prompt, `EDITS`), which
+   `src/lanes.ts`; and the UI's own lists, which aren't in `HARNESS_CAPS`: names and apps in
+   `src/harness.ts` (`FRESH_SIDES`, `EDITS`, `MOVES_ACCOUNTS`, `HARNESS_DRAWS`, etc. are derived
+   from `src/wire/harness.ts`), which
    sessions take `/fork` and `/side` in `src/slash.ts`, a new account's defaults and help in
    `src/ui/AccountsSection.tsx`, the reply box's words in `src/ui/SessionReply.tsx`.

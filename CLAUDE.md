@@ -168,7 +168,7 @@ automatically once it has merged).
 npm run typecheck                       # tsc
 npm run lint                            # oxlint: only the rules of hooks and their dependency lists
 npm test                                # vitest
-(cd src-tauri && cargo test)            # workspace tests: codealong-sys, codealong-engine, codealong-peer, codealong-vt, and the desktop app
+(cd src-tauri && cargo test)            # workspace tests: sys, model, github, terminals, engine, peer, vt, and desktop app
 scripts/engine.sh                       # builds this checkout's engine binary when src-tauri changed; prints its path
 scripts/checks.sh                       # every browser check (scripts/preview/*-check.js) on your real data; names run a few
 scripts/land.sh                         # lands your branch through main's merge queue; CI checks it (--check: only that)
@@ -272,31 +272,33 @@ module, a status set outside the rules, curl's `-q`, `cfg!(test)` / platform `cf
 outside `os/`, a file's length), in their plain form: its lists only go down.
 
 - The Rust workspace splits into `codealong-sys` (`src-tauri/crates/sys/`, OS/http/store/util/
-  throttle), `codealong-terminals` (`src-tauri/crates/terminals/`, embedded PTY terminals and
-  command runner), `codealong-engine` (`src-tauri/crates/engine/`, headless engine/server/CLI/
-  adapters; no Tauri/GUI imports), `codealong-peer` (`src-tauri/peer/`), `codealong-vt`
-  (`src-tauri/vt/`), and the Tauri desktop shell (`src-tauri/src/`).
+  throttle), `codealong-model` (`src-tauri/crates/model/`, shared config/core board types),
+  `codealong-github` (`src-tauri/crates/github/`, PR polling/detail/reviews/merge),
+  `codealong-terminals` (`src-tauri/crates/terminals/`, embedded PTY terminals and command
+  runner), `codealong-engine` (`src-tauri/crates/engine/`, headless engine/server/CLI/adapters;
+  no Tauri/GUI imports), `codealong-peer` (`src-tauri/peer/`), `codealong-vt` (`src-tauri/vt/`),
+  and the Tauri desktop shell (`src-tauri/src/`).
 - The frontend never shells out: every side effect is a command invoked from `src/api/`
   (re-exported by `src/api.ts`), via typed `serverCall` or `appCall`:
   - One that reads or changes what the engine, your devices or Codealong's files hold is the
     server's, in `crates/engine/src/calls.rs` (`calls!`, typed structs/enums — no raw
     `serde_json::Value`); the app hands it over (lib.rs `forward`).
-  - Any other (the app's windows, opening things on your screen) is the app's own, in lib.rs.
-    It reads the board through `view::Mirror`: the app has no engine of its own.
+  - Any other (the app's windows, opening things on your screen) is the app's own, in
+    `src-tauri/src/app_commands.rs` (wired in `lib.rs`). It reads the board through
+    `view::Mirror`: the app has no engine of its own.
   - An app command without `async` runs on the main thread; one that can wait on a script, the
     server, `gh` or curl goes through lib.rs's `blocking`.
 - What goes between devices is codealong-peer (`src-tauri/peer/`; its `lib.rs` says what each
   module holds). A new field on a session or a lane:
   - goes in `peer/src/model.rs`, with its neutral value in `Session::new` or `Lane::new`, which
     everything that builds one starts from (tests through `peer/src/fixtures.rs`);
-  - bumps `feed::READS` when another device shows it, so a kept copy without it is sent again;
-  - goes in the windows' type too.
+  - bumps `feed::READS` when another device shows it, so a kept copy without it is sent again.
 
-  The windows' types (`src/types/`, a file a subject, re-exported by `src/types.ts`) are held
-  structurally to Rust by `wiretypes.rs` (`ts-rs`, generating `src/testing/generated/{wire,
-  commands}.ts` and `src/testing/modelFields.ts`, verified by `npm run typecheck`). A new
-  message goes only to peers that say they know it: the iPhone app builds on `codealong-peer`
-  at a pinned commit and talks to Macs of other builds.
+  The windows' wire types, IPC command manifests and harness capabilities are generated directly
+  from Rust by `wiretypes.rs` (`ts-rs`, writing `src/wire/{types,commands,harness}.ts`,
+  re-exported by `src/types.ts` and `src/harness.ts`). A new message goes only to peers that say
+  they know it: the iPhone app builds on `codealong-peer` at a pinned commit and talks to Macs
+  of other builds.
 - Other Macs' worktrees never go into the board, which is what the engine acts on and sends
   them: what the engine cuts for a window from both goes through `shown.rs` (`Shown`), and a
   window that shows both follows them through `src/useDevices.ts`, never on its own.
@@ -312,13 +314,14 @@ outside `os/`, a file's length), in their plain form: its lists only go down.
   `App.tsx`. The quick panel's words are pure functions in `start.ts`, `route.ts` and
   `quick.ts`, with tests that pin them.
 - The engine's subsystems are structs of their own with `on_*` methods, as `GhPoll`
-  (`ghpoll.rs`) is, with rules tested on made-up clocks. Work the engine waits on from another
-  thread goes through `throttle::background`, so its flag comes off however the work ends.
+  (`ghpoll.rs`) is, with rules tested on made-up clocks; server automations implement
+  `Automation` under `serve.rs`'s panic-isolated `Supervisor`. Work the engine waits on from
+  another thread goes through `throttle::background`, so its flag comes off however the work ends.
 - What Codealong does to a session or a worktree, or asks of a device, is a request in
-  `crates/engine/src/actions.rs` (`REQUESTS`), and who may ask for it from another device is its
-  `Reach` in codealong-peer's `api::REQUESTS`. A new session action is a line in each, with its
-  params a struct, not a command with its own remote branch or its own "that's on another
-  device".
+  `crates/engine/src/actions.rs` (`REQUESTS`, handlers under `actions/`), and who may ask for it
+  from another device is its `Reach` in codealong-peer's `api::REQUESTS`. A new session action
+  is a line in each, with its params a struct, not a command with its own remote branch or its
+  own "that's on another device".
 - Nothing outside a harness's module branches on which harness it is (ask
   `harness::adapter(session.harness)` or `harness::of(account)`), and nothing outside a
   terminal's module on which terminal it is (`launch::terminal_app`, `launch::terminal_kind`).
