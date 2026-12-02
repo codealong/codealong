@@ -42,6 +42,25 @@ impl Handle {
         Handle { tx, board: Arc::new(RwLock::new(Arc::default())), archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: false }
     }
 
+    /// A handle wired to an in-memory `Engine` for tests that inspect how `Handle::went`
+    /// transitions appear as notices on the next composed `Board`.
+    #[cfg(test)]
+    pub fn for_tests_engine() -> (Handle, Box<dyn FnMut() -> Board>) {
+        let (tx, rx) = channel();
+        let board = Arc::new(RwLock::new(Arc::default()));
+        let mut engine = Engine::new(Box::new(|_| {}), tx.clone(), board.clone());
+        let handle = Handle { tx, board, archived: Arc::new(RwLock::new(Arc::default())), terminal_use: None, in_memory: true };
+        let next_board = Box::new(move || {
+            while let Ok(msg) = rx.try_recv() {
+                if let Msg::Went(what, why) = msg {
+                    engine.set_trouble(what, why);
+                }
+            }
+            engine.compose()
+        });
+        (handle, next_board)
+    }
+
     /// A handle on `board` for tests that observe archives: each `Msg::SetArchived` updates
     /// `board` (marking matching sessions archived and dropping archived sessions from
     /// `PrItem::primary`, as `board/prs.rs` `pr_primary` does), records `(key, archived)` in the

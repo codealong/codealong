@@ -297,57 +297,377 @@ pub fn bind() -> Result<Bound, String> {
     Ok(Bound { path: p, listener })
 }
 
-/// Number of persistent worker threads serving short-lived RPC connections over `codealong.sock`.
+/// Number of persistent worker threads serving short-lived RPC requests over `codealong.sock`.
 /// Long-lived streaming/holding requests (`Subscribe`, `PermissionAsk`, `TerminalAsk`,
-/// `TerminalAttach`) are promoted to dedicated threads so they never starve the pool.
+/// `TerminalAttach`, `BoardAsk`) are promoted to dedicated threads so they never starve the pool.
 const RPC_WORKERS: usize = 16;
 
-/// Bounded worker pool for handling incoming socket connections without spawning an unbounded
-/// OS thread per CLI/UI RPC burst.
+/// Bounded number of RPC jobs waiting for a worker thread, and pending accepted sockets waiting
+/// to enter the idle reader before backpressure slows `accept_on`.
+const RPC_QUEUE: usize = 64;
+
+/// Maximum number of idle/keep-alive connections watched concurrently before backpressure pauses
+/// draining newly accepted sockets.
+const MAX_IDLE_CONNS: usize = 128;
+
+/// How long an idle connection is kept open waiting for its next request line.
+const IDLE_READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Maximum time a worker spends writing a single reply line before closing a stalled client.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Maximum size of a single JSON request line before closing the connection.
+const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+
+/// Bounded worker pool for handling incoming socket RPC requests without spawning an unbounded
+/// OS thread per burst or losing workers on panics.
 struct RpcPool<T: Send + 'static> {
-    tx: std::sync::mpsc::Sender<T>,
+    tx: std::sync::mpsc::SyncSender<T>,
 }
 
 impl<T: Send + 'static> RpcPool<T> {
-    fn new(workers: usize, name: &'static str, work: impl Fn(T) + Send + Sync + 'static) -> Self {
-        let (tx, rx) = std::sync::mpsc::channel::<T>();
+    fn new(workers: usize, queue: usize, name: &'static str, work: impl Fn(T) + Send + Sync + 'static) -> Result<Self, String> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<T>(queue.max(1));
         let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
         let work = std::sync::Arc::new(work);
         for i in 0..workers.max(1) {
             let rx = std::sync::Arc::clone(&rx);
             let work = std::sync::Arc::clone(&work);
-            let _ = std::thread::Builder::new().name(format!("{name}-{i}")).spawn(move || loop {
-                let item = match rx.lock() {
-                    Ok(guard) => guard.recv(),
-                    Err(poisoned) => poisoned.into_inner().recv(),
-                };
-                match item {
-                    Ok(job) => work(job),
-                    Err(_) => return,
-                }
-            });
+            std::thread::Builder::new()
+                .name(format!("{name}-{i}"))
+                .spawn(move || loop {
+                    let item = match rx.lock() {
+                        Ok(guard) => guard.recv(),
+                        Err(poisoned) => poisoned.into_inner().recv(),
+                    };
+                    match item {
+                        Ok(job) => {
+                            if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job))) {
+                                eprintln!("Codealong {name}-{i} worker panicked: {}", crate::carryon::panic_words(panic.as_ref()));
+                            }
+                        }
+                        Err(_) => return,
+                    }
+                })
+                .map_err(|e| format!("Couldn't start {name}-{i} worker thread: {e}"))?;
         }
-        Self { tx }
+        Ok(Self { tx })
     }
 
-    fn dispatch(&self, job: T) {
-        let _ = self.tx.send(job);
+    #[cfg(test)]
+    fn dispatch(&self, job: T) -> Result<(), std::sync::mpsc::SendError<T>> {
+        self.tx.send(job)
     }
+
+    fn try_dispatch(&self, job: T) -> Result<(), std::sync::mpsc::TrySendError<T>> {
+        self.tx.try_send(job)
+    }
+}
+
+/// An accepted client socket buffered by the idle poller between requests so idle keep-alive
+/// sockets never occupy RPC pool workers.
+struct Conn {
+    stream: UnixStream,
+    buf: Vec<u8>,
+    deadline: std::time::Instant,
+    /// True when the socket was just accepted, returned from a worker (possibly with pipelined
+    /// bytes already in `buf`), or reported readable by `os::sock::wait_readable`.
+    needs_check: bool,
+}
+
+enum ReadStep {
+    Line(String),
+    Pending,
+    Closed,
+}
+
+impl Conn {
+    fn new(stream: UnixStream, now: std::time::Instant) -> Self {
+        Self { stream, buf: Vec::new(), deadline: now + IDLE_READ_TIMEOUT, needs_check: true }
+    }
+
+    /// Extracts the next non-empty `\n`-terminated line already buffered in `self.buf`.
+    fn take_line(&mut self) -> Result<Option<String>, ()> {
+        loop {
+            let Some(nl) = memchr::memchr(b'\n', &self.buf) else {
+                return Ok(None);
+            };
+            let mut raw: Vec<u8> = self.buf.drain(..=nl).collect();
+            if raw.last() == Some(&b'\n') {
+                raw.pop();
+            }
+            if raw.last() == Some(&b'\r') {
+                raw.pop();
+            }
+            let line = String::from_utf8(raw).map_err(|_| ())?;
+            if !line.trim().is_empty() {
+                return Ok(Some(line));
+            }
+        }
+    }
+
+    /// Non-blocking read step: drains available bytes into `self.buf` until one full non-empty
+    /// request line is ready, the socket would block, or the connection closes/errors.
+    fn read_step(&mut self) -> ReadStep {
+        match self.take_line() {
+            Ok(Some(line)) => return ReadStep::Line(line),
+            Err(()) => return ReadStep::Closed,
+            Ok(None) => {}
+        }
+        let mut tmp = [0u8; 4096];
+        loop {
+            match self.stream.read(&mut tmp) {
+                Ok(0) => {
+                    if self.buf.is_empty() {
+                        return ReadStep::Closed;
+                    }
+                    let raw = std::mem::take(&mut self.buf);
+                    return match String::from_utf8(raw) {
+                        Ok(line) if !line.trim().is_empty() => ReadStep::Line(line),
+                        _ => ReadStep::Closed,
+                    };
+                }
+                Ok(n) => {
+                    if self.buf.len() + n > MAX_REQUEST_BYTES {
+                        eprintln!("Closing codealong socket connection: request exceeded {MAX_REQUEST_BYTES} bytes.");
+                        return ReadStep::Closed;
+                    }
+                    self.buf.extend_from_slice(&tmp[..n]);
+                    match self.take_line() {
+                        Ok(Some(line)) => return ReadStep::Line(line),
+                        Err(()) => return ReadStep::Closed,
+                        Ok(None) => {}
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return ReadStep::Pending,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return ReadStep::Closed,
+            }
+        }
+    }
+}
+
+/// Decrements `in_flight` and wakes the idle poller even if a worker unwinds on panic.
+struct WorkerDone {
+    in_flight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    wake: std::sync::Arc<crate::os::sock::Waker>,
+}
+
+impl Drop for WorkerDone {
+    fn drop(&mut self) {
+        self.in_flight.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        self.wake.wake();
+    }
+}
+
+fn write_reply(out: &mut UnixStream, reply: &Reply) -> std::io::Result<()> {
+    out.set_write_timeout(Some(WRITE_TIMEOUT))?;
+    let mut text = serde_json::to_string(reply).unwrap_or_else(|_| r#"{"ok":false,"error":"Couldn't encode the reply."}"#.into());
+    text.push('\n');
+    out.write_all(text.as_bytes())?;
+    out.flush()
+}
+
+/// Multiplexes idle and keep-alive client sockets on a single non-blocking thread, handing each
+/// complete request line to `pool` without blocking workers on idle reads and applying
+/// backpressure to `accept_rx` once the pool queue or idle table is full.
+fn idle_loop(
+    accept_rx: std::sync::mpsc::Receiver<UnixStream>,
+    return_rx: std::sync::mpsc::Receiver<Conn>,
+    pool: RpcPool<(Conn, String)>,
+    in_flight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    wake_rx: crate::os::sock::WakeRx,
+    max_idle: usize,
+) {
+    use std::sync::atomic::Ordering;
+
+    let max_idle = max_idle.max(1);
+    let mut idle: Vec<Conn> = Vec::new();
+    let mut pending: Option<(Conn, String)> = None;
+    let mut accept_closed = false;
+
+    loop {
+        let now = std::time::Instant::now();
+
+        // 1. Flush any single overflow job into the bounded pool before reading more lines.
+        if let Some(job) = pending.take() {
+            match pool.try_dispatch(job) {
+                Ok(()) => {
+                    in_flight.fetch_add(1, Ordering::AcqRel);
+                }
+                Err(std::sync::mpsc::TrySendError::Full(job)) => {
+                    pending = Some(job);
+                }
+                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return,
+            }
+        }
+
+        // 2. Always drain keep-alive sockets returning from workers so workers never stall.
+        while let Ok(mut conn) = return_rx.try_recv() {
+            if conn.stream.set_nonblocking(true).is_ok() {
+                conn.deadline = now + IDLE_READ_TIMEOUT;
+                conn.needs_check = true;
+                idle.push(conn);
+            }
+        }
+
+        // 3. Drop expired idle sockets.
+        idle.retain(|c| now < c.deadline);
+
+        // 4. Admit newly accepted sockets only while the pool isn't backed up and `idle` has room.
+        while !accept_closed && pending.is_none() && idle.len() < max_idle {
+            match accept_rx.try_recv() {
+                Ok(stream) => {
+                    if stream.set_nonblocking(true).is_ok() {
+                        idle.push(Conn::new(stream, now));
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    accept_closed = true;
+                    break;
+                }
+            }
+        }
+
+        let idle_was_full = idle.len() >= max_idle;
+
+        // 5. Advance every idle socket marked `needs_check`, dispatching complete lines into `pool`.
+        if pending.is_none() {
+            let mut i = 0;
+            while i < idle.len() && pending.is_none() {
+                if !idle[i].needs_check {
+                    i += 1;
+                    continue;
+                }
+                match idle[i].read_step() {
+                    ReadStep::Line(line) => {
+                        let conn = idle.swap_remove(i);
+                        if conn.stream.set_nonblocking(false).is_ok() {
+                            match pool.try_dispatch((conn, line)) {
+                                Ok(()) => {
+                                    in_flight.fetch_add(1, Ordering::AcqRel);
+                                }
+                                Err(std::sync::mpsc::TrySendError::Full(job)) => {
+                                    pending = Some(job);
+                                }
+                                Err(std::sync::mpsc::TrySendError::Disconnected(_)) => return,
+                            }
+                        }
+                    }
+                    ReadStep::Pending => {
+                        idle[i].needs_check = false;
+                        i += 1;
+                    }
+                    ReadStep::Closed => {
+                        idle.swap_remove(i);
+                    }
+                }
+            }
+        }
+
+        // If removing closed/dispatched sockets opened room while `accept_rx` may hold waiting
+        // connections, re-run immediately before sleeping.
+        if idle_was_full && idle.len() < max_idle && pending.is_none() && !accept_closed {
+            continue;
+        }
+
+        if accept_closed && idle.is_empty() && pending.is_none() && in_flight.load(Ordering::Acquire) == 0 {
+            if let Ok(mut conn) = return_rx.try_recv() {
+                if conn.stream.set_nonblocking(true).is_ok() {
+                    conn.deadline = now + IDLE_READ_TIMEOUT;
+                    conn.needs_check = true;
+                    idle.push(conn);
+                }
+                continue;
+            }
+            return;
+        }
+
+        let now = std::time::Instant::now();
+        let timeout = idle
+            .iter()
+            .map(|c| c.deadline.saturating_duration_since(now))
+            .min()
+            .unwrap_or(Duration::from_secs(1))
+            .min(Duration::from_secs(1));
+
+        let ready_flags = if pending.is_none() && !idle.is_empty() {
+            let refs: Vec<&UnixStream> = idle.iter().map(|c| &c.stream).collect();
+            crate::os::sock::wait_readable(&wake_rx, &refs, timeout)
+        } else {
+            let _ = crate::os::sock::wait_readable(&wake_rx, &[], timeout);
+            Vec::new()
+        };
+        for (conn, is_ready) in idle.iter_mut().zip(ready_flags) {
+            if is_ready {
+                conn.needs_check = true;
+            }
+        }
+    }
+}
+
+/// Serves `listener` at `p` using a non-blocking idle connection poller feeding a bounded RPC
+/// worker pool of `workers` threads and `queue` pending jobs.
+fn serve_with_pool(
+    p: PathBuf,
+    listener: (UnixListener, Option<(u64, u64)>),
+    workers: usize,
+    queue: usize,
+    max_idle: usize,
+    answer: impl Fn(serde_json::Result<Request>, &mut UnixStream, &mut Vec<u8>) -> Option<Reply> + Send + Sync + 'static,
+) -> Result<(), String> {
+    let queue = queue.max(1);
+    let (wake_tx, wake_rx) = crate::os::sock::waker().map_err(|e| format!("Couldn't create socket poller waker: {e}"))?;
+    let worker_wake = std::sync::Arc::new(wake_tx.try_clone().map_err(|e| format!("Couldn't clone socket poller waker: {e}"))?);
+    let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (accept_tx, accept_rx) = std::sync::mpsc::sync_channel::<UnixStream>(queue);
+    let (return_tx, return_rx) = std::sync::mpsc::channel::<Conn>();
+    let answer = std::sync::Arc::new(answer);
+    let worker_in_flight = std::sync::Arc::clone(&in_flight);
+    let pool = RpcPool::new(workers, queue, "socket-rpc", move |(mut conn, line): (Conn, String)| {
+        let _done = WorkerDone {
+            in_flight: std::sync::Arc::clone(&worker_in_flight),
+            wake: std::sync::Arc::clone(&worker_wake),
+        };
+        let Some(reply) = answer(serde_json::from_str(&line), &mut conn.stream, &mut conn.buf) else {
+            return;
+        };
+        match write_reply(&mut conn.stream, &reply) {
+            Ok(()) => {
+                let _ = return_tx.send(conn);
+            }
+            Err(e) => {
+                eprintln!("Couldn't answer a codealong command: {e}");
+                if e.raw_os_error() == Some(libc::EMFILE) {
+                    out_of_files();
+                }
+            }
+        }
+    })?;
+    std::thread::Builder::new()
+        .name("socket-idle".into())
+        .spawn(move || idle_loop(accept_rx, return_rx, pool, in_flight, wake_rx, max_idle))
+        .map_err(|e| format!("Couldn't start the socket's idle poller thread: {e}"))?;
+    std::thread::Builder::new()
+        .name("socket".into())
+        .spawn(move || {
+            accept_on(&p, listener, |stream| {
+                if accept_tx.send(stream).is_ok() {
+                    wake_tx.wake();
+                }
+            })
+        })
+        .map(drop)
+        .map_err(|e| format!("Couldn't start the socket's thread: {e}"))
 }
 
 /// Serves the socket `bind` took for as long as the server runs.
 pub fn serve(bound: Bound, ctx: Ctx) -> Result<(), String> {
     let Bound { path: p, listener } = bound;
-    let pool = RpcPool::new(RPC_WORKERS, "socket-rpc", move |stream| connection(stream, &ctx));
-    std::thread::Builder::new()
-        .name("socket".into())
-        .spawn(move || {
-            accept_on(&p, listener, |stream| {
-                pool.dispatch(stream);
-            })
-        })
-        .map(drop)
-        .map_err(|e| format!("Couldn't start the socket's thread: {e}"))
+    serve_with_pool(p, listener, RPC_WORKERS, RPC_QUEUE, MAX_IDLE_CONNS, move |req, out, buffered| {
+        dispatch_request(&ctx, req, out, buffered)
+    })
 }
 
 /// The socket at `p`, mode 0600, and which socket it is (`os::sock::id`), told as it's bound, before
@@ -421,62 +741,123 @@ fn accept_on(p: &Path, (mut listener, mut id): (UnixListener, Option<(u64, u64)>
     }
 }
 
-fn connection(stream: UnixStream, ctx: &Ctx) {
-    let result = connection_on(stream, |req, out| {
-        match req {
-            // Long-lived holding/streaming connections hand off to a dedicated thread so they
-            // never tie up one of the bounded RPC worker pool threads.
-            Ok(Request::PermissionAsk { hook, pid, home, at, from }) => {
-                if let Ok(mut dedicated) = out.try_clone() {
-                    let engine = ctx.engine.clone();
-                    let _ = std::thread::Builder::new().name("socket-perm".into()).spawn(move || {
-                        hold_permission_ask(&engine, &hook, pid, home.as_deref(), at, from, &mut dedicated);
-                    });
-                }
-                None
-            }
-            Ok(Request::TerminalAsk { ask }) => {
-                if let Ok(mut dedicated) = out.try_clone() {
-                    let engine = ctx.engine.clone();
-                    let _ = std::thread::Builder::new().name("socket-term-ask".into()).spawn(move || {
-                        hold_terminal_ask(&engine, ask, &mut dedicated);
-                    });
-                }
-                None
-            }
-            Ok(Request::TerminalAttach { terminal, cols, rows }) => {
-                if let Ok(mut dedicated) = out.try_clone() {
-                    let _ = std::thread::Builder::new().name("socket-attach".into()).spawn(move || {
-                        attach_terminal(&terminal, cols, rows, &mut dedicated);
-                    });
-                }
-                None
-            }
-            // By the process at the other end, which the asker can't make up, where the OS says.
-            Ok(Request::AccountCheck { pid, args, session_var, group }) => {
-                let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
-                Some(answered(crate::cli::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref())))
-            }
-            Ok(Request::Subscribe { view }) => {
-                if let Ok(stream) = out.try_clone() {
-                    let (engine, peers) = (ctx.engine.clone(), ctx.peers.clone());
-                    // The board as it is and your other devices' worktrees: what a view starts from.
-                    let initial = move || engine.board();
-                    let extra = move || crate::views::line("devices", &peers.view()).into_iter().collect();
-                    let _ = std::thread::Builder::new().name("socket-sub".into()).spawn(move || {
-                        crate::views::serve_with_board(stream, view, initial, extra);
-                    });
-                }
-                None
-            }
-            req => Some(handle_request(ctx, req)),
-        }
-    });
-    if let Err(e) = result {
-        eprintln!("Couldn't answer a codealong command: {e}");
+/// Clones `out` and spawns a dedicated thread `name` running `work` (isolated with
+/// `catch_unwind`), logging open files if cloning hits `EMFILE`. On failure, `out` stays open so
+/// callers that speak `Reply` can send a protocol error instead of an unexpected EOF.
+fn handoff_with<S>(
+    name: &'static str,
+    out: &UnixStream,
+    spawn: S,
+    work: impl FnOnce(UnixStream) + Send + 'static,
+) -> Result<(), String>
+where
+    S: FnOnce(&'static str, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
+    let dedicated = out.try_clone().map_err(|e| {
         if e.raw_os_error() == Some(libc::EMFILE) {
             out_of_files();
         }
+        format!("Couldn't clone connection for {name}: {e}")
+    })?;
+    let _ = dedicated.set_read_timeout(None);
+    let _ = dedicated.set_write_timeout(None);
+    spawn(
+        name,
+        Box::new(move || {
+            if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(dedicated))) {
+                eprintln!("Codealong {name} thread panicked: {}", crate::carryon::panic_words(panic.as_ref()));
+            }
+        }),
+    )
+    .map_err(|e| format!("Couldn't start {name} thread: {e}"))
+}
+
+fn spawn_dedicated(name: &'static str, work: Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()> {
+    std::thread::Builder::new().name(name.into()).spawn(work).map(drop)
+}
+
+fn dispatch_request(ctx: &Ctx, req: serde_json::Result<Request>, out: &mut UnixStream, buffered: &mut Vec<u8>) -> Option<Reply> {
+    dispatch_request_with(ctx, req, out, buffered, spawn_dedicated)
+}
+
+fn dispatch_request_with<S>(
+    ctx: &Ctx,
+    req: serde_json::Result<Request>,
+    out: &mut UnixStream,
+    buffered: &mut Vec<u8>,
+    spawn: S,
+) -> Option<Reply>
+where
+    S: FnOnce(&'static str, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
+    match req {
+        // Long-lived holding/streaming connections hand off to a dedicated thread so they
+        // never tie up one of the bounded RPC worker pool threads.
+        Ok(Request::PermissionAsk { hook, pid, home, at, from }) => {
+            let engine = ctx.engine.clone();
+            match handoff_with("socket-perm", out, spawn, move |mut dedicated| {
+                hold_permission_ask(&engine, &hook, pid, home.as_deref(), at, from, &mut dedicated);
+            }) {
+                Ok(()) => None,
+                Err(e) => {
+                    eprintln!("Permission ask handoff failed: {e}");
+                    Some(Reply::err(e))
+                }
+            }
+        }
+        Ok(Request::TerminalAsk { ask }) => {
+            let engine = ctx.engine.clone();
+            match handoff_with("socket-term-ask", out, spawn, move |mut dedicated| {
+                hold_terminal_ask(&engine, ask, &mut dedicated);
+            }) {
+                Ok(()) => None,
+                Err(e) => {
+                    eprintln!("Terminal ask handoff failed: {e}");
+                    Some(Reply::err(e))
+                }
+            }
+        }
+        Ok(Request::TerminalAttach { terminal, cols, rows }) => {
+            let extra = std::mem::take(buffered);
+            match handoff_with("socket-attach", out, spawn, move |mut dedicated| {
+                attach_terminal(&terminal, cols, rows, extra, &mut dedicated);
+            }) {
+                Ok(()) => None,
+                Err(e) => {
+                    eprintln!("Terminal attach handoff failed: {e}");
+                    Some(Reply::err(e))
+                }
+            }
+        }
+        Ok(Request::BoardAsk { board, project, ask }) => {
+            match handoff_with("socket-board-ask", out, spawn, move |mut dedicated| {
+                hold_board_ask(board, project, ask, &mut dedicated);
+            }) {
+                Ok(()) => None,
+                Err(e) => {
+                    eprintln!("Board ask handoff failed: {e}");
+                    Some(Reply::err(e))
+                }
+            }
+        }
+        // By the process at the other end, which the asker can't make up, where the OS says.
+        Ok(Request::AccountCheck { pid, args, session_var, group }) => {
+            let pid = crate::os::sock::peer_pid(out).unwrap_or(pid);
+            Some(answered(crate::cli::account_check_on(&ctx.engine, pid, &args, session_var.as_deref(), group.as_deref())))
+        }
+        Ok(Request::Subscribe { view }) => {
+            let (engine, peers) = (ctx.engine.clone(), ctx.peers.clone());
+            // The board as it is and your other devices' worktrees: what a view starts from.
+            let initial = move || engine.board();
+            let extra = move || crate::views::line("devices", &peers.view()).into_iter().collect();
+            if let Err(e) = handoff_with("socket-sub", out, spawn, move |stream| {
+                crate::views::serve_with_board(stream, view, initial, extra);
+            }) {
+                eprintln!("View subscribe handoff failed: {e}");
+            }
+            None
+        }
+        req => Some(handle_request(ctx, req)),
     }
 }
 
@@ -520,18 +901,18 @@ pub enum AttachIn {
 /// Shows one of Codealong's terminals in another (`Request::TerminalAttach`): the reply, then its
 /// screen as escape sequences and what its program prints after, while what's typed there goes to
 /// the program, until either lets go.
-fn attach_terminal(what: &str, cols: u16, rows: u16, out: &mut UnixStream) {
+fn attach_terminal(what: &str, cols: u16, rows: u16, extra: Vec<u8>, out: &mut UnixStream) {
     let size = (cols > 0 && rows > 0).then(|| crate::terminals::Size { cols, rows, ..crate::terminals::DEFAULT_SIZE });
     let found = crate::terminals::find(what).and_then(|g| crate::terminals::attach(&g.id, size).map(|a| (g, a)));
     let (glance, (tap, screen, output)) = match found {
         Ok(found) => found,
         Err(e) => {
-            let _ = writeln!(out, "{}", serde_json::to_string(&Reply::err(e)).unwrap_or_default());
+            let _ = write_reply(out, &Reply::err(e));
             return;
         }
     };
     let said = Reply::ok(serde_json::json!({ "id": glance.id, "title": glance.title, "shell": glance.shell, "session": glance.session }));
-    if writeln!(out, "{}", serde_json::to_string(&said).unwrap_or_default()).and_then(|()| out.write_all(&screen)).is_err() {
+    if write_reply(out, &said).and_then(|()| out.set_write_timeout(None)).and_then(|()| out.write_all(&screen)).is_err() {
         crate::terminals::detach(&glance.id, tap);
         return;
     }
@@ -548,7 +929,8 @@ fn attach_terminal(what: &str, cols: u16, rows: u16, out: &mut UnixStream) {
     }
     if let Ok(from) = out.try_clone() {
         let _ = from.set_read_timeout(None);
-        for line in BufReader::new(from).lines() {
+        let input = std::io::Cursor::new(extra).chain(from);
+        for line in BufReader::new(input).lines() {
             let Ok(line) = line else { break };
             match serde_json::from_str::<AttachIn>(&line) {
                 Ok(AttachIn::Text { text }) => {
@@ -567,8 +949,9 @@ fn attach_terminal(what: &str, cols: u16, rows: u16, out: &mut UnixStream) {
     crate::terminals::detach(&glance.id, tap);
 }
 
+#[cfg(test)]
 fn connection_on(stream: UnixStream, mut answer: impl FnMut(serde_json::Result<Request>, &mut UnixStream) -> Option<Reply>) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+    stream.set_read_timeout(Some(IDLE_READ_TIMEOUT))?;
     let mut out = stream.try_clone()?;
     let reader = BufReader::new(stream);
     for line in reader.lines() {
@@ -577,10 +960,7 @@ fn connection_on(stream: UnixStream, mut answer: impl FnMut(serde_json::Result<R
             continue;
         }
         let Some(reply) = answer(serde_json::from_str(&line), &mut out) else { break };
-        let mut text = serde_json::to_string(&reply).unwrap_or_else(|_| r#"{"ok":false,"error":"Couldn't encode the reply."}"#.into());
-        text.push('\n');
-        out.write_all(text.as_bytes())?;
-        out.flush()?;
+        write_reply(&mut out, &reply)?;
     }
     Ok(())
 }
@@ -723,13 +1103,12 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             Some(bundle) => Reply::ok(bundle),
             None => Reply::ok(own_bundle()),
         },
-        Request::BoardAsk { board, project, ask } => answered(crate::views::ask("board-ask", serde_json::json!({ "board": board, "project": project, "ask": ask }), crate::boards::WAIT + Duration::from_secs(5))),
         Request::MessageShown { hook, home } => {
             message_shown(&hook, &home);
             Reply::ok(Value::Null)
         }
-        // Held on their connection instead (`connection`).
-        Request::PermissionAsk { .. } | Request::TerminalAsk { .. } => Reply::ok(Value::Null),
+        // Held on their connection instead (`dispatch_request`).
+        Request::BoardAsk { .. } | Request::PermissionAsk { .. } | Request::TerminalAsk { .. } => Reply::ok(Value::Null),
         Request::TerminalRuns { id: Some(id), waiting, .. } => {
             let status = crate::terminal::status(&id);
             if let (Some(by), Ok(s)) = (&waiting, &status) {
@@ -742,6 +1121,17 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
         Request::TerminalRuns { id: None, session, .. } => Reply::ok(crate::terminal::list(session.as_deref())),
         Request::TerminalStop { id, close } => answered(if close { crate::terminal::close(&id) } else { crate::terminal::stop(&id) }.map_err(crate::util::words)),
     }
+}
+
+/// Holds a `BoardAsk` connection on a dedicated thread while the main window works out the
+/// answer and sends `Request::ViewAnswer` back through the RPC worker pool.
+fn hold_board_ask(board: String, project: String, ask: crate::boards::Ask, out: &mut UnixStream) {
+    let reply = answered(crate::views::ask(
+        "board-ask",
+        serde_json::json!({ "board": board, "project": project, "ask": ask }),
+        crate::boards::WAIT + Duration::from_secs(5),
+    ));
+    let _ = write_reply(out, &reply);
 }
 
 /// Holds a hook's permission request until it's answered (claude/asks.rs). No answer comes from here
@@ -821,9 +1211,7 @@ fn hold_terminal_ask(engine: &Handle, ask: crate::terminal::Ask, out: &mut UnixS
         .or_else(|| engine.read(|b| b.session(&ask.session).is_none()).then(|| "Codealong doesn't list the session that asks, so there's nowhere to ask its user.".to_string()))
         .or_else(|| (!ask.cwd.is_absolute() || !ask.cwd.is_dir()).then(|| format!("{} isn't a folder here.", crate::util::tilde(&ask.cwd))));
     if let Some(why) = refused {
-        let mut line = serde_json::to_string(&Reply::err(why)).unwrap_or_default();
-        line.push('\n');
-        let _ = out.write_all(line.as_bytes()).and_then(|_| out.flush());
+        let _ = write_reply(out, &Reply::err(why));
         return;
     }
     // Only a window of Codealong's asks you: with the app closed it opens to ask.
@@ -1281,23 +1669,56 @@ mod tests {
     }
 
     #[test]
-    fn rpc_pool_bounds_concurrency_and_completes_bursts() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::{mpsc, Arc};
+    fn rpc_pool_bounds_concurrency_applies_backpressure_and_completes_bursts() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc, Condvar, Mutex};
 
         let active = Arc::new(AtomicUsize::new(0));
         let max_seen = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let (started_tx, started_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
-        let (a, m) = (Arc::clone(&active), Arc::clone(&max_seen));
-        let pool = RpcPool::new(2, "test-rpc", move |n: usize| {
+        let (a, m, gate) = (Arc::clone(&active), Arc::clone(&max_seen), Arc::clone(&release));
+        let hold_first_two = Arc::new(AtomicBool::new(true));
+        let hold = Arc::clone(&hold_first_two);
+
+        let pool = RpcPool::new(2, 2, "test-rpc", move |n: usize| {
             let now = a.fetch_add(1, Ordering::SeqCst) + 1;
             m.fetch_max(now, Ordering::SeqCst);
-            std::thread::yield_now();
+            let _ = started_tx.send(n);
+            if hold.load(Ordering::SeqCst) {
+                let (lock, cv) = &*gate;
+                let mut open = lock.lock().unwrap();
+                while !*open {
+                    open = cv.wait(open).unwrap();
+                }
+            }
             a.fetch_sub(1, Ordering::SeqCst);
             let _ = done_tx.send(n);
-        });
-        for i in 0..24 {
-            pool.dispatch(i);
+        })
+        .unwrap();
+
+        // Fill both workers and confirm they are actively held busy.
+        pool.try_dispatch(0).unwrap();
+        pool.try_dispatch(1).unwrap();
+        let _ = started_rx.recv_timeout(Duration::from_secs(5)).expect("worker 1 started");
+        let _ = started_rx.recv_timeout(Duration::from_secs(5)).expect("worker 2 started");
+        assert_eq!(active.load(Ordering::SeqCst), 2);
+
+        // Fill the bounded queue (capacity 2) while workers remain blocked.
+        pool.try_dispatch(2).unwrap();
+        pool.try_dispatch(3).unwrap();
+        assert!(matches!(pool.try_dispatch(4), Err(mpsc::TrySendError::Full(4))), "queue bound must apply backpressure");
+
+        // Release workers and submit the rest of the burst.
+        hold_first_two.store(false, Ordering::SeqCst);
+        {
+            let (lock, cv) = &*release;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        for i in 4..24 {
+            pool.dispatch(i).unwrap();
         }
         let mut got = Vec::with_capacity(24);
         for _ in 0..24 {
@@ -1305,7 +1726,208 @@ mod tests {
         }
         got.sort();
         assert_eq!(got, (0..24).collect::<Vec<_>>());
-        assert!(max_seen.load(Ordering::SeqCst) <= 2, "concurrency exceeded pool size");
+        assert_eq!(max_seen.load(Ordering::SeqCst), 2, "concurrency exceeded pool size");
+    }
+
+    #[test]
+    fn rpc_pool_survives_worker_panic_and_serves_next_job() {
+        use std::sync::mpsc;
+
+        let (done_tx, done_rx) = mpsc::channel();
+        let pool = RpcPool::new(1, 2, "test-panic", move |n: usize| {
+            if n == 0 {
+                panic!("simulated worker panic");
+            }
+            let _ = done_tx.send(n);
+        })
+        .unwrap();
+
+        pool.dispatch(0).unwrap();
+        pool.dispatch(42).unwrap();
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)), Ok(42));
+    }
+
+    #[test]
+    fn board_ask_completes_via_view_answer_when_pool_has_single_worker() {
+        let _t = crate::views::test_turn();
+        let dir = crate::fixtures::scratch("server-board-ask-pool");
+        let sock = dir.join("t.sock");
+        let listener = listen(&sock).unwrap();
+        let hooks = crate::peers::Hooks {
+            board: Box::new(std::sync::Arc::default),
+            answer: Box::new(|_, _, _| Err("no".into())),
+            emit: Box::new(|_| {}),
+            side: Box::new(|_| {}),
+        };
+        let ctx = Ctx {
+            engine: Handle::over(crate::model::Board::default()),
+            peers: crate::peers::Peers::new(dir.to_path_buf(), hooks),
+            reviews: Default::default(),
+        };
+        serve_with_pool(sock.clone(), listener, 1, 4, 16, move |req, out, buffered| {
+            dispatch_request(&ctx, req, out, buffered)
+        })
+        .unwrap();
+
+        let mock_pid = 4_099_001;
+        let mut view_stream = UnixStream::connect(&sock).unwrap();
+        view_stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let sub = Request::Subscribe {
+            view: crate::views::Info { pid: mock_pid, since: 1, ..Default::default() },
+        };
+        writeln!(view_stream, "{}", serde_json::to_string(&sub).unwrap()).unwrap();
+        view_stream.flush().unwrap();
+        let mut view_reader = BufReader::new(view_stream);
+        let mut init_line = String::new();
+        view_reader.read_line(&mut init_line).unwrap();
+        assert!(init_line.contains("\"event\":\"board\""), "{init_line}");
+
+        let ask_sock = sock.clone();
+        let ask_thread = std::thread::spawn(move || {
+            let req = Request::BoardAsk {
+                board: "b-1".into(),
+                project: "p-1".into(),
+                ask: crate::boards::Ask::Show { layout: crate::boards::Layout::Kanban },
+            };
+            ask_on(UnixStream::connect(&ask_sock).unwrap(), &req, Duration::from_secs(5))
+        });
+
+        let ask_id = loop {
+            let mut line = String::new();
+            view_reader.read_line(&mut line).unwrap();
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v["event"] == "ask" && v["payload"]["ask"] == "board-ask" {
+                break v["payload"]["id"].as_u64().expect("ask id");
+            }
+        };
+        let answer_reply = ask_on(
+            UnixStream::connect(&sock).unwrap(),
+            &Request::ViewAnswer { id: ask_id, result: serde_json::json!({ "ok": "from-view" }), error: None },
+            Duration::from_secs(5),
+        );
+        assert_eq!(answer_reply, Some(Ok(Value::Null)));
+
+        let board_reply = ask_thread.join().unwrap();
+        assert_eq!(board_reply, Some(Ok(serde_json::json!({ "ok": "from-view" }))));
+
+        drop(view_reader);
+        crate::views::test_gone(mock_pid);
+    }
+
+    #[test]
+    fn idle_connections_do_not_starve_workers_and_multi_request_connections_work() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let dir = crate::fixtures::scratch("server-idle-keepalive");
+        let sock = dir.join("t.sock");
+        let listener = listen(&sock).unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = Arc::clone(&hits);
+        serve_with_pool(sock.clone(), listener, 1, 4, 16, move |req, _, _| match req {
+            Ok(Request::Status) => Some(Reply::ok(h.fetch_add(1, Ordering::SeqCst) + 1)),
+            Ok(_) => Some(Reply::err("unexpected")),
+            Err(e) => Some(Reply::err(e.to_string())),
+        })
+        .unwrap();
+
+        // Keep 4 silent idle connections open against a single-worker pool.
+        let _idle: Vec<UnixStream> = (0..4).map(|_| UnixStream::connect(&sock).unwrap()).collect();
+
+        // Reuse one active connection across sequential and pipelined requests.
+        let mut client = UnixStream::connect(&sock).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let req = format!("{}\n", serde_json::to_string(&Request::Status).unwrap());
+
+        for expected in 1..=2u64 {
+            client.write_all(req.as_bytes()).unwrap();
+            client.flush().unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let reply: Reply = serde_json::from_str(&line).unwrap();
+            assert!(reply.ok && reply.result == Some(Value::from(expected)), "{reply:?}");
+        }
+
+        // Send two pipelined requests in one write to confirm buffered keep-alive reads work.
+        let pipelined = format!("{req}{req}");
+        client.write_all(pipelined.as_bytes()).unwrap();
+        client.flush().unwrap();
+        for expected in 3..=4u64 {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let reply: Reply = serde_json::from_str(&line).unwrap();
+            assert!(reply.ok && reply.result == Some(Value::from(expected)), "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn handoff_failure_returns_protocol_error_instead_of_eof() {
+        let dir = crate::fixtures::scratch("server-handoff-fail");
+        let hooks = crate::peers::Hooks {
+            board: Box::new(std::sync::Arc::default),
+            answer: Box::new(|_, _, _| Err("no".into())),
+            emit: Box::new(|_| {}),
+            side: Box::new(|_| {}),
+        };
+        let ctx = Ctx {
+            engine: Handle::over(crate::model::Board::default()),
+            peers: crate::peers::Peers::new(dir.to_path_buf(), hooks),
+            reviews: Default::default(),
+        };
+        let (mut server_end, _client_end) = UnixStream::pair().unwrap();
+        let fail_spawn = |_: &'static str, _: Box<dyn FnOnce() + Send + 'static>| Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "thread limit"));
+        let mut buf = Vec::new();
+
+        let term_ask = Request::TerminalAsk {
+            ask: crate::terminal::Ask { session: "claude:claude:s1".into(), command: "echo hi".into(), cwd: PathBuf::from("/tmp"), token: None },
+        };
+        let r_term = dispatch_request_with(&ctx, Ok(term_ask), &mut server_end, &mut buf, fail_spawn).expect("TerminalAsk error reply");
+        assert!(!r_term.ok && r_term.error.as_deref().is_some_and(|e| e.contains("socket-term-ask")), "{r_term:?}");
+
+        let perm_ask = Request::PermissionAsk { hook: serde_json::json!({}), pid: None, home: None, at: None, from: None };
+        let r_perm = dispatch_request_with(&ctx, Ok(perm_ask), &mut server_end, &mut buf, fail_spawn).expect("PermissionAsk error reply");
+        assert!(!r_perm.ok && r_perm.error.as_deref().is_some_and(|e| e.contains("socket-perm")), "{r_perm:?}");
+
+        let attach = Request::TerminalAttach { terminal: "t-1".into(), cols: 80, rows: 24 };
+        let r_attach = dispatch_request_with(&ctx, Ok(attach), &mut server_end, &mut buf, fail_spawn).expect("TerminalAttach error reply");
+        assert!(!r_attach.ok && r_attach.error.as_deref().is_some_and(|e| e.contains("socket-attach")), "{r_attach:?}");
+
+        let board_ask = Request::BoardAsk {
+            board: "b-1".into(),
+            project: "p-1".into(),
+            ask: crate::boards::Ask::Show { layout: crate::boards::Layout::Kanban },
+        };
+        let r_board = dispatch_request_with(&ctx, Ok(board_ask), &mut server_end, &mut buf, fail_spawn).expect("BoardAsk error reply");
+        assert!(!r_board.ok && r_board.error.as_deref().is_some_and(|e| e.contains("socket-board-ask")), "{r_board:?}");
+
+        let sub = Request::Subscribe { view: crate::views::Info::default() };
+        assert!(dispatch_request_with(&ctx, Ok(sub), &mut server_end, &mut buf, fail_spawn).is_none(), "Subscribe logs and closes instead of writing a Reply");
+
+        // Verify over a real socket that a TerminalAsk handoff error produces Some(Err(..)), not None (EOF).
+        let sock = dir.join("t.sock");
+        let listener = listen(&sock).unwrap();
+        serve_with_pool(sock.clone(), listener, 1, 2, 4, move |req, out, buffered| {
+            dispatch_request_with(&ctx, req, out, buffered, fail_spawn)
+        })
+        .unwrap();
+        let req = Request::TerminalAsk {
+            ask: crate::terminal::Ask { session: "claude:claude:s1".into(), command: "echo hi".into(), cwd: PathBuf::from("/tmp"), token: None },
+        };
+        let reply = ask_on(UnixStream::connect(&sock).unwrap(), &req, Duration::from_secs(5));
+        assert!(matches!(reply, Some(Err(ref e)) if e.contains("socket-term-ask")), "{reply:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn write_reply_applies_bounded_write_timeout() {
+        let (mut server_end, client_end) = UnixStream::pair().unwrap();
+        write_reply(&mut server_end, &Reply::ok("pong")).unwrap();
+        assert_eq!(server_end.write_timeout().unwrap(), Some(WRITE_TIMEOUT));
+        let mut line = String::new();
+        BufReader::new(client_end).read_line(&mut line).unwrap();
+        let reply: Reply = serde_json::from_str(&line).unwrap();
+        assert!(reply.ok && reply.result == Some(Value::String("pong".into())));
     }
 
     #[test]

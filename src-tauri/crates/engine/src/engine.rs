@@ -1024,8 +1024,10 @@ impl Engine {
                     self.refresh_org_avatars();
                 }
                 Ok(Msg::Went(what, why)) => {
-                    self.set_trouble(what, why);
-                    self.mark_dirty("a background job went");
+                    if self.trouble(what) != why.as_ref() {
+                        self.set_trouble(what, why);
+                        self.mark_dirty("a background job went");
+                    }
                 }
                 Ok(Msg::PrLinksChanged) => {
                     self.load_pr_links();
