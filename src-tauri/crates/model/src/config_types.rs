@@ -177,25 +177,30 @@ pub struct PullRequestsCfg {
     pub nudge_by_default: bool,
     /// What a PR whose nudge is on tells its session about.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<NudgeAbout>", optional))]
     pub nudge_about: NudgeAbout,
     /// Run a read-only side-fork triage helper (nudges/triage.rs) before notifying or waking a
     /// PR's primary session on PR nudges and automatic own-PR review handbacks.
     #[serde(default = "yes")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub triage_nudges: bool,
     /// Bot logins allowed to trigger PR nudges (empty ignores all bots; `"*"` allows every bot).
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
     pub nudge_bots: Vec<String>,
     /// On a PR of yours whose reviewer asked for changes, ask them to review it again once
     /// commits came after their last word, nobody said so on it, and it's been quiet a while
     /// (rerequest.rs): GitHub tells a reviewer of a request, not of a push. It acts as you, so
     /// it's off until you turn it on.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub rerequest_after_fixes: bool,
     /// A PR waiting on your review goes ahead of everything else in what waits on you (src/queue.ts
     /// `byPlace`), in the notch, the waiting window and the quick panel's list. Off, reviews come
     /// where `[queue] order` puts them. A repo's team can turn it on for everyone (teamfile.rs),
     /// and your table for a repo wins over both.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub reviews_first: bool,
 }
 
@@ -280,36 +285,45 @@ pub struct ReviewsCfg {
     /// The account or routing group the reviews run on; empty for the one Auto would start. Apart
     /// from the account new sessions start on.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub account: String,
     /// The model they start on, as a start's `--model` takes it; empty for the account's own.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub model: String,
     /// The effort they start at, as a start's `--effort` takes it; empty for the account's own.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub effort: String,
     /// Prefer an account of another harness than the PR's author when Auto or a routing group picks
     /// the reviewer and a session here or a trailer on the PR says which harness wrote it.
     #[serde(default = "yes")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub other_harness: bool,
     /// Review someone else's draft too when it asks for your review, not only once it's ready
     /// for review. Being assigned to a draft doesn't ask for your review (`PrRaw::assigned_review`).
     #[serde(default = "yes")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub drafts: bool,
     /// What the reviewer is told to do, in place of Codealong's own instructions
     /// (autoreview.rs `INSTRUCTIONS`): what to look for and how, and whether to start subagents
     /// of its own. Empty for Codealong's. Which PR, where it's written out, that nothing is to
     /// change and how the last message is laid out are said either way.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub prompt: String,
     /// Where review sessions start, of your own pull requests too and with Review with…: never
     /// in a terminal unless this says so.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<ReviewStart>", optional))]
     pub start: ReviewStart,
     /// Where each review goes once it's done.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<ReviewPost>", optional))]
     pub post: ReviewPost,
     /// Which of the agents' verdicts are submitted as your review once its review is posted.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<ReviewSubmit>", optional))]
     pub submit: ReviewSubmit,
     /// `auto_approve = true`, from before `submit` (2026-10-11): `submit = "approve"` where the
     /// file has no `submit` (`from_text`). Read and never written.
@@ -323,16 +337,20 @@ pub struct ReviewsCfg {
     /// Run an adversarial verification pass over a review's findings before posting it or handing
     /// it back (autoreview/verify.rs), dropping false positives and style nits.
     #[serde(default = "yes")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub verify: bool,
     /// Account or routing group for the verifier pass; empty picks a fast account that supports
     /// read-only side runs.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub verify_account: String,
     /// Model for the verifier pass; empty uses the verifier account's default.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub verify_model: String,
     /// Your own pull requests, `[reviews.own]`.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<OwnReviewsCfg>", optional))]
     pub own: OwnReviewsCfg,
     /// What a repo's team adds to the reviewer's instructions for its pull requests
     /// (`.codealong/config.toml`, teamfile.rs), put in by `reviews_for`; never in config.toml.
@@ -365,36 +383,45 @@ pub struct OwnReviewsCfg {
     /// The account or routing group the reviews run on; empty for the one Auto would start among
     /// the accounts of another harness than the PR's session, else Auto's.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub account: String,
     /// The model they start on; empty for the account's own.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub model: String,
     /// The effort they start at; empty for the account's own.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub effort: String,
     /// Prefer an account of another harness than the PR's author when Auto or a routing group picks
     /// the reviewer.
     #[serde(default = "yes")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub other_harness: bool,
     /// What the reviewer is told to do, as `[reviews] prompt` is; empty for Codealong's own.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub prompt: String,
     /// Send each review to the PR's primary session, once it runs here and doesn't wait on
     /// you; else it's kept here, to send from the PR's Review tab.
     #[serde(default = "yes")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub send: bool,
     /// Also hand back `Verdict: comment` reviews automatically. Off by default: only reviews that
     /// request changes (or leave no verdict line) interrupt the primary session; comment-only
     /// reviews stay in the Reviews tab to send by hand.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub send_comments: bool,
     /// Maximum automatic own-PR review rounds per PR before stopping (0 for unlimited; manual
     /// reviews still run). Keeps review→fix→re-review loops bounded.
     #[serde(default = "default_own_max_rounds")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u32>", optional))]
     pub max_rounds: u32,
     /// Review your draft PRs too, not only the ones ready for review. Other people's drafts go by
     /// `[reviews] drafts`.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub drafts: bool,
     /// What a repo's team adds to the instructions for reviews of your pull requests there, as
     /// `ReviewsCfg::team_instructions` is; never in config.toml.
@@ -974,9 +1001,11 @@ pub struct ExperimentalCfg {
     /// your prompts did with what the agent had said, and how the sessions you marked done stood,
     /// kept in the ledger and shown in the Analytics window.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub analytics: bool,
     /// Experiments (`experiments/`): side-by-side pinned agent trials, local review and blind judge.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub experiments: bool,
     /// `glass` from 0.22.0, when glass was an experiment: accepted, folded into `[appearance] glass`
     /// as the file has it (`from_text`), and never written back.

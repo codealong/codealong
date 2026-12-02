@@ -93,7 +93,7 @@ export function AgentsSection({ cfg, disabled, onSave }: { cfg: Config | null; d
 
   const setLiveReplies = async (on: boolean) => {
     if (!cfg) return;
-    if (!(await onSave({ ...cfg, sessions: { continue_after_network_error: true, ...cfg.sessions, live_replies: on } }))) return;
+    if (!(await onSave({ ...cfg, sessions: { ...cfg.sessions, live_replies: on } }))) return;
     for (const ms of UPDATE_READS_MS) setTimeout(() => void load(), ms);
   };
 

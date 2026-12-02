@@ -1,53 +1,99 @@
-// The board as the Rust engine serializes it (src-tauri/src/model.rs). Option<T> arrives as null.
+// The board and wire types as the Rust engine serializes them (`src/wire/types.ts`, generated
+// directly from Rust via `ts-rs` in `src-tauri/src/wiretypes.rs`). Option<T> arrives as null.
 //
-// The types are in src/types/, a file a subject, and this file re-exports them all: everything
-// imports from './types', never from a file under it. A new type goes in the file whose subject
-// it is, beside what it's used with; a subject none of them covers gets a file of its own there
-// and a line here. One that several subjects use goes where the engine defines it, and the
-// others `import type` it. src-tauri/src/wiretypes.rs holds the interfaces to the engine's model
-// by name (src/testing/modelFields.ts), whichever file they are in.
-//
-// A file that holds only types is re-exported with `export type *`, so importing from here loads
-// no module for it at run time. One that holds a constant too needs `export *`: change its line
-// when a file gets its first.
+// Everything imports from './types'. Most types are re-exported verbatim from `./wire/types`;
+// below are only:
+// - `Target`'s frontend-only `image` icon URL and `BarGroup` narrowed to active bar groups,
+// - `TranscriptPage` specialized to `TranscriptItem`,
+// - legacy aliases whose Rust struct has a module-prefixed name, and
+// - a handful of UI-only types and runtime constants.
 
-// A session and what hangs off it: its status, what its last turn ended on, its mode, how its turn was read.
-export type * from './types/session';
-// A worktree (a lane): its git, the ways to open it, its preview, the device it is on.
-export type * from './types/lane';
-// Pull requests: a PR on a worktree and in the PRs view, its detail, reviews of it, its merge box.
-export type * from './types/pr';
-// The board itself: everything the engine publishes at once, its projects, notices and load.
-export type * from './types/board';
-// config.toml, table by table, a repo's team file, and what Settings works from.
-export * from './types/config';
-// An account and what is read of it: plan usage and limits, resets, training, sign-in, MCP servers, setup.
-export type * from './types/accounts';
-// What model calls used and cost, and your part in the work: the Analytics window, Settings › Decisions.
-export type * from './types/analytics';
-// Experiment bake-off runs and leaderboard: the Analytics window's Experiments tab.
-export type * from './types/experiments';
-// A session's conversation: transcript pages, what it waits on you to allow, what a send did, search.
-export type * from './types/conversation';
-// Side conversations about a session or a PR.
-export type * from './types/side';
-// Starting a session: what the quick panel and the new-session sheet offer, Jev's suggestions.
-export type * from './types/start';
-// Skills a session can run by name, and the command, skill and plugin each account has installed.
-export type * from './types/skills';
-// Todos, the labels they wear, and kept attachments.
-export * from './types/todos';
-// Schedules: when one runs, what it does, its runs, and the ones the harnesses keep.
-export type * from './types/schedules';
-// Your other devices: this one, the linked ones, the ones found or asking to link.
-export type * from './types/devices';
-// Voice: meetings from your calendar, sessions that listen, the keys held to talk.
-export type * from './types/voice';
-// Codealong's own terminals: one as the board lists it, its screen, what a window sends it.
-export type * from './types/terminals';
-// What Close idle sessions and Close stale terminals would close, and what closing did.
-export type * from './types/closing';
-// What the windows without the board are sent: the bar's and the notch's feed, a desktop pin's, the peek.
-export type * from './types/feeds';
-// Codealong itself on this Mac: updates, opening at login, its shortcuts, improving it, editors.
-export type * from './types/app';
+import type * as Wire from './wire/types';
+
+export type * from './wire/types';
+
+/** An open target with an optional editor icon data URL populated by `src/editors.ts`. */
+export type Target = Wire.Target & {
+  image?: string;
+};
+
+export type BarGroup = 'needs' | 'unread' | 'working';
+export type BarItem = Omit<Wire.BarItem, 'group'> & { group: BarGroup };
+export type BarFeed = Omit<Wire.BarFeed, 'items'> & { items: BarItem[] };
+
+export type TranscriptPage = Wire.TranscriptPage<Wire.TranscriptItem>;
+
+// ── Aliases for Rust wire types whose generated names carry a module prefix ─────────────────
+export type TokenCounts = Wire.LedgerTokens;
+export type SpendDay = Wire.TokenDay;
+export type AccountPaid = Wire.TokenPaid;
+export type Count = Wire.AnalyticsCount;
+export type PartDay = Wire.AnalyticsPartDay;
+export type PartMarks = Wire.AnalyticsMarks;
+export type PartRow = Wire.AnalyticsPartRow;
+export type PartPrompt = Wire.AnalyticsPrompt;
+export type Part = Wire.AnalyticsPart;
+export type LeftSession = Wire.AnalyticsLeft;
+export type HangingSession = Wire.AnalyticsHanging;
+export type Outcomes = Wire.AnalyticsOutcomes;
+
+export type DevBehind = Wire.UpdateBehind;
+export type PointerScroller = Wire.PageScroller;
+
+export type IdleSession = Wire.Idle;
+export type KeptSession = Wire.IdleKept;
+export type StaleTab = Wire.Stale;
+
+export type TextHit = Wire.Hit;
+export type TextFound = Wire.Found;
+export type HostedStream = Wire.Stream;
+
+export type DeviceVia = Wire.PeerVia;
+export type DevicesMe = Wire.MeView;
+export type FoundDevice = Wire.FoundView;
+export type DeviceAsk = Wire.AskView;
+
+export type BarRecent = Wire.BarFeed['recent'][number];
+export type BarSnoozed = Wire.BarFeed['snoozed'][number];
+
+export type Draft = Wire.GhDraft;
+export type DraftComment = Wire.GhDraftComment;
+export type Reviewed = Wire.GhReviewed;
+export type PrReview = Wire.GhPrReview;
+export type PrFile = Wire.GhPrFile;
+export type PrDetail = Wire.GhPrDetail;
+export type PrComment = Wire.GhPrComment;
+
+export type RoutePick = Wire.Pick;
+export type StartPlace = Wire.Place;
+export type TerminalMods = Wire.Mods4;
+export type ListenRole = Wire.ListeningRole;
+
+// ── Frontend-only types and runtime constants ───────────────────────────────────────────────
+
+/** How a session's last reply ended (for insight badges). */
+export type Ending = 'question' | 'blocked' | 'offer' | 'handoff' | 'waiting' | 'report';
+
+/** Answers entered in a pending question form, keyed by question header. */
+export type Answers = Record<string, string | string[]>;
+
+/** Transient status note shown in the floating bar or notch. */
+export interface BarNote {
+  key: string;
+  message: string;
+  tone: 'error' | 'info';
+}
+
+export const LABEL_COLORS = ['gray', 'red', 'pink', 'purple', 'indigo', 'blue', 'teal', 'green'] as const;
+export type LabelColor = (typeof LABEL_COLORS)[number];
+
+export const DEVICES_OFF: Wire.DevicesCfg = {
+  enabled: false,
+  name: '',
+  tailscale: true,
+  iroh: true,
+  remote_control: false,
+  in_bar: true,
+  port: 47471,
+  automations: 'first',
+};

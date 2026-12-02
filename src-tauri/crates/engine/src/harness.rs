@@ -1508,7 +1508,7 @@ pub enum DrawsOn {
     All,
 }
 
-/// Static capability manifest for one harness, exported to `src/testing/generated/harness.ts`
+/// Static capability manifest for one harness, exported to `src/wire/harness.ts`
 /// so `src/harness.ts` derives every list and label from `ADAPTERS` rather than hand-copying them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HarnessCaps {

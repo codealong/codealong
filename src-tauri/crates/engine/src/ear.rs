@@ -281,6 +281,7 @@ pub struct Status {
     /// "unknown" (and empty from a helper that doesn't say) where macOS has no way to tell, when
     /// all there is to go by is that what isn't allowed is silent.
     #[serde(default, rename = "systemAudio")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub system_audio: String,
     /// The locale speech is transcribed in, for the one asked about. None when macOS has no
     /// model for it.
@@ -358,6 +359,7 @@ pub struct Meeting {
     /// The calendar it's in, by name, and by the id that stays when it's renamed.
     pub calendar: String,
     #[serde(skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
     pub calendar_id: String,
     /// The others in it, by name, or by address where the calendar has no name for them
     /// (`meetings`).
@@ -365,8 +367,10 @@ pub struct Meeting {
     /// What the person answered in this calendar's copy of it: no, or yes (a maybe too).
     /// Neither while they haven't.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub declined: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub accepted: bool,
     /// The link to its call, found in its link, its place or its notes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -377,6 +381,7 @@ pub struct Meeting {
     /// Not from the calendar: one you had Codealong listen to as it began (meetings.rs `now`),
     /// which has when it started and no end to go by.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub unplanned: bool,
 }
 

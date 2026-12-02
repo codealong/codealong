@@ -231,14 +231,17 @@ pub struct DeviceView {
     /// `mac`, `phone` or `tablet` (`peerproto::MAC`…).
     pub kind: String,
     /// Where it stands for the automations your machines share; none from one that shares none.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub automations: Option<codealong_peer::feed::Rank>,
     /// How busy it is, as its feeds last said (load.rs there), once a feed has come on the
     /// connection that's open (`caught_up`): one that's away, or only just back, may be anything
     /// by now. None from a phone, and from a machine before 2026-11-17.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub load: Option<crate::model::Load>,
     /// Its projects as it names them, from its worktrees as they came (`projects_there`): Settings ›
     /// Devices' Sync projects asks an agent to match this device's to them (src/agentTasks.ts).
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<ProjectThere>>", optional))]
     pub projects: Vec<ProjectThere>,
 }
 

@@ -222,11 +222,14 @@ pub(crate) struct Opening {
     /// Its name is ready to change (Rename in the pill's menu).
     rename: bool,
     /// The words its conversation's find bar opens on.
+    #[cfg_attr(test, ts(optional = nullable))]
     find: Option<String>,
     /// The window it opens beside (`Inner::beside`), which says what goes wrong as a toast: the
     /// bar may not be up to say it by a pill.
+    #[cfg_attr(test, ts(optional = nullable))]
     beside: Option<String>,
     /// `[debug] perf_log` is on, so the page reports its timings.
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     perf_log: bool,
 }
 

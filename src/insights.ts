@@ -89,7 +89,7 @@ const ENDING: Partial<Record<Ending, { label: string; tone: Tone; says: string }
  * you've seen it, you know.
  */
 export function endingLabel(s: Pick<Session, 'status' | 'insight' | 'finished'>): InsightLabel | null {
-  const l = s.insight?.ending && ENDING[s.insight.ending];
+  const l = s.insight?.ending && ENDING[s.insight.ending as Ending];
   if (!l || s.status !== 'unread' || s.finished) return null;
   return { label: l.label, tone: l.tone, title: `${readBy(s.insight)} of the last reply: ${l.says}.${noteWords(s.insight)}` };
 }

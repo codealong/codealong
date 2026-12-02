@@ -9,7 +9,7 @@ name: string,
 /**
  * `claude`, `codex`, `opencode`, `antigravity` or `cursor`.
  */
-harness: string, home: string, 
+harness: Harness, home: string, 
 /**
  * The command that starts this account, used for `<command> --resume <id>`.
  */
@@ -18,7 +18,7 @@ command: string | null,
  * Where a new session on this account starts unless you pick another: `terminal`,
  * `background`, `claude-app`, `codex-app` or `codealong`. None leaves it to the usual place.
  */
-start?: string | null, 
+start?: Place | null, 
 /**
  * The command that runs this account's Agent Client Protocol adapter, for sessions
  * Codealong runs itself (acp.rs). None uses the one `codealong install` adds.
@@ -54,20 +54,20 @@ usage_cap?: number | null,
  */
 chrome_profile?: string | null, };
 
-export type AccountInfo = { name: string, harness: string, home: string, command: string | null, 
+export type AccountInfo = { name: string, harness: Harness, home: string, command: string | null, 
 /**
  * Where its sessions start unless you pick another (config.toml's `start`).
  */
-start: string | null, 
+start?: Place | null, 
 /**
  * config.toml's `acp`, `monthly`, `per_token` and `usage_cap`, named as there: Settings saves the
  * accounts whole, so it hands back what it was given.
  */
-acp: string | null, monthly: number | null, per_token: boolean, usage_cap?: number | null, 
+acp?: string | null, monthly?: number | null, per_token?: boolean, usage_cap?: number | null, 
 /**
  * Turned off (config.toml's `disabled`): Codealong starts nothing on it.
  */
-disabled: boolean, 
+disabled?: boolean, 
 /**
  * config.toml's `chrome_profile`, named as there: the Chrome profile the pages its sessions
  * make open in.
@@ -93,7 +93,7 @@ signInNote: string | null,
  */
 missingCli?: string | null, };
 
-export type AccountSkill = { name: string, harness: string, 
+export type AccountSkill = { name: string, harness: Harness, 
 /**
  * The skill's folder for this account; None when the harness has none Codealong knows.
  */
@@ -318,7 +318,7 @@ export type AppNames = { terminal: string, terminalId: string, editor: string, e
  * The editors installed here, in menu order: the Open in menus list the ones besides
  * `editor_id`, and a folder opens in one with the target `l|editor|<id>`.
  */
-editors: Array<Profile>, 
+editors?: Array<Profile>, 
 /**
  * The editor a PR's changed file opens in as a diff (editors.rs `diff_editor`): yours when it
  * can, else the first installed that can; none when none can.
@@ -327,11 +327,11 @@ diffEditor?: Profile | null,
 /**
  * `[apps] new_terminal`: where a terminal Codealong opens goes.
  */
-newTerminal: NewTerminal, 
+newTerminal?: NewTerminal, 
 /**
  * `[apps] run_in`: where a session's new terminals and the commands run from it open.
  */
-runIn: RunIn, };
+runIn?: RunIn, };
 
 export type AppearanceCfg = { theme: Theme, 
 /**
@@ -593,24 +593,24 @@ loading: boolean,
  * The board's time: a change the bar shows ahead of the engine goes once a feed this new
  * arrives (src/ahead.ts).
  */
-generatedAt: number, theme: Theme, 
+generatedAt?: number, theme: Theme, 
 /**
  * Whether the floating bar shows what's behind it through macOS's glass (`[appearance] glass`,
  * glass.rs, `src/glass.ts`). Docked in the notch it stays opaque black.
  */
-glass: boolean, 
+glass?: boolean, 
 /**
  * The zoom, in percent: the session or PR the notch shows draws at it (zoom.rs).
  */
-zoom: number, 
+zoom?: number, 
 /**
  * Whether keyboard shortcuts show all the time (`[appearance] show_keys`, src/keysShown.ts).
  */
-showKeys: boolean, 
+showKeys?: boolean, 
 /**
  * How tool calls appear in conversations (`[appearance] tools`, src/toolDisplay.ts).
  */
-tools: ToolDisplay, 
+tools?: ToolDisplay, 
 /**
  * What the mark's colors say, as on the board, with your other devices' sessions it lists.
  */
@@ -656,19 +656,19 @@ todos: Array<BarTodo>,
  * Unassigned todos that wait on you by their due date (`todo_lists`): the most overdue
  * first. Both lists are the board's (`Board::todo_queue`).
  */
-due: Array<BarTodo>, 
+due?: Array<BarTodo>, 
 /**
  * What waits on you, in the order the queue goes to it (`[queue] order`, config.rs
  * `QueueCfg::kinds`): the notch works through its rows and draws its count by it. The
  * reviews and todos of a kind left out aren't on the feed at all.
  */
-queueOrder: Array<string>, 
+queueOrder?: Array<string>, 
 /**
  * The other devices whose sessions it lists, by short id: those connected now. One that
  * wasn't on the feed before has just come back, and what it brings isn't news to sound or
  * knock for (sounds.rs, src/mark.ts).
  */
-devices: Array<string>, 
+devices?: Array<string>, 
 /**
  * The sessions that are listening (listen.rs), each with its title: the bar shows that one
  * is, for as long as it is, and what it last said that wasn't nothing (`Glance::cue`).
@@ -694,11 +694,11 @@ export type BarItem = { key: string, group: BarGroup, status: Status,
  * Working only in that it waits on a command left running in the background
  * (`Session::waits_in_background`): its pill draws a clock, not a spinner.
  */
-waiting: boolean, 
+waiting?: boolean, 
 /**
  * Needs you only because its last reply asks you something: marking it seen settles it.
  */
-asks: boolean, 
+asks?: boolean, 
 /**
  * Its last turn was cut off (`Session::cut_off`): marking it seen settles it too.
  */
@@ -751,7 +751,7 @@ finished?: boolean,
 /**
  * Its turn is running and Codealong can stop it: its menu offers Stop.
  */
-stoppable: boolean, 
+stoppable?: boolean, 
 /**
  * Its emblem (`Session::emblem`), drawn on its pill beside its title.
  */
@@ -769,12 +769,12 @@ laneId: string, title: string, id: string, startedAt: number, role: ListeningRol
 /**
  * What it hears: the microphone, the Mac's audio, and the apps when it's only some.
  */
-mic: boolean, playback: boolean, apps: Array<string>, 
+mic: boolean, playback: boolean, apps?: Array<string>, 
 /**
  * You're on speakers, as it was heard to be (echo.rs): the microphone hears the others too,
  * and what of You's repeats Them's is left out of the transcript (`Repeats`).
  */
-speakers: boolean, transcript: string, notes: string, problem?: string, waiting?: string, 
+speakers?: boolean, transcript: string, notes: string, problem?: string, waiting?: string, 
 /**
  * The latest thing its session said that wasn't nothing (`says_nothing`), and when: what a
  * coach wants you to see now.
@@ -863,7 +863,7 @@ export type Board = { generatedAt: number,
  * published (a `--snapshot`). What the windows are sent of a board changes the one before it
  * by this number (windowfeed.rs).
  */
-rev: number, 
+rev?: number, 
 /**
  * Shared by every window and the Dock, independent of view and project filters.
  */
@@ -896,12 +896,12 @@ githubCurrent?: { [key in string]: number | null }, usage: Array<Usage>,
  * Whether each account's provider may train on what it sends (training.rs), for the
  * accounts read so far, in config order. This Mac's own: not sent to other devices.
  */
-training: Array<Training>, 
+training?: Array<Training>, 
 /**
  * The limit resets each account holds (resets.rs), for the accounts read so far, in config
  * order. This Mac's own: not sent to other devices.
  */
-resets: Array<Resets>, 
+resets?: Array<Resets>, 
 /**
  * Where each boundary group member's sign-in stands (signin.rs), for the accounts read so
  * far, in config order. This Mac's own: not sent to other devices.
@@ -911,13 +911,13 @@ signIns?: Array<SignIn>,
  * The MCP servers each account's agents have (mcp.rs), for the accounts read so far, in
  * config order. This Mac's own: not sent to other devices.
  */
-mcp: Array<Mcp>, 
+mcp?: Array<Mcp>, 
 /**
  * The side conversations asked here (side.rs `glances`), kept and open, by the key of the
  * session or PR they're about, the latest started first. This Mac's own: not sent to other
  * devices.
  */
-sides: { [key in string]: Array<SideGlance> }, 
+sides?: { [key in string]: Array<SideGlance> }, 
 /**
  * The starts a session's agent asked for whose sessions aren't here yet (starting.rs
  * `by_session`), by the key of the session that asked, the latest first. This Mac's own: not
@@ -1022,7 +1022,7 @@ today: string,
  * `todo_queue`): the bar's feed, the main window's Todo panel and the waiting window go
  * through them. None from an engine that didn't say.
  */
-todoQueue: TodoQueue, 
+todoQueue?: TodoQueue, 
 /**
  * The next time, epoch milliseconds, a todo's standing in what waits on you changes by the
  * clock alone: a snooze ending (todos.rs `todo_clock`). It changes as that time passes, so
@@ -1059,7 +1059,7 @@ mainWindowShortcut: string,
  * The shortcuts held to talk, to the session you're looking at and to your orchestrator,
  * from config.toml; empty when they're off, as they are until `experimental.voice` is on.
  */
-talkShortcut: string, talkOrchestratorShortcut: string, 
+talkShortcut?: string, talkOrchestratorShortcut: string, 
 /**
  * The shortcut that opens the quick panel set to listen to a meeting, from config.toml;
  * empty when it's off, as it is until `experimental.voice` is on.
@@ -1081,17 +1081,17 @@ decisions: DecisionsCfg,
  * todo comes due (barfeed.rs `todo_lists`). An older engine's board that doesn't say is read
  * as the default.
  */
-queue: QueueCfg, 
+queue?: QueueCfg, 
 /**
  * The experiments turned on, from `[experimental]` in config.toml: boards, for the main
  * window's Board view and Add to board.
  */
-experimental: ExperimentalCfg, 
+experimental?: ExperimentalCfg, 
 /**
  * `[reviews]` from config.toml: whether PRs that wait on your review are reviewed without
  * being asked (autoreview.rs), on which account, and whether each review is posted.
  */
-reviews: ReviewsCfg, 
+reviews?: ReviewsCfg, 
 /**
  * Open todos whose work Jev says looks done, by todo id (todojev.rs).
  */
@@ -1113,7 +1113,7 @@ sessions: SessionsCfg,
  * `[pull_requests] nudge_about`: what a PR whose nudge is on tells its session about
  * (nudges.rs), which its card says.
  */
-nudgeAbout: NudgeAbout, 
+nudgeAbout?: NudgeAbout, 
 /**
  * What becomes of each nudged PR's news while its primary session, on this Mac, isn't running,
  * by the PR's key (nudges.rs `stopped_primaries`): what the nudger goes by, and the PR's card
@@ -1124,18 +1124,18 @@ prStopped: { [key in string]: PrStopped },
  * Your `[repos."github.com/…"]` tables from config.toml, by key: your settings for particular
  * repos' pull requests.
  */
-repos: { [key in string]: RepoCfg }, 
+repos?: { [key in string]: RepoCfg }, 
 /**
  * The team settings read from repos' `.codealong/config.toml` (teamfile.rs), by repo and
  * branch, each with what it offers you.
  */
-teamFiles: Array<TeamFile>, 
+teamFiles?: Array<TeamFile>, 
 /**
  * The schedules (schedules.rs), with what happened to each, for the Schedules view. This
  * machine's own: not sent to other devices, which have their own copies of the ones they share
  * (`shared_schedules`).
  */
-schedules: Array<ScheduleItem>, 
+schedules?: Array<ScheduleItem>, 
 /**
  * schedules.json or schedule-runs.json doesn't read: why, for the Schedules view, which shows
  * what they held before. Nothing writes over them meanwhile.
@@ -1242,7 +1242,7 @@ folder: string,
  * Every calendar, by account then name, for Settings to offer: which count is `[voice]
  * meeting_calendars_off`.
  */
-calendars: Array<CalendarInfo>, };
+calendars?: Array<CalendarInfo>, };
 
 export type Checks = { passed: number, failed: number, pending: number, skipped: number, 
 /**
@@ -1273,7 +1273,7 @@ email: string | null,
 /**
  * Which browser owns this profile (`"chrome"` or `"aside"`).
  */
-browser: BrowserKind, };
+browser?: BrowserKind, };
 
 export type ChromeTabs = { 
 /**
@@ -1553,18 +1553,18 @@ kind: string,
 /**
  * Where it stands for the automations your machines share; none from one that shares none.
  */
-automations: Rank | null, 
+automations?: Rank | null, 
 /**
  * How busy it is, as its feeds last said (load.rs there), once a feed has come on the
  * connection that's open (`caught_up`): one that's away, or only just back, may be anything
  * by now. None from a phone, and from a machine before 2026-11-17.
  */
-load: Load | null, 
+load?: Load | null, 
 /**
  * Its projects as it names them, from its worktrees as they came (`projects_there`): Settings ›
  * Devices' Sync projects asks an agent to match this device's to them (src/agentTasks.ts).
  */
-projects: Array<ProjectThere>, };
+projects?: Array<ProjectThere>, };
 
 export type DevicesCfg = { enabled: boolean, 
 /**
@@ -1675,7 +1675,7 @@ microphone: string,
  * "unknown" (and empty from a helper that doesn't say) where macOS has no way to tell, when
  * all there is to go by is that what isn't allowed is silent.
  */
-systemAudio: string, 
+systemAudio?: string, 
 /**
  * The locale speech is transcribed in, for the one asked about. None when macOS has no
  * model for it.
@@ -1797,11 +1797,11 @@ voice: boolean,
  * your prompts did with what the agent had said, and how the sessions you marked done stood,
  * kept in the ledger and shown in the Analytics window.
  */
-analytics: boolean, 
+analytics?: boolean, 
 /**
  * Experiments (`experiments/`): side-by-side pinned agent trials, local review and blind judge.
  */
-experiments: boolean, };
+experiments?: boolean, };
 
 export type Finished = { 
 /**
@@ -1839,15 +1839,15 @@ exists: boolean,
 /**
  * Why it can't be added, when it can't.
  */
-refused: string | null, 
+refused?: string | null, 
 /**
  * The worktree on the board it is or is in: that one is started in, and nothing is added.
  */
-lane: string | null, 
+lane?: string | null, 
 /**
  * The project config.toml lists it in already, where adding it leaves it.
  */
-project: string | null, 
+project?: string | null, 
 /**
  * The folders in the one typed (in its parent, while a name is typed after the last `/`)
  * whose names start with that name, as `shown` writes them.
@@ -1889,7 +1889,7 @@ export type FoundAccount = {
 /**
  * What the account would be called: the wrapper or alias that runs it, else its folder's.
  */
-name: string, harness: string, 
+name: string, harness: Harness, 
 /**
  * The config folder, with `~` for the home folder.
  */
@@ -2030,20 +2030,20 @@ path: string | null,
  * none for one on the whole file or one the PR's changes since moved (`outdated`). The
  * windows show the lines around it from the PR's diff.
  */
-line: number | null, 
+line?: number | null, 
 /**
  * A thread on the code on the file as it was before the PR (`diffSide: LEFT`): on a line it
  * removes, or one beside them, numbered as the file was.
  */
-before: boolean, 
+before?: boolean, 
 /**
  * A thread on the code whose line the PR's changes since moved or changed.
  */
-outdated: boolean, 
+outdated?: boolean, 
 /**
  * A thread on the code: how many replies follow its first comment.
  */
-replies: number, 
+replies?: number, 
 /**
  * A thread on the code that's been resolved.
  */
@@ -2096,7 +2096,7 @@ patch: string | null,
  * Its path before the PR renamed it, for the side of its diff before (prdiff.rs). Only this
  * Mac's windows open it, so devices aren't sent it.
  */
-previous: string | null, };
+previous?: string, };
 
 export type GhPrReview = { author: string, 
 /**
@@ -2134,7 +2134,7 @@ added: number | null, removed: number | null,
  * whatever the branch tracks: commits only HEAD has (`base_ahead`) and commits only it has
  * (`base_behind`). Other Macs' older versions don't send these.
  */
-base: string | null, baseAhead: number | null, baseBehind: number | null, 
+base?: string | null, baseAhead?: number | null, baseBehind?: number | null, 
 /**
  * When the worktree last took new work, from its HEAD's reflog (`git::reset_at`): another
  * branch checked out, or its branch reset or made afresh.
@@ -2279,7 +2279,7 @@ you: boolean, at: number,
  * How well that message matched (the engine's `search::match_score`): higher is better.
  * Devices of earlier builds don't send it.
  */
-score: number, };
+score?: number, };
 
 export type Idle = { key: string, title: string, account: string, harness: Harness, ends: IdleEnds, 
 /**
@@ -2365,7 +2365,7 @@ features: { [key in string]: JevUsed },
 /**
  * By the model that answered, as `<provider>:<model>` (`typesafe:jev-1.14.0`).
  */
-models: { [key in string]: JevUsed }, };
+models?: { [key in string]: JevUsed }, };
 
 export type JevReport = { 
 /**
@@ -2404,7 +2404,7 @@ id: string, title: string, start: number, end: number,
 /**
  * The calendar it's in, by name, and by the id that stays when it's renamed.
  */
-calendar: string, calendarId: string, 
+calendar: string, calendarId?: string, 
 /**
  * The others in it, by name, or by address where the calendar has no name for them
  * (`meetings`).
@@ -2414,7 +2414,7 @@ attendees: Array<string>,
  * What the person answered in this calendar's copy of it: no, or yes (a maybe too).
  * Neither while they haven't.
  */
-declined: boolean, accepted: boolean, 
+declined?: boolean, accepted?: boolean, 
 /**
  * The link to its call, found in its link, its place or its notes.
  */
@@ -2427,7 +2427,7 @@ series?: string,
  * Not from the calendar: one you had Codealong listen to as it began (meetings.rs `now`),
  * which has when it started and no end to go by.
  */
-unplanned: boolean, };
+unplanned?: boolean, };
 
 export type KeyAction = "press" | "repeat" | "release";
 
@@ -2467,17 +2467,17 @@ headline: string, detail: string | null, sessions: Array<Session>, pr: Pr | null
  * Jev reads every session here as finished, and nothing is running (`[decisions] sessions`): a
  * worktree that may be ready to clean up.
  */
-looksFinished: boolean, targets: Array<Target>, defaultTarget: string | null, 
+looksFinished?: boolean, targets: Array<Target>, defaultTarget: string | null, 
 /**
  * The device it's on, when that's another of your devices (peers.rs); none for this
  * device's own.
  */
-device?: DeviceTag | null, 
+device?: DeviceTag, 
 /**
  * The app it serves, to open in the browser: the URL set for it, or a page a server in its
  * folder serves. Only this device's own, since the link only opens here.
  */
-preview?: Preview | null, 
+preview?: Preview, 
 /**
  * What it holds, for a worktree that takes one piece of work after another (reusable: its
  * menu's Reuse for new work, or a main checkout left as it is). None for one kept for a
@@ -2547,7 +2547,7 @@ to: { x: number; y: number; w: number; h: number },
 /**
  * Where the line bows out when the cards are one over the other.
  */
-side: string, };
+side: 'left' | 'right', };
 
 export type Link = { url: string, 
 /**
@@ -2643,12 +2643,12 @@ export type ListeningGlance = { id: string, startedAt: number, role: ListeningRo
 /**
  * What it hears: the microphone, the Mac's audio, and the apps when it's only some.
  */
-mic: boolean, playback: boolean, apps: Array<string>, 
+mic: boolean, playback: boolean, apps?: Array<string>, 
 /**
  * You're on speakers, as it was heard to be (echo.rs): the microphone hears the others too,
  * and what of You's repeats Them's is left out of the transcript (`Repeats`).
  */
-speakers: boolean, transcript: string, notes: string, problem?: string, waiting?: string, 
+speakers?: boolean, transcript: string, notes: string, problem?: string, waiting?: string, 
 /**
  * The latest thing its session said that wasn't nothing (`says_nothing`), and when: what a
  * coach wants you to see now.
@@ -2745,7 +2745,7 @@ id: string, title: string, start: number, end: number,
 /**
  * The calendar it's in, by name, and by the id that stays when it's renamed.
  */
-calendar: string, calendarId: string, 
+calendar: string, calendarId?: string, 
 /**
  * The others in it, by name, or by address where the calendar has no name for them
  * (`meetings`).
@@ -2755,7 +2755,7 @@ attendees: Array<string>,
  * What the person answered in this calendar's copy of it: no, or yes (a maybe too).
  * Neither while they haven't.
  */
-declined: boolean, accepted: boolean, 
+declined?: boolean, accepted?: boolean, 
 /**
  * The link to its call, found in its link, its place or its notes.
  */
@@ -2768,9 +2768,9 @@ series?: string,
  * Not from the calendar: one you had Codealong listen to as it began (meetings.rs `now`),
  * which has when it started and no end to go by.
  */
-unplanned: boolean, };
+unplanned?: boolean, };
 
-export type MeetingAhead = { takeable: boolean, answered: boolean, heard: boolean, 
+export type MeetingAhead = { takeable: boolean, answered?: boolean, heard?: boolean, 
 /**
  * The listening hearing it, while one is. Its folder among your meetings names the same
  * (`Record::listening`), so the window that lists them tells the folder of the hearing going
@@ -2786,7 +2786,7 @@ id: string, title: string, start: number, end: number,
 /**
  * The calendar it's in, by name, and by the id that stays when it's renamed.
  */
-calendar: string, calendarId: string, 
+calendar: string, calendarId?: string, 
 /**
  * The others in it, by name, or by address where the calendar has no name for them
  * (`meetings`).
@@ -2796,7 +2796,7 @@ attendees: Array<string>,
  * What the person answered in this calendar's copy of it: no, or yes (a maybe too).
  * Neither while they haven't.
  */
-declined: boolean, accepted: boolean, 
+declined?: boolean, accepted?: boolean, 
 /**
  * The link to its call, found in its link, its place or its notes.
  */
@@ -2809,7 +2809,7 @@ series?: string,
  * Not from the calendar: one you had Codealong listen to as it began (meetings.rs `now`),
  * which has when it started and no end to go by.
  */
-unplanned: boolean, };
+unplanned?: boolean, };
 
 export type MeetingFiles = { notes: string | null, transcript: string | null, };
 
@@ -2827,7 +2827,7 @@ id: string, title: string, start: number, end: number,
 /**
  * The calendar it's in, by name, and by the id that stays when it's renamed.
  */
-calendar: string, calendarId: string, 
+calendar: string, calendarId?: string, 
 /**
  * The others in it, by name, or by address where the calendar has no name for them
  * (`meetings`).
@@ -2837,7 +2837,7 @@ attendees: Array<string>,
  * What the person answered in this calendar's copy of it: no, or yes (a maybe too).
  * Neither while they haven't.
  */
-declined: boolean, accepted: boolean, 
+declined?: boolean, accepted?: boolean, 
 /**
  * The link to its call, found in its link, its place or its notes.
  */
@@ -2850,7 +2850,7 @@ series?: string,
  * Not from the calendar: one you had Codealong listen to as it began (meetings.rs `now`),
  * which has when it started and no end to go by.
  */
-unplanned: boolean, };
+unplanned?: boolean, };
 
 export type MenuPosition = { "Logical": { x: number, y: number, } } | { "Physical": { x: number, y: number, } };
 
@@ -3051,12 +3051,12 @@ text: string,
 /**
  * When what it tells of ends, where that's known: the hour of a rate limit.
  */
-until: number | null, 
+until?: number | null, 
 /**
  * The PR (`owner/name#number`) whose review didn't start or wasn't posted, which the notice
  * offers to try again (autoreview.rs `again`).
  */
-reviewAgain: string | null, 
+reviewAgain?: string | null, 
 /**
  * The account whose sign-in was turned down, which the notice offers to sign in
  * (`board::signed_out_notices`).
@@ -3099,7 +3099,7 @@ project?: string,
 /**
  * It's paused: it keeps watch over nothing until it's resumed.
  */
-paused: boolean, 
+paused?: boolean, 
 /**
  * When it last looked: its latest run that went to its session. None before its first.
  */
@@ -3118,45 +3118,45 @@ auto: boolean,
  * The account or routing group the reviews run on; empty for the one Auto would start among
  * the accounts of another harness than the PR's session, else Auto's.
  */
-account: string, 
+account?: string, 
 /**
  * The model they start on; empty for the account's own.
  */
-model: string, 
+model?: string, 
 /**
  * The effort they start at; empty for the account's own.
  */
-effort: string, 
+effort?: string, 
 /**
  * Prefer an account of another harness than the PR's author when Auto or a routing group picks
  * the reviewer.
  */
-other_harness: boolean, 
+other_harness?: boolean, 
 /**
  * What the reviewer is told to do, as `[reviews] prompt` is; empty for Codealong's own.
  */
-prompt: string, 
+prompt?: string, 
 /**
  * Send each review to the PR's primary session, once it runs here and doesn't wait on
  * you; else it's kept here, to send from the PR's Review tab.
  */
-send: boolean, 
+send?: boolean, 
 /**
  * Also hand back `Verdict: comment` reviews automatically. Off by default: only reviews that
  * request changes (or leave no verdict line) interrupt the primary session; comment-only
  * reviews stay in the Reviews tab to send by hand.
  */
-send_comments: boolean, 
+send_comments?: boolean, 
 /**
  * Maximum automatic own-PR review rounds per PR before stopping (0 for unlimited; manual
  * reviews still run). Keeps review→fix→re-review loops bounded.
  */
-max_rounds: number, 
+max_rounds?: number, 
 /**
  * Review your draft PRs too, not only the ones ready for review. Other people's drafts go by
  * `[reviews] drafts`.
  */
-drafts: boolean, };
+drafts?: boolean, };
 
 export type OwnReviewsPatch = { auto?: boolean | null, account?: string | null, model?: string | null, effort?: string | null, other_harness?: boolean | null, prompt?: string | null, send?: boolean | null, send_comments?: boolean | null, max_rounds?: number | null, drafts?: boolean | null, };
 
@@ -3208,16 +3208,16 @@ rename: boolean,
 /**
  * The words its conversation's find bar opens on.
  */
-find: string | null, 
+find?: string | null, 
 /**
  * The window it opens beside (`Inner::beside`), which says what goes wrong as a toast: the
  * bar may not be up to say it by a pill.
  */
-beside: string | null, 
+beside?: string | null, 
 /**
  * `[debug] perf_log` is on, so the page reports its timings.
  */
-perfLog: boolean, };
+perfLog?: boolean, };
 
 export type PeekShown = { 
 /**
@@ -3375,12 +3375,12 @@ label: string,
  * session starts in a terminal opened behind your windows. False where the Mac runs such a
  * session in tmux with no tab instead, as Linux does.
  */
-behind: boolean, 
+behind?: boolean, 
 /**
  * For `Background`: it goes under the harness's own background service (Claude Code's).
  * Missing from Macs before 2026-10-23.
  */
-service: boolean, 
+service?: boolean, 
 /**
  * The repos' main checkouts on the device's board that a session started here moves out of
  * into a worktree of its own before it changes anything (Claude Code's background jobs),
@@ -3435,7 +3435,7 @@ export type Pr = { number: number, title: string, url: string, state: PrState, c
  * still counts where the repo doesn't dismiss them when commits come. Builds before
  * 2026-10-20 don't send it.
  */
-staleApproval?: StaleApproval | null, };
+staleApproval?: StaleApproval, };
 
 export type PrAt = { pr: PrItem, lanes: Array<Lane>, apps: AppNames, };
 
@@ -3487,7 +3487,7 @@ reviewRequested: boolean,
 /**
  * Who asked for it, when GitHub says; often not the author.
  */
-requestedBy: string | null, 
+requestedBy?: string, 
 /**
  * When your review was last asked for, when GitHub says: what the review waits on you since.
  */
@@ -3506,7 +3506,7 @@ snoozedUntil?: number | null,
 /**
  * What wakes the PR's snooze early before `snoozed_until`, when snoozed until an event.
  */
-snoozedWake?: SnoozeWake | null, 
+snoozedWake?: SnoozeWake, 
 /**
  * Its primary session is told of what happens on it (nudges.rs): turned on for this PR, from
  * its card or menu or by `codealong pr nudge`, or for every PR of yours by `[pull_requests]
@@ -3552,11 +3552,11 @@ takenOver?: boolean,
  * else the one that pushed to its branch most, the one that opened it winning a tie, else
  * the one that started first (board.rs `pr_primary`). Only it is nudged.
  */
-primary?: string | null, 
+primary?: string, 
 /**
  * Why `primary` is the one it is.
  */
-primaryBy?: PrimaryBy | null, head: string, base: string | null, checks: Checks, merge: Merge, additions: number, deletions: number, changedFiles: number, createdAt: number, updatedAt: number, mergedAt: number | null, closedAt: number | null, 
+primaryBy?: PrimaryBy, head: string, base: string | null, checks: Checks, merge: Merge, additions: number, deletions: number, changedFiles: number, createdAt: number, updatedAt: number, mergedAt: number | null, closedAt: number | null, 
 /**
  * Worktrees that hold the PR: the ones whose heading in Sessions shows it.
  */
@@ -3569,7 +3569,7 @@ sessions: Array<PrSession>,
 /**
  * The commit its branch is at, when GitHub says.
  */
-headOid?: string | null, 
+headOid?: string, 
 /**
  * Which harness wrote the PR when its head commit or description says so.
  */
@@ -3581,19 +3581,19 @@ labels?: Array<PrLabel>,
 /**
  * Where Codealong's own review of it stands, once it's had one (autoreview.rs).
  */
-autoReview?: AutoReview | null, 
+autoReview?: AutoReview, 
 /**
  * The review you last submitted on it, once you have (github.rs `last_review_of`).
  */
-lastReview?: LastReview | null, 
+lastReview?: LastReview, 
 /**
  * It's approved only by approvals of an earlier commit (github.rs `stale_approval_of`).
  */
-staleApproval?: StaleApproval | null, 
+staleApproval?: StaleApproval, 
 /**
  * Whose move it is, where that says more than its review state (`board::turn_of`).
  */
-turn?: Turn | null, };
+turn?: Turn, };
 
 export type PrLabel = { name: string, 
 /**
@@ -3622,13 +3622,13 @@ lane: string,
 /**
  * How often its records show it pushed to the PR's branch before the PR ended.
  */
-pushes: number, 
+pushes?: number, 
 /**
  * One on another of your machines is the PR's primary session there, which that machine's
  * nudges tell, and this is why (peerfeed.rs `pr_sessions_for_windows`). This machine's own is
  * the PR's `primary`.
  */
-primary?: PrimaryBy | null, };
+primary?: PrimaryBy, };
 
 export type PrState = "draft" | "open" | "approved" | "changes" | "merged" | "closed";
 
@@ -3785,30 +3785,30 @@ nudge_by_default: boolean,
 /**
  * What a PR whose nudge is on tells its session about.
  */
-nudge_about: NudgeAbout, 
+nudge_about?: NudgeAbout, 
 /**
  * Run a read-only side-fork triage helper (nudges/triage.rs) before notifying or waking a
  * PR's primary session on PR nudges and automatic own-PR review handbacks.
  */
-triage_nudges: boolean, 
+triage_nudges?: boolean, 
 /**
  * Bot logins allowed to trigger PR nudges (empty ignores all bots; `"*"` allows every bot).
  */
-nudge_bots: Array<string>, 
+nudge_bots?: Array<string>, 
 /**
  * On a PR of yours whose reviewer asked for changes, ask them to review it again once
  * commits came after their last word, nobody said so on it, and it's been quiet a while
  * (rerequest.rs): GitHub tells a reviewer of a request, not of a push. It acts as you, so
  * it's off until you turn it on.
  */
-rerequest_after_fixes: boolean, 
+rerequest_after_fixes?: boolean, 
 /**
  * A PR waiting on your review goes ahead of everything else in what waits on you (src/queue.ts
  * `byPlace`), in the notch, the waiting window and the quick panel's list. Off, reviews come
  * where `[queue] order` puts them. A repo's team can turn it on for everyone (teamfile.rs),
  * and your table for a repo wins over both.
  */
-reviews_first: boolean, };
+reviews_first?: boolean, };
 
 export type PullRequestsPatch = { nudge_by_default?: boolean | null, nudge_about?: NudgeAbout | null, triage_nudges?: boolean | null, nudge_bots?: Array<string> | null, rerequest_after_fixes?: boolean | null, reviews_first?: boolean | null, };
 
@@ -4015,63 +4015,63 @@ auto: boolean,
  * The account or routing group the reviews run on; empty for the one Auto would start. Apart
  * from the account new sessions start on.
  */
-account: string, 
+account?: string, 
 /**
  * The model they start on, as a start's `--model` takes it; empty for the account's own.
  */
-model: string, 
+model?: string, 
 /**
  * The effort they start at, as a start's `--effort` takes it; empty for the account's own.
  */
-effort: string, 
+effort?: string, 
 /**
  * Prefer an account of another harness than the PR's author when Auto or a routing group picks
  * the reviewer and a session here or a trailer on the PR says which harness wrote it.
  */
-other_harness: boolean, 
+other_harness?: boolean, 
 /**
  * Review someone else's draft too when it asks for your review, not only once it's ready
  * for review. Being assigned to a draft doesn't ask for your review (`PrRaw::assigned_review`).
  */
-drafts: boolean, 
+drafts?: boolean, 
 /**
  * What the reviewer is told to do, in place of Codealong's own instructions
  * (autoreview.rs `INSTRUCTIONS`): what to look for and how, and whether to start subagents
  * of its own. Empty for Codealong's. Which PR, where it's written out, that nothing is to
  * change and how the last message is laid out are said either way.
  */
-prompt: string, 
+prompt?: string, 
 /**
  * Where review sessions start, of your own pull requests too and with Review with…: never
  * in a terminal unless this says so.
  */
-start: ReviewStart, 
+start?: ReviewStart, 
 /**
  * Where each review goes once it's done.
  */
-post: ReviewPost, 
+post?: ReviewPost, 
 /**
  * Which of the agents' verdicts are submitted as your review once its review is posted.
  */
-submit: ReviewSubmit, 
+submit?: ReviewSubmit, 
 /**
  * Run an adversarial verification pass over a review's findings before posting it or handing
  * it back (autoreview/verify.rs), dropping false positives and style nits.
  */
-verify: boolean, 
+verify?: boolean, 
 /**
  * Account or routing group for the verifier pass; empty picks a fast account that supports
  * read-only side runs.
  */
-verify_account: string, 
+verify_account?: string, 
 /**
  * Model for the verifier pass; empty uses the verifier account's default.
  */
-verify_model: string, 
+verify_model?: string, 
 /**
  * Your own pull requests, `[reviews.own]`.
  */
-own: OwnReviewsCfg, };
+own?: OwnReviewsCfg, };
 
 export type ReviewsPatch = { auto?: boolean | null, account?: string | null, model?: string | null, effort?: string | null, other_harness?: boolean | null, drafts?: boolean | null, prompt?: string | null, post?: ReviewPost | null, submit?: ReviewSubmit | null, verify?: boolean | null, verify_account?: string | null, verify_model?: string | null, own?: OwnReviewsPatch, };
 
@@ -4096,7 +4096,7 @@ lanes: Array<Pick>,
  * How likely it is that the work belongs in none of the worktrees: a question about
  * nothing in them, for a chat in no project. Macs of earlier builds don't send it.
  */
-noRepo: number, 
+noRepo?: number, 
 /**
  * Repos, the worktrees' probabilities added up: which repo is clearer than which worktree.
  */
@@ -4611,14 +4611,14 @@ opened: boolean,
  * says: worth showing where a send usually goes without a word (the floating bar's peek).
  * Missing from devices that don't know it yet.
  */
-fellBack: boolean, 
+fellBack?: boolean, 
 /**
  * The way in failed after it may have put the prompt in the session (its terminal didn't
  * confirm the typing, say), so it counts as sent without being sure, and `message` says
  * where to look: sent again, the session could have it twice. Missing from devices that
  * don't know it yet.
  */
-uncertain: boolean, 
+uncertain?: boolean, 
 /**
  * The id its harness holds it under until the turn the session is taking ends (the Codex
  * app's queue), as `Session::queued` lists it: it waits there while that has the id.
@@ -4746,7 +4746,7 @@ stalledSince: number | null,
  * on every session a window is given (`Session::settle_need`), so nothing but that function
  * tells one need from another by the words of an excerpt.
  */
-need?: Need | null, 
+need?: Need, 
 /**
  * Set on a session whose turn ended with a command left running in the background (Claude
  * Code's registry status `shell`, a task `agy` runs on): the command, or empty when it
@@ -4793,7 +4793,7 @@ queued?: Array<QueuedMessage>,
  * How its turn ended, as Jev read it (insights.rs, when `[decisions] sessions` is on) or as an
  * agent tagged it (`codealong session tag`, tags.rs): `by` names the agent's session.
  */
-insight?: SessionInsight | null, 
+insight?: SessionInsight, 
 /**
  * Its work is done and nothing is left for you, and why (`board::finished_of`): what the
  * engine knows of it (its PRs merged, its todos done, what its status line says) with the
@@ -4838,7 +4838,7 @@ snoozedForRoom?: boolean,
  * event: room returning on its account, pending CI checks finishing, new activity on its PR,
  * or its running turn ending. `snoozed_until` is the latest.
  */
-snoozedWake?: SnoozeWake | null, 
+snoozedWake?: SnoozeWake, 
 /**
  * Quieted from Codealong (`board::apply_quiet`): a turn it ends is idle rather than Your
  * turn, so it waits on you only when it needs you (asks you something, waits on a call to
@@ -4852,19 +4852,19 @@ quiet?: boolean,
  * raise`; `board::apply_raise`): every queue goes to it first, until you take it up. None
  * from Macs before 2026-10-29, whose queues go by status and wait alone.
  */
-raised?: Raised | null, 
+raised?: Raised, 
 /**
  * Its own agent said the turn it just ended needs nothing from you (`codealong session seen
  * me`; `board::apply_agent_seen`): idle rather than Your turn, until you look at it or another
  * turn of its starts. None from Macs before 2026-10-30, which show such a turn as Your turn.
  */
-agentSeen?: AgentSeen | null, 
+agentSeen?: AgentSeen, 
 /**
  * What a side conversation answered that you haven't seen (`board::apply_side_answer`): a
  * session whose turn you'd seen is Your turn for it, and a window shows it above the box as
  * it comes to the session. None from Macs before 2026-10-30.
  */
-sideAnswer?: SideAnswer | null, 
+sideAnswer?: SideAnswer, 
 /**
  * When you set it aside for its side conversation (`board::apply_aside`): it still needs you,
  * but you'll answer once the side conversation has, so until then it's in no queue, on no
@@ -4877,7 +4877,7 @@ aside?: number | null,
  * its box to send with a click, while they still answer where it stands
  * (`board::suggestions_hold`). None from Macs before 2026-10-09.
  */
-suggestions?: Suggestions | null, 
+suggestions?: Suggestions, 
 /**
  * Labels you put on it, from the labels todos wear on its device, in the order you put them
  * (`board::apply_labels`), each with its name and color so another device shows it as that
@@ -4928,7 +4928,7 @@ signedOut?: SignedOut | null,
  * Mac restarted, it was killed), and nothing has gone on since. When the turn last did
  * something. None from Macs before 2026-10-12.
  */
-cutOff?: number | null, 
+cutOff?: number, 
 /**
  * A provider refusal or content-policy error was recorded in this conversation. Kept
  * across later turns; absent on older peers.
@@ -4951,7 +4951,7 @@ effort?: string | null,
  * bypass permissions, Codex's Default or Full Access, as its harness last wrote it. None
  * where the harness doesn't say, and from Macs before 2026-10-13.
  */
-mode?: SessionMode | null, 
+mode?: SessionMode, 
 /**
  * The modes it can be switched to here, each with its `id`, in the order its agent offers
  * them: for a session Codealong runs, whose agent takes a switch (acp.rs `overlay`), and for
@@ -5019,7 +5019,7 @@ artifacts?: Array<Artifact>,
  * `[emblems]` is on). None until it has one, and from Macs before 2026-10-27, whose emblems
  * were icons on colors.
  */
-emblem?: Emblem | null, 
+emblem?: Emblem, 
 /**
  * Other non-helper sessions this session has been actively messaging back and forth with
  * recently (chatter.rs): shown so split ownership and peer loops are visible at a glance.
@@ -5093,7 +5093,7 @@ waitsUntil?: number,
  * (insights.rs `merged`): the agent in `by` didn't read it, and the windows say Jev did.
  * False from Macs before 2026-11-18.
  */
-waitsByJev: boolean, 
+waitsByJev?: boolean, 
 /**
  * How long auto-snooze should snooze this session (`insights.rs` `SNOOZE_FOR`): one of `15m`,
  * `30m`, `1h`, `3h`, `evening`, `tomorrow`, `week`. None where not read, and from older Macs.
@@ -5251,7 +5251,7 @@ draws: boolean,
 /**
  * What the account would be called: the wrapper or alias that runs it, else its folder's.
  */
-name: string, harness: string, 
+name: string, harness: Harness, 
 /**
  * The config folder, with `~` for the home folder.
  */
@@ -5402,7 +5402,7 @@ model?: string, effort?: string,
  * It was closed while its copy answered, and the copy answers what it was asked before it
  * ends: no longer the session's open one, it's read where the kept ones are (`SIDE_PAST`).
  */
-closed: boolean, };
+closed?: boolean, };
 
 export type SideAnswer = { 
 /**
@@ -5494,7 +5494,7 @@ error?: string | null,
 /**
  * When it was asked.
  */
-at: number, };
+at?: number, };
 
 export type SignIn = { account: string, email: string | null, organization: string | null, organizationName: string | null, plan: string | null, commercial: boolean, 
 /**
@@ -5694,54 +5694,54 @@ defaultModel: string | null,
 /**
  * Kept for peers of older builds that read `preferred` on `StartAccount`.
  */
-preferred: boolean, 
+preferred?: boolean, 
 /**
  * The models a start on its command line can ask for, as the harness takes them; none when
  * it takes none, or from a device that lists only Claude Code's (`claude_models`).
  */
-models: Array<ModelOption>, 
+models?: Array<ModelOption>, 
 /**
  * The effort levels a start on its command line can ask for, lowest first.
  */
-efforts: Array<ModelOption>, 
+efforts?: Array<ModelOption>, 
 /**
  * Its command line makes a new worktree for a session when asked.
  */
-worktree: boolean, 
+worktree?: boolean, 
 /**
  * Codealong itself can make a new worktree for a session on this device when the harness or
  * place doesn't (`worktree.rs`). Missing from Macs before 2026-11-20.
  */
-codealongWorktree: boolean, 
+codealongWorktree?: boolean, 
 /**
  * Of `places`, where one of its sessions that isn't running can go on (`ResumeIn`), in the
  * same order. Missing from devices before 2026-10-06, which resume one only in a terminal.
  */
-resumes: Array<Place>, 
+resumes?: Array<Place>, 
 /**
  * Its running sessions that Codealong types into can be switched to another of `models`
  * (`session-model`); those Codealong runs can be, whatever their harness. Missing from Macs
  * before 2026-10-06.
  */
-switchesModel: boolean, 
+switchesModel?: boolean, 
 /**
  * Its running sessions that Codealong types into can be switched to another of `efforts`
  * (`session-effort`); those Codealong runs can be where their agent offers the level.
  * Missing from Macs before 2026-10-14.
  */
-switchesEffort: boolean, 
+switchesEffort?: boolean, 
 /**
  * Its harness takes those switches typed while a turn runs, for the turn's next step, where
  * others wait for the turn to end (`session-model`, `session-effort`). Missing from Macs
  * before 2026-11-10, which switch a session only between turns.
  */
-switchesMidTurn: boolean, 
+switchesMidTurn?: boolean, 
 /**
  * Its sessions that go on in its app (`Way::CodexApp`) can be switched to another of
  * `models` and `efforts` there, running or not, from their next turn (`session-model`,
  * `session-effort`). Missing from Macs before 2026-10-17.
  */
-switchesInApp: boolean, 
+switchesInApp?: boolean, 
 /**
  * Where Auto and routing groups pass over this account for one with more room (1 to 100
  * percent); None is 90%. Missing from Macs before 2026-10-14.
@@ -5770,7 +5770,7 @@ claudeModels: Array<ModelOption>,
  * The effort levels a Claude Code start can ask for, as `--effort` takes them. Missing from
  * devices that don't know `effort` yet, which start on the account's own.
  */
-claudeEfforts: Array<ModelOption>, 
+claudeEfforts?: Array<ModelOption>, 
 /**
  * Model groups (`[[routing.groups]]` in config.toml) that starts and reviews can pick.
  */
@@ -5938,11 +5938,11 @@ export type Talk = { id: number,
  * of `typed` (it went to a window's caret or a session's box), `sent`, `asked` (the quick
  * panel has it), `nothing` (nothing was said) or `failed`.
  */
-phase: string, 
+phase: 'listening' | 'settling' | 'typed' | 'sent' | 'asked' | 'started' | 'nothing' | 'failed', 
 /**
  * `looking` or `orchestrator`.
  */
-to: string, 
+to: 'looking' | 'orchestrator', 
 /**
  * The session it's for, by title, where one is known.
  */
@@ -6008,7 +6008,7 @@ nudgeAbout: NudgeAbout | null,
  * Its PRs waiting on your review go ahead of the sessions that need you, for everyone
  * (`[pull_requests] reviews_first`).
  */
-reviewsFirst: boolean | null, 
+reviewsFirst?: boolean | null, 
 /**
  * What the team suggests each person turns on, for them to take or not.
  */
@@ -6034,7 +6034,7 @@ settings: TeamCfg | null,
 /**
  * Why it goes unused.
  */
-error: string | null, 
+error?: string | null, 
 /**
  * Keys it has that this Codealong passed over.
  */
@@ -6133,12 +6133,12 @@ bellAt?: number,
 /**
  * Its device (`/dev/ttys012`): a session whose process has it runs here.
  */
-tty: string, 
+tty?: string, 
 /**
  * The session's own process runs in it: it's where the session lives, opened to start or
  * resume it in Codealong's terminal (launch/codealong.rs), not a terminal beside it.
  */
-hosts: boolean, 
+hosts?: boolean, 
 /**
  * What its program waits on you to type, as it asks it: the text before the cursor
  * (`Continue? [y/N]`), once it has gone quiet with nothing under it at work (`Asking`).
@@ -6152,12 +6152,12 @@ asksSince?: number,
  * A persistent command runner for this session (terminal_runner.rs): reused across Run clicks
  * and `!` commands so `cd` and shell variables carry across steps.
  */
-runner: boolean, 
+runner?: boolean, 
 /**
  * True while a persistent runner is executing a command; false when idle and ready for the
  * next Run click.
  */
-busy: boolean, 
+busy?: boolean, 
 /**
  * When the runner's latest command started, so a drawer showing a reused runner tab knows to
  * surface it again.
@@ -6604,16 +6604,16 @@ loading: boolean,
  * Its harness keeps no limits Codealong can read, and `error` says why: not a read that
  * failed, so the bar shows an icon rather than words. Absent from Macs of older builds.
  */
-noLimits: boolean, 
+noLimits?: boolean, 
 /**
  * Its `preferred` setting: Auto starts it over accounts without one while it has room.
  */
-preferred: boolean, 
+preferred?: boolean, 
 /**
  * The usage endpoint asked us to slow down, so the bar says that rather than that it has
  * no numbers. Absent from machines of older builds.
  */
-rateLimited: boolean, 
+rateLimited?: boolean, 
 /**
  * Its extra usage, as the usage read says, can carry a turn past the plan's limits: it's on,
  * and nothing turns it off (no `disabled_reason`, such as `out_of_credits`). None where the

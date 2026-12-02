@@ -1,21 +1,17 @@
-//! Generates TypeScript wire definitions from the engine's Rust model via `ts-rs`
-//! (`src/testing/generated/wire.ts`) and holds the windows' hand-written types (`src/types/`,
-//! re-exported by `src/types.ts`) structurally to them (`src/testing/modelFields.ts`).
+//! Generates single-source TypeScript wire definitions from the engine's Rust model via `ts-rs`
+//! into `src/wire/{types,commands,harness}.ts`, re-exported by `src/types.ts`.
 //!
-//! Each struct of the model is paired here with the interface that mirrors it (`pairs`), and
-//! `ts-rs` emits the exact JSON wire shape of every paired type and all its transitive
-//! dependencies (nested structs, tagged/untagged enums, optional fields, flattened fields, and
-//! renamed fields) into `src/testing/generated/wire.ts`. `src/testing/modelFields.ts` then asks
-//! `tsc` (`npm run typecheck`) to prove both:
-//! - exact field-name equality for every pair (less what `APART` lists with why), and
-//! - structural type compatibility (value types, nullability, optionality, and enum variants)
-//!   across every shared field and nested type.
+//! Each struct of the model is registered in `pairs`, and `ts-rs` emits the exact JSON wire shape
+//! of every registered type and all its transitive dependencies (nested structs, tagged/untagged
+//! enums, optional fields, flattened fields, and renamed fields) into `src/wire/types.ts`.
+//! `src/wire/commands.ts` emits the `ServerCommands` / `AppCommands` IPC manifests, and
+//! `src/wire/harness.ts` emits the static `HARNESS_CAPS` capability table.
 //!
-//! Every `pub struct` in the model's files (`FILES`) must be paired or listed in `UNMIRRORED` with
-//! why, so new model structs cannot slip past the check.
+//! Every `pub struct` in the model's files (`FILES`) must be registered or listed in `UNMIRRORED`
+//! with why, so new model structs cannot slip past the check.
 //!
-//! Regenerate both fixtures with:
-//! `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`
+//! Regenerate the generated wire files with:
+//! `CODEALONG_WRITE_FIXTURES=1 cargo test -p codealong --lib wiretypes`
 
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,22 +28,18 @@ const FILES: [(&str, &str); 3] = [
 ];
 
 /// Generated TypeScript definitions for every Rust wire type and its transitive dependencies.
-const WIRE_FILE: &str = "../src/testing/generated/wire.ts";
+const WIRE_FILE: &str = "../src/wire/types.ts";
 
 /// Generated TypeScript command and event manifest for server `calls!`, app `APP_COMMANDS`, and
 /// Tauri `AppEvents`.
-const COMMANDS_FILE: &str = "../src/testing/generated/commands.ts";
-
-/// Structural type checks holding `src/types/` against `src/testing/generated/wire.ts`.
-const FIXTURE: &str = "../src/testing/modelFields.ts";
+const COMMANDS_FILE: &str = "../src/wire/commands.ts";
 
 /// Generated harness capability manifest from `harness::ADAPTERS`.
-const HARNESS_FILE: &str = "../src/testing/generated/harness.ts";
+const HARNESS_FILE: &str = "../src/wire/harness.ts";
 
-/// A Rust wire type paired with the TypeScript interface in `src/types/` that mirrors it.
+/// A Rust wire type registered for generation into `src/wire/types.ts`.
 struct Pair {
     rust: &'static str,
-    ts: &'static str,
     collect: fn(&mut Collector<'_>) -> String,
 }
 
@@ -92,9 +84,9 @@ fn ts_config() -> TsConfig {
     TsConfig::new().with_large_int("number")
 }
 
-fn pair<T: TS + 'static>(ts: &'static str) -> Pair {
+fn pair<T: TS + 'static>(_ts: &'static str) -> Pair {
     let rust = std::any::type_name::<T>().rsplit("::").next().unwrap_or_default();
-    Pair { rust, ts, collect: |c| c.collect::<T>() }
+    Pair { rust, collect: |c| c.collect::<T>() }
 }
 
 /// The model's structs, each with the interface of `src/types/` that mirrors it: most by the same
@@ -164,26 +156,6 @@ fn others() -> Vec<Pair> {
 const UNMIRRORED: [(&str, &str); 2] = [
     ("RepoSummary", "typed in place, as `ProjectSummary.repos`"),
     ("AppNames", "typed in place, as `Board.apps`"),
-];
-
-/// What a struct and its interface name differently on purpose.
-struct Apart {
-    rust: &'static str,
-    /// What the engine writes and no window's type names.
-    engine: &'static [&'static str],
-    /// What the windows' type names and the engine never writes.
-    windows: &'static [&'static str],
-    why: &'static str,
-}
-
-const APART: [Apart; 2] = [
-    Apart {
-        rust: "Target",
-        engine: &[],
-        windows: &["image"],
-        why: "An editor's own icon, which the windows put on its target from the icons they ask for apart (src/editors.ts).",
-    },
-    Apart { rust: "StartAccount", engine: &["preferred"], windows: &[], why: "Kept for devices of older builds that read it here; no window does." },
 ];
 
 fn literal(name: &str) -> String {
@@ -291,12 +263,14 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
     events
 }
 
-/// Generates `src/testing/generated/wire.ts`, `src/testing/generated/commands.ts`, and `src/testing/modelFields.ts`.
-fn generate() -> (String, String, String) {
+/// Generates `src/wire/types.ts` and `src/wire/commands.ts`.
+fn generate() -> (String, String) {
     let cfg = ts_config();
     let mut collector = Collector::new(&cfg);
     let pairs = pairs();
-    let collected: Vec<(&Pair, String)> = pairs.iter().map(|p| (p, (p.collect)(&mut collector))).collect();
+    for p in &pairs {
+        let _ = (p.collect)(&mut collector);
+    }
     let mut server_calls = crate::calls::manifest(&cfg, &mut collector);
     server_calls.sort_by_key(|c| c.name);
     let mut app_cmds = crate::app_commands::manifest(&cfg, &mut collector);
@@ -363,81 +337,11 @@ fn generate() -> (String, String, String) {
          // Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`.\n",
     );
     if !imports.is_empty() {
-        commands.push_str(&format!("import type {{ {} }} from './wire';\n\n", imports.join(", ")));
+        commands.push_str(&format!("import type {{ {} }} from './types';\n\n", imports.join(", ")));
     }
     commands.push_str(&cmd_body);
 
-    let mut checks = String::from(
-        "// Generated by src-tauri/src/wiretypes.rs via ts-rs, whose test keeps it current\n\
-         // (`CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes` writes it again): holds\n\
-         // every mirrored interface in `src/types/` against the Rust wire shape generated in\n\
-         // `./generated/wire.ts` — both exact field names (modulo `APART`) and structural field\n\
-         // types (primitives, nullability, optionality, nested structs, and closed enum unions).\n\
-         import type * as Types from '../types';\n\
-         import type * as Wire from './generated/wire';\n\
-         import type { FieldOk, Holds, Names, SameNames, SameShape } from './wireCompat';\n\
-         \n\
-         // Self-checks for the helper types in ./wireCompat.\n\
-         export type Helpers = [\n\
-         \x20 Holds<SameNames<\"id\" | \"more\", Names<{ id: string } | { id: string; more: string }>>>,\n\
-         \x20 Holds<SameNames<\"0\", Names<{ 0: string }>>>,\n\
-         \x20 // @ts-expect-error: `more` is only the windows'.\n\
-         \x20 Holds<SameNames<\"id\", Names<{ id: string; more?: string }>>>,\n\
-         \x20 Holds<SameShape<{ a: number; b: string | null; c?: string | null; d: string }, { a: number; b: string | null; c?: string; d: 'x' | 'y' }>>,\n\
-         \x20 // @ts-expect-error: engine's `a` is number, windows' is string.\n\
-         \x20 Holds<SameShape<{ a: number }, { a: string }>>,\n\
-         \x20 // @ts-expect-error: engine's `a` is nullable, windows' isn't.\n\
-         \x20 Holds<SameShape<{ a: string | null }, { a: string }>>,\n\
-         \x20 // @ts-expect-error: engine's `a` is optional, windows' is required.\n\
-         \x20 Holds<SameShape<{ a?: string }, { a: string }>>,\n\
-         \x20 // @ts-expect-error: engine's closed enum has 'b' which windows' union lacks.\n\
-         \x20 Holds<SameShape<{ a: 'a' | 'b' }, { a: 'a' }>>,\n\
-         \x20 // @ts-expect-error: windows' required `b` is missing from engine.\n\
-         \x20 Holds<FieldOk<{ a: number }, { a: number; b: string }>>,\n\
-         ];\n",
-    );
-    if APART.iter().any(|a| !a.windows.is_empty()) {
-        checks.push_str("type Has<Theirs, Name> = Name extends Theirs ? true : { noLongerNamed: Name };\n");
-    }
-    if APART.iter().any(|a| !a.engine.is_empty()) {
-        checks.push_str("type Lacks<Theirs, Name> = Name extends Theirs ? { nowNamed: Name } : true;\n");
-    }
-
-    for (p, wire_name) in &collected {
-        let apart = APART.iter().find(|a| a.rust == p.rust);
-        let wire_ty = format!("Wire.{wire_name}");
-        let ts_ty = format!("Types.{}", p.ts);
-        let engine_names = match apart.map(|a| a.engine).filter(|e| !e.is_empty()) {
-            Some(only) => format!("Exclude<Names<{wire_ty}>, {}>", only.iter().map(|n| literal(n)).collect::<Vec<_>>().join(" | ")),
-            None => format!("Names<{wire_ty}>"),
-        };
-        let windows_names = match apart.map(|a| a.windows).filter(|w| !w.is_empty()) {
-            Some(only) => format!("Exclude<Names<{ts_ty}>, {}>", only.iter().map(|n| literal(n)).collect::<Vec<_>>().join(" | ")),
-            None => format!("Names<{ts_ty}>"),
-        };
-        let wire_shape = match apart.map(|a| a.engine).filter(|e| !e.is_empty()) {
-            Some(only) => format!("Omit<{wire_ty}, {}>", only.iter().map(|n| literal(n)).collect::<Vec<_>>().join(" | ")),
-            None => wire_ty.clone(),
-        };
-        let ts_shape = match apart.map(|a| a.windows).filter(|w| !w.is_empty()) {
-            Some(only) => format!("Omit<{ts_ty}, {}>", only.iter().map(|n| literal(n)).collect::<Vec<_>>().join(" | ")),
-            None => ts_ty.clone(),
-        };
-        checks.push_str(&format!(
-            "\nexport type {} = [\n  Holds<SameNames<{engine_names}, {windows_names}>>,\n  Holds<SameShape<{wire_shape}, {ts_shape}>>,\n];\n",
-            p.rust
-        ));
-        if let Some(a) = apart {
-            let held = a
-                .windows
-                .iter()
-                .flat_map(|n| [format!("Holds<Has<Names<{ts_ty}>, {}>>", literal(n)), format!("Holds<Lacks<Names<{wire_ty}>, {}>>", literal(n))])
-                .chain(a.engine.iter().flat_map(|n| [format!("Holds<Has<Names<{wire_ty}>, {}>>", literal(n)), format!("Holds<Lacks<Names<{ts_ty}>, {}>>", literal(n))]));
-            checks.push_str(&format!("/** {} */\nexport type {}Apart = [{}];\n", a.why, p.rust, held.collect::<Vec<_>>().join(", ")));
-        }
-    }
-
-    (wire, commands, checks)
+    (wire, commands)
 }
 
 /// Every `pub struct` a Rust file declares.
@@ -445,13 +349,13 @@ fn structs(rust: &str) -> Vec<&str> {
     rust.lines().filter_map(|l| l.strip_prefix("pub struct ")).map(|l| l.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or_default()).collect()
 }
 
-/// Generates `src/testing/generated/harness.ts` from `harness::ADAPTERS`.
+/// Generates `src/wire/harness.ts` from `harness::ADAPTERS`.
 fn generate_harness() -> String {
     let caps = crate::harness::caps();
     let mut out = String::from(
         "// Generated by src-tauri/src/wiretypes.rs from `harness::ADAPTERS`; do not edit by hand.\n\
          // Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`.\n\
-         import type { Harness } from '../../types';\n\n\
+         import type { Harness } from '../types';\n\n\
          export type RenameSupport = 'none' | 'live-only' | 'all';\n\
          export type DrawsOn = 'none' | 'mac-only' | 'all';\n\n\
          export interface HarnessCaps {\n\
@@ -505,7 +409,7 @@ fn generate_harness() -> String {
     out
 }
 
-/// Keeps `src/testing/generated/harness.ts` current with `harness::ADAPTERS`.
+/// Keeps `src/wire/harness.ts` current with `harness::ADAPTERS`.
 #[test]
 fn the_harness_caps_are_current() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -520,41 +424,33 @@ fn the_harness_caps_are_current() {
     let kept = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         kept == made,
-        "src/testing/generated/harness.ts is stale: harness capabilities changed. Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`."
+        "src/wire/harness.ts is stale: harness capabilities changed. Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`."
     );
 }
 
-/// Keeps `src/testing/generated/wire.ts`, `src/testing/generated/commands.ts` and
-/// `src/testing/modelFields.ts` current.
+/// Keeps `src/wire/types.ts` and `src/wire/commands.ts` current.
 #[test]
 fn the_wire_types_and_model_fields_are_current() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let wire_path = manifest.join(WIRE_FILE);
     let commands_path = manifest.join(COMMANDS_FILE);
-    let checks_path = manifest.join(FIXTURE);
-    let (wire_made, commands_made, checks_made) = generate();
+    let (wire_made, commands_made) = generate();
     if std::env::var_os("CODEALONG_WRITE_FIXTURES").is_some() {
         if let Some(parent) = wire_path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(&wire_path, &wire_made).unwrap();
         std::fs::write(&commands_path, &commands_made).unwrap();
-        std::fs::write(&checks_path, &checks_made).unwrap();
     }
     let wire_kept = std::fs::read_to_string(&wire_path).unwrap_or_default();
     assert!(
         wire_kept == wire_made,
-        "src/testing/generated/wire.ts is stale: the wire types changed. Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`, then update src/types/ so `npm run typecheck` passes."
+        "src/wire/types.ts is stale: the wire types changed. Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`, then run `npm run typecheck`."
     );
     let commands_kept = std::fs::read_to_string(&commands_path).unwrap_or_default();
     assert!(
         commands_kept == commands_made,
-        "src/testing/generated/commands.ts is stale: the commands changed. Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`, then run `npm run typecheck`."
-    );
-    let checks_kept = std::fs::read_to_string(&checks_path).unwrap_or_default();
-    assert!(
-        checks_kept == checks_made,
-        "src/testing/modelFields.ts is stale: the paired wire types changed. Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`, then run `npm run typecheck`."
+        "src/wire/commands.ts is stale: the commands changed. Regenerate with `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`, then run `npm run typecheck`."
     );
 }
 
@@ -566,15 +462,11 @@ fn every_struct_of_the_model_is_paired_or_said_to_have_no_interface() {
     for (file, text) in FILES {
         for name in structs(text) {
             let unmirrored = UNMIRRORED.iter().any(|u| u.0 == name);
-            assert!(paired.contains(name) != unmirrored, "{file} `{name}`: pair it with its interface in wiretypes.rs `pairs`, or list it in `UNMIRRORED` with why (and not both)");
+            assert!(paired.contains(name) != unmirrored, "{file} `{name}`: register it in wiretypes.rs `pairs`, or list it in `UNMIRRORED` with why (and not both)");
         }
     }
     for (name, why) in UNMIRRORED {
         assert!(declared.contains(&name) && !why.is_empty(), "UNMIRRORED lists {name}, which the model's files don't declare");
-    }
-    for a in &APART {
-        assert!(pairs.iter().any(|p| p.rust == a.rust), "APART lists {}, which isn't paired", a.rust);
-        assert!(!a.why.is_empty() && !(a.engine.is_empty() && a.windows.is_empty()), "APART says what of {} is apart, and why", a.rust);
     }
 }
 

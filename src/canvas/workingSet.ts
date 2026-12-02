@@ -1016,7 +1016,7 @@ function inferClusterTitle(
 function inferClusterColor(memberIds: string[], nodeById: Map<string, WorkingNode>, title: string): LabelColor {
   for (const id of memberIds) {
     const n = nodeById.get(id);
-    if (n?.kind === 'session' && n.session.labels?.[0]) return n.session.labels[0].color;
+    if (n?.kind === 'session' && n.session.labels?.[0]) return n.session.labels[0].color as LabelColor;
   }
   return CLUSTER_COLORS[hashStr(title) % CLUSTER_COLORS.length];
 }

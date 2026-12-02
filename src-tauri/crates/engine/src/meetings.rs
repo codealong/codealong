@@ -149,6 +149,7 @@ pub struct Status {
     pub folder: String,
     /// Every calendar, by account then name, for Settings to offer: which count is `[voice]
     /// meeting_calendars_off`.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<ear::CalendarInfo>>", optional))]
     pub calendars: Vec<ear::CalendarInfo>,
 }
 
@@ -163,8 +164,10 @@ pub struct Ahead {
     pub meeting: Meeting,
     pub takeable: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub answered: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub heard: bool,
     /// The listening hearing it, while one is. Its folder among your meetings names the same
     /// (`Record::listening`), so the window that lists them tells the folder of the hearing going

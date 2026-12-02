@@ -787,6 +787,7 @@ pub struct AccountCfg {
     /// What you type, and what chips show: claude, claude-work, codex, opencode, antigravity, cursor.
     pub name: String,
     /// `claude`, `codex`, `opencode`, `antigravity` or `cursor`.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "crate::model::Harness"))]
     pub harness: String,
     pub home: String,
     /// The command that starts this account, used for `<command> --resume <id>`.
@@ -795,6 +796,7 @@ pub struct AccountCfg {
     /// Where a new session on this account starts unless you pick another: `terminal`,
     /// `background`, `claude-app`, `codex-app` or `codealong`. None leaves it to the usual place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<codealong_peer::api::Place>", optional = nullable))]
     pub start: Option<String>,
     /// The command that runs this account's Agent Client Protocol adapter, for sessions
     /// Codealong runs itself (acp.rs). None uses the one `codealong install` adds.

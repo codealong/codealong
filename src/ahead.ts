@@ -553,7 +553,7 @@ export function sendAhead(s: Session, text: string, { toDraft = true, now = fals
       clear();
       // Opened with it to paste rather than sent: nothing to wait for.
       if (sent.opened) drop(a.id, true);
-      else answered(a.id, null, sent.queued);
+      else answered(a.id, null, sent.queued ?? undefined);
       return sent;
     },
     (e: unknown) => {

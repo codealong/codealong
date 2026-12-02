@@ -442,7 +442,7 @@ export function MainBoardList(p: MainBoardListProps) {
             sort={scheduleSort}
             slim={scheduleLines === 'one'}
             harnessItems={shownHarnessSchedules}
-            problem={board.schedulesProblem}
+            problem={board.schedulesProblem ?? undefined}
             now={now}
             selectedId={selectedHarness?.key ?? selectedSchedule?.id ?? null}
             selectedSession={scheduleSessionShown?.session.key ?? null}

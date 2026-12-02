@@ -97,6 +97,7 @@ pub struct Profile {
     pub email: Option<String>,
     /// Which browser owns this profile (`"chrome"` or `"aside"`).
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Browser>", optional))]
     pub browser: Browser,
 }
 

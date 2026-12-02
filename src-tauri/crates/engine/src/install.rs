@@ -769,6 +769,7 @@ pub struct CommandStatus {
 #[serde(rename_all = "camelCase")]
 pub struct AccountSkill {
     pub name: String,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "crate::model::Harness"))]
     pub harness: String,
     /// The skill's folder for this account; None when the harness has none Codealong knows.
     pub path: Option<String>,

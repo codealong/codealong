@@ -321,6 +321,7 @@ pub struct Session {
     /// on every session a window is given (`Session::settle_need`), so nothing but that function
     /// tells one need from another by the words of an excerpt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub need: Option<Need>,
     /// Set on a session whose turn ended with a command left running in the background (Claude
     /// Code's registry status `shell`, a task `agy` runs on): the command, or empty when it
@@ -361,6 +362,7 @@ pub struct Session {
     /// How its turn ended, as Jev read it (insights.rs, when `[decisions] sessions` is on) or as an
     /// agent tagged it (`codealong session tag`, tags.rs): `by` names the agent's session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub insight: Option<SessionInsight>,
     /// Its work is done and nothing is left for you, and why (`board::finished_of`): what the
     /// engine knows of it (its PRs merged, its todos done, what its status line says) with the
@@ -398,6 +400,7 @@ pub struct Session {
     /// event: room returning on its account, pending CI checks finishing, new activity on its PR,
     /// or its running turn ending. `snoozed_until` is the latest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub snoozed_wake: Option<SnoozeWake>,
     /// Quieted from Codealong (`board::apply_quiet`): a turn it ends is idle rather than Your
     /// turn, so it waits on you only when it needs you (asks you something, waits on a call to
@@ -410,16 +413,19 @@ pub struct Session {
     /// raise`; `board::apply_raise`): every queue goes to it first, until you take it up. None
     /// from Macs before 2026-10-29, whose queues go by status and wait alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub raised: Option<Raised>,
     /// Its own agent said the turn it just ended needs nothing from you (`codealong session seen
     /// me`; `board::apply_agent_seen`): idle rather than Your turn, until you look at it or another
     /// turn of its starts. None from Macs before 2026-10-30, which show such a turn as Your turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub agent_seen: Option<AgentSeen>,
     /// What a side conversation answered that you haven't seen (`board::apply_side_answer`): a
     /// session whose turn you'd seen is Your turn for it, and a window shows it above the box as
     /// it comes to the session. None from Macs before 2026-10-30.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub side_answer: Option<SideAnswer>,
     /// When you set it aside for its side conversation (`board::apply_aside`): it still needs you,
     /// but you'll answer once the side conversation has, so until then it's in no queue, on no
@@ -431,6 +437,7 @@ pub struct Session {
     /// its box to send with a click, while they still answer where it stands
     /// (`board::suggestions_hold`). None from Macs before 2026-10-09.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub suggestions: Option<Suggestions>,
     /// Labels you put on it, from the labels todos wear on its device, in the order you put them
     /// (`board::apply_labels`), each with its name and color so another device shows it as that
@@ -473,6 +480,7 @@ pub struct Session {
     /// Mac restarted, it was killed), and nothing has gone on since. When the turn last did
     /// something. None from Macs before 2026-10-12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub cut_off: Option<i64>,
     /// A provider refusal or content-policy error was recorded in this conversation. Kept
     /// across later turns; absent on older peers.
@@ -492,6 +500,7 @@ pub struct Session {
     /// bypass permissions, Codex's Default or Full Access, as its harness last wrote it. None
     /// where the harness doesn't say, and from Macs before 2026-10-13.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub mode: Option<SessionMode>,
     /// The modes it can be switched to here, each with its `id`, in the order its agent offers
     /// them: for a session Codealong runs, whose agent takes a switch (acp.rs `overlay`), and for
@@ -556,6 +565,7 @@ pub struct Session {
     /// `[emblems]` is on). None until it has one, and from Macs before 2026-10-27, whose emblems
     /// were icons on colors.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "emblem_or_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub emblem: Option<Emblem>,
     /// Other non-helper sessions this session has been actively messaging back and forth with
     /// recently (chatter.rs): shown so split ownership and peer loops are visible at a glance.
@@ -639,6 +649,7 @@ pub struct Orchestrator {
     pub project: Option<String>,
     /// It's paused: it keeps watch over nothing until it's resumed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub paused: bool,
     /// When it last looked: its latest run that went to its session. None before its first.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1312,6 +1323,7 @@ pub struct SessionInsight {
     /// (insights.rs `merged`): the agent in `by` didn't read it, and the windows say Jev did.
     /// False from Macs before 2026-11-18.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub waits_by_jev: bool,
     /// How long auto-snooze should snooze this session (`insights.rs` `SNOOZE_FOR`): one of `15m`,
     /// `30m`, `1h`, `3h`, `evening`, `tomorrow`, `week`. None where not read, and from older Macs.
@@ -1409,6 +1421,7 @@ pub struct Pr {
     /// still counts where the repo doesn't dismiss them when commits come. Builds before
     /// 2026-10-20 don't send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub stale_approval: Option<StaleApproval>,
 }
 
@@ -1442,10 +1455,13 @@ pub struct GitInfo {
     /// whatever the branch tracks: commits only HEAD has (`base_ahead`) and commits only it has
     /// (`base_behind`). Other Macs' older versions don't send these.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub base: Option<String>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub base_ahead: Option<u32>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub base_behind: Option<u32>,
     /// When the worktree last took new work, from its HEAD's reflog (`git::reset_at`): another
     /// branch checked out, or its branch reset or made afresh.
@@ -1518,16 +1534,19 @@ pub struct Lane {
     /// Jev reads every session here as finished, and nothing is running (`[decisions] sessions`): a
     /// worktree that may be ready to clean up.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub looks_finished: bool,
     pub targets: Vec<Target>,
     pub default_target: Option<String>,
     /// The device it's on, when that's another of your devices (peers.rs); none for this
     /// device's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub device: Option<DeviceTag>,
     /// The app it serves, to open in the browser: the URL set for it, or a page a server in its
     /// folder serves. Only this device's own, since the link only opens here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub preview: Option<Preview>,
     /// What it holds, for a worktree that takes one piece of work after another (reusable: its
     /// menu's Reuse for new work, or a main checkout left as it is). None for one kept for a
@@ -1736,13 +1755,16 @@ pub struct Usage {
     /// Its harness keeps no limits Codealong can read, and `error` says why: not a read that
     /// failed, so the bar shows an icon rather than words. Absent from Macs of older builds.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub no_limits: bool,
     /// Its `preferred` setting: Auto starts it over accounts without one while it has room.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub preferred: bool,
     /// The usage endpoint asked us to slow down, so the bar says that rather than that it has
     /// no numbers. Absent from machines of older builds.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub rate_limited: bool,
     /// Its extra usage, as the usage read says, can carry a turn past the plan's limits: it's on,
     /// and nothing turns it off (no `disabled_reason`, such as `out_of_credits`). None where the
