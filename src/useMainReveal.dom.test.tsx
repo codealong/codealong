@@ -73,6 +73,7 @@ function depsFor(over: Partial<MainRevealDeps> = {}): MainRevealDeps {
     openNew: vi.fn(),
     showTerminal: vi.fn(),
     focusLane: vi.fn(),
+    setToast: vi.fn(),
     takeLink: vi.fn(),
     ...over,
   };
@@ -254,5 +255,62 @@ describe('useMainReveal archived sessions', () => {
     expect(setQuery).not.toHaveBeenCalled();
     expect(setSelectedKey).not.toHaveBeenCalled();
     expect(setShowArchived).not.toHaveBeenCalled();
+  });
+
+  it('toasts when an archived reveal lookup rejects, and stays quiet when superseded', async () => {
+    engine.window('main');
+    const liveSession = fx.session({ key: 'claude:claude:live-2', title: 'Live work', archived: false });
+    const lane = fx.lane({ id: '/p/codealong', project: 'Codealong', sessions: [liveSession] });
+
+    let rejectArchived!: (reason: unknown) => void;
+    engine.answer(
+      'archived_sessions',
+      () =>
+        new Promise<ArchivedPage>((_, reject) => {
+          rejectArchived = reject;
+        }),
+    );
+
+    const setToast = vi.fn();
+    let callReveal: (r: Reveal) => void = () => {};
+    function Harness() {
+      const { reveal } = useMainReveal(
+        depsFor({
+          board: fx.board({ lanes: [lane], archivedCounts: { Codealong: 1 }, archivedRev: 1 }),
+          lists: {
+            rawLanes: [lane],
+            lanes: [lane],
+            current: 'Codealong',
+            homes: new Map(),
+            groupedSecs: null,
+            groupedPrs: null,
+            groupedTodos: null,
+          } as unknown as MainRevealDeps['lists'],
+          setToast,
+        }),
+      );
+      callReveal = (r) => reveal.current(r);
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    // Active request rejects: user sees a toast with the error.
+    act(() => callReveal({ kind: 'session', laneId: lane.id, key: 'antigravity:antigravity:err-1' }));
+    await settle();
+    rejectArchived(new Error('Server is restarting'));
+    await settle();
+    expect(setToast).toHaveBeenCalledTimes(1);
+    expect(setToast).toHaveBeenLastCalledWith('Server is restarting');
+
+    // Superseded request rejects after a newer reveal: stays quiet.
+    act(() => callReveal({ kind: 'session', laneId: lane.id, key: 'antigravity:antigravity:err-2' }));
+    await settle();
+    act(() => callReveal({ kind: 'session', laneId: lane.id, key: liveSession.key }));
+    rejectArchived(new Error('Stale failure'));
+    await settle();
+    expect(setToast).toHaveBeenCalledTimes(1);
   });
 });

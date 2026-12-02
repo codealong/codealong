@@ -681,6 +681,7 @@ export function App() {
     openNew,
     showTerminal,
     focusLane: mainActs.focusLane,
+    setToast,
     takeLink,
   });
   reveal.current = mainReveal.current;

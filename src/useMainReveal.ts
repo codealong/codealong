@@ -14,6 +14,7 @@ import { useLatest } from './latest';
 import type { useMainPrefs } from './mainPrefs';
 import { AGES } from './mainViews';
 import type { usePins } from './pins';
+import { errorText } from './report';
 import { scheduleProject } from './schedules';
 import type { SnoozeAsk } from './snooze';
 import type { TodoItem, useTodoStore } from './todos';
@@ -74,6 +75,7 @@ export interface MainRevealDeps {
   openNew: ReturnType<typeof useNewSession>['openNew'];
   showTerminal: (id: string, wait: boolean) => void;
   focusLane: (lane: Lane, row?: { key: string; select: () => void }, moved?: boolean) => void;
+  setToast: (message: string) => void;
   takeLink: () => void;
 }
 
@@ -109,6 +111,10 @@ export function useMainReveal(deps: MainRevealDeps) {
     const key = `${hit.lane.id}::${hit.session.key}`;
     setSelectedKey(key);
     setScrollTo(key);
+  });
+
+  const reportArchivedError = useLatest((e: unknown) => {
+    deps.setToast(errorText(e));
   });
 
   const reveal = useLatest((r: Reveal) => {
@@ -231,7 +237,10 @@ export function useMainReveal(deps: MainRevealDeps) {
           const hit = page.items.find((e) => e.session.key === r.key);
           if (hit) revealArchived.current(hit, r.find);
         })
-        .catch(() => {});
+        .catch((e: unknown) => {
+          if (archivedAsk.current !== id) return;
+          reportArchivedError.current(e);
+        });
       return;
     }
     const pr = r.kind === 'pr' ? board?.prs.find((p) => p.key === r.key) : undefined;
