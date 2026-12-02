@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::applog::Ask;
+use super::registry::{INPUT_NEEDED, PERMISSION_PROMPT};
 use super::{session_mode, RegistryEntry, Shell, TranscriptInfo};
 use crate::board::{self, StatusFacts, BACKGROUND_QUIET_MS, HELD_MESSAGE, TASK_ENDED_SHOWN_MS};
 use crate::config::AccountCfg;
@@ -48,6 +49,9 @@ pub struct Quiet<'a> {
     /// Every running background shell came from a subagent that already finished, and none belongs
     /// to the main session's own open tasks (`claude/shells.rs` `all_from_finished_subagents`).
     pub background_orphaned: bool,
+    /// Codealong's ACP host holds authoritative turn state for this session (`acp::has_turn`),
+    /// even before Claude Code writes a transcript line.
+    pub hosted_turn: bool,
 }
 
 /// Claude Code sessions whose conversation moved to the background, and the jobs it moved to.
@@ -193,10 +197,17 @@ pub fn claude_session(
     let app_ask = quiet.app_ask.filter(|_| reg.is_some_and(|r| r.status == "busy"));
     // A session with no recorded turns yet (an idle terminal tab, a startup dialog before the
     // first prompt, or a metadata-only transcript) stays off the board and out of Your turn until
-    // its first turn starts.
+    // its first turn starts. Real mid-turn waits (`permission prompt`, `input needed`) and
+    // authoritative ACP turn state still keep it visible even without a transcript on disk.
     let has_turn = tr.is_some_and(TranscriptInfo::has_turns)
         || app_ask.is_some()
-        || reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "shell") || r.asks.is_some());
+        || quiet.hosted_turn
+        || reg.is_some_and(|r| {
+            matches!(r.status.as_str(), "busy" | "shell")
+                || r.asks.is_some()
+                || r.waits_on(PERMISSION_PROMPT)
+                || r.waits_on(INPUT_NEEDED)
+        });
     if !has_turn {
         return None;
     }
@@ -842,13 +853,35 @@ mod tests {
         // Live idle tab or startup dialog before the first prompt has no turns yet.
         assert!(claude_session(&a, Some(&fresh("idle", None)), None, 0, NOW, &Quiet::default()).is_none());
         assert!(claude_session(&a, Some(&fresh("waiting", Some("dialog open"))), None, 0, NOW, &Quiet::default()).is_none());
-        // A metadata-only transcript (no prompts, replies, or tool calls) also stays off.
+        // Real mid-turn waits (`permission prompt` and `input needed`) stay Needs even without a
+        // transcript on disk (e.g. when transcript persistence is disabled).
+        for wait in [PERMISSION_PROMPT, INPUT_NEEDED] {
+            let s = claude_session(&a, Some(&fresh("waiting", Some(wait))), None, 0, NOW, &Quiet::default()).unwrap();
+            assert_eq!(s.status, Status::Needs, "{wait}");
+        }
+        // A metadata-only transcript (including a local `/model` switch with no prompt) stays off.
         let meta_only = TranscriptInfo { session_id: "empty0001".into(), cwd: "/r/meadow".into(), title: Some("meadow-scratch".into()), last_ts: NOW - 10, ..Default::default() };
         assert!(claude_session(&a, None, Some(&meta_only), 0, NOW, &Quiet::default()).is_none());
         assert!(claude_session(&a, Some(&fresh("idle", None)), Some(&meta_only), 0, NOW, &Quiet::default()).is_none());
-        // Once the first turn starts (busy) or a prompt is recorded, it appears on the board.
+        let dir = crate::fixtures::scratch("claude-model-only");
+        let path = dir.join("empty0002.jsonl");
+        let model_switch = serde_json::json!({
+            "type": "user",
+            "sessionId": "empty0002",
+            "cwd": "/r/meadow",
+            "timestamp": "2026-10-30T10:00:10.100Z",
+            "message": { "role": "user", "content": "<local-command-stdout>Set model to `haiku (claude-haiku-4-5-20251001)`</local-command-stdout>" }
+        });
+        std::fs::write(&path, format!("{model_switch}\n")).unwrap();
+        let (_, parsed, _) = crate::claude::transcript::parse_transcript(&path, NOW - 10, None).unwrap();
+        assert_eq!(parsed.model.as_deref(), Some("claude-haiku-4-5-20251001"));
+        assert!(!parsed.has_turns(), "a local /model switch alone is not a turn");
+        assert!(claude_session(&a, Some(&fresh("idle", None)), Some(&parsed), 0, NOW, &Quiet::default()).is_none());
+        // Once the first turn starts (busy), ACP holds turn state, or a prompt is recorded, it appears.
         let starting = claude_session(&a, Some(&fresh("busy", None)), None, 0, NOW, &Quiet::default()).unwrap();
         assert_eq!(starting.status, Status::Working);
+        let hosted = claude_session(&a, Some(&fresh("waiting", None)), None, 0, NOW, &Quiet { hosted_turn: true, ..Default::default() }).unwrap();
+        assert_eq!(hosted.status, Status::Needs);
         let prompted = TranscriptInfo { first_prompt: Some("Draft release notes".into()), ..meta_only };
         assert!(claude_session(&a, None, Some(&prompted), 0, NOW, &Quiet::default()).is_some());
     }

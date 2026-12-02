@@ -254,4 +254,36 @@ mod tests {
         // A print run works until it ends, whatever its transcript says.
         assert_eq!(cursor_session(&a, &cut, Some(&Process { terminal: false, ..resumed }), None, false, 0, NOW).unwrap().status, Status::Working);
     }
+
+    #[test]
+    fn cursor_cli_visibility_uses_has_conversation_not_transcript_mtime() {
+        let a = acct();
+        // Zero-byte transcript on disk (`transcript_at: Some`, empty tail) with `hasConversation: false`
+        // must not become Unread or appear on the board.
+        let zero_byte = Chat {
+            id: "c-zero-byte".into(),
+            cli: true,
+            title: Some("Meadow scratch".into()),
+            created_at: NOW - 5_000,
+            last_updated: NOW - 2_000,
+            has_conversation: Some(false),
+            transcript_at: Some(NOW - 2_000),
+            ..Default::default()
+        };
+        assert!(cursor_session(&a, &zero_byte, None, None, false, 0, NOW).is_none());
+        // Completed chat on a separate CURSOR_CONFIG_DIR account (`hasConversation: true`, transcript
+        // lives under CURSOR_DATA_DIR so not found locally) remains visible.
+        let completed = Chat {
+            id: "c-remote-data".into(),
+            cli: true,
+            title: Some("Draft release notes".into()),
+            created_at: NOW - 60_000,
+            last_updated: NOW - 10_000,
+            has_conversation: Some(true),
+            transcript_at: None,
+            ..Default::default()
+        };
+        let s = cursor_session(&a, &completed, None, None, false, 0, NOW).unwrap();
+        assert_eq!(s.status, Status::Unread);
+    }
 }

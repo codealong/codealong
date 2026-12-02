@@ -51,11 +51,16 @@ pub(super) fn read_meta(store: &Path) -> Option<Meta> {
 pub struct Sidecar {
     pub cwd: Option<String>,
     pub subagent: bool,
+    pub has_conversation: Option<bool>,
 }
 
 pub fn parse_sidecar(text: &str) -> Sidecar {
     let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
-    Sidecar { cwd: v.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_string), subagent: v.get("isSubagent").and_then(Value::as_bool) == Some(true) }
+    Sidecar {
+        cwd: v.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_string),
+        subagent: v.get("isSubagent").and_then(Value::as_bool) == Some(true),
+        has_conversation: v.get("hasConversation").and_then(Value::as_bool),
+    }
 }
 
 /// A folder's path as Cursor names the folder of its records for it under `projects`: each run
@@ -168,7 +173,7 @@ pub fn read_cli_chats(home: &Path, since_ms: i64, keep: &HashSet<String>, metas:
             continue;
         }
         let transcript_at = transcript.as_deref().and_then(crate::util::mtime_ms);
-        out.push(Chat { id, title: meta.name, cwd: side.cwd, created_at: meta.created_at.unwrap_or(written), last_updated: written, model: meta.model, mode: meta.mode, approval: meta.approval, cli: true, dir: Some(dir), transcript, transcript_at, ..Chat::default() });
+        out.push(Chat { id, title: meta.name, cwd: side.cwd, created_at: meta.created_at.unwrap_or(written), last_updated: written, model: meta.model, mode: meta.mode, approval: meta.approval, cli: true, has_conversation: side.has_conversation, dir: Some(dir), transcript, transcript_at, ..Chat::default() });
     }
     *metas = read;
     out.sort_by(|a, b| b.last_updated.cmp(&a.last_updated));

@@ -352,7 +352,7 @@ impl crate::harness::Reader for Reader {
             };
             let background_active_at = background.and_then(|r| self.background.active_at(r.pid, r.status_updated_at?));
             let app_ask = reg.and_then(applog::up_for);
-            let quiet = session::Quiet { app_ask: app_ask.as_ref(), subagent_at, running: running.as_deref(), background_active_at, background_orphaned };
+            let quiet = session::Quiet { app_ask: app_ask.as_ref(), subagent_at, running: running.as_deref(), background_active_at, background_orphaned, hosted_turn: crate::acp::has_turn(&key) };
             if let Some(mut s) = session::claude_session(a, reg, info, seen_at, now, &quiet) {
                 if !s.live && s.last_activity < look.since && !pinned.contains(id) {
                     continue;
@@ -389,6 +389,16 @@ impl crate::harness::Reader for Reader {
         }
         out.extend(self.closed_copies(a, &by_id.keys().copied().collect(), &crate::origins::current(), look));
         out
+    }
+
+    fn live_unlisted(&self, account: &AccountCfg, look: &Look) -> Vec<(String, Option<u32>)> {
+        let Some(entries) = self.registry.get(&account.name) else { return Vec::new() };
+        let listed: HashSet<String> = self.sessions(account, look).into_iter().filter(|s| s.live).map(|s| s.id).collect();
+        entries
+            .iter()
+            .filter(|r| !listed.contains(&r.session_id) && !r.cwd.is_empty())
+            .map(|r| (r.cwd.clone(), Some(r.pid)))
+            .collect()
     }
 
     fn cwds(&self) -> Vec<String> {

@@ -205,6 +205,10 @@ pub struct Chat {
     /// must (whether to trust the folder, to allow a workspace's MCP servers) before it does,
     /// and writes none of that down.
     pub unwritten: bool,
+    /// `hasConversation` from the CLI chat's `meta.json` sidecar (2026.08.11 on), distinguishing
+    /// empty chats with a zero-byte transcript from completed chats whose transcript lives under
+    /// a separate `CURSOR_DATA_DIR`.
+    pub has_conversation: Option<bool>,
     /// The command line's chat folder (`chats/<hash>/<id>`), and its transcript, with when that
     /// was last written.
     pub dir: Option<PathBuf>,
@@ -234,6 +238,7 @@ impl Chat {
     pub fn has_turns(&self) -> bool {
         self.messages > 0
             || self.generating()
+            || self.has_conversation == Some(true)
             || self.tail.turn_open
             || self.tail.first_prompt.is_some()
             || self.tail.last_prompt_at.is_some()
@@ -242,7 +247,6 @@ impl Chat {
             || self.tail.error.is_some()
             || !self.tail.open.is_empty()
             || !self.tail.work.is_empty()
-            || self.transcript_at.is_some()
     }
 }
 
@@ -680,6 +684,21 @@ impl crate::harness::Reader for Reader {
                 s.mode = chat_mode(c, self.auto_run.get(&account.name).unwrap_or(&AutoRun::default()));
                 s.model = c.model.as_deref().map(|m| model_name(m, &self.names));
                 Some(s)
+            })
+            .collect()
+    }
+
+    fn live_unlisted(&self, account: &AccountCfg, look: &Look) -> Vec<(String, Option<u32>)> {
+        let rows = self.chats.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
+        rows.iter()
+            .filter_map(|c| {
+                let p = self.held(&c.id)?;
+                let key = Session::key_for(Harness::Cursor, &account.name, &c.id);
+                if session::cursor_session(account, c, Some(p), self.prompt_of(c).as_ref(), self.app_running, look.seen.seen_at(&key), look.now).is_some() {
+                    return None;
+                }
+                let cwd = c.cwd.as_deref().filter(|s| !s.is_empty())?;
+                Some((cwd.to_string(), Some(p.pid)))
             })
             .collect()
     }
@@ -1625,13 +1644,31 @@ mod tests {
             std::fs::write(dir.join("meta.json"), side.to_string()).unwrap();
         };
         chat("d16e", "c1", json!({ "schemaVersion": 1, "createdAtMs": 1, "hasConversation": true, "title": "Hi There", "cwd": "/Users/me/projects/atlas-agent-restart-deferral" }));
+        chat("d16e", "c-empty", json!({ "schemaVersion": 1, "createdAtMs": 1, "hasConversation": false, "title": "Meadow scratch", "cwd": "/Users/me/projects/meadow" }));
+        // Zero-byte transcript beside a `hasConversation: false` chat must not make it Unread.
+        let empty_tx = home.join("projects/Users-me-projects-meadow/agent-transcripts/c-empty");
+        std::fs::create_dir_all(&empty_tx).unwrap();
+        std::fs::write(empty_tx.join("c-empty.jsonl"), "").unwrap();
         chat("d16e", "sub", json!({ "schemaVersion": 1, "createdAtMs": 1, "hasConversation": true, "isSubagent": true, "cwd": "/Users/me/app" }));
         // A subagent's chat with no meta.json, its database saying whose it is (2026.10.16).
         let sub = home.join("chats/d16e/sub2");
         std::fs::create_dir_all(&sub).unwrap();
         Connection::open(sub.join(STORE_DB)).unwrap().execute_batch(r#"CREATE TABLE meta (key TEXT, value TEXT); INSERT INTO meta VALUES ('0', '{"name":"New Agent","subagentInfo":{"parentAgentId":"c1"}}');"#).unwrap();
         let rows = read_cli_chats(&home, 0, &HashSet::new(), &mut Metas::new());
-        assert_eq!(rows.iter().map(|c| (c.id.as_str(), c.title.as_deref(), c.cwd.as_deref())).collect::<Vec<_>>(), [("c1", Some("Hi There"), Some("/Users/me/projects/atlas-agent-restart-deferral"))]);
+        let mut by_id: Vec<(&str, Option<&str>, Option<bool>, bool)> = rows.iter().map(|c| (c.id.as_str(), c.cwd.as_deref(), c.has_conversation, c.transcript.is_some())).collect();
+        by_id.sort_by_key(|x| x.0);
+        assert_eq!(
+            by_id,
+            [
+                ("c-empty", Some("/Users/me/projects/meadow"), Some(false), true),
+                ("c1", Some("/Users/me/projects/atlas-agent-restart-deferral"), Some(true), false),
+            ]
+        );
+        let acct = AccountCfg { name: "cursor".into(), harness: "cursor".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let c1 = rows.iter().find(|c| c.id == "c1").unwrap();
+        let c_empty = rows.iter().find(|c| c.id == "c-empty").unwrap();
+        assert!(session::cursor_session(&acct, c1, None, None, false, 0, crate::util::now_ms()).is_some(), "completed chat with hasConversation: true stays listed even without a local transcript");
+        assert!(session::cursor_session(&acct, c_empty, None, None, false, 0, crate::util::now_ms()).is_none(), "zero-byte transcript with hasConversation: false stays off the board");
         assert_eq!(cli_chat_dir(&home, "c1"), Some(home.join("chats/d16e/c1")));
         assert_eq!(cli_chat_dir(&home, "unwritten"), None);
         assert_eq!(parse_sidecar("{}"), Sidecar::default());

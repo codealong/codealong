@@ -83,7 +83,7 @@ impl SessionRow {
             || self.last_finished_at.is_some()
             || self.last_aborted_at.is_some()
             || !self.queued.is_empty()
-            || self.context.is_some()
+            || self.context.is_some_and(|(used, _)| used > 0)
             || self.suspension.is_some()
     }
 }
@@ -591,28 +591,29 @@ fn question_from_value(v: &Value) -> Option<String> {
 }
 
 #[cfg(test)]
+pub(super) const SCHEMA: &str = "
+    CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, workspace_path TEXT);
+    CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, branched_from TEXT,
+        title TEXT, trigger TEXT, status TEXT, model TEXT, permission_mode TEXT,
+        context_window TEXT, queued_messages TEXT, cwd TEXT, suspension TEXT,
+        tool_state TEXT, active_tab_target_id TEXT, browser_binding TEXT,
+        incognito INTEGER DEFAULT 0, ephemeral INTEGER DEFAULT 0,
+        read_at INTEGER, archived_at INTEGER, created_at INTEGER, updated_at INTEGER
+    );
+    CREATE TABLE session_turns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, user_message TEXT,
+        final_assistant_message TEXT, started_at INTEGER, finished_at INTEGER,
+        aborted_at INTEGER, abort_reason TEXT
+    );
+    CREATE TABLE session_tabs (
+        id TEXT PRIMARY KEY, session_id TEXT, target_id TEXT, url TEXT, updated_at INTEGER
+    );
+";
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    const SCHEMA: &str = "
-        CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, workspace_path TEXT);
-        CREATE TABLE sessions (
-            id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, branched_from TEXT,
-            title TEXT, trigger TEXT, status TEXT, model TEXT, permission_mode TEXT,
-            context_window TEXT, queued_messages TEXT, cwd TEXT, suspension TEXT,
-            tool_state TEXT, active_tab_target_id TEXT, browser_binding TEXT,
-            incognito INTEGER DEFAULT 0, ephemeral INTEGER DEFAULT 0,
-            read_at INTEGER, archived_at INTEGER, created_at INTEGER, updated_at INTEGER
-        );
-        CREATE TABLE session_turns (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, user_message TEXT,
-            final_assistant_message TEXT, started_at INTEGER, finished_at INTEGER,
-            aborted_at INTEGER, abort_reason TEXT
-        );
-        CREATE TABLE session_tabs (
-            id TEXT PRIMARY KEY, session_id TEXT, target_id TEXT, url TEXT, updated_at INTEGER
-        );
-    ";
 
     #[test]
     fn reads_sessions_projects_turns_and_suspensions() {

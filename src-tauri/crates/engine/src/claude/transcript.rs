@@ -265,7 +265,6 @@ impl TranscriptInfo {
             || self.connection_lost.is_some()
             || self.api_error.is_some()
             || self.signed_out.is_some()
-            || self.model.is_some()
             || self.context.is_some()
             || !self.work.is_empty()
             || !self.queue.is_empty()

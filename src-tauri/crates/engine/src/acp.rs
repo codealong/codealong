@@ -1129,6 +1129,24 @@ pub fn in_turn(key: &str) -> bool {
     state().sessions.get(key).is_some_and(|h| h.running || !h.permissions.is_empty())
 }
 
+/// Whether Codealong's ACP host holds authoritative turn state for `key` (an active or finished
+/// turn, pending permission/form, queued/returned prompts, streamed output, error, or cut-off),
+/// so a harness reader keeps the session on the board even before its own record writes a turn.
+pub fn has_turn(key: &str) -> bool {
+    state().sessions.get(key).is_some_and(|h| {
+        h.running
+            || h.since > 0
+            || !h.permissions.is_empty()
+            || !h.queue.is_empty()
+            || h.starting_prompt.is_some()
+            || !h.returned.is_empty()
+            || !h.text.is_empty()
+            || h.tool.is_some()
+            || h.error.is_some()
+            || h.cut_off.is_some()
+    })
+}
+
 /// Sends a prompt to a session Codealong runs. Says what happened, and when queued behind a
 /// running turn, the id `Session::queued` lists it under.
 pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> Result<crate::send::Sent> {
@@ -3154,10 +3172,11 @@ done"#;
         stand_in(account, script, &dir);
 
         let acct = AccountCfg { name: account.into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let key_for_compose = key.clone();
         let compose = move |reg_status: &str| {
             let reg = crate::claude::RegistryEntry { pid: 1, session_id: "s-wait".into(), cwd: "/w".into(), started_at: Some(1_000), status: reg_status.into(), status_updated_at: Some(2_000), ..Default::default() };
-            let tr = crate::claude::TranscriptInfo { session_id: "s-wait".into(), cwd: "/w".into(), first_prompt: Some("Pick an option".into()), last_ts: 1_500, ..Default::default() };
-            let mut s = crate::claude::session::claude_session(&acct, Some(&reg), Some(&tr), 0, 3_000, &crate::claude::session::Quiet::default()).unwrap();
+            let quiet = crate::claude::session::Quiet { hosted_turn: has_turn(&key_for_compose), ..Default::default() };
+            let mut s = crate::claude::session::claude_session(&acct, Some(&reg), None, 0, 3_000, &quiet).unwrap();
             overlay(&mut s, 0);
             s
         };
@@ -6009,5 +6028,43 @@ done
 
         state().sessions.remove(&key);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Authoritative ACP turn state (a pending permission or a first-prompt failure before the
+    /// harness writes a turn) keeps a zero-transcript session visible so `overlay` can surface it,
+    /// while an untouched empty hosted entry stays hidden.
+    #[test]
+    fn hosted_turn_state_keeps_permission_or_error_visible_without_transcript() {
+        let account = "test-acp-zero-turn-visibility";
+        let key = key_of(Harness::Claude, account, "s-early");
+        let acct = AccountCfg { name: account.into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let reg = crate::claude::RegistryEntry { pid: 1, session_id: "s-early".into(), cwd: "/w".into(), started_at: Some(1_000), status: "idle".into(), status_updated_at: Some(2_000), ..Default::default() };
+
+        // Untouched hosted entry with no turn state yet stays hidden.
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-early".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
+        assert!(!has_turn(&key));
+        assert!(crate::claude::session::claude_session(&acct, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet { hosted_turn: has_turn(&key), ..Default::default() }).is_none());
+
+        // A pending permission before the harness writes a turn surfaces as Needs.
+        let perm = Permission { rpc: json!("p1"), tool_call: "t1".into(), label: "Run · `ls`".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 2_500, form: None };
+        state().sessions.get_mut(&key).unwrap().permissions.push(perm);
+        assert!(has_turn(&key));
+        let mut s = crate::claude::session::claude_session(&acct, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet { hosted_turn: has_turn(&key), ..Default::default() }).unwrap();
+        overlay(&mut s, 0);
+        assert_eq!((s.status, s.excerpt.as_deref()), (Status::Needs, Some("Run · `ls`")));
+
+        // A first-prompt failure before any transcript line surfaces as Error.
+        {
+            let mut s = state();
+            let h = s.sessions.get_mut(&key).unwrap();
+            h.permissions.clear();
+            h.error = Some("Quota exceeded".into());
+        }
+        assert!(has_turn(&key));
+        let mut failed = crate::claude::session::claude_session(&acct, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet { hosted_turn: has_turn(&key), ..Default::default() }).unwrap();
+        overlay(&mut failed, 0);
+        assert_eq!((failed.status, failed.excerpt.as_deref()), (Status::Error, Some("Quota exceeded")));
+
+        state().sessions.remove(&key);
     }
 }

@@ -396,8 +396,8 @@ fn saved_from_connectors(path: &Path) -> Option<String> {
     }
 }
 
-/// How many sessions run in the worktree `lane_id` across both live `board` lanes and extracted
-/// `archived` sessions, excluding `except`.
+/// How many sessions run in the worktree `lane_id` across live `board` lanes, extracted
+/// `archived` sessions, and live zero-turn sessions kept off the board, excluding `except`.
 fn running_in(board: &Board, archived: &crate::archived::ArchivedIndex, lane_id: &str, except: Option<&str>) -> usize {
     let lane = board.lanes.iter().find(|l| l.id == lane_id && l.device.is_none());
     let live_keys: std::collections::HashSet<&str> = lane
@@ -408,7 +408,7 @@ fn running_in(board: &Board, archived: &crate::archived::ArchivedIndex, lane_id:
         .iter()
         .filter(|(l, s)| l.id == lane_id && s.visitor.is_none() && s.live && except != Some(s.key.as_str()) && !live_keys.contains(s.key.as_str()))
         .count();
-    live_keys.len() + arch
+    live_keys.len() + arch + archived.unlisted_running_in(lane_id)
 }
 
 /// Reads the worktree again just before it goes: what the plan saw must still hold, the same
@@ -1111,6 +1111,139 @@ mod tests {
         let recheck = carry_out(&clean_plan, &|| running_in(&board, &archived, wt.to_str().unwrap(), None), &|| false);
         assert_eq!(recheck, Err("live-arch stays: a session is running in it now.".into()));
         assert!(wt.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An unprompted Claude terminal in a clean linked worktree stays off the board and out of
+    /// `ArchivedIndex`, yet its live occupancy still blocks `cleanup::plan` and `cleanup::remove`.
+    #[test]
+    fn unprompted_live_claude_terminal_is_hidden_yet_holds_worktree() {
+        let dir = std::env::temp_dir().join(format!("codealong-cleanup-zero-turn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        let main = dir.join("meadow");
+        let git = |args: &[&str]| procs::run("git", &[&["-C", main.to_str().unwrap()], args].concat(), None, Duration::from_secs(20)).unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(main.join(".gitignore"), ".claude/worktrees/\n").unwrap();
+        git(&["add", ".gitignore"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+        let origin = dir.join("origin.git");
+        procs::run("git", &["init", "-q", "--bare", origin.to_str().unwrap()], None, Duration::from_secs(20)).unwrap();
+        git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&["push", "-q", "origin", "main"]);
+        let wt = main.join(".claude/worktrees/meadow-scratch");
+        git(&["worktree", "add", "-q", "-b", "worktree-meadow-scratch", wt.to_str().unwrap(), "main"]);
+
+        // Write a live unprompted Claude Code registry entry in the worktree (no transcript).
+        let home = dir.join("claude-home");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let pid = std::process::id();
+        let now = crate::util::now_ms();
+        let wt_str = wt.to_string_lossy().into_owned();
+        let entry = serde_json::json!({
+            "pid": pid,
+            "sessionId": "meadow-empty-1",
+            "cwd": wt_str,
+            "name": "meadow-scratch",
+            "status": "idle",
+            "kind": "interactive",
+            "startedAt": now - 5_000,
+            "statusUpdatedAt": now - 1_000
+        });
+        std::fs::write(home.join(format!("sessions/{pid}.json")), entry.to_string()).unwrap();
+
+        let acct = crate::config::AccountCfg {
+            name: "claude".into(),
+            harness: "claude".into(),
+            home: home.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let seen = crate::state::SeenState::default();
+        let look = crate::harness::Look { seen: &seen, since: now - 3_600_000, now, ps: Default::default() };
+        use crate::harness::Adapter;
+        let mut reader = crate::claude::ClaudeCode.reader(std::sync::Arc::new(|| {}));
+        reader.scan(std::slice::from_ref(&acct), &look);
+
+        // Zero-turn session is hidden from `Reader::sessions`, but its live occupancy is preserved.
+        let sessions = reader.sessions(&acct, &look);
+        assert!(sessions.is_empty(), "unprompted session must stay off the board: {sessions:?}");
+        let unlisted = reader.live_unlisted(&acct, &look);
+        assert_eq!(unlisted, vec![(wt_str.clone(), Some(pid))]);
+
+        let seed = crate::board::LaneSeed {
+            path: wt.clone(),
+            project: "Meadow".into(),
+            repo: "meadow".into(),
+            repo_slug: None,
+            head_owners: vec![],
+            callsign: "meadow-scratch".into(),
+            origin: Origin::ClaudeApp,
+            branch: Some("worktree-meadow-scratch".into()),
+            head: None,
+            default_branch: Some("main".into()),
+            elsewhere: false,
+            chats: false,
+            starts_chats: false,
+            exact: false,
+        };
+        let git_map = std::collections::HashMap::from([(wt.clone(), crate::git::status(&wt, Some("origin/main")))]);
+        let mut board = crate::board::compose_with_occupancy(
+            crate::board::Inputs {
+                now,
+                apps: &crate::model::AppNames::default(),
+                seeds: std::slice::from_ref(&seed),
+                sessions,
+                visitors: &std::collections::HashMap::new(),
+                git: &git_map,
+                prs: &std::collections::HashMap::new(),
+                requested: &std::collections::HashMap::new(),
+                made: &std::collections::HashMap::new(),
+                project_order: &["Meadow".into()],
+                notices: vec![],
+                loading: false,
+                github_at: None,
+                pinned: &[],
+                github_login: None,
+                pr_links: &Default::default(),
+                previews: &Default::default(),
+                reusable: &std::collections::HashMap::new(),
+                review_snoozes: &[],
+                session_settings: &Default::default(),
+                auto_reviews: (&Default::default(), &Default::default(), &Default::default()),
+                machines: &Default::default(),
+                at_merged: &std::collections::HashSet::new(),
+                working_elsewhere: &std::collections::BTreeSet::new(),
+                repo_names: &std::collections::HashMap::new(),
+            },
+            &crate::harness::board_hooks(),
+            &unlisted,
+        );
+        assert!(board.lanes[0].sessions.is_empty(), "hidden from board lane");
+        assert!(board.lanes[0].cleanup.as_ref().is_some_and(|c| !c.ok && c.why.contains("running")), "board cleanup reflects live occupancy: {:?}", board.lanes[0].cleanup);
+
+        let mut archived = crate::archived::ArchivedIndex::extract(&mut board);
+        archived.set_unlisted_running(crate::board::unlisted_running_by_lane(std::slice::from_ref(&seed), &unlisted));
+        assert!(archived.is_empty(), "hidden from ArchivedIndex entries too");
+
+        let board = std::sync::Arc::new(board);
+        let archived = std::sync::Arc::new(archived);
+        let cfg = Config::default();
+
+        let p = plan(&board, &archived, &cfg, &wt_str, None).unwrap();
+        assert!(p.kept.as_deref().is_some_and(|w| w.contains("running")), "plan must refuse occupied worktree: {p:?}");
+        let removed = remove(&|| (std::sync::Arc::clone(&board), std::sync::Arc::clone(&archived)), &cfg, &wt_str, None).unwrap();
+        assert!(removed.result.is_err(), "remove must refuse occupied worktree: {:?}", removed.result);
+        assert!(wt.exists(), "worktree must remain on disk while unprompted terminal runs");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
