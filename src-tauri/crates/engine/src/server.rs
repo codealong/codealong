@@ -343,7 +343,7 @@ impl<T: Send + 'static> RpcPool<T> {
                     match item {
                         Ok(job) => {
                             if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job))) {
-                                eprintln!("Codealong {name}-{i} worker panicked: {}", crate::carryon::panic_words(panic.as_ref()));
+                                let _ = writeln!(std::io::stderr(), "Codealong {name}-{i} worker panicked: {}", crate::carryon::panic_words(panic.as_ref()));
                             }
                         }
                         Err(_) => return,
@@ -765,7 +765,7 @@ where
         name,
         Box::new(move || {
             if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(dedicated))) {
-                eprintln!("Codealong {name} thread panicked: {}", crate::carryon::panic_words(panic.as_ref()));
+                let _ = writeln!(std::io::stderr(), "Codealong {name} thread panicked: {}", crate::carryon::panic_words(panic.as_ref()));
             }
         }),
     )

@@ -162,7 +162,8 @@ pub fn in_turn(s: &Session) -> bool {
 pub fn spawn_worker(name: &'static str, work: impl FnOnce() + Send + 'static) {
     crate::throttle::background(name, work, move |went| {
         if went.is_none() {
-            eprintln!("codealong: {name} stopped unexpectedly");
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "codealong: {name} stopped unexpectedly");
         }
     });
 }
@@ -222,6 +223,13 @@ impl Supervisor {
     }
 
     pub fn on_board(&mut self, engine: &crate::engine::Handle, board: &crate::model::Board) {
+        self.on_board_with_log(engine, board, &mut std::io::stderr());
+    }
+
+    /// Dispatches `board` to each automation, writing fault/panic diagnostics through a fallible
+    /// `log` sink (never `eprintln!`) so a broken stderr pipe cannot panic while the caller holds
+    /// the supervisor mutex.
+    fn on_board_with_log(&mut self, engine: &crate::engine::Handle, board: &crate::model::Board, log: &mut impl std::io::Write) {
         for idx in 0..self.automations.len() {
             let name = self.automations[idx].automation.name();
             let trouble = self.automations[idx].automation.trouble();
@@ -246,14 +254,14 @@ impl Supervisor {
                 }
                 Ok(Err(why)) => {
                     if self.automations[idx].fault.is_none() {
-                        eprintln!("Automation '{name}' faulted: {why}");
+                        let _ = writeln!(log, "Automation '{name}' faulted: {why}");
                     }
                     let reported = self.automations[idx].fault.get_or_insert(why).clone();
                     engine.went(trouble, Err(reported));
                 }
                 Err(panic) => {
                     let words = crate::carryon::panic_words(panic.as_ref());
-                    eprintln!("Automation '{name}' panicked: {words}");
+                    let _ = writeln!(log, "Automation '{name}' panicked: {words}");
                     let why = format!("The {name} automation stopped unexpectedly ({words}).");
                     self.automations[idx].fault = Some(why.clone());
                     engine.went(trouble, Err(why));
@@ -427,5 +435,65 @@ mod tests {
         sup.on_board(&handle, &crate::model::Board { rev: 2, ..Default::default() });
         let b2 = next_board();
         assert!(b2.notices.iter().any(|n| n.key == "reconnect"), "notice must remain while mutex is poisoned");
+    }
+
+    #[test]
+    fn supervisor_survives_broken_log_writer_on_panic_and_fault() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        struct BrokenPipe;
+        impl std::io::Write for BrokenPipe {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stderr closed"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stderr closed"))
+            }
+        }
+
+        struct Panicker;
+        impl Automation for Panicker {
+            fn name(&self) -> &'static str { "panicker" }
+            fn trouble(&self) -> crate::engine::Trouble { crate::engine::Trouble::Nudges }
+            fn on_board(&mut self, _: &crate::engine::Handle, _: &crate::model::Board) -> Result<(), String> {
+                panic!("boom")
+            }
+        }
+        struct Faulter;
+        impl Automation for Faulter {
+            fn name(&self) -> &'static str { "faulter" }
+            fn trouble(&self) -> crate::engine::Trouble { crate::engine::Trouble::Helpers }
+            fn on_board(&mut self, _: &crate::engine::Handle, _: &crate::model::Board) -> Result<(), String> {
+                Err("state poisoned".into())
+            }
+        }
+        struct Counter(Arc<AtomicUsize>);
+        impl Automation for Counter {
+            fn name(&self) -> &'static str { "counter" }
+            fn on_board(&mut self, _: &crate::engine::Handle, _: &crate::model::Board) -> Result<(), String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        let runs = Arc::new(AtomicUsize::new(0));
+        let mut sup = Supervisor::new();
+        sup.add(Panicker);
+        sup.add(Faulter);
+        sup.add(Counter(Arc::clone(&runs)));
+        let supervisor = Mutex::new(sup);
+        let (handle, mut next_board) = crate::engine::Handle::for_tests_engine();
+
+        // Dispatch twice while stderr fails with BrokenPipe: the mutex must stay unpoisoned and
+        // the healthy trailing automation must still run on every board.
+        for rev in [1, 2] {
+            supervisor.lock().unwrap().on_board_with_log(&handle, &crate::model::Board { rev, ..Default::default() }, &mut BrokenPipe);
+        }
+        assert!(!supervisor.is_poisoned(), "broken log writer must never poison supervisor mutex");
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        let b = next_board();
+        assert!(b.notices.iter().any(|n| n.key == "nudges"));
+        assert!(b.notices.iter().any(|n| n.key == "helpers"));
     }
 }

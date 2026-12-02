@@ -207,12 +207,7 @@ pub fn start() -> Result<Ctx, String> {
         publishes.publish(board);
         // Only once there's a handle to act with, so a board before that leaves them due.
         if let Some(engine) = sup_engine.get() {
-            match supervisor.lock() {
-                Ok(mut sup) => sup.on_board(engine, board),
-                Err(_) => {
-                    engine.went(engine::Trouble::Engine, Err("Background automations stopped after an internal error. Quitting Codealong and its server starts them afresh.".into()));
-                }
-            }
+            dispatch_supervisor(&supervisor, engine, board);
         }
     });
     let _ = engine_slot.set(engine.clone());
@@ -711,11 +706,24 @@ fn lock_automation<'a, T>(mutex: &'a Mutex<T>, name: &'static str) -> Result<std
     })
 }
 
+fn dispatch_supervisor(supervisor: &Mutex<automate::Supervisor>, engine: &Handle, board: &crate::model::Board) {
+    match supervisor.lock() {
+        Ok(mut sup) => sup.on_board(engine, board),
+        Err(_) => {
+            engine.went(
+                engine::Trouble::Engine,
+                Err("Background automations stopped after an internal error. Quitting Codealong and its server starts them afresh.".into()),
+            );
+        }
+    }
+}
+
 fn lock_wake<'a, T>(mutex: &'a Mutex<T>, name: &'static str, trouble: engine::Trouble, engine: &Handle) -> Option<std::sync::MutexGuard<'a, T>> {
     match lock_automation(mutex, name) {
         Ok(guard) => Some(guard),
         Err(why) => {
-            eprintln!("Automation '{name}' wake loop aborted: {why}");
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "Automation '{name}' wake loop aborted: {why}");
             engine.went(trouble, Err(why));
             None
         }
@@ -1017,5 +1025,23 @@ mod tests {
         supervisor.on_board(&handle, &crate::model::Board { rev: 2, ..Default::default() });
         let b2 = next_board();
         assert!(b2.notices.iter().any(|n| n.key == "nudges"), "{:?}", b2.notices);
+    }
+
+    #[test]
+    fn poisoned_supervisor_mutex_surfaces_board_notice() {
+        let supervisor = Arc::new(Mutex::new(automate::Supervisor::new()));
+        let to_poison = Arc::clone(&supervisor);
+        let _ = std::thread::spawn(move || {
+            let _guard = to_poison.lock().unwrap();
+            panic!("poison supervisor");
+        })
+        .join();
+        assert!(supervisor.is_poisoned());
+
+        let (handle, mut next_board) = engine::Handle::for_tests_engine();
+        dispatch_supervisor(&supervisor, &handle, &crate::model::Board::default());
+        let b = next_board();
+        let notice = b.notices.iter().find(|n| n.key == "engine").expect("poisoned supervisor surfaces engine notice");
+        assert!(notice.text.contains("Background automations stopped"), "{}", notice.text);
     }
 }
