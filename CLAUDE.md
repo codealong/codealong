@@ -287,7 +287,7 @@ outside `os/`, a file's length), in their plain form: its lists only go down.
     `src-tauri/src/app_commands.rs` (wired in `lib.rs`). It reads the board through
     `view::Mirror`: the app has no engine of its own.
   - An app command without `async` runs on the main thread; one that can wait on a script, the
-    server, `gh` or curl goes through lib.rs's `blocking`.
+    server, `gh` or curl goes through `app_commands.rs`'s `blocking`.
 - What goes between devices is codealong-peer (`src-tauri/peer/`; its `lib.rs` says what each
   module holds). A new field on a session or a lane:
   - goes in `peer/src/model.rs`, with its neutral value in `Session::new` or `Lane::new`, which

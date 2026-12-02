@@ -64,6 +64,7 @@ describe('the notes every session reads and the files the bundle copies', () => 
     );
     expect(rulesFor('src-tauri/crates/sys/src/os/pty/windows.rs')).toContain('microsoft-windows.md');
     expect(rulesFor('src-tauri/crates/sys/src/os/pty/posix.rs')).toContain('linux.md');
+    expect(rulesFor('src-tauri/src/app_commands.rs')).toContain('tauri.md');
     // .claude/rules/claude-code.md: every new file under claude/ belongs to its subject's paths.
     const uncoveredClaude = tracked
       .filter((file) => file.startsWith('src-tauri/crates/engine/src/claude/') && file.endsWith('.rs'))
