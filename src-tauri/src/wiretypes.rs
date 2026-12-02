@@ -228,6 +228,7 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
         ("lineage-feed", collector.collect::<crate::lineage::Feed>()),
         ("listen-ask", "unknown".to_string()),
         ("listening-notes", "{ session: string }".to_string()),
+        ("full-screen", "boolean".to_string()),
         ("new-window", "null".to_string()),
         ("notch-drag-end", "null".to_string()),
         ("notch-keys", "boolean".to_string()),

@@ -306,6 +306,7 @@ export interface AppEvents {
   "desktop-feed": DesktopFeed;
   "desktop-pins": Array<DesktopPinned>;
   "devices": DevicesView;
+  "full-screen": boolean;
   "hearing": Hearing;
   "hosted-stream": Stream;
   "kept-keys": boolean;

@@ -1927,6 +1927,8 @@ window.__TAURI_INTERNALS__ = {
     }
     // Whether the window has the keyboard (lib.rs `window_keys`): as the page has it here.
     if (cmd === 'window_keys') return Promise.resolve(document.hasFocus());
+    // Whether a board window is in full screen (glass.ts `useFullScreen`): never, here.
+    if (cmd === 'plugin:window|is_fullscreen') return Promise.resolve(false);
     if (window.__unknown.indexOf(cmd) < 0) window.__unknown.push(cmd);
     return Promise.resolve(null);
   },

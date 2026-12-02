@@ -17,16 +17,26 @@
 //! the card's shadow that the glass mustn't frost (`panel::set_glass_under`, quick.rs
 //! `fit_glass`); its page lets it through at the bar along the card's foot. The floating bar does
 //! the same under its pill (bar.rs `fit_glass`), never while docked in the notch.
+//!
+//! A board window in full screen has none: its Space has nothing behind the window, so the glass
+//! showed black, and the light theme's see-through chrome went a washed-out gray on it. macOS
+//! sends a window a resize as it goes into full screen and as it comes out (`on_window_event`),
+//! and the page hears `full-screen` to stop drawing see-through (`src/glass.ts`).
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use tauri::window::{Color, Effect, EffectsBuilder};
-use tauri::Manager;
+use tauri::{Emitter, Manager, Window, WindowEvent};
 
 use crate::os::{self, Os};
 
 /// Whether the board's windows have glass now.
 static SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// The board windows in full screen, by label.
+static FULL_SCREEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Puts glass on every board window, and under the quick panel's card, or takes it off, when they
 /// don't have it that way.
@@ -36,7 +46,7 @@ pub fn follow(app: &tauri::AppHandle, on: bool) {
     }
     for (label, w) in app.webview_windows() {
         if crate::shows_board(&label) {
-            set(&w, on);
+            set(&w, wanted(on, in_full_screen(&label)));
         }
     }
     crate::quick::fit_glass(app);
@@ -53,6 +63,46 @@ pub fn fit(window: &tauri::WebviewWindow) {
     if SHOWN.load(Ordering::Acquire) {
         set(window, true);
     }
+}
+
+/// Takes a board window's glass off as it goes into full screen, and puts it back as it comes
+/// out, telling its page either way. On the main thread.
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    let label = window.label();
+    if !crate::shows_board(label) {
+        return;
+    }
+    let full = match event {
+        WindowEvent::Resized(_) => window.is_fullscreen().unwrap_or(false),
+        WindowEvent::Destroyed => false,
+        _ => return,
+    };
+    let changed = FULL_SCREEN.lock().map(|mut set| note(&mut set, label, full)).unwrap_or(false);
+    if !changed || matches!(event, WindowEvent::Destroyed) {
+        return;
+    }
+    let _ = window.emit_to(label, "full-screen", full);
+    if let (true, Some(w)) = (shown(), window.app_handle().get_webview_window(label)) {
+        set(&w, wanted(true, full));
+    }
+}
+
+fn in_full_screen(label: &str) -> bool {
+    FULL_SCREEN.lock().map(|set| set.contains(label)).unwrap_or(false)
+}
+
+/// Notes whether a window is in full screen; true when that's a change.
+fn note(set: &mut BTreeSet<String>, label: &str, full: bool) -> bool {
+    if full {
+        set.insert(label.to_string())
+    } else {
+        set.remove(label)
+    }
+}
+
+/// Whether a board window has glass: when it's on, and the window isn't in full screen.
+fn wanted(on: bool, full_screen: bool) -> bool {
+    on && !full_screen
 }
 
 fn set(window: &tauri::WebviewWindow, on: bool) {
@@ -72,5 +122,31 @@ fn set(window: &tauri::WebviewWindow, on: bool) {
         }
         // See the module's header: the page stays opaque there too (`src/glass.ts`).
         Os::Linux | Os::Windows => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_in_full_screen_has_no_glass() {
+        assert!(wanted(true, false));
+        assert!(!wanted(true, true));
+        assert!(!wanted(false, false));
+        assert!(!wanted(false, true));
+    }
+
+    #[test]
+    fn only_going_into_full_screen_or_out_of_it_is_a_change() {
+        let mut set = BTreeSet::new();
+        // Resizes in a window that isn't in full screen change nothing.
+        assert!(!note(&mut set, "main", false));
+        assert!(note(&mut set, "main", true));
+        // Nor do the resizes that come while it's in full screen.
+        assert!(!note(&mut set, "main", true));
+        assert!(!note(&mut set, "project-acme-37036cd8", false));
+        assert!(note(&mut set, "main", false));
+        assert!(set.is_empty());
     }
 }

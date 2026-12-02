@@ -10,9 +10,12 @@
 // cards and the panel keep their grounds, so what you read stays as legible; the strip over the panel
 // takes the shade of the strip over the list, so the two read as one (SessionPanel.css). The quick panel has glass only under its card (quick.rs
 // `fit_glass`), which its bar along the foot lets through (Quick.css). Only on macOS, the one
-// platform the app puts glass behind a window.
+// platform the app puts glass behind a window. A board window in full screen has none, as its
+// Space has nothing behind it to show (glass.rs), so its page draws as with glass off
+// (`useFullScreen`).
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { isFullScreen, onFullScreen } from './api';
 import { platform } from './platform';
 
 /** Keeps a page see-through where it lets the glass through, a board window's or the quick
@@ -21,4 +24,23 @@ export function useGlass(on: boolean) {
   useEffect(() => {
     document.documentElement.classList.toggle('is-glass', on && platform() === 'mac');
   }, [on]);
+}
+
+/** Whether this board window is in full screen: asked as the page loads, which may be in it
+ *  (View › Reload), then as it goes in or comes out. */
+export function useFullScreen(): boolean {
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    let heard = false;
+    const stop = onFullScreen((f) => {
+      heard = true;
+      setFull(f);
+    });
+    isFullScreen()
+      .then((f) => heard || setFull(f))
+      // Not knowing, it's taken as not in full screen, as almost every window is.
+      .catch(() => {});
+    return stop;
+  }, []);
+  return full;
 }
