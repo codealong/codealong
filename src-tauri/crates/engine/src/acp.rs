@@ -99,10 +99,12 @@ const CUT_OFF_PROMPT_MS: i64 = 5 * 60_000;
 /// `session/prompt` was written before Codealong concludes the adapter orphaned it and settles it.
 const HARNESS_IDLE_GRACE_MS: i64 = 15_000;
 
-/// Managed npm adapter version affected by the folded autonomous-turn prompt hang (fixed upstream
-/// in `0.114.0` via `answersPendingPrompt`). Scopes inferred-idle recovery away from custom `acp`
-/// commands and upgraded adapters.
-const FOLDED_PROMPT_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.81.2";
+/// Managed npm adapter identity affected by the folded autonomous-turn prompt hang (fixed upstream
+/// in `0.114.0` via `answersPendingPrompt`). Checked against `initialize`'s `agentInfo` on a
+/// managed launch and carried in `Agent::caps` (`FOLDED_PROMPT_CAP`) across server hand-overs.
+const FOLDED_PROMPT_AGENT_NAME: &str = "@agentclientprotocol/claude-agent-acp";
+const FOLDED_PROMPT_AGENT_VERSION: &str = "0.81.2";
+const FOLDED_PROMPT_CAP: &str = "_codealongFoldedPromptRecovery";
 
 /// Brief pause before sending a queued follow-up after reconciling an orphaned prompt via
 /// `session/cancel`, so `claude-agent-acp`'s post-resolve `query.interrupt()` finishes first.
@@ -170,6 +172,16 @@ struct Offered {
 /// How a plan to approve reads, as Claude Code's own does in a terminal (`claude::transcript::PLAN`).
 const PLAN: &str = "Plan";
 
+/// In-flight or sent recovery for an orphaned `session/prompt`: once `sent` is true, live updates
+/// during cancel cleanup and server hand-overs preserve the claim until `prompt_id` settles so
+/// Codealong never sends a duplicate `session/cancel` for the same prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReconcileState {
+    prompt_id: u64,
+    ended_at: i64,
+    sent: bool,
+}
+
 /// A session Codealong runs, as the process last said.
 #[derive(Clone, Debug, Default)]
 struct Hosted {
@@ -208,9 +220,8 @@ struct Hosted {
     since: i64,
     /// When the running turn began or last saw ACP update/permission activity (`reconcile_ended`).
     last_update_at: i64,
-    /// `(prompt_id, ended_at)` while `settle_ended_turn` is closing an orphaned `session/prompt`
-    /// whose harness already ended at `ended_at`.
-    reconciling: Option<(u64, i64)>,
+    /// Pending or sent recovery for an orphaned `session/prompt` whose harness already ended.
+    reconciling: Option<ReconcileState>,
     /// Monotonic `hosted.json` turn-note id (`note_turn`), strictly increasing across `begin`,
     /// queued prompt starts, and `cancel_begin` even within the same millisecond.
     note_seq: i64,
@@ -416,13 +427,38 @@ impl Agent {
             "load" => caps.get("loadSession").and_then(Value::as_bool).unwrap_or(false),
             "image" => caps.pointer("/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false),
             "steer" => caps.get(STEERS).and_then(Value::as_bool).unwrap_or(false),
+            "folded_prompt_recovery" => caps.get(FOLDED_PROMPT_CAP).and_then(Value::as_bool).unwrap_or(false),
             other => caps.pointer(&format!("/sessionCapabilities/{other}")).is_some(),
         }
     }
 
     fn needs_folded_prompt_recovery(&self) -> bool {
-        self.packages.as_deref().is_some_and(|p| p.split(',').any(|spec| spec == FOLDED_PROMPT_PACKAGE))
+        self.packages.is_some() && self.can("folded_prompt_recovery")
     }
+}
+
+/// Extracts `agentCapabilities` from an `initialize` answer and records synthetic flags carried
+/// with them across server hand-overs (`STEERS`, `FOLDED_PROMPT_CAP`).
+fn init_caps(init: &Value, managed: bool) -> Value {
+    let mut caps = init.get("agentCapabilities").cloned().unwrap_or(Value::Null);
+    let steers = init.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true);
+    let folded_prompt = managed
+        && init.pointer("/agentInfo/name").and_then(Value::as_str) == Some(FOLDED_PROMPT_AGENT_NAME)
+        && init.pointer("/agentInfo/version").and_then(Value::as_str) == Some(FOLDED_PROMPT_AGENT_VERSION);
+    if steers || folded_prompt {
+        if !caps.is_object() {
+            caps = json!({});
+        }
+        if let Some(c) = caps.as_object_mut() {
+            if steers {
+                c.insert(STEERS.into(), Value::Bool(true));
+            }
+            if folded_prompt {
+                c.insert(FOLDED_PROMPT_CAP.into(), Value::Bool(true));
+            }
+        }
+    }
+    caps
 }
 
 /// What Codealong tells an adapter it takes. The agents read and write files and run commands
@@ -454,13 +490,7 @@ fn agent(a: &AccountCfg) -> Result<Arc<Agent>> {
         // Its process is killed as `ag` goes, here and below.
         Err(e) => bail!("{}'s agent didn't start ({e:#}). Its log: {}", a.name, crate::util::tilde(&log_path(&a.name))),
     };
-    let mut caps = init.get("agentCapabilities").cloned().unwrap_or(Value::Null);
-    // codex-acp says it takes `_session/steering` in the answer's `_meta`, not among its
-    // capabilities (steer.rs): kept with them, so a hand-over keeps it.
-    if let (Some(c), Some(true)) = (caps.as_object_mut(), init.pointer("/_meta/steering/supported").and_then(Value::as_bool)) {
-        c.insert(STEERS.into(), Value::Bool(true));
-    }
-    *ag.caps.lock().unwrap_or_else(|e| e.into_inner()) = caps;
+    *ag.caps.lock().unwrap_or_else(|e| e.into_inner()) = init_caps(&init, managed);
     keep_agent(&a.name, ag).map_err(|e| anyhow!("{e} Its log: {}", crate::util::tilde(&log_path(&a.name))))
 }
 
@@ -644,7 +674,9 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
             return;
         }
         h.last_update_at = now_ms();
-        if matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan") {
+        if matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan")
+            && h.reconciling.is_some_and(|r| !r.sent)
+        {
             h.reconciling = None;
         }
         // Its options as the agent changes them itself: claude-agent-acp switches the mode as a
@@ -739,7 +771,7 @@ fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
         // After the one before it, in the same millisecond too: it shows once that's answered.
         let asked_at = h.permissions.last().map_or(0, |p| p.asked_at + 1).max(now_ms());
         h.last_update_at = asked_at;
-        h.reconciling = None;
+        if h.reconciling.is_some_and(|r| !r.sent) { h.reconciling = None; }
         h.permissions.push(Permission { rpc, tool_call, label, input, options, plan, answering: false, asked_at, form: None });
         h.running.then_some(h.since)
     };
@@ -771,7 +803,7 @@ fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
         let Some(h) = st.sessions.get_mut(&key) else { return };
         let asked_at = h.permissions.last().map_or(0, |p| p.asked_at + 1).max(now_ms());
         h.last_update_at = asked_at;
-        h.reconciling = None;
+        if h.reconciling.is_some_and(|r| !r.sent) { h.reconciling = None; }
         let (tool_call, label, input) = (forms::id_of(&rpc), form.label(), form.says());
         h.permissions.push(Permission { rpc, tool_call, label, input, options: Vec::new(), plan: false, answering: false, asked_at, form: Some(form) });
         h.running.then_some(h.since)
@@ -1393,7 +1425,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             let reconciled_end = {
                 let mut st = state();
                 st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).and_then(|h| {
-                    let rec = h.reconciling.take().filter(|(id, _)| !cut && r.is_ok() && Some(*id) == h.prompt_id).map(|(_, at)| at);
+                    let rec = h.reconciling.take().filter(|rec| rec.sent && !cut && r.is_ok() && Some(rec.prompt_id) == h.prompt_id).map(|rec| rec.ended_at);
                     (h.prompt_id, h.prompt_sent_at) = (None, None);
                     rec
                 })
@@ -1674,29 +1706,37 @@ pub fn stream(key: &str) -> Option<Stream> {
 /// Waits for the adapter itself to settle `session/prompt` rather than forging a local answer,
 /// so queued follow-up prompts stay in `h.queue` until any slow `cancel()` cleanup finishes.
 fn settle_ended_turn(ag: Arc<Agent>, key: String, id: String, req_id: u64, ended_at: i64) {
-    struct ReconcileGuard { key: String, req_id: u64, ended_at: i64, sent: bool }
+    let claim = ReconcileState { prompt_id: req_id, ended_at, sent: false };
+    struct ReconcileGuard { key: String, claim: ReconcileState, sent: bool }
     impl Drop for ReconcileGuard {
         fn drop(&mut self) {
             set(&self.key, |h| {
                 h.cancelling = h.cancelling.saturating_sub(1);
-                if !self.sent && h.reconciling == Some((self.req_id, self.ended_at)) {
+                if !self.sent && h.reconciling == Some(self.claim) {
                     h.reconciling = None;
                 }
             });
         }
     }
-    let mut guard = ReconcileGuard { key: key.clone(), req_id, ended_at, sent: false };
+    let mut guard = ReconcileGuard { key: key.clone(), claim, sent: false };
     let key_err = key.clone();
     let spawned = std::thread::Builder::new().name("acp-reconcile".into()).spawn(move || {
         let sent = ag.client.notify_if("session/cancel", json!({ "sessionId": id }), || {
             !HANDING_OVER.load(Ordering::SeqCst)
                 && ag.client.is_pending(req_id)
                 && state().sessions.get(&key).is_some_and(|h| {
-                    h.running && h.prompt_id == Some(req_id) && h.permissions.is_empty() && h.reconciling == Some((req_id, ended_at))
+                    h.running && h.prompt_id == Some(req_id) && h.permissions.is_empty() && h.reconciling == Some(claim)
                 })
         });
         if matches!(sent, Ok(true)) {
             guard.sent = true;
+            // Latch `sent = true` before `guard` drops `h.cancelling` so `on_update` during cancel
+            // cleanup and any subsequent server hand-over never emit a second `session/cancel`.
+            set(&key, |h| {
+                if h.reconciling == Some(claim) {
+                    h.reconciling = Some(ReconcileState { sent: true, ..claim });
+                }
+            });
             eprintln!("codealong: closing hosted turn for {key} (harness idle since {ended_at}, adapter didn't answer prompt {req_id})");
         }
         drop(guard);
@@ -1731,7 +1771,7 @@ fn overlay_with(s: &mut Session, seen_at: i64, now: i64, grace_ms: i64) {
                     return None;
                 }
                 let (req_id, sent_at) = h.prompt_id.zip(h.prompt_sent_at)?;
-                if now - sent_at < grace_ms || now - h.last_update_at < grace_ms || h.reconciling.map(|(r, _)| r) == Some(req_id) {
+                if now - sent_at < grace_ms || now - h.last_update_at < grace_ms || h.reconciling.map(|r| r.prompt_id) == Some(req_id) {
                     return None;
                 }
                 let (_, home) = ag.who.as_ref()?;
@@ -1766,12 +1806,12 @@ fn overlay_with(s: &mut Session, seen_at: i64, now: i64, grace_ms: i64) {
                 && h.prompt_id == Some(req_id)
                 && h.prompt_sent_at == Some(sent_at)
                 && now - h.last_update_at >= grace_ms
-                && h.reconciling.map(|(r, _)| r) != Some(req_id)
+                && h.reconciling.map(|r| r.prompt_id) != Some(req_id)
                 && ag.client.is_pending(req_id);
             if !still_ok {
                 return None;
             }
-            h.reconciling = Some((req_id, ended_at));
+            h.reconciling = Some(ReconcileState { prompt_id: req_id, ended_at, sent: false });
             h.cancelling += 1;
             Some((ag, s.key.clone(), h.id.clone(), req_id, ended_at))
         });
@@ -5188,12 +5228,18 @@ done"#
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn stand_in_managed_claude(account: &str, script: &str, dir: &Path, home_dir: &Path, packages: Option<String>) -> Arc<Agent> {
+    fn stand_in_managed_claude(account: &str, script: &str, dir: &Path, home_dir: &Path, packages: Option<String>, init_info: &Value) -> Arc<Agent> {
         let mut cmd = Command::new(crate::procs::posix_tool("sh"));
         cmd.args(["-c", script, "sh"]).arg(dir.join("heard"));
+        let managed = packages.is_some();
         let ag = connect_as(account, Some((Harness::Claude, home_dir.to_path_buf())), packages, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
+        *ag.caps.lock().unwrap() = init_caps(init_info, managed);
         state().agents.insert(account.into(), ag.clone());
         ag
+    }
+
+    fn claude_0812_init() -> Value {
+        json!({ "agentInfo": { "name": FOLDED_PROMPT_AGENT_NAME, "version": FOLDED_PROMPT_AGENT_VERSION } })
     }
 
     fn write_claude_reg(home_dir: &Path, pid: u32, session_id: &str, status: &str, updated_at: i64) {
@@ -5247,7 +5293,7 @@ while IFS= read -r line; do
   esac
 done
 "#;
-        let ag = stand_in_managed_claude(account, script, &dir, &home_dir, Some(package_stamp()));
+        let ag = stand_in_managed_claude(account, script, &dir, &home_dir, Some(package_stamp()), &claude_0812_init());
         let pid = ag.client.pid();
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": home_dir })).unwrap();
         state().sessions.insert(
@@ -5290,9 +5336,10 @@ done
             assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
         }
 
-        // Verify scoping helper for managed 0.81.2 vs upgraded stamp.
+        // Verify scoping helper for managed 0.81.2 vs mismatched `agentInfo`.
         assert!(ag.needs_folded_prompt_recovery());
-        assert!(!FOLDED_PROMPT_PACKAGE.contains("0.114.0"));
+        assert_eq!(init_caps(&json!({ "agentInfo": { "name": FOLDED_PROMPT_AGENT_NAME, "version": "0.114.0" } }), true).get(FOLDED_PROMPT_CAP), None);
+        assert_eq!(init_caps(&claude_0812_init(), false).get(FOLDED_PROMPT_CAP), None);
 
         // Recent ACP streaming update resets the grace window and must hold off reconciliation.
         state().sessions.get_mut(&key).unwrap().last_update_at = now - 1_000;
@@ -5339,7 +5386,8 @@ done
     /// When `cancel()` in `claude-agent-acp` 0.81.2 awaits cleanup before walking `turnQueue` and
     /// resolving every queued turn as `"cancelled"`, Codealong must hold queued follow-up prompts
     /// until the adapter confirms settlement of the orphaned prompt — never sending the follow-up
-    /// early where the delayed cancel walk would silently discard it.
+    /// early where the delayed cancel walk would silently discard it, and never sending a second
+    /// `session/cancel` if an activity update arrives while cancel cleanup runs past the grace window.
     #[test]
     fn delayed_cancel_keeps_queued_followup_until_adapter_settles() {
         init(|_| {});
@@ -5349,13 +5397,20 @@ done
         let account = "test-adapter-reconcile-delayed-cancel";
         let key = key_of(Harness::Claude, account, "s1");
         remember_in(&hosted_path, Remembered::new(Harness::Claude, account.into(), "s1".into(), "/w".into())).unwrap();
-        // Fake adapter: buffers prompt #1, and on `session/cancel` waits 350ms before draining any
-        // queued prompt ids received so far as "cancelled" (matching 0.81.2's awaited cleanup +
-        // turnQueue walk), then answers any later prompt normally with "end_turn".
+        // Fake adapter: buffers prompt #1, signals `cancel_seen` on `session/cancel`, emits a
+        // `tool_call_update` during cancel cleanup, waits for `release_cancel`, drains any queued
+        // prompts as "cancelled" (recording each prompt's stopReason in `results`), then answers
+        // later prompts normally with "end_turn".
         let qfile = dir.join("queue");
+        let cancel_seen = dir.join("cancel-seen");
+        let release_cancel = dir.join("release-cancel");
+        let results_path = dir.join("results");
         let script = format!(
             r#"
 q="{qfile}"
+cancel_seen="{cancel_seen}"
+release_cancel="{release_cancel}"
+results="{results}"
 : > "$q"
 first=1
 while IFS= read -r line; do
@@ -5369,14 +5424,20 @@ while IFS= read -r line; do
       elif [ -s "$q" ]; then
         printf '%s\n' "$id" >> "$q"
       else
+        printf '%s:end_turn\n' "$id" >> "$results"
         printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id"
       fi
       ;;
     *'"method":"session/cancel"'*)
+      : > "$cancel_seen"
+      printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"tool_call_update","status":"completed"}}}}}}\n'
       (
-        sleep 0.35
+        while [ ! -f "$release_cancel" ]; do sleep 0.02; done
         while IFS= read -r qid; do
-          [ -n "$qid" ] && printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"cancelled"}}}}\n' "$qid"
+          if [ -n "$qid" ]; then
+            printf '%s:cancelled\n' "$qid" >> "$results"
+            printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"cancelled"}}}}\n' "$qid"
+          fi
         done < "$q"
         : > "$q"
       ) &
@@ -5384,9 +5445,12 @@ while IFS= read -r line; do
   esac
 done
 "#,
-            qfile = qfile.display()
+            qfile = qfile.display(),
+            cancel_seen = cancel_seen.display(),
+            release_cancel = release_cancel.display(),
+            results = results_path.display()
         );
-        let ag = stand_in_managed_claude(account, &script, &dir, &home_dir, Some(package_stamp()));
+        let ag = stand_in_managed_claude(account, &script, &dir, &home_dir, Some(package_stamp()), &claude_0812_init());
         let pid = ag.client.pid();
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": home_dir })).unwrap();
         state().sessions.insert(
@@ -5401,7 +5465,7 @@ done
         let now = ended_at + HARNESS_IDLE_GRACE_MS + 1_000;
         write_claude_reg(&home_dir, pid, "s1", "idle", ended_at);
 
-        let mut idle = Session {
+        let idle_sess = || Session {
             harness: Harness::Claude,
             account: account.into(),
             id: "s1".into(),
@@ -5412,8 +5476,20 @@ done
             last_activity: ended_at,
             ..crate::fixtures::session(&key)
         };
+        let mut idle = idle_sess();
         overlay_with(&mut idle, 0, now, HARNESS_IDLE_GRACE_MS);
-        // Queued follow-up must wait for the delayed cancel to settle turn #1, then run cleanly.
+        wait_until("adapter received session/cancel", 10, || cancel_seen.exists());
+        wait_until("reconcile marked sent", 10, || state().sessions.get(&key).is_some_and(|h| h.cancelling == 0 && h.reconciling.is_some_and(|r| r.sent)));
+        // Even after the `tool_call_update` during cancel cleanup and another scan well past the
+        // grace window, `reconciling.sent` stays latched and no duplicate `session/cancel` is sent.
+        let mut later = idle_sess();
+        overlay_with(&mut later, 0, now + 60_000, HARNESS_IDLE_GRACE_MS);
+        assert!(state().sessions[&key].reconciling.is_some_and(|r| r.sent));
+        assert_eq!(state().sessions[&key].queue.len(), 1, "queued follow-up must wait until adapter settles cancel");
+
+        // Release cancel settlement -> prompt #1 settles as `cancelled`, then prompt #2 runs and
+        // completes with `end_turn` (not discarded by the delayed cancel walk).
+        std::fs::write(&release_cancel, b"go").unwrap();
         wait_until("orphaned prompt and queued follow-up settled", 10, || state().sessions.get(&key).is_some_and(|h| !h.running && h.queue.is_empty()));
         assert_eq!(state().sessions[&key].error, None);
         wait_until("hosted.json open turn cleared", 10, || {
@@ -5421,25 +5497,29 @@ done
         });
         let seen = heard(&dir);
         let prompts: Vec<_> = seen.iter().filter(|l| l.contains(r#""method":"session/prompt""#)).collect();
+        let cancels: Vec<_> = seen.iter().filter(|l| l.contains(r#""method":"session/cancel""#)).collect();
         assert_eq!(prompts.len(), 2, "follow-up prompt must be sent after adapter settles turn #1: {prompts:?}");
-        // Verify prompt #2 arrived AFTER session/cancel and was not cancelled (queue stayed empty).
-        let cancel_pos = seen.iter().position(|l| l.contains(r#""method":"session/cancel""#)).unwrap();
-        let second_prompt_pos = seen.iter().rposition(|l| l.contains(r#""method":"session/prompt""#)).unwrap();
-        assert!(second_prompt_pos > cancel_pos, "follow-up must follow cancel settlement: {seen:?}");
+        assert_eq!(cancels.len(), 1, "must not send a duplicate session/cancel during slow cleanup: {cancels:?}");
+        let results: Vec<String> = std::fs::read_to_string(&results_path).unwrap_or_default().lines().map(String::from).collect();
+        assert_eq!(results.len(), 2, "expected cancelled + end_turn results: {results:?}");
+        assert!(results[0].ends_with(":cancelled"), "prompt #1 must be cancelled: {results:?}");
+        assert!(results[1].ends_with(":end_turn"), "prompt #2 must complete with end_turn: {results:?}");
 
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Custom `acp` commands (`packages: None`) and upgraded `claude-agent-acp` adapters must not
-    /// trigger the 0.81.2 folded-prompt recovery workaround.
+    /// Custom `acp` commands (`packages: None`) and managed launches whose `initialize` `agentInfo`
+    /// reports another adapter name or version (e.g. `0.114.0` even if `package_stamp()` says 0.81.2)
+    /// must not trigger the 0.81.2 folded-prompt recovery workaround.
     #[test]
     fn custom_and_upgraded_adapters_skip_folded_prompt_recovery() {
         init(|_| {});
-        for (label, packages) in [
-            ("custom", None),
-            ("upgraded", Some("@agentclientprotocol/claude-agent-acp@0.114.0,@agentclientprotocol/codex-acp@1.13.1".to_string())),
+        for (label, packages, init_info) in [
+            ("custom", None, claude_0812_init()),
+            ("upgraded-version", Some(package_stamp()), json!({ "agentInfo": { "name": FOLDED_PROMPT_AGENT_NAME, "version": "0.114.0" } })),
+            ("other-agent", Some(package_stamp()), json!({ "agentInfo": { "name": "other-acp", "version": FOLDED_PROMPT_AGENT_VERSION } })),
         ] {
             let dir = store::test_dir(&format!("acp-reconcile-skip-{label}"));
             let home_dir = dir.join("claude-home");
@@ -5448,9 +5528,12 @@ done
             let script = r#"
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$1"
+  case "$line" in
+    *'"method":"test/exit"'*) exit 0 ;;
+  esac
 done
 "#;
-            let ag = stand_in_managed_claude(&account, script, &dir, &home_dir, packages);
+            let ag = stand_in_managed_claude(&account, script, &dir, &home_dir, packages, &init_info);
             let pid = ag.client.pid();
             let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": home_dir })).unwrap();
             state().sessions.insert(key.clone(), Hosted { account: account.clone(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() });
@@ -5472,8 +5555,13 @@ done
             };
             overlay_with(&mut idle, 0, ended_at + HARNESS_IDLE_GRACE_MS + 1_000, HARNESS_IDLE_GRACE_MS);
             assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none(), "{label} adapter must not reconcile");
+            // Tear down the fake adapter cleanly so `run_turn_loop` exits and no shell leaks.
+            let _ = ag.client.notify("test/exit", json!({}));
+            wait_until("turn stopped on teardown", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
             state().sessions.remove(&key);
             state().agents.remove(&account);
+            drop(ag);
+            wait_until("adapter exited", 10, || !crate::procs::pid_alive(pid));
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -5531,7 +5619,7 @@ done
             gate = gate.display(),
             switch_gate = switch_gate.display()
         );
-        let ag = stand_in_managed_claude(account, &script, &dir, &home_dir, Some(package_stamp()));
+        let ag = stand_in_managed_claude(account, &script, &dir, &home_dir, Some(package_stamp()), &claude_0812_init());
         let pid = ag.client.pid();
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": home_dir })).unwrap();
         let options = json!([{ "id": "model", "category": "model", "currentValue": "sonnet", "options": [{ "value": "sonnet" }, { "value": "opus" }] }]);
@@ -5582,7 +5670,7 @@ done
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
-            h.reconciling = Some((first_req_id, ended_at));
+            h.reconciling = Some(ReconcileState { prompt_id: first_req_id, ended_at, sent: false });
             h.cancelling += 1;
         }
         ag.client.notify("test/autonomous_update", json!({})).unwrap();
@@ -5611,7 +5699,7 @@ done
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
-            h.reconciling = Some((first_req_id, ended_at));
+            h.reconciling = Some(ReconcileState { prompt_id: first_req_id, ended_at, sent: false });
             h.cancelling += 1;
         }
         settle_ended_turn(Arc::clone(&ag), key.clone(), "s1".into(), first_req_id, ended_at);
