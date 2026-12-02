@@ -486,7 +486,7 @@ pub fn run() {
             let emitter = app.handle().clone();
             let windows = std::sync::Mutex::new(windowfeed::Feed::default());
             let publishing = floating.clone();
-            let on_board = move |board: &model::Board, raw: Option<&str>| {
+            let on_board = move |board: &model::Board, out: view::BoardOut<'_>| {
                 // The server turns the perf log on as config.toml says, and the app follows it
                 // from the board, so the app's own lines go in too: its windows' (`perf_mark`)
                 // and its main thread's lag, which went nowhere once the engine moved into the
@@ -531,10 +531,20 @@ pub fn run() {
                     }
                 }
                 // What changed since the board before, which each window puts back together
-                // (windowfeed.rs); a window that misses one reads the board whole.
+                // (windowfeed.rs); a window that misses one reads the board whole. When the app
+                // already translated a server `board-push` delta, emit it directly without
+                // re-serializing or re-hashing the whole board in the app process.
                 if let Ok(mut feed) = windows.lock() {
                     let t = std::time::Instant::now();
-                    match if let Some(json) = raw { feed.push_raw(board, json) } else { feed.push(board) } {
+                    let pushed = match out {
+                        view::BoardOut::Push(push) => {
+                            *feed = windowfeed::Feed::default();
+                            Ok(push)
+                        }
+                        view::BoardOut::Raw(json) => feed.push_raw(board, json),
+                        view::BoardOut::Full => feed.push(board),
+                    };
+                    match pushed {
                         Ok(push) => {
                             let _ = emitter.emit("board", &*push.json);
                             if perf::enabled() {

@@ -73,20 +73,13 @@ enum Item {
     Board,
 }
 
-/// A pending board update queued for a view (coalescing so a busy view gets only the latest).
-#[derive(Clone)]
-enum PendingBoard {
-    Line(Arc<str>),
-    Snapshot(Arc<crate::model::Board>),
-}
-
 struct View {
     id: u64,
     info: Info,
     tx: SyncSender<Item>,
-    /// The latest board not yet written to it. A board that comes while one waits takes its
-    /// place, so an app busy with one is sent the latest next, not every one it missed.
-    board: Arc<Mutex<Option<PendingBoard>>>,
+    /// The latest board snapshot not yet written to it. A board that comes while one waits takes
+    /// its place, so an app busy with one is sent the latest next, not every one it missed.
+    board: Arc<Mutex<Option<Arc<crate::model::Board>>>>,
 }
 
 impl View {
@@ -94,8 +87,8 @@ impl View {
         self.tx.try_send(Item::Line(line))
     }
 
-    /// A board, in place of one that waits, else queued.
-    fn send_board(&self, next: PendingBoard) -> Result<(), mpsc::TrySendError<Item>> {
+    /// A board snapshot, in place of one that waits, else queued.
+    fn send_board(&self, next: Arc<crate::model::Board>) -> Result<(), mpsc::TrySendError<Item>> {
         let mut waiting = self.board.lock().unwrap_or_else(|e| e.into_inner());
         let queued = waiting.is_some();
         *waiting = Some(next);
@@ -148,8 +141,7 @@ pub fn emit(event: &str, payload: &impl Serialize) {
     }
     // A view whose queue is full has fallen behind: it's let go, and reads the board whole as it
     // connects again.
-    let board = event == "board";
-    v.views.retain(|view| match if board { view.send_board(PendingBoard::Line(line.clone())) } else { view.send(line.clone()) } {
+    v.views.retain(|view| match view.send(line.clone()) {
         Ok(()) => true,
         Err(e) => {
             eprintln!("Let a view go (pid {}): {}", view.info.pid, if matches!(e, mpsc::TrySendError::Full(_)) { "it fell behind" } else { "it's gone" });
@@ -160,17 +152,16 @@ pub fn emit(event: &str, payload: &impl Serialize) {
 
 /// Delivers `board` to every connected view: views opting into `board_push` compute incremental
 /// `board-push` deltas on their own writer thread (`windowfeed::Feed`), avoiding a ~2 MB full
-/// serialization and socket transfer on every tick.
-pub fn emit_board(board: &crate::model::Board) {
+/// serialization and socket transfer on every tick. Clones only the shared `Arc`, never the board.
+pub fn emit_board(board: &Arc<crate::model::Board>) {
     if !any() {
         return;
     }
-    let snapshot = Arc::new(board.clone());
     let Ok(mut v) = views().lock() else { return };
     if v.views.is_empty() {
         return;
     }
-    v.views.retain(|view| match view.send_board(PendingBoard::Snapshot(Arc::clone(&snapshot))) {
+    v.views.retain(|view| match view.send_board(Arc::clone(board)) {
         Ok(()) => true,
         Err(e) => {
             eprintln!("Let a view go (pid {}): {}", view.info.pid, if matches!(e, mpsc::TrySendError::Full(_)) { "it fell behind" } else { "it's gone" });
@@ -225,20 +216,12 @@ fn serve_inner(
     let uses_push = info.board_push;
     let mut feed = crate::windowfeed::Feed::default();
     let (tx, rx) = mpsc::sync_channel(QUEUE);
-    let board: Arc<Mutex<Option<PendingBoard>>> = Default::default();
-    let id = {
+    let board: Arc<Mutex<Option<Arc<crate::model::Board>>>> = Default::default();
+    let (id, first_snapshot) = {
         let Ok(mut v) = views().lock() else { return };
-        if let Some(get_board) = initial_board {
-            let b = get_board();
-            let first_board = if uses_push {
-                feed.push(&b).ok().map(|p| board_push_line(&p)).or_else(|| line("board", &*b))
-            } else {
-                line("board", &*b)
-            };
-            if let Some(l) = first_board {
-                let _ = tx.try_send(Item::Line(l));
-            }
-        }
+        // Capture only the initial `Arc<Board>` under the views mutex; encode it after releasing
+        // the lock so full-board serialization/hashing never stalls `emit_board` or other events.
+        let first_snapshot = initial_board.map(|get_board| get_board());
         for line in first() {
             let _ = tx.try_send(Item::Line(line));
         }
@@ -265,32 +248,44 @@ fn serve_inner(
         v.next += 1;
         eprintln!("A view connected: pid {}, {} ({})", info.pid, info.version, info.engine);
         v.views.push(View { id, info, tx, board: board.clone() });
-        id
+        (id, first_snapshot)
     };
     let ping = line("ping", &Value::Null).unwrap_or_else(|| "\n".into());
     let _ = stream.set_write_timeout(Some(WRITE_WAIT));
-    loop {
+    let mut open = true;
+    // Write the initial board snapshot before draining `rx` so its position ahead of queued
+    // updates is preserved while encoding runs outside the global views lock.
+    if let Some(b) = first_snapshot {
+        let first_board = if uses_push {
+            feed.push(&b).ok().map(|p| board_push_line(&p)).or_else(|| line("board", &*b))
+        } else {
+            line("board", &*b)
+        };
+        if let Some(l) = first_board {
+            if stream.write_all(l.as_bytes()).and_then(|_| stream.flush()).is_err() {
+                open = false;
+            }
+        }
+    }
+    while open {
         let line = match rx.recv_timeout(PING) {
             Ok(Item::Line(line)) => line,
-            // The latest board, whichever came last before it's written.
-            Ok(Item::Board) => match board.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                Some(PendingBoard::Line(line)) => {
-                    feed = crate::windowfeed::Feed::default();
-                    line
+            // The latest board, whichever came last before it's written. Take the snapshot out
+            // before encoding so the per-view board lock isn't held during `feed.push` / JSON
+            // serialization (which would block `emit_board` while it holds `views()`).
+            Ok(Item::Board) => {
+                let next_board = board.lock().unwrap_or_else(|e| e.into_inner()).take();
+                let Some(b) = next_board else { continue };
+                let encoded = if uses_push {
+                    feed.push(&b).ok().map(|p| board_push_line(&p)).or_else(|| line("board", &*b))
+                } else {
+                    line("board", &*b)
+                };
+                match encoded {
+                    Some(l) => l,
+                    None => continue,
                 }
-                Some(PendingBoard::Snapshot(b)) => {
-                    let encoded = if uses_push {
-                        feed.push(&b).ok().map(|p| board_push_line(&p)).or_else(|| line("board", &*b))
-                    } else {
-                        line("board", &*b)
-                    };
-                    match encoded {
-                        Some(l) => l,
-                        None => continue,
-                    }
-                }
-                None => continue,
-            },
+            }
             Err(RecvTimeoutError::Timeout) => ping.clone(),
             Err(RecvTimeoutError::Disconnected) => break,
         };
@@ -522,34 +517,84 @@ mod tests {
         assert_eq!((holding(a), holding(b)), (0, 0));
     }
 
-    /// Boards that come faster than an app takes them wait one at a time: the app isn't let go,
-    /// the last board is the latest, and what was said beside them comes whole.
+    /// Boards that come faster than an app takes them wait one at a time through `emit_board`:
+    /// neither a `board_push` subscriber nor a full-board subscriber is let go, both reach the
+    /// latest board across skipped revisions, and what was said beside them comes whole.
     #[test]
     fn boards_an_app_is_slow_to_take_wait_as_the_latest() {
         let _t = turn();
-        let mut r = connect(Info { pid: 4_000_041, ..Default::default() }, vec![]);
-        for rev in 0..300 {
-            emit("board", &json!({ "rev": rev, "pad": "x".repeat(4096) }));
+        let make_board = |rev: u64| {
+            let mut s = crate::fixtures::session("claude:a:1");
+            s.title = format!("rev {rev}");
+            let mut lane = crate::fixtures::lane("/work/app", vec![s]);
+            lane.detail = Some("x".repeat(4096));
+            crate::model::Board {
+                rev,
+                generated_at: 1_000 + rev as i64,
+                lanes: vec![lane],
+                ..Default::default()
+            }
+        };
+        let connect_board = |info: Info, initial: Arc<crate::model::Board>| {
+            let (server, client) = UnixStream::pair().unwrap();
+            let (pid, before) = (info.pid, holding(info.pid));
+            std::thread::spawn(move || serve_with_board(server, info, move || initial, Vec::new));
+            let until = Instant::now() + Duration::from_secs(5);
+            while holding(pid) == before && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            BufReader::new(client)
+        };
+
+        let initial = Arc::new(make_board(0));
+        let mut push_r = connect_board(Info { pid: 4_000_041, board_push: true, ..Default::default() }, Arc::clone(&initial));
+        let mut full_r = connect_board(Info { pid: 4_000_042, board_push: false, ..Default::default() }, Arc::clone(&initial));
+        for rev in 1..300u64 {
+            emit_board(&Arc::new(make_board(rev)));
             if rev % 50 == 0 {
                 emit("hosted-stream", &json!({ "key": "k", "text": rev }));
             }
         }
         emit("side", &json!({ "done": true }));
-        let (mut last_board, mut streams) = (-1, 0);
+
+        // Slow `board_push` subscriber reconstructs every frame cleanly across skipped revisions.
+        let (mut push_board, mut push_streams) = (None, 0);
         loop {
-            let e = next(&mut r);
+            let e = next(&mut push_r);
             match e["event"].as_str() {
-                Some("board") => last_board = e["payload"]["rev"].as_i64().unwrap(),
-                Some("hosted-stream") => streams += 1,
+                Some("board-push") => {
+                    let payload = serde_json::to_string(&e["payload"]).unwrap();
+                    let next_b = crate::windowfeed::apply_push(push_board.as_ref(), &payload).unwrap().expect("push chains cleanly");
+                    push_board = Some(next_b);
+                }
+                Some("hosted-stream") => push_streams += 1,
                 Some("side") => break,
-                other => panic!("{other:?}"),
+                other => panic!("unexpected event for board_push view: {other:?}"),
             }
         }
-        assert_eq!((last_board, streams), (299, 6));
-        assert_eq!(holding(4_000_041), 1, "still held");
-        drop(r);
+        let final_push = push_board.expect("at least one board-push");
+        assert_eq!((final_push.rev, final_push.lanes[0].sessions[0].title.as_str(), push_streams), (299, "rev 299", 5));
+        assert_eq!(holding(4_000_041), 1, "board_push view still held");
+
+        // Slow non-`board_push` subscriber receives full `board` events coalesced to the latest.
+        let (mut last_full, mut full_streams) = (0u64, 0);
+        loop {
+            let e = next(&mut full_r);
+            match e["event"].as_str() {
+                Some("board") => last_full = e["payload"]["rev"].as_u64().unwrap(),
+                Some("hosted-stream") => full_streams += 1,
+                Some("side") => break,
+                other => panic!("unexpected event for full-board view: {other:?}"),
+            }
+        }
+        assert_eq!((last_full, full_streams), (299, 5));
+        assert_eq!(holding(4_000_042), 1, "full-board view still held");
+
+        drop(push_r);
+        drop(full_r);
         emit("ping", &Value::Null);
         gone(4_000_041);
+        gone(4_000_042);
     }
 
     #[test]
@@ -622,7 +667,7 @@ mod tests {
         assert_eq!(rec1.rev, 1);
 
         // Subsequent `emit_board` sends a delta referencing base=1, rev=2.
-        emit_board(&b2);
+        emit_board(&Arc::new(b2));
         let e2 = next(&mut r);
         assert_eq!(e2["event"], "board-push");
         assert!(e2["payload"].get("full").is_none(), "expected delta: {e2}");

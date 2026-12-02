@@ -258,11 +258,114 @@ fn quoted(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+/// Reads only the top-level `rev` from a `BoardPush` JSON payload so a subscriber can discard
+/// stale queued frames after an out-of-band resync without reconstructing or rolling back.
+pub fn push_rev(push_json: &str) -> serde_json::Result<u64> {
+    #[derive(serde::Deserialize)]
+    struct RevOnly {
+        rev: u64,
+    }
+    Ok(serde_json::from_str::<RevOnly>(push_json)?.rev)
+}
+
+/// Encodes `board` as a full `BoardPush` frame carrying `rev`.
+pub fn full_push(board: &Board, rev: u64) -> serde_json::Result<Push> {
+    let full = serde_json::to_string(board)?;
+    let sessions = board.lanes.iter().map(|l| l.sessions.len()).sum();
+    Ok(Push {
+        json: RawValue::from_string(format!(r#"{{"rev":{rev},"full":{full}}}"#))?,
+        whole: true,
+        lanes: board.lanes.len(),
+        sessions,
+    })
+}
+
+/// Encodes a notices-only delta (`base` -> `rev`) so local app notice changes on `"ping"` update
+/// windows without re-serializing or re-hashing the whole board.
+pub fn notices_push(base: u64, rev: u64, notices: &[crate::model::Notice]) -> serde_json::Result<Push> {
+    let encoded = serde_json::to_string(notices)?;
+    let json = RawValue::from_string(format!(r#"{{"rev":{rev},"base":{base},"fields":{{"notices":{encoded}}}}}"#))?;
+    Ok(Push { json, whole: false, lanes: 0, sessions: 0 })
+}
+
+/// Translates a server `BoardPush` JSON payload for window fan-out, rewriting `rev` and `base` to
+/// the app's own revision sequence and patching `fields.notices` only when local app notices
+/// changed or overlapped with a server notice update. Unchanged `lanes`/`sessions`/`prs`/
+/// `schedules`/`todos` payloads pass through verbatim without re-serialization or re-hashing.
+pub fn translate_push(
+    push_json: &str,
+    board: &Board,
+    app_base: u64,
+    app_rev: u64,
+    prev_notices: &[crate::model::Notice],
+    has_local_notices: bool,
+) -> serde_json::Result<Push> {
+    let top: BTreeMap<&str, &RawValue> = serde_json::from_str(push_json)?;
+    if top.contains_key("full") || app_base == 0 {
+        return full_push(board, app_rev);
+    }
+    let mut fields: BTreeMap<&str, &RawValue> = match top.get("fields") {
+        Some(raw) => serde_json::from_str(raw.get())?,
+        None => BTreeMap::new(),
+    };
+    let mut gone: Vec<String> = match top.get("gone") {
+        Some(raw) => serde_json::from_str(raw.get())?,
+        None => Vec::new(),
+    };
+    let server_touched_notices = fields.contains_key("notices") || gone.iter().any(|k| k == "notices");
+    let patch_notices = board.notices != prev_notices || (server_touched_notices && has_local_notices);
+
+    let mut out = format!(r#"{{"rev":{app_rev},"base":{app_base}"#);
+    if patch_notices {
+        gone.retain(|k| k != "notices");
+        fields.remove("notices");
+        let notices_json = serde_json::to_string(&board.notices)?;
+        let mut entries: Vec<String> = fields.iter().map(|(k, v)| format!("{}:{}", quoted(k), v.get())).collect();
+        entries.push(format!(r#""notices":{notices_json}"#));
+        let _ = write!(out, r#","fields":{{{}}}"#, entries.join(","));
+        if !gone.is_empty() {
+            let _ = write!(out, r#","gone":{}"#, list(gone.iter().map(String::as_str)));
+        }
+    } else {
+        if let Some(raw) = top.get("fields") {
+            let _ = write!(out, r#","fields":{}"#, raw.get());
+        }
+        if let Some(raw) = top.get("gone") {
+            let _ = write!(out, r#","gone":{}"#, raw.get());
+        }
+    }
+    for (k, v) in &top {
+        if matches!(*k, "rev" | "base" | "fields" | "gone") {
+            continue;
+        }
+        let _ = write!(out, r#",{}:"#, quoted(k));
+        out.push_str(v.get());
+    }
+    out.push('}');
+
+    let lane_heads = top.get("lanes").and_then(|r| serde_json::from_str::<Vec<&RawValue>>(r.get()).ok()).map_or(0, |v| v.len());
+    let (session_lanes, sessions) = top
+        .get("sessions")
+        .and_then(|r| serde_json::from_str::<HashMap<&str, Vec<&RawValue>>>(r.get()).ok())
+        .map_or((0, 0), |m| (m.len(), m.values().map(Vec::len).sum()));
+    Ok(Push { json: RawValue::from_string(out)?, whole: false, lanes: lane_heads.max(session_lanes), sessions })
+}
+
 /// Applies a `BoardPush` JSON payload (`Feed::push`) onto `prev` (whose server revision is
 /// `prev_rev`), returning the next `Board` or `Ok(None)` when the delta's `base` or referenced
-/// keys don't match `prev`. Mirrors `src/boardPush.ts` `applyPush` without re-serializing the
-/// unchanged `lanes`, `prs`, `schedules`, or `todos` arrays.
+/// keys don't match `prev`. Mirrors `src/boardPush.ts` `applyPush` without re-serializing or
+/// redundantly cloning the unchanged `lanes`, `prs`, `schedules`, or `todos` arrays.
 pub fn apply_push_from(prev: Option<(&Board, u64)>, push_json: &str) -> serde_json::Result<Option<Board>> {
+    apply_push_with_notices(prev, None, push_json)
+}
+
+/// Like `apply_push_from`, letting the caller supply the baseline's server-only `notices`
+/// (`server_notices`) without cloning the mirror `Board` beforehand to strip local app notices.
+pub fn apply_push_with_notices(
+    prev: Option<(&Board, u64)>,
+    server_notices: Option<&[crate::model::Notice]>,
+    push_json: &str,
+) -> serde_json::Result<Option<Board>> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct WirePush<'a> {
@@ -308,10 +411,13 @@ pub fn apply_push_from(prev: Option<(&Board, u64)>, push_json: &str) -> serde_js
         return Ok(None);
     };
 
-    // Patch top-level scalar fields only when `fields` or `gone` changed, serializing a lightweight
-    // header with empty arrays so unchanged lanes/prs/schedules/todos are never re-serialized.
+    // Clone only the lightweight board header (never `lanes`/`prs`/`schedules`/`todos`), restoring
+    // server-only notices when requested so local app notices never leak into `taken.notices`.
+    let mut head = prev.clone_header();
+    if let Some(notices) = server_notices {
+        head.notices = notices.to_vec();
+    }
     let mut next = if push.fields.is_some() || push.gone.as_ref().is_some_and(|g| !g.is_empty()) {
-        let head = Board { lanes: Vec::new(), prs: Vec::new(), schedules: Vec::new(), todos: Vec::new(), ..prev.clone() };
         let mut map = match serde_json::to_value(&head)? {
             serde_json::Value::Object(m) => m,
             _ => return Ok(None),
@@ -330,7 +436,7 @@ pub fn apply_push_from(prev: Option<(&Board, u64)>, push_json: &str) -> serde_js
         }
         serde_json::from_value(serde_json::Value::Object(map))?
     } else {
-        Board { lanes: Vec::new(), prs: Vec::new(), schedules: Vec::new(), todos: Vec::new(), ..prev.clone() }
+        head
     };
     next.rev = push.rev;
     next.lanes = lanes;
@@ -387,13 +493,84 @@ fn apply_lanes(
         };
         let mut lane = match (head, old) {
             (Some(h), _) => h,
-            (None, Some(o)) => crate::model::Lane { sessions: Vec::new(), ..o.clone() },
+            (None, Some(o)) => clone_lane_header(o),
             (None, None) => return Ok(None),
         };
         lane.sessions = next_sessions;
         out.push(lane);
     }
     Ok(Some(out))
+}
+
+/// Clones a `Lane` without cloning `sessions`, avoiding a redundant copy of every session in a
+/// modified lane right before replacing `lane.sessions`.
+fn clone_lane_header(lane: &crate::model::Lane) -> crate::model::Lane {
+    let crate::model::Lane {
+        id,
+        project,
+        repo,
+        repo_slug,
+        repo_slug_now,
+        path,
+        callsign,
+        origin,
+        branch,
+        detached,
+        bay,
+        glyph,
+        parked,
+        hidden,
+        headline,
+        detail,
+        sessions: _,
+        pr,
+        git,
+        last_activity,
+        looks_finished,
+        targets,
+        default_target,
+        device,
+        preview,
+        reuse,
+        looks_reusable,
+        starts_chats,
+        chats,
+        codealong,
+        cleanup,
+    } = lane;
+    crate::model::Lane {
+        id: id.clone(),
+        project: project.clone(),
+        repo: repo.clone(),
+        repo_slug: repo_slug.clone(),
+        repo_slug_now: repo_slug_now.clone(),
+        path: path.clone(),
+        callsign: callsign.clone(),
+        origin: *origin,
+        branch: branch.clone(),
+        detached: detached.clone(),
+        bay: *bay,
+        glyph: *glyph,
+        parked: *parked,
+        hidden: *hidden,
+        headline: headline.clone(),
+        detail: detail.clone(),
+        sessions: Vec::new(),
+        pr: pr.clone(),
+        git: git.clone(),
+        last_activity: *last_activity,
+        looks_finished: *looks_finished,
+        targets: targets.clone(),
+        default_target: default_target.clone(),
+        device: device.clone(),
+        preview: preview.clone(),
+        reuse: reuse.clone(),
+        looks_reusable: *looks_reusable,
+        starts_chats: *starts_chats,
+        chats: *chats,
+        codealong: *codealong,
+        cleanup: cleanup.clone(),
+    }
 }
 
 fn apply_sessions(
@@ -663,5 +840,79 @@ mod tests {
         // Base mismatch returns Ok(None) so the caller can fall back to a full read.
         let wrong_base = serde_json::to_string(&steps[1]["push"]).unwrap();
         assert!(apply_push(current.as_ref(), &wrong_base).unwrap().is_none());
+    }
+
+    #[test]
+    fn translate_push_and_notices_push_chain_with_local_notices_without_refeeding() {
+        let mut s_boards = boards();
+        // Start from server rev 0 (cold start) and increment through the fixture boards.
+        for (i, b) in s_boards.iter_mut().enumerate() {
+            b.rev = i as u64;
+        }
+        let mut server_feed = Feed::default();
+        let server_pushes: Vec<Push> = s_boards.iter().map(|b| server_feed.push(b).unwrap()).collect();
+
+        let local_notice = crate::model::Notice { key: "desktop.json".into(), title: "desktop.json has a problem".into(), text: "disk full".into(), ..Default::default() };
+
+        let mut window_board: Option<Board> = None;
+        let mut app_rev = 0u64;
+        let mut mirror_notices: Vec<crate::model::Notice> = Vec::new();
+        let mut mirror_board: Option<Board> = None;
+        let mut server_notices: Vec<crate::model::Notice> = Vec::new();
+        let mut server_rev: Option<u64> = None;
+        let mut has_local = false;
+
+        for (i, sp) in server_pushes.iter().enumerate() {
+            let push_str = sp.json.get();
+            assert_eq!(push_rev(push_str).unwrap(), i as u64);
+
+            // Inject a ping local-notice addition between server push 1 and 2, and clear it between 3 and 4.
+            if i == 2 || i == 4 {
+                has_local = i == 2;
+                let prev_rev = app_rev;
+                app_rev += 1;
+                let mut next_notices = server_notices.clone();
+                if has_local {
+                    next_notices.push(local_notice.clone());
+                }
+                let np = notices_push(prev_rev, app_rev, &next_notices).unwrap();
+                assert!(!np.whole);
+                let next_win = apply_push(window_board.as_ref(), np.json.get()).unwrap().expect("ping notices delta chains");
+                assert_eq!(next_win.rev, app_rev);
+                assert_eq!(next_win.notices, next_notices);
+                mirror_notices = next_notices;
+                if let Some(mb) = mirror_board.as_mut() {
+                    mb.rev = app_rev;
+                    mb.notices = mirror_notices.clone();
+                }
+                window_board = Some(next_win);
+            }
+
+            let mut applied = apply_push_with_notices(
+                server_rev.and_then(|sr| mirror_board.as_ref().map(|b| (b, sr))),
+                Some(&server_notices),
+                push_str,
+            )
+            .unwrap()
+            .expect("server push applies");
+            server_rev = Some(applied.rev);
+            server_notices = applied.notices.clone();
+
+            let prev_app_rev = app_rev;
+            app_rev += 1;
+            applied.rev = app_rev;
+            applied.notices = server_notices.clone();
+            if has_local && !applied.notices.iter().any(|n| n.key == local_notice.key) {
+                applied.notices.push(local_notice.clone());
+            }
+
+            let translated = translate_push(push_str, &applied, prev_app_rev, app_rev, &mirror_notices, has_local).unwrap();
+            assert_eq!(translated.whole, sp.whole, "step {i} stays delta iff server sent delta");
+            let next_win = apply_push(window_board.as_ref(), translated.json.get()).unwrap().expect("translated push chains");
+            assert_eq!(serde_json::to_value(&next_win).unwrap(), serde_json::to_value(&applied).unwrap(), "step {i}");
+            mirror_notices = applied.notices.clone();
+            mirror_board = Some(applied);
+            window_board = Some(next_win);
+        }
     }
 }
