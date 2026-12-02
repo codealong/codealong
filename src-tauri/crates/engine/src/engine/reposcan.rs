@@ -3,6 +3,12 @@
 //! covers (`stray_seeds`). What it reads in folders it doesn't own goes through held.rs
 //! (`RepoReads`), since macOS can hold such a read for a privacy prompt: a read that's held
 //! leaves out only its own folder, and the repos are read again once it lands (`rescan_repos`).
+//!
+//! Startup (`full_scan`) and one-pass snapshots (`pass.rs`) run `load_repos` synchronously because
+//! the first board needs its seeds. Every runtime rescan (`rescan_repos`) reads off the engine's
+//! thread (`throttle::background`, coordinated by `RepoScanner`) so disk walks and `git worktree
+//! list` never hold up the engine thread, and applies the result when `Msg::Repos` lands
+//! (`on_repos`).
 
 use super::*;
 
@@ -12,6 +18,7 @@ const ROOT_WAIT: Duration = Duration::from_secs(10);
 
 /// Everything the repo scan reads in folders it doesn't own, one kind of read each. macOS can
 /// hold any of these reads for a privacy prompt, so each holds up only its own folder (held.rs).
+#[derive(Clone)]
 pub(super) struct RepoReads {
     /// The checkouts under each scan root.
     roots: Held<Vec<Checkout>>,
@@ -21,6 +28,10 @@ pub(super) struct RepoReads {
     checkouts: Held<Option<Checkout>>,
     /// Each worktree's `.git` file and `.gitignore`.
     worktrees: Held<WorktreeFiles>,
+    /// `git worktree list` for one checkout (replaced in tests to avoid spawning git).
+    list_worktrees: Arc<dyn Fn(&Checkout) -> Vec<repos::Worktree> + Send + Sync>,
+    /// A checkout's default branch ref (replaced in tests to avoid spawning git).
+    default_branch: Arc<dyn Fn(&Checkout) -> Option<String> + Send + Sync>,
 }
 
 impl RepoReads {
@@ -36,6 +47,8 @@ impl RepoReads {
             folders: Held::new("session folder", repos::locate, landed()),
             checkouts: Held::new("checkout", repos::load_checkout, landed()),
             worktrees: Held::new("worktree", read_worktree, landed()),
+            list_worktrees: Arc::new(repos::list_worktrees),
+            default_branch: Arc::new(repos::default_branch),
         }
     }
 
@@ -51,144 +64,328 @@ impl RepoReads {
     }
 }
 
+/// Owned snapshot of what a repo scan needs from the engine, so the reading can run on a
+/// background thread without touching `Engine`.
+struct RepoScanInput {
+    home: PathBuf,
+    scan: Vec<String>,
+    projects: Vec<config::ProjectCfg>,
+    cwds: BTreeSet<String>,
+    chats: Vec<(PathBuf, &'static str)>,
+    own_chats: PathBuf,
+    known_bases: HashMap<PathBuf, Option<String>>,
+    reads: RepoReads,
+}
+
+/// Everything a repo scan read off the engine's thread, handed back in `Msg::Repos` to apply on
+/// the engine's thread (`Engine::on_repos`).
+pub struct RepoScan {
+    codealong_sources: Vec<(PathBuf, Option<String>)>,
+    checkouts: Vec<(String, Checkout)>,
+    seeds: Vec<LaneSeed>,
+    gitdir_to_lane: HashMap<PathBuf, PathBuf>,
+    lane_base: HashMap<PathBuf, Option<String>>,
+    lane_checkout: HashMap<PathBuf, PathBuf>,
+    ignores: HashMap<PathBuf, Gitignore>,
+    held_worktrees: HashSet<PathBuf>,
+    default_branches: Vec<(PathBuf, Option<String>)>,
+    loaded: Duration,
+}
+
+/// Extra work owed once a background repo scan lands, beyond updating seeds, queuing git for
+/// newly added worktrees, re-watching and refreshing visitors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct AfterScan {
+    /// Queue git in every worktree, not only the new ones (after a config reload or a fall).
+    pub(super) git_all: bool,
+    /// Poll GitHub in full once the new seeds are in place (after a config reload).
+    pub(super) github_poll: bool,
+    /// Tell GitHub something changed once the new seeds are in place (after a clone landed).
+    pub(super) github_changed: bool,
+    /// Search for visitors even if the orphan set didn't change (after a fall).
+    pub(super) visitors_again: bool,
+    /// Discard a scan already in flight when it lands: config changed under it.
+    pub(super) discard_inflight: bool,
+}
+
+impl AfterScan {
+    fn merge(&mut self, other: AfterScan) {
+        self.git_all |= other.git_all;
+        self.github_poll |= other.github_poll;
+        self.github_changed |= other.github_changed;
+        self.visitors_again |= other.visitors_again;
+        self.discard_inflight |= other.discard_inflight;
+    }
+}
+
+/// Coordinates off-thread repo rescans so at most one scan reads at a time (`Held::read` assumes
+/// a single waiting scan) and any number of requests arriving while one is out collapse into at
+/// most one follow-up scan once it lands.
+#[derive(Default)]
+pub(super) struct RepoScanner {
+    next_id: u64,
+    /// The scan currently reading in the background: its id, what's owed when it lands, and
+    /// whether a config reload invalidated its results.
+    inflight: Option<(u64, AfterScan, bool)>,
+    /// Another rescan was asked for while one was out: whether it must run unconditionally
+    /// (`false` when only `place_sessions` asked, which is skipped if the landing scan placed
+    /// every session), and the follow-up actions it asked for.
+    again: Option<(bool, AfterScan)>,
+}
+
+impl RepoScanner {
+    /// Asks for a background rescan. Returns `Some(id)` when the engine should start it now, or
+    /// `None` when one is already out (the request is noted for when it lands).
+    pub(super) fn request(&mut self, after: AfterScan, force: bool) -> Option<u64> {
+        if let Some((_, _, discard)) = &mut self.inflight {
+            if after.discard_inflight {
+                *discard = true;
+            }
+            let (queued_force, queued_after) = self.again.get_or_insert((false, AfterScan::default()));
+            *queued_force |= force;
+            queued_after.merge(after);
+            return None;
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        let mut after = after;
+        after.discard_inflight = false;
+        self.inflight = Some((id, after, false));
+        Some(id)
+    }
+
+    /// Notes that scan `id` finished (`ok` is false when it panicked or its thread couldn't
+    /// start). Returns `Some(after)` when its `RepoScan` should be applied, or `None` when it
+    /// fell over, was superseded by a config reload, or doesn't match the in-flight scan.
+    pub(super) fn finish(&mut self, id: u64, ok: bool) -> Option<AfterScan> {
+        let (cur, after, discard) = self.inflight?;
+        if cur != id {
+            return None;
+        }
+        self.inflight = None;
+        if discard {
+            if let Some((_, queued)) = &mut self.again {
+                queued.merge(after);
+            }
+            return None;
+        }
+        ok.then_some(after)
+    }
+
+    /// Whether a queued placement-only follow-up scan needs `has_unplaced_sessions()` checked
+    /// before starting.
+    pub(super) fn needs_unplaced_check(&self) -> bool {
+        self.inflight.is_none() && matches!(self.again, Some((false, _)))
+    }
+
+    /// Starts the follow-up scan if one was asked for while the last was out (and, for a
+    /// placement-only request, if `still_unplaced` says sessions remain unplaced after applying
+    /// the last scan).
+    pub(super) fn take_next(&mut self, still_unplaced: bool) -> Option<u64> {
+        if self.inflight.is_some() {
+            return None;
+        }
+        let (force, mut after) = self.again.take()?;
+        if !force && !still_unplaced {
+            return None;
+        }
+        after.discard_inflight = false;
+        self.next_id += 1;
+        let id = self.next_id;
+        self.inflight = Some((id, after, false));
+        Some(id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_inflight(&self) -> bool {
+        self.inflight.is_some()
+    }
+}
+
+/// Reads the checkouts, worktrees, `.git` files, `.gitignore`s and stray session folders for a
+/// repo scan. Runs synchronously at startup (`load_repos`) and on a background thread during
+/// normal operation (`start_rescan`).
+fn read_repos(input: RepoScanInput) -> RepoScan {
+    let t = Instant::now();
+    let h = input.home;
+    let roots: Vec<PathBuf> = input.scan.iter().map(|s| expand(s)).collect();
+    let mut walked = input.reads.roots.read(roots.clone(), ROOT_WAIT);
+    let mut found: Vec<Checkout> = roots.iter().filter_map(|r| walked.remove(r)).flatten().collect();
+    found.sort_by(|a, b| a.root.cmp(&b.root));
+    found.dedup_by(|a, b| a.root == b.root);
+    // Codealong's own source among them, in a project or not (improve.rs): one small file
+    // looked for per checkout, each scan, so a clone whose files land after its `.git` is
+    // found on the next.
+    let codealong_sources = found.iter().filter(|c| crate::improve_model::is_source(&c.root)).map(|c| (c.root.clone(), c.identity.clone())).collect();
+    let known: HashSet<PathBuf> = found.iter().map(|c| c.root.clone()).collect();
+    // A chat's folder is never one of your repos, and the Codex app keeps its chats in
+    // Documents, where a read can wait on a privacy prompt: they aren't looked up.
+    let located = input.reads.folders.read(input.cwds.iter().map(PathBuf::from).filter(|p| chat_root(&input.chats, p).is_none()), HELD_WAIT);
+    let extra: BTreeSet<PathBuf> = located.values().flatten().map(|(_, main)| main.clone()).filter(|main| !known.contains(main)).collect();
+    let mut loaded = input.reads.checkouts.read(extra.iter().cloned(), HELD_WAIT);
+    found.extend(extra.iter().filter_map(|r| loaded.remove(r).flatten()));
+
+    let mut checkouts = Vec::new();
+    for c in found {
+        let Some(identity) = c.identity.clone() else { continue };
+        // A project that lists the repo's folder has it, before one its remote matches: a
+        // folder added for a new project stays there once its repo has a remote.
+        let listed = config::project_with_folder(&input.projects, &c.root);
+        if let Some(p) = listed.or_else(|| input.projects.iter().find(|p| p.repos.iter().any(|pat| repos::matches(&identity, pat)))) {
+            checkouts.push((p.name.clone(), c));
+        }
+    }
+
+    // `git worktree list` and the default branch for every checkout, in parallel.
+    let known_bases = input.known_bases;
+    let list_wt = input.reads.list_worktrees.clone();
+    let default_br = input.reads.default_branch.clone();
+    let listed: HashMap<PathBuf, (Vec<repos::Worktree>, Option<String>)> = parallel_map(
+        checkouts.iter().map(|(_, c)| c.clone()).collect(),
+        move |c| {
+            let base = known_bases.get(&c.root).cloned().unwrap_or_else(|| default_br(&c));
+            Some((c.root.clone(), (list_wt(&c), base)))
+        },
+    )
+    .into_iter()
+    .collect();
+    // Each worktree's `.git` file and `.gitignore`. One whose files are held shows as `git
+    // worktree list` gives it (git only looks its path up) and gets git once they land.
+    let paths: Vec<PathBuf> = listed.values().flat_map(|(wts, _)| wts.iter().map(|w| w.path.clone())).collect();
+    let mut files = input.reads.worktrees.read(paths.iter().cloned(), HELD_WAIT);
+    let held_worktrees: HashSet<PathBuf> = paths.into_iter().filter(|p| !files.contains_key(p)).collect();
+
+    let mut seeds = Vec::new();
+    let mut gitdir_to_lane = HashMap::new();
+    let mut lane_base = HashMap::new();
+    let mut lane_checkout = HashMap::new();
+    let mut ignores = HashMap::new();
+    let mut default_branches = Vec::new();
+    for (project, c) in &checkouts {
+        let Some((worktrees, base)) = listed.get(&c.root).cloned() else { continue };
+        default_branches.push((c.root.clone(), base.clone()));
+        let default_name = base.as_ref().map(|b| b.split_once('/').map(|(_, n)| n.to_string()).unwrap_or_else(|| b.clone()));
+        let repo_name = c.github.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| c.name.clone());
+        for wt in worktrees {
+            if let Some(f) = files.remove(&wt.path) {
+                if let Some(gitdir) = f.gitdir {
+                    gitdir_to_lane.insert(gitdir, wt.path.clone());
+                }
+                if let Some(gi) = f.ignore {
+                    ignores.insert(wt.path.clone(), gi);
+                }
+            }
+            lane_base.insert(wt.path.clone(), base.clone());
+            lane_checkout.insert(wt.path.clone(), c.root.clone());
+            seeds.push(LaneSeed {
+                callsign: repos::callsign(c, &wt.path, wt.branch.as_deref(), &h),
+                origin: repos::origin(c, &wt.path, &h),
+                path: wt.path,
+                project: project.clone(),
+                repo: repo_name.clone(),
+                repo_slug: c.slug(),
+                head_owners: c.github_owners.clone(),
+                branch: wt.branch,
+                head: wt.head,
+                default_branch: default_name.clone(),
+                elsewhere: false,
+                chats: false,
+                starts_chats: false,
+                exact: false,
+            });
+        }
+    }
+    for p in &input.projects {
+        for f in &p.folders {
+            let path = expand(f);
+            if path.is_dir() && !seeds.iter().any(|s| s.path == path) {
+                let name = file_name(&path);
+                seeds.push(folder_seed(path, &p.name, &name, false));
+            }
+        }
+    }
+    // Elsewhere: every folder a session ran in outside your projects.
+    let found = |p: &Path| {
+        if !p.is_dir() {
+            return Found::Gone;
+        }
+        match located.get(p) {
+            Some(Some((wt, _))) => Found::Repo(wt.clone()),
+            Some(None) => Found::Plain,
+            // Held: looked at again once it lands.
+            None => Found::Held,
+        }
+    };
+    let strays = stray_seeds(&seeds, &input.cwds, &input.chats, &input.own_chats, &h, found);
+    seeds.extend(strays);
+
+    RepoScan {
+        codealong_sources,
+        checkouts,
+        seeds,
+        gitdir_to_lane,
+        lane_base,
+        lane_checkout,
+        ignores,
+        held_worktrees,
+        default_branches,
+        loaded: t.elapsed(),
+    }
+}
+
 impl Engine {
+    /// Whether any session ran in a folder no current lane covers yet (excluding folders whose
+    /// read is already held by macOS, which will trigger a rescan when it lands).
+    fn has_unplaced_sessions(&self) -> bool {
+        let chats = chat_roots();
+        let index = board::SeedIndex::new(&self.seeds);
+        self.session_cwds().into_iter().any(|cwd| {
+            let p = Path::new(&cwd);
+            index.best(p).is_none() && (chat_root(&chats, p).is_some() || (!self.reads.folders.is_out(p) && p.is_dir()))
+        })
+    }
+
     /// A new session may have started somewhere no lane covers yet: a chat, or a folder or repo
     /// outside your projects. Its folder is only looked up here, as reading it could wait on a
     /// privacy prompt; one whose read is held is looked at again once it lands. The repos are
     /// read again when one has.
     pub(super) fn place_sessions(&mut self) {
-        let unplaced = || {
-            let chats = chat_roots();
-            let index = board::SeedIndex::new(&self.seeds);
-            self.session_cwds().into_iter().any(|cwd| {
-                let p = Path::new(&cwd);
-                index.best(p).is_none() && (chat_root(&chats, p).is_some() || (!self.reads.folders.is_out(p) && p.is_dir()))
-            })
-        };
-        if unplaced() {
-            self.rescan_repos();
+        if self.has_unplaced_sessions() {
+            if let Some(id) = self.reposcan.request(AfterScan::default(), false) {
+                self.start_rescan(id);
+            }
         }
     }
 
-    /// The checkouts and their worktrees, as seeds for lanes. Files in folders the scan doesn't
-    /// own are read through `self.reads`: one macOS holds for a privacy prompt leaves out only
-    /// its own repo or session folder, or shows its worktree as `git worktree list` gives it, and
-    /// is filled in once the read lands.
-    pub(super) fn load_repos(&mut self) {
-        let h = home();
-        let roots: Vec<PathBuf> = self.cfg.scan.iter().map(|s| expand(s)).collect();
-        let mut walked = self.reads.roots.read(roots.clone(), ROOT_WAIT);
-        let mut found: Vec<Checkout> = roots.iter().filter_map(|r| walked.remove(r)).flatten().collect();
-        found.sort_by(|a, b| a.root.cmp(&b.root));
-        found.dedup_by(|a, b| a.root == b.root);
-        // Codealong's own source among them, in a project or not (improve.rs): one small file
-        // looked for per checkout, each scan, so a clone whose files land after its `.git` is
-        // found on the next.
-        self.codealong_sources = found.iter().filter(|c| crate::improve_model::is_source(&c.root)).map(|c| (c.root.clone(), c.identity.clone())).collect();
-        let known: HashSet<PathBuf> = found.iter().map(|c| c.root.clone()).collect();
-        let cwds = self.session_cwds();
-        let chats = chat_roots();
-        // A chat's folder is never one of your repos, and the Codex app keeps its chats in
-        // Documents, where a read can wait on a privacy prompt: they aren't looked up.
-        let located = self.reads.folders.read(cwds.iter().map(PathBuf::from).filter(|p| chat_root(&chats, p).is_none()), HELD_WAIT);
-        let extra: BTreeSet<PathBuf> = located.values().flatten().map(|(_, main)| main.clone()).filter(|main| !known.contains(main)).collect();
-        let mut loaded = self.reads.checkouts.read(extra.iter().cloned(), HELD_WAIT);
-        found.extend(extra.iter().filter_map(|r| loaded.remove(r).flatten()));
-
-        self.checkouts.clear();
-        for c in found {
-            let Some(identity) = c.identity.clone() else { continue };
-            // A project that lists the repo's folder has it, before one its remote matches: a
-            // folder added for a new project stays there once its repo has a remote.
-            let listed = config::project_with_folder(&self.cfg.projects, &c.root);
-            if let Some(p) = listed.or_else(|| self.cfg.projects.iter().find(|p| p.repos.iter().any(|pat| repos::matches(&identity, pat)))) {
-                self.checkouts.push((p.name.clone(), c));
-            }
+    fn repo_scan_input(&self) -> RepoScanInput {
+        RepoScanInput {
+            home: home(),
+            scan: self.cfg.scan.clone(),
+            projects: self.cfg.projects.clone(),
+            cwds: self.session_cwds(),
+            chats: chat_roots(),
+            own_chats: config::chats_dir(),
+            known_bases: self.default_branch.clone(),
+            reads: self.reads.clone(),
         }
+    }
 
-        let mut seeds = Vec::new();
-        self.gitdir_to_lane.clear();
-        self.lane_base.clear();
-        self.lane_checkout.clear();
-        // `git worktree list` and the default branch for every checkout, in parallel.
-        let known_bases = self.default_branch.clone();
-        let listed: HashMap<PathBuf, (Vec<repos::Worktree>, Option<String>)> = parallel_map(
-            self.checkouts.iter().map(|(_, c)| c.clone()).collect(),
-            |c| {
-                let base = known_bases.get(&c.root).cloned().unwrap_or_else(|| repos::default_branch(&c));
-                Some((c.root.clone(), (repos::list_worktrees(&c), base)))
-            },
-        )
-        .into_iter()
-        .collect();
-        // Each worktree's `.git` file and `.gitignore`. One whose files are held shows as `git
-        // worktree list` gives it (git only looks its path up) and gets git once they land.
-        let paths: Vec<PathBuf> = listed.values().flat_map(|(wts, _)| wts.iter().map(|w| w.path.clone())).collect();
-        let mut files = self.reads.worktrees.read(paths.iter().cloned(), HELD_WAIT);
-        self.held_worktrees = paths.into_iter().filter(|p| !files.contains_key(p)).collect();
-        self.ignores.clear();
-        for (project, c) in &self.checkouts {
-            let Some((worktrees, base)) = listed.get(&c.root).cloned() else { continue };
-            self.default_branch.insert(c.root.clone(), base.clone());
-            let default_name = base.as_ref().map(|b| b.split_once('/').map(|(_, n)| n.to_string()).unwrap_or_else(|| b.clone()));
-            let repo_name = c.github.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| c.name.clone());
-            for wt in worktrees {
-                if let Some(f) = files.remove(&wt.path) {
-                    if let Some(gitdir) = f.gitdir {
-                        self.gitdir_to_lane.insert(gitdir, wt.path.clone());
-                    }
-                    if let Some(gi) = f.ignore {
-                        self.ignores.insert(wt.path.clone(), gi);
-                    }
-                }
-                self.lane_base.insert(wt.path.clone(), base.clone());
-                self.lane_checkout.insert(wt.path.clone(), c.root.clone());
-                seeds.push(LaneSeed {
-                    callsign: repos::callsign(c, &wt.path, wt.branch.as_deref(), &h),
-                    origin: repos::origin(c, &wt.path, &h),
-                    path: wt.path,
-                    project: project.clone(),
-                    repo: repo_name.clone(),
-                    repo_slug: c.slug(),
-                    head_owners: c.github_owners.clone(),
-                    branch: wt.branch,
-                    head: wt.head,
-                    default_branch: default_name.clone(),
-                    elsewhere: false,
-                    chats: false,
-                    starts_chats: false,
-                    exact: false,
-                });
-            }
+    /// Applies the results of a repo scan to the engine's state.
+    fn apply_repos(&mut self, scan: RepoScan) {
+        self.codealong_sources = scan.codealong_sources;
+        self.checkouts = scan.checkouts;
+        self.gitdir_to_lane = scan.gitdir_to_lane;
+        self.lane_base = scan.lane_base;
+        self.lane_checkout = scan.lane_checkout;
+        self.ignores = scan.ignores;
+        self.held_worktrees = scan.held_worktrees;
+        for (root, base) in scan.default_branches {
+            self.default_branch.insert(root, base);
         }
-        for p in &self.cfg.projects {
-            for f in &p.folders {
-                let path = expand(f);
-                if path.is_dir() && !seeds.iter().any(|s| s.path == path) {
-                    let name = file_name(&path);
-                    seeds.push(folder_seed(path, &p.name, &name, false));
-                }
-            }
-        }
-        // Elsewhere: every folder a session ran in outside your projects.
-        let found = |p: &Path| {
-            if !p.is_dir() {
-                return Found::Gone;
-            }
-            match located.get(p) {
-                Some(Some((wt, _))) => Found::Repo(wt.clone()),
-                Some(None) => Found::Plain,
-                // Held: looked at again once it lands.
-                None => Found::Held,
-            }
-        };
-        let strays = stray_seeds(&seeds, &cwds, &chats, &config::chats_dir(), &h, found);
-        seeds.extend(strays);
-
-        let live: HashSet<&PathBuf> = seeds.iter().map(|s| &s.path).collect();
+        let live: HashSet<&PathBuf> = scan.seeds.iter().map(|s| &s.path).collect();
         self.git.retain(|p, _| live.contains(p));
         self.drops.retain(|p| live.contains(p));
-        self.seeds = seeds;
+        self.seeds = scan.seeds;
         if let Some(w) = &self.servers {
             w.set_roots(self.server_roots());
         }
@@ -197,6 +394,14 @@ impl Engine {
             self.github.ask_names(&self.seeds, Instant::now());
         }
         self.refresh_org_avatars();
+    }
+
+    /// The checkouts and their worktrees, as seeds for lanes, read synchronously on this thread.
+    /// Used at startup (`full_scan`) and in one-pass snapshots (`pass.rs`), before the event loop
+    /// is running.
+    pub(super) fn load_repos(&mut self) {
+        let scan = read_repos(self.repo_scan_input());
+        self.apply_repos(scan);
     }
 
     /// The worktrees whose servers are looked for: those in projects. A folder outside them can
@@ -214,23 +419,69 @@ impl Engine {
         self.lane_base.get(path).cloned().flatten()
     }
 
-    /// Reads the repos again: worktrees came or went, a session started where no lane covers,
-    /// or reads macOS held landed. Git runs in the worktrees that are new or readable now.
+    /// Starts a background repo scan off the engine's thread; its result lands as `Msg::Repos`.
+    fn start_rescan(&mut self, id: u64) {
+        let input = self.repo_scan_input();
+        let tx = self.tx.clone();
+        let work = move || {
+            let scan = read_repos(input);
+            perf::took(|| format!("rescan repos, off the engine's thread ({} worktrees),", scan.seeds.len()), scan.loaded);
+            Box::new(scan)
+        };
+        throttle::background("codealong-repos", work, move |scan| {
+            let _ = tx.send(Msg::Repos(id, scan));
+        });
+    }
+
+    /// Reads the repos again off the engine's thread: worktrees came or went, a session started
+    /// where no lane covers, or reads macOS held landed. If a scan is already out, one more runs
+    /// once it lands rather than piling up.
     pub(super) fn rescan_repos(&mut self) {
-        let t = Instant::now();
-        let before: HashSet<PathBuf> = self.git_targets().into_iter().collect();
-        self.load_repos();
-        let loaded = t.elapsed();
-        let added: Vec<PathBuf> = self.git_targets().into_iter().filter(|p| !before.contains(p)).collect();
-        for p in added {
-            self.queue_git(p);
+        self.rescan_repos_with(AfterScan::default());
+    }
+
+    /// `rescan_repos`, with extra follow-up work once the scan lands (e.g. polling GitHub after a
+    /// config reload or a clone).
+    pub(super) fn rescan_repos_with(&mut self, after: AfterScan) {
+        if let Some(id) = self.reposcan.request(after, true) {
+            self.start_rescan(id);
         }
-        let w = Instant::now();
-        self.watch();
-        let watched = w.elapsed();
-        self.refresh_visitors(false);
-        self.mark_dirty("rescan repos");
-        perf::took(|| format!("rescan repos ({} worktrees, loading {} ms, watching {} ms), in all", self.seeds.len(), loaded.as_millis(), watched.as_millis()), t.elapsed());
+    }
+
+    /// Applies a completed background repo scan (`Msg::Repos`) on the engine's thread: updates
+    /// seeds and maps, queues git for new (or all) worktrees, updates the watcher and visitors,
+    /// and starts a queued follow-up scan if another request arrived while this one was out.
+    pub(super) fn on_repos(&mut self, id: u64, scan: Option<Box<RepoScan>>) {
+        let apply = self.reposcan.finish(id, scan.is_some());
+        if let (Some(after), Some(scan)) = (apply, scan) {
+            let t = Instant::now();
+            let before: HashSet<PathBuf> = self.git_targets().into_iter().collect();
+            self.apply_repos(*scan);
+            if after.git_all {
+                self.queue_git_all();
+            } else {
+                let added: Vec<PathBuf> = self.git_targets().into_iter().filter(|p| !before.contains(p)).collect();
+                for p in added {
+                    self.queue_git(p);
+                }
+            }
+            if after.github_poll {
+                self.github.poll(&self.seeds, true, Now::real());
+            }
+            if after.github_changed {
+                self.github.on_changed(&self.seeds, Now::real());
+            }
+            let w = Instant::now();
+            self.watch();
+            let watched = w.elapsed();
+            self.search_visitors(false, after.visitors_again);
+            self.mark_dirty("rescan repos");
+            perf::took(|| format!("rescan repos ({} worktrees, watching {} ms), on engine", self.seeds.len(), watched.as_millis()), t.elapsed());
+        }
+        let still_unplaced = self.reposcan.needs_unplaced_check() && self.has_unplaced_sessions();
+        if let Some(next_id) = self.reposcan.take_next(still_unplaced) {
+            self.start_rescan(next_id);
+        }
     }
 }
 
@@ -501,6 +752,303 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         };
         assert!(has_git(&filled, &path("plain")) && !has_git(&filled, &path("stuck")));
+        std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn repo_scanner_coalesces_requests_and_recovers_after_failure() {
+        use super::*;
+        let mut s = RepoScanner::default();
+        assert!(!s.is_inflight());
+        assert_eq!(s.request(AfterScan::default(), true), Some(1));
+        assert!(s.is_inflight());
+        // Multiple requests while a scan is out collapse into one follow-up scan.
+        assert_eq!(s.request(AfterScan::default(), true), None);
+        assert_eq!(s.request(AfterScan::default(), true), None);
+        // A mismatched id is ignored and leaves the in-flight scan alone.
+        assert_eq!(s.finish(99, true), None);
+        assert!(s.is_inflight());
+        assert_eq!(s.take_next(true), None);
+
+        assert_eq!(s.finish(1, true), Some(AfterScan::default()));
+        assert!(!s.is_inflight());
+        assert_eq!(s.take_next(false), Some(2));
+        assert!(s.is_inflight());
+
+        // A scan that panicked or couldn't start still clears `inflight` so future scans run.
+        assert_eq!(s.finish(2, false), None);
+        assert!(!s.is_inflight());
+        assert_eq!(s.take_next(true), None);
+        assert_eq!(s.request(AfterScan::default(), true), Some(3));
+    }
+
+    #[test]
+    fn repo_scanner_discards_stale_scan_on_config_reload_and_preserves_follow_ups() {
+        use super::*;
+        let mut s = RepoScanner::default();
+        assert_eq!(s.request(AfterScan { github_changed: true, ..AfterScan::default() }, true), Some(1));
+        assert_eq!(
+            s.request(AfterScan { git_all: true, github_poll: true, discard_inflight: true, ..AfterScan::default() }, true),
+            None
+        );
+        // Scan 1 ran against the old config, so its results are discarded while its follow-up is
+        // carried into the fresh scan.
+        assert_eq!(s.finish(1, true), None);
+        assert_eq!(s.take_next(false), Some(2));
+        assert_eq!(
+            s.finish(2, true),
+            Some(AfterScan { git_all: true, github_poll: true, github_changed: true, visitors_again: false, discard_inflight: false })
+        );
+        assert_eq!(s.take_next(true), None);
+    }
+
+    #[test]
+    fn repo_scanner_skips_placement_followup_when_landing_scan_placed_all_sessions() {
+        use super::*;
+        let mut s = RepoScanner::default();
+        assert_eq!(s.request(AfterScan::default(), true), Some(1));
+        assert_eq!(s.request(AfterScan::default(), false), None);
+        assert_eq!(s.finish(1, true), Some(AfterScan::default()));
+        assert!(s.needs_unplaced_check());
+        assert_eq!(s.take_next(false), None, "no redundant rescan when the landing scan placed every session");
+
+        assert_eq!(s.request(AfterScan::default(), true), Some(2));
+        assert_eq!(s.request(AfterScan::default(), false), None);
+        assert_eq!(s.finish(2, true), Some(AfterScan::default()));
+        assert!(s.needs_unplaced_check());
+        assert_eq!(s.take_next(true), Some(3), "follow-up runs when sessions are still unplaced");
+    }
+
+    /// A runtime repo rescan reads off the engine's thread: while its reads block on a channel,
+    /// the engine thread keeps answering other messages; requests arriving while it's out collapse
+    /// into one follow-up scan after it lands; and the resulting seeds, maps and lanes match the
+    /// synchronous scan's for the same inputs (with made-up reads and no real git).
+    #[test]
+    fn rescan_runs_off_the_engine_thread_and_matches_sync_scan() {
+        use super::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-async-reposcan-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let home = dunce::canonicalize(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::reposcan::tests::rescan_runs_off_the_engine_thread_and_matches_sync_scan", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), PathBuf::from(own), "never the real home folder");
+        // Fails rather than hangs if the engine thread ever blocks on the rescan's reads.
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(60));
+            eprintln!("The engine thread blocked on a repo rescan.");
+            std::process::exit(1);
+        });
+
+        struct StaticCwds(Arc<Mutex<Vec<String>>>);
+        impl harness::Reader for StaticCwds {
+            fn harness(&self) -> Harness {
+                Harness::Codex
+            }
+            fn scan(&mut self, _: &[AccountCfg], _: &harness::Look) {}
+            fn watch(&self, _: &AccountCfg) -> Vec<(PathBuf, bool)> {
+                vec![]
+            }
+            fn owns(&self, _: &AccountCfg, _: &Path) -> bool {
+                false
+            }
+            fn apply(&mut self, _: &AccountCfg, _: &[PathBuf], _: &harness::Look) -> harness::Applied {
+                harness::Applied::default()
+            }
+            fn sessions(&self, _: &AccountCfg, _: &harness::Look) -> Vec<Session> {
+                vec![]
+            }
+            fn cwds(&self) -> Vec<String> {
+                self.0.lock().unwrap().clone()
+            }
+        }
+
+        let projects = home().join("projects");
+        let main = projects.join("repo");
+        let linked = projects.join("repo-feat");
+        let gitdir = main.join(".git/worktrees/repo-feat");
+        let docs = home().join("docs");
+        let stray = home().join("scratch");
+        let late_stray = home().join("scratch-late");
+        for d in [&main, &linked, &gitdir, &docs, &stray, &late_stray] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let cfg = Config {
+            scan: vec!["~/projects".into()],
+            projects: vec![config::ProjectCfg {
+                name: "Team".into(),
+                repos: vec!["example.com/team/*".into()],
+                folders: vec!["~/docs".into()],
+                chrome_profile: None,
+                default: None,
+                decisions: None,
+                routing_prompt: None,
+            }],
+            ..Config::default()
+        };
+        config::write(&cfg).unwrap();
+
+        let checkout = Checkout {
+            root: main.clone(),
+            git_dir: main.join(".git"),
+            name: "repo".into(),
+            identity: Some("example.com/team/repo".into()),
+            github: None,
+            github_owners: vec![],
+        };
+        let make_reads = |gate: Option<(Sender<()>, Receiver<()>, Arc<AtomicUsize>)>| {
+            let projects_root = projects.clone();
+            let c_root = checkout.clone();
+            let gate = gate.map(|(entered, release, calls)| (Mutex::new(Some(entered)), Mutex::new(Some(release)), calls));
+            let linked_wt = linked.clone();
+            let linked_gitdir = gitdir.clone();
+            let main_wt = main.clone();
+            let linked_for_list = linked.clone();
+            RepoReads {
+                roots: Held::new(
+                    "scan root",
+                    move |p: &Path| {
+                        if let Some((entered, release, calls)) = &gate {
+                            let n = calls.fetch_add(1, Ordering::SeqCst);
+                            if n == 0 {
+                                if let Some(tx) = entered.lock().unwrap().take() {
+                                    let _ = tx.send(());
+                                }
+                                if let Some(rx) = release.lock().unwrap().take() {
+                                    let _ = rx.recv();
+                                }
+                            }
+                        }
+                        if p == projects_root { vec![c_root.clone()] } else { vec![] }
+                    },
+                    || {},
+                ),
+                folders: Held::new("session folder", |_| None, || {}),
+                checkouts: Held::new("checkout", |_| None, || {}),
+                worktrees: Held::new(
+                    "worktree",
+                    move |p: &Path| WorktreeFiles {
+                        gitdir: (p == linked_wt).then(|| linked_gitdir.clone()),
+                        ignore: None,
+                    },
+                    || {},
+                ),
+                list_worktrees: Arc::new(move |_| {
+                    vec![
+                        repos::Worktree { path: main_wt.clone(), head: Some("1111111".into()), branch: Some("main".into()) },
+                        repos::Worktree { path: linked_for_list.clone(), head: Some("2222222".into()), branch: Some("feat".into()) },
+                    ]
+                }),
+                default_branch: Arc::new(|_| Some("origin/main".into())),
+            }
+        };
+
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let scan_calls = Arc::new(AtomicUsize::new(0));
+        let boards: Arc<Mutex<Vec<Board>>> = Arc::default();
+        let emitted = boards.clone();
+        let (tx, rx) = channel();
+        let cwds = Arc::new(Mutex::new(vec![stray.to_string_lossy().into_owned()]));
+        let mut engine_b = Engine::new(Box::new(move |b: &Arc<Board>| emitted.lock().unwrap().push((**b).clone())), tx.clone(), Arc::default());
+        engine_b.cfg = cfg.clone();
+        engine_b.loading = false;
+        engine_b.readers = vec![Box::new(StaticCwds(cwds.clone()))];
+        engine_b.reads = make_reads(Some((entered_tx, release_rx, scan_calls.clone())));
+
+        // Start one rescan and queue two more while it's out: the extra two collapse into one.
+        engine_b.rescan_repos();
+        engine_b.rescan_repos();
+        engine_b.rescan_repos();
+        std::thread::spawn(move || engine_b.run(&rx));
+
+        entered_rx.recv_timeout(Duration::from_secs(30)).expect("background rescan entered its reads");
+        assert_eq!(scan_calls.load(Ordering::SeqCst), 1, "only one rescan runs at a time");
+
+        // While the rescan's reads are blocked, the engine thread keeps handling other messages.
+        let (reply_tx, reply_rx) = channel();
+        tx.send(Msg::Suggested(reply_tx)).unwrap();
+        reply_rx.recv_timeout(Duration::from_secs(30)).expect("engine handled Msg::Suggested while rescan was blocked");
+
+        // A new session folder arrives while the first rescan is out; the coalesced follow-up
+        // scan will pick it up once the first scan lands.
+        cwds.lock().unwrap().push(late_stray.to_string_lossy().into_owned());
+        release_tx.send(()).unwrap();
+
+        let until = Instant::now() + Duration::from_secs(30);
+        let late_str = late_stray.to_string_lossy().into_owned();
+        let async_board = loop {
+            if let Some(b) = boards.lock().unwrap().iter().rev().find(|b| b.lanes.iter().any(|l| l.path == late_str)) {
+                break b.clone();
+            }
+            assert!(Instant::now() < until, "follow-up rescan never placed the late session folder");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        // Round-trip once more so any spurious extra scan would have started before we assert.
+        let (reply_tx, reply_rx) = channel();
+        tx.send(Msg::Suggested(reply_tx)).unwrap();
+        reply_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+
+        assert_eq!(scan_calls.load(Ordering::SeqCst), 2, "initial scan plus one coalesced follow-up");
+
+        // Compare against a synchronous `load_repos` on the exact same inputs.
+        let (sync_tx, _sync_rx) = channel();
+        let mut engine_a = Engine::new(Box::new(|_| {}), sync_tx, Arc::default());
+        engine_a.cfg = cfg.clone();
+        engine_a.loading = false;
+        engine_a.readers = vec![Box::new(StaticCwds(cwds.clone()))];
+        engine_a.reads = make_reads(None);
+        engine_a.load_repos();
+
+        let lane_key = |l: &Lane| (l.id.clone(), l.path.clone(), l.project.clone(), l.repo.clone(), l.callsign.clone(), l.origin, l.branch.clone(), l.hidden);
+        let lanes_a: Vec<_> = engine_a.compose().lanes.iter().map(lane_key).collect();
+        let lanes_b: Vec<_> = async_board.lanes.iter().map(lane_key).collect();
+        assert_eq!(lanes_b, lanes_a);
+
+        // Also check every internal map populated by `on_repos` matches `load_repos`.
+        let (async_tx, async_rx) = channel();
+        let mut engine_c = Engine::new(Box::new(|_| {}), async_tx, Arc::default());
+        engine_c.cfg = cfg;
+        engine_c.loading = false;
+        engine_c.readers = vec![Box::new(StaticCwds(cwds))];
+        engine_c.reads = make_reads(None);
+        engine_c.rescan_repos();
+        let (id, scan) = loop {
+            match async_rx.recv_timeout(Duration::from_secs(30)).expect("Msg::Repos arrived") {
+                Msg::Repos(id, scan) => break (id, scan),
+                _ => continue,
+            }
+        };
+        engine_c.on_repos(id, scan);
+        assert!(!engine_c.reposcan.is_inflight());
+
+        let seed_key = |s: &LaneSeed| {
+            (s.path.clone(), s.project.clone(), s.repo.clone(), s.callsign.clone(), s.origin, s.branch.clone(), s.head.clone(), s.default_branch.clone(), s.elsewhere, s.chats, s.starts_chats, s.exact)
+        };
+        let seeds_a: Vec<_> = engine_a.seeds.iter().map(seed_key).collect();
+        let seeds_c: Vec<_> = engine_c.seeds.iter().map(seed_key).collect();
+        assert_eq!(seeds_c, seeds_a);
+        assert_eq!(engine_c.checkouts.iter().map(|(p, c)| (p.clone(), c.root.clone())).collect::<Vec<_>>(), engine_a.checkouts.iter().map(|(p, c)| (p.clone(), c.root.clone())).collect::<Vec<_>>());
+        assert_eq!(engine_c.gitdir_to_lane, engine_a.gitdir_to_lane);
+        assert_eq!(engine_c.lane_base, engine_a.lane_base);
+        assert_eq!(engine_c.lane_checkout, engine_a.lane_checkout);
+        assert_eq!(engine_c.default_branch, engine_a.default_branch);
+        assert_eq!(engine_c.held_worktrees, engine_a.held_worktrees);
+
         std::fs::write(home().join("ran"), "").unwrap();
     }
 }
