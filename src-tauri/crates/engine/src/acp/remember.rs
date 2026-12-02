@@ -181,8 +181,9 @@ mod tests {
         let account = "shared-acct";
         let claude_key = key_of(Harness::Claude, account, "s1");
         let codex_key = key_of(Harness::Codex, account, "s1");
-        remember_in(&path, Remembered::new(Harness::Claude, account.into(), "s1".into(), "/old-claude".into())).unwrap();
+        // Store Codex first and target Claude second so ignoring `harness` would hit Codex.
         remember_in(&path, Remembered::new(Harness::Codex, account.into(), "s1".into(), "/old-codex".into())).unwrap();
+        remember_in(&path, Remembered::new(Harness::Claude, account.into(), "s1".into(), "/old-claude".into())).unwrap();
 
         state().sessions.insert(
             claude_key.clone(),
@@ -191,14 +192,14 @@ mod tests {
         // Updates only Claude's entry using its live in-memory cwd.
         note_cwd(&claude_key);
         let saved: Vec<Remembered> = store::read_or_default(&path);
-        assert_eq!(saved[0].cwd, "/new-claude");
-        assert_eq!(saved[1].cwd, "/old-codex");
+        assert_eq!(saved[0].cwd, "/old-codex");
+        assert_eq!(saved[1].cwd, "/new-claude");
 
-        // Re-running when Claude already matches must not skip to Codex's entry.
+        // Re-running when Claude already matches must not touch Codex's entry.
         note_cwd(&claude_key);
         let saved: Vec<Remembered> = store::read_or_default(&path);
-        assert_eq!(saved[0].cwd, "/new-claude");
-        assert_eq!(saved[1].cwd, "/old-codex");
+        assert_eq!(saved[0].cwd, "/old-codex");
+        assert_eq!(saved[1].cwd, "/new-claude");
         assert_ne!(claude_key, codex_key);
 
         state().sessions.remove(&claude_key);
