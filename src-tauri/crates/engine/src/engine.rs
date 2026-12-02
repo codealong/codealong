@@ -882,9 +882,8 @@ impl Engine {
             self.github.poll(&self.seeds, true, Now::real());
             self.watch();
         } else {
-            // Watch the updated account folders right away; the new repos are watched once the
-            // off-thread repo scan lands (`on_repos`).
-            self.watch();
+            // Keep the current watcher through the off-thread scan; `on_repos` updates it once
+            // with both the new accounts and the new repos when the scan lands.
             self.rescan_repos_with(AfterScan { git_all: true, github_poll: true, visitors_again, discard_inflight: true, ..AfterScan::default() });
         }
         self.mark_dirty("config");
@@ -1577,6 +1576,7 @@ impl Engine {
         if !self.reads.out_for(HELD_WARN_AFTER).is_empty() {
             self.mark_dirty("reads held");
         }
+        self.retry_reposcan();
         // A run whose command stopped waiting on it is no longer shown on its session, nor a run
         // of yours whose session was told what it printed, or that couldn't be.
         if crate::terminal::forget_unwaited(now_ms()) | crate::terminal::forget_told(now_ms()) {
