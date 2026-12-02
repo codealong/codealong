@@ -11,7 +11,7 @@
 //! text it's asked to check (cli/setup.rs). A new setting is read through `current()`.
 //! Codealong writes the file only from here: a setting changed in place goes through `update`,
 //! under the file's lock, which reads the text as it is then; Settings' config.toml tab saves
-//! the text as it was typed (`save_text`), whatever the file has become meanwhile.
+//! the text as it was typed (`save_text_with`), whatever the file has become meanwhile.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -280,7 +280,7 @@ impl EmblemKind {
 /// The account that draws emblems: `[emblems] account` while it can, else the first that can.
 /// None when none can, which the engine says in a notice: a save isn't refused over it, so an
 /// account can be turned off or removed without changing emblems first. Callers pass `can_draw`
-/// so `config` stays strictly below `harness`; most callers use `harness::drawing_account`.
+/// so `config` has no direct `crate::harness` dependency; most callers use `harness::drawing_account`.
 pub fn drawing_account_with<'a>(cfg: &'a Config, can_draw: impl Fn(&AccountCfg) -> bool) -> Option<&'a AccountCfg> {
     let draws = |a: &&AccountCfg| !a.disabled && can_draw(a);
     let named = cfg.emblems.account.trim();
@@ -601,7 +601,7 @@ pub struct DebugCfg {
 }
 
 mod sessions;
-pub use sessions::save_show_started;
+pub use sessions::save_show_started_with;
 
 /// Keyboard shortcuts that work whichever app is in front. An empty one is off.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
@@ -1119,10 +1119,11 @@ fn view_of(text: &str, path: &str) -> ConfigView {
     ConfigView { config, text: text.to_string(), path: path.to_string(), error, terminals: terminal_profiles(), editors: editor_profiles(), browsers: crate::chrome::browser_profiles(), chrome_profiles: crate::chrome::all_profiles(preferred), review_prompt: crate::autoreview::INSTRUCTIONS.to_string(), sounds: crate::sounds::names(), default_shortcuts: ShortcutsCfg::default(), tmux_installed: crate::launch::tmux_installed(), holds_sessions: crate::launch::profiles().filter(|(_, t)| t.holds_sessions()).map(|(id, _)| id.to_string()).collect(), aside_installed: crate::aside::is_installed(), aside_profiles: crate::aside::profiles() }
 }
 
-/// The settings in `text`, or why it can't be saved.
-pub fn parse(text: &str) -> Result<Config> {
+/// The settings in `text`, or why it can't be saved. Callers pass `efforts_of` so `config` has
+/// no direct `crate::harness` dependency; most callers use `harness::parse_config`.
+pub fn parse_with(text: &str, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> Result<Config> {
     let cfg: Config = from_text(text).map_err(|e| anyhow!("{}", e.to_string().trim()))?;
-    check(&cfg).map_err(anyhow::Error::msg)?;
+    check_with(&cfg, efforts_of).map_err(anyhow::Error::msg)?;
     Ok(cfg)
 }
 
@@ -1154,6 +1155,14 @@ pub fn suggest_projects(owners: &BTreeMap<String, usize>, display_name: impl Fn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check(cfg: &Config) -> std::result::Result<(), String> {
+        crate::harness::check_config(cfg)
+    }
+
+    fn parse(text: &str) -> Result<Config> {
+        crate::harness::parse_config(text)
+    }
 
     #[test]
     fn provider_flag_protection_defaults_on_and_round_trips() {
@@ -2460,6 +2469,30 @@ mod tests {
         let out = with_config(&render(&cfg), &unset).unwrap();
         assert!(!out.contains("buffer ="), "{out}");
         assert_eq!(parse(&out).unwrap(), unset);
+    }
+
+    #[test]
+    fn check_routing_with_validates_efforts_against_injected_levels() {
+        const LEVELS: &[(&str, &str)] = &[("low", "Low"), ("high", "High")];
+        let efforts_of = |a: &AccountCfg| if a.harness == "claude" { LEVELS } else { &[] };
+        let with_member = |account: &str, effort: &str| {
+            let mut cfg = full();
+            cfg.routing.groups = vec![RoutingGroupCfg {
+                name: "team".into(),
+                members: vec![GroupMemberCfg { account: account.into(), model: String::new(), effort: effort.into() }],
+                ..RoutingGroupCfg::default()
+            }];
+            cfg
+        };
+        assert_eq!(check_routing_with(&with_member("claude", "high"), efforts_of), Ok(()));
+        assert_eq!(
+            check_routing_with(&with_member("claude", "max"), efforts_of).unwrap_err(),
+            "Routing group team's effort for claude is \"max\"; claude takes low, high.",
+        );
+        assert_eq!(
+            check_routing_with(&with_member("codex", "high"), efforts_of).unwrap_err(),
+            "Routing group team's effort for codex is \"high\", but codex takes no effort level.",
+        );
     }
 
     /// A project's `default` is the group Auto starts from there, over `[routing] auto`; it's

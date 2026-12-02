@@ -1643,7 +1643,27 @@ pub fn drawing_account(cfg: &Config) -> Option<&AccountCfg> {
     crate::config::drawing_account_with(cfg, |a| of(a).is_some_and(|h| h.draws()))
 }
 
-/// Harness callbacks supplied to `board::compose` so `board` stays strictly below `harness`.
+/// The effort levels `account`'s harness accepts, or empty when its harness is unknown or takes none.
+pub fn efforts_of(account: &AccountCfg) -> &'static [(&'static str, &'static str)] {
+    of(account).map_or(&[], Adapter::efforts)
+}
+
+/// Validates `[routing]` using each account's harness adapter for supported effort levels.
+pub fn check_routing(cfg: &Config) -> std::result::Result<(), String> {
+    crate::config::check_routing_with(cfg, efforts_of)
+}
+
+/// Validates the whole config using each account's harness adapter for routing effort levels.
+pub fn check_config(cfg: &Config) -> std::result::Result<(), String> {
+    crate::config::check_with(cfg, efforts_of)
+}
+
+/// Parses and validates `config.toml` text using the harness adapters for routing effort levels.
+pub fn parse_config(text: &str) -> Result<Config> {
+    crate::config::parse_with(text, efforts_of)
+}
+
+/// Harness callbacks supplied to `board::compose_with` so it avoids direct `crate::harness` calls.
 pub fn board_hooks() -> crate::board::HarnessHooks {
     crate::board::HarnessHooks {
         scratch_owner,

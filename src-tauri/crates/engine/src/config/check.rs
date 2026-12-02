@@ -45,8 +45,9 @@ pub fn check_accounts(accounts: &[AccountCfg]) -> std::result::Result<(), String
     Ok(())
 }
 
-/// Why `[routing]` can't be saved, in words.
-pub fn check_routing(cfg: &Config) -> std::result::Result<(), String> {
+/// Why `[routing]` can't be saved, in words. Callers pass `efforts_of` so `config` has no
+/// direct `crate::harness` dependency; most callers use `harness::check_routing`.
+pub fn check_routing_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> std::result::Result<(), String> {
     let mut group_names = std::collections::HashSet::new();
     for g in &cfg.routing.groups {
         let name = g.name.trim();
@@ -87,7 +88,7 @@ pub fn check_routing(cfg: &Config) -> std::result::Result<(), String> {
                 return Err(format!("Routing group {name}'s model is {model:?}, which isn't a model name Codealong can start a session on."));
             }
             let effort = m.effort.trim();
-            let levels = cfg.accounts.iter().find(|a| a.name == acc).and_then(crate::harness::of).map(|h| h.efforts()).unwrap_or(&[]);
+            let levels = cfg.accounts.iter().find(|a| a.name == acc).map(&efforts_of).unwrap_or(&[]);
             if !effort.is_empty() && !levels.iter().any(|(id, _)| *id == effort) {
                 let takes = levels.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", ");
                 return Err(if takes.is_empty() {
@@ -168,10 +169,11 @@ pub fn check_projects(projects: &[ProjectCfg]) -> std::result::Result<(), String
     Ok(())
 }
 
-/// Why the whole config can't be saved, in words.
-pub fn check(cfg: &Config) -> std::result::Result<(), String> {
+/// Why the whole config can't be saved, in words. Callers pass `efforts_of` so `config` has no
+/// direct `crate::harness` dependency; most callers use `harness::check_config`.
+pub fn check_with(cfg: &Config, efforts_of: impl Fn(&AccountCfg) -> &'static [(&'static str, &'static str)]) -> std::result::Result<(), String> {
     check_accounts(&cfg.accounts)?;
-    check_routing(cfg)?;
+    check_routing_with(cfg, efforts_of)?;
     check_projects(&cfg.projects)?;
     check_repos(cfg)?;
     if cfg.scan.iter().any(|s| s.trim().is_empty()) {

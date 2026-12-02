@@ -400,7 +400,8 @@ fn urgency(s: Status) -> u8 {
 /// visits (a lane lists a visitor when it worked there). None once it's gone.
 pub use crate::model::home;
 
-/// Callbacks supplied by the harness layer so `board` stays strictly acyclic below `harness`.
+/// Callbacks supplied by the harness layer (`harness::board_hooks`) so `board::compose_with`
+/// avoids direct `crate::harness` calls.
 #[derive(Clone, Copy)]
 pub struct HarnessHooks {
     pub scratch_owner: fn(&Path) -> Option<(Harness, String)>,

@@ -698,15 +698,15 @@ impl Handle {
     /// Saves every setting to config.toml, in place. The watcher sees the change and reloads;
     /// the theme is published at once, as the theme buttons do.
     pub fn save_config(&self, cfg: &config::Config) -> Result<()> {
-        config::save(cfg)?;
+        config::save_with(cfg, crate::harness::efforts_of)?;
         let _ = self.tx.send(Msg::SetTheme(cfg.appearance.theme));
         Ok(())
     }
 
     /// Saves config.toml as typed in Settings, once it parses.
     pub fn save_config_text(&self, text: &str) -> Result<()> {
-        config::save_text(text)?;
-        if let Ok(cfg) = config::parse(text) {
+        config::save_text_with(text, crate::harness::efforts_of)?;
+        if let Ok(cfg) = crate::harness::parse_config(text) {
             let _ = self.tx.send(Msg::SetTheme(cfg.appearance.theme));
         }
         Ok(())
