@@ -203,4 +203,36 @@ describe('Reply model menu on Codealong-hosted sessions', () => {
     expect(host.querySelector('.ca-composer-note')?.textContent).toContain('Gemini 4 Carbon (High) now');
     unmount();
   });
+
+  it('shows a hosted stop-timeout note instead of telling you to open the session elsewhere', async () => {
+    engine.answer('session_cancel', () => 'Stopped.');
+    const s = fx.session({
+      key: 'claude:claude:s-stop',
+      title: 'Long turn',
+      harness: 'claude',
+      account: 'claude',
+      status: 'working',
+      live: true,
+      hosted: true,
+    });
+    const { host, unmount } = renderReply(s);
+    await settle();
+    await settle();
+
+    vi.useFakeTimers();
+    try {
+      const stopBtn = host.querySelector<HTMLButtonElement>('.ca-composer-send.is-stop');
+      expect(stopBtn).not.toBeNull();
+      act(() => stopBtn!.click());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8000);
+      });
+      const note = host.querySelector('.ca-composer-note');
+      expect(note?.textContent).toBe('Its agent hasn’t stopped yet. Give it a moment, or try Stop again.');
+      expect(note?.classList.contains('is-error')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      unmount();
+    }
+  });
 });

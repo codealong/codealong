@@ -42,6 +42,13 @@ export function boxAnswers(s: Session): boolean {
   return waitsOnYou(s) && (!s.hosted || needOf(s) === 'question');
 }
 
+/** What the box says when Stop was asked and the session still looks working after STOP_WAIT_MS.
+ *  A session Codealong runs has nowhere else to open it, and its adapter may still be waiting
+ *  for its underlying CLI to yield before force-cancelling. */
+export function stopTimedOutNote(s: Pick<Session, 'hosted'>): string {
+  return s.hosted ? 'Its agent hasn’t stopped yet. Give it a moment, or try Stop again.' : 'It still says it’s working. Open it to stop it there.';
+}
+
 /** Whether what goes `way` lands in the session's own box as if typed there, its terminal or a
  *  background job's, so a harness's command (`/model`) goes in as one (send.rs `Route::as_typed`).
  *  A message or an app hands the agent the words instead. */

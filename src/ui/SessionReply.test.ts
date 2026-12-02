@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as fx from '../testing/fixtures';
 import { setPlatform } from '../platform';
 import type { Question, Session } from '../types';
-import { bangSays, bangTitle, boxAnswers, boxPlace, remoteAnswerWhere, replyPlaceholder, takesReply, typesCommands } from './SessionReply';
+import { bangSays, bangTitle, boxAnswers, boxPlace, remoteAnswerWhere, replyPlaceholder, stopTimedOutNote, takesReply, typesCommands } from './SessionReply';
 import { boundedSet } from './replyWays';
 import { givenBack, stillOffered } from './QuestionList';
 
@@ -167,6 +167,13 @@ describe('remoteAnswerWhere', () => {
     expect(remoteAnswerWhere(session({ key: '@mini:codex:codex:t1', harness: 'codex', surface: 'app' }), 'Gordon’s Mac mini')).toBe('Answer in Codex on Gordon’s Mac mini');
     // Remote key even without a device name passed in.
     expect(remoteAnswerWhere(session({ key: '@mini:codex:codex:t1', harness: 'codex', surface: 'cli', terminal: undefined }))).toBe('Answer on its device');
+  });
+});
+
+describe('stopTimedOutNote', () => {
+  it('doesn’t tell you to open a session Codealong runs itself', () => {
+    expect(stopTimedOutNote(session({ hosted: true }))).toBe('Its agent hasn’t stopped yet. Give it a moment, or try Stop again.');
+    expect(stopTimedOutNote(session({ hosted: false }))).toBe('It still says it’s working. Open it to stop it there.');
   });
 });
 

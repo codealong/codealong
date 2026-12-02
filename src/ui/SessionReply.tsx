@@ -50,9 +50,9 @@ import { errorText } from '../report';
 import { bare, chordPressed, cmd, held, keysIn, platform, typed } from '../platform';
 import { useKeysAlways } from '../keysShown';
 import { Approval, type CallKeys } from './SessionApproval';
-import { bangSays, bangTitle, boxAnswers, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
+import { bangSays, bangTitle, boxAnswers, boxPlace, clearLanded, hint, land, peekLanded, replyPlaceholder, runsWhere, stopTimedOutNote, subscribeLanded, takesReply, typesCommands, useShellWay, useWay, type Note } from './replyWays';
 
-export { bangSays, bangTitle, boxAnswers, boxPlace, replyPlaceholder, takesReply, typesCommands, useShellWay, useWay } from './replyWays';
+export { bangSays, bangTitle, boxAnswers, boxPlace, replyPlaceholder, stopTimedOutNote, takesReply, typesCommands, useShellWay, useWay } from './replyWays';
 export { remoteAnswerWhere } from './SessionApproval';
 
 /** Nothing picked for a resume: it goes on where it went on last, on the account's own model. */
@@ -327,6 +327,7 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
   // A session whose turn is running can be stopped from here, where Codealong can reach it. The
   // button says Stopping until the turn ends, and says so if it hasn't a while later.
   const canStop = stoppable(s);
+  const hosted = !!s.hosted;
   const [stopping, setStopping] = useState(false);
   useEffect(() => {
     if (!stopping) return;
@@ -336,10 +337,10 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
     }
     const t = window.setTimeout(() => {
       setStopping(false);
-      setNote({ text: 'It still says it’s working. Open it to stop it there.', error: true });
+      setNote({ text: stopTimedOutNote({ hosted }), error: true });
     }, STOP_WAIT_MS);
     return () => window.clearTimeout(t);
-  }, [stopping, canStop]);
+  }, [stopping, canStop, hosted]);
   const stop = () => {
     if (stopping) return;
     setStopping(true);
