@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{client_capabilities, flush_queued, hear, note_turn, notify, package_stamp, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, Hosted, Permission, State, TurnMark, HANDING_OVER};
-use crate::model::Harness;
+use super::{client_capabilities, flush_queued, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, Hosted, Permission, State, TurnMark, HANDING_OVER};
+use crate::model::{Harness, QueuedMessage};
 use crate::os::procs::Fd;
 use crate::rpc;
 
@@ -49,7 +49,10 @@ struct HandedSession {
     #[serde(default)]
     note_seq: i64,
     permissions: Vec<Permission>,
-    queue: Vec<String>,
+    #[serde(deserialize_with = "super::queue::deserialize_queue")]
+    queue: Vec<QueuedMessage>,
+    #[serde(default)]
+    returned: Vec<QueuedMessage>,
     pending_model: Option<String>,
     pending_effort: Option<String>,
     text: String,
@@ -242,6 +245,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     note_seq: h.note_seq,
                     permissions: h.permissions.clone(),
                     queue: h.queue.clone(),
+                    returned: h.returned.clone(),
                     pending_model: h.pending_model.clone(),
                     pending_effort: h.pending_effort.clone(),
                     text: h.text.clone(),
@@ -341,6 +345,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         let mut to_flush = Vec::new();
         let mut to_sync_turn = Vec::new();
         let mut to_pause_turn = Vec::new();
+        let mut to_note_queue = Vec::new();
         {
             let mut st = state();
             st.agents.insert(h.account.clone(), ag.clone());
@@ -368,6 +373,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
                                 queue: s.queue,
+                                returned: s.returned,
                                 pending_model: s.pending_model,
                                 pending_effort: s.pending_effort,
                                 replaying: false,
@@ -393,6 +399,15 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         if suppressed {
                             to_pause_turn.push((s.key.clone(), s.since, now));
                         }
+                        let (queue, returned) = if suppressed {
+                            let mut returned = s.returned;
+                            if queue::return_from(&mut returned, s.queue).0 {
+                                to_note_queue.push(s.key.clone());
+                            }
+                            (Vec::new(), returned)
+                        } else {
+                            (s.queue, s.returned)
+                        };
                         st.sessions.insert(
                             s.key,
                             Hosted {
@@ -410,7 +425,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 last_update_at: s.since,
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: Vec::new(),
-                                queue: Vec::new(),
+                                queue,
+                                returned,
                                 pending_model: None,
                                 pending_effort: None,
                                 replaying: false,
@@ -449,6 +465,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             note_seq: s.note_seq.max(s.since),
                             permissions: s.permissions,
                             queue: s.queue,
+                            returned: s.returned,
                             pending_model: s.pending_model,
                             pending_effort: s.pending_effort,
                             replaying: false,
@@ -484,6 +501,9 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         }
         for (key, began, at) in to_pause_turn {
             note_turn(&key, began, TurnMark::Paused(at));
+        }
+        for key in to_note_queue {
+            note_queue(&key);
         }
         for (key, turn, req_id, rx, began) in to_resume {
             resume_turn(ag.clone(), key, turn, req_id, rx, began);
@@ -558,7 +578,7 @@ cat >/dev/null
             let mut st = state();
             let mut h = Hosted { account: account.into(), id: "s-handover".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() };
             let turn = super::super::begin(&mut h);
-            h.queue.push("follow up".into());
+            queue::enqueue(&mut h, "follow up".into());
             st.sessions.insert(key.clone(), h);
             turn
         };
@@ -594,7 +614,7 @@ cat >/dev/null
             assert!(h.running, "turn must still be running after take_over");
             assert_eq!(h.cut_off, None, "take_over must clear hosted.json cut_off");
             assert_eq!(h.permissions.len(), 1, "pending permission must survive take_over");
-            assert_eq!(h.queue, vec!["follow up"]);
+            assert_eq!(h.queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["follow up"]);
         }
 
         // Answer the permission request on the resumed server; both turns should complete cleanly.

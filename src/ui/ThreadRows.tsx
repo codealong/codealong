@@ -388,8 +388,11 @@ export const Said = memoRow(SaidView);
  *  laid out. A `memoRow` row, so the rest of the conversation rendering leaves it be. The call it's
  *  running before it writes anything shows on the working line instead (Working.tsx `RunningTool`),
  *  so its coming and going doesn't move the conversation. */
-function WritingView({ reply, active, now, label, who, head, onMenu, onShown }: { reply: LiveReply; active: boolean; now: number; label?: string; who: string; head?: number; onMenu?: (items: MenuSpec) => void; onShown: () => void }) {
-  const text = useSyncExternalStore(reply.subscribe, () => (active ? reply.get()?.text || null : null));
+function WritingView({ reply, active, recorded, now, label, who, head, onMenu, onShown }: { reply: LiveReply; active: boolean; recorded?: string | null; now: number; label?: string; who: string; head?: number; onMenu?: (items: MenuSpec) => void; onShown: () => void }) {
+  const text = useSyncExternalStore(reply.subscribe, () => {
+    const t = active ? reply.get()?.text : null;
+    return t && t.trim() !== recorded ? t : null;
+  });
   useLayoutEffect(() => onShown(), [text, onShown]);
   const item = useMemo<TranscriptItem | null>(() => (text ? { at: now, kind: 'agent', text, failed: false, cursor: 0, n: 0 } : null), [text, now]);
   if (item) return <Said item={item} now={now} label={label} who={who} head={head} foot={now} onMenu={onMenu} />;

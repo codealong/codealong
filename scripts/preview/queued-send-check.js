@@ -424,8 +424,49 @@
     .then(function () {
       check('Put in the box brings its words, and it’s said no more', !q('.ca-sessinsp .ca-thread > .ca-thread-askrow'));
       type(box(), '');
+      // Hosted ACP session: holds until this turn ends, offers Edit and Remove without Send now,
+      // suppresses duplicate Writing text already in the transcript, and puts unsent queued
+      // prompts back in the reply box on Stop or error.
+      queueing = true;
+      push({ hosted: true, steerable: false, status: 'working', queuedAt: undefined, queued: undefined, returnedQueued: undefined });
+      return send('How much work remains?');
+    })
+    .then(function () {
+      queueing = false;
       var at = Date.now();
-      push({ queuedAt: at, queued: [{ id: 'app-6', at: at - 1000, text: 'Then the release notes' }, { id: 'app-7', at: at, text: 'And a line in the changelog' }] });
+      push({ hosted: true, steerable: false, status: 'working', queuedAt: at, queued: [{ id: 'q:How much work remains?', at: at, text: 'How much work remains?' }] });
+      return until(function () { var u = saying('How much work remains?'); return u && u.says === 'Queued until this turn ends'; }, 5000, 'hosted message queued');
+    })
+    .then(function () {
+      var u = saying('How much work remains?');
+      check('hosted ACP queued message says until this turn ends', u.says === 'Queued until this turn ends', u.says);
+      check('hosted ACP queued message offers Edit and Remove, without Send now', !sendNow('How much work remains?') && !!edit('How much work remains?') && !!remove('How much work remains?'));
+      check('hosted ACP tooltips omit Claude terminal caveat', remove('How much work remains?').title === 'Remove, so it’s never sent', remove('How much work remains?').title);
+      // Duplicate live stream matching the last recorded agent message must not render a second row.
+      var agentRows = all('.ca-sessinsp .ca-thread-said.is-agent');
+      var lastAgent = agentRows[agentRows.length - 1];
+      var recordedText = lastAgent && lastAgent.querySelector('.ca-md') ? lastAgent.querySelector('.ca-md').textContent.trim() : '';
+      if (recordedText) {
+        var beforeCount = agentRows.length;
+        window.__emit('hosted-stream', { key: picked.key, text: recordedText, tool: null });
+        return wait(300).then(function () {
+          check('live stream matching the last recorded agent message is not duplicated', all('.ca-sessinsp .ca-thread-said.is-agent').length === beforeCount, all('.ca-sessinsp .ca-thread-said.is-agent').length + ' vs ' + beforeCount);
+          window.__emit('hosted-stream', { key: picked.key, text: '', tool: null });
+        });
+      }
+    })
+    .then(function () {
+      // Stop / error moves the queued prompt into returnedQueued: it drops from the thread and
+      // lands back in the reply box.
+      var at = Date.now();
+      push({ hosted: true, steerable: false, status: 'idle', queuedAt: undefined, queued: undefined, returnedQueued: [{ id: 'q:How much work remains?', at: at, text: 'How much work remains?' }] });
+      return until(function () { return !saying('How much work remains?') && box().value === 'How much work remains?'; }, 5000, 'returned queued prompt in box');
+    })
+    .then(function () {
+      check('on stop or error, unsent queued prompt leaves the thread and returns to the reply box', !saying('How much work remains?') && box().value === 'How much work remains?', box().value);
+      type(box(), '');
+      var at = Date.now();
+      push({ hosted: false, steerable: true, status: 'working', returnedQueued: undefined, queuedAt: at, queued: [{ id: 'app-6', at: at - 1000, text: 'Then the release notes' }, { id: 'app-7', at: at, text: 'And a line in the changelog' }] });
       return until(function () { return !!saying('And a line in the changelog'); }, 5000, 'two queued for the screenshot');
     })
     .then(function () { return wait(300); })

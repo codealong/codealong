@@ -128,6 +128,9 @@ export interface Shown {
   /** The ids of the messages its harness holds, where the board lists them (`Session.queued`);
    *  undefined where it lists none, or the view can't say. */
   queued?: string[];
+  /** The ids of queued messages returned to the reply box after a stop or error
+   *  (`Session.returnedQueued`). */
+  returnedQueued?: string[];
   /** Stuck mid-turn (lanes.ts `stuckMidTurn`), so a message waits for the step it's on, as it
    *  does while it works. Unknown to the bar. */
   stuck?: boolean;
@@ -557,7 +560,7 @@ export function boardView(boardAt: number | null, laneLists: Lane[][]): View {
       for (const lanes of laneLists) {
         for (const l of lanes) {
           const s = l.sessions.find((x) => x.key === key && !x.visitor);
-          if (s) return { title: s.title, status: s.status, statusSince: s.statusSince, lastPromptAt: s.lastPromptAt, archived: s.archived, asks: !!s.asks, snoozedUntil: s.snoozedUntil ?? null, aside: s.aside != null, answeredAt: s.sideAnswer?.at, quiet: !!s.quiet, raised: !!s.raised, queuedAt: s.queuedAt ?? null, queued: s.queued?.map((m) => m.id), stuck: stuckMidTurn(s), labels: s.labels ?? [] };
+          if (s) return { title: s.title, status: s.status, statusSince: s.statusSince, lastPromptAt: s.lastPromptAt, archived: s.archived, asks: !!s.asks, snoozedUntil: s.snoozedUntil ?? null, aside: s.aside != null, answeredAt: s.sideAnswer?.at, quiet: !!s.quiet, raised: !!s.raised, queuedAt: s.queuedAt ?? null, queued: s.queued?.map((m) => m.id), returnedQueued: s.returnedQueued?.map((m) => m.id), stuck: stuckMidTurn(s), labels: s.labels ?? [] };
         }
       }
       return undefined;
@@ -633,6 +636,9 @@ export function settled(a: Ahead, v: View, now: number): Ahead | null {
   const listed = a.queuedAs != null || s?.queued != null;
   const held = listed ? a.queuedAs != null && !!s?.queued?.includes(a.queuedAs) : s?.queuedAt != null && s.queuedAt >= a.at - SLACK_MS;
   if (held) return a.queued ? a : { ...a, queued: true, takenAt: undefined, lapsed: false, unconfirmed: false };
+  // A queued message returned to the reply box on Stop or error drops immediately rather than
+  // flashing as Sent for TAKEN_MS.
+  if (a.queuedAs != null && s?.returnedQueued?.includes(a.queuedAs)) return null;
   // A view that can't see the queue (the bar's) leaves one held as it was.
   if (a.queued && s?.queuedAt === undefined) return a;
   let next = a;

@@ -35,6 +35,7 @@ mod handover;
 mod install;
 mod modelless;
 mod options;
+mod queue;
 mod release;
 mod remember;
 mod start_mode;
@@ -53,12 +54,14 @@ pub use options::{switch, switch_mode, Switched};
 use options::{active_model, apply_queued_switch, current_option, modes_offered, offered_option, set_config, set_model, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
+pub use queue::unqueue;
+use queue::flush_queued;
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
 #[cfg(test)]
 pub(crate) use release::with_held_running_for_test;
 #[cfg(test)]
 use remember::{load_remembered_in, note_turn_in, remember_in, remembered_path};
-use remember::{hosted_file_of, load_remembered, note_cwd, note_turn, remember, remember_for, sync_turn, Remembered, TurnMark, WHAT};
+use remember::{hosted_file_of, load_remembered, note_cwd, note_queue, note_turn, remember, remember_for, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
 pub use steer::steer;
 
@@ -72,7 +75,7 @@ use crate::config::AccountCfg;
 use crate::harness::{Answer, Pending};
 #[cfg(test)]
 use crate::harness::Switch;
-use crate::model::{Harness, Session};
+use crate::model::{Harness, QueuedMessage, Session};
 #[cfg(test)]
 use crate::model::{ModeKind, SessionMode, Status};
 use crate::rpc::{self, Failure};
@@ -212,8 +215,10 @@ struct Hosted {
     /// each of the parallel reads Claude Code makes). The first is the one shown. Forms to fill
     /// in wait here too (`Permission::form`).
     permissions: Vec<Permission>,
-    /// Prompts sent while a turn ran, sent in order once it ends.
-    queue: Vec<String>,
+    /// Prompts sent while a turn ran, sent in order once it ends (`acp/queue.rs`).
+    queue: Vec<QueuedMessage>,
+    /// Unsent user prompts returned to the reply box when a turn stopped or failed (`acp/queue.rs`).
+    returned: Vec<QueuedMessage>,
     /// Model and effort switches requested while a turn ran, applied once it ends (before any
     /// queued prompt starts its turn). Always None while `running` is false.
     pending_model: Option<String>,
@@ -454,14 +459,15 @@ fn agent(a: &AccountCfg) -> Result<Arc<Agent>> {
 /// The account's process, if it has one that's still running. One whose output has ended is
 /// let go here, if its end hasn't been heard yet (`stopped`), so the next use starts another.
 fn running(account: &str) -> Option<Arc<Agent>> {
-    {
+    let changed = {
         let mut st = state();
         match st.agents.get(account) {
             Some(ag) if !ag.client.is_closed() => return Some(ag.clone()),
             Some(_) => let_go(&mut st, account),
             None => return None,
         }
-    }
+    };
+    for key in changed { note_queue(&key); }
     notify(Change::Board);
     None
 }
@@ -477,23 +483,21 @@ fn alive(st: &State, account: &str) -> bool {
 /// restarts. Whichever way, its end is heard as the account's (`stopped`) only once it's kept:
 /// it's checked under the lock that end takes.
 fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<Arc<Agent>> {
-    let (kept, ended) = {
+    let (kept, ended, changed) = {
         let mut st = state();
-        let ended = match st.agents.get(account) {
+        let (ended, changed) = match st.agents.get(account) {
             Some(existing) if !existing.client.is_closed() => return Ok(existing.clone()),
-            Some(_) => {
-                let_go(&mut st, account);
-                true
-            }
-            None => false,
+            Some(_) => (true, let_go(&mut st, account)),
+            None => (false, Vec::new()),
         };
         if ag.client.is_closed() {
-            (Err(anyhow!("{account}'s agent stopped as it started.")), ended)
+            (Err(anyhow!("{account}'s agent stopped as it started.")), ended, changed)
         } else {
             st.agents.insert(account.to_string(), ag.clone());
-            (Ok(ag), ended)
+            (Ok(ag), ended, changed)
         }
     };
+    for key in changed { note_queue(&key); }
     if ended {
         notify(Change::Board);
     }
@@ -563,20 +567,23 @@ fn current(st: &State, account: &str, link: &rpc::Link) -> bool {
 /// An account's process ended. Its requests have failed (the client fails them first), and its
 /// sessions stop until they're sent to again.
 fn stopped(account: &str, link: &rpc::Link) {
-    {
+    let changed = {
         let mut st = state();
         if !current(&st, account, link) {
             return;
         }
-        let_go(&mut st, account);
-    }
+        let_go(&mut st, account)
+    };
+    for key in changed { note_queue(&key); }
     notify(Change::Board);
 }
 
 /// Forgets the account's process, which has ended, and stops what its sessions were doing in it.
-fn let_go(st: &mut State, account: &str) {
+/// Returns the keys whose queued/returned prompts changed so callers can persist them off-lock.
+fn let_go(st: &mut State, account: &str) -> Vec<String> {
     st.agents.remove(account);
-    for h in st.sessions.values_mut().filter(|h| h.account == account && (h.loaded || h.held)) {
+    let mut changed = Vec::new();
+    for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
         h.loaded = false;
         h.held = false;
         h.close_after_turn = false;
@@ -597,10 +604,13 @@ fn let_go(st: &mut State, account: &str) {
             h.error = Some("Its agent stopped.".into());
         }
         h.permissions.clear();
-        h.queue.clear();
+        if queue::return_all(h).0 {
+            changed.push(key.clone());
+        }
         h.pending_model = None;
         h.pending_effort = None;
     }
+    changed
 }
 
 /// The key of the session a message from the account's process `link` is about; none from a
@@ -1063,8 +1073,9 @@ pub fn in_turn(key: &str) -> bool {
     state().sessions.get(key).is_some_and(|h| h.running || !h.permissions.is_empty())
 }
 
-/// Sends a prompt to a session Codealong runs. Says what happened, in a sentence.
-pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> Result<String> {
+/// Sends a prompt to a session Codealong runs. Says what happened, and when queued behind a
+/// running turn, the id `Session::queued` lists it under.
+pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> Result<crate::send::Sent> {
     in_app()?;
     // Whether a turn is running or this one begins is decided under one lock, before the session
     // is picked up in the process: two sends at once start one turn, the other queued behind it.
@@ -1086,8 +1097,8 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
                 bail!("It's still being picked up in Codealong: send again in a moment.");
             }
             h.close_after_turn = false;
-            h.queue.push(text.to_string());
-            None
+            let queued = queue::enqueue(h, text.to_string());
+            Err(queued.id)
         } else {
             let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
             let turn = begin(h);
@@ -1095,13 +1106,18 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
             if !already_loaded {
                 h.loading += 1;
             }
-            Some((h.id.clone(), h.cwd.clone(), already_loaded, was, turn))
+            Ok((h.id.clone(), h.cwd.clone(), already_loaded, was, turn))
+        }
+    };
+    let (id, cwd, loaded, was, turn) = match begun {
+        Ok(b) => b,
+        Err(queued_id) => {
+            note_queue(key);
+            notify(Change::Board);
+            return Ok(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) });
         }
     };
     notify(Change::Board);
-    let Some((id, cwd, loaded, was, turn)) = begun else {
-        return Ok("Queued: it goes after the current turn.".into());
-    };
     let _loading = (!loaded).then(|| Loading(key));
     let ag = match if loaded { agent(a) } else { resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))) } {
         Ok(ag) => ag,
@@ -1116,8 +1132,9 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
         bail!("Stopped before it was sent.");
     }
     drop(_loading);
+    queue::clear_returned(key);
     run_turn(ag, key.to_string(), text.to_string(), turn);
-    Ok("Sent.".into())
+    Ok(crate::send::sent("Sent.".into()))
 }
 
 /// Folder to resume a hosted session in: its own while on disk, else its lane's (`fallback`).
@@ -1248,6 +1265,7 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>, Opti
     if !turn.stop() {
         return;
     }
+    let mut queue_changed = false;
     let mut st = state();
     if let Some(h) = st.sessions.get_mut(key) {
         if h.adopting && !h.held && h.loading <= 1 && h.queue.is_empty() && h.permissions.is_empty() {
@@ -1255,13 +1273,16 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>, Opti
         } else {
             (h.running, h.turn, h.prompt_id, h.reconciling, h.pending_model, h.pending_effort) = (false, None, None, None, None, None);
             (h.since, h.error, h.cut_off, h.not_cut_off) = was;
-            if !h.queue.is_empty() {
-                h.queue.clear();
-                h.error = Some(format!("{e:#} What was sent while it was being picked up wasn't sent either."));
+            let (had, returned) = queue::return_all(h);
+            if had {
+                queue_changed = true;
+                let tail = if returned { "What was sent while it was being picked up wasn't sent and was put back in the reply box." } else { "What was sent while it was being picked up wasn't sent either." };
+                h.error = Some(format!("{e:#} {tail}"));
             }
         }
     }
     drop(st);
+    if queue_changed { note_queue(key); }
     notify(Change::Board);
 }
 
@@ -1281,46 +1302,10 @@ fn resume_turn(ag: Arc<Agent>, key: String, turn: Claim, req_id: u64, rx: Receiv
     run_turn_loop(ag, key, None, Some((turn, req_id, rx, began)));
 }
 
-/// Flushes queued model/effort switches and prompts for an idle session handed over right as its
-/// previous turn finished (`acp/handover.rs`).
-fn flush_queued(ag: Arc<Agent>, key: String) {
-    std::thread::spawn(move || {
-        let pending = {
-            let st = state();
-            st.sessions.get(&key).filter(|h| !h.running && (h.pending_model.is_some() || h.pending_effort.is_some())).map(|h| (h.id.clone(), h.pending_model.clone(), h.pending_effort.clone(), h.options.clone()))
-        };
-        let switch_err = pending.and_then(|(id, model, effort, options)| apply_queued_switch(&ag, &key, &id, model, effort, options));
-        let next = {
-            let mut st = state();
-            let Some(h) = st.sessions.get_mut(&key) else { return };
-            if let Some(se) = switch_err {
-                match h.error.as_mut() {
-                    Some(e) => {
-                        e.push(' ');
-                        e.push_str(&se);
-                    }
-                    None => h.error = Some(se),
-                }
-            }
-            if !h.running && !h.queue.is_empty() {
-                let text = h.queue.remove(0);
-                let turn = begin(h);
-                Some((text, turn))
-            } else {
-                None
-            }
-        };
-        notify(Change::Board);
-        if let Some((text, turn)) = next {
-            run_turn(ag, key, text, turn);
-        }
-    });
-}
-
 /// Clears per-turn fields on `h` once its `session/prompt` finishes, returning `(cut_mid_work,
-/// paused_cut, reconciled_end)` where `reconciled_end` is the harness's turn-end timestamp if the
-/// turn was closed by `settle_ended_turn`.
-fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool, began: Option<i64>, switch_err: Option<String>, now: i64) -> (bool, bool, Option<i64>) {
+/// paused_cut, reconciled_end, queue_changed)` where `reconciled_end` is the harness's turn-end
+/// timestamp if the turn was closed by `settle_ended_turn`.
+fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool, began: Option<i64>, switch_err: Option<String>, now: i64) -> (bool, bool, Option<i64>, bool) {
     let (cut_mid_work, paused_cut) = (cut && h.permissions.is_empty() && !turn.is_cancelled(), cut && !(h.permissions.is_empty() && !turn.is_cancelled()));
     if cut_mid_work { (h.cut_off, h.not_cut_off) = (began, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
     if cut { (h.pending_model, h.pending_effort) = (None, None); }
@@ -1342,13 +1327,9 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
             None => h.error = Some(se),
         }
     }
-    if r.is_err() && !h.queue.is_empty() {
-        h.queue.clear();
-        if let Some(e) = h.error.as_mut() { e.push_str(" What was sent while it ran wasn't sent: send it again if it's still wanted."); }
-    }
-    (cut_mid_work, paused_cut, reconciled_end)
+    let queue_changed = r.is_err() && queue::return_on_error(h);
+    (cut_mid_work, paused_cut, reconciled_end, queue_changed)
 }
-
 fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>, mut resumed: Option<(Claim, u64, Receiver<rpc::Answer>, i64)>) {
     std::thread::spawn(move || {
         let mut delay_next = false;
@@ -1398,14 +1379,15 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             // If the server is handing adapters over right as this turn's response arrived, finish
             // recording this turn's result and leave any queued switches/prompts for the new server.
             if HANDING_OVER.load(Ordering::SeqCst) {
-                let (cut_mid_work, paused_cut, ended_at) = {
+                let (cut_mid_work, paused_cut, ended_at, queue_changed) = {
                     let mut st = state();
                     let Some(h) = st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else { return };
                     let now = now_ms();
-                    let (cut_mid_work, paused_cut, reconciled_end) = finish_turn_fields(h, &turn, &r, cut, began, None, now);
+                    let (cut_mid_work, paused_cut, reconciled_end, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, None, now);
                     (h.running, h.turn, h.since) = (false, None, reconciled_end.unwrap_or(now));
-                    (cut_mid_work, paused_cut, now)
+                    (cut_mid_work, paused_cut, now, queue_changed)
                 };
+                if queue_changed { note_queue(&key); }
                 if let (false, Some(b)) = (cut_mid_work, began) {
                     note_turn(&key, b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done });
                 }
@@ -1414,7 +1396,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             // Apply any model/effort switches queued during the turn while `h.running` is still
             // true, before either starting the next queued prompt or returning to idle.
             let mut switch_err: Option<String> = None;
-            let (next, deferred_close, cut_mid_work, paused_cut, ended_at, was_reconciled) = loop {
+            let (next, deferred_close, cut_mid_work, paused_cut, ended_at, was_reconciled, queue_changed) = loop {
                 let pending = if cut {
                     None
                 } else {
@@ -1434,7 +1416,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     continue;
                 }
                 let now = now_ms();
-                let (cut_mid_work, paused_cut, reconciled_end) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
+                let (cut_mid_work, paused_cut, reconciled_end, mut queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
                 let (next, deferred_close) = if h.queue.is_empty() {
                     (h.running, h.turn, h.since) = (false, None, reconciled_end.unwrap_or(now));
                     let should_close = std::mem::take(&mut h.close_after_turn);
@@ -1446,10 +1428,12 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     (h.cut_off, h.not_cut_off) = (None, None);
                     let next = Claim::default();
                     h.turn = Some(next.clone());
-                    (Some((h.queue.remove(0), next)), None)
+                    queue_changed = true;
+                    (Some((h.queue.remove(0).text, next)), None)
                 };
-                break (next, deferred_close, cut_mid_work, paused_cut, now, reconciled_end.is_some());
+                break (next, deferred_close, cut_mid_work, paused_cut, now, reconciled_end.is_some(), queue_changed);
             };
+            if queue_changed { note_queue(&key); }
             // Its end is noted whether or not a queued prompt follows: that one notes its own
             // turn, and a Stop before it begins leaves nothing to.
             if let (false, Some(b)) = (cut_mid_work, began) {
@@ -1481,7 +1465,8 @@ struct CancelAsked { ag: Arc<Agent>, id: String, permissions: Vec<Permission>, c
 /// answered as cancelled first, as the protocol asks. A turn whose prompt hasn't been written
 /// yet, its session still being picked up in the process, ends here, and its prompt never goes.
 pub fn cancel(key: &str) -> Result<()> {
-    let asked = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
+    let (asked, queue_changed) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
+    if queue_changed { note_queue(key); }
     cancel_finish(key, asked)
 }
 
@@ -1500,27 +1485,27 @@ fn cancel_finish(key: &str, asked: Option<CancelAsked>) -> Result<()> {
 /// Checks `handing_over` and live-adapter ownership under `state()` before mutating session state,
 /// reserving a monotonic `hosted.json` note id independent of any in-flight `session/prompt` or
 /// same-tick `begin`.
-fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<Option<CancelAsked>> {
+fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option<CancelAsked>, bool)> {
     if handing_over { bail!("Codealong is updating its server."); }
     let account = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?.account.clone();
     let live_agent = st.agents.get(&account).filter(|ag| !ag.client.is_closed()).cloned();
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     if h.turn.as_ref().is_some_and(Claim::stop) {
-        h.queue.clear();
+        let queue_changed = queue::return_all(h).0;
         (h.running, h.turn, h.prompt_id, h.reconciling, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, None, now_ms());
-        return Ok(None);
+        return Ok((None, queue_changed));
     }
     let Some(ag) = live_agent.filter(|_| h.running || !h.permissions.is_empty() || h.loaded) else {
         bail!("That session isn't running.");
     };
-    h.queue.clear();
+    let queue_changed = queue::return_all(h).0;
     h.reconciling = None;
     if let Some(turn) = h.turn.as_ref() { turn.mark_cancelled(); }
     let at = now_ms();
     let cancel_id = next_note_id(h, at);
     h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
     h.cancelling += 1;
-    Ok(Some(CancelAsked { ag, id: h.id.clone(), permissions: std::mem::take(&mut h.permissions), cancel_id, at }))
+    Ok((Some(CancelAsked { ag, id: h.id.clone(), permissions: std::mem::take(&mut h.permissions), cancel_id, at }), queue_changed))
 }
 
 /// Stops a running hosted turn (including an autonomous turn on a loaded adapter or one waiting on
@@ -1760,6 +1745,7 @@ fn overlay_with(s: &mut Session, seen_at: i64, now: i64, grace_ms: i64, cancel_w
         if let Some(m) = current_option(&h.options, "mode").and_then(|m| s.modes.iter().find(|o| o.id == m)) {
             s.mode = Some(m.clone());
         }
+        queue::overlay(h, s);
         crate::board::apply_hosted_status(
             s,
             crate::board::HostedStatus {
@@ -2111,7 +2097,7 @@ mod tests {
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s3".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Review it", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Review it", None).unwrap().message, "Sent.");
         wait_until("the turn to end", 10, || !state().sessions[&key].running);
         assert!(state().sessions[&key].cut_off.is_some());
         state().sessions.remove(&key);
@@ -2151,7 +2137,7 @@ done"#
         state().sessions.insert(key2.clone(), Hosted { account: account.into(), id: "s2".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, &script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key2, "Audit schedules", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key2, "Audit schedules", None).unwrap().message, "Sent.");
         wait_until("the form to arrive", 10, || !state().sessions[&key2].permissions.is_empty() || !state().sessions[&key2].running);
         wait_until("the turn to end", 10, || !state().sessions[&key2].running);
         assert_eq!(state().sessions[&key2].cut_off, None, "a turn waiting on a form must not be marked cut off");
@@ -2188,7 +2174,7 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, &script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Audit schedules", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Audit schedules", None).unwrap().message, "Sent.");
         wait_until("the form to arrive", 10, || !state().sessions[&key].permissions.is_empty());
         cancel_and_wait(&key).unwrap();
         assert!(!state().sessions[&key].running, "cancel_and_wait must wait until the turn ends");
@@ -2529,7 +2515,7 @@ done
         std::fs::write(&gate, "go").unwrap();
         let adopt_err = adopter.join().unwrap().unwrap_err().0.to_string();
         assert!(adopt_err.contains("Stopped before it was sent"), "{adopt_err}");
-        assert_eq!(sender.join().unwrap().unwrap(), "Sent.");
+        assert_eq!(sender.join().unwrap().unwrap().message, "Sent.");
         wait_until("second prompt completes", 10, || state().sessions.get(&key).is_some_and(|h| !h.running && h.loaded && h.held));
 
         let prompts: Vec<String> = heard(&dir).into_iter().filter(|l| l.contains(r#""method":"session/prompt""#)).collect();
@@ -2588,7 +2574,9 @@ done
         let a1 = a.clone();
         let adopter = std::thread::spawn(move || adopt(&a1, "s-prior-fail", Path::new("/w"), "Carry on", None, None));
         wait_until("initialize written (prior)", 10, || heard(&dir).iter().any(|l| l.contains("initialize")));
-        assert_eq!(send(&a, &key_prior, "Queued follow-up", None).unwrap(), "Queued: it goes after the current turn.");
+        let q = send(&a, &key_prior, "Queued follow-up", None).unwrap();
+        assert_eq!(q.message, "Queued: it goes after the current turn.");
+        assert!(q.queued.is_some());
         std::fs::write(&gate, "go").unwrap();
         assert!(adopter.join().unwrap().is_err());
         {
@@ -2596,7 +2584,8 @@ done
             let h = st.sessions.get(&key_prior).expect("previously remembered session must survive startup failure");
             assert_eq!((h.running, h.loading, h.since, h.cut_off, h.remembered), (false, 0, 900, Some(1_000), true));
             assert!(h.queue.is_empty());
-            assert!(h.error.as_deref().is_some_and(|e| e.contains("What was sent while it was being picked up wasn't sent either.")), "{:?}", h.error);
+            assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Queued follow-up"]);
+            assert!(h.error.as_deref().is_some_and(|e| e.contains("What was sent while it was being picked up wasn't sent and was put back in the reply box.")), "{:?}", h.error);
         }
         state().sessions.remove(&key_prior);
 
@@ -2734,7 +2723,7 @@ done"#,
         }
         assert!(!heard(&dir).iter().any(|l| l.contains(r#""method":"session/prompt""#)));
 
-        assert_eq!(send(&a, &key, "Second prompt", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Second prompt", None).unwrap().message, "Sent.");
         wait_until("second prompt completes", 10, || state().sessions.get(&key).is_some_and(|h| !h.running && h.loaded));
         assert_eq!(current_option(&state().sessions[&key].options, "mode").as_deref(), Some("plan"));
 
@@ -2894,7 +2883,7 @@ done"#,
             assert!(h.loaded && h.held && h.remembered, "plain Stop must preserve hosted + remembered state");
         }
         // Later send reuses the loaded worker and completes cleanly, and a restart still finds it.
-        assert_eq!(send(&a, &key, "Follow up", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Follow up", None).unwrap().message, "Sent.");
         wait_until("follow-up prompt completes", 10, || !state().sessions[&key].running);
         let reloaded = load_remembered_in(&hosted_path, now_ms());
         assert!(reloaded.iter().any(|r| r.account == account && r.id == "s-stop-adopt"), "cold restart must still remember the adopted session");
@@ -2923,7 +2912,7 @@ done"#;
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-loaded".into(), cwd: "/w".into(), loaded: true, held: true, loading: 1, ..Default::default() });
         stand_in(account, script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Hi", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Hi", None).unwrap().message, "Sent.");
         wait_until("prompt finished", 10, || !state().sessions[&key].running);
         assert_eq!(state().sessions[&key].loading, 1, "already-loaded send must leave another operation's loading count intact");
 
@@ -3059,13 +3048,13 @@ done"#;
         let mut st = State::default();
         st.sessions.insert(
             key.clone(),
-            Hosted { account: "test-cancel-handover-race".into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, turn: Some(claim.clone()), permissions: vec![perm], queue: vec!["next".into()], ..Default::default() },
+            Hosted { account: "test-cancel-handover-race".into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, turn: Some(claim.clone()), permissions: vec![perm], queue: vec![queue::make("next".into())], ..Default::default() },
         );
         let err = cancel_begin(&mut st, &key, true).err().expect("handover must reject cancel");
         assert!(err.to_string().contains("updating its server"), "{err}");
         let h = &st.sessions[&key];
         assert_eq!(h.permissions.len(), 1, "permissions must not be drained when handover rejects cancel");
-        assert_eq!(h.queue, vec!["next"]);
+        assert_eq!(h.queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["next"]);
         assert_eq!(h.cancelling, 0);
         assert!(!claim.is_cancelled());
     }
@@ -3157,7 +3146,7 @@ done"#;
 
         let asked = {
             let mut st = state();
-            cancel_begin(&mut st, &key, false).unwrap().expect("cancel_begin must accept live running turn")
+            cancel_begin(&mut st, &key, false).unwrap().0.expect("cancel_begin must accept live running turn")
         };
         let (cancel_id, at) = (asked.cancel_id, asked.at);
         // Adapter dies and `stopped()` -> `let_go()` clears `st.agents` and takes `h.turn` before
@@ -3266,7 +3255,7 @@ done"#;
         );
         let ag = stand_in(account, script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "First turn", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "First turn", None).unwrap().message, "Sent.");
         wait_until("prompt written", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/prompt""#)));
         // Queue a model switch and finish the prompt so `run_turn_loop` stays `h.running == true`
         // inside `apply_queued_switch` when a steered `startedNewTurn` and Stop arrive.
@@ -3322,7 +3311,7 @@ done"#;
             Hosted { account: account.into(), id: "s-same-tick".into(), cwd: "/w".into(), loaded: true, running: false, since: prior_end, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
 
-        let asked = cancel_begin(&mut st, &key, false).unwrap().expect("cancel_begin must accept loaded session");
+        let asked = cancel_begin(&mut st, &key, false).unwrap().0.expect("cancel_begin must accept loaded session");
         let h = st.sessions.get_mut(&key).unwrap();
         assert_eq!(h.since, prior_end, "non-running cancel must not advance h.since");
         let _turn = begin(h);
@@ -3335,7 +3324,7 @@ done"#;
         h.running = false;
         h.turn = None;
         h.since = pinned;
-        let asked2 = cancel_begin(&mut st, &key, false).unwrap().expect("second cancel_begin must accept loaded session");
+        let asked2 = cancel_begin(&mut st, &key, false).unwrap().0.expect("second cancel_begin must accept loaded session");
         let h = st.sessions.get_mut(&key).unwrap();
         assert_eq!(h.since, pinned, "non-running cancel must leave h.since intact");
         let _turn2 = begin(h);
@@ -3375,7 +3364,7 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, &script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Audit schedules", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Audit schedules", None).unwrap().message, "Sent.");
         wait_until("the form to arrive", 10, || !state().sessions[&key].permissions.is_empty());
         cancel_and_wait(&key).unwrap();
         assert!(!state().sessions[&key].running);
@@ -3398,7 +3387,7 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "Keep running", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Keep running", None).unwrap().message, "Sent.");
         wait_until("prompt written", 10, || heard(&dir).iter().any(|l| l.contains("session/prompt")));
         let err = cancel_and_wait_for(&key, Duration::from_millis(120)).unwrap_err();
         assert!(err.to_string().contains("didn't finish stopping"), "{err}");
@@ -3520,7 +3509,7 @@ done"#
         let dir = store::test_dir("acp-resume-opt-in");
         let account = seed_remembered_from(&remembered_path(), &key, dir.join("hosted.json"));
         let a = cfg.accounts.iter().find(|x| x.name == account).unwrap().clone();
-        println!("{}", send(&a, &key, "What was the last thing I asked you? Answer in one short sentence.", None).unwrap());
+        println!("{}", send(&a, &key, "What was the last thing I asked you? Answer in one short sentence.", None).unwrap().message);
         wait_until("the turn to end", 180, || !state().sessions[&key].running);
         assert!(state().sessions[&key].error.is_none(), "{:?}", state().sessions[&key].error);
         let _ = std::fs::remove_dir_all(&dir);
@@ -4087,7 +4076,7 @@ done"#
         let account = "test-adapter-let-go";
         let key = key_of(Harness::Codex, account, "s1");
         let asked = Permission { rpc: json!("w1"), tool_call: "call-w1".into(), label: "Run ls".into(), input: None, options: vec![Offered { id: "ok".into(), kind: "allow_once".into(), name: "Yes".into() }], plan: false, answering: false, asked_at: 0, form: None };
-        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, permissions: vec![asked], queue: vec!["And then?".into()], text: "Working".into(), ..Default::default() });
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, permissions: vec![asked], queue: vec![queue::make("And then?".into())], text: "Working".into(), ..Default::default() });
         let ag = stand_in(account, keeps, &stayed);
         let mut cmd = Command::new(crate::procs::posix_tool("sh"));
         cmd.args(["-c", keeps, "sh"]).arg(let_go.join("heard"));
@@ -4131,7 +4120,7 @@ done"#
 
         // One that was kept and has stopped since, with a session's turn running in it.
         let key = key_of(Harness::Codex, account, "s1");
-        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, queue: vec!["And then?".into()], ..Default::default() });
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, queue: vec![queue::make("And then?".into())], ..Default::default() });
         state().agents.insert(account.into(), gone.clone());
         assert!(running(account).is_none());
         assert!(!state().agents.contains_key(account));
@@ -4177,9 +4166,9 @@ done"#
         };
         wait_until("the session to be picked up", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/resume""#)));
         let asked = std::time::Instant::now();
-        assert_eq!(send(&a, &key, "Second", None).unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "Second", None).unwrap().message, "Queued: it goes after the current turn.");
         assert!(asked.elapsed() < Duration::from_millis(800), "the second send waited on the first's picking up");
-        assert_eq!(first.join().unwrap().unwrap(), "Sent.");
+        assert_eq!(first.join().unwrap().unwrap().message, "Sent.");
         wait_until("both turns to end", 10, || !state().sessions[&key].running);
         let said: Vec<String> = heard(&dir)
             .iter()
@@ -4283,7 +4272,7 @@ done"#
             std::thread::spawn(move || send(&a, &key, "First", None))
         };
         wait_until("the session to be picked up", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/resume""#)));
-        assert_eq!(send(&a, &key, "Second", None).unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "Second", None).unwrap().message, "Queued: it goes after the current turn.");
         cancel(&key).unwrap();
         assert!(!state().sessions[&key].running);
         assert_eq!(first.join().unwrap().unwrap_err().to_string(), "Stopped before it was sent.");
@@ -4293,8 +4282,10 @@ done"#
         assert_eq!(said(&dir), ["session/resume"]);
         let h = state().sessions[&key].clone();
         assert_eq!((h.loaded, h.running, h.queue.len(), h.error), (true, false, 0, None));
-        assert_eq!(send(&a, &key, "Again", None).unwrap(), "Sent.");
+        assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Second"]);
+        assert_eq!(send(&a, &key, "Again", None).unwrap().message, "Sent.");
         wait_until("its turn to end", 10, || !state().sessions[&key].running);
+        assert!(state().sessions[&key].returned.is_empty(), "starting a new turn clears returned prompts");
         assert_eq!(said(&dir), ["session/resume", "session/prompt Again"]);
         state().sessions.remove(&key);
         state().agents.remove(account);
@@ -4319,13 +4310,14 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
         stand_in(account, &script, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
-        assert_eq!(send(&a, &key, "First", None).unwrap(), "Sent.");
-        assert_eq!(send(&a, &key, "Second", None).unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "First", None).unwrap().message, "Sent.");
+        assert_eq!(send(&a, &key, "Second", None).unwrap().message, "Queued: it goes after the current turn.");
         wait_until("the turn to fail", 10, || !state().sessions[&key].running);
         let h = state().sessions[&key].clone();
-        assert_eq!(h.error.as_deref(), Some("Overloaded. What was sent while it ran wasn't sent: send it again if it's still wanted."));
+        assert_eq!(h.error.as_deref(), Some("Overloaded. What was sent while it ran wasn't sent and was put back in the reply box."));
         assert!(h.queue.is_empty());
-        assert_eq!(send(&a, &key, "Third", None).unwrap(), "Sent.");
+        assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Second"]);
+        assert_eq!(send(&a, &key, "Third", None).unwrap().message, "Sent.");
         wait_until("the next turn to end", 10, || !state().sessions[&key].running);
         let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
         assert_eq!(prompts, ["First", "Third"]);
@@ -4714,7 +4706,7 @@ done"#
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, no_model: no_model(&options, Some("gemini-4-neon-xhigh")), options, ..Default::default() });
 
         // Still listing none, the prompt goes as it is, and its agent says why it can't run.
-        assert_eq!(send(&a, &key, "First", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "First", None).unwrap().message, "Sent.");
         wait_until("the first turn to end", 10, || !state().sessions[&key].running);
         assert_eq!(said()[1..], ["session/set_config_option mode default", "session/prompt First"]);
         assert_eq!(state().sessions[&key].no_model, Some(NoModel { asked: Some("gemini-4-neon-xhigh".into()) }));
@@ -4724,9 +4716,9 @@ done"#
         switch_mode(&a, &key, "plan", None).unwrap();
         assert!(!lists_no_model(&state().sessions[&key].options));
         // The next prompt goes on the model asked for, and the one after as it is.
-        assert_eq!(send(&a, &key, "Second", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Second", None).unwrap().message, "Sent.");
         wait_until("the second turn to end", 10, || !state().sessions[&key].running);
-        assert_eq!(send(&a, &key, "Third", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Third", None).unwrap().message, "Sent.");
         wait_until("the third turn to end", 10, || !state().sessions[&key].running);
         assert_eq!(said()[3..], ["session/set_config_option mode plan", "session/set_config_option thought_level xhigh", "session/prompt Second", "session/prompt Third"]);
         let mut s = Session { harness: Harness::Antigravity, ..crate::fixtures::session(&key) };
@@ -4869,7 +4861,7 @@ done"#
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
 
         // Start turn 1 and wait until the agent receives it.
-        assert_eq!(send(&a, &key, "first", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "first", None).unwrap().message, "Sent.");
         wait_until("turn 1 prompt sent", 10, || !heard(&dir).is_empty());
 
         // Mid-turn switches queue without firing an RPC yet, and overlay shows the pending target.
@@ -4890,7 +4882,7 @@ done"#
         assert_eq!(s.model.as_deref(), Some("gemini-3.8-flash-medium"));
 
         // Queue a follow-up prompt behind turn 1: the switch must apply before turn 2 runs.
-        assert_eq!(send(&a, &key, "second", None).unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "second", None).unwrap().message, "Queued: it goes after the current turn.");
         assert_eq!(heard(&dir).len(), 1);
 
         // Release turn 1 and wait for turn 2 to complete.
@@ -4949,7 +4941,7 @@ done"#
         let cfg: crate::config::Config = serde_json::from_value(json!({ "accounts": [{ "name": account, "harness": "claude", "home": "/h" }] })).unwrap();
         let a = &cfg.accounts[0];
 
-        assert_eq!(send(a, &key, "work", None).unwrap(), "Sent.");
+        assert_eq!(send(a, &key, "work", None).unwrap().message, "Sent.");
         wait_until("turn started", 10, || !heard(&dir).is_empty());
 
         // Simulate waiting on a permission during the running turn.
@@ -5168,7 +5160,7 @@ done
             key.clone(),
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
-        assert_eq!(send(&a, &key, "PR checks failed", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "PR checks failed", None).unwrap().message, "Sent.");
         wait_until("prompt written", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some()));
         let began = state().sessions[&key].since;
         let ended_at = began + 10_000;
@@ -5228,7 +5220,7 @@ done
         assert_eq!((bg_shell.status, bg_shell.background.as_deref()), (Status::Working, Some("gh run watch")));
 
         // Follow-up prompt on the same adapter runs and completes normally after reconciliation.
-        assert_eq!(send(&a, &key, "Next prompt", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "Next prompt", None).unwrap().message, "Sent.");
         wait_until("follow-up finished", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
         assert_eq!(state().sessions[&key].error, None);
 
@@ -5271,10 +5263,10 @@ done
             key.clone(),
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
-        assert_eq!(send(&a, &key, "First prompt", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "First prompt", None).unwrap().message, "Sent.");
         wait_until("prompt written", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some()));
         // Queue a follow-up while the first turn appears stuck.
-        assert_eq!(send(&a, &key, "Queued follow-up", None).unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "Queued follow-up", None).unwrap().message, "Queued: it goes after the current turn.");
         let began = state().sessions[&key].since;
         let ended_at = began + 10_000;
         let now = ended_at + HARNESS_IDLE_GRACE_MS + 1_000;
@@ -5355,7 +5347,7 @@ done
             key.clone(),
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
-        assert_eq!(send(&a, &key, "First prompt", None).unwrap(), "Sent.");
+        assert_eq!(send(&a, &key, "First prompt", None).unwrap().message, "Sent.");
         wait_until("first prompt in flight", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some()));
         // Backdate `since` into the past so `ended_at` is also in the past, letting real `now_ms()`
         // updates advance `last_update_at` cleanly past `ended_at`.
@@ -5407,7 +5399,7 @@ done
 
         // 3. A user prompt sent during the 15s grace window queues behind turn #1; once turn #1
         // finishes on its own, turn #2 runs to completion and no `session/cancel` was ever sent.
-        assert_eq!(send(&a, &key, "Follow-up in grace window", None).unwrap(), "Queued: it goes after the current turn.");
+        assert_eq!(send(&a, &key, "Follow-up in grace window", None).unwrap().message, "Queued: it goes after the current turn.");
         let mut s_grace = idle_sess();
         overlay_with(&mut s_grace, 0, ended_at + HARNESS_IDLE_GRACE_MS - 1, HARNESS_IDLE_GRACE_MS, Duration::from_millis(200));
         std::fs::write(&gate, b"go").unwrap();
@@ -5418,6 +5410,84 @@ done
         let cancels: Vec<_> = seen.iter().filter(|l| l.contains(r#""method":"session/cancel""#)).collect();
         assert_eq!(prompts.len(), 2, "both prompts must have run: {prompts:?}");
         assert!(cancels.is_empty(), "inferred-idle must not send session/cancel for an active or newly started turn: {cancels:?}");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mid-turn sends return queued ids, surface on `overlay`, persist to `hosted.json`, support
+    /// selective `unqueue`, and on Stop move remaining user prompts into `returned_queued`.
+    #[test]
+    fn queued_prompts_expose_unqueue_persist_and_return_on_stop() {
+        init(|_| {});
+        let dir = store::test_dir("acp-queue-lifecycle");
+        let hosted_path = dir.join("hosted.json");
+        let gate = dir.join("gate");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*'"first"'*) while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            gate.display()
+        );
+        let account = "test-adapter-queue-lifecycle";
+        let key = key_of(Harness::Antigravity, account, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, account.into(), "s1".into(), "/w".into())).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+        stand_in(account, &script, &dir);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+
+        let s1 = send(&a, &key, "first", None).unwrap();
+        assert_eq!((s1.message.as_str(), s1.queued), ("Sent.", None));
+        let q1 = send(&a, &key, "drop me", None).unwrap();
+        let q2 = send(&a, &key, "keep me", None).unwrap();
+        let q1_id = q1.queued.clone().expect("queued send returns id");
+        let q2_id = q2.queued.clone().expect("second queued send returns id");
+
+        // Overlay and hosted.json both list both queued prompts in order.
+        let mut sess = Session::new(Harness::Antigravity, account, "s1");
+        overlay(&mut sess, now_ms());
+        assert_eq!(sess.queued.iter().map(|m| (m.id.as_str(), m.text.as_str())).collect::<Vec<_>>(), vec![(q1_id.as_str(), "drop me"), (q2_id.as_str(), "keep me")]);
+        assert!(sess.queued_at.is_some());
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(saved[0].queue.len(), 2);
+
+        // Removing q1 takes only q1 out, updates hosted.json, and rejects a second removal.
+        let removed = unqueue(&key, &q1_id).unwrap();
+        assert!(removed.message.contains("won't be sent"), "{}", removed.message);
+        assert!(unqueue(&key, &q1_id).is_err());
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(saved[0].queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["keep me"]);
+
+        // Letting the first turn finish runs q2 and clears hosted.json's queue.
+        std::fs::write(&gate, "go").unwrap();
+        wait_until("queued prompt to finish", 10, || !state().sessions[&key].running);
+        let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
+        assert_eq!(prompts, ["first", "keep me"]);
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert!(saved[0].queue.is_empty());
+
+        // Stopping a turn returns queued user prompts via overlay and hosted.json, cleared on next send.
+        let _ = std::fs::remove_file(&gate);
+        send(&a, &key, "first", None).unwrap();
+        let q3 = send(&a, &key, "save for box", None).unwrap();
+        let q3_id = q3.queued.expect("queued id");
+        cancel(&key).unwrap();
+        let mut after_stop = Session::new(Harness::Antigravity, account, "s1");
+        overlay(&mut after_stop, now_ms());
+        assert!(after_stop.queued.is_empty());
+        assert_eq!(after_stop.returned_queued.iter().map(|m| (m.id.as_str(), m.text.as_str())).collect::<Vec<_>>(), vec![(q3_id.as_str(), "save for box")]);
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert!(saved[0].queue.is_empty());
+        assert_eq!(saved[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["save for box"]);
+
+        std::fs::write(&gate, "go").unwrap();
+        wait_until("cancelled turn to settle", 10, || !state().sessions[&key].running);
+        send(&a, &key, "fresh turn", None).unwrap();
+        wait_until("fresh turn to finish", 10, || !state().sessions[&key].running);
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert!(saved[0].returned.is_empty());
 
         state().sessions.remove(&key);
         state().agents.remove(account);

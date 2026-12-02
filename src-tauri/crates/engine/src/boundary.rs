@@ -150,6 +150,7 @@ pub fn veil(s: &mut Session) {
     s.agents = s.agents.iter().map(|_| String::new()).collect();
     s.tasks.clear();
     s.queued.clear();
+    s.returned_queued.clear();
     s.suggestions = None;
     s.side_answer = None;
     if let Some(i) = s.insight.as_mut() {

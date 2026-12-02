@@ -337,7 +337,7 @@ describe('boardAhead', () => {
 describe('settled', () => {
   const view = (boardAt: number | null, s?: Partial<Session> & { status: Session['status'] }): View => ({
     boardAt,
-    find: () => (s ? { title: s.title ?? 'Title', status: s.status, statusSince: s.statusSince ?? null, lastPromptAt: s.lastPromptAt ?? null, archived: s.archived ?? false, asks: false, snoozedUntil: s.snoozedUntil ?? null, quiet: s.quiet ?? false, queuedAt: s.queuedAt ?? null, queued: s.queued?.map((m) => m.id), stuck: stuckMidTurn({ stalledSince: s.stalledSince ?? null, background: s.background }) } : undefined),
+    find: () => (s ? { title: s.title ?? 'Title', status: s.status, statusSince: s.statusSince ?? null, lastPromptAt: s.lastPromptAt ?? null, archived: s.archived ?? false, asks: false, snoozedUntil: s.snoozedUntil ?? null, quiet: s.quiet ?? false, queuedAt: s.queuedAt ?? null, queued: s.queued?.map((m) => m.id), returnedQueued: s.returnedQueued?.map((m) => m.id), stuck: stuckMidTurn({ stalledSince: s.stalledSince ?? null, background: s.background }) } : undefined),
   });
 
   it('keeps a seen until a board at least as new as the engine’s arrives', () => {
@@ -505,6 +505,17 @@ describe('settled', () => {
     const back = settled(flushing, view(NOW, { status: 'working', lastPromptAt: NOW + 60_000, queuedAt: NOW + 300 }), NOW + 61_000);
     expect([back?.queued, back?.takenAt]).toEqual([true, undefined]);
     expect(settled(back!, view(NOW, { status: 'working', lastPromptAt: NOW + 60_000, queuedAt: NOW + 300 }), NOW + 70_000)).toBe(back);
+  });
+
+  it('drops a queued send immediately when returned to the reply box on stop or error', () => {
+    const q = (id: string, at: number) => ({ id, at, text: id });
+    const a = send('a', { doneAt: NOW + 500, queuedAs: 'acp-q-1' });
+    const held = settled(a, view(NOW, { status: 'working', queuedAt: NOW + 300, queued: [q('acp-q-1', NOW + 300)] }), NOW + 1_000)!;
+    expect(held.queued).toBe(true);
+    // Stop or error moves acp-q-1 into returnedQueued: settled drops it at once without flashing Sent.
+    expect(settled(held, view(NOW, { status: 'idle', returnedQueued: [q('acp-q-1', NOW + 300)] }), NOW + 2_000)).toBeNull();
+    // Even if Stop arrived before any board showed it held, returnedQueued drops it immediately.
+    expect(settled(a, view(NOW, { status: 'error', returnedQueued: [q('acp-q-1', NOW + 300)] }), NOW + 600)).toBeNull();
   });
 });
 

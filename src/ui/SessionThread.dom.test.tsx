@@ -146,3 +146,62 @@ describe('SessionThread call left without a result', () => {
     host.remove();
   });
 });
+
+describe('SessionThread hosted ACP queued prompts and Writing deduplication', () => {
+  it('suppresses duplicate Writing text already in the transcript and renders hosted queued messages after the turn with Edit and Remove', async () => {
+    const recordedReply = 'PR #321’s merge-queue CI run is actively running; waiting for scripts/land.sh to complete.';
+    engine.answer('session_page', () => ({
+      items: [item(0, 'you', 'Land PR #321.'), item(10, 'agent', recordedReply)],
+      before: null,
+      after: 20,
+    }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 20 }));
+    engine.answer('session_stream', () => ({ key: 'antigravity:antigravity:s1', text: recordedReply, tool: null }));
+
+    const working = session({
+      key: 'antigravity:antigravity:s1',
+      harness: 'antigravity',
+      account: 'antigravity',
+      status: 'working',
+      hosted: true,
+      steerable: false,
+      queuedAt: 1_700_000_400_000,
+      queued: [{ id: 'acp-q-1', at: 1_700_000_400_000, text: 'How much work remains here?' }],
+    });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => {
+      root.render(createElement(SessionThread, { session: working, now: 1_700_000_500_000, onOpen: () => {}, fallback: null, answeredBelow: true }));
+    });
+    for (let i = 0; i < 6; i++) await settle();
+
+    // The exact text already in the transcript must not be duplicated by Writing.
+    const agentBubbles = [...host.querySelectorAll('.ca-thread-said.is-agent')];
+    expect(agentBubbles).toHaveLength(1);
+    expect(agentBubbles[0].textContent).toContain(recordedReply);
+    expect(agentBubbles[0].textContent).not.toContain('Writing');
+
+    // Hosted ACP queued message renders after the turn, says "Queued until this turn ends", and offers Edit + Remove without Send now.
+    const queued = host.querySelector('.ca-thread-said.is-ahead[data-prompt="queued:acp-q-1"]');
+    expect(queued).not.toBeNull();
+    expect(queued?.textContent).toContain('How much work remains here?');
+    expect(queued?.querySelector('.ca-thread-meta .ca-meta')?.textContent).toBe('Queued until this turn ends');
+    expect(queued?.querySelector('.ca-thread-sendnow')).toBeNull();
+    expect(queued?.querySelector('.ca-thread-editheld')).not.toBeNull();
+    expect(queued?.querySelector('.ca-thread-unqueue')).not.toBeNull();
+
+    // A genuinely new streaming reply still renders in Writing, above the queued prompt.
+    act(() => {
+      engine.emit('hosted-stream', { key: 'antigravity:antigravity:s1', text: 'CI just finished and PR #321 landed.', tool: null });
+    });
+    for (let i = 0; i < 4; i++) await settle();
+    const afterStream = [...host.querySelectorAll('.ca-thread-said')];
+    const writingIdx = afterStream.findIndex((el) => el.textContent?.includes('CI just finished'));
+    const queuedIdx = afterStream.findIndex((el) => el.getAttribute('data-prompt') === 'queued:acp-q-1');
+    expect(writingIdx).toBeGreaterThan(0);
+    expect(queuedIdx).toBeGreaterThan(writingIdx);
+
+    act(() => root.unmount());
+    host.remove();
+  });
+});

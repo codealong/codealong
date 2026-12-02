@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addSpoken, addToDraft, answersDraft, draftChange, pruneDrafts, putBack, readAnswers, readDraft, sideDraft, saidAfter, writeDraft, writtenAnswers, type DraftStorage } from './drafts';
+import { addSpoken, addToDraft, answersDraft, draftChange, pruneDrafts, putBack, readAnswers, readDraft, returnQueued, sideDraft, saidAfter, writeDraft, writtenAnswers, type DraftStorage } from './drafts';
 
 /** Local storage as the app's windows share it, in memory. */
 function memoryStorage(): DraftStorage & { items: Map<string, string> } {
@@ -120,6 +120,24 @@ describe('drafts', () => {
     // Once is enough: it's there already.
     expect(putBack(key, '1400:0', 'Another question', true, store)).toBe(false);
     // Its note goes when drafts do.
+    pruneDrafts(store, Date.now() + 31 * DAY);
+    expect(store.items.size).toBe(0);
+  });
+
+  it('returns unsent queued prompts to the box once per id without clobbering existing text', () => {
+    const store = memoryStorage();
+    const key = 'antigravity:antigravity:s1';
+    writeDraft(key, 'Already typing', store);
+    expect(returnQueued(key, [{ id: 'acp-q-1', text: 'How much work remains?' }, { id: 'acp-q-2', text: 'Also check tests' }], store)).toBe(true);
+    expect(readDraft(key, store)).toBe('Already typing\n\nHow much work remains?\n\nAlso check tests');
+    // Same ids never come back a second time, even after the user clears the box.
+    writeDraft(key, '', store);
+    expect(returnQueued(key, [{ id: 'acp-q-1', text: 'How much work remains?' }, { id: 'acp-q-2', text: 'Also check tests' }], store)).toBe(false);
+    expect(readDraft(key, store)).toBe('');
+    // A later stop with a new id does come back.
+    expect(returnQueued(key, [{ id: 'acp-q-3', text: 'One more check' }], store)).toBe(true);
+    expect(readDraft(key, store)).toBe('One more check');
+    // Returned id records are pruned with old drafts.
     pruneDrafts(store, Date.now() + 31 * DAY);
     expect(store.items.size).toBe(0);
   });

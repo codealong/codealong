@@ -11,6 +11,10 @@ const PREFIX = 'codealong.draft.';
 /** The last prompt put back in a session's box, so each goes back once: a box you cleared of it
  *  stays clear. */
 const PUT_BACK = 'codealong.putback.';
+/** Returned queued message ids already restored to a session's box (`returnQueued`), so each is
+ *  restored once across windows and reloads. */
+const RETURNED = 'codealong.returned.';
+const RETURNED_CAP = 50;
 /** Tells this window's boxes that a prompt was put back; other windows hear `storage`. */
 const HERE = 'codealong-draft';
 /** A draft nobody has touched for this long is dropped: its session has most likely ended. */
@@ -27,6 +31,7 @@ interface Stored {
 
 /** Drafts for a window whose storage can't be used: they last as long as the window. */
 const unstored = new Map<string, string>();
+const unstoredReturned = new Map<string, Set<string>>();
 let pruned = false;
 
 function storage(): DraftStorage | null {
@@ -201,13 +206,75 @@ export function putBack(key: string, id: string, text: string, asked = false, st
   return true;
 }
 
+interface ReturnedRecord {
+  ids: string[];
+  at: number;
+}
+
+function readReturned(key: string, store: DraftStorage | null): string[] {
+  if (!store) return [...(unstoredReturned.get(key) ?? [])];
+  try {
+    const raw = store.getItem(RETURNED + key);
+    if (!raw) return [];
+    const v: unknown = JSON.parse(raw);
+    if (typeof v === 'object' && v !== null && Array.isArray((v as ReturnedRecord).ids)) {
+      return (v as ReturnedRecord).ids.filter((id): id is string => typeof id === 'string');
+    }
+  } catch {
+    // Not one of ours.
+  }
+  return [];
+}
+
+function writeReturned(key: string, ids: string[], store: DraftStorage | null, now: number): void {
+  const kept = ids.slice(-RETURNED_CAP);
+  if (store) {
+    try {
+      store.setItem(RETURNED + key, JSON.stringify({ ids: kept, at: now } satisfies ReturnedRecord));
+      unstoredReturned.delete(key);
+      return;
+    } catch {
+      // Storage full or unavailable: remember in this window at least.
+    }
+  }
+  unstoredReturned.set(key, new Set(kept));
+}
+
+/** Puts unsent queued prompts (`Session.returnedQueued`) back into the session's reply box once
+ *  per message id, without stealing focus or clobbering anything already typed there. Returns
+ *  whether any new text was added to the box. */
+export function returnQueued(key: string, items: readonly { id: string; text: string }[], store: DraftStorage | null = storage(), now = Date.now()): boolean {
+  if (items.length === 0) return false;
+  const seen = readReturned(key, store);
+  const seenSet = new Set(seen);
+  const fresh = items.filter((m) => !seenSet.has(m.id));
+  if (fresh.length === 0) return false;
+  writeReturned(key, [...seen, ...fresh.map((m) => m.id)], store, now);
+  const draft = readDraft(key, store);
+  const toAdd = fresh.map((m) => m.text).filter((t) => t.trim() && !draft.includes(t));
+  if (toAdd.length === 0) return false;
+  addToDraft(key, toAdd.join('\n\n'), false, store, now);
+  return true;
+}
+
 /** Drops drafts, and notes of prompts put back, left alone for a month. */
 export function pruneDrafts(store: DraftStorage, now = Date.now()): void {
   try {
     const stale: string[] = [];
     for (let i = 0; i < store.length; i++) {
       const k = store.key(i);
-      if (!k?.startsWith(PREFIX) && !k?.startsWith(PUT_BACK)) continue;
+      if (!k?.startsWith(PREFIX) && !k?.startsWith(PUT_BACK) && !k?.startsWith(RETURNED)) continue;
+      if (k.startsWith(RETURNED)) {
+        let at = 0;
+        try {
+          const v = JSON.parse(store.getItem(k) ?? '') as Partial<ReturnedRecord>;
+          at = typeof v.at === 'number' ? v.at : 0;
+        } catch {
+          at = 0;
+        }
+        if (now - at > KEEP_MS) stale.push(k);
+        continue;
+      }
       const v = parse(store.getItem(k));
       if (!v || now - v.at > KEEP_MS) stale.push(k);
     }

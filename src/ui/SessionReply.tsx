@@ -18,7 +18,7 @@ import { sendAhead, sending, useAhead } from '../ahead';
 import { shortOf } from '../devices';
 import { dismissSuggestions, forkSession, runCommand, sessionCancel, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace, talkTo } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
-import { onDraftChange, readDraft, sideDraft, writeDraft } from '../drafts';
+import { onDraftChange, readDraft, returnQueued, sideDraft, writeDraft } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
 import { asideable, seenable, stoppable } from '../lanes';
 import { beingRead, notAsked, shownSide, showSides, startingSide, useAside, usePopped, useSideAnswer } from '../side';
@@ -302,6 +302,13 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
       }),
     [draft],
   );
+
+  // Queued prompts not sent because a hosted turn was stopped or failed come back into the
+  // session's own reply box once per id.
+  const returnedQueued = s.returnedQueued;
+  useEffect(() => {
+    if (returnedQueued?.length) returnQueued(s.key, returnedQueued);
+  }, [s.key, returnedQueued]);
 
   // How this session's sends go, whichever box sent them. A message that didn't go is back in the
   // draft, so the box takes the draft again.
