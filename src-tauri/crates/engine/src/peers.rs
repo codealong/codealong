@@ -2048,6 +2048,8 @@ mod tests {
                     // caller without archiving).
                     "session-done" if params["key"] == "claude:claude:stuck" => Err("Its turn didn't stop: The agent didn't finish stopping its turn in time.".into()),
                     "session-done" if params["key"] == "claude:claude:nested-unknown" => Err("Its turn didn't stop: adapter doesn't know how to session/delete.".into()),
+                    "session-done" if params["key"] == "claude:claude:quoted-done" => Err("Its turn didn't stop: helper doesn't know how to session-done.".into()),
+                    "session-done" if params["key"] == "claude:claude:longer-done" => Err("Codealong on this device doesn't know how to session-done-extra yet; update it here.".into()),
                     "session-done" if params["stop"] == true => Ok(json!({ "done": true, "message": "Done with “s2”: its turn is stopped and it's archived.", "noted": false })),
                     "session-done" => Err("Codealong on this device doesn't know how to session-done yet; update it here.".into()),
                     // A request that takes a while, as a side question does.
@@ -2541,6 +2543,16 @@ mod tests {
         let err = crate::actions::run(&engine, &a.peers, codealong_peer::api::SESSION_DONE, &nested_key, codealong_peer::api::params::Done { stop: true, ..Default::default() }).unwrap_err();
         assert!(err.contains("session/delete"), "{err}");
         assert_eq!(asked(), vec![("session-done".to_string(), json!({ "key": "claude:claude:nested-unknown", "stop": true }))]);
+
+        // Even a nested error quoting `doesn't know how to session-done`, or an unknown reply for
+        // a longer operation name starting with `session-done`, must not trigger `done_anyway`.
+        for (own, needle) in [("claude:claude:quoted-done", "helper doesn't know how to session-done"), ("claude:claude:longer-done", "session-done-extra")] {
+            b.asked.lock().unwrap().clear();
+            let k = format!("@{}:{own}", short_of(&key_of(&b)));
+            let err = crate::actions::run(&engine, &a.peers, codealong_peer::api::SESSION_DONE, &k, codealong_peer::api::params::Done { stop: true, ..Default::default() }).unwrap_err();
+            assert!(err.contains(needle), "{err}");
+            assert_eq!(asked(), vec![("session-done".to_string(), json!({ "key": own, "stop": true }))]);
+        }
         for m in [&a, &b] {
             let _ = std::fs::remove_dir_all(&m.dir);
         }

@@ -84,13 +84,16 @@ pub(super) fn remembered_path() -> PathBuf {
 /// as it is (`remember_in`). Persists one-time migration of legacy / conflicting pause markers so
 /// their suppression boundary stays fixed across subsequent restarts.
 pub(super) fn load_remembered(now: i64) -> Vec<Remembered> {
+    if crate::os::in_tests() {
+        return Vec::new();
+    }
     load_remembered_in(&remembered_path(), now)
 }
 
 pub(super) fn load_remembered_in(path: &Path, now: i64) -> Vec<Remembered> {
     let mut all: Vec<Remembered> = store::read_or_default(path);
     if all.iter().any(Remembered::needs_migration) {
-        let _ = store::noted(
+        if let Ok(migrated) = store::noted(
             path,
             store::change(path, WHAT, |list: &mut Vec<Remembered>| {
                 let mut changed = false;
@@ -99,7 +102,9 @@ pub(super) fn load_remembered_in(path: &Path, now: i64) -> Vec<Remembered> {
                 }
                 changed
             }),
-        );
+        ) {
+            return migrated;
+        }
         for r in &mut all {
             r.normalize(now);
         }
@@ -108,8 +113,18 @@ pub(super) fn load_remembered_in(path: &Path, now: i64) -> Vec<Remembered> {
 }
 
 pub(super) fn remember(r: Remembered) {
+    if crate::os::in_tests() {
+        return;
+    }
     // Nobody waits on this as a session starts, so a failure is a notice.
     let path = remembered_path();
+    let _ = store::noted(&path, remember_in(&path, r));
+}
+
+/// Persists `r` to `key`'s `hosted.json` (honoring `Hosted::remembered_file` in tests and never
+/// touching this Mac's real `hosted.json` during `cargo test`).
+pub(super) fn remember_for(key: &str, r: Remembered) {
+    let Some(path) = state().sessions.get(key).and_then(hosted_file_of) else { return };
     let _ = store::noted(&path, remember_in(&path, r));
 }
 
@@ -132,13 +147,16 @@ pub(super) fn remember_in(path: &Path, r: Remembered) -> Result<()> {
 /// Lock order is always `TURN_SYNC` -> `state()`, never the reverse.
 static TURN_SYNC: Mutex<()> = Mutex::new(());
 
-fn hosted_file_of(h: &Hosted) -> PathBuf {
+fn hosted_file_of(h: &Hosted) -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(p) = &h.remembered_file {
-        return p.clone();
+        return Some(p.clone());
+    }
+    if crate::os::in_tests() {
+        return None;
     }
     let _ = h;
-    remembered_path()
+    Some(remembered_path())
 }
 
 /// Notes in hosted.json how session `key`'s turn begun at `began` stands (`mark`). A later turn's
@@ -147,7 +165,7 @@ fn hosted_file_of(h: &Hosted) -> PathBuf {
 /// hosted.json has (`Hosted::remembered`); nothing waits on it, so a failure is a notice.
 pub(super) fn note_turn(key: &str, began: i64, mark: TurnMark) {
     let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((account, id, path)) = state().sessions.get(key).filter(|h| h.remembered).map(|h| (h.account.clone(), h.id.clone(), hosted_file_of(h))) else { return };
+    let Some((account, id, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| Some((h.account.clone(), h.id.clone(), hosted_file_of(h)?))) else { return };
     let _ = store::noted(&path, note_turn_in(&path, &account, &id, began, mark));
 }
 
@@ -157,10 +175,10 @@ pub(super) fn note_turn(key: &str, began: i64, mark: TurnMark) {
 /// newer turn has begun.
 pub(super) fn sync_turn(key: &str, began: i64) {
     let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((account, id, mark, path)) = state().sessions.get(key).filter(|h| h.remembered && h.running && h.since == began).map(|h| {
+    let Some((account, id, mark, path)) = state().sessions.get(key).filter(|h| h.remembered && h.running && h.since == began).and_then(|h| {
         let active = !h.turn.as_ref().is_some_and(Claim::is_cancelled) && h.permissions.iter().all(|p| p.answering);
         let mark = if active { TurnMark::Active } else { TurnMark::Paused(now_ms()) };
-        (h.account.clone(), h.id.clone(), mark, hosted_file_of(h))
+        Some((h.account.clone(), h.id.clone(), mark, hosted_file_of(h)?))
     }) else {
         return;
     };
@@ -192,7 +210,7 @@ pub(super) fn note_turn_in(path: &Path, account: &str, id: &str, began: i64, mar
 /// `TURN_SYNC`, so overlapping resumes always converge disk to memory.
 pub(super) fn note_cwd(key: &str) {
     let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((cwd, path)) = state().sessions.get(key).filter(|h| h.remembered).map(|h| (h.cwd.clone(), hosted_file_of(h))) else {
+    let Some((cwd, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| Some((h.cwd.clone(), hosted_file_of(h)?))) else {
         return;
     };
     let _ = store::noted(&path, note_cwd_in(&path, key, &cwd));
@@ -245,6 +263,19 @@ mod tests {
         assert_ne!(claude_key, codex_key);
 
         state().sessions.remove(&claude_key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_remembered_is_isolated_in_tests_and_returns_migrated_file() {
+        assert!(load_remembered(1_800_000_000_000).is_empty(), "global load_remembered must not touch the user's hosted.json during cargo test");
+        let dir = store::test_dir("acp-remember-migrate");
+        let path = dir.join("hosted.json");
+        std::fs::write(&path, r#"[{"harness":"codex","account":"codex","id":"s1","cwd":"/w"}]"#).unwrap();
+        let migrated = load_remembered_in(&path, 5_000);
+        assert_eq!(migrated.len(), 1);
+        assert!(migrated[0].tracks_pause);
+        assert_eq!(migrated[0].paused_at, Some(5_000));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

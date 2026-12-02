@@ -584,7 +584,7 @@ pub(super) fn own_worktree_after(engine: &Handle, cfg: &config::Config, s: &crat
 /// goes: it's marked seen and archived there, and the rest is left as it is. For one that isn't
 /// running, that's all Done would have done.
 pub(super) fn done_anyway(engine: &Handle, peers: &Peers, device: &str, own: &str, why: &str) -> Result<Value, String> {
-    let unknown_done = why.contains(&format!("{UNKNOWN} {}", api::SESSION_DONE));
+    let unknown_done = why == format!("Codealong on this device {UNKNOWN} {} yet; update it here.", api::SESSION_DONE);
     if !unknown_done && !why.starts_with(crate::peers::REMOTE_CONTROL_OFF) {
         return Err(why.to_string());
     }

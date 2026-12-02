@@ -319,10 +319,11 @@ pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
         s.status = if ended > h.seen_at { Status::Unread } else { Status::Idle };
         s.status_since = Some(ended);
         s.stalled_since = None;
-        // Preserve the harness's own `turn_open` observation while the session is live so an
-        // autonomous turn whose ACP form was just drained (e.g. Claude registry still `waiting`)
-        // keeps `wait_turn_stopped` waiting until the harness records its interrupt.
-        if !h.alive {
+        // Preserve the harness's own `turn_open` observation while the session is live (whether
+        // via ACP or a still-running harness process/registry) so an autonomous turn whose ACP
+        // form was just drained or whose adapter exited keeps `wait_turn_stopped` waiting until
+        // the harness records its interrupt.
+        if !s.live {
             s.turn_open = false;
         }
     }

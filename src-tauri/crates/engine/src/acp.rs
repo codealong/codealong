@@ -51,7 +51,7 @@ pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle,
 pub(crate) use release::with_held_running_for_test;
 #[cfg(test)]
 use remember::{load_remembered_in, note_turn_in, remember_in};
-use remember::{load_remembered, note_cwd, note_turn, remember, remembered_path, sync_turn, Remembered, TurnMark, WHAT};
+use remember::{load_remembered, note_cwd, note_turn, remember, remember_for, remembered_path, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
 pub use steer::steer;
 
@@ -849,17 +849,59 @@ pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effo
 /// harness's record of it, on `model` and `effort` where the agent offers them, and on `prompt`
 /// when there's one. Returns its key, the session's own: the ACP session is the harness's.
 pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> Result<String> {
+    adopt_inner(
+        a,
+        id,
+        cwd,
+        prompt,
+        model,
+        effort,
+        #[cfg(test)]
+        None,
+    )
+}
+
+fn adopt_inner(
+    a: &AccountCfg,
+    id: &str,
+    cwd: &Path,
+    prompt: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    #[cfg(test)] remembered_file: Option<PathBuf>,
+) -> Result<String> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
-    let ag = agent(a)?;
     let key = key_of(harness, &a.name, id);
     let cwd_s = cwd.to_string_lossy().into_owned();
-    let mut hosted = Hosted { account: a.name.clone(), id: id.to_string(), cwd: cwd_s.clone(), loaded: false, loading: 1, remembered: true, ..Default::default() };
+    let mut hosted = Hosted {
+        account: a.name.clone(),
+        id: id.to_string(),
+        cwd: cwd_s.clone(),
+        loaded: false,
+        loading: 1,
+        remembered: true,
+        #[cfg(test)]
+        remembered_file,
+        ..Default::default()
+    };
     let was = (hosted.since, hosted.error.clone(), hosted.cut_off, hosted.not_cut_off);
-    // Its turn begins as it's taken on, so a send meanwhile goes after it.
+    // Register the claim before `agent(a)` so Done/Stop during adapter startup or `initialize`
+    // sees the claim and cancels adoption before any prompt goes out.
     let turn = (!prompt.trim().is_empty()).then(|| begin(&mut hosted));
     state().sessions.insert(key.clone(), hosted);
     let _loading = Loading(&key);
+    let ag = match agent(a) {
+        Ok(ag) => ag,
+        Err(e) => {
+            state().sessions.remove(&key);
+            return Err(e);
+        }
+    };
+    if turn.as_ref().is_some_and(Claim::stopped) {
+        state().sessions.remove(&key);
+        bail!("Stopped before it was sent.");
+    }
     let loaded = match load(&ag, &key, id, &cwd_s) {
         Ok(r) => r,
         Err(e) => {
@@ -867,11 +909,12 @@ pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&
             return Err(e);
         }
     };
+    // The adapter now holds the session: persist it before checking `turn.stopped()` so plain Stop
+    // keeps `hosts(key)` and `hosted.json` consistent across future sends and restarts.
+    remember_for(&key, Remembered::new(harness, a.name.clone(), id.to_string(), cwd_s));
     if turn.as_ref().is_some_and(Claim::stopped) {
-        set(&key, |h| h.remembered = false);
         bail!("Stopped before it was sent.");
     }
-    remember(Remembered::new(harness, a.name.clone(), id.to_string(), cwd_s));
     let options = match tune(&ag, id, &loaded, model, effort) {
         Ok(o) => o,
         Err(e) => {
@@ -1258,7 +1301,7 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
     let Some((id, cwd, loaded, was, turn)) = begun else {
         return Ok("Queued: it goes after the current turn.".into());
     };
-    let _loading = (!loaded).then_some(Loading(key));
+    let _loading = (!loaded).then(|| Loading(key));
     let ag = match if loaded { agent(a) } else { resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))) } {
         Ok(ag) => ag,
         Err(e) => {
@@ -1398,7 +1441,6 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>, Opti
     }
     set(key, |h| {
         h.running = false;
-        h.close_after_turn = false;
         h.turn = None;
         h.prompt_id = None;
         h.pending_model = None;
@@ -2561,6 +2603,195 @@ done"#,
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// On a cold start, `adopt` registers its claim before `agent(a)` runs `initialize`. If Done
+    /// runs while `initialize` is blocked, it sees the running claim and stops adoption before
+    /// `session/resume` or `session/prompt` ever goes out.
+    #[test]
+    fn blocked_adoption_during_initialize_is_stopped_by_done() {
+        init(|_| {});
+        let account = "test-blocked-adopt-init";
+        let dir = store::test_dir("acp-blocked-adopt-init");
+        let gate = dir.join("release");
+        let heard_path = dir.join("heard");
+        let script_path = dir.join("adapter.sh");
+        let script = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{}'
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=${{line#*\"id\":}}; id=${{id%%,*}}
+      while [ ! -f '{}' ]; do sleep 0.05; done
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1,"agentCapabilities":{{"sessionCapabilities":{{"resume":{{}},"close":{{}}}}}}}}}}\n' "$id" ;;
+  esac
+done
+"#,
+            heard_path.display(),
+            gate.display()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let key = key_of(Harness::Claude, account, "s-adopt-init");
+        let a: AccountCfg = serde_json::from_value(json!({
+            "name": account,
+            "harness": "claude",
+            "home": dir.to_string_lossy(),
+            "acp": format!("sh '{}'", script_path.display()),
+        }))
+        .unwrap();
+        let adopter = std::thread::spawn(move || adopt(&a, "s-adopt-init", Path::new("/w"), "Never send", None, None));
+        wait_until("initialize written", 10, || heard(&dir).iter().any(|l| l.contains("initialize")));
+
+        let pre = Session { hosted: false, live: false, status: Status::Idle, ..crate::fixtures::session(&key) };
+        let b = crate::model::Board { lanes: vec![crate::fixtures::lane("/w", vec![pre.clone()])], ..Default::default() };
+        assert!(crate::idle::ending(&b, &pre, false).is_err());
+        assert_eq!(crate::idle::ending(&b, &pre, true), Ok(crate::idle::Ending::Turn));
+        cancel_and_wait(&key).unwrap();
+        close_when_idle(&key);
+
+        std::fs::write(&gate, "go").unwrap();
+        let err = adopter.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("Stopped before it was sent"), "{err}");
+        assert!(!hosts(&key), "cancelled cold-start adoption must roll back its map entry");
+        assert!(!heard(&dir).iter().any(|l| l.contains("session/resume") || l.contains("session/prompt")));
+
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Plain Stop (without archiving) during `adopt`'s `session/resume` cancels only the initial
+    /// prompt while keeping `hosts(key)` and `hosted.json` consistent for later sends and restarts.
+    #[test]
+    fn plain_stop_during_adoption_keeps_session_remembered_for_later_send_and_restart() {
+        init(|_| {});
+        let account = "test-adopt-plain-stop";
+        let dir = store::test_dir("acp-adopt-plain-stop");
+        let hosted_path = dir.join("hosted.json");
+        let gate = dir.join("release");
+        let script = format!(
+            r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in
+  *'"method":"session/resume"'*)
+    id=${{line#*\"id\":}}; id=${{id%%,*}}
+    while [ ! -f '{}' ]; do sleep 0.05; done
+    printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id" ;;
+  *'"method":"session/prompt"'*)
+    id=${{line#*\"id\":}}; id=${{id%%,*}}
+    printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id" ;;
+esac
+done"#,
+            gate.display()
+        );
+        let key = key_of(Harness::Claude, account, "s-stop-adopt");
+        stand_in(account, &script, &dir);
+        *state().agents[account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        let a_bg = a.clone();
+        let path_bg = hosted_path.clone();
+        let adopter = std::thread::spawn(move || adopt_inner(&a_bg, "s-stop-adopt", Path::new("/w"), "Initial prompt", None, None, Some(path_bg)));
+        wait_until("adopt session/resume written", 10, || heard(&dir).iter().any(|l| l.contains("session/resume")));
+
+        // Plain Stop (no `close_when_idle`).
+        cancel_and_wait(&key).unwrap();
+        std::fs::write(&gate, "go").unwrap();
+        let err = adopter.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("Stopped before it was sent"), "{err}");
+        assert!(!heard(&dir).iter().any(|l| l.contains("session/prompt")));
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.loaded && h.held && h.remembered, "plain Stop must preserve hosted + remembered state");
+        }
+        // Later send reuses the loaded worker and completes cleanly, and a restart still finds it.
+        assert_eq!(send(&a, &key, "Follow up", None).unwrap(), "Sent.");
+        wait_until("follow-up prompt completes", 10, || !state().sessions[&key].running);
+        let reloaded = load_remembered_in(&hosted_path, now_ms());
+        assert!(reloaded.iter().any(|r| r.account == account && r.id == "s-stop-adopt"), "cold restart must still remember the adopted session");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An already-loaded `send()` must not construct and drop `Loading(key)` eagerly, which would
+    /// decrement another in-flight operation's `h.loading` count.
+    #[test]
+    fn already_loaded_send_does_not_decrement_other_loading_count() {
+        init(|_| {});
+        let account = "test-loaded-send-loading-count";
+        let dir = store::test_dir("acp-loaded-send-loading");
+        let script = r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in
+  *'"method":"session/prompt"'*)
+    id=${line#*\"id\":}; id=${id%%,*}
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+esac
+done"#;
+        let key = key_of(Harness::Claude, account, "s-loaded");
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-loaded".into(), cwd: "/w".into(), loaded: true, held: true, loading: 1, ..Default::default() });
+        stand_in(account, script, &dir);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        assert_eq!(send(&a, &key, "Hi", None).unwrap(), "Sent.");
+        wait_until("prompt finished", 10, || !state().sessions[&key].running);
+        assert_eq!(state().sessions[&key].loading, 1, "already-loaded send must leave another operation's loading count intact");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// If Archive (`close_when_idle`) runs while `adopt` is tuning options and the adapter rejects
+    /// `session/set_config_option`, `abandon` must preserve `close_after_turn` so `Loading::drop`
+    /// still sends `session/close` and frees the held worker.
+    #[test]
+    fn adopt_tuning_error_after_archive_still_closes_worker() {
+        init(|_| {});
+        let account = "test-adopt-tune-err-close";
+        let dir = store::test_dir("acp-adopt-tune-err");
+        let gate = dir.join("release");
+        let opts = json!([{ "id": "model", "category": "model", "currentValue": "sonnet", "options": [{ "value": "sonnet" }, { "value": "opus" }] }]);
+        let opts_path = dir.join("opts");
+        std::fs::write(&opts_path, serde_json::to_string(&opts).unwrap()).unwrap();
+        let script = format!(
+            r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in
+  *'"method":"session/resume"'*)
+    id=${{line#*\"id\":}}; id=${{id%%,*}}
+    printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":%s}}}}\n' "$id" "$(cat '{}')" ;;
+  *'"method":"session/set_config_option"'*)
+    id=${{line#*\"id\":}}; id=${{id%%,*}}
+    while [ ! -f '{}' ]; do sleep 0.05; done
+    printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"bad option"}}}}\n' "$id" ;;
+  *'"method":"session/close"'*)
+    id=${{line#*\"id\":}}; id=${{id%%,*}}
+    printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id" ;;
+esac
+done"#,
+            opts_path.display(),
+            gate.display()
+        );
+        let key = key_of(Harness::Claude, account, "s-tune-err");
+        stand_in(account, &script, &dir);
+        *state().agents[account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        let adopter = std::thread::spawn(move || adopt(&a, "s-tune-err", Path::new("/w"), "Run after tune", Some("opus"), None));
+        wait_until("set_config_option written", 10, || heard(&dir).iter().any(|l| l.contains("session/set_config_option")));
+
+        // Archive while `tune` is blocked -> defers `close_after_turn`.
+        close_when_idle(&key);
+        std::fs::write(&gate, "go").unwrap();
+        let err = adopter.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("bad option"), "{err}");
+        wait_until("session/close sent after tune failure", 10, || heard(&dir).iter().any(|l| l.contains("session/close")));
+        assert!(!state().sessions[&key].held, "worker must be closed after tune error on archived adoption");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// After `cancel` drains an autonomous Claude turn's ACP form while the Claude registry still
     /// reports `"waiting"`, the real `overlay` must preserve `s.turn_open` so `wait_turn_stopped`
     /// keeps waiting until the registry becomes `"idle"`.
@@ -2569,7 +2800,12 @@ done"#,
         init(|_| {});
         let account = "test-waiting-after-form-drain";
         let dir = store::test_dir("acp-waiting-form-drain");
-        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#;
+        let script = r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in
+  *'"method":"session/cancel"'*) exit 0 ;;
+esac
+done"#;
         let key = key_of(Harness::Claude, account, "s-wait");
         let perm = Permission { rpc: json!("f-wait"), tool_call: "t1".into(), label: crate::board::asks_you("Pick"), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 2_500, form: None };
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-wait".into(), cwd: "/w".into(), loaded: true, running: false, since: 1_000, permissions: vec![perm], ..Default::default() });
@@ -2585,10 +2821,13 @@ done"#,
         let pre = compose("waiting");
         assert_eq!((pre.status, pre.stalled_since, pre.turn_open), (Status::Needs, None, true));
 
-        // Cancel drains the pending ACP form while Claude's registry is still `"waiting"`.
+        // Cancel drains the pending ACP form and the adapter exits (`!h.alive`), while Claude's
+        // live registry entry still reports `"waiting"`: `overlay` must preserve `turn_open` while
+        // `s.live` is true so `wait_turn_stopped` waits until the registry transitions to `"idle"`.
         cancel_and_wait(&key).unwrap();
+        wait_until("adapter exits on cancel", 10, || !state().sessions.get(&key).is_some_and(|h| h.loaded));
         let after_drain = compose("waiting");
-        assert!(after_drain.live && after_drain.turn_open, "overlay must preserve turn_open while live registry is still waiting");
+        assert!(after_drain.live && after_drain.turn_open, "overlay must preserve turn_open while live registry is still waiting after adapter exit");
 
         let is_idle = Arc::new(AtomicBool::new(false));
         let flag = is_idle.clone();
