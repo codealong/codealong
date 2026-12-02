@@ -156,6 +156,7 @@ fn sessions_rows(c: &mut Client, f: &SessionFilter, query: &[String]) -> Result<
             said_keys: (!wanted.said.is_empty()).then(|| wanted.said.keys().cloned().collect()),
             agents: f.account.as_ref().map(|a| vec![a.clone()]),
             labels: (!f.labels.is_empty()).then(|| f.labels.iter().map(|l| l.trim().to_lowercase()).collect()),
+            devices: (!f.devices).then(|| vec!["local".into()]),
             ..Default::default()
         };
         c.all_archived_entries(q)?

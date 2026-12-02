@@ -333,6 +333,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::IMAGE_READ, here: image_read, wait: Some(IMAGE_WAIT), ..ANY },
     // A search runs as you type, so a device slow to answer is left out rather than waited for.
     Request { name: api::SEARCH, here: search, back: found_back, wait: Some(Duration::from_secs(4)), ..ANY },
+    Request { name: api::ARCHIVED_SESSIONS, here: archived_sessions, wait: Some(Duration::from_secs(4)), ..ANY },
     Request { name: api::ROUTE, here: route, ..ANY },
     Request { name: api::START_OPTIONS, here: start_options, ..ANY },
     Request { name: api::START_PICK, here: start_pick, ..ANY },
@@ -980,7 +981,7 @@ mod tests {
 
     fn no_devices() -> (Peers, crate::fixtures::Scratch) {
         let dir = crate::fixtures::scratch("actions");
-        let hooks = crate::peers::Hooks { board: Box::new(std::sync::Arc::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
+        let hooks = crate::peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
         (Peers::new(dir.to_path_buf(), hooks), dir)
     }
 

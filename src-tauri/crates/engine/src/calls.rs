@@ -158,9 +158,24 @@ calls! {
 
     /// On-demand cursor-paginated query over archived sessions kept off the live `Board`
     /// (`archived.rs`). Supports project filtering, query/transcript-hit search, agent/label
-    /// facets, explicit key hydration (Canvas, PR links, open detail), and keyset pagination.
+    /// facets, device filtering, explicit key/origin-family hydration (Canvas, PR links,
+    /// schedules, open detail), Quick cross-project ranking, and keyset pagination across this
+    /// machine and linked devices.
     fn archived_sessions(c, query: archived::ArchivedQuery) -> Result<archived::ArchivedPage, String> {
-        Ok(c.engine.archived().query(&query))
+        if query.active_pid == Some(true) {
+            return Ok(c.engine.archived().query(&query));
+        }
+        let local = archived::local_query(&query).map(|lq| c.engine.archived().query(&lq));
+        let remote = c.peers.archived_sessions(&query);
+        if remote.is_empty() {
+            return Ok(local.unwrap_or_default());
+        }
+        let mut pages = Vec::with_capacity(remote.len() + 1);
+        if let Some(local_page) = local {
+            pages.push(local_page);
+        }
+        pages.extend(remote);
+        Ok(archived::merge_query_pages(&query, pages))
     }
 
     /// What "Close idle sessions" would close, sessions quiet for `after_ms` or longer, and with
@@ -1123,7 +1138,7 @@ mod tests {
 
     fn ctx() -> (Ctx, crate::fixtures::Scratch) {
         let dir = crate::fixtures::scratch("calls");
-        let hooks = peers::Hooks { board: Box::new(Arc::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
+        let hooks = peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
         (Ctx { engine: engine::Handle::over(model::Board::default()), peers: peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() }, dir)
     }
 

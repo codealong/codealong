@@ -98,8 +98,8 @@ pub enum Via {
 
 /// What this module needs from the app, so it runs without one in tests.
 pub struct Hooks {
-    /// The board as it stands, for the feed.
-    pub board: Box<dyn Fn() -> Arc<Board> + Send + Sync>,
+    /// The atomic `(Board, ArchivedIndex)` snapshot as it stands, for the feed.
+    pub snapshot: Box<dyn Fn() -> (Arc<Board>, Arc<crate::archived::ArchivedIndex>) + Send + Sync>,
     /// Answers a linked device's request, as the matching Tauri command would here; with true
     /// when the device only watches (a phone), which runs no agents, so what it sends is yours.
     pub answer: Box<dyn Fn(&str, Value, bool) -> Result<Value, String> + Send + Sync>,
@@ -245,6 +245,16 @@ pub struct DeviceView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<ProjectThere>>", optional))]
     pub projects: Vec<ProjectThere>,
+    /// Per-project archived session counts on this device (mapped into local project names), when
+    /// it serves archived sessions on demand (`proto::ARCHIVED`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<BTreeMap<String, usize>>", optional))]
+    pub archived_counts: BTreeMap<String, usize>,
+    /// Whether this device keeps archived sessions off live `lanes` and serves them via
+    /// `api::ARCHIVED_SESSIONS`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    pub archived_on_demand: bool,
 }
 
 /// A project as another device names it, with its repos as config.toml names them
@@ -546,7 +556,7 @@ impl Peers {
             computer: OnceLock::new(),
             dir: PathBuf::new(),
             hooks: Hooks {
-                board: Box::new(|| Arc::new(Board::default())),
+                snapshot: Box::new(|| (Arc::new(Board::default()), Arc::new(crate::archived::ArchivedIndex::default()))),
                 answer: Box::new(|_, _, _| Err("inert test peers".into())),
                 emit: Box::new(|_| {}),
                 side: Box::new(|_| {}),
@@ -880,6 +890,34 @@ impl Peers {
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
     }
 
+    /// Queries archived sessions on linked devices in parallel (`api::ARCHIVED_SESSIONS` for
+    /// connected `proto::ARCHIVED` peers, cached `Replica::lanes` for older or offline peers).
+    pub fn archived_sessions(&self, query: &crate::archived::ArchivedQuery) -> Vec<crate::archived::ArchivedPage> {
+        let (mut jobs, mut pages) = (Vec::new(), Vec::new());
+        let (projects, repos) = {
+            let st = self.0.lock();
+            if !st.cfg.enabled { return Vec::new(); }
+            for l in st.linked.iter().filter(|l| !l.watches()) {
+                let Some(c) = st.replicas.get(&l.key) else { continue };
+                let (short, conn) = (short_of(&l.key).to_string(), st.conns.get(&l.key));
+                let tag = DeviceTag { name: self.0.name_of(&st, &l.key), short: short.clone(), color: color_of(l), online: caught_up(conn.map(|cn| cn.since), c.fed_at), last_seen: Some(c.last_seen).filter(|t| *t > 0) };
+                if conn.is_some_and(|cn| cn.knows.iter().any(|k| k == peerproto::ARCHIVED)) {
+                    if let Some(rq) = peerfeed::remote_archived_query(query, &short, &c.replica, |lane| project_here(lane, &st.projects, &st.repos_here)) { jobs.push((short, tag, rq)); }
+                } else {
+                    let p = peerfeed::query_replica_archived(&c.replica, &short, &tag, query, |lane| project_here(lane, &st.projects, &st.repos_here));
+                    if !p.items.is_empty() || p.total > 0 { pages.push(p); }
+                }
+            }
+            (st.projects.clone(), st.repos_here.clone())
+        };
+        let handles: Vec<_> = jobs.into_iter().map(|(short, tag, rq)| {
+            let (me, projects, repos) = (self.clone(), projects.clone(), repos.clone());
+            std::thread::spawn(move || peerfeed::fetch_remote_archived(&me, &short, &tag, rq, |lane| project_here(lane, &projects, &repos)))
+        }).collect();
+        pages.extend(handles.into_iter().filter_map(|h| h.join().ok().flatten()));
+        pages
+    }
+
     /// Runs a connection that's already open, on threads of its own, as a transport would.
     #[cfg(test)]
     fn attach(&self, wire: Wire, via: Via, dialed: bool, expect: Option<PublicKey>, peer_user: Option<String>, addr: Option<IpAddr>) {
@@ -1079,6 +1117,8 @@ impl Inner {
                     automations: cached.and_then(|c| c.replica.device.shares),
                     load: cached.filter(|c| caught_up(conn.map(|c| c.since), c.fed_at)).and_then(|c| c.replica.device.load.clone()),
                     projects: cached.map(|c| projects_there(&c.replica.lanes)).unwrap_or_default(),
+                    archived_counts: cached.map(|c| peerfeed::archived_counts_for_windows(&c.replica, |lane| project_here(lane, &st.projects, &st.repos_here))).unwrap_or_default(),
+                    archived_on_demand: cached.is_some_and(|c| c.replica.archived_on_demand),
                 }
             };
         let devices = st.linked.iter().filter(|l| !l.watches()).map(view_of).collect();
@@ -1206,9 +1246,9 @@ fn feed_loop(inner: Arc<Inner>) {
         if !due.is_empty() {
             let boards = st.boards;
             drop(st);
-            let board = (inner.hooks.board)();
+            let (board, archived) = (inner.hooks.snapshot)();
             st = inner.lock();
-            let snap = peerfeed::snapshot(&board, inner.device_info(&st, &board));
+            let snap = peerfeed::snapshot_with_archived(&board, &archived, inner.device_info(&st, &board));
             send_feeds(&mut st, &snap, &due, boards, now);
         }
 
@@ -2053,12 +2093,24 @@ mod tests {
         let views = Arc::new(Mutex::new(Vec::new()));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let sides = Arc::new(Mutex::new(Vec::new()));
-        let (b, v, a, sd) = (board.clone(), views.clone(), asked.clone(), sides.clone());
+        let (b, b_ans, v, a, sd) = (board.clone(), board.clone(), views.clone(), asked.clone(), sides.clone());
         let hooks = Hooks {
-            board: Box::new(move || Arc::new(b.lock().unwrap().clone())),
+            snapshot: Box::new(move || {
+                let mut snap = b.lock().unwrap().clone();
+                let archived = crate::archived::ArchivedIndex::extract(&mut snap);
+                (Arc::new(snap), Arc::new(archived))
+            }),
             answer: Box::new(move |method, params, watching| {
                 a.lock().unwrap().push((method.to_string(), json!({ "params": params, "watching": watching })));
                 match method {
+                    "archived-sessions" => {
+                        let query: crate::archived::ArchivedQuery = serde_json::from_value(params).map_err(|e| e.to_string())?;
+                        let mut snap = b_ans.lock().unwrap().clone();
+                        let archived = crate::archived::ArchivedIndex::extract(&mut snap);
+                        let mut page = archived.query(&query);
+                        page.items = page.items.into_iter().map(|e| peerfeed::shareable_entry(&e, &snap.pinned)).collect();
+                        serde_json::to_value(page).map_err(|e| e.to_string())
+                    }
                     "session-page" => Ok(json!({ "items": [], "before": null, "after": 0, "key": params["key"] })),
                     "search" => Ok(json!({ "hits": [{ "key": "claude:claude:s1", "snippet": "the webhook", "you": true, "at": 5 }], "building": false, "off": false })),
                     "session-send" => Ok(json!({ "message": "Sent.", "opened": false })),
@@ -2902,6 +2954,115 @@ mod tests {
         // Whichever survived, the two ends agree: one side dialed it and the other didn't.
         let (ad, bd) = (a.peers.0.lock().conns.values().next().unwrap().dialed, b.peers.0.lock().conns.values().next().unwrap().dialed);
         assert_ne!(ad, bd);
+        for m in [&a, &b] {
+            let _ = std::fs::remove_dir_all(&m.dir);
+        }
+    }
+
+    #[test]
+    fn linked_devices_serve_archived_sessions_on_demand_and_keep_older_replicas_searchable() {
+        let mut mini_lane = lane("/mini/app", vec![
+            session("claude:claude:live1", Status::Idle),
+            Session { archived: true, title: "Fix billing webhooks".into(), last_activity: 5_000, ..session("claude:claude:arch1", Status::Stopped) },
+            Session { archived: true, title: "Database failover notes".into(), last_activity: 4_000, ..session("claude:claude:arch2", Status::Stopped) },
+        ]);
+        mini_lane.project = "WorkOnMini".into();
+        mini_lane.repo_slug = Some("acme/app".into());
+
+        let mut book_lane = lane("/book/app", vec![]);
+        book_lane.project = "Acme".into();
+        book_lane.repo_slug = Some("acme/app".into());
+
+        let a = device("Book", vec![book_lane]);
+        let b = device("Mini", vec![mini_lane]);
+        {
+            let mut b_board = b.board.lock().unwrap();
+            let pr: crate::model::PrItem = serde_json::from_value(json!({
+                "key": "acme/app#42",
+                "repoSlug": "acme/app",
+                "repo": "app",
+                "project": "WorkOnMini",
+                "number": 42,
+                "title": "Webhooks",
+                "url": "https://github.com/acme/app/pull/42",
+                "state": "open",
+                "author": "sam",
+                "mine": true,
+                "reviewRequested": false,
+                "head": "webhooks",
+                "base": "main",
+                "checks": { "passed": 1, "failed": 0, "pending": 0, "skipped": 0, "failing": [] },
+                "merge": "clean",
+                "additions": 1,
+                "deletions": 0,
+                "changedFiles": 1,
+                "createdAt": 1,
+                "updatedAt": 10,
+                "mergedAt": null,
+                "closedAt": null,
+                "lanes": ["/mini/app"],
+                "sessions": [{ "key": "claude:claude:arch1", "lane": "/mini/app" }]
+            }))
+            .expect("PR fixture");
+            b_board.generated_at = 20;
+            b_board.prs = vec![pr];
+        }
+        // Publish Book's board once so `repos_here` knows `acme/app` -> `Acme`.
+        {
+            let snap = a.board.lock().unwrap().clone();
+            a.peers.publish(&snap);
+        }
+        join(&a, &b);
+        link(&a, &b);
+        let short_b = short_of(&key_of(&b)).to_string();
+        until("mini feed with archived counts", || {
+            let v = a.peers.view();
+            v.devices.first().is_some_and(|d| d.archived_on_demand && d.archived_counts.get("Acme") == Some(&2))
+        });
+
+        // Live feed omits archived sessions while preserving PR link to the archived session.
+        let view = a.peers.view();
+        assert_eq!(view.lanes[0].sessions.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), [format!("@{short_b}:claude:claude:live1")]);
+        let pr_keys: Vec<String> = view.pr_sessions.get("acme/app#42").cloned().unwrap_or_default().into_iter().map(|s| s.key).collect();
+        assert_eq!(pr_keys, [format!("@{short_b}:claude:claude:arch1")]);
+
+        // 1. Project-filtered search crosses `project_here` ("Acme" on Book -> "WorkOnMini" on Mini).
+        let q = crate::archived::ArchivedQuery { project: Some("Acme".into()), query: Some("webhooks".into()), ..Default::default() };
+        let pages = a.peers.archived_sessions(&q);
+        let merged = crate::archived::merge_query_pages(&q, pages);
+        assert_eq!(merged.total, 1);
+        assert_eq!(merged.items[0].session.key, format!("@{short_b}:claude:claude:arch1"));
+        assert_eq!(merged.items[0].lane.project, "Acme");
+        assert_eq!(merged.items[0].lane.device.as_ref().map(|d| d.short.as_str()), Some(short_b.as_str()));
+
+        // 2. Explicit remote key hydration resolves archived PR session on demand.
+        let key_q = crate::archived::ArchivedQuery { keys: Some(vec![format!("@{short_b}:claude:claude:arch1")]), ..Default::default() };
+        let hydrated = crate::archived::merge_query_pages(&key_q, a.peers.archived_sessions(&key_q));
+        assert_eq!(hydrated.items.len(), 1);
+        assert_eq!(hydrated.items[0].session.title, "Fix billing webhooks");
+
+        // 3. Devices filter excluding Mini skips querying it.
+        let local_only = crate::archived::ArchivedQuery { devices: Some(vec!["local".into()]), ..Default::default() };
+        assert!(a.peers.archived_sessions(&local_only).is_empty());
+
+        // 4. An older peer (cached replica with `archived_on_demand: false` and archived rows inline
+        // in `replica.lanes`) remains searchable and hydratable via `Peers::archived_sessions`.
+        let old_key = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff".to_string();
+        let old_short = short_of(&old_key).to_string();
+        {
+            let mut old_lane = lane("/old/app", vec![
+                Session { archived: true, title: "Legacy archive note".into(), last_activity: 6_000, ..session("claude:claude:legacy1", Status::Stopped) },
+            ]);
+            old_lane.repo_slug = Some("acme/app".into());
+            old_lane.project = "OldProject".into();
+            let mut st = a.peers.0.lock();
+            st.linked.push(Linked { key: old_key.clone(), name: "OldMac".into(), linked_at: 1, via: "lan".into(), color: None, kind: None });
+            st.replicas.insert(old_key.clone(), Cached { last_seen: 10, fed_at: 10, replica: Replica { lanes: vec![old_lane], archived_on_demand: false, ..Replica::default() } });
+        }
+        let legacy_q = crate::archived::ArchivedQuery { project: Some("Acme".into()), query: Some("legacy".into()), ..Default::default() };
+        let legacy_res = crate::archived::merge_query_pages(&legacy_q, a.peers.archived_sessions(&legacy_q));
+        assert_eq!(legacy_res.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), [format!("@{old_short}:claude:claude:legacy1")]);
+
         for m in [&a, &b] {
             let _ = std::fs::remove_dir_all(&m.dir);
         }

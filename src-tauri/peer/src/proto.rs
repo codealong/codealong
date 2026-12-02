@@ -131,7 +131,10 @@ pub const TABLET: &str = "tablet";
 /// says its copy of a feed takes a changed lane with only the sessions that changed in it and
 /// every session's key in order (`FeedMsg::keys`); a device that doesn't say it gets the whole
 /// lane, as the builds before read it. `ASIDE` says it reads Aside's sessions and accounts
-/// (`Harness::Aside`), which a build from before can't read.
+/// (`Harness::Aside`), which a build from before can't read. `ARCHIVED` says this device reads
+/// archived sessions on demand (`api::ARCHIVED_SESSIONS`), so the sender keeps archived rows off
+/// `FeedMsg::lanes` and sends per-lane counts (`FeedMsg::archived_counts`) instead; a device that
+/// doesn't say it still receives archived sessions inline in `FeedMsg::lanes`.
 pub const HAVE: &str = "have";
 pub const WATCH: &str = "watch";
 pub const CURSOR: &str = "cursor";
@@ -146,7 +149,8 @@ pub const SIDE_FROM: &str = "side-from";
 pub const SIDE_FORK: &str = "side-fork";
 pub const SESSIONS: &str = "sessions";
 pub const SCHEDULES_ONCE: &str = "schedules-once";
-pub const KNOWS: [&str; 14] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE];
+pub const ARCHIVED: &str = "archived";
+pub const KNOWS: [&str; 15] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE, ARCHIVED];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

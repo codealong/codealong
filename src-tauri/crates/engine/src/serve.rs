@@ -176,7 +176,7 @@ pub fn start() -> Result<Ctx, String> {
         peers::Peers::new(
             config::support_dir(),
             peers::Hooks {
-                board: Box::new(move || boards.get().map(|e| e.board()).unwrap_or_default()),
+                snapshot: Box::new(move || boards.get().map(|e| e.snapshot()).unwrap_or_default()),
                 answer: Box::new(move |method, params, watching| match answers.get() {
                     Some(e) => actions::answer(e, method, params, watching),
                     None => Err("Codealong is still starting on that device.".into()),
