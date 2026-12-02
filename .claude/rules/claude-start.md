@@ -80,12 +80,12 @@ under `src-tauri/src/`.
 - Moving a session to another account: `--resume` takes a transcript's path, from any
   account's folder, the copy is written under the account that runs it, another org's account
   goes on with it, and a copy closed before its first prompt is made again by the same
-  arguments: `claude/mod.rs` (`move_to`, `move_to_background`, `Reader::moved_copy`,
-  `Reader::closed_copies`, `resume_args`), `claude/start.rs` (`fork_args`), `start.rs`
+  arguments: `claude/mod.rs` (`move_to`, `move_to_background`, `resume_args`), `claude/reader.rs`
+  (`Reader::moved_copy`, `Reader::closed_copies`), `claude/start.rs` (`fork_args`), `start.rs`
   (`move_to`). A background copy's `dispatch.launch` is as above with the path and
   `restoresTranscript: true`, and its `state.json` has no `forkParentSessionId` (2.1.294), so
   the parent is known by its ID alone and its account is the one whose transcripts have it
-  (`Reader::parent_key`). Haiku took on a Sonnet conversation too, and
+  (`claude/reader.rs` `Reader::parent_key`). Haiku took on a Sonnet conversation too, and
   `--no-session-persistence` wrote nothing but an empty `memory` folder for the project
   (2.1.287, 2026-10-02). The copy is written from the conversation's last `compact_boundary` on
   (a conversation compacted twice moved on 2026-10-19: the copy's first message was that
