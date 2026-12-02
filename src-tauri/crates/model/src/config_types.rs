@@ -44,30 +44,12 @@ impl From<codealong_peer::pr::Verdict> for Verdict {
 }
 
 impl Verdict {
-    /// `gh pr review`'s flag for it.
-    pub fn flag(self) -> &'static str {
-        match self {
-            Verdict::Approve => "--approve",
-            Verdict::Comment => "--comment",
-            Verdict::RequestChanges => "--request-changes",
-        }
-    }
-
     /// What was done, for a message: "approve" in "Couldn't approve #12".
     pub fn verb(self) -> &'static str {
         match self {
             Verdict::Approve => "approve",
             Verdict::Comment => "comment on",
             Verdict::RequestChanges => "request changes on",
-        }
-    }
-
-    /// GraphQL's `PullRequestReviewEvent` for it.
-    pub fn event(self) -> &'static str {
-        match self {
-            Verdict::Approve => "APPROVE",
-            Verdict::Comment => "COMMENT",
-            Verdict::RequestChanges => "REQUEST_CHANGES",
         }
     }
 }

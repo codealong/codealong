@@ -276,13 +276,31 @@ pub struct Reviewed {
     pub commit: Option<String>,
 }
 
+/// `gh pr review`'s CLI flag for `verdict`.
+fn verdict_flag(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Approve => "--approve",
+        Verdict::Comment => "--comment",
+        Verdict::RequestChanges => "--request-changes",
+    }
+}
+
+/// GitHub GraphQL's `PullRequestReviewEvent` value for `verdict`.
+fn verdict_event(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Approve => "APPROVE",
+        Verdict::Comment => "COMMENT",
+        Verdict::RequestChanges => "REQUEST_CHANGES",
+    }
+}
+
 /// The arguments `gh pr review` is given for a verdict with its text, as `review` runs it.
 pub fn review_args(number: u64, verdict: Verdict, body: &str, slug: &str) -> Result<Vec<String>> {
     let body = body.trim();
     if body.is_empty() && verdict != Verdict::Approve {
         return Err(anyhow!("Write what to say first: a {} needs text.", if verdict == Verdict::Comment { "comment" } else { "request for changes" }));
     }
-    let mut args: Vec<String> = vec!["pr".into(), "review".into(), number.to_string(), verdict.flag().into(), "-R".into(), slug.into()];
+    let mut args: Vec<String> = vec!["pr".into(), "review".into(), number.to_string(), verdict_flag(verdict).into(), "-R".into(), slug.into()];
     if !body.is_empty() {
         args.push("--body".into());
         args.push(body.into());
@@ -309,7 +327,7 @@ pub fn review_with(slug: &str, number: u64, verdict: Verdict, body: &str, draft:
         if verdict != Verdict::Approve && body.trim().is_empty() && draft.body.trim().is_empty() && draft.count == 0 {
             return Err(anyhow!("Write what to say first: your draft review of #{number} has nothing in it."));
         }
-        let mut sent = serde_json::json!({ "review": draft.id, "event": verdict.event() });
+        let mut sent = serde_json::json!({ "review": draft.id, "event": verdict_event(verdict) });
         if let Some(text) = submit_body(body, &draft.whole) {
             sent["body"] = text.into();
         }
@@ -320,5 +338,20 @@ pub fn review_with(slug: &str, number: u64, verdict: Verdict, body: &str, draft:
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     procs::run("gh", &args, None, Duration::from_secs(30)).map_err(|e| anyhow!("Couldn't {} #{number}: {e}", verdict.verb()))?;
     Ok(Reviewed::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verdict_wire_mappings_match_gh_and_graphql() {
+        assert_eq!(verdict_flag(Verdict::Approve), "--approve");
+        assert_eq!(verdict_flag(Verdict::Comment), "--comment");
+        assert_eq!(verdict_flag(Verdict::RequestChanges), "--request-changes");
+        assert_eq!(verdict_event(Verdict::Approve), "APPROVE");
+        assert_eq!(verdict_event(Verdict::Comment), "COMMENT");
+        assert_eq!(verdict_event(Verdict::RequestChanges), "REQUEST_CHANGES");
+    }
 }
 
