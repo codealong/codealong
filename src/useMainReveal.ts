@@ -246,8 +246,8 @@ export function useMainReveal(deps: MainRevealDeps) {
     const listed = offMachine ? unarchived(everyLane) : lanes;
     const lane = listed.find((l) => l.id === laneId);
     const session = lane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : ''));
-    // An archived session isn't in the lists the views show (`unarchived`): it's in Sessions'
-    // Archived fold, so it's looked for on the board as the engine sent it.
+    // The engine extracts archived sessions off live `board.lanes`; reveal checks `archivedByKey`,
+    // then any archived session still present in `everyLane`, and fetches `archivedSessions({ keys: [r.key] })` on a miss.
     const archivedHit = r.kind === 'session' && !session ? archivedByKey.get(r.key) : undefined;
     const archivedLane = archivedHit?.lane ?? (r.kind === 'session' && !session ? everyLane.find((l) => l.id === r.laneId) : undefined);
     const archived = archivedHit?.session ?? archivedLane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : '') && s.archived);

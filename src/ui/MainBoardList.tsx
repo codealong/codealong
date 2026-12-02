@@ -395,8 +395,8 @@ export function MainBoardList(p: MainBoardListProps) {
               }}
             />
           )}
-          {/* Offered while the view's project, or All projects, has none running: once one runs,
-              its session leads the list and its menu turns it off. */}
+          {/* Offered while `freeScopes` returns at least one eligible scope without a running
+              orchestrator (under All projects, stays visible while any eligible project can still start one). */}
           {view === 'sessions' && freeOrchestrators.length > 0 && <OrchestratorButton title={compassTitle(freeOrchestrators)} run={() => setOrchestratorAsk({ scopes: freeOrchestrators })} />}
           {(view === 'kanban' || view === 'canvas') && shownBoard && <BoardPanelToggle open={!boardPanelHidden} onToggle={() => setBoardPanelHidden((h) => !h)} />}
         </ListBar>
