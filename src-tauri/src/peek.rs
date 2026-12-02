@@ -229,7 +229,7 @@ pub(crate) struct Opening {
     #[cfg_attr(test, ts(optional = nullable))]
     beside: Option<String>,
     /// `[debug] perf_log` is on, so the page reports its timings.
-    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     perf_log: bool,
 }
 

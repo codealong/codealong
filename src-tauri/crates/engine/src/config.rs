@@ -835,6 +835,11 @@ impl AccountCfg {
     pub fn command(&self) -> &str {
         self.command.as_deref().unwrap_or(&self.name)
     }
+    /// Canonical wire value for `start` (`Place::word`), trimming valid whitespace-padded words
+    /// like `" terminal "` and dropping unrecognized values so the wire payload matches `Place`.
+    pub fn canonical_start(&self) -> Option<String> {
+        self.start.as_deref().and_then(codealong_peer::api::Place::from_word).map(|p| p.word().to_string())
+    }
     /// Refuses an account that's turned off (`disabled`): asked by whatever starts something on
     /// one.
     pub fn ensure_on(&self) -> Result<()> {
@@ -1111,10 +1116,13 @@ pub fn view() -> ConfigView {
 }
 
 fn view_of(text: &str, path: &str) -> ConfigView {
-    let (config, error) = match from_text(text) {
+    let (mut config, error) = match from_text(text) {
         Ok(c) => (c, None),
         Err(e) => (Config::default(), Some(e.to_string().trim().to_string())),
     };
+    for a in &mut config.accounts {
+        a.start = a.canonical_start();
+    }
     let preferred = crate::chrome::Browser::from_id(&config.apps.browser);
     ConfigView { config, text: text.to_string(), path: path.to_string(), error, terminals: terminal_profiles(), editors: editor_profiles(), browsers: crate::chrome::browser_profiles(), chrome_profiles: crate::chrome::all_profiles(preferred), review_prompt: crate::autoreview::INSTRUCTIONS.to_string(), sounds: crate::sounds::names(), default_shortcuts: ShortcutsCfg::default(), tmux_installed: crate::launch::tmux_installed(), holds_sessions: crate::launch::profiles().filter(|(_, t)| t.holds_sessions()).map(|(id, _)| id.to_string()).collect(), aside_installed: crate::aside::is_installed(), aside_profiles: crate::aside::profiles() }
 }
@@ -2947,5 +2955,36 @@ glass = false
         assert_eq!(cfg.decisions.models[0].model, "jev-custom");
         assert!(!cfg.appearance.glass);
         assert!(!cfg.experimental.glass);
+    }
+
+    #[test]
+    fn view_of_normalizes_account_start_places_at_wire_boundary() {
+        let text = "\
+[[accounts]]
+name = \"claude\"
+harness = \"claude\"
+home = \"~/.claude\"
+start = \" terminal \"
+
+[[accounts]]
+name = \"codex\"
+harness = \"codex\"
+home = \"~/.codex\"
+start = \"not-a-place\"
+";
+        let view = view_of(text, "~/.config/codealong/config.toml");
+        assert!(view.error.is_none());
+        assert_eq!(view.config.accounts[0].start.as_deref(), Some("terminal"));
+        assert_eq!(view.config.accounts[1].start.as_deref(), None);
+        // Validation still accepts whitespace-padded valid places and rejects unknown ones.
+        let valid_only = "\
+[[accounts]]
+name = \"claude\"
+harness = \"claude\"
+home = \"~/.claude\"
+start = \" terminal \"
+";
+        assert!(parse_with(valid_only, |_| &[]).is_ok());
+        assert!(parse_with(text, |_| &[]).is_err());
     }
 }

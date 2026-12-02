@@ -243,17 +243,17 @@ pub struct DeviceView {
     /// Its projects as it names them, from its worktrees as they came (`projects_there`): Settings ›
     /// Devices' Sync projects asks an agent to match this device's to them (src/agentTasks.ts).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<ProjectThere>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub projects: Vec<ProjectThere>,
     /// Per-project archived session counts on this device (mapped into local project names), when
     /// it serves archived sessions on demand (`proto::ARCHIVED`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<BTreeMap<String, usize>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub archived_counts: BTreeMap<String, usize>,
     /// Whether this device keeps archived sessions off live `lanes` and serves them via
     /// `api::ARCHIVED_SESSIONS`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub archived_on_demand: bool,
 }
 

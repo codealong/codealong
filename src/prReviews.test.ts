@@ -92,7 +92,7 @@ describe('reviewersOf', () => {
   });
 
   it('copes with an older engine that sends no comments', () => {
-    expect(reviewersOf({ reviews: [review('ken', 'APPROVED', 1)], requested: [] } as unknown as Parameters<typeof reviewersOf>[0], null, new Set()).map((r) => r.said.length)).toEqual([0]);
+    expect(reviewersOf({ reviews: [review('ken', 'APPROVED', 1)], requested: [] }, null, new Set()).map((r) => r.said.length)).toEqual([0]);
   });
 });
 

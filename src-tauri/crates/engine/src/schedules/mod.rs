@@ -132,7 +132,7 @@ pub struct Schedule {
     pub created_by: Option<String>,
     /// Which of your machines run it.
     #[serde(skip_serializing_if = "RunsOn::is_this")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<RunsOn>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub runs_on: RunsOn,
     /// When it was last resumed, or changed to run at other times or on something else
     /// (`starts_afresh`), kept through later changes: what passed before then isn't run, on every
@@ -147,13 +147,13 @@ pub struct Schedule {
     /// Its folder was picked where its worktree had no repo another machine could tell (none on
     /// GitHub, or on no branch): it goes by its folder alone, and no later save says a repo for it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub folder_only: bool,
     /// Then stop: after its first run that goes (a session started or sent to, or a run waiting
     /// for its session's turn to end), it's finished, whatever it runs on: a follow-up that goes
     /// once a deploy is out, or once its Only if holds. Run now doesn't count, so it can be tried.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub once: bool,
     /// When it finished (`once`), as the scheduler noted its run: nothing runs it from then but Run
     /// now, on any of your machines (it's written with `updated_at`, so their copies take it). Kept
@@ -220,7 +220,7 @@ pub enum RunsOn {
     /// else the next that can, first choices before backups (`[devices] automations`).
     One {
         #[serde(default, skip_serializing_if = "String::is_empty")]
-        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         prefer: String,
     },
     /// Each of them, on its own.
@@ -404,6 +404,7 @@ pub struct Fired {
     pub by_hand: bool,
     /// Its session is started afresh (`Op::Fresh`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub fresh: bool,
 }
 
@@ -1167,13 +1168,13 @@ pub enum Op {
     Fire {
         id: String,
         #[serde(default)]
-        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         key: String,
         #[serde(default)]
-        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         title: String,
         #[serde(default)]
-        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         text: String,
     },
     /// Starts an orchestrator for a project, or for All projects with none: resumes the one there
@@ -1184,7 +1185,7 @@ pub enum Op {
         #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
         project: Option<String>,
         #[serde(default)]
-        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         account: String,
         #[serde(default)]
         #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]

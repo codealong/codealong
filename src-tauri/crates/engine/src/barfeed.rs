@@ -59,21 +59,21 @@ pub struct BarFeed {
     pub loading: bool,
     /// The board's time: a change the bar shows ahead of the engine goes once a feed this new
     /// arrives (src/ahead.ts).
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<i64>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub generated_at: i64,
     pub theme: Theme,
     /// Whether the floating bar shows what's behind it through macOS's glass (`[appearance] glass`,
     /// glass.rs, `src/glass.ts`). Docked in the notch it stays opaque black.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub glass: bool,
     /// The zoom, in percent: the session or PR the notch shows draws at it (zoom.rs).
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u32>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub zoom: u32,
     /// Whether keyboard shortcuts show all the time (`[appearance] show_keys`, src/keysShown.ts).
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub show_keys: bool,
     /// How tool calls appear in conversations (`[appearance] tools`, src/toolDisplay.ts).
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config::ToolDisplay>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub tools: crate::config::ToolDisplay,
     /// What the mark's colors say, as on the board, with your other devices' sessions it lists.
     pub logo_status: LogoStatus,
@@ -84,7 +84,7 @@ pub struct BarFeed {
     pub projects: Vec<String>,
     /// Cached GitHub org avatars by project name, for All projects badges in the notch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<BTreeMap<String, String>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub project_icons: BTreeMap<String, String>,
     /// In bar order: by group, then each the longest first. The notch, the quick panel and the
     /// waiting window work through what waits on you in this order (src/queue.ts `byPlace`).
@@ -106,22 +106,22 @@ pub struct BarFeed {
     pub todos: Vec<BarTodo>,
     /// Unassigned todos that wait on you by their due date (`todo_lists`): the most overdue
     /// first. Both lists are the board's (`Board::todo_queue`).
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<BarTodo>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub due: Vec<BarTodo>,
     /// What waits on you, in the order the queue goes to it (`[queue] order`, config.rs
     /// `QueueCfg::kinds`): the notch works through its rows and draws its count by it. The
     /// reviews and todos of a kind left out aren't on the feed at all.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub queue_order: Vec<String>,
     /// The other devices whose sessions it lists, by short id: those connected now. One that
     /// wasn't on the feed before has just come back, and what it brings isn't news to sound or
     /// knock for (sounds.rs, src/mark.ts).
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub devices: Vec<String>,
     /// The sessions that are listening (listen.rs), each with its title: the bar shows that one
     /// is, for as long as it is, and what it last said that wasn't nothing (`Glance::cue`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<BarListening>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub listenings: Vec<BarListening>,
     /// The meeting on offer (`Board::meeting`): the bar asks whether to take its notes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,7 +133,7 @@ pub struct BarFeed {
     pub meeting_soon: Option<crate::ear::Meeting>,
     /// Voice is turned on (`[experimental] voice`): the menu bar item's menu has Listen now.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub voice: bool,
 }
 
@@ -162,10 +162,10 @@ pub struct BarItem {
     pub status: Status,
     /// Working only in that it waits on a command left running in the background
     /// (`Session::waits_in_background`): its pill draws a clock, not a spinner.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub waiting: bool,
     /// Needs you only because its last reply asks you something: marking it seen settles it.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub asks: bool,
     /// Its last turn was cut off (`Session::cut_off`): marking it seen settles it too.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -195,7 +195,7 @@ pub struct BarItem {
     /// Its snooze is until its account has room (`Session::snoozed_for_room`), `snoozed_until`
     /// the latest.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub snoozed_for_room: bool,
     /// What wakes the snooze early before `snoozed_until`, when snoozed until an event.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,7 +203,7 @@ pub struct BarItem {
     pub snoozed_wake: Option<crate::model::SnoozeWake>,
     /// Quieted: its turns don't wait on you (`board::apply_quiet`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub quiet: bool,
     /// Moved to the top of what waits on you (`Session::raised`): first in its group, and in the
     /// notch's queue.
@@ -213,10 +213,10 @@ pub struct BarItem {
     /// Your turn only to be read, its work being finished (`Session::waits_finished`): last in
     /// its group, and in the notch's queue.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub finished: bool,
     /// Its turn is running and Codealong can stop it: its menu offers Stop.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub stoppable: bool,
     /// Its emblem (`Session::emblem`), drawn on its pill beside its title.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -259,16 +259,16 @@ pub struct BarReview {
     /// Codealong's agent approves the commit it's at (autoreview.rs `approved`): what's asked of
     /// you is a sign-off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub approves: bool,
     /// It goes ahead of the sessions that need you in the notch's queue (`PrItem::review_first`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub first: bool,
     /// It's yours, and waits on you to merge it rather than on your review
     /// (`PrItem::waits_on_merge`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub merge: bool,
 }
 

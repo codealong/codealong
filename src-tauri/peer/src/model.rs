@@ -657,7 +657,7 @@ pub struct Orchestrator {
     pub project: Option<String>,
     /// It's paused: it keeps watch over nothing until it's resumed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub paused: bool,
     /// When it last looked: its latest run that went to its session. None before its first.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1333,7 +1333,7 @@ pub struct SessionInsight {
     /// (insights.rs `merged`): the agent in `by` didn't read it, and the windows say Jev did.
     /// False from Macs before 2026-11-18.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub waits_by_jev: bool,
     /// How long auto-snooze should snooze this session (`insights.rs` `SNOOZE_FOR`): one of `15m`,
     /// `30m`, `1h`, `3h`, `evening`, `tomorrow`, `week`. None where not read, and from older Macs.
@@ -1544,7 +1544,7 @@ pub struct Lane {
     /// Jev reads every session here as finished, and nothing is running (`[decisions] sessions`): a
     /// worktree that may be ready to clean up.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub looks_finished: bool,
     pub targets: Vec<Target>,
     pub default_target: Option<String>,
@@ -1765,16 +1765,16 @@ pub struct Usage {
     /// Its harness keeps no limits Codealong can read, and `error` says why: not a read that
     /// failed, so the bar shows an icon rather than words. Absent from Macs of older builds.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub no_limits: bool,
     /// Its `preferred` setting: Auto starts it over accounts without one while it has room.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub preferred: bool,
     /// The usage endpoint asked us to slow down, so the bar says that rather than that it has
     /// no numbers. Absent from machines of older builds.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub rate_limited: bool,
     /// Its extra usage, as the usage read says, can carry a turn past the plan's limits: it's on,
     /// and nothing turns it off (no `disabled_reason`, such as `out_of_credits`). None where the

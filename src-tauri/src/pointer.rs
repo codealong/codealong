@@ -38,7 +38,7 @@ pub struct PageScroller {
     pub view_h: f64,
     /// Its last scroll positions, newest last, each with how long ago.
     #[serde(default)]
-    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     pub recent: Vec<String>,
 }
 

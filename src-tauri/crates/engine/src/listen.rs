@@ -154,7 +154,7 @@ pub struct Ask {
     pub file: Option<String>,
     /// The recording is heard at the speed it plays, as a meeting is, rather than as fast as it
     /// can be read: its session is told as it goes.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub paced: bool,
 }
 
@@ -199,6 +199,7 @@ pub struct Listening {
     pub prompt: String,
     /// `Ask::start`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub start: bool,
     pub locale: String,
     pub started_at: i64,
@@ -718,7 +719,7 @@ pub struct Hearing {
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub text: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub gone: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
@@ -749,12 +750,12 @@ pub struct Glance {
     pub mic: bool,
     pub playback: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub apps: Vec<String>,
     /// You're on speakers, as it was heard to be (echo.rs): the microphone hears the others too,
     /// and what of You's repeats Them's is left out of the transcript (`Repeats`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub speakers: bool,
     pub transcript: String,
     pub notes: String,

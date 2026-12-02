@@ -38,7 +38,7 @@ pub struct Kept {
     pub session: Option<String>,
     /// The folders its runs start sessions in, for one that starts its own: the projects it's in.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub folders: Vec<String>,
     /// A link that opens it where it lives (`Adapter::open_link`).
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -8,7 +8,7 @@ import { type Field, mineOf, offerWords, pullRequestsFor, PULL_REQUESTS_OFF, rep
 import { groupReviewWords, reviewsRunIn } from '../../review';
 import { errorText } from '../../report';
 import { withLists } from '../../start';
-import type { AgentMove, Lane, NudgeAbout, OwnReviewsCfg, Profile, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, ReviewStart, ReviewSubmit, RoutingGroup, SessionsCfg, StartAccount, TeamCfg, TeamFile, Usage, Verdict } from '../../types';
+import type { AgentMove, Lane, LimitsCfg, NudgeAbout, OwnReviewsCfg, Profile, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, ReviewStart, ReviewSubmit, RoutingGroup, SessionsCfg, StartAccount, TeamCfg, TeamFile, Usage, Verdict } from '../../types';
 import { AgentPromptBox } from '../AgentPromptBox';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
@@ -22,12 +22,28 @@ import { AGENT_MOVE, hibernateOptions, WHEN_LIMITED, type PaneProps } from './sh
  *  that stopped before another session sent it a message; `resume_for_pr_news`, about a PR's
  *  primary session that stopped before its PR had news for it; and `hibernate_after`, about one
  *  left idle a long while. */
-function LimitsField({ cfg, disabled, onSave }: PaneProps) {
-  const limits = cfg.limits;
+export function LimitsField({ cfg, disabled, onSave }: PaneProps) {
+  // Older preview config.json snapshots may omit `limits` or `sessions` (or individual keys).
+  const rawLimits: Partial<LimitsCfg> | undefined = cfg.limits;
+  const limits: LimitsCfg = { when_hit: 'suggest', continue_when_lifted: true, ...rawLimits };
   const value = limits.when_hit;
   const lifted = limits.continue_when_lifted ?? true;
   const agents = MOVES_ACCOUNTS.map((h) => HARNESS_WORD[h]).join(', ');
-  const sessions: SessionsCfg = cfg.sessions;
+  const rawSessions: Partial<SessionsCfg> | undefined = cfg.sessions;
+  const sessions: SessionsCfg = {
+    block_flagged_sessions: true,
+    continue_after_network_error: true,
+    continue_after_sign_in: true,
+    continue_after_restart: true,
+    resume_for_sessions_it_started: true,
+    resume_for_any_session: true,
+    resume_for_pr_news: true,
+    live_replies: false,
+    hibernate_after: 0,
+    show_started: false,
+    agent_move: 'ask',
+    ...rawSessions,
+  };
   const continues = sessions.continue_after_network_error;
   const signsIn = sessions.continue_after_sign_in ?? true;
   const restarts = sessions.continue_after_restart ?? true;

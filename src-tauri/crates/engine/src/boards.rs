@@ -203,7 +203,7 @@ pub struct BoardDoc {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub canvas: Value,
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<i64>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub created_at: i64,
     /// What a newer build wrote that this one doesn't know.
     #[serde(flatten)]

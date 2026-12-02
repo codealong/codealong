@@ -1794,7 +1794,7 @@ judge?: string,
 /**
  * Panel of blind judge seats (e.g. `["claude:opus:high", "codex:gpt-6.2-astra:high", "antigravity:gemini-4-neon-high"]`).
  */
-judges: Array<string>, 
+judges?: Array<string>, 
 /**
  * Judging mode: `auto` (rank for 3+ survivors, pairwise for 2), `rank`, or `pairwise`.
  */
@@ -1814,7 +1814,7 @@ eval_timeout?: number,
 /**
  * Skip running `eval` on a clean base worktree before launching arms.
  */
-skip_base_check: boolean, 
+skip_base_check?: boolean, 
 /**
  * Optional max concurrent trials (defaults to 2).
  */
@@ -2126,9 +2126,9 @@ bodyHtml: string, mergeable: string | null, commits: number,
  */
 reviews: Array<GhPrReview>, requested: Array<string>, 
 /**
- * Comments with something written in them, newest first.
+ * Comments with something written in them, newest first (absent on older engines).
  */
-comments: Array<GhPrComment>, files: Array<GhPrFile>, 
+comments?: Array<GhPrComment>, files: Array<GhPrFile>, 
 /**
  * More files than the first page holds.
  */
@@ -2650,7 +2650,7 @@ session: string, sources: Array<EarSource>, role: ListeningRole, prompt: string,
 /**
  * `Ask::start`.
  */
-start: boolean, locale: string, startedAt: number, 
+start?: boolean, locale: string, startedAt: number, 
 /**
  * When hearing stopped, and why when it wasn't you who stopped it.
  */
@@ -3538,7 +3538,7 @@ reviewRequested: boolean,
 /**
  * Who asked for it, when GitHub says; often not the author.
  */
-requestedBy?: string, 
+requestedBy?: string | null, 
 /**
  * When your review was last asked for, when GitHub says: what the review waits on you since.
  */
@@ -4392,7 +4392,7 @@ byHand: boolean,
 /**
  * Its session is started afresh (`Op::Fresh`).
  */
-fresh: boolean, };
+fresh?: boolean, };
 
 export type ScheduleItem = { 
 /**
