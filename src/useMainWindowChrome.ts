@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { onCheckUpdates, onCloseIdle, onCloseStale, onNewWindow, onSetupMenu, onUsageMenu, onWebsiteMenu, onWindowToast, openProjectWindow, openUrl, refresh, setTheme, setupNeeded, WEBSITE, windowLabel } from './api';
-import { useGlass } from './glass';
+import { useFullScreen, useGlass } from './glass';
 import { CODEALONG_REPO } from './improve';
 import { useKeysShown } from './keysShown';
 import { useLatest } from './latest';
@@ -64,7 +64,8 @@ export function useMainWindowChrome(board: Board | null, toasts: ReturnType<type
   const theme = pickedTheme ?? board?.theme ?? 'system';
   const logoStatus = useLogo(board?.logoStatus);
   useTheme(theme);
-  useGlass(!!board?.glass);
+  const fullScreen = useFullScreen();
+  useGlass(!!board?.glass && !fullScreen);
   useKeysShown(board?.showKeys);
   useToolDisplaySync(board?.tools);
   useEffect(() => {

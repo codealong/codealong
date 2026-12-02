@@ -2778,6 +2778,8 @@ on the right keep their own ground, so what you read is as legible as before. Th
 while the rest of the panel keeps its ground. The floating bar's pill sits on macOS's glass too,
 under a light tint. Docked in the notch, the bar stays black, so it still reads as part of the
 screen, and the other windows that float are as they were.
+A window in full screen has no glass, as there's nothing behind it to show but black: it looks as it
+does with glass off until it leaves full screen.
 It turns on and off as the setting changes, without a relaunch. Linux and Windows don't offer it.
 
 ### Reload

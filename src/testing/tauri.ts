@@ -42,7 +42,7 @@ const answers = new Map<string, Answer>();
  *  answer. Each is what scripts/preview/fake-tauri.js answers with nothing behind it, and every
  *  read the tests here set off is on the list; a command that only does something answers null
  *  there too. `engine.unanswered` names what got null, for a new read to be found by. */
-const STANDING: Partial<Record<CommandName, Answer>> = {
+const STANDING: Partial<Record<TestedCommand, Answer>> = {
   // menus.ts reads the accounts as it loads, and the start options for a session that isn't running.
   get_accounts: () => [],
   start_options: () => ({ accounts: [], codexProjects: [], claudeModels: [] }),
@@ -52,6 +52,8 @@ const STANDING: Partial<Record<CommandName, Answer>> = {
   side_windows: () => [],
   // terminals.ts asks whether the window has the keyboard as it loads: as the page has it.
   window_keys: () => document.hasFocus(),
+  // A board window asks whether it's in full screen as it loads (glass.ts `useFullScreen`).
+  'plugin:window|is_fullscreen': () => false,
 };
 // Tauri's callbacks, by the id `transformCallback` gave each, and who listens to which event.
 const callbacks = new Map<number, (data: unknown) => void>();
