@@ -308,7 +308,7 @@ fn generate() -> (String, String) {
     cmd_body.push_str("}\n\nexport type ServerCommandName = keyof ServerCommands;\n\nexport interface AppCommands {\n");
     for cmd in &app_cmds {
         let args = if cmd.raw_bytes {
-            "Uint8Array | ArrayBuffer | number[]".to_string()
+            "Uint8Array | ArrayBuffer".to_string()
         } else if cmd.args.is_empty() {
             "Record<string, never>".to_string()
         } else {
