@@ -52,9 +52,11 @@ export const MOVES_ACCOUNTS: readonly Harness[] = HARNESS_IDS.filter((h) => HARN
  *  card's box (harness.rs `supports_fresh_side`). */
 export const FRESH_SIDES: readonly Harness[] = HARNESS_IDS.filter((h) => HARNESS_CAPS[h].freshSide);
 
-/** Whether the harness's accounts draw session emblems here (harness.rs `draws_on`). */
-export function draws(harness: Harness): boolean {
-  const d = HARNESS_CAPS[harness].draws;
+/** Whether the harness's accounts draw session emblems here (harness.rs `draws_on`). Accepts an
+ *  unvalidated config string (e.g. a hand-edited `config.toml`) and returns `false` for unknown
+ *  harnesses rather than throwing during render. */
+export function draws(harness: Harness | string): boolean {
+  const d = HARNESS_CAPS[harness as Harness]?.draws;
   return d === 'all' || (d === 'mac-only' && platform() === 'mac');
 }
 

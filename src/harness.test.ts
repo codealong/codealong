@@ -92,6 +92,18 @@ describe('draws', () => {
     }
   });
 
+  it('returns false for an unknown harness string instead of throwing during Settings render', () => {
+    try {
+      for (const p of ['mac', 'linux', 'windows'] as const) {
+        setPlatform(p);
+        expect(draws('unknown-harness')).toBe(false);
+        expect(draws('')).toBe(false);
+      }
+    } finally {
+      setPlatform(null);
+    }
+  });
+
   it('names only the harnesses that draw here as ones to add, so Linux and Windows aren’t told Antigravity', () => {
     try {
       setPlatform('mac');
