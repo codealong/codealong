@@ -88,7 +88,7 @@ export interface ServerCommands {
   save_config_text: { args: { text: string }; result: void };
   schedule_op: { args: { op: ScheduleOp }; result: ScheduleOpResult };
   search_devices: { args: { words: Array<string> }; result: Array<DeviceFound> };
-  search_text: { args: { words: Array<string> }; result: Found };
+  search_text: { args: { words: Array<string>; limit?: number | null }; result: Found };
   send_agent_review: { args: { key: string }; result: void };
   send_to_session: { args: { key: string; text: string; now?: boolean | null }; result: Sent };
   session_answer: { args: { key: string; id: string; answer: Answer; answers?: JsonValue | null; message?: string | null }; result: string };
