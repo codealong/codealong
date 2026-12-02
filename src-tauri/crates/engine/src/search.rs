@@ -701,14 +701,24 @@ fn catch_up(path: &Path, f: &mut FileState) -> u64 {
 fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
     let Ok(file) = std::fs::File::open(path) else { return 0 };
     let Ok(meta) = file.metadata() else { return 0 };
-    let len = meta.len();
+    catch_up_with(f, meta.len(), |start, on_event| crate::tailer::tail_file(file, start, cap, on_event))
+}
+
+fn catch_up_with(
+    f: &mut FileState,
+    len: u64,
+    tail: impl FnOnce(u64, &mut dyn FnMut(crate::tailer::TailEvent<'_>)) -> std::io::Result<crate::tailer::TailResult>,
+) -> u64 {
     let mut reset = false;
-    if len < f.offset {
-        f.offset = 0;
+    let start = if len < f.offset {
         reset = true;
-    }
-    if len == f.offset {
+        0
+    } else {
+        f.offset
+    };
+    if len == start {
         if reset {
+            f.offset = 0;
             f.text = Arc::new(FileText::new(f.text.key.clone()));
         }
         return 0;
@@ -716,7 +726,7 @@ fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
     let harness = f.harness;
     let mut new_entries: Vec<Entry> = Vec::new();
     let mut prev_last = (!reset).then(|| f.text.last()).flatten();
-    let Ok(tailed) = crate::tailer::tail_file(file, f.offset, cap, |ev| match ev {
+    let Ok(tailed) = tail(start, &mut |ev| match ev {
         crate::tailer::TailEvent::Reset => {
             prev_last = None;
             new_entries.clear();
@@ -1154,5 +1164,94 @@ mod tests {
         let read = catch_up_capped(&path, &mut f, 300 * 1024);
         assert_eq!(read, std::fs::metadata(&path).unwrap().len());
         assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["alpha signal", "omega signal"]);
+    }
+
+    #[test]
+    fn catch_up_rolls_back_entries_on_read_error_so_retry_does_not_duplicate() {
+        let m1 = r#"{"type":"user","timestamp":"2026-09-24T10:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"first distinct message"}}"#;
+        let m2 = r#"{"type":"assistant","timestamp":"2026-09-24T10:00:05Z","message":{"role":"assistant","content":[{"type":"text","text":"second distinct message"}]}}"#;
+        let body = format!("{m1}\n{m2}\n");
+        let len = body.len() as u64;
+        let mut f = FileState::new("claude:claude:err".into(), Harness::Claude);
+
+        // Inject a read error AFTER both distinct messages were emitted to the callback.
+        let read_err = catch_up_with(&mut f, len, |start, on_event| {
+            assert_eq!(start, 0);
+            on_event(crate::tailer::TailEvent::Line(m1.as_bytes()));
+            on_event(crate::tailer::TailEvent::Line(m2.as_bytes()));
+            Err(std::io::Error::other("injected read failure"))
+        });
+        assert_eq!(read_err, 0);
+        assert_eq!(f.offset, 0);
+        assert_eq!(f.text.entries().count(), 0, "failed pass must not retain partial entries");
+
+        // Retrying succeeds and records each distinct message exactly once.
+        let read_ok = catch_up_with(&mut f, len, |start, on_event| {
+            assert_eq!(start, 0);
+            on_event(crate::tailer::TailEvent::Line(m1.as_bytes()));
+            on_event(crate::tailer::TailEvent::Line(m2.as_bytes()));
+            Ok(crate::tailer::TailResult { offset: len, read: len, file_len: len, reset: false, skipped_oversized: 0 })
+        });
+        assert_eq!(read_ok, len);
+        assert_eq!(f.offset, len);
+        assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["first distinct message", "second distinct message"]);
+    }
+
+    #[test]
+    fn catch_up_replaces_entries_on_truncation_even_after_failed_retry_or_mid_open_reset() {
+        let old1 = r#"{"type":"user","timestamp":"2026-09-24T10:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"stale first"}}"#;
+        let old2 = r#"{"type":"assistant","timestamp":"2026-09-24T10:00:05Z","message":{"role":"assistant","content":[{"type":"text","text":"shared boundary text"}]}}"#;
+        let rep = r#"{"type":"assistant","timestamp":"2026-09-24T10:01:00Z","message":{"role":"assistant","content":[{"type":"text","text":"shared boundary text"}]}}"#;
+        let rep2 = r#"{"type":"user","timestamp":"2026-09-24T10:01:05Z","origin":{"kind":"human"},"message":{"role":"user","content":"replacement second"}}"#;
+
+        let dir = crate::fixtures::scratch("search-truncation-reset");
+        let path = dir.join("s.jsonl");
+        std::fs::write(&path, format!("{old1}\n{old2}\n")).unwrap();
+        let mut f = FileState::new("claude:claude:trunc".into(), Harness::Claude);
+        catch_up(&path, &mut f);
+        let old_offset = f.offset;
+        assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["stale first", "shared boundary text"]);
+
+        // Case A: file shrinks below f.offset, but the tail pass fails; f.offset must stay un-zeroed
+        // so the subsequent retry still resets f.text instead of appending onto old entries.
+        let rep_body = format!("{rep}\n");
+        let rep_len = rep_body.len() as u64;
+        assert!(rep_len < old_offset);
+        let failed = catch_up_with(&mut f, rep_len, |start, _| {
+            assert_eq!(start, 0);
+            Err(std::io::Error::other("transient read error"))
+        });
+        assert_eq!(failed, 0);
+        assert_eq!(f.offset, old_offset, "failed truncated read must not zero f.offset before replacing f.text");
+        assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["stale first", "shared boundary text"]);
+
+        // Retry with the truncated file replaces old entries (and keeps `shared boundary text`
+        // rather than falsely deduplicating it against the old file's last entry).
+        std::fs::write(&path, &rep_body).unwrap();
+        catch_up(&path, &mut f);
+        assert_eq!(f.offset, rep_len);
+        assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["shared boundary text"]);
+
+        // Case B: mid-open truncation where metadata saw len > f.offset, then the open file shrank
+        // before tail_file checked length so `TailEvent::Reset` fires before the replacement line.
+        let pad = format!("{old1}\n{old2}\n{rep2}\n");
+        std::fs::write(&path, &pad).unwrap();
+        catch_up(&path, &mut f);
+        let grown_offset = f.offset;
+        // Grow past grown_offset so catch_up_with enters tail() instead of returning early at len == start.
+        std::fs::write(&path, format!("{pad}{old1}\n")).unwrap();
+        let replacement2 = format!("{rep2}\n");
+        assert!((replacement2.len() as u64) < grown_offset);
+        let open_file = std::fs::File::open(&path).unwrap();
+        let stat_len = open_file.metadata().unwrap().len();
+        assert!(stat_len > grown_offset);
+        // Truncate the same inode in place after metadata() so tail_file emits TailEvent::Reset.
+        std::fs::write(&path, &replacement2).unwrap();
+        let read = catch_up_with(&mut f, stat_len, |start, on_event| {
+            crate::tailer::tail_file(open_file, start, crate::tailer::MAX_LINE_BYTES, on_event)
+        });
+        assert_eq!(read, replacement2.len() as u64);
+        assert_eq!(f.offset, replacement2.len() as u64);
+        assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["replacement second"]);
     }
 }
