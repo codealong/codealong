@@ -18,6 +18,8 @@ pub enum Trouble {
     Config,
     /// The folders that couldn't be watched.
     Watch,
+    /// A background repo scan stopped partway through.
+    Repos,
     /// Why todos.json couldn't be read or saved.
     Todos,
     /// Why the lock on todos.json couldn't be had, when a change was turned away for it.
@@ -63,9 +65,9 @@ pub enum Trouble {
 
 impl Trouble {
     #[cfg(test)]
-    const ALL: [Trouble; 19] = {
+    const ALL: [Trouble; 20] = {
         use Trouble::*;
-        [Engine, Config, Watch, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, Emblems]
+        [Engine, Config, Watch, Repos, Todos, TodosLock, State, PrLinks, Previews, Reusable, Limits, AgentMove, Nudges, TerminalRuns, Reconnect, Rerequests, Unlocked, Helpers, HeldMessages, Emblems]
     };
 
     /// Its notice's key, which the windows know a notice by, and its title.
@@ -74,6 +76,7 @@ impl Trouble {
             Trouble::Engine => ("engine", "Codealong hit a problem and carried on"),
             Trouble::Config => ("config", "config.toml has a problem"),
             Trouble::Watch => ("watch", "Live updates are off"),
+            Trouble::Repos => ("repos", "Repositories weren't read"),
             Trouble::Todos => ("todos", "todos.json has a problem"),
             Trouble::TodosLock => ("todos-lock", "Todos can't be changed"),
             Trouble::State => ("state", "state.json has a problem"),
@@ -141,6 +144,7 @@ impl Engine {
             trouble(Trouble::Config),
             self.github.notice(),
             trouble(Trouble::Watch),
+            trouble(Trouble::Repos),
             trouble(Trouble::Todos),
             trouble(Trouble::TodosLock),
             trouble(Trouble::State),
@@ -250,7 +254,7 @@ mod tests {
         }
         assert_eq!(
             keys(&engine),
-            ["engine", "config", "watch", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "emblems"]
+            ["engine", "config", "watch", "repos", "todos", "todos-lock", "state", "pr-links", "previews", "reusable", "limits", "agent-move", "nudges", "terminal-runs", "reconnect", "rerequests", "unlocked", "helpers", "held-messages", "emblems"]
         );
     }
 

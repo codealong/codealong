@@ -118,6 +118,10 @@ impl AfterScan {
     }
 }
 
+/// Minimum and maximum backoff before retrying a failed background repo scan.
+const RETRY_BASE: Duration = Duration::from_secs(5);
+const RETRY_CAP: Duration = Duration::from_secs(60);
+
 /// Coordinates off-thread repo rescans so at most one scan reads at a time (`Held::read` assumes
 /// a single waiting scan) and any number of requests arriving while one is out collapse into at
 /// most one follow-up scan once it lands.
@@ -131,6 +135,17 @@ pub(super) struct RepoScanner {
     /// (`false` when only `place_sessions` asked, which is skipped if the landing scan placed
     /// every session), and the follow-up actions it asked for.
     again: Option<(bool, AfterScan)>,
+    /// Follow-up actions from a discarded or failed scan that still must run on the next
+    /// successful scan.
+    owed: AfterScan,
+    /// Linked-worktree admin folders (`.git/worktrees/<name>`) touched while the current scan was
+    /// in flight. If the landing scan dropped one that still exists on disk (recreated at the
+    /// same path before the scan returned), a follow-up scan picks it up.
+    touched_gitdirs: HashSet<PathBuf>,
+    /// Consecutive scan failures (worker panic or thread spawn error), for backoff.
+    failures: u32,
+    /// When the next automatic retry is due after a failed scan.
+    retry_at: Option<Instant>,
 }
 
 impl RepoScanner {
@@ -146,30 +161,68 @@ impl RepoScanner {
             queued_after.merge(after);
             return None;
         }
+        Some(self.begin(after))
+    }
+
+    fn begin(&mut self, mut after: AfterScan) -> u64 {
+        after.merge(std::mem::take(&mut self.owed));
+        after.discard_inflight = false;
+        self.retry_at = None;
+        self.touched_gitdirs.clear();
         self.next_id += 1;
         let id = self.next_id;
-        let mut after = after;
-        after.discard_inflight = false;
         self.inflight = Some((id, after, false));
-        Some(id)
+        id
+    }
+
+    /// Notes that a linked worktree's admin folder was touched while a scan was in flight.
+    pub(super) fn note_gitdir(&mut self, admin: PathBuf) {
+        if self.inflight.is_some() {
+            self.touched_gitdirs.insert(admin);
+        }
+    }
+
+    /// Takes the admin folders touched during the scan that just finished.
+    pub(super) fn take_touched_gitdirs(&mut self) -> HashSet<PathBuf> {
+        std::mem::take(&mut self.touched_gitdirs)
     }
 
     /// Notes that scan `id` finished (`ok` is false when it panicked or its thread couldn't
     /// start). Returns `Some(after)` when its `RepoScan` should be applied, or `None` when it
     /// fell over, was superseded by a config reload, or doesn't match the in-flight scan.
-    pub(super) fn finish(&mut self, id: u64, ok: bool) -> Option<AfterScan> {
+    pub(super) fn finish(&mut self, id: u64, ok: bool, now: Instant) -> Option<AfterScan> {
         let (cur, after, discard) = self.inflight?;
         if cur != id {
             return None;
         }
         self.inflight = None;
-        if discard {
-            if let Some((_, queued)) = &mut self.again {
-                queued.merge(after);
+        if !ok {
+            // Preserve the failed scan's actions (and any queued while it ran) for the next
+            // successful scan, and back off before retrying automatically.
+            self.owed.merge(after);
+            if let Some((_, queued)) = self.again.take() {
+                self.owed.merge(queued);
             }
+            self.owed.discard_inflight = false;
+            self.touched_gitdirs.clear();
+            self.failures = self.failures.saturating_add(1);
+            let shift = (self.failures - 1).min(4);
+            let delay = RETRY_BASE.saturating_mul(1u32 << shift).min(RETRY_CAP);
+            self.retry_at = Some(now + delay);
             return None;
         }
-        ok.then_some(after)
+        if discard {
+            self.owed.merge(after);
+            self.owed.discard_inflight = false;
+            self.touched_gitdirs.clear();
+            return None;
+        }
+        self.failures = 0;
+        self.retry_at = None;
+        let mut applied = after;
+        applied.merge(std::mem::take(&mut self.owed));
+        applied.discard_inflight = false;
+        Some(applied)
     }
 
     /// Whether a queued placement-only follow-up scan needs `has_unplaced_sessions()` checked
@@ -178,27 +231,38 @@ impl RepoScanner {
         self.inflight.is_none() && matches!(self.again, Some((false, _)))
     }
 
-    /// Starts the follow-up scan if one was asked for while the last was out (and, for a
-    /// placement-only request, if `still_unplaced` says sessions remain unplaced after applying
-    /// the last scan).
-    pub(super) fn take_next(&mut self, still_unplaced: bool) -> Option<u64> {
+    /// Starts the follow-up scan if one was asked for while the last was out (or if `recreated`
+    /// says a linked worktree touched during the scan was dropped even though it exists on disk,
+    /// or, for a placement-only request, if `still_unplaced` says sessions remain unplaced).
+    pub(super) fn take_next(&mut self, still_unplaced: bool, recreated: bool) -> Option<u64> {
         if self.inflight.is_some() {
             return None;
         }
-        let (force, mut after) = self.again.take()?;
-        if !force && !still_unplaced {
-            return None;
+        let queued = self.again.take();
+        match queued {
+            Some((force, after)) if force || still_unplaced || recreated => Some(self.begin(after)),
+            None if recreated => Some(self.begin(AfterScan::default())),
+            _ => None,
         }
-        after.discard_inflight = false;
-        self.next_id += 1;
-        let id = self.next_id;
-        self.inflight = Some((id, after, false));
-        Some(id)
     }
 
-    #[cfg(test)]
+    /// Starts a backoff retry scan if the last scan failed and its wait has elapsed.
+    pub(super) fn due_retry(&mut self, now: Instant) -> Option<u64> {
+        if self.inflight.is_some() {
+            return None;
+        }
+        if self.retry_at.is_some_and(|at| now >= at) {
+            return Some(self.begin(AfterScan::default()));
+        }
+        None
+    }
+
     pub(super) fn is_inflight(&self) -> bool {
         self.inflight.is_some()
+    }
+
+    pub(super) fn is_failing(&self) -> bool {
+        self.failures > 0
     }
 }
 
@@ -349,7 +413,16 @@ impl Engine {
     /// outside your projects. Its folder is only looked up here, as reading it could wait on a
     /// privacy prompt; one whose read is held is looked at again once it lands. The repos are
     /// read again when one has.
+    ///
+    /// When a scan is already in flight, queue a placement check unconditionally before checking
+    /// `self.seeds`: the in-flight scan may be removing the lane that currently covers this
+    /// session (e.g. a config reload removing a project folder), so placement must be evaluated
+    /// against the new seeds once it lands.
     pub(super) fn place_sessions(&mut self) {
+        if self.reposcan.is_inflight() {
+            self.reposcan.request(AfterScan::default(), false);
+            return;
+        }
         if self.has_unplaced_sessions() {
             if let Some(id) = self.reposcan.request(AfterScan::default(), false) {
                 self.start_rescan(id);
@@ -448,15 +521,36 @@ impl Engine {
         }
     }
 
+    /// Retries a failed background repo scan once its backoff window has elapsed (called on tick).
+    pub(super) fn retry_reposcan(&mut self) {
+        if let Some(id) = self.reposcan.due_retry(Instant::now()) {
+            self.start_rescan(id);
+        }
+    }
+
     /// Applies a completed background repo scan (`Msg::Repos`) on the engine's thread: updates
     /// seeds and maps, queues git for new (or all) worktrees, updates the watcher and visitors,
     /// and starts a queued follow-up scan if another request arrived while this one was out.
     pub(super) fn on_repos(&mut self, id: u64, scan: Option<Box<RepoScan>>) {
-        let apply = self.reposcan.finish(id, scan.is_some());
+        let ok = scan.is_some();
+        let apply = self.reposcan.finish(id, ok, Instant::now());
+        if !ok {
+            if self.reposcan.is_failing() {
+                self.set_trouble(Trouble::Repos, Some("Reading your repositories stopped partway through. Codealong will try again shortly.".into()));
+                self.mark_dirty("rescan repos failed");
+            }
+            return;
+        }
+        let mut recreated = false;
         if let (Some(after), Some(scan)) = (apply, scan) {
             let t = Instant::now();
             let before: HashSet<PathBuf> = self.git_targets().into_iter().collect();
             self.apply_repos(*scan);
+            if self.trouble(Trouble::Repos).is_some() {
+                self.set_trouble(Trouble::Repos, None);
+            }
+            let touched = self.reposcan.take_touched_gitdirs();
+            recreated = touched.iter().any(|admin| !self.gitdir_to_lane.contains_key(admin) && admin.exists());
             if after.git_all {
                 self.queue_git_all();
             } else {
@@ -479,7 +573,7 @@ impl Engine {
             perf::took(|| format!("rescan repos ({} worktrees, watching {} ms), on engine", self.seeds.len(), watched.as_millis()), t.elapsed());
         }
         let still_unplaced = self.reposcan.needs_unplaced_check() && self.has_unplaced_sessions();
-        if let Some(next_id) = self.reposcan.take_next(still_unplaced) {
+        if let Some(next_id) = self.reposcan.take_next(still_unplaced, recreated) {
             self.start_rescan(next_id);
         }
     }
@@ -596,6 +690,8 @@ fn read_worktree(path: &Path) -> WorktreeFiles {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn every_session_folder_that_can_be_shown_gets_a_lane() {
         use super::*;
@@ -759,6 +855,7 @@ mod tests {
     fn repo_scanner_coalesces_requests_and_recovers_after_failure() {
         use super::*;
         let mut s = RepoScanner::default();
+        let t0 = Instant::now();
         assert!(!s.is_inflight());
         assert_eq!(s.request(AfterScan::default(), true), Some(1));
         assert!(s.is_inflight());
@@ -766,26 +863,56 @@ mod tests {
         assert_eq!(s.request(AfterScan::default(), true), None);
         assert_eq!(s.request(AfterScan::default(), true), None);
         // A mismatched id is ignored and leaves the in-flight scan alone.
-        assert_eq!(s.finish(99, true), None);
+        assert_eq!(s.finish(99, true, t0), None);
         assert!(s.is_inflight());
-        assert_eq!(s.take_next(true), None);
+        assert_eq!(s.take_next(true, false), None);
 
-        assert_eq!(s.finish(1, true), Some(AfterScan::default()));
+        assert_eq!(s.finish(1, true, t0), Some(AfterScan::default()));
         assert!(!s.is_inflight());
-        assert_eq!(s.take_next(false), Some(2));
+        assert_eq!(s.take_next(false, false), Some(2));
         assert!(s.is_inflight());
 
-        // A scan that panicked or couldn't start still clears `inflight` so future scans run.
-        assert_eq!(s.finish(2, false), None);
+        // A scan that panicked or couldn't start clears `inflight`, schedules a backoff retry,
+        // and still allows an explicit request to run immediately.
+        assert_eq!(s.finish(2, false, t0), None);
         assert!(!s.is_inflight());
-        assert_eq!(s.take_next(true), None);
-        assert_eq!(s.request(AfterScan::default(), true), Some(3));
+        assert!(s.is_failing());
+        assert_eq!(s.take_next(true, false), None);
+        assert_eq!(s.due_retry(t0 + Duration::from_secs(4)), None);
+        assert_eq!(s.due_retry(t0 + Duration::from_secs(5)), Some(3));
+        // Second consecutive failure doubles the backoff to 10 s.
+        assert_eq!(s.finish(3, false, t0 + Duration::from_secs(5)), None);
+        assert_eq!(s.due_retry(t0 + Duration::from_secs(14)), None);
+        assert_eq!(s.due_retry(t0 + Duration::from_secs(15)), Some(4));
+        assert_eq!(s.finish(4, true, t0 + Duration::from_secs(16)), Some(AfterScan::default()));
+        assert!(!s.is_failing());
+        assert_eq!(s.due_retry(t0 + Duration::from_secs(100)), None);
+    }
+
+    #[test]
+    fn repo_scanner_carries_reload_actions_across_failure_into_ordinary_scan() {
+        use super::*;
+        let mut s = RepoScanner::default();
+        let t0 = Instant::now();
+        let reload = AfterScan { git_all: true, github_poll: true, visitors_again: true, discard_inflight: true, ..AfterScan::default() };
+        assert_eq!(s.request(reload, true), Some(1));
+        assert_eq!(s.finish(1, false, t0), None);
+        assert!(s.is_failing());
+
+        // An ordinary rescan after the failed reload inherits its owed git_all/github_poll/visitors_again.
+        assert_eq!(s.request(AfterScan::default(), true), Some(2));
+        assert_eq!(
+            s.finish(2, true, t0 + Duration::from_secs(1)),
+            Some(AfterScan { git_all: true, github_poll: true, github_changed: false, visitors_again: true, discard_inflight: false })
+        );
+        assert!(!s.is_failing());
     }
 
     #[test]
     fn repo_scanner_discards_stale_scan_on_config_reload_and_preserves_follow_ups() {
         use super::*;
         let mut s = RepoScanner::default();
+        let t0 = Instant::now();
         assert_eq!(s.request(AfterScan { github_changed: true, ..AfterScan::default() }, true), Some(1));
         assert_eq!(
             s.request(AfterScan { git_all: true, github_poll: true, discard_inflight: true, ..AfterScan::default() }, true),
@@ -793,36 +920,65 @@ mod tests {
         );
         // Scan 1 ran against the old config, so its results are discarded while its follow-up is
         // carried into the fresh scan.
-        assert_eq!(s.finish(1, true), None);
-        assert_eq!(s.take_next(false), Some(2));
+        assert_eq!(s.finish(1, true, t0), None);
+        assert_eq!(s.take_next(false, false), Some(2));
         assert_eq!(
-            s.finish(2, true),
+            s.finish(2, true, t0),
             Some(AfterScan { git_all: true, github_poll: true, github_changed: true, visitors_again: false, discard_inflight: false })
         );
-        assert_eq!(s.take_next(true), None);
+        assert_eq!(s.take_next(true, false), None);
     }
 
     #[test]
     fn repo_scanner_skips_placement_followup_when_landing_scan_placed_all_sessions() {
         use super::*;
         let mut s = RepoScanner::default();
+        let t0 = Instant::now();
         assert_eq!(s.request(AfterScan::default(), true), Some(1));
         assert_eq!(s.request(AfterScan::default(), false), None);
-        assert_eq!(s.finish(1, true), Some(AfterScan::default()));
+        assert_eq!(s.finish(1, true, t0), Some(AfterScan::default()));
         assert!(s.needs_unplaced_check());
-        assert_eq!(s.take_next(false), None, "no redundant rescan when the landing scan placed every session");
+        assert_eq!(s.take_next(false, false), None, "no redundant rescan when the landing scan placed every session");
 
         assert_eq!(s.request(AfterScan::default(), true), Some(2));
         assert_eq!(s.request(AfterScan::default(), false), None);
-        assert_eq!(s.finish(2, true), Some(AfterScan::default()));
+        assert_eq!(s.finish(2, true, t0), Some(AfterScan::default()));
         assert!(s.needs_unplaced_check());
-        assert_eq!(s.take_next(true), Some(3), "follow-up runs when sessions are still unplaced");
+        assert_eq!(s.take_next(true, false), Some(3), "follow-up runs when sessions are still unplaced");
+        assert_eq!(s.finish(3, true, t0), Some(AfterScan::default()));
+        // A recreated worktree triggers a follow-up even when no explicit request was queued.
+        assert_eq!(s.take_next(false, true), Some(4));
     }
 
-    /// A runtime repo rescan reads off the engine's thread: while its reads block on a channel,
-    /// the engine thread keeps answering other messages; requests arriving while it's out collapse
-    /// into one follow-up scan after it lands; and the resulting seeds, maps and lanes match the
-    /// synchronous scan's for the same inputs (with made-up reads and no real git).
+    /// Minimal reader that reports a mutable list of session folders, for repo-scan tests.
+    struct TestCwds(Arc<Mutex<Vec<String>>>);
+    impl harness::Reader for TestCwds {
+        fn harness(&self) -> Harness {
+            Harness::Codex
+        }
+        fn scan(&mut self, _: &[AccountCfg], _: &harness::Look) {}
+        fn watch(&self, _: &AccountCfg) -> Vec<(PathBuf, bool)> {
+            vec![]
+        }
+        fn owns(&self, _: &AccountCfg, _: &Path) -> bool {
+            false
+        }
+        fn apply(&mut self, _: &AccountCfg, _: &[PathBuf], _: &harness::Look) -> harness::Applied {
+            harness::Applied::default()
+        }
+        fn sessions(&self, _: &AccountCfg, _: &harness::Look) -> Vec<Session> {
+            vec![]
+        }
+        fn cwds(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    /// A runtime repo rescan reads off the engine's thread: while `list_worktrees` blocks on a
+    /// channel (keeping the scan itself blocked until released), the engine thread keeps
+    /// answering other messages; requests arriving while it's out collapse into one follow-up
+    /// scan after it lands; and the resulting seeds, maps and lanes match the synchronous scan's
+    /// for the same inputs (with made-up reads and no real git).
     #[test]
     fn rescan_runs_off_the_engine_thread_and_matches_sync_scan() {
         use super::*;
@@ -853,29 +1009,6 @@ mod tests {
             eprintln!("The engine thread blocked on a repo rescan.");
             std::process::exit(1);
         });
-
-        struct StaticCwds(Arc<Mutex<Vec<String>>>);
-        impl harness::Reader for StaticCwds {
-            fn harness(&self) -> Harness {
-                Harness::Codex
-            }
-            fn scan(&mut self, _: &[AccountCfg], _: &harness::Look) {}
-            fn watch(&self, _: &AccountCfg) -> Vec<(PathBuf, bool)> {
-                vec![]
-            }
-            fn owns(&self, _: &AccountCfg, _: &Path) -> bool {
-                false
-            }
-            fn apply(&mut self, _: &AccountCfg, _: &[PathBuf], _: &harness::Look) -> harness::Applied {
-                harness::Applied::default()
-            }
-            fn sessions(&self, _: &AccountCfg, _: &harness::Look) -> Vec<Session> {
-                vec![]
-            }
-            fn cwds(&self) -> Vec<String> {
-                self.0.lock().unwrap().clone()
-            }
-        }
 
         let projects = home().join("projects");
         let main = projects.join("repo");
@@ -921,20 +1054,7 @@ mod tests {
             RepoReads {
                 roots: Held::new(
                     "scan root",
-                    move |p: &Path| {
-                        if let Some((entered, release, calls)) = &gate {
-                            let n = calls.fetch_add(1, Ordering::SeqCst);
-                            if n == 0 {
-                                if let Some(tx) = entered.lock().unwrap().take() {
-                                    let _ = tx.send(());
-                                }
-                                if let Some(rx) = release.lock().unwrap().take() {
-                                    let _ = rx.recv();
-                                }
-                            }
-                        }
-                        if p == projects_root { vec![c_root.clone()] } else { vec![] }
-                    },
+                    move |p: &Path| if p == projects_root { vec![c_root.clone()] } else { vec![] },
                     || {},
                 ),
                 folders: Held::new("session folder", |_| None, || {}),
@@ -947,7 +1067,20 @@ mod tests {
                     },
                     || {},
                 ),
+                // Gate `list_worktrees` rather than a `Held` reader so the scan itself stays
+                // blocked without `ROOT_WAIT` timing out or `Held` caching a late answer.
                 list_worktrees: Arc::new(move |_| {
+                    if let Some((entered, release, calls)) = &gate {
+                        let n = calls.fetch_add(1, Ordering::SeqCst);
+                        if n == 0 {
+                            if let Some(tx) = entered.lock().unwrap().take() {
+                                let _ = tx.send(());
+                            }
+                            if let Some(rx) = release.lock().unwrap().take() {
+                                let _ = rx.recv();
+                            }
+                        }
+                    }
                     vec![
                         repos::Worktree { path: main_wt.clone(), head: Some("1111111".into()), branch: Some("main".into()) },
                         repos::Worktree { path: linked_for_list.clone(), head: Some("2222222".into()), branch: Some("feat".into()) },
@@ -967,7 +1100,7 @@ mod tests {
         let mut engine_b = Engine::new(Box::new(move |b: &Arc<Board>| emitted.lock().unwrap().push((**b).clone())), tx.clone(), Arc::default());
         engine_b.cfg = cfg.clone();
         engine_b.loading = false;
-        engine_b.readers = vec![Box::new(StaticCwds(cwds.clone()))];
+        engine_b.readers = vec![Box::new(TestCwds(cwds.clone()))];
         engine_b.reads = make_reads(Some((entered_tx, release_rx, scan_calls.clone())));
 
         // Start one rescan and queue two more while it's out: the extra two collapse into one.
@@ -976,10 +1109,10 @@ mod tests {
         engine_b.rescan_repos();
         std::thread::spawn(move || engine_b.run(&rx));
 
-        entered_rx.recv_timeout(Duration::from_secs(30)).expect("background rescan entered its reads");
+        entered_rx.recv_timeout(Duration::from_secs(30)).expect("background rescan entered list_worktrees");
         assert_eq!(scan_calls.load(Ordering::SeqCst), 1, "only one rescan runs at a time");
 
-        // While the rescan's reads are blocked, the engine thread keeps handling other messages.
+        // While the rescan is blocked inside `list_worktrees`, the engine keeps handling messages.
         let (reply_tx, reply_rx) = channel();
         tx.send(Msg::Suggested(reply_tx)).unwrap();
         reply_rx.recv_timeout(Duration::from_secs(30)).expect("engine handled Msg::Suggested while rescan was blocked");
@@ -1010,7 +1143,7 @@ mod tests {
         let mut engine_a = Engine::new(Box::new(|_| {}), sync_tx, Arc::default());
         engine_a.cfg = cfg.clone();
         engine_a.loading = false;
-        engine_a.readers = vec![Box::new(StaticCwds(cwds.clone()))];
+        engine_a.readers = vec![Box::new(TestCwds(cwds.clone()))];
         engine_a.reads = make_reads(None);
         engine_a.load_repos();
 
@@ -1024,7 +1157,7 @@ mod tests {
         let mut engine_c = Engine::new(Box::new(|_| {}), async_tx, Arc::default());
         engine_c.cfg = cfg;
         engine_c.loading = false;
-        engine_c.readers = vec![Box::new(StaticCwds(cwds))];
+        engine_c.readers = vec![Box::new(TestCwds(cwds))];
         engine_c.reads = make_reads(None);
         engine_c.rescan_repos();
         let (id, scan) = loop {
@@ -1049,6 +1182,270 @@ mod tests {
         assert_eq!(engine_c.default_branch, engine_a.default_branch);
         assert_eq!(engine_c.held_worktrees, engine_a.held_worktrees);
 
+        std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    /// A session starting in a project folder while a config reload removing that folder is in
+    /// flight must not lose its lane: `place_sessions` queues a placement check whenever a scan
+    /// is out, then evaluates it against the new seeds once that scan lands.
+    #[test]
+    fn place_sessions_during_scan_that_removes_folder_keeps_its_lane() {
+        use super::*;
+
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-place-race-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let home = dunce::canonicalize(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::reposcan::tests::place_sessions_during_scan_that_removes_folder_keeps_its_lane", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), PathBuf::from(own), "never the real home folder");
+
+        let notes = home().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let (tx, rx) = channel();
+        let cwds = Arc::new(Mutex::new(Vec::<String>::new()));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.readers = vec![Box::new(TestCwds(cwds.clone()))];
+        engine.reads = RepoReads {
+            roots: Held::new("scan root", |_| vec![], || {}),
+            folders: Held::new("session folder", |_| None, || {}),
+            checkouts: Held::new("checkout", |_| None, || {}),
+            worktrees: Held::new("worktree", |_| WorktreeFiles { gitdir: None, ignore: None }, || {}),
+            list_worktrees: Arc::new(|_| vec![]),
+            default_branch: Arc::new(|_| None),
+        };
+        // Initial state: `notes` is covered by a project folder lane, and no session runs there yet.
+        engine.cfg = Config {
+            scan: vec![],
+            projects: vec![config::ProjectCfg {
+                name: "Team".into(),
+                repos: vec![],
+                folders: vec![notes.to_string_lossy().into_owned()],
+                chrome_profile: None,
+                default: None,
+                decisions: None,
+                routing_prompt: None,
+            }],
+            ..Config::default()
+        };
+        engine.load_repos();
+        assert!(engine.seeds.iter().any(|s| s.path == notes && !s.elsewhere));
+
+        // Config removes `notes`, and the reload starts a scan with `cwds` still empty.
+        engine.cfg.projects.clear();
+        engine.rescan_repos();
+        let (id1, scan1) = loop {
+            match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+                Msg::Repos(id, scan) => break (id, scan),
+                _ => continue,
+            }
+        };
+        // Before `on_repos` applies scan 1, a session starts in `notes` while the old lane still covers it.
+        cwds.lock().unwrap().push(notes.to_string_lossy().into_owned());
+        engine.place_sessions();
+
+        // Scan 1 drops the project folder lane; `on_repos` evaluates placement against the new
+        // seeds and starts a follow-up scan that creates an Elsewhere lane for `notes`.
+        engine.on_repos(id1, scan1);
+        assert!(engine.reposcan.is_inflight(), "follow-up scan started for now-unplaced session");
+        let (id2, scan2) = loop {
+            match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+                Msg::Repos(id, scan) => break (id, scan),
+                _ => continue,
+            }
+        };
+        engine.on_repos(id2, scan2);
+        assert!(!engine.reposcan.is_inflight());
+        assert!(engine.seeds.iter().any(|s| s.path == notes && s.elsewhere), "session in removed project folder kept an Elsewhere lane");
+        std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    /// If a scan observes a linked worktree removed, and the user recreates it at the same path
+    /// before that scan lands, `classify_repo_path` sees the old `gitdir_to_lane` entry and both
+    /// folders present, so it queues git status rather than a rescan. Recording the touched admin
+    /// folder lets `on_repos` see the dropped-but-existing worktree and queue a follow-up scan.
+    #[test]
+    fn worktree_recreated_during_removal_scan_triggers_followup() {
+        use super::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-recreate-race-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let home = dunce::canonicalize(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::reposcan::tests::worktree_recreated_during_removal_scan_triggers_followup", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), PathBuf::from(own), "never the real home folder");
+
+        let projects = home().join("projects");
+        let main = projects.join("repo");
+        let wt = projects.join("repo-feat");
+        let admin = main.join(".git/worktrees/repo-feat");
+        for d in [&main, &wt, &admin] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let checkout = Checkout {
+            root: main.clone(),
+            git_dir: main.join(".git"),
+            name: "repo".into(),
+            identity: Some("example.com/team/repo".into()),
+            github: None,
+            github_owners: vec![],
+        };
+        let include_wt = Arc::new(AtomicBool::new(true));
+        let (tx, rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.cfg = Config {
+            scan: vec!["~/projects".into()],
+            projects: vec![config::ProjectCfg {
+                name: "Team".into(),
+                repos: vec!["example.com/team/*".into()],
+                folders: vec![],
+                chrome_profile: None,
+                default: None,
+                decisions: None,
+                routing_prompt: None,
+            }],
+            ..Config::default()
+        };
+        let projects_root = projects.clone();
+        let c_root = checkout.clone();
+        let wt_for_files = wt.clone();
+        let admin_for_files = admin.clone();
+        let main_for_list = main.clone();
+        let wt_for_list = wt.clone();
+        let include_for_list = include_wt.clone();
+        engine.reads = RepoReads {
+            roots: Held::new("scan root", move |p: &Path| if p == projects_root { vec![c_root.clone()] } else { vec![] }, || {}),
+            folders: Held::new("session folder", |_| None, || {}),
+            checkouts: Held::new("checkout", |_| None, || {}),
+            worktrees: Held::new(
+                "worktree",
+                move |p: &Path| WorktreeFiles { gitdir: (p == wt_for_files).then(|| admin_for_files.clone()), ignore: None },
+                || {},
+            ),
+            list_worktrees: Arc::new(move |_| {
+                let mut out = vec![repos::Worktree { path: main_for_list.clone(), head: Some("111".into()), branch: Some("main".into()) }];
+                if include_for_list.load(Ordering::SeqCst) {
+                    out.push(repos::Worktree { path: wt_for_list.clone(), head: Some("222".into()), branch: Some("feat".into()) });
+                }
+                out
+            }),
+            default_branch: Arc::new(|_| Some("origin/main".into())),
+        };
+        engine.load_repos();
+        assert!(engine.gitdir_to_lane.contains_key(&admin));
+
+        // Scan 1 observes `wt` gone.
+        include_wt.store(false, Ordering::SeqCst);
+        engine.rescan_repos();
+        let (id1, scan1) = loop {
+            match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+                Msg::Repos(id, scan) => break (id, scan),
+                _ => continue,
+            }
+        };
+        // Before scan 1 lands, `wt` is recreated at the same path and its admin dir fires an fs
+        // event; `apply_fs` sees old `gitdir_to_lane` + both dirs present, so it doesn't set
+        // `reload_repos`, but records `admin`.
+        include_wt.store(true, Ordering::SeqCst);
+        engine.apply_fs(vec![admin.join("HEAD")]);
+
+        // Applying scan 1 drops `wt`, sees `admin` was touched and exists on disk, and starts
+        // follow-up scan 2 which restores `wt`.
+        engine.on_repos(id1, scan1);
+        assert!(engine.reposcan.is_inflight(), "recreated worktree triggered follow-up scan");
+        let (id2, scan2) = loop {
+            match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+                Msg::Repos(id, scan) => break (id, scan),
+                _ => continue,
+            }
+        };
+        engine.on_repos(id2, scan2);
+        assert!(!engine.reposcan.is_inflight());
+        assert!(engine.seeds.iter().any(|s| s.path == wt));
+        assert!(engine.gitdir_to_lane.contains_key(&admin));
+        std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    /// A background rescan that panics or couldn't start surfaces a notice and keeps its owed
+    /// follow-up actions until a later scan succeeds.
+    #[test]
+    fn failed_rescan_sets_notice_and_clears_on_next_success() {
+        use super::*;
+
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-rescan-fail-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let home = dunce::canonicalize(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::reposcan::tests::failed_rescan_sets_notice_and_clears_on_next_success", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), PathBuf::from(own), "never the real home folder");
+
+        let (tx, rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        engine.cfg = Config { scan: vec![], ..Config::default() };
+        engine.reads = RepoReads {
+            roots: Held::new("scan root", |_| vec![], || {}),
+            folders: Held::new("session folder", |_| None, || {}),
+            checkouts: Held::new("checkout", |_| None, || {}),
+            worktrees: Held::new("worktree", |_| WorktreeFiles { gitdir: None, ignore: None }, || {}),
+            list_worktrees: Arc::new(|_| vec![]),
+            default_branch: Arc::new(|_| None),
+        };
+
+        let id1 = engine.reposcan.request(AfterScan { git_all: true, github_poll: true, ..AfterScan::default() }, true).unwrap();
+        engine.on_repos(id1, None);
+        assert!(engine.reposcan.is_failing());
+        assert!(engine.notices().iter().any(|n| n.key == "repos"), "failed rescan shows a notice");
+
+        // An ordinary scan succeeds and clears the notice.
+        engine.rescan_repos();
+        let (id2, scan2) = loop {
+            match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+                Msg::Repos(id, scan) => break (id, scan),
+                _ => continue,
+            }
+        };
+        engine.on_repos(id2, scan2);
+        assert!(!engine.reposcan.is_failing());
+        assert!(!engine.notices().iter().any(|n| n.key == "repos"), "notice clears once a scan succeeds");
         std::fs::write(home().join("ran"), "").unwrap();
     }
 }

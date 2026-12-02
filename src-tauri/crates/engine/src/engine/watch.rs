@@ -91,6 +91,10 @@ impl FsBatch {
 
 enum RepoEvent {
     Lane(PathBuf),
+    /// Event under `.git/worktrees/<name>` for a known linked worktree: carries both the lane
+    /// path (for git status) and the admin directory (to detect recreation during an in-flight
+    /// rescan).
+    WorktreeLane(PathBuf, PathBuf),
     Checkout(PathBuf),
     Worktrees,
     Ignore,
@@ -142,7 +146,7 @@ impl Engine {
                                 // `git worktree remove` deletes the worktree's folder, then its
                                 // folder here: a lane with either gone is gone, and only a rescan
                                 // takes it off the board.
-                                Some(lane) if batch.exists(&admin) && batch.exists(lane) => RepoEvent::Lane(lane.clone()),
+                                Some(lane) if batch.exists(&admin) && batch.exists(lane) => RepoEvent::WorktreeLane(lane.clone(), admin),
                                 _ => RepoEvent::Worktrees,
                             }
                         }
@@ -259,6 +263,11 @@ impl Engine {
             }
             match self.classify_repo_path(&p, &mut batch) {
                 RepoEvent::Lane(l) => {
+                    self.drops.on_change(l.clone(), Instant::now());
+                    lanes.insert(l);
+                }
+                RepoEvent::WorktreeLane(l, admin) => {
+                    self.reposcan.note_gitdir(admin);
                     self.drops.on_change(l.clone(), Instant::now());
                     lanes.insert(l);
                 }
@@ -509,7 +518,7 @@ mod tests {
         engine.gitdir_to_lane.insert(admin.clone(), wt.clone());
         let seed = |path: &Path, origin: Origin| LaneSeed { origin, ..folder_seed(path.to_path_buf(), "P", "repo", false) };
         engine.seeds = vec![seed(&root, Origin::Main), seed(&wt, Origin::Other)];
-        let is_lane = |e: RepoEvent, lane: &Path| matches!(e, RepoEvent::Lane(l) if l == lane);
+        let is_lane = |e: RepoEvent, lane: &Path| matches!(e, RepoEvent::Lane(l) | RepoEvent::WorktreeLane(l, _) if l == lane);
 
         // While it's there, a change in it or its folder in `.git/worktrees` runs git in it.
         assert!(is_lane(engine.classify_repo_path(&wt.join("src/main.rs"), &mut FsBatch::new(&engine.seeds)), &wt));
