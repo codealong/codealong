@@ -290,6 +290,7 @@ const REQUESTS: &[Request] = &[
     Request { name: api::SESSION_CANCEL, here: cancel, ..ANY },
     Request { name: api::SESSION_STEER, here: steer, ..ANY },
     Request { name: api::SESSION_UNQUEUE, here: unqueue, ..ANY },
+    Request { name: api::SESSION_ACK_RETURNED, here: ack_returned, ..ANY },
     Request { name: api::SESSION_TASK_OUTPUT, here: task_output, ..ANY },
     Request { name: api::SESSION_TASK_STOP, here: task_stop, ..ANY },
     Request { name: api::SESSION_ARCHIVE, here: archive, ..ANY },

@@ -249,14 +249,28 @@ fn note_cwd_in(path: &Path, key: &str, cwd: &str) -> Result<()> {
     Ok(())
 }
 
-/// Syncs `hosted.json`'s `queue` and `returned` lists for `key` to its current in-memory state
-/// under `TURN_SYNC`, so overlapping queue changes always converge disk to memory.
-pub(super) fn note_queue(key: &str) {
+/// Syncs `hosted.json`'s `queue` (including any `starting_prompt` not yet written to the adapter)
+/// and `returned` lists for `key` to its current in-memory state under `TURN_SYNC`, returning any
+/// persistence error so user-initiated queue edits can roll back cleanly.
+pub(super) fn try_note_queue(key: &str) -> Result<()> {
     let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((queue, returned, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| Some((h.queue.clone(), h.returned.clone(), hosted_file_of(h)?))) else {
-        return;
+    let Some((queue, returned, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| {
+        let mut queue = Vec::with_capacity(h.queue.len() + usize::from(h.starting_prompt.is_some()));
+        if let Some(starting) = &h.starting_prompt {
+            queue.push(starting.clone());
+        }
+        queue.extend(h.queue.iter().cloned());
+        Some((queue, h.returned.clone(), hosted_file_of(h)?))
+    }) else {
+        return Ok(());
     };
-    let _ = store::noted(&path, note_queue_in(&path, key, &queue, &returned));
+    store::noted(&path, note_queue_in(&path, key, &queue, &returned))
+}
+
+/// Best-effort wrapper over `try_note_queue` for background turn-end, cancel, and crash paths
+/// where there is no caller to reject.
+pub(super) fn note_queue(key: &str) {
+    let _ = try_note_queue(key);
 }
 
 fn note_queue_in(path: &Path, key: &str, queue: &[QueuedMessage], returned: &[QueuedMessage]) -> Result<()> {

@@ -127,16 +127,40 @@ describe('drafts', () => {
   it('returns unsent queued prompts to the box once per id without clobbering existing text', () => {
     const store = memoryStorage();
     const key = 'antigravity:antigravity:s1';
-    writeDraft(key, 'Already typing', store);
-    expect(returnQueued(key, [{ id: 'acp-q-1', text: 'How much work remains?' }, { id: 'acp-q-2', text: 'Also check tests' }], store)).toBe(true);
-    expect(readDraft(key, store)).toBe('Already typing\n\nHow much work remains?\n\nAlso check tests');
+    writeDraft(key, 'Do not deploy', store);
+    // Deduplicates strictly by message id: overlapping words in an existing draft are still appended.
+    expect(returnQueued(key, [{ id: 'acp-q-1', text: 'deploy' }, { id: 'acp-q-2', text: 'Also check tests' }], store)).toEqual(['acp-q-1', 'acp-q-2']);
+    expect(readDraft(key, store)).toBe('Do not deploy\n\ndeploy\n\nAlso check tests');
     // Same ids never come back a second time, even after the user clears the box.
     writeDraft(key, '', store);
-    expect(returnQueued(key, [{ id: 'acp-q-1', text: 'How much work remains?' }, { id: 'acp-q-2', text: 'Also check tests' }], store)).toBe(false);
+    expect(returnQueued(key, [{ id: 'acp-q-1', text: 'deploy' }, { id: 'acp-q-2', text: 'Also check tests' }], store)).toEqual(['acp-q-1', 'acp-q-2']);
     expect(readDraft(key, store)).toBe('');
     // A later stop with a new id does come back.
-    expect(returnQueued(key, [{ id: 'acp-q-3', text: 'One more check' }], store)).toBe(true);
+    expect(returnQueued(key, [{ id: 'acp-q-3', text: 'One more check' }], store)).toEqual(['acp-q-3']);
     expect(readDraft(key, store)).toBe('One more check');
+    // A batch larger than RETURNED_CAP retains every active id so replaying the board never re-adds prompt #1.
+    const bigKey = 'antigravity:antigravity:big';
+    const bigBatch = Array.from({ length: 55 }, (_, i) => ({ id: `acp-q-b${i}`, text: `Prompt ${i}` }));
+    expect(returnQueued(bigKey, bigBatch, store)).toHaveLength(55);
+    writeDraft(bigKey, '', store);
+    returnQueued(bigKey, bigBatch, store);
+    expect(readDraft(bigKey, store)).toBe('');
+    // When storage is readable but rejects writes, in-memory tracking prevents re-adding and retires cleanly.
+    const readonlyKey = 'antigravity:antigravity:readonly';
+    const failWrite: DraftStorage = {
+      get length() { return 0; },
+      key: () => null,
+      getItem: () => null,
+      setItem: () => { throw new Error('quota exceeded'); },
+      removeItem: () => {},
+    };
+    expect(returnQueued(readonlyKey, [{ id: 'acp-q-r1', text: 'Keep in memory' }], failWrite)).toEqual([]);
+    expect(readDraft(readonlyKey, failWrite)).toBe('Keep in memory');
+    writeDraft(readonlyKey, '', failWrite);
+    expect(returnQueued(readonlyKey, [{ id: 'acp-q-r1', text: 'Keep in memory' }], failWrite)).toEqual([]);
+    expect(readDraft(readonlyKey, failWrite)).toBe('');
+    // Retiring an empty batch drops the in-memory fallback entry.
+    expect(returnQueued(readonlyKey, [], failWrite)).toEqual([]);
     // Returned id records are pruned with old drafts.
     pruneDrafts(store, Date.now() + 31 * DAY);
     expect(store.items.size).toBe(0);

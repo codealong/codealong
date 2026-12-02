@@ -53,9 +53,14 @@ struct HandedSession {
     #[serde(default)]
     note_seq: i64,
     permissions: Vec<Permission>,
-    #[serde(deserialize_with = "super::queue::deserialize_queue")]
-    queue: Vec<QueuedMessage>,
-    #[serde(default)]
+    /// Kept as bare prompt texts so rolling back to an older server build still deserializes the
+    /// entire handover cleanly; structured IDs and timestamps travel alongside in `queued_items`.
+    queue: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    queued_items: Vec<QueuedMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    starting_prompt: Option<QueuedMessage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     returned: Vec<QueuedMessage>,
     pending_model: Option<String>,
     pending_effort: Option<String>,
@@ -250,7 +255,9 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     last_update_at: h.last_update_at,
                     note_seq: h.note_seq,
                     permissions: h.permissions.clone(),
-                    queue: h.queue.clone(),
+                    queue: h.queue.iter().map(|m| m.text.clone()).collect(),
+                    queued_items: h.queue.clone(),
+                    starting_prompt: h.starting_prompt.clone(),
                     returned: h.returned.clone(),
                     pending_model: h.pending_model.clone(),
                     pending_effort: h.pending_effort.clone(),
@@ -356,12 +363,15 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             let mut st = state();
             st.agents.insert(h.account.clone(), ag.clone());
             for s in h.sessions {
+                let mut handed_queue = if !s.queued_items.is_empty() { s.queued_items } else { s.queue.into_iter().map(queue::make).collect() };
+                queue::normalize(&mut handed_queue);
                 if s.running {
                     let waiting = !s.permissions.is_empty();
                     let suppressed = waiting || s.cancelled;
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
                         let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
                         let takeover_now = crate::util::now_ms();
+                        let persist_queue = !handed_queue.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some();
                         st.sessions.insert(
                             s.key.clone(),
                             Hosted {
@@ -384,7 +394,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 reconciling: s.reconciled.filter(|(id, _)| *id == req_id).map(|(prompt_id, ended_at)| ReconcileState { prompt_id, ended_at, sent: true }),
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
-                                queue: s.queue,
+                                queue: handed_queue,
+                                starting_prompt: s.starting_prompt,
                                 returned: s.returned,
                                 pending_model: s.pending_model,
                                 pending_effort: s.pending_effort,
@@ -402,6 +413,9 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 ..Default::default()
                             },
                         );
+                        if persist_queue {
+                            to_note_queue.push(s.key.clone());
+                        }
                         if suppressed {
                             to_sync_turn.push((s.key.clone(), s.since));
                         }
@@ -411,15 +425,21 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         if suppressed {
                             to_pause_turn.push((s.key.clone(), s.since, now));
                         }
+                        let mut all_queued = Vec::with_capacity(handed_queue.len() + usize::from(s.starting_prompt.is_some()));
+                        if let Some(starting) = s.starting_prompt {
+                            all_queued.push(starting);
+                        }
+                        all_queued.extend(handed_queue);
                         let (queue, returned) = if suppressed {
                             let mut returned = s.returned;
-                            if queue::return_from(&mut returned, s.queue).0 {
-                                to_note_queue.push(s.key.clone());
-                            }
+                            queue::return_from(&mut returned, all_queued);
                             (Vec::new(), returned)
                         } else {
-                            (s.queue, s.returned)
+                            (all_queued, s.returned)
                         };
+                        if !queue.is_empty() || !returned.is_empty() {
+                            to_note_queue.push(s.key.clone());
+                        }
                         st.sessions.insert(
                             s.key,
                             Hosted {
@@ -457,7 +477,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         );
                     }
                 } else {
-                    let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !s.queue.is_empty();
+                    let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !handed_queue.is_empty();
+                    let persist_queue = !handed_queue.is_empty() || !s.returned.is_empty();
                     let key = s.key.clone();
                     st.sessions.insert(
                         s.key,
@@ -476,7 +497,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             last_update_at: s.last_update_at.max(s.since),
                             note_seq: s.note_seq.max(s.since),
                             permissions: s.permissions,
-                            queue: s.queue,
+                            queue: handed_queue,
                             returned: s.returned,
                             pending_model: s.pending_model,
                             pending_effort: s.pending_effort,
@@ -494,6 +515,9 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             ..Default::default()
                         },
                     );
+                    if persist_queue {
+                        to_note_queue.push(key.clone());
+                    }
                     if has_queued {
                         to_flush.push(key);
                     }
@@ -1127,6 +1151,91 @@ done
         state().sessions.remove(&key);
         let ag = state().agents.remove(account);
         drop(ag);
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Handover keeps `queue` as bare strings for rollback compatibility with older builds, carries
+    /// structured IDs/timestamps in `queued_items`, and persists legacy string queues imported
+    /// during ordinary takeover into `hosted.json` so a subsequent cold restart doesn't lose them.
+    #[test]
+    fn handover_queue_is_rollback_compatible_and_persists_legacy_queues_to_hosted_json() {
+        let dir = crate::store::test_dir("acp-handover-legacy-queue");
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-handover-legacy-queue";
+        let key = super::super::key_of(Harness::Antigravity, account, "s-q");
+        super::super::remember_in(&hosted_path, super::super::Remembered::new(Harness::Antigravity, account.into(), "s-q".into(), "/w".into())).unwrap();
+
+        let script = r#"
+read -r line
+while IFS= read -r line; do
+  case "$line" in *'"method":"test/exit"'*) exit 0 ;; esac
+done
+"#;
+        let ag = fake_adapter(account, script);
+        let pid = ag.client.pid();
+        let (req_id, _rx) = ag.client.start_request_if("session/prompt", serde_json::json!({ "sessionId": "s-q", "prompt": [] }), None, || true).unwrap().unwrap();
+        let mut h = Hosted {
+            account: account.into(),
+            id: "s-q".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: true,
+            turn: Some(Claim::already_sent()),
+            prompt_id: Some(req_id),
+            since: 1000,
+            remembered: true,
+            remembered_file: Some(hosted_path.clone()),
+            ..Default::default()
+        };
+        let q = queue::enqueue(&mut h, "keep after takeover".into());
+        state().sessions.insert(key.clone(), h);
+
+        let handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
+        let bytes = serde_json::to_vec(&handed).unwrap();
+
+        // Direction 1: rollback to an older build whose `HandedSession.queue` is `Vec<String>`.
+        #[derive(Deserialize)]
+        struct OldHanded {
+            sessions: Vec<OldSession>,
+        }
+        #[derive(Deserialize)]
+        struct OldSession {
+            queue: Vec<String>,
+        }
+        let old: Vec<OldHanded> = serde_json::from_slice(&bytes).expect("older build must deserialize queue as Vec<String>");
+        assert_eq!(old[0].sessions[0].queue, vec!["keep after takeover"]);
+
+        // Direction 2: upgrade from an older build (strip `queued_items`, leaving only `queue: Vec<String>`).
+        let mut raw: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        raw[0]["sessions"][0].as_object_mut().unwrap().remove("queued_items");
+        let mut legacy: Vec<Handed> = serde_json::from_value(serde_json::Value::Array(raw)).unwrap();
+        legacy[0].stdin_fd = stdin_fd;
+        legacy[0].stdout_fd = stdout_fd;
+        legacy[0].sessions[0].remembered_file = Some(hosted_path.clone());
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(legacy), 1);
+        // Takeover must immediately persist the imported legacy queue to hosted.json.
+        let disk: Vec<super::super::Remembered> = crate::store::read_or_default(&hosted_path);
+        assert_eq!(disk[0].queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["keep after takeover"]);
+        assert_ne!(disk[0].queue[0].id, q.id, "legacy string queue gets fresh id on upgrade");
+
+        // Simulating a cold restart from hosted.json with an active turn preserves the imported queue.
+        let mut r = disk[0].clone();
+        r.turn = Some(1000);
+        let reloaded = r.into_hosted(2000);
+        assert_eq!(reloaded.queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["keep after takeover"]);
+
+        state().sessions.remove(&key);
+        if let Some(ag) = state().agents.remove(account) {
+            let _ = ag.client.notify("test/exit", serde_json::json!({}));
+            drop(ag);
+        }
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
         let _ = std::fs::remove_dir_all(&dir);
     }

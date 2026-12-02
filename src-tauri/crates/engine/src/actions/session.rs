@@ -119,6 +119,15 @@ pub(super) fn unqueue(engine: &Handle, c: &Call) -> Result<Value, String> {
     })
 }
 
+/// Drops the returned queued message `ids` a window has already restored into the session's reply
+/// box draft (`acp::ack_returned`).
+pub(super) fn ack_returned(_engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::AckReturned = c.read()?;
+    let key = c.session()?;
+    crate::acp::ack_returned(key, &p.ids).map_err(words)?;
+    Ok(Value::Null)
+}
+
 /// The session `key` and the command it left running in the background that `id` names
 /// (`Session::tasks`), with its account, for what its harness does to one.
 pub(super) fn with_task<T>(engine: &Handle, key: &str, id: &str, act: impl FnOnce(&dyn harness::Adapter, &harness::Ctx, &crate::model::Session, &crate::model::BackgroundTask) -> anyhow::Result<T>) -> Result<T, String> {

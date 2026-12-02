@@ -212,7 +212,10 @@ interface ReturnedRecord {
 }
 
 function readReturned(key: string, store: DraftStorage | null): string[] {
-  if (!store) return [...(unstoredReturned.get(key) ?? [])];
+  // Consult the in-memory fallback first, as `readDraft` does: a store whose `getItem` works while
+  // `setItem` throws still keeps restored ids in `unstoredReturned`.
+  const kept = unstoredReturned.get(key);
+  if (kept !== undefined || !store) return [...(kept ?? [])];
   try {
     const raw = store.getItem(RETURNED + key);
     if (!raw) return [];
@@ -226,35 +229,44 @@ function readReturned(key: string, store: DraftStorage | null): string[] {
   return [];
 }
 
-function writeReturned(key: string, ids: string[], store: DraftStorage | null, now: number): void {
-  const kept = ids.slice(-RETURNED_CAP);
+function writeReturned(key: string, ids: string[], store: DraftStorage | null, now: number): boolean {
   if (store) {
     try {
-      store.setItem(RETURNED + key, JSON.stringify({ ids: kept, at: now } satisfies ReturnedRecord));
+      if (ids.length === 0) store.removeItem(RETURNED + key);
+      else store.setItem(RETURNED + key, JSON.stringify({ ids, at: now } satisfies ReturnedRecord));
       unstoredReturned.delete(key);
-      return;
+      return true;
     } catch {
       // Storage full or unavailable: remember in this window at least.
     }
   }
-  unstoredReturned.set(key, new Set(kept));
+  if (ids.length === 0) unstoredReturned.delete(key);
+  else unstoredReturned.set(key, new Set(ids));
+  return false;
 }
 
 /** Puts unsent queued prompts (`Session.returnedQueued`) back into the session's reply box once
- *  per message id, without stealing focus or clobbering anything already typed there. Returns
- *  whether any new text was added to the box. */
-export function returnQueued(key: string, items: readonly { id: string; text: string }[], store: DraftStorage | null = storage(), now = Date.now()): boolean {
-  if (items.length === 0) return false;
+ *  per message id, without stealing focus or clobbering anything already typed there. Retains
+ *  every id currently on the board (plus up to `RETURNED_CAP` retired ids for cross-window lag)
+ *  and retires the in-memory fallback once the board's batch clears. Returns the ids durably
+ *  saved in storage so the caller can acknowledge them to the server. */
+export function returnQueued(key: string, items: readonly { id: string; text: string }[], store: DraftStorage | null = storage(), now = Date.now()): string[] {
+  if (items.length === 0) {
+    if (unstoredReturned.has(key)) unstoredReturned.delete(key);
+    return [];
+  }
   const seen = readReturned(key, store);
   const seenSet = new Set(seen);
   const fresh = items.filter((m) => !seenSet.has(m.id));
-  if (fresh.length === 0) return false;
-  writeReturned(key, [...seen, ...fresh.map((m) => m.id)], store, now);
-  const draft = readDraft(key, store);
-  const toAdd = fresh.map((m) => m.text).filter((t) => t.trim() && !draft.includes(t));
-  if (toAdd.length === 0) return false;
-  addToDraft(key, toAdd.join('\n\n'), false, store, now);
-  return true;
+  const active = new Set(items.map((m) => m.id));
+  const retired = seen.filter((id) => !active.has(id)).slice(-RETURNED_CAP);
+  const nextIds = [...retired, ...items.map((m) => m.id)];
+  if (fresh.length > 0) {
+    const toAdd = fresh.map((m) => m.text).filter((t) => t.trim());
+    if (toAdd.length > 0) addToDraft(key, toAdd.join('\n\n'), false, store, now);
+  }
+  const savedIds = writeReturned(key, nextIds, store, now);
+  return store && savedIds && !unstored.has(key) ? items.map((m) => m.id) : [];
 }
 
 /** Drops drafts, and notes of prompts put back, left alone for a month. */

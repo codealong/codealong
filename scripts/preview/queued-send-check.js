@@ -42,7 +42,14 @@
   var steerFails = null;
   // How the Remove under way ends: `res` with what the engine answers, `rej` with why.
   var unqueued = null;
+  // Known Markdown transcript reply appended to `session_page` so the Writing deduplication check
+  // exercises raw Markdown syntax unconditionally.
+  var RECORDED_MD = 'PR #321 **merge-queue** run (`46930982277`) is [active](https://github.com/codealong/codealong/pull/321).';
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
+    if (cmd === 'session_ack_returned') {
+      window.__calls.push([cmd, args, options]);
+      return Promise.resolve(null);
+    }
     if (cmd === 'session_unqueue') {
       window.__calls.push([cmd, args, options]);
       return new Promise(function (res, rej) { unqueued = { res: res, rej: rej }; });
@@ -56,6 +63,15 @@
       return Promise.resolve(queueing ? { message: 'Queued in Codex.', opened: false, queued: 'q:' + args.text } : { message: 'Typed into its Ghostty tab.', opened: false });
     }
     var p = real(cmd, args, options);
+    if (cmd === 'session_page' && picked && (args || {}).key === picked.key && !(args || {}).before) {
+      return p.then(function (page) {
+        var next = (page.after || 0) + 10;
+        return Object.assign({}, page, {
+          items: page.items.concat([{ at: Date.now() - 60e3, kind: 'agent', text: RECORDED_MD, failed: false, cursor: next, n: 0 }]),
+          after: next,
+        });
+      });
+    }
     if (cmd !== 'get_board') return p;
     return p.then(function (board) {
       board.lanes.forEach(function (l) {
@@ -442,28 +458,35 @@
       check('hosted ACP queued message says until this turn ends', u.says === 'Queued until this turn ends', u.says);
       check('hosted ACP queued message offers Edit and Remove, without Send now', !sendNow('How much work remains?') && !!edit('How much work remains?') && !!remove('How much work remains?'));
       check('hosted ACP tooltips omit Claude terminal caveat', remove('How much work remains?').title === 'Remove, so it’s never sent', remove('How much work remains?').title);
-      // Duplicate live stream matching the last recorded agent message must not render a second row.
-      var agentRows = all('.ca-sessinsp .ca-thread-said.is-agent');
-      var lastAgent = agentRows[agentRows.length - 1];
-      var recordedText = lastAgent && lastAgent.querySelector('.ca-md') ? lastAgent.querySelector('.ca-md').textContent.trim() : '';
-      if (recordedText) {
-        var beforeCount = agentRows.length;
-        window.__emit('hosted-stream', { key: picked.key, text: recordedText, tool: null });
-        return wait(300).then(function () {
-          check('live stream matching the last recorded agent message is not duplicated', all('.ca-sessinsp .ca-thread-said.is-agent').length === beforeCount, all('.ca-sessinsp .ca-thread-said.is-agent').length + ' vs ' + beforeCount);
+      // Show a distinct Writing row first, then emit the exact raw Markdown of the last recorded
+      // agent message and wait for that Writing row to disappear.
+      var writingRow = function () {
+        return all('.ca-sessinsp .ca-thread-said.is-agent').find(function (el) {
+          var who = q(':scope > .ca-thread-meta > .ca-thread-who', el);
+          return who && who.textContent === 'Writing';
+        });
+      };
+      window.__emit('hosted-stream', { key: picked.key, text: 'Working on the next check…', tool: null });
+      return until(function () { var w = writingRow(); return w && w.textContent.indexOf('Working on the next check…') >= 0; }, 5000, 'distinct Writing row shown')
+        .then(function () {
+          window.__emit('hosted-stream', { key: picked.key, text: RECORDED_MD, tool: null });
+          return until(function () { return !writingRow(); }, 5000, 'duplicate Writing row hidden');
+        })
+        .then(function () {
+          check('live stream matching the last recorded Markdown agent message hides the Writing row', !writingRow());
           window.__emit('hosted-stream', { key: picked.key, text: '', tool: null });
         });
-      }
     })
     .then(function () {
-      // Stop / error moves the queued prompt into returnedQueued: it drops from the thread and
-      // lands back in the reply box.
+      // Stop / error moves the queued prompt into returnedQueued: it drops from the thread,
+      // lands back in the reply box, and acknowledges the id to the server.
       var at = Date.now();
       push({ hosted: true, steerable: false, status: 'idle', queuedAt: undefined, queued: undefined, returnedQueued: [{ id: 'q:How much work remains?', at: at, text: 'How much work remains?' }] });
-      return until(function () { return !saying('How much work remains?') && box().value === 'How much work remains?'; }, 5000, 'returned queued prompt in box');
+      return until(function () { return !saying('How much work remains?') && box().value === 'How much work remains?' && sent('session_ack_returned').length > 0; }, 5000, 'returned queued prompt in box and acknowledged');
     })
     .then(function () {
-      check('on stop or error, unsent queued prompt leaves the thread and returns to the reply box', !saying('How much work remains?') && box().value === 'How much work remains?', box().value);
+      var acks = sent('session_ack_returned');
+      check('on stop or error, unsent queued prompt returns to the reply box and acknowledges its id', !saying('How much work remains?') && box().value === 'How much work remains?' && acks[acks.length - 1].ids.indexOf('q:How much work remains?') >= 0, JSON.stringify(acks));
       type(box(), '');
       var at = Date.now();
       push({ hosted: false, steerable: true, status: 'working', returnedQueued: undefined, queuedAt: at, queued: [{ id: 'app-6', at: at - 1000, text: 'Then the release notes' }, { id: 'app-7', at: at, text: 'And a line in the changelog' }] });

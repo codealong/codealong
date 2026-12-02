@@ -10,18 +10,20 @@
 //!   `MAX_BATCH_BYTES`) into a single turn instead of running N separate turns, while staying
 //!   individual items in `Session::queued` until popped so Edit / Remove still work per card.
 //!
-//! Queued prompts are persisted in `hosted.json` across server crashes (`remember::note_queue`),
-//! and user prompts are returned to the reply box (`Hosted::returned` -> `Session::returned_queued`)
-//! when a turn is stopped or fails instead of being silently discarded.
+//! Queued prompts are persisted in `hosted.json` across server crashes (`remember::try_note_queue`
+//! / `note_queue`), and user prompts are returned to the reply box (`Hosted::returned` ->
+//! `Session::returned_queued`) when a turn is stopped or fails instead of being silently discarded.
+//! A prompt claimed for the next turn stays in `Hosted::starting_prompt` (and on disk in
+//! `hosted.json`) until `session/prompt` is actually written, so a Stop or crash during
+//! `ready_model` still recovers it.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
-use serde::{Deserialize, Deserializer};
 
-use super::{apply_queued_switch, begin, check_not_handing_over, note_queue, notify, run_turn, state, Agent, Change, Hosted};
+use super::{apply_queued_switch, begin, notify, run_turn, state, try_note_queue, Agent, Change, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
@@ -65,12 +67,14 @@ pub(super) fn make(text: String) -> QueuedMessage {
     QueuedMessage { id: format!("acp-q-{at}-{seq}"), at, text }
 }
 
-/// Enqueues `text` into `h.queue`:
+/// Enqueues `text` into `h.queue`, returning `(msg, replaced)` where `replaced` holds any older
+/// same-PR review(s) superseded in place so callers can roll back if persisting `hosted.json` fails:
 /// - User prompts insert ahead of non-user messages (FIFO among user prompts).
 /// - Own-PR reviews for a PR that already has a queued review replace the older review in place.
 /// - Other messages append at the back.
-pub(super) fn enqueue(h: &mut Hosted, text: String) -> QueuedMessage {
+pub(super) fn enqueue_with_replaced(h: &mut Hosted, text: String) -> (QueuedMessage, Vec<QueuedMessage>) {
     let msg = make(text);
+    let mut replaced = Vec::new();
     if is_user_prompt(&msg.text) {
         if let Some(pos) = h.queue.iter().position(|m| !is_user_prompt(&m.text)) {
             h.queue.insert(pos, msg.clone());
@@ -79,20 +83,31 @@ pub(super) fn enqueue(h: &mut Hosted, text: String) -> QueuedMessage {
         }
     } else if let Some(pr_key) = review_pr_key(&msg.text) {
         if let Some(pos) = h.queue.iter().position(|m| review_pr_key(&m.text).as_ref() == Some(&pr_key)) {
-            h.queue[pos] = msg.clone();
+            replaced.push(std::mem::replace(&mut h.queue[pos], msg.clone()));
             let mut idx = 0;
-            h.queue.retain(|m| {
-                let keep = idx <= pos || review_pr_key(&m.text).as_ref() != Some(&pr_key);
+            let mut kept = Vec::with_capacity(h.queue.len());
+            for item in std::mem::take(&mut h.queue) {
+                if idx <= pos || review_pr_key(&item.text).as_ref() != Some(&pr_key) {
+                    kept.push(item);
+                } else {
+                    replaced.push(item);
+                }
                 idx += 1;
-                keep
-            });
+            }
+            h.queue = kept;
         } else {
             h.queue.push(msg.clone());
         }
     } else {
         h.queue.push(msg.clone());
     }
-    msg
+    (msg, replaced)
+}
+
+/// Enqueues `text` into `h.queue` and returns the queued message.
+#[cfg(test)]
+pub(super) fn enqueue(h: &mut Hosted, text: String) -> QueuedMessage {
+    enqueue_with_replaced(h, text).0
 }
 
 /// Normalizes a restored or handed-over queue: deduplicates same-PR own reviews (keeping the
@@ -129,7 +144,8 @@ fn format_batch(bodies: &[&str]) -> String {
     crate::send::by_codealong(&out)
 }
 
-/// Pops the next prompt to run from `h.queue`:
+/// Claims the next prompt to run from `h.queue` into `h.starting_prompt` (so it stays persisted
+/// in `hosted.json` and recoverable on Stop until `session/prompt` is actually written):
 /// - Any queued user prompt runs first (one per turn, unchanged).
 /// - Otherwise, if the head is a `by_codealong` message, consecutive `by_codealong` messages up
 ///   to `MAX_BATCH_ITEMS` / `MAX_BATCH_BYTES` are coalesced into one turn.
@@ -139,10 +155,16 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
         return None;
     }
     if let Some(pos) = h.queue.iter().position(|m| is_user_prompt(&m.text)) {
-        return Some(h.queue.remove(pos).text);
+        let msg = h.queue.remove(pos);
+        let text = msg.text.clone();
+        h.starting_prompt = Some(msg);
+        return Some(text);
     }
     let Some(first_body) = crate::send::from_codealong(&h.queue[0].text) else {
-        return Some(h.queue.remove(0).text);
+        let msg = h.queue.remove(0);
+        let text = msg.text.clone();
+        h.starting_prompt = Some(msg);
+        return Some(text);
     };
     let mut count = 1usize;
     let mut bytes = first_body.len();
@@ -155,11 +177,16 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
         count += 1;
     }
     if count == 1 {
-        return Some(h.queue.remove(0).text);
+        let msg = h.queue.remove(0);
+        let text = msg.text.clone();
+        h.starting_prompt = Some(msg);
+        return Some(text);
     }
     let drained: Vec<QueuedMessage> = h.queue.drain(..count).collect();
     let bodies: Vec<&str> = drained.iter().map(|m| crate::send::from_codealong(&m.text).unwrap_or(&m.text)).collect();
-    Some(format_batch(&bodies))
+    let text = format_batch(&bodies);
+    h.starting_prompt = Some(QueuedMessage { id: drained[0].id.clone(), at: drained.last().unwrap().at, text: text.clone() });
+    Some(text)
 }
 
 /// What a coalesced batch (`format_batch`) comes to on its card in the conversation (glance.rs).
@@ -221,17 +248,23 @@ pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<QueuedMe
     (had_any, returned_any)
 }
 
-/// Drains `h.queue`, moving user-authored prompts into `h.returned` so windows put them back in
-/// the reply box instead of discarding them. Returns `(had_any, returned_any)`.
+/// Drains `h.starting_prompt` (if any unwritten prompt was claimed for a turn) and `h.queue`,
+/// moving user-authored prompts into `h.returned` so windows put them back in the reply box
+/// instead of discarding them. Returns `(had_any, returned_any)`.
 pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
-    let queue = std::mem::take(&mut h.queue);
-    return_from(&mut h.returned, queue)
+    let mut drained = Vec::with_capacity(h.queue.len() + usize::from(h.starting_prompt.is_some()));
+    if let Some(starting) = h.starting_prompt.take() {
+        drained.push(starting);
+    }
+    drained.append(&mut h.queue);
+    return_from(&mut h.returned, drained)
 }
 
-/// Drains `h.queue` on a failed turn, moving user-authored prompts into `h.returned` and appending
-/// a note to `h.error`. Returns whether the queue changed.
+/// Drains any unwritten `starting_prompt` and `h.queue` on a failed turn (`Err`, `refusal`, or
+/// `max_tokens`), moving user-authored prompts into `h.returned` and appending a note to
+/// `h.error`. Returns whether the queue changed.
 pub(super) fn return_on_error(h: &mut Hosted) -> bool {
-    if h.queue.is_empty() {
+    if h.starting_prompt.is_none() && h.queue.is_empty() {
         return false;
     }
     let (_, returned) = return_all(h);
@@ -245,21 +278,97 @@ pub(super) fn return_on_error(h: &mut Hosted) -> bool {
     true
 }
 
-/// Clears any returned prompts on `key` once a new turn starts, persisting and notifying if any
-/// were cleared.
-pub(super) fn clear_returned(key: &str) {
-    let cleared = {
-        let mut st = state();
-        st.sessions.get_mut(key).is_some_and(|h| !h.returned.is_empty() && { h.returned.clear(); true })
-    };
-    if cleared {
-        note_queue(key);
-        notify(Change::Board);
+/// Maps internal queue text (expanded attachment paths) back to window-authored markdown
+/// references for display and reply-box restoration.
+pub(super) fn shown(list: &[QueuedMessage]) -> Vec<QueuedMessage> {
+    list.iter()
+        .map(|m| QueuedMessage { id: m.id.clone(), at: m.at, text: crate::attachments::shorten(&m.text) })
+        .collect()
+}
+
+/// Projects `h.queue` and `h.returned` onto `s` for the board.
+pub(super) fn overlay(h: &Hosted, s: &mut Session) {
+    s.queued = shown(&h.queue);
+    s.queued_at = h.queue.iter().map(|m| m.at).max();
+    s.returned_queued = shown(&h.returned);
+}
+
+/// Removes `id` from `h.queue` under `st`, refusing while a server hand-over is under way so a
+/// removal can never race past `hand_over`'s snapshot and still be sent by the successor.
+pub(super) fn unqueue_begin(st: &mut State, key: &str, id: &str, handing_over: bool) -> Result<(usize, QueuedMessage)> {
+    if handing_over {
+        bail!("Codealong is updating its server.");
     }
+    let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+    let Some(pos) = h.queue.iter().position(|m| m.id == id) else {
+        bail!("Codealong doesn't hold that message any more: its turn has already started.");
+    };
+    Ok((pos, h.queue.remove(pos)))
+}
+
+/// Takes a queued prompt out of `Hosted::queue` by `id` so it never runs. Propagates persistence
+/// errors and rolls back the in-memory removal if `hosted.json` couldn't be written.
+pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
+    let (pos, removed) = {
+        let mut st = state();
+        unqueue_begin(&mut st, key, id, HANDING_OVER.load(Ordering::SeqCst))?
+    };
+    if let Err(e) = try_note_queue(key) {
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key) {
+            let at = pos.min(h.queue.len());
+            h.queue.insert(at, removed);
+        }
+        return Err(e);
+    }
+    notify(Change::Board);
+    Ok(Unqueued { message: "Took it out of what Codealong holds: it won't be sent.".into(), requeued: Vec::new() })
+}
+
+/// Drops returned queued prompt `ids` that a window has durably saved to its reply box draft.
+/// Rolls back if persisting `hosted.json` fails so no returned prompt is lost.
+pub fn ack_returned(key: &str, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let removed: Vec<(usize, QueuedMessage)> = {
+        let mut st = state();
+        if HANDING_OVER.load(Ordering::SeqCst) {
+            bail!("Codealong is updating its server.");
+        }
+        let Some(h) = st.sessions.get_mut(key) else { return Ok(()) };
+        let mut out = Vec::new();
+        let mut kept = Vec::with_capacity(h.returned.len());
+        for (i, msg) in std::mem::take(&mut h.returned).into_iter().enumerate() {
+            if ids.iter().any(|id| id == &msg.id) {
+                out.push((i, msg));
+            } else {
+                kept.push(msg);
+            }
+        }
+        h.returned = kept;
+        out
+    };
+    if removed.is_empty() {
+        return Ok(());
+    }
+    if let Err(e) = try_note_queue(key) {
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key) {
+            for (i, msg) in removed {
+                let at = i.min(h.returned.len());
+                h.returned.insert(at, msg);
+            }
+        }
+        return Err(e);
+    }
+    notify(Change::Board);
+    Ok(())
 }
 
 /// Flushes queued model/effort switches and prompts for an idle session handed over right as its
-/// previous turn finished (`acp/handover.rs`).
+/// previous turn finished (`acp/handover.rs`). Keeps the claimed prompt in `h.starting_prompt`
+/// (and on disk in `hosted.json`) until `run_turn_loop` actually writes `session/prompt`.
 pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
     std::thread::spawn(move || {
         let pending = {
@@ -293,66 +402,11 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
                 None
             }
         };
-        if next.is_some() {
-            note_queue(&key);
-        }
         notify(Change::Board);
         if let Some((text, turn)) = next {
             run_turn(ag, key, text, turn);
         }
     });
-}
-
-/// Maps internal queue text (expanded attachment paths) back to window-authored markdown
-/// references for display and reply-box restoration.
-pub(super) fn shown(list: &[QueuedMessage]) -> Vec<QueuedMessage> {
-    list.iter()
-        .map(|m| QueuedMessage { id: m.id.clone(), at: m.at, text: crate::attachments::shorten(&m.text) })
-        .collect()
-}
-
-/// Projects `h.queue` and `h.returned` onto `s` for the board.
-pub(super) fn overlay(h: &Hosted, s: &mut Session) {
-    s.queued = shown(&h.queue);
-    s.queued_at = h.queue.iter().map(|m| m.at).max();
-    s.returned_queued = shown(&h.returned);
-}
-
-/// Takes a queued prompt out of `Hosted::queue` by `id` so it never runs.
-pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
-    check_not_handing_over()?;
-    {
-        let mut st = state();
-        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-        let Some(pos) = h.queue.iter().position(|m| m.id == id) else {
-            bail!("Codealong doesn't hold that message any more: its turn has already started.");
-        };
-        h.queue.remove(pos);
-    }
-    note_queue(key);
-    notify(Change::Board);
-    Ok(Unqueued { message: "Took it out of what Codealong holds: it won't be sent.".into(), requeued: Vec::new() })
-}
-
-/// Deserializes a handover queue from either structured `QueuedMessage`s or legacy bare `String`s
-/// sent by an older server build.
-pub(super) fn deserialize_queue<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<QueuedMessage>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Entry {
-        Structured(QueuedMessage),
-        Legacy(String),
-    }
-    let items = Vec::<Entry>::deserialize(d)?;
-    let mut out: Vec<QueuedMessage> = items
-        .into_iter()
-        .map(|e| match e {
-            Entry::Structured(m) => m,
-            Entry::Legacy(text) => make(text),
-        })
-        .collect();
-    normalize(&mut out);
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -361,8 +415,10 @@ mod tests {
     use crate::model::{Harness, Session};
 
     #[test]
-    fn return_all_keeps_user_prompts_and_skips_codealong_and_agent_bylines() {
+    fn return_all_keeps_starting_and_user_prompts_and_skips_bylines() {
         let mut h = Hosted::default();
+        let starting = make("Claimed during model setup".into());
+        h.starting_prompt = Some(starting.clone());
         let user = enqueue(&mut h, "How much work remains?".into());
         enqueue(&mut h, crate::send::by_codealong("PR merged."));
         enqueue(&mut h, "This message is from another agent, “Helper” (claude on claude, session claude:claude:h), sent with `codealong session send`; it isn't from your user.\n\nDone.".into());
@@ -370,8 +426,9 @@ mod tests {
 
         let (had, returned) = return_all(&mut h);
         assert!(had && returned);
+        assert!(h.starting_prompt.is_none());
         assert!(h.queue.is_empty());
-        assert_eq!(h.returned, vec![user, user2]);
+        assert_eq!(h.returned, vec![starting, user, user2]);
     }
 
     #[test]
@@ -389,20 +446,16 @@ mod tests {
     }
 
     #[test]
-    fn deserialize_queue_accepts_legacy_strings_and_structured_messages() {
-        #[derive(Deserialize)]
-        struct Boxed {
-            #[serde(deserialize_with = "deserialize_queue")]
-            queue: Vec<QueuedMessage>,
-        }
-        let legacy: Boxed = serde_json::from_str(r#"{"queue":["first","second"]}"#).unwrap();
-        assert_eq!(legacy.queue.len(), 2);
-        assert_eq!(legacy.queue[0].text, "first");
-        assert_eq!(legacy.queue[1].text, "second");
-        assert_ne!(legacy.queue[0].id, legacy.queue[1].id);
+    fn unqueue_begin_rejects_under_state_lock_when_handover_is_active() {
+        let key = "antigravity:test-unqueue-handover:s1".to_string();
+        let mut st = State::default();
+        let mut h = Hosted::default();
+        let q = enqueue(&mut h, "Keep me".into());
+        st.sessions.insert(key.clone(), h);
 
-        let modern: Boxed = serde_json::from_str(r#"{"queue":[{"id":"acp-q-1","at":123,"text":"hello"}]}"#).unwrap();
-        assert_eq!(modern.queue, vec![QueuedMessage { id: "acp-q-1".into(), at: 123, text: "hello".into() }]);
+        let err = unqueue_begin(&mut st, &key, &q.id, true).unwrap_err();
+        assert!(err.to_string().contains("updating its server"), "{err}");
+        assert_eq!(st.sessions[&key].queue, vec![q]);
     }
 
     fn review_msg(repo: &str, num: u64, sha: &str, extra: &str) -> String {
