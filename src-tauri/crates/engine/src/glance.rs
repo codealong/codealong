@@ -23,6 +23,13 @@ pub fn line(about: About, line: &str) -> Glance {
 pub fn of(text: &str) -> Glance {
     let text = text.trim();
     let text = text.strip_prefix(crate::send::RESUMED_TO_TELL).map_or(text, str::trim_start);
+    crate::acp::glance_batched(text).unwrap_or_else(|| of_single(text))
+}
+
+/// Parses a single (non-batched) Codealong message body into a `Glance`.
+pub(crate) fn of_single(text: &str) -> Glance {
+    let text = text.trim();
+    let text = text.strip_prefix(crate::send::RESUMED_TO_TELL).map_or(text, str::trim_start);
     // A schedule's run first: Codealong's line is its last paragraph, where none of the others'
     // is, and its prompt, before that, may start as any of theirs does.
     crate::schedules::runner::glance(text)

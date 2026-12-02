@@ -72,7 +72,9 @@ impl Remembered {
         // runs them in order once the resumed turn finishes; if no turn was running, return any
         // leftover user-authored queued prompts to the reply box instead of leaving them stranded.
         let (queue, returned) = if self.turn.is_some() {
-            (self.queue, self.returned)
+            let mut queue = self.queue;
+            queue::normalize(&mut queue);
+            (queue, self.returned)
         } else {
             let mut returned = self.returned;
             queue::return_from(&mut returned, self.queue);

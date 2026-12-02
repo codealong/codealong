@@ -54,7 +54,7 @@ pub use options::{switch, switch_mode, Switched};
 use options::{active_model, apply_queued_switch, current_option, modes_offered, offered_option, set_config, set_model, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
-pub use queue::unqueue;
+pub use queue::{glance as glance_batched, unqueue};
 use queue::flush_queued;
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
 #[cfg(test)]
@@ -1439,19 +1439,19 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                 }
                 let now = now_ms();
                 let (cut_mid_work, paused_cut, mut queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
-                let (next, deferred_close) = if h.queue.is_empty() {
-                    (h.running, h.turn, h.since) = (false, None, reconciled_end.unwrap_or(now));
-                    let should_close = std::mem::take(&mut h.close_after_turn);
-                    let close = if should_close { release::claim_close(&mut st, &key) } else { None };
-                    (None, close)
-                } else {
+                let (next, deferred_close) = if let Some(text) = queue::take_next(h) {
                     h.since = next_note_id(h, now);
                     h.last_update_at = h.since;
                     (h.cut_off, h.not_cut_off) = (None, None);
                     let next = Claim::default();
                     h.turn = Some(next.clone());
                     queue_changed = true;
-                    (Some((h.queue.remove(0).text, next)), None)
+                    (Some((text, next)), None)
+                } else {
+                    (h.running, h.turn, h.since) = (false, None, reconciled_end.unwrap_or(now));
+                    let should_close = std::mem::take(&mut h.close_after_turn);
+                    let close = if should_close { release::claim_close(&mut st, &key) } else { None };
+                    (None, close)
                 };
                 break (next, deferred_close, cut_mid_work, paused_cut, now, reconciled_end.is_some(), queue_changed);
             };
