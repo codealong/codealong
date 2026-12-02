@@ -17,6 +17,8 @@ import { ALL_PROJECTS } from './ui/ProjectSwitcher';
 import type { useBoardLists } from './useBoardLists';
 import type { useSchedulesView } from './useSchedulesView';
 
+const NO_PICKS: readonly string[] = [];
+
 export interface MainSidebarDeps {
   prefs: ReturnType<typeof useMainPrefs>;
   lists: ReturnType<typeof useBoardLists>;
@@ -25,15 +27,14 @@ export interface MainSidebarDeps {
   schedView: ReturnType<typeof useSchedulesView>;
   todoStore: ReturnType<typeof useTodoStore>;
   canvasFacetOptions: ReturnType<typeof useBoardLists>['facetOptions'];
+  setCanvasFit: Dispatch<SetStateAction<number>>;
   facets: Facets;
   setFacets: Dispatch<SetStateAction<Facets>>;
   devices: DevicesView | null;
   deviceFilter: DeviceFilter;
   setDeviceFilter: Dispatch<SetStateAction<DeviceFilter>>;
-  toggleDevice: (id: string) => void;
   bayFilter: readonly Filter[];
   setBayFilter: Dispatch<SetStateAction<readonly Filter[]>>;
-  toggleBay: (f: Filter) => void;
   pickProject: (name: string) => void;
   savedViews: SavedView[];
   keepSaved: (next: SavedView[]) => void;
@@ -49,15 +50,14 @@ export function useMainSidebar(d: MainSidebarDeps) {
     schedView,
     todoStore,
     canvasFacetOptions,
+    setCanvasFit,
     facets,
     setFacets,
     devices,
     deviceFilter,
     setDeviceFilter,
-    toggleDevice,
     bayFilter,
     setBayFilter,
-    toggleBay,
     pickProject,
     savedViews,
     keepSaved,
@@ -67,20 +67,44 @@ export function useMainSidebar(d: MainSidebarDeps) {
   const { current, projects, openCardCount, shownSessionCount, openTodoCount, openPrCount, githubPrs, requestedCount, counts, labelById, facetOptions, kanbanFacetOptions } = lists;
   const shownBoard = boards.board;
 
+  const toggleBay = (f: Filter) => {
+    setBayFilter((fs) => (fs.includes(f) ? fs.filter((x) => x !== f) : [...fs, f]));
+    if (view === 'canvas' && !bayFilter.includes(f)) setCanvasFit((n) => n + 1);
+  };
+  const toggleFacet = (id: FacetId, pick: string) => {
+    const adding = !(facets[id] ?? NO_PICKS).includes(pick);
+    setFacets((f) => togglePick(f, id, pick));
+    if (view === 'canvas' && adding) setCanvasFit((n) => n + 1);
+  };
+  const toggleDevice = (id: string) => setDeviceFilter((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id]));
+
+  // The sidebar: the views with their counts, the statuses to narrow them to, and what narrows
+  // the view now, for the collapsed rail's badge.
+  // What the board shown holds, in the layout the Board view shows it in, or would: its open cards
+  // in Kanban, its cards on the canvas.
   const boardShowing = view === 'kanban' || view === 'canvas';
   const layoutShown = boardShowing ? view : lastLayout;
   const boardCount = layoutShown === 'canvas' ? (canvas.doc?.items.filter((it) => it.kind === 'ref').length ?? '') : openCardCount;
+  // The project's schedules that aren't paused or finished, for the sidebar's count.
   const activeSchedules = schedView.projectSchedules.filter((x) => !x.paused && x.finished == null).length;
   const sideViews = sideViewsOf(views, layoutShown, { sessions: shownSessionCount, todos: openTodoCount, schedules: activeSchedules, prs: openPrCount, prsComing: githubPrs === 'coming', requested: requestedCount });
+  // The project's boards go under the Board view (under All projects, every project's, each
+  // saying its project). The one it shows has the view's keys beside it, which go back to it, and
+  // its count while it shows.
   const sideBoards = sideBoardsOf(boards.boards, { current, labels: todoStore.labels, shown: shownBoard?.id, showing: boardShowing, count: boardCount, layoutShown });
   const sideStatuses = sideStatusesOf(counts);
   const ageApplies = ageAppliesIn(view);
+  // The facets the view offers, and the picks among them that narrow it now, by their names.
+  // The Kanban's and canvas's labels count their sessions too (boardLists.ts `todoLabelOptions`).
   const sideFacets = sideFacetsOf(view, view === 'kanban' ? kanbanFacetOptions : view === 'canvas' ? canvasFacetOptions : facetOptions, facets);
   const facetsNow = Object.fromEntries(facetsOn(facets, view).map((id) => [id, facets[id]])) as Facets;
   const pickNames = pickNamesOf(sideFacets);
   const viewNow: ViewState = { view, project: current, device: deviceFilter, age, filter: bayFilter, facets: facetsNow };
   const savedOn = savedViews.find((v) => sameView(v, viewNow))?.id ?? null;
   const deviceName = (id: string) => (id === 'here' ? devices?.me.name || 'This device' : (devices?.devices.find((x) => x.short === id)?.name ?? null));
+  // What narrows the view now (sideLists.ts): in words for the collapsed rail's badge, and as chips
+  // on the list's strip (ListBar.tsx `FilterChips`), each with the way to take it off, so what
+  // narrows the list shows with the sidebar folded away.
   const filtersOn: FiltersOn = { devices: deviceFilter, deviceName, ageApplies, age, statuses: bayFilter, sideStatuses, facets: sideFacets };
   const sideFilters = sideFiltersOf(filtersOn, pickNames);
   const listFilters = listFiltersOf(filtersOn, {
@@ -97,6 +121,7 @@ export function useMainSidebar(d: MainSidebarDeps) {
   };
   const viewSuggestion = viewSuggestionOf(view, current, filtersOn, pickNames);
   const applySaved = (v: SavedView) => {
+    // Every field is checked against what exists now: a project or device can be gone since.
     if (v.project !== current && (v.project === ALL_PROJECTS || projects.some((p) => p.name === v.project))) pickProject(v.project);
     const known = views.find((x) => x.id === v.view);
     if (known) setView(known.id);
@@ -126,5 +151,8 @@ export function useMainSidebar(d: MainSidebarDeps) {
     viewSuggestion,
     applySaved,
     savedMenu,
+    toggleBay,
+    toggleFacet,
+    toggleDevice,
   };
 }

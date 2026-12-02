@@ -15,6 +15,7 @@ import { errorText } from './report';
 import type { useTodoStore } from './todos';
 import type { Board } from './types';
 import type { BoardBarLayout } from './ui/BoardBar';
+import { canvasPicked } from './ui/MainPanel';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
 import type { useBoardLists } from './useBoardLists';
 
@@ -41,6 +42,10 @@ export function useMainCanvas(d: MainCanvasDeps) {
   const { view, setView, boardsOn, canvasMode, setCanvasMode } = prefs;
   const { current, boardLanes, boardArchived, member, canvasShows, todoItems, prRowOf, subjects, facetOptions } = lists;
   const shownBoard = boards.board;
+  // The board's canvas: its document, kept up to date with what the board holds once it's been
+  // shown. It's of the board's project's work, which under All projects isn't the window's. While
+  // boards are off it's left as it is, nothing saved, and catches up once they're on again; with
+  // no board, there's none.
   const boardProject = shownBoard?.project ?? current;
 
   const entities = useMemo(
@@ -49,6 +54,7 @@ export function useMainCanvas(d: MainCanvasDeps) {
   );
   const holds = useMemo<OnBoard>(() => (shownBoard ? holdsOf(shownBoard, member, canvasShows) : { shows: canvasShows, has: member, removed: new Set() }), [member, shownBoard, canvasShows]);
   const canvas = useCanvas(shownBoard?.id ?? null, view === 'canvas', !loading && boardsOn, entities, now, holds);
+  /** A change to a board, here at once; what the engine turns down is said in a toast. */
   const applyBoard = useCallback((op: Parameters<typeof boards.apply>[0]) => boards.apply(op).catch((e: unknown) => setToast(errorText(e))), [boards, setToast]);
 
   const focusSeq = useRef(0);
@@ -60,17 +66,24 @@ export function useMainCanvas(d: MainCanvasDeps) {
   }, [view]);
 
   const keys = useRef<(e: KeyboardEvent) => boolean>(() => false);
+  // Whether the canvas is drawn. CanvasView gives the window its keys while it is, and they go with
+  // it: a board deleted, or a project with none, leaves no keys behind to act on a canvas that's gone.
   const shown = view === 'canvas' && !!board && !loading && !!shownBoard && (canvasMode === 'working-set' || !!canvas.doc);
   useEffect(() => {
     if (!shown) keys.current = () => false;
   }, [shown]);
 
+  // The card(s) selected on the canvas or map: panel shows on the right, and ⌘N starts in its worktree.
   const [selection, setSelection] = useState<SelectionBatch>(null);
   const sel = selection?.kind === 'one' ? selection.item : null;
   const selCtrl = useRef<SelectionControl | null>(null);
+  // Picking a status, or pressing Return in the filter, brings what matches into view.
   const [fit, setFit] = useState(0);
   const lane = view === 'canvas' && sel ? homeLane(entities, sel.ref, sel.key) : null;
+  // The canvas/map's selected card, schedule or multi-selection batch, which the right panel and batch keys use.
+  const pick = view === 'canvas' ? canvasPicked(selection, entities, todoItems, prRowOf, board?.schedules ?? []) : null;
 
+  /** Puts a thing on the board's canvas if it isn't there, and shows it there. */
   const showOnCanvas = (ref: RefKind, key: string) => {
     const id = canvas.place(ref, key);
     setView('canvas');
@@ -93,6 +106,7 @@ export function useMainCanvas(d: MainCanvasDeps) {
     setView('canvas');
   };
 
+  /** Whether a card matches the list's find, the status filter and any labels picked, as its row would in its own view. */
   const matchesBase = useCallback(
     (it: Pick<RefItem, 'ref' | 'key'>) => cardMatches(it, entities, todoItems, prRowOf, query, said, bayFilter, since),
     [entities, todoItems, query, said, bayFilter, since, prRowOf],
@@ -106,6 +120,7 @@ export function useMainCanvas(d: MainCanvasDeps) {
     return { ...facetOptions, labels: canvasLabelOptions(cards, todoStore.labels, facets, subjects, matchesBase) };
   }, [canvas.doc?.items, facetOptions, todoStore.labels, facets, subjects, matchesBase]);
 
+  // In the canvas/map's panel, a linked worktree, session or todo focuses in place when the active spatial view renders it.
   const hasSpatial = (ref: RefKind, key: string) =>
     view === 'canvas' && (canvasMode === 'working-set' ? !!selCtrl.current?.has(refId(ref, key)) : canvas.has(ref, key));
 
@@ -128,6 +143,7 @@ export function useMainCanvas(d: MainCanvasDeps) {
     fit,
     setFit,
     lane,
+    pick,
     showOnCanvas,
     barLayout,
     pickBoardLayout,
