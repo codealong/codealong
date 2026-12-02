@@ -1,6 +1,7 @@
-// Checks orchestrators listed together under All projects read apart: each is called Orchestrator,
-// so each row's chip says what it keeps watch over, a project or All projects, with the compass
-// (LaneRow.tsx `PlaceChip`); a view with one lists it with no chip, as its section says it.
+// Checks orchestrators listed together under All projects read apart: a project's orchestrator
+// has its project prefixed ("<Project> orchestrator"), All projects' is "Orchestrator", and each
+// row's chip says what it keeps watch over with the compass (LaneRow.tsx `PlaceChip`); a view with
+// one lists it with no chip, as its section says it.
 // @fixture-run: scripts/preview.sh sessions '' scripts/preview/orchestrator-scope-check.js
 (function () {
   // The first project's (the stub's), and All projects' on another session.
@@ -32,7 +33,7 @@
       var a = rowOf(window.__ORCHESTRATOR_KEY__);
       var b = rowOf(second);
       var title = function (row) { return row.querySelector('.ca-agentline-title').textContent.trim(); };
-      check('both are called Orchestrator', title(a) === 'Orchestrator' && title(b) === 'Orchestrator', title(a) + ' / ' + title(b));
+      check('the project’s has its project prefixed, and All projects’ is Orchestrator', title(a) === chip(a) + ' orchestrator' && title(b) === 'Orchestrator', title(a) + ' / ' + title(b));
       check('the project’s says its project, with the compass', !!chip(a) && chip(a) !== 'All projects' && !!a.querySelector('.ca-wtchip .ca-icon'), chip(a));
       check('All projects’ says so', chip(b) === 'All projects', chip(b));
       done();

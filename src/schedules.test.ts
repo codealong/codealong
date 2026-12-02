@@ -287,13 +287,13 @@ describe('schedules', () => {
 });
 
 describe('scheduleName', () => {
-  it('calls an orchestrator Orchestrator, whatever project its stored name says, and the rest by their names', () => {
-    expect(scheduleName({ name: 'Northwind orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Orchestrator');
+  it('keeps a project orchestrator’s project prefix, upgrades bare Orchestrator, and preserves custom names', () => {
+    expect(scheduleName({ name: 'Northwind orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Northwind orchestrator');
+    expect(scheduleName({ name: 'Orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Northwind orchestrator');
     expect(scheduleName({ name: 'Orchestrator', orchestrates: {} })).toBe('Orchestrator');
     expect(scheduleName({ name: 'Weekly hygiene' })).toBe('Weekly hygiene');
     // A name you gave one yourself stays.
     expect(scheduleName({ name: 'Night watch', orchestrates: { project: 'Northwind' } })).toBe('Night watch');
     expect(scheduleName({ name: 'Northwind Orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Northwind Orchestrator');
-    expect(scheduleName({ name: 'Northwind  Ops orchestrator', orchestrates: { project: 'Northwind Ops' } })).toBe('Orchestrator');
   });
 });

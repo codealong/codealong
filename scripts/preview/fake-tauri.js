@@ -493,7 +493,7 @@ function withExperiments(board) {
       // Its conversation is an orchestrator's (`session_page`).
       window.__ORCHESTRATOR_KEY__ = latest.key;
       latest.orchestrator = { schedule: id, project: project, lookedAt: Date.now() - 4 * 60e3 };
-      latest.title = 'Orchestrator';
+      latest.title = project ? project + ' orchestrator' : 'Orchestrator';
       latest.quiet = true;
     }
     out.schedules = (out.schedules || []).concat([{

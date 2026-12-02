@@ -100,10 +100,11 @@ impl Engine {
         };
         for s in &mut sessions {
             if let Some(o) = by.get(&s.key) {
-                // Called Orchestrator, not its schedule's name, which names its project.
+                // Keep the schedule's project-prefixed title, and prefix bare "Orchestrator"
+                // sessions from older runs.
                 let title = crate::schedules::orchestrate::session_title(&s.title, o.project.as_deref());
                 if title != s.title {
-                    s.title = title.to_string();
+                    s.title = title.into_owned();
                 }
                 s.orchestrator = Some(o.clone());
             }

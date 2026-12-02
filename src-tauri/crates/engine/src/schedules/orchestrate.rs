@@ -132,9 +132,8 @@ pub fn prompt(scope: &Orchestrates) -> String {
     )
 }
 
-/// Its schedule's name in the Schedules view: "Orchestrator" for All projects, "Northwind
-/// orchestrator" for a project's, so each reads apart there and `codealong schedule` finds it by
-/// its name. Its session is called `NAME` whatever its project (`session_title`).
+/// Its schedule's and session's name: "Orchestrator" for All projects, "Northwind orchestrator"
+/// for a project's, so each reads apart in Sessions, Schedules, Archived, and `codealong schedule`.
 pub fn name(scope: &Orchestrates) -> String {
     match &scope.project {
         Some(p) => format!("{p} orchestrator"),
@@ -142,23 +141,17 @@ pub fn name(scope: &Orchestrates) -> String {
     }
 }
 
-/// What an orchestrator's session is called wherever it shows while it's the one at work:
-/// "Orchestrator", whatever project it keeps watch over, which its header, its row's chip and the
-/// quick panel say beside it. A project's name in front read as clutter everywhere it went
-/// ("Suggested by Northwind orchestrator"). Its runs name it by its schedule, so one put away
-/// keeps the project's name in Archived, where yesterday's read apart by it.
+/// The default name for the All-projects orchestrator, and the unprefixed name older sessions or
+/// Macs may carry for a project orchestrator (`session_title`).
 pub const NAME: &str = "Orchestrator";
 
-/// The title an orchestrator's session called `title` shows: `NAME` for the one its runs gave it,
-/// its schedule's name (`name`). A title you gave it yourself stays yours, one that differs from
-/// that name only in case too ("Northwind Orchestrator"): both come from the same project name,
-/// so only a rename makes them differ.
-pub fn session_title<'a>(title: &'a str, project: Option<&str>) -> &'a str {
-    // Spaces as one, as a harness may save a title with its runs of spaces collapsed.
-    let said = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    match project {
-        Some(p) if said(title) == said(&format!("{p} orchestrator")) => NAME,
-        _ => title,
+/// The title an orchestrator's session called `title` shows: keeps its project-prefixed name
+/// ("Northwind orchestrator") and any custom title you gave it, and prefixes the project when an
+/// older session or peer sent the bare default `NAME` ("Orchestrator") for a project orchestrator.
+pub fn session_title<'a>(title: &'a str, project: Option<&str>) -> std::borrow::Cow<'a, str> {
+    match project.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) if title.trim() == NAME => std::borrow::Cow::Owned(format!("{p} orchestrator")),
+        _ => std::borrow::Cow::Borrowed(title),
     }
 }
 
@@ -446,20 +439,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_schedule_keeps_its_projects_name_and_its_session_is_called_orchestrator() {
+    fn a_project_orchestrator_keeps_its_project_prefix_and_upgrades_bare_orchestrator() {
         let project = Orchestrates { project: Some("Northwind".into()), ..Default::default() };
         assert_eq!(name(&project), "Northwind orchestrator");
         assert_eq!(name(&Orchestrates::default()), "Orchestrator");
-        assert_eq!(session_title(&name(&project), Some("Northwind")), "Orchestrator");
-        assert_eq!(session_title(" Northwind orchestrator ", Some("Northwind")), "Orchestrator");
-        // A title of your own, or another project's, stays as it is, a rename that only changed
-        // the case of the one its runs gave it too.
+        assert_eq!(session_title(&name(&project), Some("Northwind")), "Northwind orchestrator");
+        assert_eq!(session_title("Orchestrator", Some("Northwind")), "Northwind orchestrator");
+        assert_eq!(session_title(" Orchestrator ", Some("Northwind")), "Northwind orchestrator");
+        // All projects stays Orchestrator, and custom titles stay as they are.
+        assert_eq!(session_title("Orchestrator", None), "Orchestrator");
+        assert_eq!(session_title("Orchestrator", Some("   ")), "Orchestrator");
         assert_eq!(session_title("Night watch", Some("Northwind")), "Night watch");
         assert_eq!(session_title("Atlas orchestrator", Some("Northwind")), "Atlas orchestrator");
         assert_eq!(session_title("Northwind Orchestrator", Some("Northwind")), "Northwind Orchestrator");
-        assert_eq!(session_title("Orchestrator", None), "Orchestrator");
-        // Spaces a harness collapsed still match.
-        assert_eq!(session_title("Northwind Ops orchestrator", Some("Northwind  Ops")), "Orchestrator");
     }
     use crate::model::{Harness, PrItem, PrState};
     use crate::schedules::{File, Item, Runs, Track};
