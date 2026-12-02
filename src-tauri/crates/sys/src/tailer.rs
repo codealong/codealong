@@ -237,4 +237,47 @@ mod tests {
         assert_eq!(r.file_len, 10);
         assert_eq!(events, vec!["reset", "new-first\n"]);
     }
+
+    #[test]
+    fn read_line_capped_bounds_buffer_capacity_across_multi_chunk_reads() {
+        use std::io::Cursor;
+
+        let cap = 64;
+        let under_cap = format!("{}\n", "a".repeat(40));
+        let over_cap = format!("{}\n", "b".repeat(1024));
+        let after = "tail\n";
+        let data = format!("{under_cap}{over_cap}{after}");
+        let mut reader = BufReader::with_capacity(16, Cursor::new(data.as_bytes()));
+        let mut buf = Vec::new();
+
+        // A line under `cap` that still spans multiple 16-byte reader fills.
+        match read_line_capped(&mut reader, &mut buf, cap).unwrap() {
+            LineOutcome::Line(n) => {
+                assert_eq!(n, under_cap.len());
+                assert_eq!(buf, under_cap.as_bytes());
+            }
+            _ => panic!("expected complete line under cap"),
+        }
+
+        // An oversized line spanning many fills must drain without growing `buf` past `cap`.
+        match read_line_capped(&mut reader, &mut buf, cap).unwrap() {
+            LineOutcome::Oversized(n) => assert_eq!(n, over_cap.len() as u64),
+            _ => panic!("expected oversized line"),
+        }
+        assert!(buf.is_empty());
+        assert!(
+            buf.capacity() <= cap * 2 && buf.capacity() < over_cap.len(),
+            "buf capacity grew to {} bytes for cap {cap}; oversized line was buffered instead of drained",
+            buf.capacity()
+        );
+
+        // Following line still reads cleanly after draining the oversized one.
+        match read_line_capped(&mut reader, &mut buf, cap).unwrap() {
+            LineOutcome::Line(n) => {
+                assert_eq!(n, after.len());
+                assert_eq!(buf, after.as_bytes());
+            }
+            _ => panic!("expected following line after oversized drain"),
+        }
+    }
 }
