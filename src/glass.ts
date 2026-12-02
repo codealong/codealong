@@ -27,7 +27,9 @@ export function useGlass(on: boolean) {
 }
 
 /** Whether this board window is in full screen: asked as the page loads, which may be in it
- *  (View › Reload), then as it goes in or comes out. */
+ *  (View › Reload), then as it goes in or comes out. The page's root says `is-fullscreen`
+ *  meanwhile: macOS hides the window's buttons then, so the title bar keeps no room for them
+ *  (App.css). */
 export function useFullScreen(): boolean {
   const [full, setFull] = useState(false);
   useEffect(() => {
@@ -42,5 +44,8 @@ export function useFullScreen(): boolean {
       .catch(() => {});
     return stop;
   }, []);
+  useEffect(() => {
+    document.documentElement.classList.toggle('is-fullscreen', full);
+  }, [full]);
   return full;
 }
