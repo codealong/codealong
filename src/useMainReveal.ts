@@ -3,7 +3,7 @@
 // folded groups and scrolling the revealed row into sight.
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { Reveal } from './api';
+import { archivedSessions, type Reveal } from './api';
 import { ageListingChain, ageListingPr, chainOf, prInDone, revealing, sessionItemOf, sessionItemsOf, unarchived } from './boardLists';
 import type { useBoards } from './boards/useBoards';
 import type { DeviceFilter } from './devices';
@@ -22,6 +22,7 @@ import type { Drill } from './ui/MainPanel';
 import { showPrTab } from './ui/PrInspector';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
 import { inPrTab, type PrRowItem } from './ui/PrsView';
+import { hasServerArchived } from './useArchivedSessions';
 import type { useBoardLists } from './useBoardLists';
 import type { useNewSession } from './useNewSession';
 import type { useRevealFind } from './useRevealFind';
@@ -45,6 +46,7 @@ export interface MainRevealDeps {
   prefs: ReturnType<typeof useMainPrefs>;
   lists: ReturnType<typeof useBoardLists>;
   archivedByKey: ReadonlyMap<string, ArchivedEntry>;
+  seedArchived?: (entry: ArchivedEntry) => void;
   boards: ReturnType<typeof useBoards>;
   schedView: ReturnType<typeof useSchedulesView>;
   todoStore: ReturnType<typeof useTodoStore>;
@@ -80,8 +82,37 @@ export function useMainReveal(deps: MainRevealDeps) {
   const [pendingUnfold, setPendingUnfold] = useState<string | null>(null);
   const [scrollTo, setScrollTo] = useState<string | null>(null);
   const unfoldedFor = useRef<string | null>(null);
+  const archivedAsk = useRef(0);
+  useEffect(
+    () => () => {
+      archivedAsk.current += 1;
+    },
+    [],
+  );
+
+  const revealArchived = useLatest((hit: ArchivedEntry, find?: string) => {
+    const { board, deviceLanes, prefs, lists, setSelectedKey, setDeviceFilter, setQuery, clearFilters, setDrill, setRevealFind, setShowArchived, pickProject, seedArchived } = deps;
+    const home = hit.lane.project;
+    if (!home) return;
+    const everyLane = [...(board?.lanes ?? []), ...deviceLanes];
+    const offMachine = !lists.rawLanes.some((l) => l.id === hit.lane.id) && everyLane.some((l) => l.id === hit.lane.id);
+    setRevealed((n) => n + 1);
+    setRevealFind(find ? { key: hit.session.key, ask: { words: find, n: Date.now() } } : null);
+    if (lists.current !== ALL_PROJECTS && lists.current !== home) pickProject(home);
+    if (offMachine) setDeviceFilter([]);
+    setQuery('');
+    setDrill(null);
+    prefs.setView('sessions');
+    clearFilters();
+    setShowArchived(true);
+    seedArchived?.(hit);
+    const key = `${hit.lane.id}::${hit.session.key}`;
+    setSelectedKey(key);
+    setScrollTo(key);
+  });
 
   const reveal = useLatest((r: Reveal) => {
+    archivedAsk.current += 1;
     const {
       board,
       deviceLanes,
@@ -139,9 +170,9 @@ export function useMainReveal(deps: MainRevealDeps) {
       setSnoozing({ keys: r.keys, reviews: r.reviews });
       return;
     }
-    setRevealed((n) => n + 1);
-    setRevealFind(r.kind === 'session' && r.find ? { key: r.key, ask: { words: r.find, n: Date.now() } } : null);
     if (r.kind === 'board') {
+      setRevealed((n) => n + 1);
+      setRevealFind(null);
       if (!boardsOn) return;
       if (current !== r.project) pickProject(r.project);
       boards.pick(r.board, r.project);
@@ -156,6 +187,8 @@ export function useMainReveal(deps: MainRevealDeps) {
       return;
     }
     if (r.kind === 'schedule') {
+      setRevealed((n) => n + 1);
+      setRevealFind(null);
       const x = board?.schedules?.find((s) => s.id === r.id);
       const home = x ? (scheduleProject(x, board?.lanes ?? []) ?? ALL_PROJECTS) : current;
       if (current !== ALL_PROJECTS && current !== home) pickProject(home);
@@ -171,6 +204,8 @@ export function useMainReveal(deps: MainRevealDeps) {
       return;
     }
     if (r.kind === 'todo') {
+      setRevealed((n) => n + 1);
+      setRevealFind(null);
       const t = todoStore.todos.find((x) => x.id === r.id);
       if (t) {
         setDrill(null);
@@ -187,9 +222,23 @@ export function useMainReveal(deps: MainRevealDeps) {
     const archivedHit = r.kind === 'session' && !session ? archivedByKey.get(r.key) : undefined;
     const archivedLane = archivedHit?.lane ?? (r.kind === 'session' && !session ? everyLane.find((l) => l.id === r.laneId) : undefined);
     const archived = archivedHit?.session ?? archivedLane?.sessions.find((s) => s.key === (r.kind === 'session' ? r.key : '') && s.archived);
+    if (r.kind === 'session' && !session && !archived) {
+      if (!hasServerArchived(board)) return;
+      const id = archivedAsk.current;
+      void archivedSessions({ keys: [r.key] })
+        .then((page) => {
+          if (archivedAsk.current !== id) return;
+          const hit = page.items.find((e) => e.session.key === r.key);
+          if (hit) revealArchived.current(hit, r.find);
+        })
+        .catch(() => {});
+      return;
+    }
     const pr = r.kind === 'pr' ? board?.prs.find((p) => p.key === r.key) : undefined;
     const home = lane?.project ?? archivedLane?.project ?? pr?.project;
     if (!home) return;
+    setRevealed((n) => n + 1);
+    setRevealFind(r.kind === 'session' && r.find ? { key: r.key, ask: { words: r.find, n: Date.now() } } : null);
     if (current !== ALL_PROJECTS && current !== home) pickProject(home);
     if (offMachine) setDeviceFilter([]);
     setQuery('');
@@ -200,7 +249,9 @@ export function useMainReveal(deps: MainRevealDeps) {
       setView('sessions');
       clearFilters();
       setShowArchived(true);
-      setSelectedKey(`${archivedLane.id}::${archived.key}`);
+      const key = `${archivedLane.id}::${archived.key}`;
+      setSelectedKey(key);
+      setScrollTo(key);
     } else if (lane && session) {
       setView('sessions');
       clearFilters();

@@ -292,11 +292,13 @@ export function App() {
   }, [view, selectedKey, laneById]);
   const [pendingKanbanNonAgent, setPendingKanbanNonAgent] = useState<string | null>(null);
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
+  const archivedSelected = view === 'sessions' && sectionFolds.showArchived && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
   const selected = selectedRow(view, selectedKey, visible, {
     todoItems: lists.todoItems,
     prRows: lists.prRows,
     held,
     activeSessions,
+    archivedSelected,
     chosenLane,
     preferNonAgent: view === 'kanban' && !!shownBoard && pendingKanbanNonAgent === shownBoard.id,
   });
@@ -651,6 +653,7 @@ export function App() {
     prefs,
     lists,
     archivedByKey: archivedState.byKey,
+    seedArchived: archivedState.seed,
     boards,
     schedView,
     todoStore,
