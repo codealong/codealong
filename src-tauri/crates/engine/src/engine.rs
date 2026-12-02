@@ -347,13 +347,14 @@ fn starting_board_from(cfg: &Config) -> Board {
 
 pub fn start(emit: impl Fn(&Arc<Board>) + Send + 'static) -> Handle {
     let (tx, rx) = channel();
-    let board = Arc::new(RwLock::new(Arc::new(starting_board())));
-    let archived = Arc::new(RwLock::new(Arc::new(crate::archived::ArchivedIndex::default())));
+    let published = Arc::new(RwLock::new(Published {
+        board: Arc::new(starting_board()),
+        archived: Arc::default(),
+    }));
     let terminal_use = crate::stale::lists_tabs().then(|| Arc::new(Mutex::new(crate::stale::Uses::load())));
     let handle = Handle {
         tx: tx.clone(),
-        board: board.clone(),
-        archived: archived.clone(),
+        published: published.clone(),
         terminal_use: terminal_use.clone(),
         #[cfg(test)]
         in_memory: false,
@@ -378,8 +379,7 @@ pub fn start(emit: impl Fn(&Arc<Board>) + Send + 'static) -> Handle {
             // has no room for) left the socket answering a board that never loads. There's no
             // engine to carry on with, so it's the host's to act on at once.
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                let mut engine = Engine::new(Box::new(emit), tx, board);
-                engine.archived = archived;
+                let mut engine = Engine::new(Box::new(emit), tx, published);
                 engine.terminal_use = terminal_use;
                 engine.github.keep_heads_in(github::heads_file());
                 engine.servers = previews::watch(move |servers| back.send(Msg::Servers(servers)).is_ok());
@@ -433,12 +433,19 @@ pub(crate) use publish::board_hash;
 #[cfg(test)]
 use watch::is_noise;
 
+/// One consistent published generation of the live `Board` and its extracted `ArchivedIndex`,
+/// swapped atomically under a single `RwLock` so readers inspecting both live and archived
+/// sessions never observe a session missing from both during archive/unarchive transitions.
+#[derive(Clone, Default)]
+pub(super) struct Published {
+    pub board: Arc<Board>,
+    pub archived: Arc<crate::archived::ArchivedIndex>,
+}
+
 struct Engine {
     emit: Box<dyn Fn(&Arc<Board>) + Send>,
     tx: Sender<Msg>,
-    board: Arc<RwLock<Arc<Board>>>,
-    /// On-demand archived session index kept beside the live board (`archived.rs`).
-    archived: Arc<RwLock<Arc<crate::archived::ArchivedIndex>>>,
+    published: Arc<RwLock<Published>>,
     /// Hash and monotonic revision of `archived`, bumped only when archived sessions change.
     last_archived_hash: u64,
     archived_rev: u64,
@@ -641,7 +648,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(emit: Box<dyn Fn(&Arc<Board>) + Send>, tx: Sender<Msg>, board: Arc<RwLock<Arc<Board>>>) -> Engine {
+    fn new(emit: Box<dyn Fn(&Arc<Board>) + Send>, tx: Sender<Msg>, published: Arc<RwLock<Published>>) -> Engine {
         let git_jobs = spawn_git_workers(tx.clone());
         let reads = RepoReads::new(&tx);
         let back = tx.clone();
@@ -661,8 +668,7 @@ impl Engine {
         Engine {
             emit,
             tx,
-            board,
-            archived: Arc::new(RwLock::new(Arc::new(crate::archived::ArchivedIndex::default()))),
+            published,
             last_archived_hash: 0,
             archived_rev: 0,
             cfg: Config::default(),
@@ -907,6 +913,11 @@ impl Engine {
         self.mark_dirty("fell over");
     }
 
+    /// Convenience read of the last published board's `generated_at`.
+    fn published_at(&self) -> i64 {
+        self.published.read().map(|p| p.board.generated_at).unwrap_or(0)
+    }
+
     /// Notes a fall for the board: how many there have been since the process started, and what
     /// the last one said.
     fn fell_over(&mut self, why: &str) {
@@ -961,14 +972,14 @@ impl Engine {
                     self.dirty_if(changed, "merged");
                     // Now rather than on the next tick: the window shows it merged meanwhile.
                     self.publish_for("merged");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Approved(slug, number, verdict, commit, reply)) => {
                     let changed = self.github.on_approved(slug, number, verdict, commit, &self.seeds, Now::real());
                     self.dirty_if(changed, "approved");
                     // Now rather than on the next tick: the button waits for it.
                     self.publish_for("approved");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Visitors(scan, found)) => {
                     let changed = self.visitors.scanned(scan, found);
@@ -1064,11 +1075,11 @@ impl Engine {
                 Ok(Msg::Terminals) => self.mark_dirty("Codealong's terminals"),
                 Ok(Msg::Listenings) => self.mark_dirty("listenings"),
                 Ok(Msg::HandOver { from, copy, was_pinned, only_here, reply }) => {
-                    let board = self.board.read().map(|b| Arc::clone(&b)).unwrap_or_default();
+                    let board = self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default();
                     let lanes = todos::LaneIndex::of(&board.lanes);
                     self.hand_over_session(&board, &lanes, &from, &copy, was_pinned, only_here);
                     self.publish_for("handover");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::SetArchived(keys, archived, only_here, reply)) => {
                     let now = now_ms();
@@ -1084,7 +1095,7 @@ impl Engine {
                     }
                     // Now rather than on the next tick: the window shows it already, and waits for it.
                     self.publish_for("archived");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::SetPinned(keys)) => {
                     self.seen.set_pinned(keys);
@@ -1127,16 +1138,16 @@ impl Engine {
                     self.load_previews();
                     // Now rather than on the next tick: the window waits for it.
                     self.publish_for("previews");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Reusable(reply)) => {
                     self.load_reusable();
                     self.publish_for("reusable");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::PrCard(slug, raw, login, reply)) => {
-                    let item = match self.board.read() {
-                        Ok(b) => self.pr_card(&b.lanes, &slug, &raw, login.as_deref()),
+                    let item = match self.published.read() {
+                        Ok(p) => self.pr_card(&p.board.lanes, &slug, &raw, login.as_deref()),
                         Err(_) => self.pr_card(&[], &slug, &raw, login.as_deref()),
                     };
                     let _ = reply.send(item);
@@ -1145,7 +1156,7 @@ impl Engine {
                     self.apply_fs(paths);
                     // Now rather than on the next tick: the window shows it already, and waits for it.
                     self.publish_for("reread");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::TodoStarted { ids, lane, session, pending }) => self.todos_started(ids, lane, session, pending),
                 Ok(Msg::UsageDone(list)) => self.on_usage(list),
@@ -1186,7 +1197,7 @@ impl Engine {
                 Ok(Msg::EmblemDrawn(key, drawn)) => self.on_emblem_drawn(&key, drawn),
                 Ok(Msg::MarkSeen(keys, at, reply)) => {
                     let now = now_ms();
-                    let taken_up: Vec<String> = self.board.read().map(|b| keys.iter().filter(|k| b.session(k).is_some_and(|(_, s)| board::seen_takes_up(s))).cloned().collect()).unwrap_or_default();
+                    let taken_up: Vec<String> = self.published.read().map(|p| keys.iter().filter(|k| p.board.session(k).is_some_and(|(_, s)| board::seen_takes_up(s))).cloned().collect()).unwrap_or_default();
                     for k in keys {
                         // As of then, never back from a later mark.
                         let at = at.map_or(now, |at| at.max(self.seen.seen.get(&k).copied().unwrap_or(0)));
@@ -1198,7 +1209,7 @@ impl Engine {
                     self.save_state();
                     self.publish_for("taken up");
                     if let Some(reply) = reply {
-                        let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                        let _ = reply.send(self.published_at());
                     }
                 }
                 Ok(Msg::MarkUnread(keys, reply)) => {
@@ -1209,14 +1220,14 @@ impl Engine {
                     self.save_state();
                     self.publish_for("marked unread");
                     if let Some(reply) = reply {
-                        let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                        let _ = reply.send(self.published_at());
                     }
                 }
                 Ok(Msg::AgentSeen(key, seen, reply)) => {
                     self.seen.mark_agent_seen(&key, AgentSeen { at: now_ms(), ..seen });
                     self.save_state();
                     self.publish_for("agent seen");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Snooze(keys, until, wake, reply)) => {
                     let now = now_ms();
@@ -1233,7 +1244,7 @@ impl Engine {
                     self.save_state();
                     // Now rather than on the next tick: the window shows it already, and waits for it.
                     self.publish_for("seen");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Aside(keys, reply)) => {
                     let now = now_ms();
@@ -1242,7 +1253,7 @@ impl Engine {
                     }
                     self.save_state();
                     self.publish_for("set aside");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::SnoozeReviews(keys, until, wake, reply)) => {
                     let now = now_ms();
@@ -1254,11 +1265,11 @@ impl Engine {
                     }
                     self.save_state();
                     self.publish_for("snoozed");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Suggested(reply)) => {
                     self.publish_for("suggested");
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Quiet(keys, quiet, reply)) => {
                     let mut changed = false;
@@ -1269,7 +1280,7 @@ impl Engine {
                         self.save_state();
                         self.publish_for("quiet");
                     }
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Label(keys, add, remove, reply)) => {
                     let answer = self.on_label(&keys, &add, &remove);
@@ -1277,7 +1288,7 @@ impl Engine {
                         self.save_state();
                         self.publish_for("label");
                     }
-                    let _ = reply.send(answer.map(|_| self.board.read().map(|b| b.generated_at).unwrap_or(0)));
+                    let _ = reply.send(answer.map(|_| self.published_at()));
                 }
                 Ok(Msg::Raise(keys, raised, by, reply)) => {
                     let answer = self.on_raise(&keys, raised, by, now_ms());
@@ -1285,10 +1296,10 @@ impl Engine {
                         self.save_state();
                         self.publish_for("raised");
                     }
-                    let _ = reply.send(answer.map(|_| self.board.read().map(|b| b.generated_at).unwrap_or(0)));
+                    let _ = reply.send(answer.map(|_| self.published_at()));
                 }
                 Ok(Msg::Pin(keys, pinned, reply)) => {
-                    let keys: Vec<String> = self.board.read().map(|b| board::pinnable(&b.lanes, &keys, pinned).into_iter().cloned().collect()).unwrap_or_default();
+                    let keys: Vec<String> = self.published.read().map(|p| board::pinnable(&p.board.lanes, &keys, pinned).into_iter().cloned().collect()).unwrap_or_default();
                     let mut changed = false;
                     // In reverse, so sessions pinned together keep the order they were asked in.
                     for k in keys.iter().rev() {
@@ -1298,7 +1309,7 @@ impl Engine {
                         self.save_state();
                         self.publish_for("pinned");
                     }
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Own(keys, reply)) => {
                     let mut changed = false;
@@ -1309,12 +1320,12 @@ impl Engine {
                         self.save_state();
                         self.publish_for("made own");
                     }
-                    let _ = reply.send(self.board.read().map(|b| b.generated_at).unwrap_or(0));
+                    let _ = reply.send(self.published_at());
                 }
                 Ok(Msg::Talking(key, yours)) => {
                     // Only a helper's is kept: what anyone says to one of your own sessions
                     // changes nothing, and an agent's message ends it for any.
-                    let helper = self.board.read().is_ok_and(|b| b.session(&key).is_some_and(|(_, s)| s.helper.is_some()));
+                    let helper = self.published.read().is_ok_and(|p| p.board.session(&key).is_some_and(|(_, s)| s.helper.is_some()));
                     if (helper || !yours) && self.seen.set_talking(&key, yours) {
                         self.save_state();
                         self.publish_for("talking");
@@ -1509,7 +1520,7 @@ impl Engine {
         // next poll, so it shows with its session at once.
         let links = self.pr_links();
         // And the PRs of yours another machine owns, which this one may review for it.
-        let worked = self.board.read().map(|b| board::read_by_number(&links, &b.lanes, &self.machines)).unwrap_or_default();
+        let worked = self.published.read().map(|p| board::read_by_number(&links, &p.board.lanes, &self.machines)).unwrap_or_default();
         if self.github.set_marked(worked) {
             self.github.poll(&self.seeds, false, Now::real());
         }
@@ -1534,7 +1545,7 @@ impl Engine {
         // it isn't, those started while Codealong was closed too (`launch::TabLooks`).
         if crate::os::is_macos() && self.tab_looks.on_tick(launch::screen_locked(), launch::take_marked()) {
             let tx = self.tx.clone();
-            let (terminal, new_terminal, lanes) = self.board.read().map(|b| (b.apps.terminal_id.clone(), b.apps.new_terminal, b.lanes.clone())).unwrap_or_default();
+            let (terminal, new_terminal, lanes) = self.published.read().map(|p| (p.board.apps.terminal_id.clone(), p.board.apps.new_terminal, p.board.lanes.clone())).unwrap_or_default();
             throttle::background("codealong-show-unlocked", move || launch::show_unlocked(&terminal, new_terminal, &lanes), move |looked| {
                 let looked = looked.unwrap_or_default();
                 let why = (!looked.failed.is_empty()).then(|| format!("{} It still runs in tmux; Show in opens it.", looked.failed.join("; ")));
@@ -1650,7 +1661,7 @@ mod tests {
             }
         };
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(emit), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(emit), tx, Arc::default());
         engine.full_scan();
         assert!(engine.cfg.devices.enabled);
         assert!(engine.compose().devices.enabled);

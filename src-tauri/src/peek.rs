@@ -299,7 +299,13 @@ pub struct Target {
 pub fn target(shown: crate::shown::Shown, key: &str) -> Option<Target> {
     let board = shown.board;
     let (lane, session) = shown.session(key).map(|(l, s)| (l.clone(), s.clone()))?;
-    Some(Target { lane, session, terminal: board.apps.terminal.clone(), apps: board.apps.clone(), theme: board.theme, zoom: board.zoom, find: None })
+    Some(target_entry(board, lane, session))
+}
+
+/// Builds a peek `Target` from an explicit `(lane, session)` pair (e.g. an archived session
+/// hydrated on demand from the server when it isn't in the live `Mirror`).
+pub fn target_entry(board: &crate::model::Board, lane: Lane, session: Session) -> Target {
+    Target { lane, session, terminal: board.apps.terminal.clone(), apps: board.apps.clone(), theme: board.theme, zoom: board.zoom, find: None }
 }
 
 /// Shows a session in the peek, for a hover over its pill (`pill`: the window it's in, the bar or

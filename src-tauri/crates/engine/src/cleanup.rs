@@ -125,7 +125,7 @@ impl Plan {
 /// What removing the worktree `lane_id` would do, checked against git now. `ending` is a session
 /// in it being marked done (its background job stopped just before), which doesn't hold it and
 /// whose lock comes off. Err when it isn't a worktree on this device's board.
-pub fn plan(board: &Board, cfg: &Config, lane_id: &str, ending: Option<&Session>) -> Result<Plan, String> {
+pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, lane_id: &str, ending: Option<&Session>) -> Result<Plan, String> {
     let lane = board.lanes.iter().find(|l| l.id == lane_id && l.device.is_none()).ok_or("That worktree isn't on the board here.")?;
     let path = PathBuf::from(&lane.path);
     if !path.exists() {
@@ -154,8 +154,9 @@ pub fn plan(board: &Board, cfg: &Config, lane_id: &str, ending: Option<&Session>
         None => lane.branch.clone(),
     };
     let branch_goes = branch.as_ref().is_some_and(|b| !listed.iter().any(|w| w.path != path && w.branch.as_ref() == Some(b)));
-    // Every running session is on its lane's list (`board::compose` never cuts one).
-    let running = running_in(board, lane_id, ending.map(|s| s.key.as_str()));
+    // Count running sessions across both live lanes and `ArchivedIndex` (archived-but-live
+    // sessions are extracted off `board.lanes` on publish and must still hold their worktree).
+    let running = running_in(board, archived, lane_id, ending.map(|s| s.key.as_str()));
     let git = checked.as_ref().ok().map(Facts::git);
     let merged = checked.as_ref().ok().and_then(|f| crate::github::merged_pr(&f.head));
     // A lock holds while the process that took it runs, the session being ended aside.
@@ -395,10 +396,19 @@ fn saved_from_connectors(path: &Path) -> Option<String> {
     }
 }
 
-/// How many sessions run in the worktree `lane_id` on `board`, but `except`.
-fn running_in(board: &Board, lane_id: &str, except: Option<&str>) -> usize {
+/// How many sessions run in the worktree `lane_id` across both live `board` lanes and extracted
+/// `archived` sessions, excluding `except`.
+fn running_in(board: &Board, archived: &crate::archived::ArchivedIndex, lane_id: &str, except: Option<&str>) -> usize {
     let lane = board.lanes.iter().find(|l| l.id == lane_id && l.device.is_none());
-    lane.map_or(0, |l| l.sessions.iter().filter(|s| s.visitor.is_none() && s.live && except != Some(s.key.as_str())).count())
+    let live_keys: std::collections::HashSet<&str> = lane
+        .into_iter()
+        .flat_map(|l| l.sessions.iter().filter(|s| s.visitor.is_none() && s.live && except != Some(s.key.as_str())).map(|s| s.key.as_str()))
+        .collect();
+    let arch = archived
+        .iter()
+        .filter(|(l, s)| l.id == lane_id && s.visitor.is_none() && s.live && except != Some(s.key.as_str()) && !live_keys.contains(s.key.as_str()))
+        .count();
+    live_keys.len() + arch
 }
 
 /// Reads the worktree again just before it goes: what the plan saw must still hold, the same
@@ -504,11 +514,24 @@ pub struct Removed {
 /// planned once the removals ahead of it are done, on the board as it is then (`board`, read each
 /// time it's asked), and checked again just before it goes (`plan`, `carry_out`). `ending` is as
 /// `plan` has it. Err when it isn't a worktree here.
-pub fn remove(board: &dyn Fn() -> std::sync::Arc<Board>, cfg: &Config, lane_id: &str, ending: Option<&Session>) -> Result<Removed, String> {
+pub fn remove(
+    snapshot: &dyn Fn() -> (std::sync::Arc<Board>, std::sync::Arc<crate::archived::ArchivedIndex>),
+    cfg: &Config,
+    lane_id: &str,
+    ending: Option<&Session>,
+) -> Result<Removed, String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let plan = plan(&board(), cfg, lane_id, ending)?;
+    let (board, archived) = snapshot();
+    let plan = plan(&board, &archived, cfg, lane_id, ending)?;
     let except = ending.map(|s| s.key.as_str());
-    let result = carry_out(&plan, &|| running_in(&board(), lane_id, except), &|| crate::reusable::load().ok().and_then(|s| s.get(lane_id)) == Some(true));
+    let result = carry_out(
+        &plan,
+        &|| {
+            let (board, archived) = snapshot();
+            running_in(&board, &archived, lane_id, except)
+        },
+        &|| crate::reusable::load().ok().and_then(|s| s.get(lane_id)) == Some(true),
+    );
     Ok(Removed { plan, result })
 }
 
@@ -593,11 +616,15 @@ fn carry_out(plan: &Plan, running: &dyn Fn() -> usize, marked_reusable: &dyn Fn(
 /// removed when nothing in it would be lost, a job's record with it (`claude rm`), else kept.
 /// None when it holds none on the board; Ok when it went, or Err with why it stays. `board`
 /// reads the board as it is, as `remove` does.
-pub fn after_end(board: &dyn Fn() -> std::sync::Arc<Board>, cfg: &Config, s: &Session) -> Option<Result<Gone, String>> {
-    let current = board();
+pub fn after_end(
+    snapshot: &dyn Fn() -> (std::sync::Arc<Board>, std::sync::Arc<crate::archived::ArchivedIndex>),
+    cfg: &Config,
+    s: &Session,
+) -> Option<Result<Gone, String>> {
+    let (current, _) = snapshot();
     let lane = own_lane(&current.lanes, s)?;
     let name = lane.callsign.clone();
-    Some(match remove(board, cfg, &lane.id, Some(s)) {
+    Some(match remove(snapshot, cfg, &lane.id, Some(s)) {
         Ok(Removed { plan: Plan { kept: Some(why), .. }, .. }) => Err(format!("Its worktree, {name}, stays: {why}.")),
         Ok(Removed { result, .. }) => result,
         Err(e) => Err(e),
@@ -749,7 +776,7 @@ mod tests {
         board.lanes = vec![lane(crate::git::status(&wt, Some("origin/main")))];
         let cfg = Config::default();
         // An untracked file holds it; ignored ones don't.
-        let p = plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap();
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
         assert_eq!(p.kept.as_deref(), Some("1 uncommitted file"), "notes.txt");
         std::fs::remove_file(wt.join("notes.txt")).unwrap();
         // Files saved from connectors hold it, though git ignores them: the plan sees them, and
@@ -757,14 +784,14 @@ mod tests {
         let downloads = wt.join(CONNECTOR_DOWNLOADS);
         std::fs::create_dir_all(&downloads).unwrap();
         std::fs::write(downloads.join(".gitignore"), "*\n").unwrap();
-        let p = plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap();
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
         assert_eq!(p.kept, None, "its .gitignore alone: {p:?}");
         std::fs::write(downloads.join("download-1a2b3c4d.pdf"), "").unwrap();
         assert_eq!(carry_out(&p, &|| 0, &|| false), Err("brave-otter stays: it holds a file saved from connectors (connector-downloads).".into()));
-        let saved = plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap();
+        let saved = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
         assert_eq!(saved.kept.as_deref(), Some("it holds a file saved from connectors (connector-downloads)"));
         std::fs::remove_dir_all(&downloads).unwrap();
-        let p = plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap();
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
         assert_eq!(p.kept, None, "{p:?}");
         assert!(p.hooks.is_empty() && p.branch_goes);
         assert_eq!(carry_out(&p, &|| 0, &|| false), Ok(Gone { said: "Removed the worktree brave-otter and its branch, worktree-brave-otter.".into(), partly: false }));
@@ -779,13 +806,13 @@ mod tests {
         };
         git(&["worktree", "add", "-q", "-b", "worktree-kept", wt.to_str().unwrap(), "main"]);
         commit(&in_wt, &wt, "work.txt", "work");
-        let p = plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap();
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
         assert_eq!(p.kept.as_deref(), Some("1 commit on no remote"));
         assert!(carry_out(&p, &|| 0, &|| false).is_err());
         assert!(wt.exists());
         // Pushed, it goes; its branch stays where its work is merged nowhere but the remote's.
         in_wt(&["push", "-q", "origin", "worktree-kept"]);
-        let p = plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap();
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
         assert_eq!(p.kept, None);
         assert_eq!(carry_out(&p, &|| 0, &|| false), Ok(Gone { said: "Removed the worktree brave-otter; its branch, worktree-kept, stays: its work isn't merged.".into(), partly: false }));
         // Squash-merged, its own commits are on no remote, but their change is in main, which
@@ -793,25 +820,25 @@ mod tests {
         git(&["worktree", "add", "-q", "-b", "worktree-squashed", wt.to_str().unwrap(), "main"]);
         commit(&in_wt, &wt, "a.txt", "one");
         commit(&in_wt, &wt, "a.txt", "one two");
-        assert_eq!(plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap().kept.as_deref(), Some("2 commits on no remote"));
+        assert_eq!(plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap().kept.as_deref(), Some("2 commits on no remote"));
         git(&["merge", "-q", "--squash", "worktree-squashed"]);
         git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "squashed"]);
         commit(&git, &main, "b.txt", "later");
         git(&["push", "-q", "origin", "main"]);
-        assert_eq!(plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap().kept, None);
+        assert_eq!(plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap().kept, None);
         // Once main has changed one of its files again, git can't say its change is all there.
         commit(&git, &main, "a.txt", "one two three");
         git(&["push", "-q", "origin", "main"]);
-        assert_eq!(plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap().kept.as_deref(), Some("2 commits on no remote"));
+        assert_eq!(plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap().kept.as_deref(), Some("2 commits on no remote"));
         git(&["worktree", "remove", "--force", wt.to_str().unwrap()]);
         // A rebase stopped partway holds it, clean as it is, its HEAD on main: an autostash may
         // hold edits of yours until it ends. Called off, it goes.
         git(&["worktree", "add", "-q", "-b", "worktree-rebasing", wt.to_str().unwrap(), "main"]);
         let stopped = procs::run("git", &["-C", wt.to_str().unwrap(), "rebase", "-q", "--exec", "false", "HEAD~1"], None, Duration::from_secs(20));
         assert!(stopped.is_err(), "the rebase stops at its failing exec");
-        assert_eq!(plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap().kept.as_deref(), Some("a rebase is under way in it"));
+        assert_eq!(plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap().kept.as_deref(), Some("a rebase is under way in it"));
         in_wt(&["rebase", "--abort"]);
-        assert_eq!(plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap().kept, None);
+        assert_eq!(plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap().kept, None);
         git(&["worktree", "remove", "--force", wt.to_str().unwrap()]);
         // A hook-made one goes through the repo's hook, which is handed the event on stdin.
         git(&["worktree", "add", "-q", "-b", "worktree-hooked", wt.to_str().unwrap(), "main"]);
@@ -823,14 +850,14 @@ mod tests {
             input: serde_json::json!({ "hook_event_name": "WorktreeRemove", "worktree_path": wt }).to_string(),
             timeout: Duration::from_secs(30),
         };
-        let p = Plan { hooks: vec![hook], after: vec![], ..plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap() };
+        let p = Plan { hooks: vec![hook], after: vec![], ..plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap() };
         assert_eq!(carry_out(&p, &|| 0, &|| false), Ok(Gone { said: "Removed the worktree brave-otter through the repo's WorktreeRemove hook.".into(), partly: false }));
         assert!(!wt.exists());
         assert!(std::fs::read_to_string(&log).unwrap().contains("\"worktree_path\""));
         // A hook that takes the folder and then fails says so.
         git(&["worktree", "add", "-q", "-b", "worktree-half", wt.to_str().unwrap(), "main"]);
         let half = Hook { command: format!("git -C \"$CLAUDE_PROJECT_DIR\" worktree remove --force {}; echo 'port 3000 still taken' >&2; exit 1", crate::util::sh_quote(&wt.to_string_lossy())), ..p.hooks[0].clone() };
-        let p = Plan { hooks: vec![half], after: vec![], ..plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap() };
+        let p = Plan { hooks: vec![half], after: vec![], ..plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap() };
         assert_eq!(carry_out(&p, &|| 0, &|| false), Ok(Gone { said: "Removed the worktree brave-otter through the repo's WorktreeRemove hook, which failed, though: port 3000 still taken.".into(), partly: true }));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -862,7 +889,7 @@ mod tests {
         at(&wt, &["commit", "-q", "-m", "work"]);
         let mut board = Board::default();
         board.lanes = vec![crate::model::Lane { callsign: "landed".into(), origin: Origin::ClaudeApp, branch: Some("worktree-landed".into()), ..crate::fixtures::lane(wt.to_str().unwrap(), vec![]) }];
-        let p = plan(&board, &Config::default(), wt.to_str().unwrap(), None).unwrap();
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &Config::default(), wt.to_str().unwrap(), None).unwrap();
         assert_eq!(p.kept.as_deref(), Some("1 commit on no remote"), "git alone keeps it");
         let merged = Plan { kept: None, merged: Some("northwind/app#7".into()), ..p };
         assert_eq!(carry_out(&merged, &|| 0, &|| false), Ok(Gone { said: "Removed the worktree landed, at the last commit of northwind/app#7, which merged; its branch, worktree-landed, stays: git can't tell its work merged.".into(), partly: false }));
@@ -895,7 +922,7 @@ mod tests {
         let mut board = Board::default();
         board.lanes = vec![crate::model::Lane { callsign: "wt".into(), origin: Origin::Script, ..crate::fixtures::lane(wt.to_str().unwrap(), vec![]) }];
         let cfg = Config::default();
-        let kept = || plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap().kept;
+        let kept = || plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap().kept;
         assert_eq!(kept(), None, "not checked out, it holds nothing");
         at(&wt, &["submodule", "update", "-q", "--init"]);
         assert_eq!(kept().as_deref(), Some("another worktree is inside it (deps/lib)"));
@@ -933,7 +960,7 @@ mod tests {
         let mut board = Board::default();
         board.lanes = vec![crate::model::Lane { callsign: "wt".into(), origin: Origin::Script, ..crate::fixtures::lane(wt.to_str().unwrap(), vec![]) }];
         let cfg = Config::default();
-        let kept = |board: &Board| plan(board, &cfg, wt.to_str().unwrap(), None).unwrap().kept;
+        let kept = |board: &Board| plan(board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap().kept;
         // A repository of its own in a folder, as a clone or `git init` leaves one.
         let nested = |at: &Path| {
             std::fs::create_dir_all(at).unwrap();
@@ -982,19 +1009,19 @@ mod tests {
         assert_eq!(kept(&board).as_deref(), Some("another worktree is inside it (node_modules/@scope/pkg)"));
         std::fs::remove_dir_all(wt.join("node_modules")).unwrap();
         // Work that comes in between the check and the removal keeps it.
-        let p = plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap();
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
         assert_eq!(p.kept, None);
         at(&wt, &["commit", "-q", "--allow-empty", "-m", "late"]);
         assert_eq!(carry_out(&p, &|| 0, &|| false), Err("wt stays: its HEAD moved since it was checked.".into()));
         at(&wt, &["reset", "-q", "--hard", "origin/main"]);
-        let p = plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap();
+        let p = plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap();
         std::fs::write(wt.join("late.txt"), "").unwrap();
         assert_eq!(carry_out(&p, &|| 0, &|| false), Err("wt stays: it has uncommitted files now.".into()));
         std::fs::remove_file(wt.join("late.txt")).unwrap();
         // Or while a session it was waiting on ended (a process here that has ended already).
         let mut ended = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         let _ = ended.wait();
-        let p = Plan { ending: Some(ended.id()), ..plan(&board, &cfg, wt.to_str().unwrap(), None).unwrap() };
+        let p = Plan { ending: Some(ended.id()), ..plan(&board, &crate::archived::ArchivedIndex::default(), &cfg, wt.to_str().unwrap(), None).unwrap() };
         nested(&wt.join("vendor/late"));
         assert_eq!(carry_out(&p, &|| 0, &|| false), Err("wt stays: another repository is inside it now (vendor/late).".into()));
         std::fs::remove_dir_all(wt.join("vendor")).unwrap();
@@ -1024,6 +1051,67 @@ mod tests {
         }
         assert_eq!(kept(&board), None);
         assert!(wt.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A live session that has been archived (and therefore extracted off `Board::lanes` into
+    /// `ArchivedIndex`) must still hold its worktree in both `cleanup::plan` and `cleanup::remove`.
+    #[test]
+    fn live_archived_session_holds_worktree_in_plan_and_remove() {
+        let dir = std::env::temp_dir().join(format!("codealong-cleanup-arch-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+        let main = dir.join("app");
+        let git = |args: &[&str]| procs::run("git", &[&["-C", main.to_str().unwrap()], args].concat(), None, Duration::from_secs(20)).unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(main.join(".gitignore"), ".claude/worktrees/\n").unwrap();
+        git(&["add", ".gitignore"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+        let origin = dir.join("origin.git");
+        procs::run("git", &["init", "-q", "--bare", origin.to_str().unwrap()], None, Duration::from_secs(20)).unwrap();
+        git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&["push", "-q", "origin", "main"]);
+        let wt = main.join(".claude/worktrees/live-arch");
+        git(&["worktree", "add", "-q", "-b", "worktree-live-arch", wt.to_str().unwrap(), "main"]);
+
+        let running_archived = Session {
+            live: true,
+            archived: true,
+            ..crate::fixtures::session("claude:a:live-arch")
+        };
+        let lane = Lane {
+            callsign: "live-arch".into(),
+            origin: Origin::ClaudeApp,
+            branch: Some("worktree-live-arch".into()),
+            git: Some(crate::git::status(&wt, Some("origin/main"))),
+            ..crate::fixtures::lane(wt.to_str().unwrap(), vec![running_archived])
+        };
+        let mut board = Board { lanes: vec![lane], ..Board::default() };
+        let archived = std::sync::Arc::new(crate::archived::ArchivedIndex::extract(&mut board));
+        assert!(board.lanes[0].sessions.is_empty(), "archived session extracted off live lane");
+        let board = std::sync::Arc::new(board);
+        let cfg = Config::default();
+
+        // 1. `plan` sees the live archived session and keeps the worktree.
+        let p = plan(&board, &archived, &cfg, wt.to_str().unwrap(), None).unwrap();
+        assert!(p.kept.as_deref().is_some_and(|w| w.contains("running")), "plan must keep worktree: {p:?}");
+
+        // 2. `remove` also refuses via both plan and final running_in check, leaving the worktree intact.
+        let removed = remove(&|| (std::sync::Arc::clone(&board), std::sync::Arc::clone(&archived)), &cfg, wt.to_str().unwrap(), None).unwrap();
+        assert!(removed.result.is_err(), "{:?}", removed.result);
+        assert!(wt.exists(), "worktree must remain on disk while archived session runs");
+
+        // 3. Even if a live archived session starts AFTER `plan` (empty archive -> populated archive),
+        //    the final `running_in` recheck in `carry_out` stops removal.
+        let empty = crate::archived::ArchivedIndex::default();
+        let clean_plan = plan(&board, &empty, &cfg, wt.to_str().unwrap(), None).unwrap();
+        assert_eq!(clean_plan.kept, None);
+        let recheck = carry_out(&clean_plan, &|| running_in(&board, &archived, wt.to_str().unwrap(), None), &|| false);
+        assert_eq!(recheck, Err("live-arch stays: a session is running in it now.".into()));
+        assert!(wt.exists());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

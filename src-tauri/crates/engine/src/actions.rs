@@ -745,7 +745,15 @@ fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(
         return Ok(());
     }
     let Ok(cfg) = crate::config::current() else { return Ok(()) };
-    let account_of = |k: &str| engine.read(|b| b.session(k).map(|(_, s)| (s.account.clone(), s.title.clone())));
+    // Look up both target and caller against one consistent `(board, archived)` snapshot so an
+    // archived session keeps its account-group restriction for transcript and side-conversation reads.
+    let (board, archived) = engine.snapshot();
+    let account_of = |k: &str| {
+        board
+            .session(k)
+            .or_else(|| archived.get(k))
+            .map(|(_, s)| (s.account.clone(), s.title.clone()))
+    };
     let Some((account, title)) = account_of(key) else { return Ok(()) };
     let Some(group) = crate::boundary::group_of(&cfg, &account) else { return Ok(()) };
     // Another Mac reads as a session outside every boundary; a session the board doesn't list
@@ -1501,6 +1509,79 @@ mod tests {
         crate::suggestions::set(kestrel, Some(suggested)).unwrap();
         forget_suggested(&engine, &From::Device, kestrel);
         assert!(!crate::suggestions::current().sessions.contains_key(kestrel));
+
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    /// Archiving a session must not bypass its account-group boundary restriction: after
+    /// `ArchivedIndex::extract`, an out-of-group reader is denied both `SESSION_PAGE` and
+    /// `SESSION_NEWER`.
+    #[test]
+    fn archived_session_keeps_boundary_restriction_for_transcript_reads() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-boundary-arch-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["actions::tests::archived_session_keeps_boundary_restriction_for_transcript_reads", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+
+        let account = |name: &str| config::AccountCfg {
+            name: name.into(),
+            harness: "claude".into(),
+            home: format!("~/{name}"),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let mut cfg = config::Config {
+            accounts: vec![account("work"), account("personal")],
+            ..Default::default()
+        };
+        cfg.routing.groups = vec![config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        }];
+        config::write(&cfg).unwrap();
+
+        let target = crate::model::Session {
+            account: "work".into(),
+            title: "Secret roadmap".into(),
+            archived: true,
+            ..crate::fixtures::session("claude:work:secret-1")
+        };
+        let outsider = crate::model::Session {
+            account: "personal".into(),
+            title: "Personal chat".into(),
+            ..crate::fixtures::session("claude:personal:out-1")
+        };
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/work/app", vec![target, outsider])], ..Default::default() };
+        let engine = Handle::for_tests_extracted(board);
+        assert!(engine.board().session("claude:work:secret-1").is_none(), "archived target extracted from live lanes");
+        assert!(engine.archived().contains("claude:work:secret-1"), "archived target present in ArchivedIndex");
+
+        let from_outsider = From::Command(Some("claude:personal:out-1".into()));
+        let page_err = local(&engine, &from_outsider, api::SESSION_PAGE, "claude:work:secret-1", json!({})).unwrap_err();
+        assert!(page_err.contains("boundary group Work"), "{page_err}");
+        let newer_err = local(&engine, &from_outsider, api::SESSION_NEWER, "claude:work:secret-1", json!({ "after": 0 })).unwrap_err();
+        assert!(newer_err.contains("boundary group Work"), "{newer_err}");
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }

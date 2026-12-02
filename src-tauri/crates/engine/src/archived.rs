@@ -2,21 +2,33 @@
 //!
 //! Archived sessions make up the bulk of a busy workspace's session count (~60–80%) while being
 //! read only when the user opens the Archived section, searches archived sessions, or views a
-//! specific archived session (from a PR link, Canvas card, or detail panel). Keeping them off
-//! `Board::lanes` shrinks every board snapshot, hash, delta push, and peer feed; this module
-//! holds them beside the live board and serves cursor-paginated queries on demand.
+//! specific archived session (from a PR link, Canvas card, Schedule run, or detail panel). Keeping
+//! them off `Board::lanes` shrinks every board snapshot, hash, delta push, and peer feed; this
+//! module holds them beside the live board and serves cursor-paginated, ranked, and explicit-key
+//! queries on demand.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::{Hash, Hasher};
+use std::hash::Hasher;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Board, Lane, Session};
+use crate::model::{clone_lane_header, Board, Lane, Session};
 
 const DEFAULT_LIMIT: usize = 50;
-const MAX_LIMIT: usize = 200;
+pub const MAX_LIMIT: usize = 200;
 const ALL_PROJECTS: &str = "All projects";
-const CHATS: &str = "Chats";
+/// Same project selector constant as `src/quick.ts` `CHATS`, so General chat matches `lane.chats`
+/// while a real project literally named `"Chats"` matches `lane.project == "Chats"`.
+pub const CHATS: &str = "codealong:general-chat";
+
+/// Quick ranking constants mirroring `src/quick.ts` (`CLOSENESS`, `SAID_BEST`, `ANOTHER_PROJECT`).
+const CLOSENESS_EXACT: f64 = 0.0;
+const CLOSENESS_NAMED: f64 = 3.0;
+const CLOSENESS_DESCRIBED: f64 = 5.0;
+const CLOSENESS_SAID: f64 = 9.0;
+const SAID_BEST: f64 = 7.0;
+const ANOTHER_PROJECT: f64 = 3.0;
+const HOUR_MS: f64 = 3_600_000.0;
 
 /// One archived session paired with the lightweight metadata of its worktree (`sessions` empty).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -27,18 +39,19 @@ pub struct ArchivedEntry {
     pub session: Session,
 }
 
-/// Filter, search, hydration, and cursor-pagination inputs for `archived_sessions`.
+/// Filter, search, hydration, Quick ranking, and cursor-pagination inputs for `archived_sessions`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ArchivedQuery {
     /// Project name to filter to; omitted, empty, or `"All projects"` matches every project,
-    /// `"Chats"` matches chat lanes (`lane.chats || lane.starts_chats`).
+    /// `"codealong:general-chat"` matches chat lanes (`lane.chats`).
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub project: Option<String>,
-    /// Case-insensitive whitespace-tokenized search matched against title, account, callsign,
-    /// repo, branch, and project (mirroring `src/boardLists.ts` `sessionInQuery`).
+    /// Case-insensitive whitespace-tokenized search matched against title, name, excerpt,
+    /// account, labels, orchestrator, callsign, repo, branch, project, and PR (mirroring
+    /// `src/boardLists.ts` `sessionDescribed` and `src/quick.ts` `findSessions`).
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub query: Option<String>,
@@ -47,6 +60,10 @@ pub struct ArchivedQuery {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub said_keys: Option<Vec<String>>,
+    /// Best match score (0..=7) per transcript hit key, for Quick ranking (`rank_project`).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub said_scores: Option<HashMap<String, u8>>,
     /// Account names to narrow to (matching `facets.agents`).
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
@@ -56,11 +73,26 @@ pub struct ArchivedQuery {
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub labels: Option<Vec<String>>,
     /// Explicit session keys to hydrate directly (Canvas hand-added cards, open detail panel,
-    /// PR links). When non-empty, returns matching archived entries directly without cursor
-    /// pagination or project filtering.
+    /// PR links, schedule runs, native peek/open). When non-empty, returns matching archived
+    /// entries directly without cursor pagination or project filtering.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub keys: Option<Vec<String>>,
+    /// When set, searches across ALL projects and ranks matches by Quick closeness + project
+    /// affinity (`ANOTHER_PROJECT`) + recency before truncating to `limit`.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub rank_project: Option<String>,
+    /// Reference timestamp (epoch ms) for Quick recency decay; defaults to current wall time.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub now: Option<i64>,
+    /// When true, returns every archived session that is still live (`session.live`) or owns a
+    /// process (`session.pid.is_some()`), bypassing page limits so process hygiene never drops
+    /// live archived PIDs.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub active_pid: Option<bool>,
     /// Opaque keyset cursor (`"<last_activity>:<session_key>"`) from a previous page's
     /// `nextCursor`. Stable across concurrent archives/unarchives.
     #[serde(default)]
@@ -86,10 +118,21 @@ pub struct ArchivedPage {
     pub next_cursor: Option<String>,
 }
 
+/// Internal archived session entry referencing deduplicated lane metadata in `ArchivedIndex::lanes`.
+#[derive(Clone, Debug)]
+struct Entry {
+    lane_id: String,
+    session: Session,
+}
+
 /// Immutable snapshot of every archived own session extracted from a composed `Board`.
+/// Lane metadata is stored once per lane (never cloned per archived session) and hashed across
+/// all served/searched lane and session fields so branch, PR, target, or label-color edits
+/// invalidate the index without spurious churn on live-session ticks.
 #[derive(Clone, Debug, Default)]
 pub struct ArchivedIndex {
-    entries: Vec<ArchivedEntry>,
+    lanes: BTreeMap<String, Lane>,
+    entries: Vec<Entry>,
     by_key: HashMap<String, usize>,
     counts: BTreeMap<String, usize>,
     hash: u64,
@@ -99,68 +142,78 @@ impl ArchivedIndex {
     /// Extracts every archived session out of `board.lanes`, populates `board.archived_counts`,
     /// and builds the indexed, newest-first archive snapshot.
     pub fn extract(board: &mut Board) -> Self {
+        let mut lanes: BTreeMap<String, Lane> = BTreeMap::new();
         let mut entries = Vec::new();
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for lane in &mut board.lanes {
             if !lane.sessions.iter().any(|s| s.archived) {
                 continue;
             }
-            let lane_meta = Lane { sessions: Vec::new(), ..lane.clone() };
+            let lane_id = lane.id.clone();
+            let lane_project = lane.project.clone();
+            let mut has_own_archived = false;
             let mut kept = Vec::with_capacity(lane.sessions.len());
             for s in std::mem::take(&mut lane.sessions) {
                 if s.archived {
                     if s.visitor.is_none() {
-                        *counts.entry(lane_meta.project.clone()).or_insert(0) += 1;
-                        entries.push(ArchivedEntry { lane: lane_meta.clone(), session: s });
+                        has_own_archived = true;
+                        *counts.entry(lane_project.clone()).or_insert(0) += 1;
+                        entries.push(Entry { lane_id: lane_id.clone(), session: s });
                     }
                 } else {
                     kept.push(s);
                 }
             }
             lane.sessions = kept;
+            if has_own_archived {
+                lanes.insert(lane_id, clone_lane_header(lane));
+            }
         }
         board.archived_counts = counts.clone();
-        Self::finish(entries, counts)
+        Self::finish(lanes, entries, counts)
     }
 
     /// Indexes archived sessions already present on `board` without mutating it (for `Handle::over`).
     pub fn from_board(board: &Board) -> Self {
+        let mut lanes: BTreeMap<String, Lane> = BTreeMap::new();
         let mut entries = Vec::new();
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for lane in &board.lanes {
             if !lane.sessions.iter().any(|s| s.archived && s.visitor.is_none()) {
                 continue;
             }
-            let lane_meta = Lane { sessions: Vec::new(), ..lane.clone() };
+            let lane_id = lane.id.clone();
+            let lane_project = lane.project.clone();
+            lanes.insert(lane_id.clone(), clone_lane_header(lane));
             for s in &lane.sessions {
                 if s.archived && s.visitor.is_none() {
-                    *counts.entry(lane_meta.project.clone()).or_insert(0) += 1;
-                    entries.push(ArchivedEntry { lane: lane_meta.clone(), session: s.clone() });
+                    *counts.entry(lane_project.clone()).or_insert(0) += 1;
+                    entries.push(Entry { lane_id: lane_id.clone(), session: s.clone() });
                 }
             }
         }
-        Self::finish(entries, counts)
+        Self::finish(lanes, entries, counts)
     }
 
-    fn finish(mut entries: Vec<ArchivedEntry>, counts: BTreeMap<String, usize>) -> Self {
+    /// Builds a single-entry index from a fetched `ArchivedEntry` (e.g. when the desktop app
+    /// resolves an archived session on demand for `engine::open_here_with`).
+    pub fn from_entry(entry: ArchivedEntry) -> Self {
+        let mut lanes = BTreeMap::new();
+        let lane_id = entry.lane.id.clone();
+        let mut counts = BTreeMap::new();
+        *counts.entry(entry.lane.project.clone()).or_insert(0) += 1;
+        lanes.insert(lane_id.clone(), clone_lane_header(&entry.lane));
+        Self::finish(lanes, vec![Entry { lane_id, session: entry.session }], counts)
+    }
+
+    fn finish(lanes: BTreeMap<String, Lane>, mut entries: Vec<Entry>, counts: BTreeMap<String, usize>) -> Self {
         entries.sort_by(|a, b| b.session.last_activity.cmp(&a.session.last_activity).then_with(|| a.session.key.cmp(&b.session.key)));
         let mut by_key = HashMap::with_capacity(entries.len());
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for (i, e) in entries.iter().enumerate() {
             by_key.insert(e.session.key.clone(), i);
-            e.session.key.hash(&mut hasher);
-            e.session.last_activity.hash(&mut hasher);
-            e.session.title.hash(&mut hasher);
-            e.session.account.hash(&mut hasher);
-            e.lane.id.hash(&mut hasher);
-            e.lane.project.hash(&mut hasher);
-            for l in &e.session.labels {
-                l.id.hash(&mut hasher);
-                l.name.hash(&mut hasher);
-            }
         }
-        let hash = hasher.finish();
-        Self { entries, by_key, counts, hash }
+        let hash = compute_hash(&lanes, &entries);
+        Self { lanes, entries, by_key, counts, hash }
     }
 
     pub fn hash(&self) -> u64 {
@@ -180,7 +233,9 @@ impl ArchivedIndex {
     }
 
     pub fn get(&self, key: &str) -> Option<(&Lane, &Session)> {
-        self.by_key.get(key).map(|&i| (&self.entries[i].lane, &self.entries[i].session))
+        let &idx = self.by_key.get(key)?;
+        let e = &self.entries[idx];
+        Some((self.lanes.get(&e.lane_id)?, &e.session))
     }
 
     pub fn contains(&self, key: &str) -> bool {
@@ -191,8 +246,26 @@ impl ArchivedIndex {
         self.entries.iter().map(|e| e.session.key.as_str())
     }
 
-    /// Queries archived sessions with optional project, text/transcript search, facet filters,
-    /// explicit key hydration, and keyset cursor pagination.
+    /// Iterates every `(lane, session)` pair in newest-first order without cloning.
+    pub fn iter(&self) -> impl Iterator<Item = (&Lane, &Session)> {
+        self.entries.iter().filter_map(|e| self.lanes.get(&e.lane_id).map(|l| (l, &e.session)))
+    }
+
+    /// Number of live archived own sessions in `lane_id` (excluding `except`), used by worktree
+    /// cleanup guards so a worktree holding a running archived session is never removed.
+    pub fn running_in(&self, lane_id: &str, except: Option<&str>) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.lane_id == lane_id && e.session.visitor.is_none() && e.session.live && except != Some(e.session.key.as_str()))
+            .count()
+    }
+
+    fn materialize(&self, e: &Entry) -> Option<ArchivedEntry> {
+        Some(ArchivedEntry { lane: self.lanes.get(&e.lane_id)?.clone(), session: e.session.clone() })
+    }
+
+    /// Queries archived sessions with optional project, text/transcript search, Quick ranking,
+    /// facet filters, active-PID filter, explicit key hydration, and keyset cursor pagination.
     pub fn query(&self, q: &ArchivedQuery) -> ArchivedPage {
         if let Some(keys) = q.keys.as_ref().filter(|k| !k.is_empty()) {
             let mut seen = HashSet::with_capacity(keys.len());
@@ -200,7 +273,9 @@ impl ArchivedIndex {
             for key in keys {
                 if seen.insert(key.as_str()) {
                     if let Some(&idx) = self.by_key.get(key) {
-                        items.push(self.entries[idx].clone());
+                        if let Some(entry) = self.materialize(&self.entries[idx]) {
+                            items.push(entry);
+                        }
                     }
                 }
             }
@@ -208,20 +283,41 @@ impl ArchivedIndex {
             return ArchivedPage { items, total, next_cursor: None };
         }
 
-        let project = q.project.as_deref().map(str::trim).filter(|p| !p.is_empty() && *p != ALL_PROJECTS);
+        if q.active_pid == Some(true) {
+            let items: Vec<ArchivedEntry> = self
+                .entries
+                .iter()
+                .filter(|e| e.session.live || e.session.pid.is_some())
+                .filter_map(|e| self.materialize(e))
+                .collect();
+            let total = items.len();
+            return ArchivedPage { items, total, next_cursor: None };
+        }
+
         let tokens: Vec<String> = q.query.as_deref().unwrap_or("").split_whitespace().map(str::to_lowercase).collect();
         let said: HashSet<&str> = q.said_keys.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
         let agents: HashSet<&str> = q.agents.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
         let labels: Vec<String> = q.labels.as_deref().unwrap_or(&[]).iter().map(|s| s.to_lowercase()).collect();
-        let after = q.cursor.as_deref().and_then(parse_cursor);
         let limit = q.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
+
+        // Quick search mode: search across ALL projects and rank by Quick match closeness +
+        // project affinity + recency before truncating to `limit`.
+        if let Some(rank_project) = q.rank_project.as_deref().map(str::trim) {
+            if !tokens.is_empty() {
+                return self.query_ranked(rank_project, &tokens, &said, q.said_scores.as_ref(), &agents, &labels, q.now, limit);
+            }
+        }
+
+        let project = q.project.as_deref().map(str::trim).filter(|p| !p.is_empty() && *p != ALL_PROJECTS);
+        let after = q.cursor.as_deref().and_then(parse_cursor);
 
         let mut total = 0usize;
         let mut items = Vec::with_capacity(limit.min(self.entries.len()));
         let mut has_more = false;
 
         for e in &self.entries {
-            if !matches_project(&e.lane, project) {
+            let Some(lane) = self.lanes.get(&e.lane_id) else { continue };
+            if !matches_project(lane, project) {
                 continue;
             }
             if !agents.is_empty() && !agents.contains(e.session.account.as_str()) {
@@ -230,7 +326,7 @@ impl ArchivedIndex {
             if !labels.is_empty() && !e.session.labels.iter().any(|l| labels.iter().any(|want| want == &l.name.to_lowercase())) {
                 continue;
             }
-            if !tokens.is_empty() && !said.contains(e.session.key.as_str()) && !matches_tokens(e, &tokens) {
+            if !tokens.is_empty() && !said.contains(e.session.key.as_str()) && !matches_tokens(lane, &e.session, &tokens) {
                 continue;
             }
             total += 1;
@@ -243,7 +339,7 @@ impl ArchivedIndex {
                 }
             }
             if items.len() < limit {
-                items.push(e.clone());
+                items.push(ArchivedEntry { lane: lane.clone(), session: e.session.clone() });
             } else {
                 has_more = true;
             }
@@ -257,27 +353,176 @@ impl ArchivedIndex {
 
         ArchivedPage { items, total, next_cursor }
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn query_ranked(
+        &self,
+        rank_project: &str,
+        tokens: &[String],
+        said: &HashSet<&str>,
+        said_scores: Option<&HashMap<String, u8>>,
+        agents: &HashSet<&str>,
+        labels: &[String],
+        now: Option<i64>,
+        limit: usize,
+    ) -> ArchivedPage {
+        let now = now.unwrap_or_else(crate::util::now_ms);
+        let asked = tokens.join(" ");
+        let preferred = (!rank_project.is_empty() && rank_project != ALL_PROJECTS).then_some(rank_project);
+        let mut scored: Vec<(f64, usize)> = Vec::new();
+
+        for (idx, e) in self.entries.iter().enumerate() {
+            let Some(lane) = self.lanes.get(&e.lane_id) else { continue };
+            if !agents.is_empty() && !agents.contains(e.session.account.as_str()) {
+                continue;
+            }
+            if !labels.is_empty() && !e.session.labels.iter().any(|l| labels.iter().any(|want| want == &l.name.to_lowercase())) {
+                continue;
+            }
+            let Some(closeness) = quick_closeness(lane, &e.session, tokens, &asked, said, said_scores) else {
+                continue;
+            };
+            let away = if preferred.is_none() || matches_project(lane, preferred) { 0.0 } else { ANOTHER_PROJECT };
+            let age = (1.0 + (now - e.session.last_activity).max(0) as f64 / HOUR_MS).log2();
+            // Archived sessions carry +1.0 age doubling in `quick.ts::searchCost`.
+            let cost = away + closeness + 1.0 + age;
+            scored.push((cost, idx));
+        }
+
+        let total = scored.len();
+        if limit == 0 {
+            return ArchivedPage { items: Vec::new(), total, next_cursor: None };
+        }
+        scored.sort_by(|&(ca, ia), &(cb, ib)| {
+            let (sa, sb) = (&self.entries[ia].session, &self.entries[ib].session);
+            ca.total_cmp(&cb)
+                .then_with(|| sb.last_activity.cmp(&sa.last_activity))
+                .then_with(|| sa.key.cmp(&sb.key))
+        });
+        let items = scored
+            .into_iter()
+            .take(limit)
+            .filter_map(|(_, idx)| self.materialize(&self.entries[idx]))
+            .collect();
+        ArchivedPage { items, total, next_cursor: None }
+    }
+}
+
+/// Hashes every served/searched worktree metadata field and every serialized archived session
+/// field without allocating a JSON string. Live-session summary fields on a lane (`bay`, `glyph`,
+/// `headline`, `detail`, `last_activity`, `looks_finished`) are zeroed before hashing so live
+/// session ticks in a shared worktree don't spuriously bump `archived_rev`, while branch, PR,
+/// target, git, or label-color changes always invalidate the index.
+fn compute_hash(lanes: &BTreeMap<String, Lane>, entries: &[Entry]) -> u64 {
+    struct Hashed(std::collections::hash_map::DefaultHasher);
+    impl std::io::Write for Hashed {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.write(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = std::io::BufWriter::new(Hashed(std::collections::hash_map::DefaultHasher::new()));
+    for (id, lane) in lanes {
+        let stable = Lane {
+            bay: crate::model::Bay::Idle,
+            glyph: crate::model::Status::Idle,
+            headline: String::new(),
+            detail: None,
+            last_activity: 0,
+            looks_finished: false,
+            ..clone_lane_header(lane)
+        };
+        let _ = serde_json::to_writer(&mut out, &(id, &stable));
+    }
+    for e in entries {
+        let _ = serde_json::to_writer(&mut out, &(&e.lane_id, &e.session));
+    }
+    match out.into_inner() {
+        Ok(h) => h.0.finish(),
+        Err(_) => std::collections::hash_map::DefaultHasher::new().finish(),
+    }
 }
 
 fn matches_project(lane: &Lane, project: Option<&str>) -> bool {
     match project {
         None => true,
-        Some(p) if p == CHATS => lane.chats || lane.starts_chats,
+        Some(p) if p == CHATS => lane.chats,
         Some(p) => lane.project == p,
     }
 }
 
-fn matches_tokens(e: &ArchivedEntry, tokens: &[String]) -> bool {
-    let hay = [
-        e.session.title.as_str(),
-        e.session.account.as_str(),
-        e.lane.callsign.as_str(),
-        e.lane.repo.as_str(),
-        e.lane.branch.as_deref().unwrap_or(""),
-        e.lane.project.as_str(),
-    ];
-    let lowered: Vec<String> = hay.iter().map(|s| s.to_lowercase()).collect();
-    tokens.iter().all(|tok| lowered.iter().any(|h| h.contains(tok.as_str())))
+fn has_all_words(text_lower: &str, tokens: &[String]) -> bool {
+    tokens.iter().all(|tok| crate::search::has_word(text_lower, tok, tokens.len()))
+}
+
+fn build_haystack(lane: &Lane, s: &Session) -> String {
+    let mut parts: Vec<String> = Vec::with_capacity(12 + s.labels.len());
+    parts.push(s.title.clone());
+    if let Some(name) = &s.name {
+        parts.push(name.clone());
+    }
+    parts.push(s.account.clone());
+    if let Some(excerpt) = &s.excerpt {
+        parts.push(excerpt.clone());
+    }
+    if let Some(branch) = &s.branch {
+        parts.push(branch.clone());
+    }
+    parts.push(lane.callsign.clone());
+    parts.push(lane.repo.clone());
+    if let Some(branch) = &lane.branch {
+        parts.push(branch.clone());
+    }
+    parts.push(lane.project.clone());
+    if let Some(pr) = &lane.pr {
+        parts.push(format!("#{} {}", pr.number, pr.title));
+    }
+    if let Some(orch) = &s.orchestrator {
+        parts.push(format!("{} orchestrator", orch.project.as_deref().unwrap_or(ALL_PROJECTS)));
+    }
+    for l in &s.labels {
+        parts.push(l.name.clone());
+    }
+    parts.join("\n").to_lowercase()
+}
+
+fn matches_tokens(lane: &Lane, s: &Session, tokens: &[String]) -> bool {
+    let hay = build_haystack(lane, s);
+    has_all_words(&hay, tokens)
+}
+
+fn normalized_words(text: &str) -> String {
+    text.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>().join(" ")
+}
+
+fn quick_closeness(
+    lane: &Lane,
+    s: &Session,
+    tokens: &[String],
+    asked: &str,
+    said: &HashSet<&str>,
+    said_scores: Option<&HashMap<String, u8>>,
+) -> Option<f64> {
+    let mut names = vec![s.title.as_str()];
+    if let Some(name) = s.name.as_deref() {
+        names.push(name);
+    }
+    let named: Vec<&str> = names.into_iter().filter(|n| has_all_words(&n.to_lowercase(), tokens)).collect();
+    if !named.is_empty() {
+        let exact = named.iter().any(|n| normalized_words(n) == asked);
+        return Some(if exact { CLOSENESS_EXACT } else { CLOSENESS_NAMED });
+    }
+    if matches_tokens(lane, s, tokens) {
+        return Some(CLOSENESS_DESCRIBED);
+    }
+    if said.contains(s.key.as_str()) || said_scores.is_some_and(|m| m.contains_key(&s.key)) {
+        let score = said_scores.and_then(|m| m.get(&s.key).copied()).unwrap_or(0) as f64;
+        return Some(CLOSENESS_SAID + (SAID_BEST - score.min(SAID_BEST)) / 4.0);
+    }
+    None
 }
 
 fn format_cursor(last_activity: i64, key: &str) -> String {
@@ -293,7 +538,7 @@ fn parse_cursor(cursor: &str) -> Option<(i64, String)> {
 mod tests {
     use super::*;
     use crate::fixtures::{lane, session};
-    use crate::model::Label;
+    use crate::model::{Label, Pr};
 
     fn archived_session(key: &str, title: &str, account: &str, at: i64) -> Session {
         Session {
@@ -342,8 +587,9 @@ mod tests {
         assert_eq!(idx.len(), 4);
         assert!(idx.get("arch:mid").is_some());
         assert!(idx.get("live:1").is_none());
-        // Lane metadata attached to archived entries carries no nested sessions.
+        // Lane metadata attached to archived entries carries no nested sessions and is deduplicated per lane.
         assert!(idx.get("arch:mid").unwrap().0.sessions.is_empty());
+        assert_eq!(idx.lanes.len(), 2);
     }
 
     #[test]
@@ -400,5 +646,127 @@ mod tests {
         assert_eq!(hydrated.total, 1);
         assert_eq!(hydrated.items[0].session.key, "arch:old");
         assert_eq!(hydrated.next_cursor, None);
+    }
+
+    #[test]
+    fn hash_invalidates_on_branch_and_label_color_changes_but_not_live_headline_ticks() {
+        let mut b1 = sample_board();
+        b1.lanes[0].branch = Some("feat/one".into());
+        let h1 = ArchivedIndex::extract(&mut b1).hash();
+
+        // Branch-only change invalidates the index hash.
+        let mut b2 = sample_board();
+        b2.lanes[0].branch = Some("feat/two".into());
+        let h2 = ArchivedIndex::extract(&mut b2).hash();
+        assert_ne!(h1, h2, "worktree branch change must invalidate ArchivedIndex::hash");
+
+        // Label color change invalidates the index hash.
+        let mut b3 = sample_board();
+        b3.lanes[0].branch = Some("feat/one".into());
+        b3.lanes[0].sessions[3].labels[0].color = "red".into();
+        let h3 = ArchivedIndex::extract(&mut b3).hash();
+        assert_ne!(h1, h3, "label color change must invalidate ArchivedIndex::hash");
+
+        // Live-only summary changes (lane headline / last_activity) keep the archive hash stable.
+        let mut b4 = sample_board();
+        b4.lanes[0].branch = Some("feat/one".into());
+        b4.lanes[0].headline = "Working on something live".into();
+        b4.lanes[0].last_activity = 999_999;
+        let h4 = ArchivedIndex::extract(&mut b4).hash();
+        assert_eq!(h1, h4, "live headline/timestamp tick should not churn archived_rev");
+    }
+
+    #[test]
+    fn search_matches_excerpts_prs_labels_and_uses_whole_word_matching_for_short_tokens() {
+        let mut l1 = lane("/p/north", vec![
+            Session {
+                excerpt: Some("Investigated class c subnet routing".into()),
+                labels: vec![Label { id: "l1".into(), name: "Infra".into(), color: "green".into() }],
+                name: Some("subnet-debug".into()),
+                branch: Some("fix/subnet".into()),
+                ..archived_session("arch:net", "Network investigation", "claude", 1_000)
+            },
+            archived_session("arch:other", "Class notes for team", "claude", 2_000),
+        ]);
+        l1.project = "Northwind".into();
+        l1.pr = Some(Pr {
+            number: 412,
+            title: "Fix OAuth callback".into(),
+            url: "https://github.com/org/repo/pull/412".into(),
+            state: crate::model::PrState::Open,
+            checks: crate::model::Checks::default(),
+            merge: crate::model::Merge::Unknown,
+            updated_at: 0,
+            merged_at: None,
+            closed_at: None,
+            stale_approval: None,
+        });
+        let mut b = Board { lanes: vec![l1], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        // Excerpt + whole-word short token ("class c" must not match "claude" account in arch:other).
+        let q = idx.query(&ArchivedQuery { query: Some("class c".into()), ..Default::default() });
+        assert_eq!(q.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["arch:net"]);
+
+        // PR number + title, label name, session name, and session branch all match.
+        for term in ["#412 oauth", "infra", "subnet-debug", "fix/subnet"] {
+            let r = idx.query(&ArchivedQuery { query: Some(term.into()), ..Default::default() });
+            assert!(r.items.iter().any(|e| e.session.key == "arch:net"), "expected {term:?} to match");
+        }
+    }
+
+    #[test]
+    fn chats_selector_distinguishes_general_chat_from_project_named_chats() {
+        let mut general = lane("/chats/1", vec![archived_session("arch:chat", "Quick question", "claude", 2_000)]);
+        general.project = "Elsewhere".into();
+        general.chats = true;
+
+        let mut named = lane("/p/chats-repo", vec![archived_session("arch:real", "Build chat UI", "claude", 1_000)]);
+        named.project = "Chats".into();
+        named.chats = false;
+
+        let mut b = Board { lanes: vec![general, named], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        let general_res = idx.query(&ArchivedQuery { project: Some(CHATS.into()), ..Default::default() });
+        assert_eq!(general_res.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["arch:chat"]);
+
+        let project_res = idx.query(&ArchivedQuery { project: Some("Chats".into()), ..Default::default() });
+        assert_eq!(project_res.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["arch:real"]);
+    }
+
+    #[test]
+    fn quick_ranked_query_ranks_exact_and_cross_project_matches_ahead_of_recent_weaker_hits() {
+        let mut north_sessions = Vec::new();
+        for i in 0..120 {
+            north_sessions.push(archived_session(
+                &format!("arch:weak-{i}"),
+                &format!("Routine work {i}"),
+                "claude",
+                100_000 + i * 1_000,
+            ));
+        }
+        let mut north = lane("/p/north", north_sessions);
+        north.project = "Northwind".into();
+        north.repo = "deploy".into(); // weak metadata match for every one of the 120 recent sessions
+
+        let mut atlas = lane("/p/atlas", vec![
+            archived_session("arch:exact-other", "deploy", "claude", 50_000),
+        ]);
+        atlas.project = "Atlas".into();
+        atlas.repo = "atlas".into();
+
+        let mut b = Board { lanes: vec![north, atlas], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        let page = idx.query(&ArchivedQuery {
+            query: Some("deploy".into()),
+            rank_project: Some("Northwind".into()),
+            now: Some(250_000),
+            limit: Some(10),
+            ..Default::default()
+        });
+        assert_eq!(page.total, 121);
+        assert_eq!(page.items[0].session.key, "arch:exact-other", "cross-project exact title beats 120 newer repo-only hits");
     }
 }

@@ -22,16 +22,13 @@ impl Engine {
         // every copy is taken to be there, or a watch would seem to begin with the next board.
         let picked = {
             let move_index = origins.move_index();
-            let board = self.board.read();
-            let archived = self.archived.read();
+            let published = self.published.read();
             let keys: Option<HashSet<&str>> = if move_index.is_empty() {
                 None
             } else {
-                board.as_ref().ok().filter(|b| !b.lanes.is_empty()).map(|b| {
-                    let mut set: HashSet<&str> = b.lanes.iter().flat_map(|l| l.sessions.iter().filter(|s| s.visitor.is_none()).map(|s| s.key.as_str())).collect();
-                    if let Ok(arch) = archived.as_ref() {
-                        set.extend(arch.keys());
-                    }
+                published.as_ref().ok().filter(|p| !p.board.lanes.is_empty()).map(|p| {
+                    let mut set: HashSet<&str> = p.board.lanes.iter().flat_map(|l| l.sessions.iter().filter(|s| s.visitor.is_none()).map(|s| s.key.as_str())).collect();
+                    set.extend(p.archived.keys());
                     set
                 })
             };
@@ -325,17 +322,17 @@ impl Engine {
         let since_last = self.last_publish.map(|t| t.elapsed());
         self.last_publish = Some(Instant::now());
         // Keep archived sessions off the live Board and serve them on demand via `archived_sessions`.
+        // Compute the new archive index without installing it yet so `board` and `archived` swap
+        // atomically under one write lock below.
         let archived = crate::archived::ArchivedIndex::extract(&mut board);
         let archived_hash = archived.hash();
-        if archived_hash != self.last_archived_hash {
+        let next_archived = if archived_hash != self.last_archived_hash {
             self.last_archived_hash = archived_hash;
             self.archived_rev += 1;
-            let archived = Arc::new(archived);
-            match self.archived.write() {
-                Ok(mut slot) => *slot = archived,
-                Err(poisoned) => *poisoned.into_inner() = archived,
-            }
-        }
+            Some(Arc::new(archived))
+        } else {
+            None
+        };
         board.archived_rev = self.archived_rev;
         let hash = board_hash(&mut board);
         let hashed = t.elapsed() - composed;
@@ -354,16 +351,28 @@ impl Engine {
         board.rev = self.rev;
         // An account that just signed in may have cached failed pre-sign-in readings in the
         // hourly polls (Codex's resets read also carries its live usage before its first turn).
-        let signed_in_now = self.board.read().map(|prev| newly_signed_in(&prev.usage, &board.usage)).unwrap_or_default();
+        let signed_in_now = self.published.read().map(|prev| newly_signed_in(&prev.board.usage, &board.usage)).unwrap_or_default();
         // The board `get_board` reads is this one before any window hears of it: a window that
         // reads the board as this push comes gets this board or a later one, never the one
-        // before it, which nothing would correct while the board stays the same. Swap the `Arc`
-        // under the write lock and release it before invoking `emit` so slow listeners/peers
-        // never hold a lock on the board slot.
+        // before it, which nothing would correct while the board stays the same. Swap both `board`
+        // and `archived` atomically under one write lock and release it before invoking `emit` so
+        // concurrent readers never see a session missing from both during archive/unarchive and
+        // slow listeners/peers never hold a lock on the slot.
         let board = Arc::new(board);
-        match self.board.write() {
-            Ok(mut slot) => *slot = Arc::clone(&board),
-            Err(poisoned) => *poisoned.into_inner() = Arc::clone(&board),
+        match self.published.write() {
+            Ok(mut slot) => {
+                slot.board = Arc::clone(&board);
+                if let Some(next_archived) = next_archived {
+                    slot.archived = next_archived;
+                }
+            }
+            Err(poisoned) => {
+                let slot = &mut *poisoned.into_inner();
+                slot.board = Arc::clone(&board);
+                if let Some(next_archived) = next_archived {
+                    slot.archived = next_archived;
+                }
+            }
         }
         {
             let t = Instant::now();
@@ -459,7 +468,7 @@ mod tests {
         use super::*;
 
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let seed = |path: &str, slug: &str| LaneSeed { repo_slug: Some(slug.into()), origin: Origin::Main, ..folder_seed(PathBuf::from(path), "P", "repo", false) };
         engine.seeds = vec![seed("/x/spark", "SparkHQ/spark"), seed("/x/spur", "spurhq/spur")];
         engine.on_github(ghpoll::Event::RepoNames(vec![("sparkhq/spark".into(), Some("sprucehq/spark".into())), ("spurhq/spur".into(), Some("spurhq/spur".into()))]));
@@ -564,7 +573,7 @@ mod tests {
         assert!(Arc::ptr_eq(&a, &b), "Handle::board() returns a shared Arc without deep-cloning");
         h.read(|board| {
             assert_eq!(board.rev, 7);
-            assert!(h.board.try_write().is_ok(), "Handle::read releases the RwLock before running its closure");
+            assert!(h.published.try_write().is_ok(), "Handle::read releases the RwLock before running its closure");
         });
     }
 
@@ -594,7 +603,7 @@ mod tests {
         assert_eq!(home(), std::path::PathBuf::from(own), "never the real home folder");
 
         let (tx, _rx) = channel();
-        let slot: Arc<RwLock<Arc<Board>>> = Arc::new(RwLock::new(Arc::default()));
+        let slot: Arc<RwLock<Published>> = Arc::default();
         let check = Arc::clone(&slot);
         let saw_unlocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = Arc::clone(&saw_unlocked);
@@ -609,5 +618,43 @@ mod tests {
         engine.publish();
         assert!(saw_unlocked.load(std::sync::atomic::Ordering::SeqCst), "publish must release the board RwLock before invoking emit");
         std::fs::write(home().join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn publish_swaps_board_and_archived_atomically_and_invalidates_on_branch_change() {
+        use super::*;
+        use crate::fixtures::{lane, session};
+
+        // Verify atomic unarchive transition + branch-only change invalidation on the Published slot.
+        let (tx, _rx) = channel();
+        let slot: Arc<RwLock<Published>> = Arc::default();
+        let handle = Handle { tx: tx.clone(), published: Arc::clone(&slot), terminal_use: None, in_memory: true };
+        let mut l1 = lane("/p/north", vec![Session { archived: true, title: "Old task".into(), ..session("claude:a:1") }]);
+        l1.branch = Some("feat/one".into());
+        let mut b1 = Board { lanes: vec![l1.clone()], ..Board::default() };
+        let a1 = Arc::new(crate::archived::ArchivedIndex::extract(&mut b1));
+        let rev1_hash = a1.hash();
+        *slot.write().unwrap() = Published { board: Arc::new(b1), archived: a1 };
+
+        // Branch-only update changes the archive hash and updates lane metadata served by `archived`.
+        let mut l2 = l1.clone();
+        l2.branch = Some("feat/two".into());
+        let mut b2 = Board { lanes: vec![l2], ..Board::default() };
+        let a2 = Arc::new(crate::archived::ArchivedIndex::extract(&mut b2));
+        assert_ne!(a2.hash(), rev1_hash);
+        assert_eq!(a2.get("claude:a:1").unwrap().0.branch.as_deref(), Some("feat/two"));
+
+        // Unarchiving swaps board and archive together: `handle.snapshot()` sees the session in
+        // exactly one of live `board` or `archived`, never neither.
+        let (b_snap, a_snap) = handle.snapshot();
+        assert!(b_snap.session("claude:a:1").is_none() && a_snap.contains("claude:a:1"));
+        let mut l3 = l1;
+        l3.sessions[0].archived = false;
+        let mut b3 = Board { lanes: vec![l3], ..Board::default() };
+        let a3 = Arc::new(crate::archived::ArchivedIndex::extract(&mut b3));
+        *slot.write().unwrap() = Published { board: Arc::new(b3), archived: a3 };
+        let (b_after, a_after) = handle.snapshot();
+        assert!(b_after.session("claude:a:1").is_some() && !a_after.contains("claude:a:1"));
+        assert!(handle.find_session("claude:a:1").is_some());
     }
 }

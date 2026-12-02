@@ -113,9 +113,9 @@ impl Engine {
     /// says, and one of yours wakes a snooze. True when anything changed.
     pub(super) fn on_raise(&mut self, keys: &[String], raised: bool, by: Raised, now: i64) -> Result<bool, String> {
         if by.agent {
-            let b = self.board.read().map_err(|_| "Codealong couldn't read its board.".to_string())?;
+            let p = self.published.read().map_err(|_| "Codealong couldn't read its board.".to_string())?;
             for k in keys {
-                let Some((_, s)) = b.session(k) else { return Err("Codealong doesn't list that session.".to_string()) };
+                let Some((_, s)) = p.board.session(k) else { return Err("Codealong doesn't list that session.".to_string()) };
                 if let Some(why) = board::raise_refused(s, self.seen.raise_of(k), raised) {
                     return Err(why);
                 }
@@ -226,7 +226,7 @@ mod tests {
         let said = |e: &Engine| e.notices().into_iter().find(|n| n.key == "state").map(|n| n.text);
         let engine = || {
             let (tx, _rx) = channel();
-            Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())))
+            Engine::new(Box::new(|_| {}), tx, Arc::default())
         };
 
         // A snooze as a later build might write it.
@@ -307,7 +307,7 @@ mod tests {
 
         config::write(&Config { scan: vec![], ..Config::default() }).unwrap();
         let (tx, _rx) = channel();
-        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         e.load_config();
         const MIN: i64 = 60_000;
         let now = now_ms();
@@ -351,7 +351,7 @@ mod tests {
 
         config::write(&Config { scan: vec![], ..Config::default() }).unwrap();
         let (tx, _rx) = channel();
-        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         e.load_config();
         e.load_todos();
         e.change_todos(TodoOp::Labels { labels: vec![todos::Label { id: "l1".into(), name: "Bug".into(), color: "red".into() }] }).unwrap();

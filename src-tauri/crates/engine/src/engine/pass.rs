@@ -25,7 +25,7 @@ pub fn snapshot_pr_card(slug: &str, number: u64) -> Result<PrItem> {
 
 pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
     let (tx, _rx) = channel();
-    let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+    let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
     e.passing = true;
     // Which worktrees are at a merged PR's last commit, as the server's engine last heard.
     e.github.read_heads_from(&github::heads_file());
@@ -84,7 +84,7 @@ pub(super) fn snapshot_engine(with_github: bool, with_usage: bool) -> Engine {
 /// files say, in a couple of seconds. For the `codealong` command when no server answers.
 pub fn light_snapshot() -> Board {
     let (tx, _rx) = channel();
-    let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+    let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
     e.passing = true;
     e.load_config();
     e.load_state();

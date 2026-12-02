@@ -568,7 +568,7 @@ pub(super) fn own_worktree_after(engine: &Handle, cfg: &config::Config, s: &crat
         return None;
     }
     // The board as it is when its turn comes, not as it was before the session ended.
-    Some(match crate::cleanup::after_end(&|| engine.board(), cfg, s) {
+    Some(match crate::cleanup::after_end(&|| engine.snapshot(), cfg, s) {
         // One the board doesn't list here stays as it is, and is said to, where it's still there.
         None => {
             let own = s.own_worktree.as_deref().map(std::path::Path::new).filter(|w| w.exists())?;

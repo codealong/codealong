@@ -37,7 +37,7 @@ impl Engine {
             // Now rather than on the next tick: the window waits for it.
             self.publish_for("todos changed");
         }
-        Ok(self.board.read().map(|b| b.generated_at).unwrap_or(0))
+        Ok(self.published_at())
     }
 
     /// Links a session started from todos to each of them, or notes that it's still to show up.
@@ -94,7 +94,7 @@ impl Engine {
 
     /// Each lane's project and repo, for linking todos.
     pub(super) fn lane_index(&self) -> todos::LaneIndex {
-        self.board.read().map(|b| todos::LaneIndex::of(&b.lanes)).unwrap_or_default()
+        self.published.read().map(|p| todos::LaneIndex::of(&p.board.lanes)).unwrap_or_default()
     }
 
     /// Links sessions that starts in the apps were waiting for, from the board just composed.
@@ -154,7 +154,7 @@ mod tests {
 
         config::write(&Config { scan: vec![], ..Config::default() }).unwrap();
         let (tx, _rx) = channel();
-        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         e.load_config();
         e.load_todos();
         let said = |e: &Engine| e.notices().into_iter().find(|n| n.key == "todos-lock").map(|n| n.text);

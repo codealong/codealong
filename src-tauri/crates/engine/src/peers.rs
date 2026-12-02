@@ -537,6 +537,29 @@ impl Peers {
         Peers(inner)
     }
 
+    /// For tests: an inert `Peers` handle with no linked devices, no disk access, and no feeder
+    /// thread.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Peers {
+        Peers(Arc::new(Inner {
+            me: OnceLock::new(),
+            computer: OnceLock::new(),
+            dir: PathBuf::new(),
+            hooks: Hooks {
+                board: Box::new(|| Arc::new(Board::default())),
+                answer: Box::new(|_, _, _| Err("inert test peers".into())),
+                emit: Box::new(|_| {}),
+                side: Box::new(|_| {}),
+            },
+            st: Mutex::new(State { iroh: "off".into(), ..Default::default() }),
+            wake: Condvar::new(),
+            gen: AtomicU64::new(0),
+            ids: AtomicU64::new(1),
+            iroh: Mutex::new(None),
+            requests: AtomicU64::new(0),
+        }))
+    }
+
     /// For tests: a device with its key already.
     #[cfg(test)]
     fn with_key(dir: PathBuf, key: SecretKey, hooks: Hooks) -> Peers {

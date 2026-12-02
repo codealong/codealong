@@ -94,6 +94,10 @@ pub(super) struct Client {
     /// The sessions on the board whose text the session running this command may not have
     /// (boundary.rs), once `board` has cut them to their metadata: None until it has.
     pub(super) veiled: Option<HashSet<String>>,
+    /// Test-only server request hook so CLI tests can drive a real extracted `Handle` through
+    /// `server::handle_request_for_tests` without opening a socket.
+    #[cfg(test)]
+    pub(super) mock_ask: Option<Box<dyn Fn(&Request) -> Option<Result<Value, String>>>>,
 }
 
 impl Client {
@@ -118,7 +122,79 @@ impl Client {
                 Err(_) => {}
             }
         }
-        Client { app, verbose, cfg: None, board: None, from_app: false, started, said: false, me: None, elsewhere: None, veiled: None }
+        Client {
+            app,
+            verbose,
+            cfg: None,
+            board: None,
+            from_app: false,
+            started,
+            said: false,
+            me: None,
+            elsewhere: None,
+            veiled: None,
+            #[cfg(test)]
+            mock_ask: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn over_server(engine: engine::Handle, cfg: Option<Config>, me: Option<&str>) -> Client {
+        let ctx = crate::calls::Ctx {
+            engine,
+            peers: crate::peers::Peers::for_tests(),
+            reviews: std::sync::Arc::new(std::sync::Mutex::new(crate::autoreview::Reviewer::default())),
+        };
+        let mock = move |req: &Request| -> Option<Result<Value, String>> {
+            if matches!(req, Request::AccountCheck { .. }) {
+                return None;
+            }
+            let wire = serde_json::to_string(req).ok()?;
+            let decoded: Request = serde_json::from_str(&wire).ok()?;
+            let reply = server::handle_request_for_tests(&ctx, decoded);
+            if reply.ok {
+                Some(Ok(reply.result.unwrap_or(Value::Null)))
+            } else {
+                Some(Err(reply.error.unwrap_or_else(|| "request failed".into())))
+            }
+        };
+        Client {
+            app: Some(server::Status { version: crate::APP_VERSION.into(), pid: std::process::id(), generated_at: 0, loading: false, ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(cfg.unwrap_or_default())),
+            board: None,
+            from_app: false,
+            started: false,
+            said: false,
+            me: Some((me.map(String::from), me.map(|_| "process"))),
+            elsewhere: None,
+            veiled: None,
+            mock_ask: Some(Box::new(mock)),
+        }
+    }
+
+    pub(super) fn ask_server(&self, req: &Request) -> Option<Result<Value, String>> {
+        #[cfg(test)]
+        if let Some(mock) = &self.mock_ask {
+            return mock(req);
+        }
+        server::ask(req)
+    }
+
+    pub(super) fn ask_server_within(&self, req: &Request, wait: std::time::Duration) -> Option<Result<Value, String>> {
+        #[cfg(test)]
+        if let Some(mock) = &self.mock_ask {
+            return mock(req);
+        }
+        server::ask_within(req, wait)
+    }
+
+    pub(super) fn call_server_typed<T: DeserializeOwned>(&self, name: &str, args: Value) -> Result<T> {
+        match self.ask_server(&Request::call(name, args)) {
+            Some(Ok(v)) => serde_json::from_value(v).context("reading the app's reply"),
+            Some(Err(e)) => bail!("{e}"),
+            None => bail!("The app stopped answering."),
+        }
     }
 
     pub(super) fn note(&mut self) {
@@ -162,7 +238,7 @@ impl Client {
             // An app that answered before and doesn't now is restarting: the board is a light one
             // until it's back.
             let (board, from_app) = match self.app.is_some() {
-                true => match server::ask(&Request::Board) {
+                true => match self.ask_server(&Request::Board) {
                     Some(Ok(v)) => {
                         let mut board: Board = serde_json::from_value(v).context("reading the app's board")?;
                         // Not sent, but made of what is: how a PR's settings go for its repo.
@@ -207,7 +283,7 @@ impl Client {
     /// command finds it. None for a person's own terminal.
     pub(super) fn reader(&mut self) -> Result<Option<crate::boundary::Reader>> {
         let check = match self.app.is_some() {
-            true => match server::ask_within(&check_request(None), CHECK_WAIT) {
+            true => match self.ask_server_within(&check_request(None), CHECK_WAIT) {
                 Some(Ok(v)) => serde_json::from_value::<AccountCheck>(v).ok(),
                 _ => None,
             },
@@ -233,7 +309,74 @@ impl Client {
         if crate::peerfeed::split_remote(key).is_some() {
             self.elsewhere();
         }
+        if self.veiled.as_ref().is_some_and(|v| v.contains(key)) {
+            return Ok(true);
+        }
+        if self.from_app && self.board.as_ref().is_some_and(|b| b.session(key).is_none()) {
+            let _ = self.archived_by_key(key)?;
+        }
         Ok(self.veiled.as_ref().is_some_and(|v| v.contains(key)))
+    }
+
+    /// Queries the server's `archived_sessions` endpoint, returning `Ok(None)` when talking to an
+    /// older server that still includes archived rows inline on `Board.lanes`.
+    fn ask_archived_page(&self, query: &crate::archived::ArchivedQuery) -> Result<Option<crate::archived::ArchivedPage>> {
+        let args = serde_json::to_value(serde_json::json!({ "query": query }))?;
+        match self.ask_server(&Request::call("archived_sessions", args)) {
+            Some(Ok(v)) => Ok(Some(serde_json::from_value(v).context("reading the app's archived sessions")?)),
+            Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) => Ok(None),
+            Some(Err(e)) => bail!("{e}"),
+            None => bail!("The app stopped answering."),
+        }
+    }
+
+    /// Applies boundary-group veiling to archived entries fetched from the server and records any
+    /// veiled keys in `self.veiled`.
+    fn veil_archived(&mut self, entries: &mut [crate::archived::ArchivedEntry]) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        self.board()?;
+        let cfg = self.cfg()?.clone();
+        if !cfg.routing.groups.iter().any(|g| g.boundary) {
+            return Ok(());
+        }
+        let reader = self.reader()?;
+        let hidden = crate::boundary::veil_sessions(&cfg, reader.as_ref(), entries.iter_mut().map(|e| &mut e.session));
+        self.veiled.get_or_insert_with(HashSet::new).extend(hidden);
+        Ok(())
+    }
+
+    /// Looks up one archived session by exact key via `archived_sessions`, veiling it as live
+    /// board rows are veiled.
+    pub(super) fn archived_by_key(&mut self, key: &str) -> Result<Option<(Session, Lane)>> {
+        let query = crate::archived::ArchivedQuery { keys: Some(vec![key.to_string()]), ..Default::default() };
+        let Some(mut page) = self.ask_archived_page(&query)? else {
+            return Ok(None);
+        };
+        self.veil_archived(&mut page.items)?;
+        Ok(page.items.into_iter().next().map(|e| (e.session, e.lane)))
+    }
+
+    /// Pages through every archived session matching `base` from the server, applying boundary
+    /// veiling before returning `(Session, Lane)` pairs.
+    pub(super) fn all_archived_entries(&mut self, mut base: crate::archived::ArchivedQuery) -> Result<Vec<(Session, Lane)>> {
+        base.limit = Some(crate::archived::MAX_LIMIT);
+        base.cursor = None;
+        let mut all = Vec::new();
+        let mut seen_cursors = HashSet::new();
+        loop {
+            let Some(page) = self.ask_archived_page(&base)? else {
+                break;
+            };
+            all.extend(page.items);
+            match page.next_cursor {
+                Some(cursor) if seen_cursors.insert(cursor.clone()) => base.cursor = Some(cursor),
+                _ => break,
+            }
+        }
+        self.veil_archived(&mut all)?;
+        Ok(all.into_iter().map(|e| (e.session, e.lane)).collect())
     }
 
     /// The board, for looking up a session or worktree by what the command was given: until the
@@ -283,7 +426,7 @@ impl Client {
         }
         if self.elsewhere.is_none() {
             let lanes = match self.app.is_some() {
-                true => call_typed::<DevicesLanes>("devices", serde_json::json!({}))
+                true => self.call_server_typed::<DevicesLanes>("devices", serde_json::json!({}))
                     .map(|v| v.lanes)
                     .unwrap_or_default(),
                 false => Vec::new(),
@@ -300,13 +443,25 @@ impl Client {
         self.elsewhere.as_deref().unwrap_or_default()
     }
 
-    /// The session `key` names, and the worktree it's listed under, on this Mac's board or, for a
-    /// key of another Mac's, on that Mac's.
+    /// The session `key` names, and the worktree it's listed under, on this Mac's board (or in its
+    /// on-demand archive index) or, for a key of another Mac's, on that Mac's.
     pub(super) fn session_anywhere(&mut self, key: &str) -> Result<Option<(Session, Lane)>> {
         if crate::peerfeed::split_remote(key).is_none() {
-            return Ok(all_sessions(self.board()?).into_iter().find(|(s, _)| s.key == key).map(|(s, l)| (s.clone(), l.clone())));
+            if let Some((s, l)) = all_sessions(self.board()?).into_iter().find(|(s, _)| s.key == key) {
+                return Ok(Some((s.clone(), l.clone())));
+            }
+            if self.from_app {
+                return self.archived_by_key(key);
+            }
+            return Ok(None);
         }
-        Ok(all_in(self.elsewhere()).into_iter().find(|(s, _)| s.key == key).map(|(s, l)| (s.clone(), l.clone())))
+        if let Some((s, l)) = all_in(self.elsewhere()).into_iter().find(|(s, _)| s.key == key) {
+            return Ok(Some((s.clone(), l.clone())));
+        }
+        if self.from_app {
+            return self.archived_by_key(key);
+        }
+        Ok(None)
     }
 
     /// Both read again, for a look that goes on (`session wait`).
@@ -325,7 +480,7 @@ impl Client {
     /// every word: the app's index, or one built from the files now.
     pub(super) fn search_text(&mut self, words: &[String]) -> HashMap<String, String> {
         let from_app = match self.app.is_some() {
-            true => call_typed::<search::Found>("search_text", serde_json::json!({ "words": words })).ok(),
+            true => self.call_server_typed::<search::Found>("search_text", serde_json::json!({ "words": words })).ok(),
             false => None,
         };
         let found = from_app.unwrap_or_else(|| {
@@ -434,7 +589,7 @@ impl Client {
         if self.app.is_some() {
             let run = Request::Run { name: name.to_string(), key: key.to_string(), params: params.clone(), from: from.clone() };
             let asked = std::time::Instant::now();
-            let mut answer = server::ask_within(&run, wait);
+            let mut answer = self.ask_server_within(&run, wait);
             // An app that restarted after the board was read answers before its first scan has
             // ended, having done nothing: once it has, it's asked again, in what's left of `wait`.
             if matches!(&answer, Some(Err(e)) if e == actions::STILL_READING) {
@@ -442,7 +597,7 @@ impl Client {
                 // Zero would wait for as long as it takes (`server::ask_within`).
                 let left = wait.saturating_sub(asked.elapsed());
                 if !left.is_zero() {
-                    answer = server::ask_within(&run, left);
+                    answer = self.ask_server_within(&run, left);
                 }
             }
             match answer {
@@ -519,7 +674,7 @@ mod tests {
         let member = Session { account: "claude-work".into(), excerpt: Some("SELECT * FROM customers".into()), ..crate::fixtures::session("claude:claude-work:k1") };
         let outside = Session { excerpt: Some("Fixing the parser".into()), ..crate::fixtures::session("claude:claude:k2") };
         let board = Board { lanes: vec![lane("/work/atlas", vec![member, outside])], ..Board::default() };
-        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), elsewhere: None, veiled: None };
+        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), elsewhere: None, veiled: None, mock_ask: None };
         let mut c = client(Some("claude:claude:k2"));
         let b = c.board().unwrap();
         let excerpts: Vec<Option<&str>> = b.lanes[0].sessions.iter().map(|s| s.excerpt.as_deref()).collect();

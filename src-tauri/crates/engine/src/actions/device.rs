@@ -223,7 +223,8 @@ pub(super) fn set_reusable(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(super) fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Remove = c.read()?;
     if p.dry_run {
-        let plan = crate::cleanup::plan(&engine.board(), &*cfg()?, c.key, None)?;
+        let (board, archived) = engine.snapshot();
+        let plan = crate::cleanup::plan(&board, &archived, &*cfg()?, c.key, None)?;
         // What would run only for one that can go: listed for one that stays, the commands read
         // as something to run by hand.
         let steps = if plan.kept.is_none() { plan.steps() } else { Vec::new() };
@@ -235,7 +236,7 @@ pub(super) fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String
         return to_value(api::Removal { removed: plan.kept.is_none(), message, steps, noted: false });
     }
     // What failed partway, as what stays, is said, not an error: the worktree is still there.
-    let done = crate::cleanup::remove(&|| engine.board(), &*cfg()?, c.key, None)?;
+    let done = crate::cleanup::remove(&|| engine.snapshot(), &*cfg()?, c.key, None)?;
     to_value(match done.result {
         Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.steps(), noted: gone.partly },
         Err(why) => api::Removal { removed: false, message: why, steps: Vec::new(), noted: false },

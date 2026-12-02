@@ -589,7 +589,7 @@ pub fn end(found: &[Found], table: &[Proc], protected: &HashSet<u32>, board: &Bo
             let cleared: Vec<&str> = cleared.into_iter().filter(|id| board.lanes.iter().find(|l| l.id == *id).and_then(|l| quiet_for(l, ms)).is_some_and(|q| q >= began.elapsed().as_millis() as i64)).collect();
             let lanes: Vec<&str> = board.lanes.iter().filter(|l| l.device.is_none()).map(|l| l.id.as_str()).collect();
             let kids = children_of(&now);
-            let live: HashSet<u32> = board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| s.live).filter_map(|s| s.pid).flat_map(|p| descendants(&kids, p).into_iter().chain([p])).collect();
+            let live = live_tree_pids(&board, &kids);
             let since_ms = began.elapsed().as_millis() as i64 + 1_000;
             let again: Vec<Target> = now
                 .iter()
@@ -637,6 +637,36 @@ pub fn stopped(left: &[u32]) -> String {
         [one] => format!("Asked it to stop, but one of its processes still runs ({one})."),
         _ => format!("Asked it to stop, but {} of its processes still run ({}).", left.len(), left.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")),
     }
+}
+
+/// Merges active/PID-bearing archived entries (`ArchivedQuery { active_pid: Some(true) }`) back
+/// into `board.lanes` so both `hygiene::judge` and `hygiene::end` preserve live archived session
+/// PIDs (and their descendant dev servers) and judge quiet archived sessions after extraction.
+pub fn with_active_archived(mut board: Board, archived: Vec<crate::archived::ArchivedEntry>) -> Board {
+    for entry in archived {
+        if let Some(lane) = board.lanes.iter_mut().find(|l| l.id == entry.lane.id) {
+            if !lane.sessions.iter().any(|s| s.key == entry.session.key) {
+                lane.sessions.push(entry.session);
+            }
+        } else {
+            let mut lane = entry.lane;
+            lane.sessions = vec![entry.session];
+            board.lanes.push(lane);
+        }
+    }
+    board
+}
+
+/// PIDs of every live session on `board` plus all of their descendants in `kids`.
+fn live_tree_pids(board: &Board, kids: &HashMap<u32, Vec<u32>>) -> HashSet<u32> {
+    board
+        .lanes
+        .iter()
+        .flat_map(|l| &l.sessions)
+        .filter(|s| s.live)
+        .filter_map(|s| s.pid)
+        .flat_map(|p| descendants(kids, p).into_iter().chain([p]))
+        .collect()
 }
 
 /// Appends a line for each to the log: when, pid, memory, how it went, kind, why and command.
@@ -883,5 +913,74 @@ mod tests {
         assert_eq!(procs[0], Proc { pid: 412, ppid: 1, age_ms: ((2 * 24 + 3) * 3600 + 5 * 60 + 15) * 1000, started: NOW - ((2 * 24 + 3) * 3600 + 5 * 60 + 15) * 1000, command: "/usr/bin/claude daemon run".into() });
         assert_eq!(procs[1].command, "claude --resume ab cd");
         assert_eq!(procs[1].age_ms, (15 * 60 + 10) * 1000);
+    }
+
+    /// An archived session that is still live (and therefore extracted off `Board::lanes`) must
+    /// keep its PID and descendant dev servers protected across both `judge` and `end`'s live
+    /// PID re-sweep once rehydrated via `with_active_archived`.
+    #[test]
+    fn archived_live_session_preserves_pid_and_dev_descendants_through_judge_and_end() {
+        let live_archived = Session {
+            live: true,
+            archived: true,
+            pid: Some(500),
+            status: Status::Idle,
+            // Recently active (< 24h), while its child dev server has been running > 24h.
+            last_activity: NOW - H,
+            ..session("claude:a:live-arch")
+        };
+        let mut l = lane("/wt/app", vec![live_archived]);
+        l.origin = Origin::Other;
+        let mut board = Board {
+            lanes: vec![l],
+            ..Board::default()
+        };
+        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        assert!(board.lanes[0].sessions.is_empty(), "archived session extracted off live lane");
+
+        let procs = [
+            proc(500, 1, 30, "claude --resume live-arch"),
+            proc(501, 500, 30, "node /wt/app/node_modules/.bin/vite"),
+        ];
+        let cwd = |pid: u32| (pid == 501).then(|| "/wt/app".to_string());
+        let listening = HashSet::from([501]);
+        let protected = HashSet::from([999]);
+
+        // Without rehydrating active archived sessions, the child dev server would be misclassified as abandoned.
+        let unhydrated_found = judge(&Scene {
+            board: &board,
+            procs: &procs,
+            now: NOW,
+            after_ms: 24 * H,
+            protected: &protected,
+            cwd: &cwd,
+            listening: &listening,
+            linked: &|l| l.contains("/wt/"),
+            wakes: &|_, _, _| None,
+        })
+        .found;
+        assert!(unhydrated_found.iter().any(|f| f.pid == 501 && f.kind == Kind::Dev), "precondition: extracted board misses archived PIDs: {unhydrated_found:?}");
+
+        // Rehydrate active/PID archived entries just as `cli/hygiene.rs` does for both `judge` and `end`.
+        let active = archived.query(&crate::archived::ArchivedQuery { active_pid: Some(true), ..Default::default() }).items;
+        let hydrated = with_active_archived(board, active);
+
+        let found = judge(&Scene {
+            board: &hydrated,
+            procs: &procs,
+            now: NOW,
+            after_ms: 24 * H,
+            protected: &protected,
+            cwd: &cwd,
+            listening: &listening,
+            linked: &|l| l.contains("/wt/"),
+            wakes: &|_, _, _| None,
+        })
+        .found;
+        assert!(found.is_empty(), "live archived session and its dev server must not be flagged: {found:?}");
+
+        let kids = children_of(&procs);
+        let live_pids = live_tree_pids(&hydrated, &kids);
+        assert!(live_pids.contains(&500) && live_pids.contains(&501), "end's re-sweep must protect both 500 and child 501: {live_pids:?}");
     }
 }

@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn hand_over_engine_state_transfers_todos_and_all_seen_marks_and_archives_source() {
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let from = "claude:claude2:old";
         let copy = "claude:claude:new";
         let now = 1_800_000_000_000;
@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn hand_over_engine_state_closes_source_acp_worker() {
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let acct = "test-handover-acp-close";
         let from = "claude:test-handover-acp-close:old";
         let copy = "claude:claude2:new";

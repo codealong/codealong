@@ -166,11 +166,15 @@ pub fn veil(s: &mut Session) {
 
 /// Veils, on a board a reader reads, every session it may not read, and says which.
 pub fn veil_lanes(cfg: &Config, reader: Option<&Reader>, lanes: &mut [crate::model::Lane]) -> Vec<String> {
+    veil_sessions(cfg, reader, lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()))
+}
+
+pub fn veil_sessions<'a>(cfg: &Config, reader: Option<&Reader>, sessions: impl Iterator<Item = &'a mut crate::model::Session>) -> Vec<String> {
     let mut keys = Vec::new();
     if !cfg.routing.groups.iter().any(|g| g.boundary) {
         return keys;
     }
-    for s in lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()) {
+    for s in sessions {
         if !may_read(cfg, reader, &s.account) {
             veil(s);
             keys.push(s.key.clone());

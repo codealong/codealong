@@ -394,7 +394,7 @@ impl Engine {
         // round's, as the board last published says (`AutoReview::behind`, worked out with the
         // PRs and their settings). A round makes way by that board, so it says so by then; a
         // one-shot snapshot publishes none, and shows such a review waiting on you.
-        let behind: HashMap<String, String> = self.board.read().map(|b| b.prs.iter().filter(|p| p.auto_review.as_ref().is_some_and(|a| a.behind && a.machine.is_none())).filter_map(|p| Some((crate::prlinks::pr_key(&p.key), p.head_oid.clone()?))).collect()).unwrap_or_default();
+        let behind: HashMap<String, String> = self.published.read().map(|p| p.board.prs.iter().filter(|p| p.auto_review.as_ref().is_some_and(|a| a.behind && a.machine.is_none())).filter_map(|p| Some((crate::prlinks::pr_key(&p.key), p.head_oid.clone()?))).collect()).unwrap_or_default();
         let to_come = autoreview::to_come(&self.reviews, |pr| behind.get(pr).cloned());
         for s in &mut sessions {
             // Quiet and a helper's or headless run's rule first, so that what you do to it
@@ -509,7 +509,7 @@ mod tests {
         use crate::model::{SignedOut, Status};
         const NOW: i64 = 1_800_000_000_000;
         let (tx, _rx) = channel();
-        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let account = |disabled: bool| config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled, chrome_profile: None };
         e.cfg.accounts = vec![account(false)];
         let out = |at: i64| crate::model::Session { status: Status::Unread, signed_out: Some(SignedOut { at, said: "OAuth token revoked · Please run /login".into(), continues: false }), ..crate::fixtures::session("a") };
@@ -539,7 +539,7 @@ mod tests {
         std::fs::create_dir_all(home.join("ipc")).unwrap();
         std::fs::write(home.join("ipc/ipc.sock"), "").unwrap();
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         engine.cfg.accounts = vec![serde_json::from_value(serde_json::json!({ "name": "kestrel", "harness": "codex", "home": home.to_string_lossy() })).unwrap()];
         engine.cfg.decisions.sessions = true;
         let now = now_ms();
@@ -569,7 +569,7 @@ mod tests {
         use super::*;
         use crate::model::OriginHow;
         let (tx, _rx) = channel();
-        let e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let mut store = origins::Store::default();
         let entry = |from: &str, how: OriginHow, helper: bool, report: bool, at: i64| origins::Entry { from: from.into(), how, at, helper, report, known: true };
         // boss (claude2) spawned helper, then moved to handoff (claude) and kept_fork (codex, keep=true).
@@ -627,7 +627,7 @@ mod tests {
         use super::*;
         use crate::model::{OriginHow, SessionOrigin};
         let (tx, _rx) = channel();
-        let e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let mut store = origins::Store::default();
         let entry = |from: &str, how: OriginHow, at: i64| origins::Entry { from: from.into(), how, at, helper: false, report: false, known: true };
         store.sessions.insert("claude:atlas:job".into(), entry("claude:atlas:boss", OriginHow::Started, 1));
@@ -679,7 +679,7 @@ mod tests {
     fn moved_session_stays_archived_after_trailing_activity_until_explicitly_unarchived() {
         use super::*;
         let (tx, _rx) = channel();
-        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let mut store = origins::Store::default();
         // Move old -> copy; archive old at t=100, then trailing writes bump old's last_activity
         // past 100 so the reader built it with `archived: false`.

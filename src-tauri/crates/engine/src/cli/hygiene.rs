@@ -49,6 +49,21 @@ struct HygieneOut {
     log: Option<String>,
 }
 
+fn hydrate_board_for_hygiene(board: &Board) -> Option<Board> {
+    if board.archived_counts.values().copied().sum::<usize>() == 0 {
+        return Some(board.clone());
+    }
+    let query = crate::archived::ArchivedQuery { active_pid: Some(true), ..Default::default() };
+    let args = serde_json::to_value(serde_json::json!({ "query": query })).ok()?;
+    match server::ask(&Request::call("archived_sessions", args)) {
+        Some(Ok(v)) => {
+            let page: crate::archived::ArchivedPage = serde_json::from_value(v).ok()?;
+            Some(crate::hygiene::with_active_archived(board.clone(), page.items))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()> {
     use crate::hygiene;
     let after_ms = crate::idle::parse_after(&a.after).ok_or_else(|| anyhow!("--after is like 90m, 24h, 3d or 1w, not {}.", a.after))?;
@@ -84,7 +99,15 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
             let account = cfg.accounts.iter().find(|a| a.name == s.account)?;
             crate::harness::adapter(s.harness).wakes_at(&crate::harness::Ctx { account }, s, since, now)
         };
-        let judged = hygiene::judge(&hygiene::Scene { board: c.board()?, procs: &procs, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes });
+        let Some(board) = hydrate_board_for_hygiene(c.board()?) else {
+            out.notes.push("Codealong didn't answer with archived sessions' processes, so nothing was judged or ended.".into());
+            if json {
+                return print_json(&out);
+            }
+            print_hygiene(&out);
+            return Ok(());
+        };
+        let judged = hygiene::judge(&hygiene::Scene { board: &board, procs: &procs, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes });
         let mut found = judged.found;
         out.kept = judged.kept;
         for f in &mut found {
@@ -98,16 +121,16 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
             // took a turn meanwhile stays.
             let table = hygiene::processes();
             c.fresh_board()?;
-            match (table, c.from_app && !c.board()?.loading) {
-                (Ok(table), true) => {
-                    let board = c.board()?;
-                    let again = hygiene::judge(&hygiene::Scene { board, procs: &table, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes });
+            let board_again = if c.from_app && !c.board()?.loading { hydrate_board_for_hygiene(c.board()?) } else { None };
+            match (table, board_again) {
+                (Ok(table), Some(board)) => {
+                    let again = hygiene::judge(&hygiene::Scene { board: &board, procs: &table, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes });
                     let due: Vec<hygiene::Found> = again.found.into_iter().filter(|g| found.iter().any(|f| g.pid == f.pid && g.kind == f.kind)).map(|g| hygiene::Found { memory: found.iter().find(|f| f.pid == g.pid).map_or(0, |f| f.memory), ..g }).collect();
                     let fresh = || match server::ask(&Request::Board) {
-                        Some(Ok(v)) => serde_json::from_value::<Board>(v).ok().filter(|b| !b.loading),
+                        Some(Ok(v)) => serde_json::from_value::<Board>(v).ok().filter(|b| !b.loading).and_then(|b| hydrate_board_for_hygiene(&b)),
                         _ => None,
                     };
-                    let ended = hygiene::end(&due, &table, &protected, board, &cfg, &fresh);
+                    let ended = hygiene::end(&due, &table, &protected, &board, &cfg, &fresh);
                     let path = a.log.as_deref().map(expand).unwrap_or_else(|| crate::config::logs_dir().join("kills.log"));
                     if let Err(e) = hygiene::log(&path, &ended, &due) {
                         out.notes.push(format!("Couldn't log to {}: {e}", path.display()));
@@ -116,7 +139,7 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
                     out.ended = Some(ended);
                 }
                 (Err(e), _) => out.notes.push(format!("`ps` didn't answer when asked again before ending them ({}), so nothing was ended.", util::words(e))),
-                (_, false) => out.notes.push("Codealong didn't answer when asked again before ending them, so nothing was ended.".into()),
+                (_, None) => out.notes.push("Codealong didn't answer when asked again before ending them, so nothing was ended.".into()),
             }
         }
         out.found = found;

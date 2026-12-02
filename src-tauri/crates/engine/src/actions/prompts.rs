@@ -6,13 +6,15 @@ use super::*;
 /// `before`, else what came before it.
 pub(super) fn page(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Page = c.read()?;
-    to_value(transcript::page_with(&engine.board(), &engine.archived(), &*cfg()?, c.session()?, p.before, 60).map_err(words)?)
+    let (board, archived) = engine.snapshot();
+    to_value(transcript::page_with(&board, &archived, &*cfg()?, c.session()?, p.before, 60).map_err(words)?)
 }
 
 /// What it said and did after `after`, as it goes on.
 pub(super) fn newer(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Newer = c.read()?;
-    to_value(transcript::newer_with(&engine.board(), &engine.archived(), &*cfg()?, c.session()?, p.after).map_err(words)?)
+    let (board, archived) = engine.snapshot();
+    to_value(transcript::newer_with(&board, &archived, &*cfg()?, c.session()?, p.after).map_err(words)?)
 }
 
 /// What it waits on you to allow, when Codealong can answer for it (`Adapter::pending`).

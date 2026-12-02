@@ -92,7 +92,13 @@ pub fn account_profile(account: &str, name: &str) -> Result<chrome::Profile> {
 /// nothing of what a side conversation answered, which goes on waiting for a window of
 /// Codealong's to show it. See *Surfaces*, Open where it lives.
 pub fn open_here(board: &Board, lane_id: &str, target_id: &str) -> Result<Option<String>> {
-    let opened = open_on(board, lane_id, target_id)?;
+    open_here_with(board, None, lane_id, target_id)
+}
+
+/// Like `open_here`, also resolving archived sessions from `archived` when a session target isn't
+/// in `board.lanes`.
+pub fn open_here_with(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, lane_id: &str, target_id: &str) -> Result<Option<String>> {
+    let opened = open_on_with(board, archived, lane_id, target_id)?;
     // Another editor picked from an Open in menu is the one Open in <editor> uses from then on, as
     // Codex's Open button remembers its last. The watcher publishes the change.
     if let Some(id) = target_id.strip_prefix("l|editor|").filter(|id| *id != board.apps.editor_id) {
@@ -100,24 +106,52 @@ pub fn open_here(board: &Board, lane_id: &str, target_id: &str) -> Result<Option
             eprintln!("Couldn't save the editor: {e:#}");
         }
     }
-    Ok(opened.filter(|key| !board.session(key).is_some_and(|(_, s)| s.side_answer.is_some())))
+    Ok(opened.filter(|key| {
+        let side = board
+            .session(key)
+            .or_else(|| archived.and_then(|a| a.get(key)))
+            .is_some_and(|(_, s)| s.side_answer.is_some());
+        !side
+    }))
 }
 
 /// Opens a lane's target on `board`. Returns the key of the session it opened, if any.
 pub fn open_on(board: &Board, lane_id: &str, target_id: &str) -> Result<Option<String>> {
-    open_with(board, &*config::current()?, lane_id, target_id)
+    open_on_with(board, None, lane_id, target_id)
 }
 
-fn open_with(board: &Board, cfg: &config::Config, lane_id: &str, target_id: &str) -> Result<Option<String>> {
-    let lane = board.lanes.iter().find(|l| l.id == lane_id).cloned().ok_or_else(|| anyhow!("That lane just changed. Try again."))?;
+/// Like `open_on`, also resolving archived sessions from `archived`.
+pub fn open_on_with(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, lane_id: &str, target_id: &str) -> Result<Option<String>> {
+    open_with(board, archived, &*config::current()?, lane_id, target_id)
+}
+
+fn open_with(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, cfg: &config::Config, lane_id: &str, target_id: &str) -> Result<Option<String>> {
+    let parts: Vec<&str> = target_id.splitn(3, '|').collect();
+    let lane = board
+        .lanes
+        .iter()
+        .find(|l| l.id == lane_id)
+        .cloned()
+        .or_else(|| {
+            if let ["s", key, _] = parts.as_slice() {
+                archived.and_then(|a| a.get(key)).map(|(l, _)| l.clone())
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| anyhow!("That lane just changed. Try again."))?;
     let apps = board.apps.clone();
     let path = PathBuf::from(&lane.path);
     let near = board::terminal_neighbours(&board.lanes, &path);
     let place = launch::Placement { new_terminal: apps.new_terminal, near: &near, behind: false, label: None };
-    let parts: Vec<&str> = target_id.splitn(3, '|').collect();
     match parts.as_slice() {
         ["s", key, action] => {
-            let s = lane.sessions.iter().find(|s| s.key == *key).ok_or_else(|| anyhow!("That session is gone."))?;
+            let s = lane
+                .sessions
+                .iter()
+                .find(|s| s.key == *key)
+                .or_else(|| archived.and_then(|a| a.get(key)).map(|(_, s)| s))
+                .ok_or_else(|| anyhow!("That session is gone."))?;
             let cwd = if Path::new(&s.cwd).is_dir() { PathBuf::from(&s.cwd) } else { path.clone() };
             // The session's own tab says which worktree it's in; a plain terminal keeps its shell's titles.
             let label = board::tab_label(&board.lanes, &path, &s.title);
@@ -139,7 +173,10 @@ fn open_with(board: &Board, cfg: &config::Config, lane_id: &str, target_id: &str
                     launch::terminal_open(&apps.terminal_id, named, &cwd, Some(&format!("{cmd}\n")))?;
                 }
                 "resume" => {
-                    let account = harness::find(board, cfg, key)?.1;
+                    let account = match archived {
+                        Some(a) => harness::find_with(board, a, cfg, key)?.1,
+                        None => harness::find(board, cfg, key)?.1,
+                    };
                     let cmd = harness::adapter(s.harness).resume_typed(&account, s).ok_or_else(|| anyhow!("This session can't be resumed in a terminal."))?;
                     // Going on starts it again, which nothing does on an account turned off.
                     account.ensure_on()?;
@@ -228,8 +265,32 @@ mod tests {
         let board = Board { lanes: vec![crate::fixtures::lane("/r", vec![stopped])], ..Board::default() };
         let off = config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: true, chrome_profile: None };
         let cfg = config::Config { accounts: vec![off], ..config::Config::default() };
-        let e = open_with(&board, &cfg, "/r", "s|stopped|resume").unwrap_err().to_string();
+        let e = open_with(&board, None, &cfg, "/r", "s|stopped|resume").unwrap_err().to_string();
         assert_eq!(e, "claude is turned off in Settings › Accounts.");
+    }
+
+    #[test]
+    fn open_with_resolves_extracted_archived_sessions() {
+        use super::*;
+        let archived_session = crate::model::Session {
+            live: false,
+            archived: true,
+            resume_command: Some("claude --resume arch-1".into()),
+            ..crate::fixtures::session("claude:claude:arch-1")
+        };
+        let mut board = Board { lanes: vec![crate::fixtures::lane("/r", vec![archived_session])], ..Board::default() };
+        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        assert!(board.lanes[0].sessions.is_empty(), "archived session extracted off live lane");
+
+        // Hosted open succeeds without failing "That session is gone."
+        let opened = open_with(&board, Some(&archived), &config::Config::default(), "/r", "s|claude:claude:arch-1|hosted").unwrap();
+        assert_eq!(opened.as_deref(), Some("claude:claude:arch-1"));
+
+        // Resume resolves the archived session's account via `harness::find_with` (not failing "That session is gone.").
+        let off = config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "~/.claude".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: true, chrome_profile: None };
+        let cfg = config::Config { accounts: vec![off], ..config::Config::default() };
+        let err = open_with(&board, Some(&archived), &cfg, "/r", "s|claude:claude:arch-1|resume").unwrap_err().to_string();
+        assert_eq!(err, "claude is turned off in Settings › Accounts.");
     }
 
     /// A page a session made opens in the Chrome profile its account names: the latest session's
@@ -283,14 +344,14 @@ mod tests {
         cfg.apps.browser = "aside".into();
         let ok = |_: &crate::launch::stage::Sent| Ok(String::new());
         let played = crate::launch::stage::play(Default::default(), ok, || {
-            crate::os::as_if(crate::os::Os::MacOs, || open_with(&board, &cfg, "/r", "p|github"))
+            crate::os::as_if(crate::os::Os::MacOs, || open_with(&board, None, &cfg, "/r", "p|github"))
         });
         played.got.unwrap();
         assert_eq!(played.log, [r#"/usr/bin/open ["-b", "at.studio.AsideBrowser", "https://github.com/acme/app/pull/42"] (10s)"#]);
 
         // On Linux, Aside is refused cleanly and open_in_configured_browser falls back to xdg-open.
         let played_linux = crate::launch::stage::play(Default::default(), ok, || {
-            crate::os::as_if(crate::os::Os::Linux, || open_with(&board, &cfg, "/r", "p|github"))
+            crate::os::as_if(crate::os::Os::Linux, || open_with(&board, None, &cfg, "/r", "p|github"))
         });
         played_linux.got.unwrap();
         assert_eq!(played_linux.log, [r#"xdg-open ["https://github.com/acme/app/pull/42"] (10s)"#]);

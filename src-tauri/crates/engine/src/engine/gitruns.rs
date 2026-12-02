@@ -30,9 +30,9 @@ impl Engine {
     /// Mac the first results take a while, and those are the ones on screen.
     pub(super) fn queue_git_all(&mut self) {
         let activity: HashMap<String, (bool, i64)> = self
-            .board
+            .published
             .read()
-            .map(|b| b.lanes.iter().map(|l| (l.id.clone(), (l.sessions.iter().any(|s| s.live), l.sessions.iter().map(|s| s.last_activity).max().unwrap_or(0)))).collect())
+            .map(|p| p.board.lanes.iter().map(|l| (l.id.clone(), (l.sessions.iter().any(|s| s.live), l.sessions.iter().map(|s| s.last_activity).max().unwrap_or(0)))).collect())
             .unwrap_or_default();
         let mut targets = self.git_targets();
         targets.sort_by_key(|p| std::cmp::Reverse(activity.get(&p.to_string_lossy().to_string()).copied().unwrap_or((false, 0))));
@@ -115,7 +115,7 @@ mod tests {
     fn git_that_finds_nothing_new_asks_for_no_publish() {
         use super::*;
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let wt = PathBuf::from("/work/app");
         engine.seeds = vec![folder_seed(wt.clone(), "p", "app", false)];
         let info = GitInfo { ahead: 1, dirty: 2, ..GitInfo::default() };
@@ -155,7 +155,7 @@ mod tests {
 
         // The engine has the worktree's run as over either way, and keeps what it knew of it.
         let (tx, _rx) = channel();
-        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
         let wt = PathBuf::from("/x/wt");
         engine.seeds = vec![folder_seed(wt.clone(), "P", "repo", false)];
         assert_eq!(engine.git_queue.request(wt.clone(), Instant::now()), Verdict::Run);

@@ -58,6 +58,28 @@ pub(super) fn resolve_worktree(c: &mut Client, w: &str) -> Result<String> {
     }
 }
 
+/// Looks up a local archived session on the server by exact key first, falling back to full
+/// archive prefix/id matching when the board reports archived sessions exist.
+fn resolve_archived_local(c: &mut Client, k: &str) -> Result<Option<String>> {
+    if !c.from_app {
+        return Ok(None);
+    }
+    if let Some((s, _)) = c.archived_by_key(k)? {
+        return Ok(Some(s.key));
+    }
+    let has_archived = c.board()?.archived_counts.values().copied().sum::<usize>() > 0;
+    if !has_archived {
+        return Ok(None);
+    }
+    let archived = c.all_archived_entries(crate::archived::ArchivedQuery::default())?;
+    let hits = named(archived.iter().map(|(s, _)| s), k);
+    match hits.len() {
+        0 => Ok(None),
+        1 => Ok(Some(hits[0].key.clone())),
+        n => bail!("{n} sessions start with {k}; give more of the id."),
+    }
+}
+
 pub(super) fn resolve_session(c: &mut Client, k: &str) -> Result<String> {
     if k == "me" {
         let loading = c.loaded_board()?.loading;
@@ -69,17 +91,49 @@ pub(super) fn resolve_session(c: &mut Client, k: &str) -> Result<String> {
     if k.trim().is_empty() {
         bail!("Give a session key.");
     }
-    session_named(c.loaded_board()?, k)
+    let named_k = session_in(k)?;
+    let live_hits: Vec<String> = named(all_sessions(c.loaded_board()?).into_iter().map(|(s, _)| s), named_k).into_iter().map(|s| s.key.clone()).collect();
+    match live_hits.len() {
+        1 => Ok(live_hits.into_iter().next().unwrap()),
+        0 => match resolve_archived_local(c, named_k)? {
+            Some(key) => Ok(key),
+            None => Err(no_session(c.board()?, named_k)),
+        },
+        n => bail!("{n} sessions start with {named_k}; give more of the id."),
+    }
 }
 
-/// `resolve_session`, then among your other Macs' sessions (`session_named_anywhere`), for a
-/// command whose request goes to the Mac the session is on (actions.rs `run_as`).
+/// `resolve_session`, then among your other Macs' sessions, for a command whose request goes to
+/// the Mac the session is on (actions.rs `run_as`).
 pub(super) fn resolve_any_session(c: &mut Client, k: &str) -> Result<String> {
     if k == "me" || k.trim().is_empty() {
         return resolve_session(c, k);
     }
+    let named_k = session_in(k)?;
+    let live_hits: Vec<String> = named(all_sessions(c.loaded_board()?).into_iter().map(|(s, _)| s), named_k).into_iter().map(|s| s.key.clone()).collect();
+    match live_hits.len() {
+        1 => return Ok(live_hits.into_iter().next().unwrap()),
+        n if n > 1 => bail!("{n} sessions start with {named_k}; give more of the id."),
+        _ => {}
+    }
+    if crate::peerfeed::split_remote(named_k).is_none() {
+        if let Some(key) = resolve_archived_local(c, named_k)? {
+            return Ok(key);
+        }
+    }
     let elsewhere = c.elsewhere().to_vec();
-    session_named_anywhere(c.loaded_board()?, &elsewhere, k)
+    let there = named(all_in(&elsewhere).into_iter().map(|(s, _)| s), named_k);
+    match there.len() {
+        1 => return Ok(there[0].key.clone()),
+        n if n > 1 => bail!("{n} sessions on your other machines start with {named_k}; give more of the id."),
+        _ => {}
+    }
+    if crate::peerfeed::split_remote(named_k).is_some() && c.from_app {
+        if let Some((s, _)) = c.archived_by_key(named_k)? {
+            return Ok(s.key);
+        }
+    }
+    Err(no_session(c.board()?, named_k))
 }
 
 /// What a link to a session or a todo names (`codealong://session/<key>`, `kind` its `session`
@@ -104,34 +158,6 @@ pub(super) fn session_in(k: &str) -> Result<&str> {
         bail!("Give a session key.");
     }
     Ok(named)
-}
-
-/// The key of the session `k` names on `board`: its key or id, or the start of only one's, as
-/// they are or in a link to it (`session_in`).
-fn session_named(board: &Board, k: &str) -> Result<String> {
-    let k = session_in(k)?;
-    let hits = named(all_sessions(board).into_iter().map(|(s, _)| s), k);
-    match hits.len() {
-        1 => Ok(hits[0].key.clone()),
-        0 => Err(no_session(board, k)),
-        n => bail!("{n} sessions start with {k}; give more of the id."),
-    }
-}
-
-/// `session_named`, and where `board` has none that `k` names, the one among your other Macs'
-/// sessions (`elsewhere`) that it names: by its key there (`@<short>:…`), its id or their start.
-/// One here goes first, so a start that names several here never names one there instead.
-fn session_named_anywhere(board: &Board, elsewhere: &[Lane], k: &str) -> Result<String> {
-    let k = session_in(k)?;
-    if !named(all_sessions(board).into_iter().map(|(s, _)| s), k).is_empty() {
-        return session_named(board, k);
-    }
-    let there = named(all_in(elsewhere).into_iter().map(|(s, _)| s), k);
-    match there.len() {
-        0 => Err(no_session(board, k)),
-        1 => Ok(there[0].key.clone()),
-        n => bail!("{n} sessions on your other machines start with {k}; give more of the id."),
-    }
 }
 
 /// The sessions `k` names among `all`: the one whose key or id it is, else those whose id or key
@@ -171,7 +197,7 @@ mod tests {
         let here = Board { lanes: vec![lane("/work/atlas", vec![with_id("claude:claude:abc123", "abc123")])], ..Board::default() };
         let visiting = Session { visitor: Some("@a1b2c3d4e5:/work/home".into()), ..with_id("@a1b2c3d4e5:claude:claude:vvv222", "vvv222") };
         let there = vec![lane("@a1b2c3d4e5:/work/kestrel", vec![with_id("@a1b2c3d4e5:claude:claude:abd999", "abd999"), with_id("@a1b2c3d4e5:codex:codex:fff111", "fff111"), visiting])];
-        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(here), from_app: false, started: false, said: false, me: Some((None, None)), elsewhere: Some(there), veiled: None };
+        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(here), from_app: false, started: false, said: false, me: Some((None, None)), elsewhere: Some(there), veiled: None, mock_ask: None };
         assert_eq!(resolve_any_session(&mut c, "@a1b2c3d4e5:claude:claude:abd999").unwrap(), "@a1b2c3d4e5:claude:claude:abd999");
         assert_eq!(resolve_any_session(&mut c, "fff1").unwrap(), "@a1b2c3d4e5:codex:codex:fff111");
         // One here goes first: a start that names this Mac's never names another's instead.
@@ -212,7 +238,7 @@ mod tests {
     #[test]
     fn a_lookup_tells_the_app_still_reading_from_no_such_session() {
         let listed = Board { lanes: vec![lane("/work/atlas", vec![crate::fixtures::session("claude:claude:abc123")])], ..Board::default() };
-        let client = |board: Board| Client { app: None, verbose: false, cfg: None, board: Some(board), from_app: false, started: false, said: false, me: Some((None, None)), elsewhere: None, veiled: None };
+        let client = |board: Board| Client { app: None, verbose: false, cfg: None, board: Some(board), from_app: false, started: false, said: false, me: Some((None, None)), elsewhere: None, veiled: None, mock_ask: None };
         let mut c = client(listed.clone());
         assert_eq!(resolve_session(&mut c, "claude:claude:abc").unwrap(), "claude:claude:abc123");
         assert_eq!(resolve_session(&mut c, "claude:claude:nope").unwrap_err().to_string(), "There's no session claude:claude:nope. `codealong sessions` lists them.");

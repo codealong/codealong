@@ -965,6 +965,11 @@ fn connection_on(stream: UnixStream, mut answer: impl FnMut(serde_json::Result<R
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn handle_request_for_tests(ctx: &Ctx, req: Request) -> Reply {
+    handle_request(ctx, Ok(req))
+}
+
 fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
     let (engine, peers) = (&ctx.engine, &ctx.peers);
     let req = match req {
@@ -1089,8 +1094,8 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                         }
                     }
                 } else if name == codealong_peer::api::SESSION_ARCHIVE && !was_archived && params.get("archived").and_then(Value::as_bool) != Some(false) {
-                    let title = engine.read(|b| b.session(&key).map(|(_, s)| s.title.clone())).unwrap_or_default();
-                    let by = from.as_deref().and_then(|k| engine.read(|b| b.session(k).map(|(_, s)| s.title.clone())));
+                    let title = engine.find_session(&key).map(|(_, s)| s.title).unwrap_or_default();
+                    let by = from.as_deref().and_then(|k| engine.find_session(k).map(|(_, s)| s.title));
                     let message = crate::agentdone::archive_toast_message(by.as_deref(), true, std::slice::from_ref(&title));
                     crate::views::emit("agent-done", &serde_json::json!({ "key": key, "keys": [&key], "title": title, "message": message }));
                 }
