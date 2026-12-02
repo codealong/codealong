@@ -584,6 +584,9 @@ pub(super) fn own_worktree_after(engine: &Handle, cfg: &config::Config, s: &crat
 /// goes: it's marked seen and archived there, and the rest is left as it is. For one that isn't
 /// running, that's all Done would have done.
 pub(super) fn done_anyway(engine: &Handle, peers: &Peers, device: &str, own: &str, why: &str) -> Result<Value, String> {
+    if !why.contains(UNKNOWN) && !why.starts_with(crate::peers::REMOTE_CONTROL_OFF) {
+        return Err(why.to_string());
+    }
     let ask_for = |name: &str, params: Value| ask(peers, find(name).expect("what any linked device may ask is in the table"), device, params);
     ask_for(api::MARK_SEEN, to_value(params::Keys { keys: vec![own.to_string()] })?)?;
     ask_for(api::SESSION_ARCHIVE, to_value(params::Archive { key: own.to_string(), archived: true })?)?;

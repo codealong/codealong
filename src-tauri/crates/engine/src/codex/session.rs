@@ -142,6 +142,8 @@ pub fn codex_session(account: &AccountCfg, th: &ThreadInfo, name: Option<&str>, 
             mode: th.mode.clone(),
             context: th.context.map(|(used, window)| ContextUse { used, window: window.or_else(|| th.model.as_deref().and_then(crate::prices::context_window)) }),
             cut_off,
+            turn_open: th.turn_open && cut_off.is_none(),
+            turn_started_at: th.turn_started_at,
             // `codex resume` goes on in the same rollout, which still says `exec`: someone is at it
             // while a terminal has it, and it's headless again once that ends, as Claude's is.
             headless: th.exec && terminal.is_none(),

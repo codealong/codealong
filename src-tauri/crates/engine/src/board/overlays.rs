@@ -277,11 +277,12 @@ pub struct HostedStatus<'a> {
 
 /// Lays a hosted ACP worker's live state (`acp.rs::overlay`) onto its session's status.
 pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
-    // Clear a harness-inferred `s.cut_off` (e.g. open Codex rollout) only for a turn that paused
-    // on a permission/form or was cancelled, preserving any later untracked cut-off.
+    // Clear a harness-inferred `s.cut_off` (e.g. open Codex rollout) only for a turn started at or
+    // before the pause/cancel boundary (`turn_at <= at`), preserving any later turn's cut-off.
+    let turn_at = s.turn_started_at.unwrap_or(s.last_prompt_at).max(s.last_prompt_at);
     let stale_cut = !s.live
         && h.cut_off_at.is_none()
-        && h.not_cut_off_at.is_some_and(|at| s.last_prompt_at <= at + h.cut_off_prompt_ms)
+        && h.not_cut_off_at.is_some_and(|at| turn_at <= at)
         && s.cut_off.take().is_some();
     if let Some((asked_at, label)) = h.permission {
         s.status = Status::Needs;
@@ -318,6 +319,7 @@ pub fn apply_hosted_status(s: &mut Session, h: HostedStatus<'_>) {
         s.status = if ended > h.seen_at { Status::Unread } else { Status::Idle };
         s.status_since = Some(ended);
         s.stalled_since = None;
+        s.turn_open = false;
     }
 }
 

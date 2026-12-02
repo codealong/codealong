@@ -552,6 +552,14 @@ pub struct Session {
     /// mostly in.
     #[serde(skip)]
     pub color: Option<String>,
+    /// Whether the harness's own record or process currently has an open turn (even when `status`
+    /// is shown as `Status::Needs` for an ACP form or a Codex `asks_aside` question).
+    #[serde(skip)]
+    pub turn_open: bool,
+    /// When the harness's latest turn started (e.g. Codex `task_started`), which advances even
+    /// when `last_prompt_at` does not (`codex/rollout.rs`).
+    #[serde(skip)]
+    pub turn_started_at: Option<i64>,
     /// A small picture beside its title, to tell it apart and remember it by (emblems.rs, when
     /// `[emblems]` is on). None until it has one, and from Macs before 2026-10-27, whose emblems
     /// were icons on colors.
@@ -914,6 +922,8 @@ impl Session {
             listening: false,
             artifacts: Vec::new(),
             color: None,
+            turn_open: false,
+            turn_started_at: None,
             emblem: None,
             peers: Vec::new(),
         }

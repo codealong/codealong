@@ -420,12 +420,15 @@ fn ending_for(
     hosted_waits: impl Fn(&str) -> bool,
     hosted_running: impl Fn(&str) -> bool,
 ) -> Result<Ending, String> {
-    if !s.live {
+    // A hosted session claimed by `acp::send` before `session/load` / `session/resume` finishes
+    // isn't `live` yet (`acp::overlay`), but its pending prompt must still be stopped before archive.
+    let pickup_running = s.hosted && hosted_running(&s.key);
+    if !s.live && !pickup_running {
         return Ok(Ending::Nothing(None));
     }
-    let hosted = matches!(s.runs(), Runs::Hosted);
+    let hosted = matches!(s.runs(), Runs::Hosted) || pickup_running;
     let waits = hosted && hosted_waits(&s.key);
-    let active_hosted_turn = hosted && hosted_running(&s.key);
+    let active_hosted_turn = hosted && (hosted_running(&s.key) || (s.live && s.turn_open && !s.left_running()));
     if !stop {
         // What its turn left running is said first: working or not (one whose reply asks you
         // something Needs you while its agents run), it ends with the session.
@@ -442,6 +445,7 @@ fn ending_for(
         }
     }
     Ok(match s.runs() {
+        Runs::Nowhere if pickup_running => Ending::Turn,
         Runs::Nowhere => Ending::Nothing(None),
         Runs::Hosted if s.status == Status::Working || waits || active_hosted_turn => Ending::Turn,
         Runs::Hosted if hosted_closable(&s.key, s.harness) => Ending::Hosted,
@@ -486,12 +490,12 @@ fn exits_its_own_way(s: &Session) -> bool {
         && !crate::send::waits_on_you(s)
 }
 
-/// Waits until the engine's board shows `key`'s turn is no longer running (`harness::turn_running`)
-/// — covering autonomous turns (e.g. Claude woken by a background command) where `acp::cancel`
-/// has no in-flight `session/prompt` RPC to await — so Mark as done does not archive before the
-/// harness writes its interrupt line.
+/// Waits until the engine's board shows `key`'s turn is no longer running (`harness::turn_running`
+/// or an open harness turn behind `Status::Needs`, e.g. an autonomous Claude turn waiting on an
+/// ACP form or a steered Codex turn with an async question) so Mark as done does not archive
+/// before the harness writes its interrupt line.
 pub fn wait_turn_stopped(engine: &crate::engine::Handle, key: &str, timeout: std::time::Duration) -> anyhow::Result<()> {
-    let running = || engine.read(|b| b.session(key).is_some_and(|(_, s)| crate::harness::turn_running(s)));
+    let running = || engine.read(|b| b.session(key).is_some_and(|(_, s)| crate::harness::turn_running(s) || (s.live && s.turn_open && !s.left_running())));
     let until = std::time::Instant::now() + timeout;
     while running() {
         if std::time::Instant::now() >= until {
@@ -996,7 +1000,9 @@ mod tests {
     }
 
     /// `wait_turn_stopped` keeps Mark as done pending (and errors on timeout) while the harness
-    /// still reports an autonomous turn busy, and succeeds once it stops.
+    /// still reports an autonomous turn busy — including when `status` is `Needs` with no
+    /// `stalled_since` because an ACP form was pending (`turn_open == true`) — and succeeds once
+    /// the interrupt lands on the board.
     #[test]
     fn wait_turn_stopped_errors_while_busy_and_succeeds_once_idle() {
         let busy = session("auto", 1, Status::Working, 0);
@@ -1008,6 +1014,91 @@ mod tests {
         let idle = Session { status: Status::Idle, ..busy };
         let handle_idle = crate::engine::Handle::over(board(vec![idle]));
         wait_turn_stopped(&handle_idle, &key, std::time::Duration::from_millis(80)).unwrap();
+
+        // Autonomous Claude turn waiting on an ACP form (`h.running == false`): `status` is `Needs`
+        // with `stalled_since == None`, while `claude_session` recorded `turn_open == true`.
+        let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let make = move |reg_status: &str, with_form: bool| {
+            let reg = crate::claude::RegistryEntry { pid: 1, session_id: "auto-form".into(), cwd: "/work".into(), started_at: Some(1_000), status: reg_status.into(), status_updated_at: Some(2_000), ..Default::default() };
+            let mut s = crate::claude::session::claude_session(&account, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet::default()).unwrap();
+            s.hosted = true;
+            if with_form {
+                s.status = Status::Needs;
+                s.stalled_since = None;
+                s.excerpt = Some(crate::board::asks_you("Consolidate"));
+            }
+            s
+        };
+        let pre_cancel = make("busy", true);
+        assert_eq!((pre_cancel.status, pre_cancel.stalled_since, pre_cancel.turn_open), (Status::Needs, None, true));
+        let fkey = pre_cancel.key.clone();
+        let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = interrupted.clone();
+        let (refreshing, _) = crate::engine::Handle::for_tests_refreshing(board(vec![pre_cancel]), move || {
+            let s = if flag.load(std::sync::atomic::Ordering::SeqCst) { make("idle", false) } else { make("busy", false) };
+            board(vec![s])
+        });
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done_flag = finished.clone();
+        let wait_handle = refreshing.clone();
+        let wait_key = fkey.clone();
+        let waiter = std::thread::spawn(move || {
+            wait_turn_stopped(&wait_handle, &wait_key, std::time::Duration::from_secs(5)).unwrap();
+            done_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        // Still waiting while pre-cancel board has `Needs` + `turn_open == true`, and after a
+        // refresh where the adapter has not yet recorded the interrupt.
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        assert!(!finished.load(std::sync::atomic::Ordering::SeqCst), "archiving must wait before interrupt lands");
+        refreshing.hosted_changed();
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        assert!(!finished.load(std::sync::atomic::Ordering::SeqCst), "archiving must wait while harness is still busy");
+        // Adapter finishes recording the interrupt -> board updates to idle -> waiter returns.
+        interrupted.store(true, std::sync::atomic::Ordering::SeqCst);
+        refreshing.hosted_changed();
+        waiter.join().unwrap();
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// A hosted Codex session whose steered turn (`startedNewTurn`, `h.running == false`) asked an
+    /// async `asks_aside` question still has `turn_open == true` in its rollout, so Mark as done
+    /// warns on `stop: false` and stops the turn on `stop: true`; once the rollout turn completes
+    /// with the same unanswered question, Mark as done archives on the first press.
+    #[test]
+    fn done_checks_codex_rollout_open_turn_behind_async_question() {
+        let account = crate::config::AccountCfg { name: "codex".into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let aside = crate::codex::Aside { id: "call_1".into(), at: 2_000, questions: vec![crate::harness::Question { header: None, question: "Which color?".into(), options: vec![], multi_select: false, form: None }] };
+        let build = |turn_open: bool| {
+            let th = crate::codex::ThreadInfo { id: "c-steer".into(), cwd: "/work".into(), last_ts: 2_500, turn_open, turn_started_at: Some(1_500), asked_aside: Some(aside.clone()), ..Default::default() };
+            let mut s = crate::codex::session::codex_session(&account, &th, None, None, Some(true), false, 0, 3_000, None);
+            s.hosted = true;
+            s.live = true;
+            s
+        };
+        let open = build(true);
+        assert_eq!((open.status, open.turn_open), (Status::Needs, true));
+        let b_open = board(vec![open.clone()]);
+        assert!(ending_for(&b_open, &open, false, |_, _| false, |_| false, |_| false).is_err(), "open steered rollout warns before stopping");
+        assert_eq!(ending_for(&b_open, &open, true, |_, _| false, |_| false, |_| false), Ok(Ending::Turn), "open steered rollout stops turn on stop: true");
+
+        let done_turn = build(false);
+        assert_eq!((done_turn.status, done_turn.turn_open), (Status::Needs, false));
+        let b_done = board(vec![done_turn.clone()]);
+        assert_eq!(ending_for(&b_done, &done_turn, false, |_, _| false, |_| false, |_| false), Ok(Ending::Nothing(None)), "completed rollout with same question archives on first press");
+        assert_eq!(ending_for(&b_done, &done_turn, false, |_, _| true, |_| false, |_| false), Ok(Ending::Hosted));
+    }
+
+    /// A hosted session claimed by `acp::send` before `session/resume` finishes isn't `live` yet,
+    /// so `ending_for` must still check the hosted running claim instead of returning `Nothing`.
+    #[test]
+    fn done_stops_hosted_session_claimed_during_pickup() {
+        let mut s = session("pickup", 1, Status::Working, 0);
+        s.hosted = true;
+        s.live = false;
+        let b = board(vec![s.clone()]);
+        assert!(ending_for(&b, &s, false, |_, _| false, |_| false, |_| true).is_err());
+        assert_eq!(ending_for(&b, &s, true, |_, _| false, |_| false, |_| true), Ok(Ending::Turn));
+        assert_eq!(ending_for(&b, &s, false, |_, _| false, |_| false, |_| false), Ok(Ending::Nothing(None)));
     }
 
     /// An exit typed into a process of this test's own, now, with a lock that's there.

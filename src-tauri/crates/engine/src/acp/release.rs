@@ -364,8 +364,8 @@ mod tests {
     fn unremember_removes_only_matching_entry_and_leaves_unreadable_files_alone() {
         let dir = store::test_dir("acp-unremember");
         let path = dir.join("hosted.json");
-        let a = Remembered { harness: Harness::Claude, account: "claude".into(), id: "s1".into(), cwd: "/w".into(), turn: None, paused_turn: None };
-        let b = Remembered { harness: Harness::Claude, account: "claude".into(), id: "s2".into(), cwd: "/w".into(), turn: None, paused_turn: None };
+        let a = Remembered::new(Harness::Claude, "claude".into(), "s1".into(), "/w".into());
+        let b = Remembered::new(Harness::Claude, "claude".into(), "s2".into(), "/w".into());
         remember_in(&path, a.clone()).unwrap();
         remember_in(&path, b.clone()).unwrap();
 
