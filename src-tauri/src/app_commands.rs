@@ -1222,6 +1222,12 @@ pub(crate) struct AppCmdMeta {
     pub args: Vec<(&'static str, String, bool)>,
     pub raw_bytes: bool,
     pub result: String,
+    /// Normalized Rust wire argument types (`(name, rust_type)`) captured from `manifest()` so
+    /// the parity test catches argument type and optionality drift against `#[tauri::command]`.
+    pub rust_args: Vec<(&'static str, String)>,
+    /// Normalized Rust return type captured from `manifest()` so the parity test catches return
+    /// type drift against `#[tauri::command]`.
+    pub rust_result: String,
 }
 
 /// Mirrors `tauri::Position`'s serde wire format for `popup_menu`'s `at` parameter.
@@ -1231,6 +1237,79 @@ pub(crate) struct AppCmdMeta {
 enum MenuPosition {
     Logical { x: f64, y: f64 },
     Physical { x: i32, y: i32 },
+}
+
+/// Compile-time check that `tauri::ResourceId` remains `u32` (as `manifest()` declares for
+/// `popup_menu`'s `rid` parameter).
+#[cfg(test)]
+const _: fn(tauri::ResourceId) -> u32 = |id| id;
+
+/// Strips Rust comments and whitespace from a type expression, and rewrites Tauri wire-only types
+/// (`tauri::ResourceId`, `tauri::Position`) to their manifest TS-backed equivalents (`u32`,
+/// `MenuPosition`) on exact type-path boundaries.
+#[cfg(test)]
+fn normalize_rust_type(raw: &str) -> String {
+    let compact: String = strip_rust_comments(raw).chars().filter(|c| !c.is_whitespace()).collect();
+    replace_type_path(&replace_type_path(&compact, "tauri::ResourceId", "u32"), "tauri::Position", "MenuPosition")
+}
+
+#[cfg(test)]
+fn strip_rust_comments(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut depth = 1usize;
+            while i + 1 < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(' ');
+        } else {
+            let ch = src[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+fn replace_type_path(compact: &str, needle: &str, replacement: &str) -> String {
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b':';
+    let bytes = compact.as_bytes();
+    let mut out = String::with_capacity(compact.len());
+    let mut i = 0;
+    while i < compact.len() {
+        if compact[i..].starts_with(needle) {
+            let before_ok = i == 0 || !is_ident(bytes[i - 1]);
+            let after = i + needle.len();
+            let after_ok = after == bytes.len() || !is_ident(bytes[after]);
+            if before_ok && after_ok {
+                out.push_str(replacement);
+                i = after;
+                continue;
+            }
+        }
+        let ch = compact[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1263,15 +1342,20 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         ($name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty) => {{
             #[allow(unused_mut)]
             let mut args = Vec::new();
+            #[allow(unused_mut)]
+            let mut rust_args = Vec::new();
             $(
                 let (ty, opt) = ts_type::<$ty>(cfg, v);
                 args.push((stringify!($arg), ty, opt));
+                rust_args.push((stringify!($arg), normalize_rust_type(stringify!($ty))));
             )*
             AppCmdMeta {
                 name: stringify!($name),
                 args,
                 raw_bytes: false,
                 result: ts_return::<$ret>(cfg, v),
+                rust_args,
+                rust_result: normalize_rust_type(stringify!($ret)),
             }
         }};
     }
@@ -1282,6 +1366,8 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
                 args: Vec::new(),
                 raw_bytes: true,
                 result: ts_return::<$ret>(cfg, v),
+                rust_args: Vec::new(),
+                rust_result: normalize_rust_type(stringify!($ret)),
             }
         }};
     }
@@ -1394,19 +1480,78 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    /// Parses every `#[tauri::command]` signature in `app_commands.rs` to hold `manifest()`
-    /// 1-to-1 with the actual function names and wire parameter lists.
-    fn parse_command_sigs(src: &str) -> Vec<(String, Vec<String>, bool)> {
-        let src = src.split("#[cfg(test)]").next().unwrap_or(src);
+    #[derive(Debug, PartialEq, Eq)]
+    struct ParsedSig {
+        name: String,
+        wire_args: Vec<(String, String)>,
+        raw_bytes: bool,
+        result: String,
+    }
+
+    /// Splits a comma-separated list at depth 0 across `<>`, `()`, and `[]`.
+    fn split_top_level(s: &str) -> Vec<String> {
         let mut out = Vec::new();
-        let bytes = src.as_bytes();
+        let mut cur = String::new();
+        let mut depth = 0usize;
+        for ch in s.chars() {
+            match ch {
+                '<' | '(' | '[' => {
+                    depth += 1;
+                    cur.push(ch);
+                }
+                '>' | ')' | ']' => {
+                    depth = depth.saturating_sub(1);
+                    cur.push(ch);
+                }
+                ',' if depth == 0 => {
+                    if !cur.trim().is_empty() {
+                        out.push(cur.trim().to_string());
+                    }
+                    cur.clear();
+                }
+                _ => cur.push(ch),
+            }
+        }
+        if !cur.trim().is_empty() {
+            out.push(cur.trim().to_string());
+        }
+        out
+    }
+
+    /// Extracts the normalized wire return type from a function's `-> ...` clause (between `)`
+    /// and `{` / `where`), unwrapping `Result<T, E>` to `T` and treating an omitted return as `()`.
+    fn unwrap_command_return(clause: &str) -> String {
+        let trimmed = clause.trim();
+        let Some(rest) = trimmed.strip_prefix("->") else {
+            return "()".to_string();
+        };
+        let norm = normalize_rust_type(rest);
+        let inner = norm
+            .strip_prefix("Result<")
+            .or_else(|| norm.strip_prefix("std::result::Result<"))
+            .and_then(|s| s.strip_suffix('>'));
+        if let Some(args) = inner {
+            if let Some(ok_ty) = split_top_level(args).into_iter().next() {
+                return normalize_rust_type(&ok_ty);
+            }
+        }
+        norm
+    }
+
+    /// Parses every `#[tauri::command]` signature in `app_commands.rs` (name, wire argument names
+    /// and normalized Rust types, raw-bytes flag, and unwrapped Rust return type) so `manifest()`
+    /// stays 1-to-1 with the actual handlers.
+    fn parse_command_sigs(src: &str) -> Vec<ParsedSig> {
+        let body = strip_rust_comments(src.split("#[cfg(test)]").next().unwrap_or(src));
+        let bytes = body.as_bytes();
+        let mut out = Vec::new();
         let mut i = 0;
-        while let Some(pos) = src[i..].find("#[tauri::command") {
+        while let Some(pos) = body[i..].find("#[tauri::command") {
             let start = i + pos;
-            let Some(fn_rel) = src[start..].find("fn ") else { break };
+            let Some(fn_rel) = body[start..].find("fn ") else { break };
             let fn_pos = start + fn_rel + 3;
-            let Some(paren_rel) = src[fn_pos..].find('(') else { break };
-            let name = src[fn_pos..fn_pos + paren_rel].trim().to_string();
+            let Some(paren_rel) = body[fn_pos..].find('(') else { break };
+            let name = body[fn_pos..fn_pos + paren_rel].trim().to_string();
             let params_start = fn_pos + paren_rel + 1;
             let mut depth = 1usize;
             let mut j = params_start;
@@ -1418,68 +1563,135 @@ mod tests {
                 }
                 j += 1;
             }
-            let params_str = &src[params_start..j - 1];
-            let mut wire = Vec::new();
-            let mut raw = false;
-            let mut cur = String::new();
-            let mut angle = 0usize;
-            let mut parts = Vec::new();
-            for ch in params_str.chars() {
-                match ch {
-                    '<' | '(' | '[' => { angle += 1; cur.push(ch); }
-                    '>' | ')' | ']' => { angle = angle.saturating_sub(1); cur.push(ch); }
-                    ',' if angle == 0 => {
-                        if !cur.trim().is_empty() { parts.push(cur.trim().to_string()); }
-                        cur.clear();
-                    }
-                    _ => cur.push(ch),
-                }
-            }
-            if !cur.trim().is_empty() { parts.push(cur.trim().to_string()); }
-            for part in parts {
+            let params_str = &body[params_start..j - 1];
+            let mut wire_args = Vec::new();
+            let mut raw_bytes = false;
+            for part in split_top_level(params_str) {
                 if let Some((pname, pty)) = part.split_once(':') {
-                    let pty = pty.trim();
-                    if pty.starts_with("tauri::ipc::Request<") {
-                        raw = true;
+                    let pty_norm = normalize_rust_type(pty);
+                    if pty_norm.starts_with("tauri::ipc::Request<") {
+                        raw_bytes = true;
                         continue;
                     }
                     if ["tauri::AppHandle", "tauri::Window", "tauri::WebviewWindow", "tauri::Webview", "State<"]
                         .iter()
-                        .any(|inj| pty.starts_with(inj))
+                        .any(|inj| pty_norm.starts_with(inj))
                     {
                         continue;
                     }
-                    wire.push(pname.trim().to_string());
+                    let clean_name = pname.trim().strip_prefix("mut ").unwrap_or(pname.trim()).trim().to_string();
+                    wire_args.push((clean_name, pty_norm));
                 }
             }
-            out.push((name, wire, raw));
-            i = j;
+            let Some(brace_rel) = body[j..].find('{') else { break };
+            let ret_slice = &body[j..j + brace_rel];
+            let ret_before_where = ret_slice.split("where").next().unwrap_or(ret_slice);
+            let result = unwrap_command_return(ret_before_where);
+            out.push(ParsedSig { name, wire_args, raw_bytes, result });
+            i = j + brace_rel;
         }
         out
     }
 
-    #[test]
-    fn manifest_matches_every_app_command_and_its_wire_args() {
+    fn check_manifest_parity(items: &[AppCmdMeta], src: &str) -> Result<(), String> {
+        let parsed = parse_command_sigs(src);
+        if parsed.len() != items.len() {
+            return Err(format!("parsed #[tauri::command] count ({}) differs from manifest() ({})", parsed.len(), items.len()));
+        }
+        for (item, sig) in items.iter().zip(parsed.iter()) {
+            if item.name != sig.name {
+                return Err(format!("command order/name mismatch: manifest has {}, signature has {}", item.name, sig.name));
+            }
+            if item.raw_bytes != sig.raw_bytes {
+                return Err(format!("{}: raw_bytes flag mismatch (manifest {}, signature {})", sig.name, item.raw_bytes, sig.raw_bytes));
+            }
+            let manifest_args: Vec<(&str, &str)> = item.rust_args.iter().map(|(a, t)| (*a, t.as_str())).collect();
+            let sig_args: Vec<(&str, &str)> = sig.wire_args.iter().map(|(a, t)| (a.as_str(), t.as_str())).collect();
+            if manifest_args != sig_args {
+                return Err(format!("{}: wire args/types differ from #[tauri::command] signature (manifest {:?}, signature {:?})", sig.name, manifest_args, sig_args));
+            }
+            for ((arg_name, _, is_opt), (_, rust_ty)) in item.args.iter().zip(item.rust_args.iter()) {
+                let expect_opt = rust_ty.starts_with("Option<");
+                if *is_opt != expect_opt {
+                    return Err(format!("{}: optionality mismatch for `{arg_name}` (ts optional={is_opt}, rust type={rust_ty})", sig.name));
+                }
+            }
+            if item.rust_result != sig.result {
+                return Err(format!("{}: return type differs from #[tauri::command] signature (manifest {}, signature {})", sig.name, item.rust_result, sig.result));
+            }
+        }
+        Ok(())
+    }
+
+    fn build_manifest() -> Vec<AppCmdMeta> {
         let cfg = ts_rs::Config::new().with_large_int("number");
         struct Noop;
         impl ts_rs::TypeVisitor for Noop {
             fn visit<T: ts_rs::TS + 'static + ?Sized>(&mut self) {}
         }
         let mut noop = Noop;
-        let items = manifest(&cfg, &mut noop);
+        manifest(&cfg, &mut noop)
+    }
+
+    #[test]
+    fn manifest_matches_every_app_command_and_its_wire_args() {
+        let items = build_manifest();
         let manifest_names: Vec<&str> = items.iter().map(|m| m.name).collect();
         assert_eq!(manifest_names, APP_COMMANDS, "manifest() must list the exact same commands as APP_COMMANDS");
         let unique: BTreeSet<&str> = manifest_names.iter().copied().collect();
         assert_eq!(unique.len(), manifest_names.len(), "duplicate command in APP_COMMANDS");
+        check_manifest_parity(&items, include_str!("app_commands.rs")).unwrap();
+    }
 
-        let parsed = parse_command_sigs(include_str!("app_commands.rs"));
-        assert_eq!(parsed.len(), items.len(), "parsed #[tauri::command] count differs from manifest()");
-        for (item, (name, wire_args, raw)) in items.iter().zip(parsed.iter()) {
-            assert_eq!(item.name, name.as_str(), "command order/name mismatch");
-            assert_eq!(item.raw_bytes, *raw, "{name}: raw_bytes flag mismatch");
-            let manifest_args: Vec<&str> = item.args.iter().map(|(a, _, _)| *a).collect();
-            let expected_args: Vec<&str> = wire_args.iter().map(String::as_str).collect();
-            assert_eq!(manifest_args, expected_args, "{name}: wire args differ from #[tauri::command] signature");
-        }
+    #[test]
+    fn manifest_parity_rejects_arg_optionality_and_return_type_drift() {
+        let items = build_manifest();
+        let src = include_str!("app_commands.rs");
+        let drift = |from: &str, to: &str| {
+            assert!(src.contains(from), "fixture snippet not found in app_commands.rs: {from}");
+            check_manifest_parity(&items, &src.replacen(from, to, 1)).unwrap_err()
+        };
+
+        // Return Ok-type drift with identical command and arg names.
+        let err = drift(
+            "fn link_code_qr(code: String) -> Result<String, String>",
+            "fn link_code_qr(code: String) -> Result<u32, String>",
+        );
+        assert!(err.contains("link_code_qr") && err.contains("return type"), "{err}");
+
+        // Unit vs non-unit return type drift.
+        let err = drift(
+            "fn window_keys(window: tauri::WebviewWindow) -> bool",
+            "fn window_keys(window: tauri::WebviewWindow)",
+        );
+        assert!(err.contains("window_keys") && err.contains("return type"), "{err}");
+
+        // Return optionality drift inside Result<...>.
+        let err = drift(
+            "-> Result<Option<SessionAt>, String>",
+            "-> Result<SessionAt, String>",
+        );
+        assert!(err.contains("session_at") && err.contains("return type"), "{err}");
+
+        // Argument type drift with identical parameter name.
+        let err = drift(
+            "fn fit_bar(app: tauri::AppHandle, width: f64, height: f64)",
+            "fn fit_bar(app: tauri::AppHandle, width: u32, height: f64)",
+        );
+        assert!(err.contains("fit_bar") && err.contains("width"), "{err}");
+
+        // Argument optionality drift with identical parameter name.
+        let err = drift(
+            "project: String, another: Option<bool>",
+            "project: String, another: bool",
+        );
+        assert!(err.contains("open_project_window") && err.contains("another"), "{err}");
+
+        // Tauri wire-mapped argument optionality drift (`Option<tauri::Position>` -> `tauri::Position`).
+        let err = drift(
+            "rid: tauri::ResourceId, at: Option<tauri::Position>",
+            "rid: tauri::ResourceId, at: tauri::Position",
+        );
+        assert!(err.contains("popup_menu") && err.contains("at"), "{err}");
     }
 }

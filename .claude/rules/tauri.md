@@ -1,6 +1,7 @@
 ---
 paths:
   - "src-tauri/src/lib.rs"
+  - "src-tauri/src/app_commands.rs"
   - "src-tauri/src/front.rs"
   - "src-tauri/crates/sys/src/procs.rs"
   - "src-tauri/capabilities/**"
@@ -13,7 +14,7 @@ What the app as a whole relies on in Tauri and macOS, apart from its floating wi
 (`windows.md`): commands and the main thread, events and which windows hear them, menus, the
 menu bar item, global shortcuts, quitting, the process table, and the links macOS opens with
 it. From the Tauri 2.11 and tao 0.35 sources, and checks on this Mac, moved from `windows.md`;
-read it before changing a command, an event or a menu in `lib.rs`. A bare file name is under
+read it before changing a command (`app_commands.rs`), an event or a menu in `lib.rs`. A bare file name is under
 `src-tauri/src/`.
 
 - A click in a non-activating panel leaves the app inactive, so the bar asks macOS to bring the
@@ -39,7 +40,7 @@ read it before changing a command, an event or a menu in `lib.rs`. A bare file n
   (`MenuImage`, `menuItems`), `editors.rs` (`ICON_PX`, `menus_take_the_icons_as_pages_send_them`).
 - `show()` orders a window front without activating the app; `set_focus()` activates it.
   Commands without `async` run on the main thread; one marked `async` that can wait on something
-  slow goes through `lib.rs` (`blocking`, which says why; tauri-macros 2.6), and errors go to a
+  slow goes through `app_commands.rs` (`blocking`, which says why; tauri-macros 2.6), and errors go to a
   window as `util::words`.
 - Transparent windows need `macOSPrivateApi` in tauri.conf.json and the `macos-private-api`
   feature. `data-tauri-drag-region="deep"` drags from anywhere inside except controls.
@@ -60,7 +61,7 @@ read it before changing a command, an event or a menu in `lib.rs`. A bare file n
   = `{carbonKeyCode, carbonModifiers}` (ChatGPT in `com.openai.chat`), macOS in
   `com.apple.symbolichotkeys`, which lists only the ones changed from their defaults.
 - Tauri's `plugin:menu|popup` (2.11.6, the same in 2.12.0) keeps the page's resource table
-  locked while a menu is up, which hung the app: `lib.rs` (`popup_menu`).
+  locked while a menu is up, which hung the app: `app_commands.rs` (`popup_menu`).
 - A right-click's native menu (muda's `popUpMenuPositioningItem`) runs its loop while the button
   is still down, and the loop takes its release: WebKit then takes that button as held, so the
   next press of the left comes to the page as a `pointermove` naming button 0 (the Pointer Events'
