@@ -130,6 +130,9 @@ export interface ArchivedSessionsState {
   loadMore: () => void;
   hydrated: readonly SessionItem[];
   byKey: ReadonlyMap<string, SessionItem>;
+  /** Adds or updates a freshly fetched archived entry (e.g. from `useMainReveal`) in `hydrated`
+   *  immediately so the panel shows it on the same render without waiting for the `neededKeys` effect. */
+  seed: (entry: ArchivedEntry) => void;
 }
 
 /** On-demand cursor-paginated archived session loader for the main window. */
@@ -239,6 +242,11 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
       .catch(() => {});
   }, [serverHas, neededSig, archivedRev]);
 
+  const seed = useCallback((entry: ArchivedEntry) => {
+    const item = entryToItem(entry);
+    setHydrated((prev) => (prev.some((r) => r.session.key === item.session.key) ? prev.map((r) => (r.session.key === item.session.key ? item : r)) : [...prev, item]));
+  }, []);
+
   const byKey = useMemo(() => {
     const m = new Map<string, SessionItem>();
     for (const r of hydrated) m.set(r.session.key, r);
@@ -255,6 +263,7 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
     loadMore,
     hydrated,
     byKey,
+    seed,
   };
 }
 

@@ -20,6 +20,9 @@ export interface SelectionHas {
   /** Every listed active session in Sessions, including those in folded sections: folding the
    *  section holding the selected session keeps it in the panel until another row is picked. */
   activeSessions?: readonly SessionItem[];
+  /** The selected archived session hydrated on demand when Archived is open, even if it sits past
+   *  the currently loaded pages of `visible` (useArchivedSessions.ts). */
+  archivedSelected?: SessionItem;
   /** In Sessions, the worktree selected by its id, whether the list has its heading or not. */
   chosenLane: LaneItem | undefined;
   /** When landing on a non-session Kanban history stop with nothing saved yet, prefer a non-agent
@@ -47,6 +50,7 @@ export function selectedRow(view: View, selectedKey: string | null, visible: rea
         ? has.prRows.find((r) => r.key === selectedKey)
         : (visible.find((r) => r.kind === 'agent' && r.session.key === selectedSessionKey) ??
           has.activeSessions?.find((r) => r.key === selectedKey || r.session.key === selectedSessionKey) ??
+          has.archivedSelected ??
           has.held ??
           has.chosenLane ??
           visible.find((r) => r.kind !== 'pr' && r.kind !== 'todo' && r.lane.id === selectedLaneId))) ??

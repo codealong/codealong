@@ -111,6 +111,11 @@ describe('useArchivedSessions', () => {
     act(() => setBoardExt(makeBoard({ rev: 3, lanes: [], archivedCounts: { Northwind: 5 }, archivedRev: 3 })));
     await settle();
     expect(engine.sent('archived_sessions')).toHaveLength(2);
+
+    // seed() populates byKey immediately without waiting for another IPC round-trip.
+    act(() => state!.seed(entries[1]));
+    expect(state!.byKey.get(entries[1].session.key)?.session.key).toBe(entries[1].session.key);
+    expect(engine.sent('archived_sessions')).toHaveLength(2);
   });
 
   it('useQuickArchived requests limit 0 when Archived is unchecked and merges entries when checked', async () => {

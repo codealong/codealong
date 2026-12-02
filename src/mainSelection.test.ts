@@ -54,6 +54,15 @@ describe('the row selected', () => {
     expect(selected('sessions', row.kestrel.key, [row.atlas], { activeSessions: [row.kestrel, row.atlas] })).toBe(row.kestrel.key);
   });
 
+  it('keeps a hydrated archived session selected even when it sits past the loaded archived pages', () => {
+    const old = fx.session({ key: 'claude:northwind:archived-old', archived: true });
+    const archivedRow = sessionItemOf({ lane: app, session: old });
+    expect(selected('sessions', archivedRow.key, [row.atlas], { archivedSelected: archivedRow })).toBe(archivedRow.key);
+    // Once unarchived and back in visible, the live visible row wins.
+    const liveAgain = sessionItemOf({ lane: docs, session: { ...old, archived: false } });
+    expect(selected('sessions', archivedRow.key, [row.atlas, liveAgain], { archivedSelected: archivedRow })).toBe(liveAgain.key);
+  });
+
   it('holds a session you’re moving in Sessions until its copy takes its place', () => {
     expect(selected('sessions', row.kestrel.key, [row.atlas], { held: row.kestrel })).toBe(row.kestrel.key);
   });
