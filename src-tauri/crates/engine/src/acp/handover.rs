@@ -45,6 +45,8 @@ struct HandedSession {
     prompt_id: Option<u64>,
     since: i64,
     #[serde(default)]
+    last_update_at: i64,
+    #[serde(default)]
     note_seq: i64,
     permissions: Vec<Permission>,
     queue: Vec<String>,
@@ -236,6 +238,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     running: h.running,
                     prompt_id: h.prompt_id,
                     since: h.since,
+                    last_update_at: h.last_update_at,
                     note_seq: h.note_seq,
                     permissions: h.permissions.clone(),
                     queue: h.queue.clone(),
@@ -361,6 +364,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 turn: Some(turn.clone()),
                                 prompt_id: Some(req_id),
                                 since: s.since,
+                                last_update_at: s.last_update_at.max(s.since),
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
                                 queue: s.queue,
@@ -403,6 +407,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 turn: None,
                                 prompt_id: None,
                                 since: s.since,
+                                last_update_at: s.since,
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: Vec::new(),
                                 queue: Vec::new(),
@@ -440,6 +445,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             turn: None,
                             prompt_id: None,
                             since: s.since,
+                            last_update_at: s.last_update_at.max(s.since),
                             note_seq: s.note_seq.max(s.since),
                             permissions: s.permissions,
                             queue: s.queue,
@@ -816,5 +822,91 @@ cat >/dev/null
         crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).unwrap();
         crate::os::pty::reap(pid);
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+    }
+
+    /// An orphaned `session/prompt` carried across a server hand-over (including from an older
+    /// server build that omitted `last_update_at`) closes once the new server observes Claude's
+    /// live registry reporting `idle` past the grace window, clearing `hosted.json`'s open turn.
+    #[cfg(unix)]
+    #[test]
+    fn orphaned_prompt_closes_after_handover_once_harness_is_idle() {
+        super::super::init(|_| {});
+        let dir = crate::store::test_dir("acp-handover-reconcile");
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-acp-handover-reconcile";
+        let key = format!("claude:{account}:s-stuck");
+        super::super::remember_in(&hosted_path, super::super::Remembered::new(Harness::Claude, account.into(), "s-stuck".into(), "/w".into())).unwrap();
+        let script = r#"
+stuck_id=""
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"session/prompt"'*) stuck_id="$id" ;;
+    *'"method":"session/cancel"'*)
+      if [ -n "$stuck_id" ]; then
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}\n' "$stuck_id"
+        stuck_id=""
+      fi
+      ;;
+  esac
+done
+"#;
+        let ag = fake_adapter(account, script);
+        let pid = ag.client.pid();
+        let turn = {
+            let mut st = state();
+            let mut h = Hosted { account: account.into(), id: "s-stuck".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() };
+            let turn = super::super::begin(&mut h);
+            st.sessions.insert(key.clone(), h);
+            turn
+        };
+        super::super::run_turn(ag.clone(), key.clone(), "nudge during autonomous turn".into(), turn);
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some())));
+        let began = state().sessions[&key].since;
+
+        let mut handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        // Simulate an older server build that did not serialize `last_update_at`.
+        handed[0].sessions[0].last_update_at = 0;
+        let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
+        let json = serde_json::to_vec(&handed).unwrap();
+        let mut restored: Vec<Handed> = serde_json::from_slice(&json).unwrap();
+        restored[0].stdin_fd = stdin_fd;
+        restored[0].stdout_fd = stdout_fd;
+        restored[0].sessions[0].remembered_file = Some(hosted_path.clone());
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(restored), 1);
+        assert_eq!(state().sessions[&key].last_update_at, began, "missing last_update_at must fall back to since");
+
+        let ended_at = began + 10_000;
+        let now = ended_at + super::super::HARNESS_IDLE_GRACE_MS + 1_000;
+        let mut idle = crate::model::Session {
+            harness: Harness::Claude,
+            account: account.into(),
+            id: "s-stuck".into(),
+            live: true,
+            status: crate::model::Status::Unread,
+            turn_open: false,
+            status_since: Some(ended_at),
+            last_activity: ended_at,
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_with(&mut idle, 0, now, super::super::HARNESS_IDLE_GRACE_MS, Duration::from_millis(500));
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| !h.running)), "handed-over orphaned prompt did not close");
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert_eq!((h.since, h.error.as_deref(), h.cut_off), (ended_at, None, None));
+        }
+        let disk: Vec<super::super::Remembered> = crate::store::read_or_default(&hosted_path);
+        assert_eq!(disk[0].turn, None, "hosted.json open turn must be cleared after handover reconciliation");
+
+        state().sessions.remove(&key);
+        let ag = state().agents.remove(account);
+        drop(ag);
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
