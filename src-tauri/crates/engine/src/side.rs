@@ -189,6 +189,9 @@ struct State {
     /// PIDs of one-shot background helpers (`run_recipe_once`) currently running, so `runs(pid)`
     /// keeps their harness processes off the board and out of permission hooks.
     oneshot_pids: std::collections::HashSet<u32>,
+    /// Copies the server's previous build started that still ran as this one began
+    /// (`side-copies.json`, `init`).
+    inherited: Vec<Running>,
     next: u64,
 }
 
@@ -243,6 +246,7 @@ pub fn init(notify: impl Fn(Side) + Send + Sync + 'static, changed: impl Fn() + 
         return;
     }
     let _ = CHANGED.set(Box::new(changed));
+    state().inherited = still_running(&store::read_or_default::<Vec<Running>>(&copies_path()), crate::procs::proc_start_ms);
     KEEPS.store(true, Ordering::Relaxed);
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(60));
@@ -319,12 +323,50 @@ pub fn get(key: &str) -> Option<Side> {
     state().open.get(key).map(|o| o.side.clone()).filter(|s| !s.turns.is_empty())
 }
 
-/// Whether `pid` is a copy's process, a closed one's still answering too. Claude Code lists a
-/// copy among an account's live sessions while it runs, and Codealong's own permission hook hears
-/// from it: neither is a session.
+/// Whether `pid` is a copy's process, a closed one's still answering too, or one the server's
+/// previous build started. Claude Code lists a copy among an account's live sessions while it
+/// runs, and Codealong's own permission hook hears from it: neither is a session.
 pub fn runs(pid: u32) -> bool {
     let st = state();
-    st.oneshot_pids.contains(&pid) || st.open.values().chain(&st.closing).any(|o| o.proc.as_ref().is_some_and(|p| p.pid == pid))
+    st.oneshot_pids.contains(&pid) || st.open.values().chain(&st.closing).any(|o| o.proc.as_ref().is_some_and(|p| p.pid == pid)) || is_running(&st.inherited, pid, crate::procs::proc_start_ms)
+}
+
+/// A copy goes on with its turn when the server that started it becomes a new build (serve.rs
+/// `hand_over`), which doesn't take it over: Claude Code's ran on for over half a minute with its
+/// input and output closed, still listed among the account's live sessions (2.1.334,
+/// 2026-12-02), and the new build knew nothing of it. So each copy's process is written down as
+/// it starts (`note_running`), by its start time too, which a later process given the same pid
+/// doesn't share, and the next build reads the ones still running (`init`).
+const COPIES_WHAT: &str = "the processes of the side conversations' copies";
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+struct Running {
+    pid: u32,
+    started: i64,
+}
+
+fn copies_path() -> PathBuf {
+    crate::config::support_dir().join("side-copies.json")
+}
+
+/// The ones of `all` still running, by `start_of` (a process's start time).
+fn still_running(all: &[Running], start_of: impl Fn(u32) -> Option<i64>) -> Vec<Running> {
+    all.iter().copied().filter(|r| start_of(r.pid) == Some(r.started)).collect()
+}
+
+/// Whether `pid` is one of `all`, still running.
+fn is_running(all: &[Running], pid: u32, start_of: impl Fn(u32) -> Option<i64>) -> bool {
+    all.iter().any(|r| r.pid == pid && start_of(pid) == Some(r.started))
+}
+
+/// Writes down copy process `pid` in `path`, letting go of the ones that have ended.
+fn note_running(path: &Path, pid: u32) {
+    let Some(started) = crate::procs::proc_start_ms(pid) else { return };
+    let _ = store::noted(path, store::change(path, COPIES_WHAT, |all: &mut Vec<Running>| {
+        *all = still_running(all, crate::procs::proc_start_ms);
+        all.push(Running { pid, started });
+        true
+    }));
 }
 
 /// The id of the copy of session `key` that runs with `secret` (`SIDE_VAR`): its open side
@@ -966,6 +1008,10 @@ fn spawn(key: &str, id: u64, recipe: Recipe, cwd: &Path) -> Result<Proc> {
         rpc::Heard::Closed(said) => stopped(&of, id, said.last().map(String::as_str).unwrap_or("")),
     })
     .with_context(failed)?;
+    // Only the server has a build after it; a check from the command line doesn't.
+    if keeps() {
+        note_running(&copies_path(), client.pid());
+    }
     let out = writer(client.link());
     let mut proc = Proc { id, pid: client.pid(), client, dialect: recipe.dialect, out, secret };
     let lines = proc.dialect.open();
@@ -1217,6 +1263,9 @@ pub fn run_recipe_once(mut recipe: Recipe, cwd: &Path, prompt: &str, timeout: Du
     let pid = client.pid();
     state().oneshot_pids.insert(pid);
     let _pid_guard = OneshotPid(pid);
+    if keeps() {
+        note_running(&copies_path(), pid);
+    }
     let link = client.link();
     let send_batch = |batch: &[Value]| -> Result<()> {
         for l in batch {
@@ -1949,6 +1998,29 @@ mod tests {
         assert_eq!(answer, "You asked: check this");
         assert_eq!(tools, vec!["looking".to_string()]);
         assert!(state().oneshot_pids.is_empty(), "pid guard clears after run");
+    }
+
+    /// A copy the server's previous build started runs on once it has become this one: this one
+    /// knows it from what the last wrote down, by its pid and start time, until it ends.
+    #[test]
+    fn a_copy_the_last_build_started_is_known_until_it_ends() {
+        let path = crate::store::test_dir("side-copies").join("side-copies.json");
+        let mut copy = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = copy.id();
+        note_running(&path, pid);
+        let inherited = still_running(&store::read_or_default::<Vec<Running>>(&path), crate::procs::proc_start_ms);
+        assert!(is_running(&inherited, pid, crate::procs::proc_start_ms));
+        assert!(!is_running(&inherited, pid, |_| Some(1)), "a later process given its pid isn't it");
+        // What keeps it out of the account's live sessions and the permission hook.
+        state().inherited.extend(inherited.iter().copied());
+        assert!(runs(pid));
+        copy.kill().unwrap();
+        copy.wait().unwrap();
+        assert!(!runs(pid), "it has ended");
+        state().inherited.retain(|r| r.pid != pid);
+        note_running(&path, std::process::id());
+        let saved: Vec<Running> = store::read_or_default(&path);
+        assert_eq!(saved.iter().map(|r| r.pid).collect::<Vec<_>>(), [std::process::id()], "the one that ended is let go");
     }
 
     #[test]

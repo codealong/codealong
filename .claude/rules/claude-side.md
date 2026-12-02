@@ -33,8 +33,12 @@ before changing `side.rs` or `claude/side.rs`. Paths are under `src-tauri/src/`.
   would hand a `-p` run's prompts to whoever runs it; side.rs doesn't use it yet. The recorded
   system prompt is sent by `--system-prompt-snapshot`, on by default. While it runs the copy has
   a messaging socket and a derived name in the registry, and its `SessionStart` (matcher `fork`)
-  hooks run too. Claude Code's own `/fork [prompt]` ("Copy this conversation into a new
-  background session and keep working here"), `/branch` and `/btw` aren't in such a run's
+  hooks run too. Its input and output closed partway through a turn, as a server becoming a new
+  build closes them (serve.rs `hand_over`), it runs on: a headless run on Haiku asked for a long
+  story was still running 36 seconds later, its registry entry there for most of that (2.1.334,
+  2026-12-02). So `side::runs` knows a copy the server's previous build started too
+  (`side-copies.json`, side.rs `note_running`). Claude Code's own `/fork [prompt]` ("Copy this
+  conversation into a new background session and keep working here"), `/branch` and `/btw` aren't in such a run's
   commands: a `/fork` sent to the copy as a follow-up is answered at once, with no call to the
   model, "/fork isn't available in this environment.", and nothing is started (2.1.314, Haiku,
   2026-10-30). So `/fork` in a side conversation's box is Codealong's, forking the session told
