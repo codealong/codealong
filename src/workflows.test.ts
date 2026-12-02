@@ -46,3 +46,37 @@ test('checks.yml uses the headless engine without GTK, WebKitGTK, or placeholder
   expect(checks).not.toMatch(/libwebkit2gtk|libgtk-3|libayatana-appindicator/);
   expect(checks).not.toMatch(/dist\/index\.html/);
 });
+
+// Extract a top-level job block (`  <id>:` under `jobs:`) from a workflow file.
+function jobBlock(text: string, id: string): string {
+  const lines = text.split('\n');
+  const start = lines.findIndex((line) => line === `  ${id}:`);
+  if (start === -1) return '';
+  let end = start + 1;
+  while (end < lines.length && !(lines[end].trim() && indentOf(lines[end]) <= 2)) end++;
+  return lines.slice(start, end).join('\n');
+}
+
+// Engine jobs (especially macOS, whose hosted runner pool is capacity-constrained) wait for the
+// ~1-minute `ui` check so failing typecheck/lint/convention runs evict from the merge queue fast
+// without occupying engine runners, while still running when `ui` is skipped (e.g. cache warms).
+test('ci.yml gates engine jobs on ui passing or being skipped', () => {
+  const ci = workflows.find((w) => w.name === 'ci.yml')?.text ?? '';
+  for (const job of ['linux', 'macos']) {
+    const block = jobBlock(ci, job);
+    expect(block).toMatch(/^\s+needs: \[plan, ui\]$/m);
+    expect(block).toMatch(/needs\.ui\.result == 'success' \|\| needs\.ui\.result == 'skipped'/);
+    expect(block).toMatch(/!cancelled\(\)/);
+  }
+});
+
+// GitHub Actions has no merge_group `destroyed` trigger, so superseded merge-queue runs would keep
+// consuming macOS runners unless `plan` cancels older runs no longer in `mergeQueue`.
+test('ci.yml plan cancels superseded merge-queue runs with job-scoped actions: write', () => {
+  const ci = workflows.find((w) => w.name === 'ci.yml')?.text ?? '';
+  expect(ci).toMatch(/^permissions:\n  contents: read\n  actions: read$/m);
+  const plan = jobBlock(ci, 'plan');
+  expect(plan).toMatch(/^\s+actions: write$/m);
+  expect(plan).toMatch(/Cancel superseded merge-queue runs/);
+  expect(plan).toMatch(/actions\/runs\/\$id\/cancel/);
+});

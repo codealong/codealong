@@ -65,6 +65,9 @@ jobs:
     name: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
     outputs:
       ui: ${{ steps.plan.outputs.ui }}
       engine: ${{ steps.plan.outputs.engine }}
@@ -72,6 +75,56 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       said: ${{ steps.plan.outputs.said }}
     steps:
+      - name: Cancel superseded merge-queue runs
+        if: github.event_name == 'merge_group' || (github.event_name == 'push' && github.actor == 'github-merge-queue[bot]')
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          NAME: ${{ github.event.repository.name }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          # GitHub Actions has no merge_group `destroyed` trigger, so when a merge group is
+          # rebuilt or evicted its old workflow runs keep occupying macOS runners. Cancel any
+          # older in-progress or queued merge_group run of ci.yml whose head_sha is no longer
+          # an active mergeQueue entry. Never fail the plan if the API call fails.
+          active="$(gh api graphql -F owner="$OWNER" -F name="$NAME" -f query='
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) {
+                mergeQueue(branch: "main") {
+                  entries(first: 20) {
+                    nodes { headCommit { oid } }
+                  }
+                }
+              }
+            }' --jq '.data.repository.mergeQueue.entries.nodes[].headCommit.oid // empty' 2>/dev/null)" || exit 0
+          # On merge_group, only cancel once GraphQL reflects this run's own head_sha so a
+          # stale read can never cancel live entries.
+          if [ "$EVENT" = merge_group ] && ! printf '%s\n' "$active" | grep -qxF "$HEAD_SHA"; then
+            echo "Current head $HEAD_SHA not yet visible in mergeQueue; skipping stale-run sweep."
+            exit 0
+          fi
+          now="$(date -u +%s)"
+          for status in in_progress queued; do
+            runs="$(gh api "repos/$OWNER/$NAME/actions/workflows/ci.yml/runs?event=merge_group&status=$status&per_page=50" \
+              --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.created_at) \(.head_branch)"' 2>/dev/null)" || continue
+            while read -r id sha created_at branch; do
+              [ -n "$id" ] || continue
+              [ "$id" -lt "$RUN_ID" ] 2>/dev/null || continue
+              [ "$sha" != "$HEAD_SHA" ] || continue
+              if [ "$EVENT" != merge_group ]; then
+                created="$(date -u -d "$created_at" +%s 2>/dev/null || echo "$now")"
+                [ $((now - created)) -ge 30 ] || continue
+              fi
+              if printf '%s\n' "$active" | grep -qxF "$sha"; then
+                continue
+              fi
+              echo "Cancelling superseded merge_group run $id ($branch @ ${sha:0:8})."
+              gh api -X POST "repos/$OWNER/$NAME/actions/runs/$id/cancel" >/dev/null 2>&1 || true
+            done <<< "$runs"
+          done
       - uses: actions/checkout@v7
       - id: plan
         # bash as GitHub runs it when it's named: a planner that fails fails this step, where
@@ -186,10 +239,12 @@ jobs:
 
   # The engine on Linux, which no Mac can build (GTK's system libraries are Linux's): it catches
   # code only macOS uses, a test that needed a harness's command line, a default that's macOS's.
+  # Waits on `ui` (~1 min) so a failing typecheck, lint or unit/convention test fails fast
+  # instead of holding engine runners and blocking the merge queue.
   linux:
     name: engine (Linux)
-    needs: plan
-    if: needs.plan.outputs.linux == 'true'
+    needs: [plan, ui]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.linux == 'true' && (needs.ui.result == 'success' || needs.ui.result == 'skipped') }}
     continue-on-error: ${{ needs.plan.outputs.engine != 'true' }}
     concurrency:
       # Warm-only pushes serialize one per platform (keeping only the latest waiting) so rapid
@@ -252,10 +307,11 @@ jobs:
           fi
 
   # The engine on macOS, where most of what it does is: the same macOS as the app is built on.
+  # Waits on `ui` so failing UI/convention checks never consume scarce macOS runner slots.
   macos:
     name: engine (macOS)
-    needs: plan
-    if: needs.plan.outputs.macos == 'true'
+    needs: [plan, ui]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.macos == 'true' && (needs.ui.result == 'success' || needs.ui.result == 'skipped') }}
     continue-on-error: ${{ needs.plan.outputs.engine != 'true' }}
     concurrency:
       group: ${{ needs.plan.outputs.engine != 'true' && 'ci-warm-macos' || format('ci-macos-{0}-{1}', github.event_name, github.run_id) }}
