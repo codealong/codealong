@@ -438,13 +438,19 @@ impl Agent {
 }
 
 /// Extracts `agentCapabilities` from an `initialize` answer and records synthetic flags carried
-/// with them across server hand-overs (`STEERS`, `FOLDED_PROMPT_CAP`).
+/// with them across server hand-overs (`STEERS`, `FOLDED_PROMPT_CAP`). Any incoming
+/// `FOLDED_PROMPT_CAP` key from the adapter is overwritten/removed from the computed identity check.
 fn init_caps(init: &Value, managed: bool) -> Value {
     let mut caps = init.get("agentCapabilities").cloned().unwrap_or(Value::Null);
     let steers = init.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true);
     let folded_prompt = managed
         && init.pointer("/agentInfo/name").and_then(Value::as_str) == Some(FOLDED_PROMPT_AGENT_NAME)
         && init.pointer("/agentInfo/version").and_then(Value::as_str) == Some(FOLDED_PROMPT_AGENT_VERSION);
+    if !folded_prompt {
+        if let Some(c) = caps.as_object_mut() {
+            c.remove(FOLDED_PROMPT_CAP);
+        }
+    }
     if steers || folded_prompt {
         if !caps.is_object() {
             caps = json!({});
@@ -1707,37 +1713,49 @@ pub fn stream(key: &str) -> Option<Stream> {
 /// so queued follow-up prompts stay in `h.queue` until any slow `cancel()` cleanup finishes.
 fn settle_ended_turn(ag: Arc<Agent>, key: String, id: String, req_id: u64, ended_at: i64) {
     let claim = ReconcileState { prompt_id: req_id, ended_at, sent: false };
-    struct ReconcileGuard { key: String, claim: ReconcileState, sent: bool }
+    let committed = ReconcileState { sent: true, ..claim };
+    struct ReconcileGuard { key: String, clear_if: ReconcileState, keep: bool }
     impl Drop for ReconcileGuard {
         fn drop(&mut self) {
             set(&self.key, |h| {
                 h.cancelling = h.cancelling.saturating_sub(1);
-                if !self.sent && h.reconciling == Some(self.claim) {
+                if !self.keep && h.reconciling == Some(self.clear_if) {
                     h.reconciling = None;
                 }
             });
         }
     }
-    let mut guard = ReconcileGuard { key: key.clone(), claim, sent: false };
+    let mut guard = ReconcileGuard { key: key.clone(), clear_if: claim, keep: false };
     let key_err = key.clone();
     let spawned = std::thread::Builder::new().name("acp-reconcile".into()).spawn(move || {
+        // Commit `sent = true` inside `notify_if`'s writer-locked predicate BEFORE the bytes reach
+        // the adapter, so an immediate cleanup update or prompt settlement on the reader thread
+        // always observes `sent == true`. Roll back on write failure.
         let sent = ag.client.notify_if("session/cancel", json!({ "sessionId": id }), || {
-            !HANDING_OVER.load(Ordering::SeqCst)
-                && ag.client.is_pending(req_id)
-                && state().sessions.get(&key).is_some_and(|h| {
-                    h.running && h.prompt_id == Some(req_id) && h.permissions.is_empty() && h.reconciling == Some(claim)
-                })
+            if HANDING_OVER.load(Ordering::SeqCst) || !ag.client.is_pending(req_id) {
+                return false;
+            }
+            let mut st = state();
+            let Some(h) = st.sessions.get_mut(&key) else { return false };
+            let ok = h.running
+                && h.prompt_id == Some(req_id)
+                && h.permissions.is_empty()
+                && !h.turn.as_ref().is_some_and(Claim::is_cancelled)
+                && h.reconciling == Some(claim);
+            if ok {
+                h.reconciling = Some(committed);
+            }
+            ok
         });
-        if matches!(sent, Ok(true)) {
-            guard.sent = true;
-            // Latch `sent = true` before `guard` drops `h.cancelling` so `on_update` during cancel
-            // cleanup and any subsequent server hand-over never emit a second `session/cancel`.
-            set(&key, |h| {
-                if h.reconciling == Some(claim) {
-                    h.reconciling = Some(ReconcileState { sent: true, ..claim });
-                }
-            });
-            eprintln!("codealong: closing hosted turn for {key} (harness idle since {ended_at}, adapter didn't answer prompt {req_id})");
+        match sent {
+            Ok(true) => {
+                guard.keep = true;
+                eprintln!("codealong: closing hosted turn for {key} (harness idle since {ended_at}, adapter didn't answer prompt {req_id})");
+            }
+            Err(_) => {
+                guard.clear_if = committed;
+            }
+            Ok(false) => {}
         }
         drop(guard);
     });
@@ -1764,7 +1782,14 @@ fn overlay_with(s: &mut Session, seen_at: i64, now: i64, grace_ms: i64) {
         let st = state();
         let Some(h) = st.sessions.get(&s.key) else { return };
         let alive = h.loaded && alive(&st, &h.account);
-        let candidate = (alive && h.running && !h.deleting && h.loading == 0 && h.cancelling == 0 && h.permissions.is_empty() && !HANDING_OVER.load(Ordering::SeqCst))
+        let candidate = (alive
+            && h.running
+            && !h.deleting
+            && h.loading == 0
+            && h.cancelling == 0
+            && h.permissions.is_empty()
+            && !h.turn.as_ref().is_some_and(Claim::is_cancelled)
+            && !HANDING_OVER.load(Ordering::SeqCst))
             .then(|| {
                 let ag = st.agents.get(&h.account)?;
                 if !ag.needs_folded_prompt_recovery() {
@@ -1802,6 +1827,7 @@ fn overlay_with(s: &mut Session, seen_at: i64, now: i64, grace_ms: i64) {
                 && h.loading == 0
                 && h.cancelling == 0
                 && h.permissions.is_empty()
+                && !h.turn.as_ref().is_some_and(Claim::is_cancelled)
                 && !HANDING_OVER.load(Ordering::SeqCst)
                 && h.prompt_id == Some(req_id)
                 && h.prompt_sent_at == Some(sent_at)
@@ -5336,10 +5362,10 @@ done
             assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
         }
 
-        // Verify scoping helper for managed 0.81.2 vs mismatched `agentInfo`.
+        // Verify scoping helper for managed 0.81.2 vs mismatched/spoofed `agentInfo`.
         assert!(ag.needs_folded_prompt_recovery());
-        assert_eq!(init_caps(&json!({ "agentInfo": { "name": FOLDED_PROMPT_AGENT_NAME, "version": "0.114.0" } }), true).get(FOLDED_PROMPT_CAP), None);
-        assert_eq!(init_caps(&claude_0812_init(), false).get(FOLDED_PROMPT_CAP), None);
+        assert_eq!(init_caps(&json!({ "agentInfo": { "name": FOLDED_PROMPT_AGENT_NAME, "version": "0.114.0" }, "agentCapabilities": { FOLDED_PROMPT_CAP: true } }), true).get(FOLDED_PROMPT_CAP), None);
+        assert_eq!(init_caps(&json!({ "agentInfo": { "name": FOLDED_PROMPT_AGENT_NAME, "version": FOLDED_PROMPT_AGENT_VERSION }, "agentCapabilities": { FOLDED_PROMPT_CAP: true } }), false).get(FOLDED_PROMPT_CAP), None);
 
         // Recent ACP streaming update resets the grace window and must hold off reconciliation.
         state().sessions.get_mut(&key).unwrap().last_update_at = now - 1_000;
@@ -5405,6 +5431,9 @@ done
         let cancel_seen = dir.join("cancel-seen");
         let release_cancel = dir.join("release-cancel");
         let results_path = dir.join("results");
+        struct TouchOnDrop(PathBuf);
+        impl Drop for TouchOnDrop { fn drop(&mut self) { let _ = std::fs::write(&self.0, b"unwind"); } }
+        let _release_on_unwind = TouchOnDrop(release_cancel.clone());
         let script = format!(
             r#"
 q="{qfile}"
@@ -5714,6 +5743,22 @@ done
         let cancels: Vec<_> = seen.iter().filter(|l| l.contains(r#""method":"session/cancel""#)).collect();
         assert_eq!(prompts.len(), 2, "both prompts must have run: {prompts:?}");
         assert!(cancels.is_empty(), "inferred-idle must not send session/cancel for an active, switching, or newly started turn: {cancels:?}");
+
+        // 4. An explicitly cancelled turn (`Claim::is_cancelled`) that is still settling past the
+        // idle grace window must NOT trigger a second `session/cancel` from inferred-idle recovery.
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            let cancelled = Claim::already_cancelled();
+            h.running = true;
+            h.turn = Some(cancelled);
+            h.prompt_id = Some(999);
+            h.prompt_sent_at = Some(sent_at);
+            h.last_update_at = sent_at;
+        }
+        let mut s_cancelled = idle_sess();
+        overlay_with(&mut s_cancelled, 0, ended_at + HARNESS_IDLE_GRACE_MS + 60_000, HARNESS_IDLE_GRACE_MS);
+        assert!(state().sessions[&key].reconciling.is_none() && state().sessions[&key].cancelling == 0);
 
         state().sessions.remove(&key);
         state().agents.remove(account);
