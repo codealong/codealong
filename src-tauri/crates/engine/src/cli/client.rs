@@ -529,13 +529,13 @@ impl Client {
     /// every word: the app's index, or one built from the files now.
     pub(super) fn search_text(&mut self, words: &[String]) -> HashMap<String, String> {
         let from_app = match self.app.is_some() {
-            true => self.call_server_typed::<search::Found>("search_text", serde_json::json!({ "words": words })).ok(),
+            true => self.call_server_typed::<search::Found>("search_text", serde_json::json!({ "words": words, "limit": search::CLI_LIMIT })).ok(),
             false => None,
         };
         let found = from_app.unwrap_or_else(|| {
             // Without settings there are no accounts' records to look through: only titles match.
             let cfg = self.cfg().cloned().unwrap_or_default();
-            search::find_now(search::Scope { accounts: cfg.accounts, days: cfg.search.days }, words, 1000)
+            search::find_now(search::Scope { accounts: cfg.accounts, days: cfg.search.days }, words, search::CLI_LIMIT)
         });
         found.hits.into_iter().map(|h| (h.key, h.snippet)).collect()
     }
@@ -814,5 +814,38 @@ mod tests {
             let (arch_s, _) = c.archived_by_key("claude:claude-work:secret-arch").unwrap().expect("archived entry found");
             assert_eq!(arch_s.excerpt.as_deref(), None, "archived protected session veiled");
         }
+    }
+
+    #[test]
+    fn cli_search_text_over_server_preserves_1000_hit_limit() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-cli-search-limit-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["cli::client::tests::cli_search_text_over_server_preserves_1000_hit_limit", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+
+        let now = now_ms();
+        let total = search::CLI_LIMIT + 50;
+        search::seed_for_tests((0..total).map(|i| (format!("claude:test:s{i:04}"), now - (i as i64) * 1_000, format!("beryl transcript entry {i}"))));
+
+        let mut c = Client::over_server_with(engine::Handle::over(Board::default()), None, false);
+        let hits = c.search_text(&["beryl".into()]);
+        assert_eq!(hits.len(), search::CLI_LIMIT);
+        assert!(hits.contains_key("claude:test:s0250"), "CLI search over server must retain matches ranked past 200");
+        assert!(hits.contains_key("claude:test:s0999"), "CLI search over server must retain matches up to 1,000");
+
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 }

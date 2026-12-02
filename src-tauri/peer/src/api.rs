@@ -649,6 +649,9 @@ pub mod params {
     #[serde(default)]
     pub struct Search {
         pub words: Vec<String>,
+        /// Most sessions to return; omitted uses the quick panel's default (200).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub limit: Option<u32>,
     }
 
     /// `route`: where `text` goes among `project`'s worktrees (empty for all of them).
@@ -1715,7 +1718,9 @@ mod tests {
         // A question asked as one is read names it, which a device of a build before leaves alone.
         assert_eq!(v(&params::Side { key: String::new(), text: "And then?".into(), from: Some("7-1".into()), seen: false }), json!({ "text": "And then?", "from": "7-1" }));
         assert_eq!(v(&params::SideForget { key: key(), id: "7-1".into() }), json!({ "key": "claude:claude:abc", "id": "7-1" }));
-        assert_eq!(v(&params::Search { words: vec!["webhook".into()] }), json!({ "words": ["webhook"] }));
+        assert_eq!(v(&params::Search { words: vec!["webhook".into()], limit: None }), json!({ "words": ["webhook"] }));
+        assert_eq!(v(&params::Search { words: vec!["webhook".into()], limit: Some(1000) }), json!({ "words": ["webhook"], "limit": 1000 }));
+        assert_eq!(serde_json::from_value::<params::Search>(json!({ "words": ["webhook"] })).unwrap(), params::Search { words: vec!["webhook".into()], limit: None });
         assert_eq!(v(&params::Route { project: "All projects".into(), text: "fix it".into() }), json!({ "project": "All projects", "text": "fix it" }));
         let spec = StartSpec { lane_id: "/r/app".into(), account: "claude".into(), place: Place::Terminal, prompt: String::new(), model: None, effort: None, worktree: false, todos: vec![], from: None, helper: false, report: false };
         assert_eq!(v(&params::Start { spec }), json!({ "spec": { "laneId": "/r/app", "account": "claude", "place": "terminal", "prompt": "", "model": null, "effort": null, "worktree": false, "todos": [] } }));

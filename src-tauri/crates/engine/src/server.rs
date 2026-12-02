@@ -1051,7 +1051,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             Ok(at) => Reply::ok(at),
             Err(e) => Reply::err(e),
         },
-        Request::Search { words } => match crate::calls::call(ctx, "search_text", serde_json::json!({ "words": words })) {
+        Request::Search { words } => match crate::calls::call(ctx, "search_text", serde_json::json!({ "words": words, "limit": crate::search::CLI_LIMIT })) {
             Some(answer) => answered(answer),
             None => Reply::err(format!("{UNKNOWN_REQUEST}: no call search_text")),
         },
@@ -1942,7 +1942,7 @@ mod tests {
         let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
 
         let legacy_search = handle_request(&ctx, Ok(Request::Search { words: vec![] }));
-        let call_search = handle_request(&ctx, Ok(Request::call("search_text", serde_json::json!({ "words": [] }))));
+        let call_search = handle_request(&ctx, Ok(Request::call("search_text", serde_json::json!({ "words": [], "limit": crate::search::CLI_LIMIT }))));
         assert!(legacy_search.ok && call_search.ok);
         assert_eq!(legacy_search.result, call_search.result);
 
@@ -1950,5 +1950,59 @@ mod tests {
         let call_devices = handle_request(&ctx, Ok(Request::call("devices", serde_json::json!({}))));
         assert!(legacy_elsewhere.ok && call_devices.ok);
         assert_eq!(legacy_elsewhere.result, call_devices.result.and_then(|mut v| v.get_mut("lanes").map(Value::take)));
+    }
+
+    #[test]
+    fn legacy_search_keeps_1000_hit_cap_while_default_search_text_stays_200() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-server-search-limit-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["server::tests::legacy_search_keeps_1000_hit_cap_while_default_search_text_stays_200", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+
+        let now = crate::util::now_ms();
+        let total = crate::search::CLI_LIMIT + 50;
+        crate::search::seed_for_tests((0..total).map(|i| (format!("claude:test:s{i:04}"), now - (i as i64) * 1_000, format!("quartz transcript entry {i}"))));
+
+        let dir = crate::fixtures::scratch("server-search-limit");
+        let hooks = crate::peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
+        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
+
+        // Quick-panel call (omitted limit) stays capped at 200.
+        let quick_reply = handle_request(&ctx, Ok(Request::call("search_text", serde_json::json!({ "words": ["quartz"] }))));
+        assert!(quick_reply.ok, "{quick_reply:?}");
+        let quick: crate::search::Found = serde_json::from_value(quick_reply.result.unwrap()).unwrap();
+        assert_eq!(quick.hits.len(), crate::search::TYPED_LIMIT);
+        assert!(!quick.hits.iter().any(|h| h.key == "claude:test:s0250"));
+
+        // Legacy Request::Search keeps the 1,000-hit cap and matches `search_text` with CLI_LIMIT.
+        let legacy_reply = handle_request(&ctx, Ok(Request::Search { words: vec!["quartz".into()] }));
+        let cli_reply = handle_request(&ctx, Ok(Request::call("search_text", serde_json::json!({ "words": ["quartz"], "limit": crate::search::CLI_LIMIT }))));
+        assert!(legacy_reply.ok && cli_reply.ok);
+        assert_eq!(legacy_reply.result, cli_reply.result);
+        let legacy: crate::search::Found = serde_json::from_value(legacy_reply.result.unwrap()).unwrap();
+        assert_eq!(legacy.hits.len(), crate::search::CLI_LIMIT);
+        assert!(legacy.hits.iter().any(|h| h.key == "claude:test:s0250"), "older hit past 200 must survive");
+        assert!(legacy.hits.iter().any(|h| h.key == "claude:test:s0999"), "1,000th hit must survive");
+
+        // Explicit custom limit is respected.
+        let custom_reply = handle_request(&ctx, Ok(Request::call("search_text", serde_json::json!({ "words": ["quartz"], "limit": 250 }))));
+        assert!(custom_reply.ok);
+        let custom: crate::search::Found = serde_json::from_value(custom_reply.result.unwrap()).unwrap();
+        assert_eq!(custom.hits.len(), 250);
+
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 }

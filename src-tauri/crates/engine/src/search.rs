@@ -367,16 +367,38 @@ fn words_in(text: &str, ac: &aho_corasick::AhoCorasick) -> u32 {
 const RELATED_LINES: usize = 2;
 const TELLING_SHARE: usize = 20;
 
-/// What a window or another device finds for the words it typed: tidied (`tidy`), at most 200
-/// sessions, and timed in the perf log.
-pub fn typed(words: &[String]) -> Found {
+/// Default hit cap for quick-panel and cross-device searches.
+pub const TYPED_LIMIT: usize = 200;
+
+/// Hit cap for CLI `sessions` and legacy socket `Request::Search` queries, which apply
+/// `--project`/`--account`/`--archived` filters after transcript hits return.
+pub const CLI_LIMIT: usize = 1000;
+
+/// What a window, the CLI, or another device finds for the words it typed: tidied (`tidy`),
+/// at most `limit` sessions (`TYPED_LIMIT` when omitted), and timed in the perf log.
+pub fn typed(words: &[String], limit: Option<usize>) -> Found {
     let words = tidy(words);
     let t = Instant::now();
-    let found = find(&words, 200);
+    let found = find(&words, limit.unwrap_or(TYPED_LIMIT));
     if crate::perf::enabled() {
         crate::perf::log(&format!("search: {} words, {} sessions in {} ms", words.len(), found.hits.len(), t.elapsed().as_millis()));
     }
     found
+}
+
+/// Seeds the process-global search store with synthetic session rows for isolated subprocess tests.
+#[cfg(test)]
+pub(crate) fn seed_for_tests(sessions: impl IntoIterator<Item = (String, i64, String)>) {
+    let store = store();
+    let mut ix = store.writer.lock().unwrap_or_else(|e| e.into_inner());
+    *ix = Index { scope: Scope { accounts: Vec::new(), days: 14 }, listed_at: Some(Instant::now()), rows_ready: true, ready: true, ..Index::default() };
+    let account = ix.rows.entry("test".into()).or_default();
+    for (i, (key, at, text)) in sessions.into_iter().enumerate() {
+        let mut msgs = HashMap::new();
+        msgs.insert(format!("m{i}"), Arc::new(Entry::new(at, true, text)));
+        account.sessions.insert(key.clone(), Arc::new(SessionRows { key, msgs }));
+    }
+    store.publish(ix.snapshot());
 }
 
 /// Words as typed, made ready to search by: trimmed, in lower case, the empty ones gone.

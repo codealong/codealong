@@ -230,7 +230,8 @@ pub(super) fn agent_seen(engine: &Handle, c: &Call) -> Result<Value, String> {
 
 /// What was said in this device's sessions.
 pub(super) fn search(_: &Handle, c: &Call) -> Result<Value, String> {
-    to_value(crate::search::typed(&c.read::<params::Search>()?.words))
+    let p: params::Search = c.read()?;
+    to_value(crate::search::typed(&p.words, p.limit.map(|n| n as usize)))
 }
 
 /// On-demand archived sessions query answered for a linked device (`api::ARCHIVED_SESSIONS`).

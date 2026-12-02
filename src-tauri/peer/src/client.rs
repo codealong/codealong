@@ -400,7 +400,7 @@ impl Client {
 
     /// Sessions on `device` whose prompts and replies have every word. Keys are the device's own.
     pub fn search(&self, device: &str, words: &[String]) -> std::result::Result<api::Found, String> {
-        read(self.ask(device, api::SEARCH, of(params::Search { words: words.to_vec() }), READ_WAIT)?)
+        read(self.ask(device, api::SEARCH, of(params::Search { words: words.to_vec(), limit: None }), READ_WAIT)?)
     }
 
     /// Where `text` goes on `device`'s board, as its quick panel would suggest (`api::Route`), in

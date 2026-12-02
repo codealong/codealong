@@ -366,9 +366,10 @@ calls! {
         routelog::note(note, util::now_ms()).map_err(words)
     }
 
-    /// Sessions whose prompts and replies have every word (search.rs), for the quick panel.
-    fn search_text(c, words: Vec<String>) -> Result<search::Found, String> {
-        actions::typed(actions::run_on(&c.engine, &c.peers, api::SEARCH, None, actions::params::Search { words })?)
+    /// Sessions whose prompts and replies have every word (search.rs), for the quick panel
+    /// (defaults to `search::TYPED_LIMIT`; the CLI and legacy socket search pass `CLI_LIMIT`).
+    fn search_text(c, words: Vec<String>, limit: Option<u32>) -> Result<search::Found, String> {
+        actions::typed(actions::run_on(&c.engine, &c.peers, api::SEARCH, None, actions::params::Search { words, limit })?)
     }
 
     /// A page of a session's conversation, from its own record (transcript.rs): the newest when

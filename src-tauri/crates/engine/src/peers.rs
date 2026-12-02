@@ -879,7 +879,7 @@ impl Peers {
                 let words = words.to_vec();
                 std::thread::spawn(move || {
                     // How long a device is given, and the keys its sessions have here, are the request's (actions.rs).
-                    let got = crate::actions::ask_device(&me, codealong_peer::api::SEARCH, &short, crate::actions::params::Search { words });
+                    let got = crate::actions::ask_device(&me, codealong_peer::api::SEARCH, &short, crate::actions::params::Search { words, limit: None });
                     match got.and_then(crate::actions::typed::<crate::search::Found>) {
                         Ok(found) => DeviceFound { device: short, name, found: Some(found), error: None },
                         Err(e) => DeviceFound { device: short, name, found: None, error: Some(e) },
