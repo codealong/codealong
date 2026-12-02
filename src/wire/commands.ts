@@ -91,6 +91,7 @@ export interface ServerCommands {
   search_text: { args: { words: Array<string>; limit?: number | null }; result: Found };
   send_agent_review: { args: { key: string }; result: void };
   send_to_session: { args: { key: string; text: string; now?: boolean | null }; result: Sent };
+  session_ack_returned: { args: { key: string; ids: Array<string> }; result: void };
   session_answer: { args: { key: string; id: string; answer: Answer; answers?: JsonValue | null; message?: string | null }; result: string };
   session_cancel: { args: { key: string }; result: string };
   session_done: { args: { key: string; stop: boolean; endHelpers: Array<string>; keepHelpers: Array<string> }; result: DoneOutcome };

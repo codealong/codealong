@@ -469,6 +469,12 @@ calls! {
         actions::typed(actions::run(&c.engine, &c.peers, api::SESSION_UNQUEUE, &key, actions::params::Steer { id, ..Default::default() })?)
     }
 
+    /// Acknowledges returned queued message ids already restored into the session's reply box.
+    fn session_ack_returned(c, key: String, ids: Vec<String>) -> Result<(), String> {
+        actions::run(&c.engine, &c.peers, api::SESSION_ACK_RETURNED, &key, actions::params::AckReturned { ids, ..Default::default() })?;
+        Ok(())
+    }
+
     /// Sends a prompt to a session that's already going, where it runs (send.rs); `now` sends it
     /// into the turn it's taking at once (Send now). Only Codealong's windows call this, so what
     /// it sends is what you typed.

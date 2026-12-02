@@ -322,6 +322,13 @@ export async function sessionUnqueue(key: string, id: string): Promise<Unqueued>
   return serverCall('session_unqueue', { key, id });
 }
 
+/** Acknowledges returned queued prompt ids once saved into the session's reply box draft so the
+ *  server can clear them from `Session.returnedQueued` and `hosted.json`. */
+export async function sessionAckReturned(key: string, ids: string[]): Promise<void> {
+  if (!inTauri || ids.length === 0) return;
+  return serverCall('session_ack_returned', { key, ids });
+}
+
 /** Allows or denies the call `id` a session waits on; says what happened. A deny with a
  *  `message` tells it what to do instead. */
 export async function sessionAnswer(key: string, id: string, answer: 'allow' | 'deny' | 'always', answers?: Answers, message?: string): Promise<string> {

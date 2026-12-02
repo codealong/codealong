@@ -77,6 +77,10 @@ pub const SESSION_STEER: &str = "session-steer";
 /// in the Codex app does; answering `Unqueued`. Macs before 2026-10-29 refuse it as a request
 /// they don't know.
 pub const SESSION_UNQUEUE: &str = "session-unqueue";
+/// Acknowledges that a window saved the listed `Session::returned_queued` message ids to the
+/// session's reply box draft, so the server may drop those ids from `Hosted::returned` and
+/// `hosted.json`.
+pub const SESSION_ACK_RETURNED: &str = "session-ack-returned";
 /// The last of what a command a session left running in the background printed (`id`, one of
 /// `Session::tasks`), as its machine reads it: the file its harness writes it to, or what its
 /// record says the agent read of it; answering a string. Machines before 2026-11-12 refuse it as
@@ -294,6 +298,15 @@ pub mod params {
         #[serde(skip_serializing_if = "String::is_empty")]
         pub key: String,
         pub id: String,
+    }
+
+    /// `session-ack-returned`: the returned queued message ids already saved into the reply box.
+    #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+    #[serde(default)]
+    pub struct AckReturned {
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub key: String,
+        pub ids: Vec<String>,
     }
 
     /// `session-task-output` and `session-task-stop`: the command, by its id in `Session::tasks`.
@@ -734,7 +747,7 @@ pub enum Reach {
 }
 
 /// Every request, with who may make it. A request missing here is one a device doesn't know.
-pub const REQUESTS: [(&str, Reach); 55] = [
+pub const REQUESTS: [(&str, Reach); 56] = [
     (SESSION_PAGE, Reach::Read),
     (SESSION_NEWER, Reach::Read),
     (SESSION_PENDING, Reach::Read),
@@ -773,6 +786,7 @@ pub const REQUESTS: [(&str, Reach); 55] = [
     (SESSION_CANCEL, Reach::Control),
     (SESSION_STEER, Reach::Control),
     (SESSION_UNQUEUE, Reach::Control),
+    (SESSION_ACK_RETURNED, Reach::Control),
     // It ends a process an agent started, which the agent is then told of.
     (SESSION_TASK_STOP, Reach::Control),
     // It runs what it's given in a shell, as you; the machine asked takes it only from a phone.

@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from 'react';
 import { sendAhead, sending, useAhead } from '../ahead';
 import { shortOf } from '../devices';
-import { dismissSuggestions, forkSession, runCommand, sessionCancel, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace, talkTo } from '../api';
+import { dismissSuggestions, forkSession, runCommand, sessionAckReturned, sessionCancel, sideAsk, sideWindow, switchSessionEffort, switchSessionMode, switchSessionModel, switchSessionPlace, talkTo } from '../api';
 import { filesToAttach, keepFiles, useFileDrop } from '../attachInput';
 import { onDraftChange, readDraft, returnQueued, sideDraft, writeDraft } from '../drafts';
 import { noteDraftTaken } from '../typingTrace';
@@ -304,10 +304,15 @@ function Composer({ session: s, terminal, autoFocus, onlyAside = false, waiting,
   );
 
   // Queued prompts not sent because a hosted turn was stopped or failed come back into the
-  // session's own reply box once per id.
+  // session's own reply box once per id, and are acknowledged to the server once durably saved.
   const returnedQueued = s.returnedQueued;
   useEffect(() => {
-    if (returnedQueued?.length) returnQueued(s.key, returnedQueued);
+    const ack = returnQueued(s.key, returnedQueued ?? []);
+    if (ack.length > 0) {
+      // Failure is harmless: the ids are already recorded in localStorage so they won't replay,
+      // and the next open or board update retries acknowledging them.
+      void sessionAckReturned(s.key, ack).catch(() => {});
+    }
   }, [s.key, returnedQueued]);
 
   // How this session's sends go, whichever box sent them. A message that didn't go is back in the

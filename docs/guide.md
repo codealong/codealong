@@ -1020,7 +1020,15 @@ A message you send shows faint at the end of the conversation, Sending… and th
 session's record has it. One its harness holds until the turn that's running ends says Queued until
 this turn ends for as long as it waits: Antigravity's command line queues what's typed while it works
 (its `Queued Messages` setting, Queue by default), and its record has the message only once the turn
-is over. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
+is over. For a session Codealong runs itself over ACP (Claude Code, Codex, OpenCode or Antigravity
+In Codealong), Codealong's server holds queued follow-up prompts in FIFO order and persists them in
+`hosted.json` across restarts and handovers, sending each as its own turn once the current turn ends
+(after any queued model or effort switch). They show at the end of the thread after the running turn
+saying Queued until this turn ends, with Edit and Remove (no Send now, since ACP doesn't steer
+follow-up prompts mid-turn). If the running turn is stopped or ends in an error (including a refusal
+or hitting the token limit), Codealong doesn't auto-send what waited behind it; instead it returns
+unsent user prompts to the session's reply box once you open it, and keeps them in `hosted.json`
+even if an automatic follow-up (such as Carry on after a restart) runs before then. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
 thread, after the turn that's running, whoever queued it: from Codealong, from the Codex app's own
 box, or from another device, and still there after Codealong restarts. While the turn could take it
 sooner, each queued message has Send now (the bolt) beside Queued until this turn ends, as Steer beside one in
