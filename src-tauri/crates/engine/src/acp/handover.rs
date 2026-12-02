@@ -904,11 +904,10 @@ done
 
         let mut handed = hand_over_matching(|a| a == account);
         assert_eq!(handed.len(), 1);
-        // Simulate an older server build that did not serialize `last_update_at` or `prompt_sent_at`,
-        // running Codealong's managed `claude-agent-acp` 0.81.2 package for `home_dir`.
+        // First verify the old wire shape without `_codealongFoldedPromptRecovery` in `caps`:
+        // recovery stays disabled until the adapter restarts because `agentInfo` was not verified.
         handed[0].who = Some((Harness::Claude, home_dir.clone()));
         handed[0].packages = Some(package_stamp());
-        handed[0].caps = super::super::init_caps(&serde_json::json!({ "agentInfo": { "name": "@agentclientprotocol/claude-agent-acp", "version": "0.81.2" } }), true);
         handed[0].sessions[0].last_update_at = 0;
         handed[0].sessions[0].prompt_sent_at = None;
         let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
@@ -922,12 +921,40 @@ done
 
         let before_takeover = crate::util::now_ms();
         assert_eq!(take_over(restored), 1);
+        assert!(!state().agents[account].needs_folded_prompt_recovery(), "inherited adapter without verified agentInfo cap must keep recovery disabled");
         let restored_sent_at = state().sessions[&key].prompt_sent_at.unwrap();
         assert!(restored_sent_at >= before_takeover, "legacy handover without prompt_sent_at must require fresh idle after takeover");
 
-        // An idle transition between `begin()` (`began`) and takeover must NOT cancel the prompt.
+        // Even with fresh idle evidence, unverified legacy caps must not trigger recovery.
         let sessions_dir = home_dir.join("sessions");
         std::fs::create_dir_all(&sessions_dir).unwrap();
+        let ended_at = restored_sent_at + 10_000;
+        std::fs::write(
+            sessions_dir.join(format!("{pid}.json")),
+            format!(r#"{{"pid":{pid},"sessionId":"s-stuck","cwd":"/w","status":"idle","entrypoint":"sdk-ts","statusUpdatedAt":{ended_at}}}"#),
+        )
+        .unwrap();
+        let now = ended_at + super::super::HARNESS_IDLE_GRACE_MS + 1_000;
+        let mut unverified = crate::model::Session {
+            harness: Harness::Claude,
+            account: account.into(),
+            id: "s-stuck".into(),
+            live: true,
+            status: crate::model::Status::Unread,
+            turn_open: false,
+            status_since: Some(ended_at),
+            last_activity: ended_at,
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_with(&mut unverified, 0, now, super::super::HARNESS_IDLE_GRACE_MS);
+        assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
+
+        // Now verify the timestamp fallback with verified 0.81.2 caps: an idle between `begin()`
+        // and takeover is rejected, while fresh idle strictly after takeover closes the turn.
+        *state().agents[account].caps.lock().unwrap() = super::super::init_caps(
+            &serde_json::json!({ "agentInfo": { "name": "@agentclientprotocol/claude-agent-acp", "version": "0.81.2" } }),
+            true,
+        );
         let stale_idle = began + 10_000;
         std::fs::write(
             sessions_dir.join(format!("{pid}.json")),
@@ -949,13 +976,11 @@ done
         assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
 
         // Fresh idle strictly after takeover closes the orphaned prompt and clears `hosted.json`.
-        let ended_at = restored_sent_at + 10_000;
         std::fs::write(
             sessions_dir.join(format!("{pid}.json")),
             format!(r#"{{"pid":{pid},"sessionId":"s-stuck","cwd":"/w","status":"idle","entrypoint":"sdk-ts","statusUpdatedAt":{ended_at}}}"#),
         )
         .unwrap();
-        let now = ended_at + super::super::HARNESS_IDLE_GRACE_MS + 1_000;
         let mut idle = crate::model::Session {
             harness: Harness::Claude,
             account: account.into(),
@@ -1004,6 +1029,9 @@ done
         let release_cancel = dir.join("release-cancel");
         let heard_path = dir.join("heard");
         let results_path = dir.join("results");
+        struct TouchOnDrop(PathBuf);
+        impl Drop for TouchOnDrop { fn drop(&mut self) { let _ = std::fs::write(&self.0, b"unwind"); } }
+        let _release_on_unwind = TouchOnDrop(release_cancel.clone());
         let account = "test-acp-handover-reconcile-once";
         let key = format!("claude:{account}:s-once");
         super::super::remember_in(&hosted_path, super::super::Remembered::new(Harness::Claude, account.into(), "s-once".into(), "/w".into())).unwrap();
