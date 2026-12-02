@@ -38,9 +38,14 @@ they don't say:
   runs it on a pushed branch instead). A new check is written to pass there
   (`scripts/checks.sh --fixture <name>`) with `// @fixture-run:` run lines in its header; what it
   needs that the made-up Mac lacks (a session in some state, a PR, a todo) is added to fixture.rs,
-  whose own test says what the board must have, rather than left to chance on a real board. A
-  check without `@fixture-run:` assumes something of a real board; it still runs on real data.
-  Only runs the gate can run may be tagged `@fixture-run:`: one made by hand (`<key>`) fails it.
+  whose own test says what the board must have, rather than left to chance on a real board. Tag a
+  run `// @fixture-run:` only once it passes against the made-up Mac every time
+  (`scripts/checks.sh --fixture <name>`, twice), and remove the tag only when its check comes to
+  need what a real board has: a run that passes some times and fails others has a cause to find in
+  the check or in the window, and untagging it isn't the fix. A check without `@fixture-run:`
+  assumes something of a real board; it still runs on real data. Only runs the gate can run may be
+  tagged `@fixture-run:`: one made by hand (`<key>`) or with a malformed `scripts/preview.sh`
+  command fails discovery (`--list-fixture`) and the gate.
 - Nothing of this Mac's may reach the made-up Mac's page, and nothing of whoever runs the gate
   may change what it checks. Its build and snapshots are in `.preview/fixture`, apart from this
   Mac's in `.preview`; a folder says which Mac it's of (`snapshot-of`) only once every snapshot

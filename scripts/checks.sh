@@ -129,13 +129,81 @@ for arg in "$@"; do
   esac
 done
 if [ $list_fixture -eq 1 ]; then
+  check_files=()
   for file in scripts/preview/*-check.js; do
-    [ -f "$file" ] || continue
-    if awk '/^\/\//{ if ($0 ~ /^\/\/ @fixture-run: .*scripts\/preview\.sh /) { found = 1; exit 0 } next } { exit 1 } END { exit !found }' "$file"; then
-      name="$(basename "$file" .js)"
-      echo "${name%-check}"
-    fi
-  done | sort -u
+    [ -f "$file" ] && check_files+=("$file")
+  done
+  [ ${#check_files[@]} -gt 0 ] || exit 0
+  if ! listed_files="$(awk '
+    BEGIN { err = 0 }
+    FNR == 1 {
+      if (found && prev != "") print prev
+      prev = FILENAME
+      in_hdr = 1
+      found = 0
+    }
+    !/^\/\// { in_hdr = 0 }
+    /^\/\/[ \t]*@fixture-run([ \t:]|$)/ {
+      if (!in_hdr) {
+        printf "%s:%d: @fixture-run tag appears outside the leading comment header: %s\n", FILENAME, FNR, $0 > "/dev/stderr"
+        err = 1
+        next
+      }
+      if (index($0, "// @fixture-run: ") != 1) {
+        printf "%s:%d: malformed @fixture-run header (expected \"// @fixture-run: ...\"): %s\n", FILENAME, FNR, $0 > "/dev/stderr"
+        err = 1
+        next
+      }
+      cmd = substr($0, 18)
+      if (index(cmd, "<") > 0) {
+        printf "%s:%d: @fixture-run tags a hand-run command: %s\n", FILENAME, FNR, cmd > "/dev/stderr"
+        err = 1
+        next
+      }
+      n = split(cmd, w, /[ \t]+/)
+      seen = 0
+      ok = 1
+      for (i = 1; i <= n; i++) {
+        if (w[i] == "") continue
+        if (seen == 0) {
+          if (w[i] == "scripts/preview.sh") seen = 1
+          else if (w[i] ~ /^PREVIEW_[A-Za-z0-9_]+=.+/) { }
+          else { ok = 0; break }
+        } else if (seen == 1) {
+          seen = 2
+        } else if (seen == 2) {
+          seen = 3
+        } else if (seen == 3) {
+          if (w[i] == FILENAME) seen = 4
+          else { ok = 0; break }
+        } else {
+          ok = 0
+          break
+        }
+      }
+      if (!ok || seen != 4) {
+        printf "%s:%d: malformed @fixture-run command: %s\n", FILENAME, FNR, cmd > "/dev/stderr"
+        err = 1
+        next
+      }
+      if (cmd in seen_cmd) {
+        printf "%s:%d: duplicate @fixture-run command (already in %s): %s\n", FILENAME, FNR, seen_cmd[cmd], cmd > "/dev/stderr"
+        err = 1
+        next
+      }
+      seen_cmd[cmd] = FILENAME ":" FNR
+      found = 1
+    }
+    END {
+      if (found && prev != "") print prev
+      exit err
+    }
+  ' "${check_files[@]}")"; then
+    exit 1
+  fi
+  if [ -n "$listed_files" ]; then
+    printf '%s\n' "$listed_files" | sed 's#^.*/##; s#-check\.js$##' | sort -u
+  fi
   exit 0
 fi
 # --base tells what this Mac's data makes fail from what a change does. On the made-up Mac there's
@@ -220,7 +288,7 @@ out="$(mktemp)"
 work=""
 # What's said last of all, whichever way the run ends: that the UI wasn't built (--prepared).
 unbuilt=""
-trap 'rm -f "$out" "$out.err" "$out.stopped" "$out.runs" "$out.again" "$out.kept" "$out.plan.json" "$out.static" "$out.cdp.ndjson" "$out.cdp.err"; [ -z "$work" ] || rm -rf "$work"; [ -z "$unbuilt" ] || echo "$unbuilt"' EXIT
+trap 'rm -f "$out" "$out.err" "$out.stopped" "$out.runs" "$out.again" "$out.kept" "$out.plan.json" "$out.static" "$out.static.rows" "$out.cdp.ndjson" "$out.cdp.err" "$out.cdp.rows"; [ -z "$work" ] || rm -rf "$work"; [ -z "$unbuilt" ] || echo "$unbuilt"' EXIT
 : >"$out.runs"
 : >"$out.again"
 # A set of a run side by side says each result as it has it (--results), so that one stopped
@@ -279,17 +347,35 @@ run_here() {
     # The header is the comment the file starts with.
     while IFS= read -r line; do
       gated=0
-      case "$line" in
-        "// @fixture-run: "*"scripts/preview.sh "*"$file")
+      trimmed="${line#//}"
+      trimmed="${trimmed#"${trimmed%%[![:space:]]*}"}"
+      case "$trimmed" in
+        "@fixture-run" | "@fixture-run "* | "@fixture-run	"* | "@fixture-run:"*)
           gated=1
-          asked="${line#// @fixture-run: }"
+          runs=$((runs + 1))
+          case "$line" in
+            "// @fixture-run: "*)
+              asked="${line#// @fixture-run: }"
+              ;;
+            *)
+              going_again "$name" "$line" || continue
+              printf 'FAIL  %-22s %s\n' "$name" "malformed @fixture-run header: $line"
+              failed=$((failed + 1))
+              record FAIL "$name" "$line" "" "malformed @fixture-run header"
+              continue
+              ;;
+          esac
           ;;
-        "//   "*"scripts/preview.sh "*"$file")
-          asked="${line#//   }"
+        *)
+          case "$line" in
+            "//   "*"scripts/preview.sh "*"$file")
+              asked="${line#//   }"
+              runs=$((runs + 1))
+              ;;
+            *) continue ;;
+          esac
           ;;
-        *) continue ;;
       esac
-      runs=$((runs + 1))
       if [ $gate -eq 1 ] && [ $gated -eq 0 ]; then
         continue
       fi
@@ -314,7 +400,9 @@ run_here() {
       wait_ms=0
       label=""
       seen=0
-      for word in $asked; do
+      words=()
+      IFS=$' \t' read -r -a words <<<"$asked"
+      for word in "${words[@]}"; do
         if [ $seen -eq 0 ]; then
           case "$word" in
             scripts/preview.sh) seen=1 ;;
@@ -323,8 +411,14 @@ run_here() {
               wait_ms="${word#PREVIEW_WAIT=}"
               ;;
             PREVIEW_*=*)
-              vars+=("$word")
-              label="$label ${word#PREVIEW_}"
+              k="${word%%=*}"
+              v="${word#*=}"
+              case "$k" in *[!A-Za-z0-9_]*) seen=-1 ;; esac
+              [ -n "$v" ] || seen=-1
+              if [ $seen -eq 0 ]; then
+                vars+=("$word")
+                label="$label ${word#PREVIEW_}"
+              fi
               ;;
             *) seen=-1 ;;
           esac
@@ -334,9 +428,13 @@ run_here() {
         elif [ $seen -eq 2 ]; then
           [ "$word" = "''" ] || project="$word"
           seen=3
+        elif [ $seen -eq 3 ]; then
+          [ "$word" = "$file" ] && seen=4 || seen=-1
+        else
+          seen=-1
         fi
       done
-      if [ $seen -ne 3 ]; then
+      if [ $seen -ne 4 ]; then
         printf 'FAIL  %-22s %s\n' "$name" "its header's run line doesn't read as a preview.sh command: $asked"
         failed=$((failed + 1))
         record FAIL "$name" "$asked" "" "its header's run line doesn't read as a preview.sh command"
@@ -410,6 +508,15 @@ run_here() {
     # A here-string, not a process substitution, which macOS's bash keeps open until this
     # function returns: one a check, and the shell is killed at 256 (run_cdp says more).
     done <<<"$(awk '/^\/\//{print; next} {exit}' "$file")"
+    # Catch `@fixture-run` tags placed after the leading comment header so they can't be skipped.
+    while IFS= read -r bad_tag; do
+      [ -n "$bad_tag" ] || continue
+      runs=$((runs + 1))
+      going_again "$name" "$bad_tag" || continue
+      printf 'FAIL  %-22s %s\n' "$name" "@fixture-run tag appears outside the leading comment header: $bad_tag"
+      failed=$((failed + 1))
+      record FAIL "$name" "$bad_tag" "" "@fixture-run tag outside leading header"
+    done <<<"$(awk 'BEGIN { in_hdr = 1 } !/^\/\// { in_hdr = 0 } !in_hdr && /^\/\/[ \t]*@fixture-run([ \t:]|$)/ { print }' "$file")"
     if [ $runs -eq 0 ]; then
       printf 'FAIL  %-22s %s\n' "$name" "its header has no run line (//   … scripts/preview.sh <view> '' $file)"
       failed=$((failed + 1))
@@ -499,7 +606,7 @@ run_cdp() {
 
   # Build the run plan JSON using the exact same header parsing and filtering rules as run_here,
   # and collect any static SKIP/FAIL rows (missing header, malformed line, <key> hand-run).
-  node - "$plan" "$out.static" "$gate" "$out.again" "$out.runs" "${wanted[@]}" <<'EOF'
+  if ! node - "$plan" "$out.static" "$gate" "$out.again" "$out.runs" "${wanted[@]}" <<'EOF'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
 const [planPath, staticPath, gateStr, againPath, runsPath, ...wanted] = process.argv.slice(2);
@@ -530,25 +637,44 @@ for (const [k, v] of Object.entries(process.env)) {
   inherited[k] = v;
 }
 
+const tagRe = /^\/\/[ \t]*@fixture-run(?:[ \t:]|$)/;
+const envRe = /^PREVIEW_[A-Za-z0-9_]+=.+/;
 const plan = [];
 const staticRows = [];
 for (const name of wanted) {
   const file = `scripts/preview/${name}-check.js`;
   const lines = readFileSync(file, 'utf8').split('\n');
   let runs = 0;
+  let inHeader = true;
   for (const line of lines) {
-    if (!line.startsWith('//')) break;
+    if (!line.startsWith('//')) inHeader = false;
+    if (!inHeader) {
+      if (tagRe.test(line)) {
+        runs++;
+        if (goingAgain(name, line)) {
+          staticRows.push({ kind: 'FAIL', name, asked: line, label: '', why: '@fixture-run tag outside leading header', print: `@fixture-run tag appears outside the leading comment header: ${line}` });
+        }
+      }
+      continue;
+    }
     let gated = false;
     let asked = '';
-    if (line.startsWith('// @fixture-run: ') && line.includes('scripts/preview.sh ') && line.endsWith(file)) {
+    if (tagRe.test(line)) {
       gated = true;
+      runs++;
+      if (!line.startsWith('// @fixture-run: ')) {
+        if (goingAgain(name, line)) {
+          staticRows.push({ kind: 'FAIL', name, asked: line, label: '', why: 'malformed @fixture-run header', print: `malformed @fixture-run header: ${line}` });
+        }
+        continue;
+      }
       asked = line.slice('// @fixture-run: '.length);
     } else if (line.startsWith('//   ') && line.includes('scripts/preview.sh ') && line.endsWith(file)) {
       asked = line.slice(5);
+      runs++;
     } else {
       continue;
     }
-    runs++;
     if (gate && !gated) continue;
     if (!goingAgain(name, asked)) continue;
     if (line.includes('<')) {
@@ -567,7 +693,7 @@ for (const name of wanted) {
     for (const word of asked.split(/\s+/).filter(Boolean)) {
       if (seen === 0) {
         if (word === 'scripts/preview.sh') seen = 1;
-        else if (word.startsWith('PREVIEW_') && word.includes('=')) {
+        else if (envRe.test(word)) {
           const eq = word.indexOf('=');
           const k = word.slice(0, eq);
           const v = word.slice(eq + 1);
@@ -582,9 +708,13 @@ for (const name of wanted) {
       } else if (seen === 2) {
         project = word === "''" ? '' : word;
         seen = 3;
+      } else if (seen === 3) {
+        seen = word === file ? 4 : -1;
+      } else {
+        seen = -1;
       }
     }
-    if (seen !== 3) {
+    if (seen !== 4) {
       staticRows.push({ kind: 'FAIL', name, asked, label: '', why: "its header's run line doesn't read as a preview.sh command", print: `its header's run line doesn't read as a preview.sh command: ${asked}` });
       continue;
     }
@@ -598,8 +728,19 @@ for (const name of wanted) {
 writeFileSync(planPath, JSON.stringify(plan));
 writeFileSync(staticPath, JSON.stringify(staticRows));
 EOF
+  then
+    echo "FAIL  couldn't build the check run plan." >&2
+    exit 1
+  fi
 
   # Emit static rows first (matching run_here).
+  if ! node -e '
+    const rows = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+    for (const r of rows) console.log([r.kind, r.name, r.asked, r.label, r.why, r.print].join("\x1f"));
+  ' "$out.static" >"$out.static.rows"; then
+    echo "FAIL  couldn't read the static check rows." >&2
+    exit 1
+  fi
   while IFS=$'\037' read -r kind name asked label why print_msg; do
     [ -n "$kind" ] || continue
     if [ "$kind" = SKIP ]; then
@@ -610,13 +751,13 @@ EOF
       failed=$((failed + 1))
       record FAIL "$name" "$asked" "$label" "$why"
     fi
-  done < <(node -e '
-    const rows = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-    for (const r of rows) console.log([r.kind, r.name, r.asked, r.label, r.why, r.print].join("\x1f"));
-  ' "$out.static")
+  done <"$out.static.rows"
 
   local count_plan
-  count_plan="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).length)' "$plan")"
+  if ! count_plan="$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).length)' "$plan")"; then
+    echo "FAIL  couldn't read the check run plan." >&2
+    exit 1
+  fi
   [ "$count_plan" -gt 0 ] || return 0
 
   if [ "$worker_jobs" -gt 1 ]; then
@@ -647,35 +788,10 @@ EOF
   fi
 
   # Render results in the checks' original order and record every run. What a run's check noted
-  # comes after it as rows of their own (`MORE`, the note whole in the second field), from the
-  # same node: a process substitution for each run's notes stays open in macOS's bash (3.2)
-  # until this function returns, and the shell is killed at 256 of them, some 250 runs in.
-  local tag=""
-  while IFS=$'\037' read -r kind name asked label said count why; do
-    case "$kind" in
-      "") continue ;;
-      MORE)
-        case "$name" in
-          "") continue ;;
-          unanswered:*)
-            unanswered="$unanswered$(printf '%s' "${name#unanswered: }" | tr ',' '\n' | sed 's/^ *//')"$'\n'
-            [ "$tag" != PASS ] || [ $verbose -eq 1 ] || continue
-            ;;
-        esac
-        printf '      %s\n' "$name"
-        continue
-        ;;
-    esac
-    tag="$kind"
-    printf '%s  %-22s %-28s %s%s\n' "$tag" "$name" "$label" "$count" "${why:+ $why}"
-    if [ "$tag" = PASS ]; then
-      passed=$((passed + 1))
-      record PASS "$name" "$asked" "$label" "" "$count"
-    else
-      failed=$((failed + 1))
-      record "$said" "$name" "$asked" "$label" "$why" "$count"
-    fi
-  done < <(node - "$plan" "$cdp_out" <<'EOF'
+  # comes after it as rows of their own (`MORE`, the note whole in the second field), written to
+  # a file first so macOS's bash (3.2) opens no per-run process substitutions (it dies at 256)
+  # and a node error fails the run instead of being swallowed by process substitution.
+  if ! node - "$plan" "$cdp_out" >"$out.cdp.rows" <<'EOF'
 import { readFileSync } from 'node:fs';
 const plan = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const byId = new Map();
@@ -706,8 +822,37 @@ for (const r of plan) {
   for (const s of extraLines) for (const line of String(s).split('\n')) console.log(['MORE', line].join('\x1f'));
 }
 EOF
-  )
-  rm -f "$plan" "$out.static" "$cdp_out" "$cdp_err"
+  then
+    echo "FAIL  couldn't read runner.mjs results." >&2
+    exit 1
+  fi
+  local tag=""
+  while IFS=$'\037' read -r kind name asked label said count why; do
+    case "$kind" in
+      "") continue ;;
+      MORE)
+        case "$name" in
+          "") continue ;;
+          unanswered:*)
+            unanswered="$unanswered$(printf '%s' "${name#unanswered: }" | tr ',' '\n' | sed 's/^ *//')"$'\n'
+            [ "$tag" != PASS ] || [ $verbose -eq 1 ] || continue
+            ;;
+        esac
+        printf '      %s\n' "$name"
+        continue
+        ;;
+    esac
+    tag="$kind"
+    printf '%s  %-22s %-28s %s%s\n' "$tag" "$name" "$label" "$count" "${why:+ $why}"
+    if [ "$tag" = PASS ]; then
+      passed=$((passed + 1))
+      record PASS "$name" "$asked" "$label" "" "$count"
+    else
+      failed=$((failed + 1))
+      record "$said" "$name" "$asked" "$label" "$why" "$count"
+    fi
+  done <"$out.cdp.rows"
+  rm -f "$plan" "$out.static" "$out.static.rows" "$cdp_out" "$cdp_err" "$out.cdp.rows"
 }
 
 use_cdp=0
@@ -743,6 +888,26 @@ if [ -s "$out.again" ] && [ -z "${CHECKS_SET:-}" ]; then
     run_here
   fi
   skipped=$kept
+fi
+# Every `@fixture-run:` tag declared by the checks asked for must have a recorded result:
+# otherwise a skipped check, a truncated plan, or a silent drop could exit 0.
+if [ $gate -eq 1 ]; then
+  expected_gated=0
+  for name in "${asked_for[@]}"; do
+    file="scripts/preview/$name-check.js"
+    while IFS= read -r asked; do
+      [ -n "$asked" ] || continue
+      expected_gated=$((expected_gated + 1))
+      if ! ran "$name" "$asked"; then
+        printf 'FAIL  %-22s %s\n' "$name" "@fixture-run: produced no result: $asked"
+        record FAIL "$name" "$asked" "" "tagged @fixture-run:, but produced no result"
+      fi
+    done <<<"$(awk 'BEGIN { in_hdr = 1 } !/^\/\// { in_hdr = 0 } /^\/\/[ \t]*@fixture-run([ \t:]|$)/ { if (in_hdr && index($0, "// @fixture-run: ") == 1) print substr($0, 18); else print $0 }' "$file")"
+  done
+  if [ "$expected_gated" -eq 0 ]; then
+    echo "FAIL  no @fixture-run: runs found for the checks asked for." >&2
+    record FAIL "gate" "" "" "no @fixture-run: runs found"
+  fi
 fi
 # Counted from what's recorded, whichever way they ran.
 passed=$(($(grep -c '^PASS' "$out.runs")))
