@@ -320,23 +320,38 @@ pub fn session_row(db: &Connection, key: &str, account: &str, folder: &str) -> R
 }
 
 /// Moves any rows from the legacy twin offset tables (`files` for tokens, `turn_files` for turns)
-/// into the unified `file_cursors` table and drops the legacy tables. Safe to run on every open.
-fn migrate_file_cursors(db: &Connection) -> Result<()> {
+/// into the unified `file_cursors` table and drops the legacy tables. Serializes concurrent
+/// openers in a single `BEGIN IMMEDIATE` transaction so a second connection never races into
+/// `no such table` after the first drops a legacy table. Safe to run on every open.
+fn migrate_file_cursors(db: &mut Connection) -> Result<()> {
+    migrate_file_cursors_with(db, || {})
+}
+
+fn migrate_file_cursors_with(db: &mut Connection, before_tx: impl FnOnce()) -> Result<()> {
+    let has_legacy: bool = db
+        .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('files', 'turn_files')", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)?;
+    if !has_legacy {
+        return Ok(());
+    }
+    before_tx();
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     for (legacy, reader) in [("files", CURSOR_TOKENS), ("turn_files", CURSOR_TURNS)] {
-        let exists: bool = db
+        let exists: bool = tx
             .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [legacy], |r| r.get::<_, i64>(0))
             .map(|n| n > 0)?;
         if exists {
-            db.execute(
+            tx.execute(
                 &format!(
                     "INSERT OR IGNORE INTO file_cursors (reader, path, offset, size, mtime, state) \
                      SELECT ?1, path, offset, size, mtime, state FROM {legacy}"
                 ),
                 [reader],
             )?;
-            db.execute_batch(&format!("DROP TABLE {legacy}"))?;
+            tx.execute_batch(&format!("DROP TABLE {legacy}"))?;
         }
     }
+    tx.commit()?;
     Ok(())
 }
 
@@ -344,12 +359,12 @@ pub fn open(path: &Path) -> Result<Connection> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let db = Connection::open(path).with_context(|| format!("Couldn't open {}", path.display()))?;
+    let mut db = Connection::open(path).with_context(|| format!("Couldn't open {}", path.display()))?;
     db.busy_timeout(Duration::from_secs(10))?;
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.execute_batch(SCHEMA)?;
     add_columns(&db)?;
-    migrate_file_cursors(&db)?;
+    migrate_file_cursors(&mut db)?;
     Ok(db)
 }
 
@@ -590,6 +605,18 @@ fn read_file(
     parse: &dyn Fn(&[u8], &mut TokenState) -> Option<TokenUse>,
     fallback_model: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<u64> {
+    read_file_with(db, account, tag, token_file, parse, fallback_model, || {})
+}
+
+fn read_file_with(
+    db: &Connection,
+    account: &AccountCfg,
+    tag: &str,
+    token_file: &TokenFile,
+    parse: &dyn Fn(&[u8], &mut TokenState) -> Option<TokenUse>,
+    fallback_model: &dyn Fn(&Path) -> Option<String>,
+    before_tail: impl FnOnce(),
+) -> Result<u64> {
     let path = &token_file.path;
     let file = std::fs::File::open(path)?;
     let meta = file.metadata()?;
@@ -614,6 +641,7 @@ fn read_file(
         }
     };
     seed_state(&mut state);
+    before_tail();
     let mut uses = Vec::new();
     let tailed = crate::tailer::tail_file(file, offset, crate::tailer::MAX_LINE_BYTES, |ev| match ev {
         crate::tailer::TailEvent::Reset => {
@@ -649,6 +677,8 @@ fn read_file(
     // parent is known before its subagents' calls come.
     if !state.parent.is_empty() {
         tx.execute("INSERT OR REPLACE INTO parents (key, parent) VALUES (?1, ?2)", params![&token_file.session, state.owner()])?;
+    } else if offset == 0 || tailed.reset {
+        tx.execute("DELETE FROM parents WHERE key = ?1", [&token_file.session])?;
     }
     put_uses(&tx, account, tag, &uses)?;
     cursor_put(&tx, CURSOR_TOKENS, &key, tailed.offset as i64, tailed.file_len as i64, mtime, &serde_json::to_string(&state)?)?;
@@ -1574,7 +1604,7 @@ mod tests {
 
     #[test]
     fn migrate_file_cursors_preserves_legacy_files_and_turn_files() {
-        let db = Connection::open_in_memory().unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(
             "CREATE TABLE files (path TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '{}');
              CREATE TABLE turn_files (path TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '{}');
@@ -1583,17 +1613,161 @@ mod tests {
         )
         .unwrap();
         db.execute_batch(SCHEMA).unwrap();
-        migrate_file_cursors(&db).unwrap();
+        migrate_file_cursors(&mut db).unwrap();
         let tok = cursor_get(&db, CURSOR_TOKENS, "/a.jsonl").unwrap().unwrap();
         let trn = cursor_get(&db, CURSOR_TURNS, "/a.jsonl").unwrap().unwrap();
         assert_eq!((tok.offset, tok.size, tok.mtime, tok.state.as_str()), (120, 200, 9, "{\"fast\":true}"));
         assert_eq!((trn.offset, trn.size, trn.mtime, trn.state.as_str()), (80, 200, 9, "{\"session\":\"s1\"}"));
         // Legacy tables are gone and re-running migration is a no-op.
-        migrate_file_cursors(&db).unwrap();
+        migrate_file_cursors(&mut db).unwrap();
         let legacy: i64 = db
             .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('files', 'turn_files')", [], |r| r.get(0))
             .unwrap();
         assert_eq!(legacy, 0);
+    }
+
+    #[test]
+    fn migrate_file_cursors_serializes_concurrent_connections_on_upgrade() {
+        use std::sync::{Arc, Barrier};
+
+        let seed_legacy = |path: &Path| {
+            let db = Connection::open(path).unwrap();
+            db.pragma_update(None, "journal_mode", "WAL").unwrap();
+            db.execute_batch(
+                "CREATE TABLE files (path TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '{}');
+                 CREATE TABLE turn_files (path TEXT PRIMARY KEY, offset INTEGER NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, state TEXT NOT NULL DEFAULT '{}');
+                 INSERT INTO files VALUES ('/tok.jsonl', 120, 200, 9, '{\"fast\":true}');
+                 INSERT INTO turn_files VALUES ('/trn.jsonl', 80, 200, 9, '{\"session\":\"s1\"}');",
+            )
+            .unwrap();
+        };
+
+        // Deterministic race: both connections pass the outer existence probe before either enters
+        // `BEGIN IMMEDIATE`, then serialize inside the transaction without failing on `DROP TABLE`.
+        let dir = crate::fixtures::scratch("ledger-migrate-race");
+        let path1 = dir.join("deterministic.db");
+        seed_legacy(&path1);
+        let setup = Connection::open(&path1).unwrap();
+        setup.execute_batch(SCHEMA).unwrap();
+        drop(setup);
+
+        let barrier = Arc::new(Barrier::new(2));
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let (p, b) = (path1.clone(), Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    let mut db = Connection::open(&p).unwrap();
+                    db.busy_timeout(Duration::from_secs(10)).unwrap();
+                    migrate_file_cursors_with(&mut db, || {
+                        b.wait();
+                    })
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap().unwrap();
+        }
+        let check = Connection::open(&path1).unwrap();
+        let tok = cursor_get(&check, CURSOR_TOKENS, "/tok.jsonl").unwrap().unwrap();
+        let trn = cursor_get(&check, CURSOR_TURNS, "/trn.jsonl").unwrap().unwrap();
+        assert_eq!((tok.offset, tok.state.as_str()), (120, "{\"fast\":true}"));
+        assert_eq!((trn.offset, trn.state.as_str()), (80, "{\"session\":\"s1\"}"));
+
+        // Full `open(&path)` concurrency from two threads upgrading the same legacy ledger.
+        let path2 = dir.join("open-race.db");
+        seed_legacy(&path2);
+        let open_barrier = Arc::new(Barrier::new(2));
+        let openers: Vec<_> = (0..2)
+            .map(|_| {
+                let (p, b) = (path2.clone(), Arc::clone(&open_barrier));
+                std::thread::spawn(move || {
+                    b.wait();
+                    open(&p)
+                })
+            })
+            .collect();
+        let mut conns = Vec::new();
+        for h in openers {
+            conns.push(h.join().unwrap().unwrap());
+        }
+        let tok2 = cursor_get(&conns[0], CURSOR_TOKENS, "/tok.jsonl").unwrap().unwrap();
+        let trn2 = cursor_get(&conns[1], CURSOR_TURNS, "/trn.jsonl").unwrap().unwrap();
+        assert_eq!((tok2.offset, tok2.size, tok2.state.as_str()), (120, 200, "{\"fast\":true}"));
+        assert_eq!((trn2.offset, trn2.size, trn2.state.as_str()), (80, 200, "{\"session\":\"s1\"}"));
+    }
+
+    #[test]
+    fn read_file_resets_stale_token_state_when_file_shrinks_before_or_after_metadata() {
+        let dir = crate::fixtures::scratch("ledger-truncation-reset");
+        let file = dir.join("rollout.jsonl");
+        let db = db();
+        let a = account("codex");
+        let tf = TokenFile::new(file.clone(), "codex:codex:leaf".into());
+        let no_model = |_: &Path| None;
+        let parse = |line: &[u8], st: &mut TokenState| {
+            let text = std::str::from_utf8(line).ok()?.trim();
+            if text == "fast" {
+                st.fast = true;
+                return None;
+            }
+            if let Some(parent) = text.strip_prefix("parent ") {
+                st.parent = parent.to_string();
+                return None;
+            }
+            if let Some(rest) = text.strip_prefix("call ") {
+                let mut parts = rest.split_whitespace();
+                let id = parts.next()?.to_string();
+                let total: u64 = parts.next()?.parse().ok()?;
+                if total != 0 && total == st.total {
+                    return None;
+                }
+                st.total = total;
+                return Some(TokenUse {
+                    id,
+                    at: now_ms(),
+                    session: st.owner(),
+                    model: "m".into(),
+                    input: total,
+                    fast: st.fast,
+                    sub: !st.parent.is_empty(),
+                    ..Default::default()
+                });
+            }
+            None
+        };
+
+        // Pass 1: rollout sets fast=true, parent=oldroot, total=500, and grows past 200 bytes.
+        let pad = format!("# {}\n", "x".repeat(200));
+        std::fs::write(&file, format!("fast\nparent oldroot\ncall c1 500\n{pad}")).unwrap();
+        read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
+
+        // Pass 2 (mid-open race): file first grows so `file.metadata()` sees size >= offset, then
+        // truncates in-place before `tail_file` checks length so `TailEvent::Reset` fires.
+        std::fs::write(&file, format!("fast\nparent oldroot\ncall c1 500\n{pad}# more\n")).unwrap();
+        let replacement = "call c2 500\n";
+        read_file_with(&db, &a, "codex", &tf, &parse, &no_model, || {
+            std::fs::write(&file, replacement).unwrap();
+        })
+        .unwrap();
+
+        // c2 must NOT be dropped by stale total=500, nor inherit stale fast=true or parent=oldroot.
+        let c2: (String, i64, i64) = db
+            .query_row("SELECT s.key, c.fast, c.sub FROM calls c JOIN sessions s ON s.id = c.session WHERE c.id = ?1", [row_id("codex", "c2")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!(c2, ("codex:codex:leaf".into(), 0, 0));
+        let cursor = file_row(&db, &file.to_string_lossy()).unwrap().unwrap();
+        assert_eq!((cursor.offset, cursor.size, cursor.state.fast, cursor.state.parent.as_str()), (replacement.len() as u64, replacement.len() as u64, false, ""));
+
+        // Pass 3 (truncation observed before tail_file): shorter replacement resets state too.
+        std::fs::write(&file, format!("fast\nparent oldroot\n{pad}")).unwrap();
+        read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
+        let shorter = "call c3 500\n";
+        std::fs::write(&file, shorter).unwrap();
+        read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
+        let c3: (String, i64, i64) = db
+            .query_row("SELECT s.key, c.fast, c.sub FROM calls c JOIN sessions s ON s.id = c.session WHERE c.id = ?1", [row_id("codex", "c3")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        assert_eq!(c3, ("codex:codex:leaf".into(), 0, 0));
     }
 
     #[test]
