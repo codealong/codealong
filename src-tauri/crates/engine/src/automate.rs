@@ -180,15 +180,31 @@ pub fn spawn_wake_loop(name: &'static str, mut at: i64, mut on_wake: impl FnMut(
 /// A board-driven background automation managed by `Supervisor` (`serve.rs`).
 pub trait Automation: Send {
     fn name(&self) -> &'static str;
-    fn on_board(&mut self, engine: &crate::engine::Handle, board: &crate::model::Board);
+    /// The board notice channel (`Trouble`) reported if this automation panics or its shared
+    /// state becomes poisoned. Defaults to `Trouble::Engine`.
+    fn trouble(&self) -> crate::engine::Trouble {
+        crate::engine::Trouble::Engine
+    }
+    /// Runs for a published board. Returning `Err(why)` surfaces an internal fault (such as a
+    /// poisoned state mutex) on `self.trouble()` rather than silently no-oping.
+    fn on_board(&mut self, engine: &crate::engine::Handle, board: &crate::model::Board) -> Result<(), String>;
+}
+
+struct Entry {
+    automation: Box<dyn Automation>,
+    /// The last panic/fault message surfaced via `engine.went(trouble, Err(...))`, kept so
+    /// persistent faults stay visible on the board without triggering a publish loop and clear
+    /// once the automation succeeds again.
+    fault: Option<String>,
 }
 
 /// Owns board-driven automations and dispatches each published board to every registered
 /// automation with panic isolation (`catch_unwind`), so a fault in one automation cannot break
-/// the publish callback or starve subsequent automations.
+/// the publish callback or starve subsequent automations, while still surfacing panics and
+/// poisoned-state outages as board notices (`Handle::went`).
 #[derive(Default)]
 pub struct Supervisor {
-    automations: Vec<Box<dyn Automation>>,
+    automations: Vec<Entry>,
 }
 
 impl Supervisor {
@@ -197,16 +213,51 @@ impl Supervisor {
     }
 
     pub fn add(&mut self, automation: impl Automation + 'static) {
-        self.automations.push(Box::new(automation));
+        self.automations.push(Entry { automation: Box::new(automation), fault: None });
+    }
+
+    #[cfg(test)]
+    pub fn names(&self) -> Vec<&'static str> {
+        self.automations.iter().map(|e| e.automation.name()).collect()
     }
 
     pub fn on_board(&mut self, engine: &crate::engine::Handle, board: &crate::model::Board) {
-        for automation in &mut self.automations {
-            let name = automation.name();
-            if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                automation.on_board(engine, board);
-            })) {
-                eprintln!("Automation '{name}' panicked: {}", crate::carryon::panic_words(panic.as_ref()));
+        for idx in 0..self.automations.len() {
+            let name = self.automations[idx].automation.name();
+            let trouble = self.automations[idx].automation.trouble();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.automations[idx].automation.on_board(engine, board)
+            }));
+            match outcome {
+                Ok(Ok(())) => {
+                    if self.automations[idx].fault.take().is_some() {
+                        // Only clear the notice channel if no sibling automation sharing the same
+                        // `Trouble` is still faulted; otherwise preserve that sibling's notice.
+                        let sibling = self
+                            .automations
+                            .iter()
+                            .find(|e| e.automation.trouble() == trouble && e.fault.is_some())
+                            .and_then(|e| e.fault.clone());
+                        match sibling {
+                            Some(why) => engine.went(trouble, Err(why)),
+                            None => engine.went(trouble, Ok(())),
+                        }
+                    }
+                }
+                Ok(Err(why)) => {
+                    if self.automations[idx].fault.is_none() {
+                        eprintln!("Automation '{name}' faulted: {why}");
+                    }
+                    let reported = self.automations[idx].fault.get_or_insert(why).clone();
+                    engine.went(trouble, Err(reported));
+                }
+                Err(panic) => {
+                    let words = crate::carryon::panic_words(panic.as_ref());
+                    eprintln!("Automation '{name}' panicked: {words}");
+                    let why = format!("The {name} automation stopped unexpectedly ({words}).");
+                    self.automations[idx].fault = Some(why.clone());
+                    engine.went(trouble, Err(why));
+                }
             }
         }
     }
@@ -292,36 +343,89 @@ mod tests {
     }
 
     #[test]
-    fn supervisor_isolates_panics_and_runs_remaining_automations() {
+    fn supervisor_isolates_panics_surfaces_notice_and_clears_on_recovery() {
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
 
         struct Recording {
             name: &'static str,
-            panic: bool,
+            trouble: crate::engine::Trouble,
+            panic: Arc<AtomicBool>,
             log: Arc<Mutex<Vec<(&'static str, u64)>>>,
         }
         impl Automation for Recording {
             fn name(&self) -> &'static str {
                 self.name
             }
-            fn on_board(&mut self, _engine: &crate::engine::Handle, board: &crate::model::Board) {
+            fn trouble(&self) -> crate::engine::Trouble {
+                self.trouble
+            }
+            fn on_board(&mut self, _engine: &crate::engine::Handle, board: &crate::model::Board) -> Result<(), String> {
                 self.log.lock().unwrap().push((self.name, board.rev));
-                if self.panic {
+                if self.panic.load(Ordering::SeqCst) {
                     panic!("simulated fault");
                 }
+                Ok(())
             }
         }
 
         let log = Arc::new(Mutex::new(Vec::new()));
+        let fail_flag = Arc::new(AtomicBool::new(true));
         let mut sup = Supervisor::new();
-        sup.add(Recording { name: "first", panic: false, log: Arc::clone(&log) });
-        sup.add(Recording { name: "faulty", panic: true, log: Arc::clone(&log) });
-        sup.add(Recording { name: "third", panic: false, log: Arc::clone(&log) });
+        sup.add(Recording { name: "first", trouble: crate::engine::Trouble::Limits, panic: Arc::new(AtomicBool::new(false)), log: Arc::clone(&log) });
+        sup.add(Recording { name: "faulty", trouble: crate::engine::Trouble::Nudges, panic: Arc::clone(&fail_flag), log: Arc::clone(&log) });
+        sup.add(Recording { name: "third", trouble: crate::engine::Trouble::Helpers, panic: Arc::new(AtomicBool::new(false)), log: Arc::clone(&log) });
 
-        let handle = crate::engine::Handle::for_tests();
+        let (handle, mut next_board) = crate::engine::Handle::for_tests_engine();
         let board = crate::model::Board { rev: 42, ..Default::default() };
         sup.on_board(&handle, &board);
 
         assert_eq!(*log.lock().unwrap(), vec![("first", 42), ("faulty", 42), ("third", 42)]);
+        let b1 = next_board();
+        let notice = b1.notices.iter().find(|n| n.key == "nudges").expect("panic surfaced as board notice");
+        assert!(notice.text.contains("faulty") && notice.text.contains("simulated fault"), "{}", notice.text);
+
+        // Once the automation recovers on the next board, its panic notice clears.
+        fail_flag.store(false, Ordering::SeqCst);
+        sup.on_board(&handle, &crate::model::Board { rev: 43, ..Default::default() });
+        let b2 = next_board();
+        assert!(!b2.notices.iter().any(|n| n.key == "nudges"), "{:?}", b2.notices);
+    }
+
+    #[test]
+    fn supervisor_keeps_notice_when_panic_poisons_automation_mutex() {
+        use std::sync::{Arc, Mutex};
+
+        struct SharedState(Arc<Mutex<u32>>);
+        impl Automation for SharedState {
+            fn name(&self) -> &'static str {
+                "shared"
+            }
+            fn trouble(&self) -> crate::engine::Trouble {
+                crate::engine::Trouble::Reconnect
+            }
+            fn on_board(&mut self, _engine: &crate::engine::Handle, _board: &crate::model::Board) -> Result<(), String> {
+                let mut g = self.0.lock().map_err(|_| "shared state mutex poisoned".to_string())?;
+                *g += 1;
+                panic!("corrupted mid-update");
+            }
+        }
+
+        let state = Arc::new(Mutex::new(0));
+        let mut sup = Supervisor::new();
+        sup.add(SharedState(Arc::clone(&state)));
+
+        let (handle, mut next_board) = crate::engine::Handle::for_tests_engine();
+        let board = crate::model::Board { rev: 1, ..Default::default() };
+        sup.on_board(&handle, &board);
+        assert!(state.is_poisoned());
+        let b1 = next_board();
+        let n1 = b1.notices.iter().find(|n| n.key == "reconnect").expect("panic notice on first board");
+        assert!(n1.text.contains("corrupted mid-update"), "{}", n1.text);
+
+        // Second board hits the poisoned mutex and preserves the board notice instead of clearing it.
+        sup.on_board(&handle, &crate::model::Board { rev: 2, ..Default::default() });
+        let b2 = next_board();
+        assert!(b2.notices.iter().any(|n| n.key == "reconnect"), "notice must remain while mutex is poisoned");
     }
 }

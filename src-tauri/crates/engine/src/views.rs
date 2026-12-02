@@ -378,6 +378,25 @@ pub fn quit_all(wait: Duration, before: Option<i64>) {
     }
 }
 
+/// Views are one set for the process, so tests across modules that connect mock views take turns.
+#[cfg(test)]
+pub(crate) fn test_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Waits until every mock view registered under `pid` has been removed from the process-wide view
+/// table (using `views().views`, not `list()`, which hides fake test PIDs).
+#[cfg(test)]
+pub(crate) fn test_gone(pid: u32) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while views().lock().unwrap().views.iter().any(|v| v.info.pid == pid) && Instant::now() < until {
+        emit("ping", &Value::Null);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!views().lock().unwrap().views.iter().any(|v| v.info.pid == pid), "mock view pid {pid} still registered");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,8 +404,7 @@ mod tests {
 
     /// Views are one set for the process, so the tests that connect them take turns.
     fn turn() -> std::sync::MutexGuard<'static, ()> {
-        static TURN: Mutex<()> = Mutex::new(());
-        TURN.lock().unwrap_or_else(|e| e.into_inner())
+        test_turn()
     }
 
     /// A view connected, once the server holds it: another of the same app's may be held already.

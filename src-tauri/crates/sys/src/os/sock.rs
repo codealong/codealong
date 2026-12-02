@@ -68,3 +68,117 @@ pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
 pub fn peer_pid(_stream: &UnixStream) -> Option<u32> {
     None
 }
+
+/// Cross-platform wake signal paired with [`WakeRx`] for [`wait_readable`], used by `server.rs`
+/// to wake its idle-connection poller immediately when new or keep-alive sockets arrive.
+#[cfg(unix)]
+pub struct Waker(UnixStream);
+
+#[cfg(unix)]
+pub struct WakeRx(UnixStream);
+
+#[cfg(unix)]
+pub fn waker() -> std::io::Result<(Waker, WakeRx)> {
+    let (tx, rx) = UnixStream::pair()?;
+    tx.set_nonblocking(true)?;
+    rx.set_nonblocking(true)?;
+    Ok((Waker(tx), WakeRx(rx)))
+}
+
+#[cfg(unix)]
+impl Waker {
+    pub fn wake(&self) {
+        use std::io::Write;
+        let _ = (&self.0).write(&[1]);
+    }
+
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(Self(self.0.try_clone()?))
+    }
+}
+
+#[cfg(unix)]
+impl WakeRx {
+    pub fn drain(&self) {
+        use std::io::Read;
+        let mut buf = [0u8; 64];
+        while matches!((&self.0).read(&mut buf), Ok(n) if n > 0) {}
+    }
+}
+
+/// Waits up to `timeout` until either `wake` is signalled or at least one stream in `streams` is
+/// readable/closed/errored, returning a ready flag for each entry in `streams`.
+#[cfg(unix)]
+pub fn wait_readable(wake: &WakeRx, streams: &[&UnixStream], timeout: std::time::Duration) -> Vec<bool> {
+    use std::os::fd::AsRawFd;
+    let mut pfds: Vec<libc::pollfd> = Vec::with_capacity(streams.len() + 1);
+    pfds.push(libc::pollfd { fd: wake.0.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+    for s in streams {
+        pfds.push(libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+    }
+    let ms = timeout.as_millis().min(i32::MAX as u128) as libc::c_int;
+    // SAFETY: `pfds` is a valid contiguous buffer of `pfds.len()` `pollfd` entries.
+    let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, ms) };
+    if rc <= 0 {
+        return vec![false; streams.len()];
+    }
+    if pfds[0].revents != 0 {
+        wake.drain();
+    }
+    pfds[1..].iter().map(|p| p.revents != 0).collect()
+}
+
+#[cfg(windows)]
+pub struct Waker;
+
+#[cfg(windows)]
+pub struct WakeRx;
+
+#[cfg(windows)]
+pub fn waker() -> std::io::Result<(Waker, WakeRx)> {
+    Ok((Waker, WakeRx))
+}
+
+#[cfg(windows)]
+impl Waker {
+    pub fn wake(&self) {}
+
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(Self)
+    }
+}
+
+#[cfg(windows)]
+impl WakeRx {
+    pub fn drain(&self) {}
+}
+
+#[cfg(windows)]
+pub fn wait_readable(_wake: &WakeRx, streams: &[&UnixStream], timeout: std::time::Duration) -> Vec<bool> {
+    std::thread::sleep(timeout.min(std::time::Duration::from_millis(5)));
+    vec![true; streams.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::time::Duration;
+
+    #[test]
+    fn wait_readable_reports_readable_streams_and_wakes_on_signal() {
+        let (wake_tx, wake_rx) = waker().unwrap();
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+
+        // Signalling the waker wakes `wait_readable` cleanly even with no stream data.
+        wake_tx.wake();
+        let flags = wait_readable(&wake_rx, &[&reader], Duration::from_secs(5));
+        assert_eq!(flags.len(), 1);
+
+        // Writing to the paired stream causes `wait_readable` to mark it ready.
+        writer.write_all(b"hi\n").unwrap();
+        let flags = wait_readable(&wake_rx, &[&reader], Duration::from_secs(5));
+        assert_eq!(flags, vec![true]);
+    }
+}
