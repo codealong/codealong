@@ -446,8 +446,8 @@ The copy is a session of its own, with a new ID, and takes the session's place o
 the pinned sessions, on its card on the desktop, in its kept window, on its terminals, on its
 schedules (including when the target harness assigns its ID only after launching) and as the
 session its helpers work for (*Helpers*). A session another one's agent started stays that one's
-start once moved: listed under it where Started sessions says so, Started by it in its panel, and
-resumed for its messages as before. Moved from
+start, whichever of the two moved: listed under it where Started sessions says so, Started by it in
+its panel, and resumed for its messages as before. Moved from
 its panel in Sessions, the panel stays on it while it moves and then shows the copy, selected in the
 list, rather than going on to the next that waits on you; a PR opened from its chip meanwhile stays,
 its way back going to the copy. Moved from the peek, a kept window, the notch or the waiting window,

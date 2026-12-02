@@ -216,6 +216,17 @@ impl Engine {
                 if start.is_some() {
                     s.origin = start;
                 }
+                // And a start names the session that made it where that one went on, so a session
+                // stays under its starter once that one moves too. A helper's start stays as it
+                // was noted: what it's listed under is its parent, followed above.
+                if s.helper.is_none() {
+                    if let Some(o) = s.origin.as_mut().filter(|o| o.how == OriginHow::Started) {
+                        let resolved = moves.follow(&o.key, |k| keys.contains(k));
+                        if resolved != s.key {
+                            o.key = resolved;
+                        }
+                    }
+                }
             }
         }
         store.mark_moves(&mut sessions);
@@ -649,6 +660,19 @@ mod tests {
         let unwritten = Session { continues: Some("job".into()), ..sess("kestrel", "copy", false) };
         let out = e.apply_origins(vec![sess("atlas", "job", true), unwritten], &store);
         assert_eq!(origin_of(&out, "claude:kestrel:copy"), fork("claude:atlas:job"));
+
+        // The agent that started it moves too, and so does another session it started: both go on
+        // under its copy, while it's on the board.
+        store.sessions.insert("claude:atlas:child".into(), entry("claude:atlas:boss", OriginHow::Started, 1));
+        store.sessions.insert("claude:kestrel:boss".into(), entry("claude:atlas:boss", OriginHow::Fork, 5));
+        store.record_move("claude:atlas:boss", "claude:kestrel:boss", 5, None);
+        let moved = [board.clone(), vec![sess("atlas", "child", false), sess("kestrel", "boss", false)]].concat();
+        let out = e.apply_origins(moved, &store);
+        assert_eq!(origin_of(&out, "claude:kestrel:copy"), started("claude:kestrel:boss"));
+        assert_eq!(origin_of(&out, "claude:atlas:child"), started("claude:kestrel:boss"));
+        assert_eq!(origin_of(&out, "claude:kestrel:boss"), fork("claude:atlas:boss"));
+        let out = e.apply_origins([board, vec![sess("atlas", "child", false)]].concat(), &store);
+        assert_eq!(origin_of(&out, "claude:atlas:child"), started("claude:atlas:boss"));
     }
 
     #[test]
