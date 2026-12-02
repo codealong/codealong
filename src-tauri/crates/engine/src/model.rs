@@ -17,7 +17,7 @@ pub struct Board {
     /// published (a `--snapshot`). What the windows are sent of a board changes the one before it
     /// by this number (windowfeed.rs).
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u64>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub rev: u64,
     /// Shared by every window and the Dock, independent of view and project filters.
     #[serde(default)]
@@ -45,12 +45,12 @@ pub struct Board {
     /// Whether each account's provider may train on what it sends (training.rs), for the
     /// accounts read so far, in config order. This Mac's own: not sent to other devices.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<crate::training::Training>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub training: Vec<crate::training::Training>,
     /// The limit resets each account holds (resets.rs), for the accounts read so far, in config
     /// order. This Mac's own: not sent to other devices.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<crate::resets::Resets>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub resets: Vec<crate::resets::Resets>,
     /// Where each boundary group member's sign-in stands (signin.rs), for the accounts read so
     /// far, in config order. This Mac's own: not sent to other devices.
@@ -59,29 +59,29 @@ pub struct Board {
     /// The MCP servers each account's agents have (mcp.rs), for the accounts read so far, in
     /// config order. This Mac's own: not sent to other devices.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<crate::mcp::Mcp>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub mcp: Vec<crate::mcp::Mcp>,
     /// The side conversations asked here (side.rs `glances`), kept and open, by the key of the
     /// session or PR they're about, the latest started first. This Mac's own: not sent to other
     /// devices.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<std::collections::BTreeMap<String, Vec<crate::side::Glance>>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub sides: std::collections::BTreeMap<String, Vec<crate::side::Glance>>,
     /// The starts a session's agent asked for whose sessions aren't here yet (starting.rs
     /// `by_session`), by the key of the session that asked, the latest first. This Mac's own: not
     /// sent to other devices.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<std::collections::BTreeMap<String, Vec<crate::starting::Starting>>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub starting: std::collections::BTreeMap<String, Vec<crate::starting::Starting>>,
     /// Codealong's own terminals (terminals.rs), by the key of the session each is for, in the
     /// order they were opened. This Mac's own: not sent to other devices.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<std::collections::BTreeMap<String, Vec<crate::terminals::Glance>>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub terminals: std::collections::BTreeMap<String, Vec<crate::terminals::Glance>>,
     /// The sessions that are listening (listen.rs `glances`), by session key. This Mac's own: not
     /// sent to other devices.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<std::collections::BTreeMap<String, crate::listen::Glance>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub listenings: std::collections::BTreeMap<String, crate::listen::Glance>,
     /// The meeting in your calendar that's about to start or just has, on offer to take its notes
     /// (meetings.rs `on_offer`). This Mac's own: not sent to other devices.
@@ -145,7 +145,7 @@ pub struct Board {
     /// `todo_queue`): the bar's feed, the main window's Todo panel and the waiting window go
     /// through them. None from an engine that didn't say.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::barfeed::TodoQueue>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub todo_queue: crate::barfeed::TodoQueue,
     /// The next time, epoch milliseconds, a todo's standing in what waits on you changes by the
     /// clock alone: a snooze ending (todos.rs `todo_clock`). It changes as that time passes, so
@@ -172,7 +172,7 @@ pub struct Board {
     /// The shortcuts held to talk, to the session you're looking at and to your orchestrator,
     /// from config.toml; empty when they're off, as they are until `experimental.voice` is on.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub talk_shortcut: String,
     #[serde(default)]
     pub talk_orchestrator_shortcut: String,
@@ -193,17 +193,17 @@ pub struct Board {
     /// todo comes due (barfeed.rs `todo_lists`). An older engine's board that doesn't say is read
     /// as the default.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config_types::QueueCfg>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub queue: crate::config_types::QueueCfg,
     /// The experiments turned on, from `[experimental]` in config.toml: boards, for the main
     /// window's Board view and Add to board.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config_types::ExperimentalCfg>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub experimental: crate::config_types::ExperimentalCfg,
     /// `[reviews]` from config.toml: whether PRs that wait on your review are reviewed without
     /// being asked (autoreview.rs), on which account, and whether each review is posted.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config_types::ReviewsCfg>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub reviews: crate::config_types::ReviewsCfg,
     /// Open todos whose work Jev says looks done, by todo id (todojev.rs).
     pub todo_hints: std::collections::BTreeMap<String, TodoHint>,
@@ -224,7 +224,7 @@ pub struct Board {
     /// `[pull_requests] nudge_about`: what a PR whose nudge is on tells its session about
     /// (nudges.rs), which its card says.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config_types::NudgeAbout>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub nudge_about: crate::config_types::NudgeAbout,
     /// What becomes of each nudged PR's news while its primary session, on this Mac, isn't running,
     /// by the PR's key (nudges.rs `stopped_primaries`): what the nudger goes by, and the PR's card
@@ -234,12 +234,12 @@ pub struct Board {
     /// Your `[repos."github.com/…"]` tables from config.toml, by key: your settings for particular
     /// repos' pull requests.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<std::collections::BTreeMap<String, crate::config_types::RepoCfg>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub repos: std::collections::BTreeMap<String, crate::config_types::RepoCfg>,
     /// The team settings read from repos' `.codealong/config.toml` (teamfile.rs), by repo and
     /// branch, each with what it offers you.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<crate::teamfile::TeamFile>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub team_files: Vec<crate::teamfile::TeamFile>,
     /// Each repo's settings where they differ from yours everywhere, for what acts on its pull
     /// requests (autoreview.rs, nudges.rs). Not sent: the windows have `repos` and `team_files`.
@@ -249,7 +249,7 @@ pub struct Board {
     /// machine's own: not sent to other devices, which have their own copies of the ones they share
     /// (`shared_schedules`).
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<crate::schedules::Item>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub schedules: Vec<crate::schedules::Item>,
     /// schedules.json or schedule-runs.json doesn't read: why, for the Schedules view, which shows
     /// what they held before. Nothing writes over them meanwhile.
@@ -265,7 +265,7 @@ pub struct Board {
     /// Count of archived own sessions per project, for displaying Archived section totals while
     /// archived sessions stay off `lanes` and load on demand via `archived_sessions`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<std::collections::BTreeMap<String, usize>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub archived_counts: std::collections::BTreeMap<String, usize>,
     /// Monotonically bumps when the on-demand archived session index changes (archiving,
     /// unarchiving, renaming, or relabelling an archived session), so open Archived views refresh

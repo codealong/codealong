@@ -1115,14 +1115,14 @@ pub struct Sent {
     /// says: worth showing where a send usually goes without a word (the floating bar's peek).
     /// Missing from devices that don't know it yet.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub fell_back: bool,
     /// The way in failed after it may have put the prompt in the session (its terminal didn't
     /// confirm the typing, say), so it counts as sent without being sure, and `message` says
     /// where to look: sent again, the session could have it twice. Missing from devices that
     /// don't know it yet.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub uncertain: bool,
     /// The id its harness holds it under until the turn the session is taking ends (the Codex
     /// app's queue), as `Session::queued` lists it: it waits there while that has the id.
@@ -1270,7 +1270,7 @@ pub struct SideTurn {
     pub error: Option<String>,
     /// When it was asked.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<i64>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub at: i64,
 }
 
@@ -1304,7 +1304,7 @@ pub struct Side {
     /// It was closed while its copy answered, and the copy answers what it was asked before it
     /// ends: no longer the session's open one, it's read where the kept ones are (`SIDE_PAST`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub closed: bool,
 }
 
@@ -1376,12 +1376,12 @@ pub struct PlaceOption {
     /// session starts in a terminal opened behind your windows. False where the Mac runs such a
     /// session in tmux with no tab instead, as Linux does.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub behind: bool,
     /// For `Background`: it goes under the harness's own background service (Claude Code's).
     /// Missing from Macs before 2026-10-23.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub service: bool,
     /// The repos' main checkouts on the device's board that a session started here moves out of
     /// into a worktree of its own before it changes anything (Claude Code's background jobs),
@@ -1410,54 +1410,54 @@ pub struct StartAccount {
     pub default_model: Option<String>,
     /// Kept for peers of older builds that read `preferred` on `StartAccount`.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub preferred: bool,
     /// The models a start on its command line can ask for, as the harness takes them; none when
     /// it takes none, or from a device that lists only Claude Code's (`claude_models`).
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<ModelOption>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub models: Vec<ModelOption>,
     /// The effort levels a start on its command line can ask for, lowest first.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<ModelOption>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub efforts: Vec<ModelOption>,
     /// Its command line makes a new worktree for a session when asked.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub worktree: bool,
     /// Codealong itself can make a new worktree for a session on this device when the harness or
     /// place doesn't (`worktree.rs`). Missing from Macs before 2026-11-20.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub codealong_worktree: bool,
     /// Of `places`, where one of its sessions that isn't running can go on (`ResumeIn`), in the
     /// same order. Missing from devices before 2026-10-06, which resume one only in a terminal.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<Place>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub resumes: Vec<Place>,
     /// Its running sessions that Codealong types into can be switched to another of `models`
     /// (`session-model`); those Codealong runs can be, whatever their harness. Missing from Macs
     /// before 2026-10-06.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub switches_model: bool,
     /// Its running sessions that Codealong types into can be switched to another of `efforts`
     /// (`session-effort`); those Codealong runs can be where their agent offers the level.
     /// Missing from Macs before 2026-10-14.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub switches_effort: bool,
     /// Its harness takes those switches typed while a turn runs, for the turn's next step, where
     /// others wait for the turn to end (`session-model`, `session-effort`). Missing from Macs
     /// before 2026-11-10, which switch a session only between turns.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub switches_mid_turn: bool,
     /// Its sessions that go on in its app (`Way::CodexApp`) can be switched to another of
     /// `models` and `efforts` there, running or not, from their next turn (`session-model`,
     /// `session-effort`). Missing from Macs before 2026-10-17.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub switches_in_app: bool,
     /// Where Auto and routing groups pass over this account for one with more room (1 to 100
     /// percent); None is 90%. Missing from Macs before 2026-10-14.
@@ -1527,7 +1527,7 @@ pub struct StartOptions {
     /// The effort levels a Claude Code start can ask for, as `--effort` takes them. Missing from
     /// devices that don't know `effort` yet, which start on the account's own.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<ModelOption>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub claude_efforts: Vec<ModelOption>,
     /// Model groups (`[[routing.groups]]` in config.toml) that starts and reviews can pick.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1752,7 +1752,7 @@ pub struct Hit {
     /// How well that message matched (the engine's `search::match_score`): higher is better.
     /// Devices of earlier builds don't send it.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u8>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub score: u8,
 }
 
@@ -1861,7 +1861,7 @@ pub struct Route {
     /// How likely it is that the work belongs in none of the worktrees: a question about
     /// nothing in them, for a chat in no project. Macs of earlier builds don't send it.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<f64>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub no_repo: f64,
     /// Repos, the worktrees' probabilities added up: which repo is clearer than which worktree.
     pub repos: Vec<Pick>,

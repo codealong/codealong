@@ -17,9 +17,9 @@ export type Target = Wire.Target & {
   image?: string;
 };
 
-export type BarGroup = 'needs' | 'unread' | 'working';
-export type BarItem = Omit<Wire.BarItem, 'group'> & { group: BarGroup };
-export type BarFeed = Omit<Wire.BarFeed, 'items'> & { items: BarItem[] };
+export type BarItem = Wire.BarFeed['items'][number];
+export type BarGroup = BarItem['group'];
+export type BarFeed = Wire.BarFeed;
 
 export type TranscriptPage = Wire.TranscriptPage<Wire.TranscriptItem>;
 

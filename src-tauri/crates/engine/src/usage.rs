@@ -104,7 +104,7 @@ pub fn describe(a: &AccountCfg) -> AccountInfo {
         harness: a.harness.clone(),
         home: a.home.clone(),
         command: a.command.clone(),
-        start: a.start.clone(),
+        start: a.canonical_start(),
         acp: a.acp.clone(),
         monthly: a.monthly,
         per_token: a.per_token,
@@ -186,5 +186,13 @@ mod tests {
         let moved = AccountCfg { home: "~/.elsewhere".into(), ..account("claude") };
         assert!(kept_in(&file, &[moved], NOW).is_empty(), "the same name on another folder isn't");
         assert!(kept_in(&file, &[account("gone")], NOW).is_empty(), "one config.toml no longer lists isn't kept");
+    }
+
+    #[test]
+    fn describe_normalizes_account_start_place() {
+        let padded = AccountCfg { start: Some(" terminal ".into()), ..account("claude") };
+        assert_eq!(describe(&padded).start.as_deref(), Some("terminal"));
+        let bogus = AccountCfg { start: Some("nowhere".into()), ..account("claude") };
+        assert_eq!(describe(&bogus).start, None);
     }
 }

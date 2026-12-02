@@ -89,7 +89,7 @@ pub struct Talk {
     /// Told to the window the words are for, where there's no bar to show them: it says them at
     /// its foot instead (src/talk.ts `hear`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     pub stands_in: bool,
 }
 
@@ -109,7 +109,7 @@ pub(crate) struct Talked {
     /// For the quick panel: Shift was down as the key came up, so it starts a session with what
     /// was said at once, as ⌘⏎ would. The text says it was dictated (`dictated`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
+    #[cfg_attr(test, ts(as = "Option<_>", optional))]
     start: bool,
 }
 

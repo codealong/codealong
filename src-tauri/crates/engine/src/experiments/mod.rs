@@ -210,6 +210,7 @@ pub struct PresetCfg {
     pub judge: Option<String>,
     /// Panel of blind judge seats (e.g. `["claude:opus:high", "codex:gpt-6.2-astra:high", "antigravity:gemini-4-neon-high"]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub judges: Vec<String>,
     /// Judging mode: `auto` (rank for 3+ survivors, pairwise for 2), `rank`, or `pairwise`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -225,6 +226,7 @@ pub struct PresetCfg {
     pub eval_timeout: Option<u64>,
     /// Skip running `eval` on a clean base worktree before launching arms.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub skip_base_check: bool,
     /// Optional max concurrent trials (defaults to 2).
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -35,12 +35,12 @@ pub struct Orchestrates {
     /// It may message sessions (`session send`, a steer, a resume with a prompt): only when you
     /// say so, since what it sends starts a turn you didn't ask for (`refused`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub send: bool,
     /// It may start sessions (`codealong start`, a helper, a fork): only when you say so, since
     /// each spends usage.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub start: bool,
 }
 

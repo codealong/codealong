@@ -33,7 +33,7 @@ pub struct PrReview {
     pub mine: bool,
     /// Written by a GitHub App bot (`__typename == "Bot"` or `[bot]` login).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub bot: bool,
 }
 
@@ -48,7 +48,7 @@ pub struct PrComment {
     pub author: String,
     /// Written by a GitHub App bot (`__typename == "Bot"` or `[bot]` login).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub bot: bool,
     /// As written, in Markdown.
     pub body: String,
@@ -63,13 +63,13 @@ pub struct PrComment {
     pub line: Option<u64>,
     /// A thread on the code on the file as it was before the PR (`diffSide: LEFT`): on a line it
     /// removes, or one beside them, numbered as the file was.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub before: bool,
     /// A thread on the code whose line the PR's changes since moved or changed.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub outdated: bool,
     /// A thread on the code: how many replies follow its first comment.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u64>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub replies: u64,
     /// A thread on the code that's been resolved.
     pub resolved: bool,
@@ -124,7 +124,8 @@ pub struct PrDetail {
     /// Each reviewer's standing review: their last approval or change request, else comment.
     pub reviews: Vec<PrReview>,
     pub requested: Vec<String>,
-    /// Comments with something written in them, newest first.
+    /// Comments with something written in them, newest first (absent on older engines).
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub comments: Vec<PrComment>,
     pub files: Vec<PrFile>,
     /// More files than the first page holds.

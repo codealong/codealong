@@ -58,18 +58,18 @@ pub struct AppNames {
     /// The editors installed here, in menu order: the Open in menus list the ones besides
     /// `editor_id`, and a folder opens in one with the target `l|editor|<id>`.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<crate::config_types::Profile>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub editors: Vec<crate::config_types::Profile>,
     /// The editor a PR's changed file opens in as a diff (editors.rs `diff_editor`): yours when it
     /// can, else the first installed that can; none when none can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_editor: Option<crate::config_types::Profile>,
     /// `[apps] new_terminal`: where a terminal Codealong opens goes.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config_types::NewTerminal>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub new_terminal: crate::config_types::NewTerminal,
     /// `[apps] run_in`: where a session's new terminals and the commands run from it open.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config_types::RunIn>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub run_in: crate::config_types::RunIn,
 }
 
@@ -93,12 +93,12 @@ pub struct AccountInfo {
     #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub monthly: Option<f64>,
     #[serde(rename = "per_token")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub per_token: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "usage_cap")]
     pub usage_cap: Option<u8>,
     /// Turned off (config.toml's `disabled`): Codealong starts nothing on it.
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub disabled: bool,
     /// config.toml's `chrome_profile`, named as there: the Chrome profile the pages its sessions
     /// make open in.
@@ -194,7 +194,7 @@ pub struct PrItem {
     pub review_requested: bool,
     /// Who asked for it, when GitHub says; often not the author.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub requested_by: Option<String>,
     /// When your review was last asked for, when GitHub says: what the review waits on you since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -484,7 +484,7 @@ pub struct PrSession {
     pub lane: String,
     /// How often its records show it pushed to the PR's branch before the PR ended.
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u32>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub pushes: u32,
     /// One on another of your machines is the PR's primary session there, which that machine's
     /// nudges tell, and this is why (peerfeed.rs `pr_sessions_for_windows`). This machine's own is

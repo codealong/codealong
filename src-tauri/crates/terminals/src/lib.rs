@@ -105,12 +105,12 @@ pub struct Glance {
     pub bell_at: Option<i64>,
     /// Its device (`/dev/ttys012`): a session whose process has it runs here.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<String>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub tty: String,
     /// The session's own process runs in it: it's where the session lives, opened to start or
     /// resume it in Codealong's terminal (launch/codealong.rs), not a terminal beside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub hosts: bool,
     /// What its program waits on you to type, as it asks it: the text before the cursor
     /// (`Continue? [y/N]`), once it has gone quiet with nothing under it at work (`Asking`).
@@ -122,12 +122,12 @@ pub struct Glance {
     /// A persistent command runner for this session (terminal_runner.rs): reused across Run clicks
     /// and `!` commands so `cd` and shell variables carry across steps.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub runner: bool,
     /// True while a persistent runner is executing a command; false when idle and ready for the
     /// next Run click.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub busy: bool,
     /// When the runner's latest command started, so a drawer showing a reused runner tab knows to
     /// surface it again.

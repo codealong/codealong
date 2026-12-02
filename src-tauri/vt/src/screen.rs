@@ -121,7 +121,7 @@ pub struct Look {
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub ul: Option<u32>,
     #[serde(rename = "a", skip_serializing_if = "is_zero")]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u16>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub flags: u16,
 }
 
@@ -207,7 +207,7 @@ pub enum Input {
         #[serde(default)]
         mods: Mods4,
         #[serde(default)]
-        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<KeyAction>", optional))]
+        #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
         action: KeyAction,
     },
     /// Text typed some other way: an input method's, or a dead key's.
@@ -243,13 +243,13 @@ pub enum Input {
 #[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Mods4 {
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub shift: bool,
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub ctrl: bool,
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub alt: bool,
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub meta: bool,
 }
 

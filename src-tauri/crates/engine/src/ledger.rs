@@ -1362,7 +1362,7 @@ pub struct JevDay {
     pub features: BTreeMap<String, JevUsed>,
     /// By the model that answered, as `<provider>:<model>` (`typesafe:jev-1.14.0`).
     #[serde(default)]
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<BTreeMap<String, JevUsed>>", optional))]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub models: BTreeMap<String, JevUsed>,
 }
 
