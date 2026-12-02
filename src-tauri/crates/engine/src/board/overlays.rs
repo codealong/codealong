@@ -2166,7 +2166,14 @@ mod tests {
         assert_eq!(s.status_since, Some(200));
         assert!(s.background.is_none());
 
-        // Terminal running overlays Idle -> Working; terminal input overlays Working -> Needs.
+        // Terminal running leaves Stopped/Error alone, overlays Idle -> Working; terminal input overlays Working -> Needs.
+        for status in [Status::Stopped, Status::Error] {
+            let mut stuck = crate::fixtures::session("t-skip");
+            stuck.status = status;
+            apply_terminal_running(&mut stuck, 300, "Running in Ghostty · `npm test`".into(), RunningIn { terminal: "Ghostty".into(), command: "npm test".into(), yours: false });
+            assert_eq!(stuck.status, status);
+            assert!(stuck.running.is_none());
+        }
         let mut t = crate::fixtures::session("t");
         t.status = Status::Idle;
         apply_terminal_running(&mut t, 300, "Running in Ghostty · `npm test`".into(), RunningIn { terminal: "Ghostty".into(), command: "npm test".into(), yours: false });
@@ -2205,5 +2212,13 @@ mod tests {
         );
         assert_eq!(h.status, Status::Unread);
         assert_eq!(h.status_since, Some(530));
+        // Ended worker with an error over a Working session must land in Status::Error (not Unread/Idle).
+        h.status = Status::Working;
+        apply_hosted_status(
+            &mut h,
+            HostedStatus { permission: None, asks_aside: false, running: false, since: 540, tool: None, cut_off_at: None, not_cut_off_at: None, cut_off_prompt_ms: 0, alive: false, error: Some("Its agent stopped."), seen_at: 400 },
+        );
+        assert_eq!(h.status, Status::Error);
+        assert_eq!(h.excerpt.as_deref(), Some("Its agent stopped."));
     }
 }

@@ -59,7 +59,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::config::support_dir;
-use crate::model::{AppNames, Lane, RunningIn, Session, Status, TERMINAL_ASKS};
+use crate::model::{AppNames, Lane, RunningIn, Session, TERMINAL_ASKS};
 use crate::os::sock::UnixStream;
 use crate::os::{self, Os};
 use crate::procs;
@@ -347,9 +347,6 @@ pub fn running_label(run: &Run) -> String {
 /// agent that waits on the run in the background ends its turn asking you to allow it, and once
 /// you have, its next turn is the one on what the run prints, not your answer.
 pub fn overlay_running(s: &mut Session, now: i64) {
-    if matches!(s.status, Status::Stopped | Status::Error) {
-        return;
-    }
     let Some(run) = waited_on(&s.key, now) else { return };
     let excerpt = running_label(&run);
     let running = RunningIn { terminal: run.terminal.clone(), command: without_cd(run.command.trim()).to_string(), yours: false };
@@ -371,10 +368,6 @@ pub fn yours_label(run: &Run) -> String {
 /// something, holds its turn on a question or a message, is stuck, has stopped or failed stays as
 /// it is.
 pub fn overlay_yours(s: &mut Session, now: i64) {
-    let next = s.stalled_since.is_none() && (matches!(s.status, Status::Idle | Status::Unread) || s.need() == Some(crate::model::Need::Reply));
-    if !next {
-        return;
-    }
     let Some(run) = yours_going(&s.key, s.last_prompt_at, now) else { return };
     let excerpt = yours_label(&run);
     let running = RunningIn { terminal: run.terminal.clone(), command: without_cd(run.command.trim()).to_string(), yours: true };
@@ -1477,6 +1470,7 @@ fn only_the_run(on_tty: &[u32], above: &[u32], under_the_wrapper: impl Fn(u32) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Status;
 
     /// The wrapper's `script` taken out, the shell it would run run straight away (on Linux from
     /// the line its `-c` takes, with `-O <file>` before it).
