@@ -1228,12 +1228,15 @@ mod tests {
         let unknown = call(&c, "terminal_open", serde_json::json!({ "key": "claude:claude:missing", "folder": dir.to_string_lossy() })).unwrap().unwrap_err();
         assert_eq!(unknown, "Codealong doesn't list that session.");
 
-        // An extracted archived session passes the session check (missing path reports the path error, not unknown session).
+        // An extracted archived session and an empty standalone key both bypass the unknown-session
+        // check (missing path reports the path error without touching the global `views::show` table).
         let gone = call(&c, "terminal_open", serde_json::json!({ "key": "claude:claude:arch-1", "folder": dir.join("gone.md").to_string_lossy() })).unwrap().unwrap_err();
         assert_eq!(gone, "gone.md isn't on this machine any more.");
+        let standalone_gone = call(&c, "terminal_open", serde_json::json!({ "key": "", "folder": dir.join("gone.md").to_string_lossy() })).unwrap().unwrap_err();
+        assert_eq!(standalone_gone, "gone.md isn't on this machine any more.");
 
-        // On platforms with embedded terminals, both an archived session key (resolving a file to its parent folder)
-        // and an empty standalone key open a terminal cleanly.
+        // On platforms with embedded terminals, an archived session key opens a terminal cleanly
+        // and resolves a file path to its parent folder (non-empty key never calls `views::show`).
         if crate::os::current() != crate::os::Os::Windows {
             let opened: terminals::Glance = serde_json::from_value(
                 call(&c, "terminal_open", serde_json::json!({ "key": "claude:claude:arch-1", "folder": file.to_string_lossy() })).unwrap().unwrap(),
@@ -1242,14 +1245,6 @@ mod tests {
             assert_eq!(opened.session, "claude:claude:arch-1");
             assert_eq!(std::path::Path::new(&opened.folder), dir.as_path());
             let _ = terminals::close(&opened.id);
-
-            let standalone: terminals::Glance = serde_json::from_value(
-                call(&c, "terminal_open", serde_json::json!({ "key": "", "folder": dir.to_string_lossy() })).unwrap().unwrap(),
-            )
-            .unwrap();
-            assert_eq!(standalone.session, "");
-            assert_eq!(std::path::Path::new(&standalone.folder), dir.as_path());
-            let _ = terminals::close(&standalone.id);
         }
     }
 }
