@@ -26,6 +26,8 @@ pub struct TailResult {
     pub offset: u64,
     /// Number of complete bytes consumed during this pass (including skipped oversized lines).
     pub read: u64,
+    /// File length observed on the open descriptor before reading.
+    pub file_len: u64,
     /// True when the file was shorter than `start_offset` and reading restarted from byte 0.
     pub reset: bool,
     /// Number of complete lines skipped because they exceeded `max_line_bytes`.
@@ -53,7 +55,7 @@ fn read_line_capped(reader: &mut impl BufRead, buf: &mut Vec<u8>, max_bytes: usi
         if chunk.is_empty() {
             return Ok(LineOutcome::Eof);
         }
-        let found = chunk.iter().position(|&b| b == b'\n');
+        let found = memchr::memchr(b'\n', chunk);
         let take = found.map_or(chunk.len(), |i| i + 1);
         total += take as u64;
         if !oversized {
@@ -71,13 +73,27 @@ fn read_line_capped(reader: &mut impl BufRead, buf: &mut Vec<u8>, max_bytes: usi
     }
 }
 
-/// Incrementally tails complete `\n`-terminated lines from `path` starting at `start_offset`
-/// (restarting at `0` if the file shrank below `start_offset`). Calls `on_line` with each
-/// complete line (including its trailing `\n`) whose length does not exceed `max_line_bytes`.
-pub fn tail_whole_lines(path: &Path, start_offset: u64, max_line_bytes: usize, mut on_line: impl FnMut(&[u8])) -> io::Result<TailResult> {
-    let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
-    let (mut offset, reset) = if start_offset > len { (0, true) } else { (start_offset, false) };
+/// An event delivered while tailing a newline-delimited file with [`tail_file`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TailEvent<'a> {
+    /// The file was shorter than `start_offset` and reading rewound to byte `0`.
+    /// Delivered before any lines from the rewound file so callers can reset parser state.
+    Reset,
+    /// One complete `\n`-terminated line within `max_line_bytes`.
+    Line(&'a [u8]),
+}
+
+/// Incrementally tails complete `\n`-terminated lines from an already-opened `file` starting at
+/// `start_offset`. If the file shrank below `start_offset`, delivers [`TailEvent::Reset`] before
+/// rewinding to byte `0` so stateful parsers can reset on the exact descriptor being read.
+pub fn tail_file(mut file: File, start_offset: u64, max_line_bytes: usize, mut on_event: impl FnMut(TailEvent<'_>)) -> io::Result<TailResult> {
+    let file_len = file.metadata()?.len();
+    let (mut offset, reset) = if start_offset > file_len {
+        on_event(TailEvent::Reset);
+        (0, true)
+    } else {
+        (start_offset, false)
+    };
     let begin = offset;
     file.seek(SeekFrom::Start(offset))?;
     let mut reader = BufReader::with_capacity(256 * 1024, file);
@@ -87,7 +103,7 @@ pub fn tail_whole_lines(path: &Path, start_offset: u64, max_line_bytes: usize, m
         match read_line_capped(&mut reader, &mut buf, max_line_bytes)? {
             LineOutcome::Line(n) => {
                 offset += n as u64;
-                on_line(&buf);
+                on_event(TailEvent::Line(&buf));
             }
             LineOutcome::Oversized(n) => {
                 offset += n;
@@ -96,7 +112,18 @@ pub fn tail_whole_lines(path: &Path, start_offset: u64, max_line_bytes: usize, m
             LineOutcome::Eof => break,
         }
     }
-    Ok(TailResult { offset, read: offset - begin, reset, skipped_oversized })
+    Ok(TailResult { offset, read: offset - begin, file_len, reset, skipped_oversized })
+}
+
+/// Incrementally tails complete `\n`-terminated lines from `path` starting at `start_offset`
+/// (restarting at `0` if the file shrank below `start_offset`). Calls `on_line` with each
+/// complete line (including its trailing `\n`) whose length does not exceed `max_line_bytes`.
+pub fn tail_whole_lines(path: &Path, start_offset: u64, max_line_bytes: usize, mut on_line: impl FnMut(&[u8])) -> io::Result<TailResult> {
+    tail_file(File::open(path)?, start_offset, max_line_bytes, |ev| {
+        if let TailEvent::Line(line) = ev {
+            on_line(line);
+        }
+    })
 }
 
 #[cfg(test)]
@@ -191,5 +218,23 @@ mod tests {
         assert!(r2.reset);
         assert_eq!(seen, vec!["fresh\n"]);
         assert_eq!(r2.offset, 6);
+    }
+
+    #[test]
+    fn tail_file_delivers_reset_event_before_rewound_lines() {
+        let dir = crate::fixtures::scratch("tailer-on-reset");
+        let path = dir.join("log.jsonl");
+        std::fs::write(&path, b"new-first\n").unwrap();
+
+        let mut events = Vec::new();
+        let file = File::open(&path).unwrap();
+        let r = tail_file(file, 100, MAX_LINE_BYTES, |ev| match ev {
+            TailEvent::Reset => events.push("reset".to_string()),
+            TailEvent::Line(line) => events.push(String::from_utf8_lossy(line).into_owned()),
+        })
+        .unwrap();
+        assert!(r.reset);
+        assert_eq!(r.file_len, 10);
+        assert_eq!(events, vec!["reset", "new-first\n"]);
     }
 }
