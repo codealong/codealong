@@ -699,7 +699,8 @@ fn catch_up(path: &Path, f: &mut FileState) -> u64 {
 }
 
 fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
-    let Ok(meta) = std::fs::metadata(path) else { return 0 };
+    let Ok(file) = std::fs::File::open(path) else { return 0 };
+    let Ok(meta) = file.metadata() else { return 0 };
     let len = meta.len();
     let mut reset = false;
     if len < f.offset {
@@ -714,15 +715,21 @@ fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
     }
     let harness = f.harness;
     let mut new_entries: Vec<Entry> = Vec::new();
-    let prev_last = (!reset).then(|| f.text.last()).flatten();
-    let Ok(tailed) = crate::tailer::tail_whole_lines(path, f.offset, cap, |buf| {
-        if let Some(e) = entry_of(buf, harness) {
-            let last = new_entries.last().or(prev_last);
-            // Newer Codex versions record a message as an event and as an item.
-            if last.is_some_and(|l| l.you == e.you && l.text == e.text) {
-                return;
+    let mut prev_last = (!reset).then(|| f.text.last()).flatten();
+    let Ok(tailed) = crate::tailer::tail_file(file, f.offset, cap, |ev| match ev {
+        crate::tailer::TailEvent::Reset => {
+            prev_last = None;
+            new_entries.clear();
+        }
+        crate::tailer::TailEvent::Line(buf) => {
+            if let Some(e) = entry_of(buf, harness) {
+                let last = new_entries.last().or(prev_last);
+                // Newer Codex versions record a message as an event and as an item.
+                if last.is_some_and(|l| l.you == e.you && l.text == e.text) {
+                    return;
+                }
+                new_entries.push(e);
             }
-            new_entries.push(e);
         }
     }) else {
         return 0;

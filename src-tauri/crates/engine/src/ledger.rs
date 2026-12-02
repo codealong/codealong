@@ -591,9 +591,10 @@ fn read_file(
     fallback_model: &dyn Fn(&Path) -> Option<String>,
 ) -> Result<u64> {
     let path = &token_file.path;
-    let meta = std::fs::metadata(path)?;
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
     let size = meta.len();
-    let mtime = crate::util::mtime_ms(path).unwrap_or(0);
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
     let key = path.to_string_lossy().to_string();
     let had = file_row(db, &key)?;
     if had.as_ref().is_some_and(|f| f.size == size && f.mtime == mtime) {
@@ -603,17 +604,27 @@ fn read_file(
         Some(f) if f.offset <= size => (f.offset, f.state),
         _ => (0, TokenState::default()),
     };
-    state.session = token_file.session.clone();
-    if !token_file.folder.is_empty() {
-        state.folder = token_file.folder.clone();
-    }
-    if !token_file.parent.is_empty() {
-        state.parent = token_file.parent.clone();
-    }
+    let seed_state = |st: &mut TokenState| {
+        st.session = token_file.session.clone();
+        if !token_file.folder.is_empty() {
+            st.folder = token_file.folder.clone();
+        }
+        if !token_file.parent.is_empty() {
+            st.parent = token_file.parent.clone();
+        }
+    };
+    seed_state(&mut state);
     let mut uses = Vec::new();
-    let tailed = crate::tailer::tail_whole_lines(path, offset, crate::tailer::MAX_LINE_BYTES, |line| {
-        if let Some(u) = parse(line, &mut state) {
-            uses.push(u);
+    let tailed = crate::tailer::tail_file(file, offset, crate::tailer::MAX_LINE_BYTES, |ev| match ev {
+        crate::tailer::TailEvent::Reset => {
+            state = TokenState::default();
+            seed_state(&mut state);
+            uses.clear();
+        }
+        crate::tailer::TailEvent::Line(line) => {
+            if let Some(u) = parse(line, &mut state) {
+                uses.push(u);
+            }
         }
     })?;
     if uses.iter().any(|u| u.model.is_empty()) {
@@ -640,7 +651,7 @@ fn read_file(
         tx.execute("INSERT OR REPLACE INTO parents (key, parent) VALUES (?1, ?2)", params![&token_file.session, state.owner()])?;
     }
     put_uses(&tx, account, tag, &uses)?;
-    cursor_put(&tx, CURSOR_TOKENS, &key, tailed.offset as i64, size as i64, mtime, &serde_json::to_string(&state)?)?;
+    cursor_put(&tx, CURSOR_TOKENS, &key, tailed.offset as i64, tailed.file_len as i64, mtime, &serde_json::to_string(&state)?)?;
     tx.commit()?;
     Ok(tailed.read)
 }

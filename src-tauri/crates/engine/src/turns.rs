@@ -238,17 +238,53 @@ fn touch(dirty: &mut Dirty, session: i64, at: i64) {
     *e = (*e).min(at);
 }
 
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+struct ReadFile {
+    read: u64,
+    skipped_oversized: u64,
+}
+
+fn record_file_result(caught: &mut Caught, path: &Path, res: Result<ReadFile>) {
+    match res {
+        Ok(got) => {
+            caught.read += got.read;
+            if got.skipped_oversized > 0 {
+                caught.failed.push(format!("what came in to {}: skipped {} oversized line(s)", path.display(), got.skipped_oversized));
+            }
+        }
+        // A record that's gone since it was listed (a thread archived meanwhile) is read
+        // where it went, the next pass.
+        Err(_) if !path.exists() => {}
+        Err(e) => caught.failed.push(format!("what came in to {}: {e:#}", path.display())),
+    }
+}
+
 /// Reads one record from where the last read stopped, up to its last whole line, as the ledger
 /// reads calls (`ledger::read_file`). A file that got shorter was written anew and is read from
-/// the start; its turns keep their rows.
-fn read_file(db: &Connection, account: &AccountCfg, tag: &str, path: &Path, session: &str, step: &dyn Fn(&[u8], &mut State) -> Option<Came>, now: i64, dirty: &mut Dirty) -> Result<u64> {
-    let meta = std::fs::metadata(path)?;
+/// the start with fresh parser state; its turns keep their rows.
+fn read_file(db: &Connection, account: &AccountCfg, tag: &str, path: &Path, session: &str, step: &dyn Fn(&[u8], &mut State) -> Option<Came>, now: i64, dirty: &mut Dirty) -> Result<ReadFile> {
+    read_file_capped(db, account, tag, path, session, step, now, dirty, crate::tailer::MAX_LINE_BYTES)
+}
+
+fn read_file_capped(
+    db: &Connection,
+    account: &AccountCfg,
+    tag: &str,
+    path: &Path,
+    session: &str,
+    step: &dyn Fn(&[u8], &mut State) -> Option<Came>,
+    now: i64,
+    dirty: &mut Dirty,
+    max_line_bytes: usize,
+) -> Result<ReadFile> {
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
     let size = meta.len();
-    let mtime = crate::util::mtime_ms(path).unwrap_or(0);
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
     let key = path.to_string_lossy().to_string();
     let had = ledger::cursor_get(db, ledger::CURSOR_TURNS, &key)?;
     if had.as_ref().is_some_and(|f| f.size == size && f.mtime == mtime) {
-        return Ok(0);
+        return Ok(ReadFile::default());
     }
     let (offset, mut state) = match had {
         Some(f) if f.offset <= size => (f.offset, serde_json::from_str::<State>(&f.state).unwrap_or_default()),
@@ -256,14 +292,18 @@ fn read_file(db: &Connection, account: &AccountCfg, tag: &str, path: &Path, sess
     };
     state.session = session.to_string();
     let mut rows = Vec::new();
-    let tailed = crate::tailer::tail_whole_lines(path, offset, crate::tailer::MAX_LINE_BYTES, |line| {
-        push_row(&mut rows, line, &mut state, step);
+    let tailed = crate::tailer::tail_file(file, offset, max_line_bytes, |ev| match ev {
+        crate::tailer::TailEvent::Reset => {
+            state = State { session: session.to_string(), ..State::default() };
+            rows.clear();
+        }
+        crate::tailer::TailEvent::Line(line) => push_row(&mut rows, line, &mut state, step),
     })?;
     let tx = db.unchecked_transaction()?;
     put(&tx, account, tag, session, &rows, now, dirty)?;
-    ledger::cursor_put(&tx, ledger::CURSOR_TURNS, &key, tailed.offset as i64, size as i64, mtime, &serde_json::to_string(&state)?)?;
+    ledger::cursor_put(&tx, ledger::CURSOR_TURNS, &key, tailed.offset as i64, tailed.file_len as i64, mtime, &serde_json::to_string(&state)?)?;
     tx.commit()?;
-    Ok(tailed.read)
+    Ok(ReadFile { read: tailed.read, skipped_oversized: tailed.skipped_oversized })
 }
 
 /// What each session last said, for a harness that keeps messages in a database: kept between
@@ -469,13 +509,8 @@ pub fn pass_since(db: &Connection, accounts: &[AccountCfg], caught: &mut Caught,
     // moved to another account) stays with the session it came from.
     files.sort_by_key(|f| f.0);
     for (_, account, adapter, path, session) in files {
-        match read_file(db, account, adapter.harness().config(), &path, &session, &|line, st| adapter.turn_step(line, st), now, &mut dirty) {
-            Ok(n) => caught.read += n,
-            // A record that's gone since it was listed (a thread archived meanwhile) is read
-            // where it went, the next pass.
-            Err(_) if !path.exists() => {}
-            Err(e) => caught.failed.push(format!("what came in to {}: {e:#}", path.display())),
-        }
+        let res = read_file(db, account, adapter.harness().config(), &path, &session, &|line, st| adapter.turn_step(line, st), now, &mut dirty);
+        record_file_result(caught, &path, res);
     }
     for account in accounts {
         let Some(adapter) = crate::harness::of(account) else { continue };
@@ -952,5 +987,92 @@ mod tests {
         let part = part_in(&db, &crate::config::Config::default(), 7, None, now).unwrap();
         assert_eq!(part.prompts.len(), 1);
         assert_eq!((part.prompts[0].opening.as_str(), part.prompts[0].stance.as_deref(), part.prompts[0].after_stop), ("No, keep the old tokenizer and wrap it instead.", Some("redirects"), true));
+    }
+
+    #[test]
+    fn rewinding_a_shorter_file_resets_saved_state() {
+        let dir = crate::fixtures::scratch("turns-rewind");
+        let path = dir.join("s.jsonl");
+        let db = db();
+        let a = account();
+        let now = now_ms();
+        let step = |line: &[u8], st: &mut State| {
+            let s = std::str::from_utf8(line).ok()?.trim();
+            if let Some(rest) = s.strip_prefix("agent:") {
+                st.say(rest);
+                return None;
+            }
+            if s == "stop" {
+                st.stopped = true;
+                return None;
+            }
+            let text = s.strip_prefix("you:")?;
+            from_prose(st, now - 1_000, true, text)
+        };
+
+        // Pass 1: build non-default saved state (n > 0, non-empty said, stopped = true).
+        std::fs::write(&path, "you:first prompt before truncation\nagent:old agent reply\nstop\n").unwrap();
+        let mut dirty = Dirty::new();
+        read_file(&db, &a, "claude", &path, "claude:claude:r1", &step, now, &mut dirty).unwrap();
+        let key = path.to_string_lossy().to_string();
+        let saved: State = serde_json::from_str(&ledger::cursor_get(&db, ledger::CURSOR_TURNS, &key).unwrap().unwrap().state).unwrap();
+        assert!(saved.n > 0 && !saved.said.is_empty() && saved.stopped);
+
+        // Pass 2: rewrite the file shorter so read_file rewinds from byte 0 with fresh State.
+        std::fs::write(&path, "you:fresh\n").unwrap();
+        read_file(&db, &a, "claude", &path, "claude:claude:r1", &step, now, &mut dirty).unwrap();
+        let rewound: State = serde_json::from_str(&ledger::cursor_get(&db, ledger::CURSOR_TURNS, &key).unwrap().unwrap().state).unwrap();
+        assert_eq!(rewound.n, 1);
+        assert!(rewound.said.is_empty() && !rewound.stopped);
+
+        // Also prove the mid-read truncation path (`tail_file` seeing start_offset > len
+        // on the open descriptor) resets non-default State before pushing any rewound row.
+        let mut stale = State { session: "claude:claude:r2".into(), n: 7, said: "stale reply".into(), stopped: true, ..State::default() };
+        let mut rows = Vec::new();
+        let file = std::fs::File::open(&path).unwrap();
+        let tailed = crate::tailer::tail_file(file, 999, crate::tailer::MAX_LINE_BYTES, |ev| match ev {
+            crate::tailer::TailEvent::Reset => {
+                stale = State { session: "claude:claude:r2".into(), ..State::default() };
+                rows.clear();
+            }
+            crate::tailer::TailEvent::Line(line) => push_row(&mut rows, line, &mut stale, &step),
+        })
+        .unwrap();
+        assert!(tailed.reset);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].first, "rewound first prompt must have first=true");
+        assert!(rows[0].before.is_empty(), "rewound first prompt must not carry stale said");
+        assert!(!rows[0].after_stop, "rewound first prompt must not carry stale stopped");
+        assert_eq!(rows[0].came.id, "claude:claude:r2#0");
+    }
+
+    #[test]
+    fn oversized_line_is_skipped_and_reported_in_caught() {
+        let dir = crate::fixtures::scratch("turns-oversized");
+        let path = dir.join("s.jsonl");
+        let db = db();
+        let a = account();
+        let now = now_ms();
+        let step = |line: &[u8], st: &mut State| {
+            let text = std::str::from_utf8(line).ok()?.trim().strip_prefix("you:")?;
+            from_prose(st, now - 1_000, true, text)
+        };
+
+        let huge = format!("you:{}", "x".repeat(400));
+        std::fs::write(&path, format!("you:alpha\n{huge}\nyou:omega\n")).unwrap();
+        let mut dirty = Dirty::new();
+        let mut caught = Caught::default();
+        let res = read_file_capped(&db, &a, "claude", &path, "claude:claude:big", &step, now, &mut dirty, 128);
+        assert_eq!(res.as_ref().unwrap().skipped_oversized, 1);
+        assert_eq!(res.as_ref().unwrap().read, std::fs::metadata(&path).unwrap().len());
+        record_file_result(&mut caught, &path, res);
+
+        assert_eq!(caught.read, std::fs::metadata(&path).unwrap().len());
+        assert_eq!(caught.failed.len(), 1);
+        assert!(caught.failed[0].contains(&path.display().to_string()), "must report file path: {:?}", caught.failed);
+        assert!(caught.failed[0].contains("skipped 1 oversized line"), "must report skipped count: {:?}", caught.failed);
+
+        let openings: Vec<String> = db.prepare("SELECT opening FROM turns ORDER BY seq").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(openings, vec!["alpha", "omega"]);
     }
 }
