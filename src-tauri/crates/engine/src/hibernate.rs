@@ -94,14 +94,20 @@ pub struct Looks<'a> {
 }
 
 /// What may hibernate on `board` at `now` after `after_ms` idle.
+#[cfg(test)]
 pub fn plan(board: &Board, cfg: &Config, now: i64, after_ms: i64, looks: &Looks) -> Plan {
-    let idle = crate::idle::plan(board, now, after_ms, false, looks.closable, looks.hosted_closable);
+    plan_in(board, &crate::archived::ArchivedIndex::default(), cfg, now, after_ms, looks)
+}
+
+/// `plan` across both the live board and extracted `archived` sessions.
+pub fn plan_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, now: i64, after_ms: i64, looks: &Looks) -> Plan {
+    let idle = crate::idle::plan_in(board, archived, now, after_ms, false, looks.closable, looks.hosted_closable);
     let mut out = Plan { after_ms, hibernate: Vec::new(), kept: idle.kept };
     for c in idle.close {
         let why = match c.ends {
-            Ends::Terminal => keeps(board, cfg, &c, looks),
-            Ends::Job => keeps_job(board, cfg, &c, looks),
-            Ends::Hosted => keeps_hosted(board, cfg, &c),
+            Ends::Terminal => keeps(board, archived, cfg, &c, looks),
+            Ends::Job => keeps_job(board, archived, cfg, &c, looks),
+            Ends::Hosted => keeps_hosted(board, archived, cfg, &c),
             // Not archiving, nothing is listed to be archived only.
             Ends::Archive => Some("it would only be archived".into()),
         };
@@ -115,10 +121,10 @@ pub fn plan(board: &Board, cfg: &Config, now: i64, after_ms: i64, looks: &Looks)
 
 /// Why the terminal `c` stays open, though Close idle sessions would close it; None when it may
 /// hibernate.
-fn keeps(board: &Board, cfg: &Config, c: &Idle, looks: &Looks) -> Option<String> {
+fn keeps(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, c: &Idle, looks: &Looks) -> Option<String> {
     let mut prompted = 0;
     for key in std::iter::once(&c.key).chain(&c.with) {
-        let Some((_, s)) = board.session(key) else { return Some("it just changed".into()) };
+        let Some((_, s)) = board.session(key).or_else(|| archived.get(key)) else { return Some("it just changed".into()) };
         if let Some(why) = keeps_session(board, cfg, s) {
             return Some(why);
         }
@@ -130,8 +136,8 @@ fn keeps(board: &Board, cfg: &Config, c: &Idle, looks: &Looks) -> Option<String>
 /// Why the background job `c` keeps running, though Close idle sessions would stop it; None when
 /// it may hibernate. Its terminal is its worker's (`Session::pid`), and a tab attached to it must
 /// be one that may close.
-fn keeps_job(board: &Board, cfg: &Config, c: &Idle, looks: &Looks) -> Option<String> {
-    let Some((_, s)) = board.session(&c.key) else { return Some("it just changed".into()) };
+fn keeps_job(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, c: &Idle, looks: &Looks) -> Option<String> {
+    let Some((_, s)) = board.session(&c.key).or_else(|| archived.get(&c.key)) else { return Some("it just changed".into()) };
     if let Some(why) = keeps_session(board, cfg, s) {
         return Some(why);
     }
@@ -159,8 +165,8 @@ fn typed_since(looks: &Looks, pid: Option<u32>, prompted: i64) -> Option<String>
 /// Why the hosted session `c` stays awake, though Close idle sessions would close its worker;
 /// None when it may hibernate. Unlike a terminal or job, a hosted session has no terminal for
 /// typed drafts (drafts live in Codealong's panel) and resumes through ACP rather than a terminal.
-fn keeps_hosted(board: &Board, cfg: &Config, c: &Idle) -> Option<String> {
-    let Some((_, s)) = board.session(&c.key) else { return Some("it just changed".into()) };
+fn keeps_hosted(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, c: &Idle) -> Option<String> {
+    let Some((_, s)) = board.session(&c.key).or_else(|| archived.get(&c.key)) else { return Some("it just changed".into()) };
     keeps_common(board, cfg, s).err()
 }
 
@@ -209,18 +215,23 @@ impl Hibernator {
     /// What's due to hibernate at `now` (ms), by the board alone, each marked tried: the sessions
     /// naming the terminals that may close and the jobs that may stop, which `one` looks at again
     /// with this Mac's answers. Nothing while it's off, or while the board is still loading.
+    #[cfg(test)]
     pub fn due(&mut self, board: &Board, cfg: &Config, now: i64) -> Vec<String> {
-        self.due_with(board, cfg, now, &crate::acp::can_hibernate)
+        self.due_in(board, &crate::archived::ArchivedIndex::default(), cfg, now)
     }
 
-    fn due_with(&mut self, board: &Board, cfg: &Config, now: i64, hosted_closable: &dyn Fn(&str, Harness) -> bool) -> Vec<String> {
+    pub fn due_in(&mut self, board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, now: i64) -> Vec<String> {
+        self.due_with(board, archived, cfg, now, &crate::acp::can_hibernate)
+    }
+
+    fn due_with(&mut self, board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, now: i64, hosted_closable: &dyn Fn(&str, Harness) -> bool) -> Vec<String> {
         let after_ms = after_ms(cfg);
         if after_ms == 0 || board.loading {
             return Vec::new();
         }
         self.tried.retain(|_, at| now - *at < RETRY_MS);
         let looks = Looks { closable: &|_| true, hosted_closable, typed: None, attached: &|_| Some(Vec::new()) };
-        let due: Vec<String> = plan(board, cfg, now, after_ms, &looks).hibernate.into_iter().map(|c| c.key).filter(|k| !self.tried.contains_key(k)).collect();
+        let due: Vec<String> = plan_in(board, archived, cfg, now, after_ms, &looks).hibernate.into_iter().map(|c| c.key).filter(|k| !self.tried.contains_key(k)).collect();
         self.tried.extend(due.iter().map(|k| (k.clone(), now)));
         due
     }
@@ -234,7 +245,8 @@ pub fn spawn(engine: Handle) {
         loop {
             std::thread::sleep(LOOK_EVERY);
             let Ok(cfg) = crate::config::current() else { continue };
-            for key in hibernator.due(&engine.board(), &cfg, crate::util::now_ms()) {
+            let (board, archived) = engine.snapshot();
+            for key in hibernator.due_in(&board, &archived, &cfg, crate::util::now_ms()) {
                 // One that goes wrong doesn't stop the looks.
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(&engine, &cfg, &key))).is_err() {
                     eprintln!("Hibernating {key} stopped partway.");
@@ -251,8 +263,8 @@ pub fn spawn(engine: Handle) {
 /// about it now: which tabs close with nobody asking, when it was last typed in, and what's
 /// attached to a job.
 fn one(engine: &Handle, cfg: &Config, key: &str) {
-    let board = engine.board();
-    let fresh = plan_now(&board, cfg, after_ms(cfg));
+    let (board, archived) = engine.snapshot();
+    let fresh = plan_now_in(&board, &archived, cfg, after_ms(cfg));
     let Some(c) = fresh.hibernate.iter().find(|c| c.key == key) else {
         if let Some(k) = fresh.kept.iter().find(|k| k.key == key) {
             eprintln!("Not hibernating “{}”: {}.", k.title, k.why);
@@ -262,7 +274,7 @@ fn one(engine: &Handle, cfg: &Config, key: &str) {
     let idle_for = crate::idle::span(crate::util::now_ms() - c.last_activity);
     let done = match c.ends {
         Ends::Terminal => close_terminal(engine, c),
-        Ends::Job => stop_job(engine, &board, c),
+        Ends::Job => stop_job(engine, &board, &archived, c),
         Ends::Hosted => close_hosted(engine, c),
         Ends::Archive => return,
     };
@@ -289,8 +301,8 @@ fn close_terminal(engine: &Handle, c: &Idle) -> Result<&'static str, String> {
 /// Stops the background job `c`: the tabs attached to it closed first, each as a tab nobody asked
 /// to close, so the one you're in, or one whose terminal can't say, keeps the job running; then
 /// the job, asked once more, with no tab attached to it since.
-fn stop_job(engine: &Handle, board: &Board, c: &Idle) -> Result<&'static str, String> {
-    let (_, s) = board.session(&c.key).ok_or("it isn't on the board any more")?;
+fn stop_job(engine: &Handle, board: &Board, archived: &crate::archived::ArchivedIndex, c: &Idle) -> Result<&'static str, String> {
+    let (_, s) = board.session(&c.key).or_else(|| archived.get(&c.key)).ok_or("it isn't on the board any more")?;
     let listed = listing();
     let tabs = attached_in(&listed, s.attach_command.as_deref().unwrap_or_default()).ok_or("couldn't tell which tabs are attached to it")?;
     if !tabs.is_empty() {
@@ -306,8 +318,8 @@ fn stop_job(engine: &Handle, board: &Board, c: &Idle) -> Result<&'static str, St
         return Err("it changed, or a tab was attached to it, as it was about to stop".into());
     }
     let cfg = crate::config::current().map_err(crate::util::words)?;
-    let board = engine.board();
-    let (s, account) = crate::harness::find(&board, &cfg, &c.key).map_err(crate::util::words)?;
+    let (board, archived) = engine.snapshot();
+    let (s, account) = crate::harness::find_with(&board, &archived, &cfg, &c.key).map_err(crate::util::words)?;
     crate::harness::adapter(s.harness).stop(&crate::harness::Ctx { account: &account }, s).map_err(crate::util::words)?;
     Ok("its job stopped")
 }
@@ -331,25 +343,35 @@ fn close_hosted(engine: &Handle, c: &Idle) -> Result<&'static str, String> {
 fn asked_again(engine: &Handle, key: &str, pid: Option<u32>, closable: &dyn Fn(u32) -> bool, listed: &[PsLine]) -> bool {
     let Ok(cfg) = crate::config::current() else { return false };
     let attached = |attach: &str| attached_in(listed, attach);
-    still(&engine.board(), &cfg, crate::util::now_ms(), key, pid, &Looks { closable, hosted_closable: &crate::acp::can_hibernate, typed: Some(&typed_at), attached: &attached })
+    let (board, archived) = engine.snapshot();
+    still_in(&board, &archived, &cfg, crate::util::now_ms(), key, pid, &Looks { closable, hosted_closable: &crate::acp::can_hibernate, typed: Some(&typed_at), attached: &attached })
 }
 
 /// Whether `key` may still hibernate on `board` and `cfg` as they are now: the plan's own rules,
 /// and it named as it was (a session new in its terminal since names it). Not once it's turned off.
+#[cfg(test)]
 fn still(board: &Board, cfg: &Config, now: i64, key: &str, pid: Option<u32>, looks: &Looks) -> bool {
+    still_in(board, &crate::archived::ArchivedIndex::default(), cfg, now, key, pid, looks)
+}
+
+fn still_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, now: i64, key: &str, pid: Option<u32>, looks: &Looks) -> bool {
     let after_ms = after_ms(cfg);
     if after_ms == 0 {
         return false;
     }
-    plan(board, cfg, now, after_ms, looks).hibernate.iter().any(|c| c.key == key && c.pid == pid)
+    plan_in(board, archived, cfg, now, after_ms, looks).hibernate.iter().any(|c| c.key == key && c.pid == pid)
 }
 
 /// The plan for the board as it is now, with this Mac asked about each terminal and job.
 pub fn plan_now(board: &Board, cfg: &Config, after_ms: i64) -> Plan {
+    plan_now_in(board, &crate::archived::ArchivedIndex::default(), cfg, after_ms)
+}
+
+pub fn plan_now_in(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, after_ms: i64) -> Plan {
     let listed = crate::procs::list(Duration::from_secs(10));
     let closable = |pid: u32| crate::launch::terminal_kind(pid).is_some_and(|t| t.closes_tabs() && t.spares_yours());
     let attached = |attach: &str| attached_in(&listed.lines, attach);
-    plan(board, cfg, crate::util::now_ms(), after_ms, &Looks { closable: &closable, hosted_closable: &crate::acp::can_hibernate, typed: Some(&typed_at), attached: &attached })
+    plan_in(board, archived, cfg, crate::util::now_ms(), after_ms, &Looks { closable: &closable, hosted_closable: &crate::acp::can_hibernate, typed: Some(&typed_at), attached: &attached })
 }
 
 /// When something was last typed in the terminal `pid` runs in: its device's access time, which

@@ -197,7 +197,7 @@ mod tests {
         let here = Board { lanes: vec![lane("/work/atlas", vec![with_id("claude:claude:abc123", "abc123")])], ..Board::default() };
         let visiting = Session { visitor: Some("@a1b2c3d4e5:/work/home".into()), ..with_id("@a1b2c3d4e5:claude:claude:vvv222", "vvv222") };
         let there = vec![lane("@a1b2c3d4e5:/work/kestrel", vec![with_id("@a1b2c3d4e5:claude:claude:abd999", "abd999"), with_id("@a1b2c3d4e5:codex:codex:fff111", "fff111"), visiting])];
-        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(here), from_app: false, started: false, said: false, me: Some((None, None)), elsewhere: Some(there), veiled: None, mock_ask: None };
+        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(here), from_app: false, started: false, said: false, me: Some((None, None)), active_archived: None, elsewhere: Some(there), veiled: None, mock_ask: None };
         assert_eq!(resolve_any_session(&mut c, "@a1b2c3d4e5:claude:claude:abd999").unwrap(), "@a1b2c3d4e5:claude:claude:abd999");
         assert_eq!(resolve_any_session(&mut c, "fff1").unwrap(), "@a1b2c3d4e5:codex:codex:fff111");
         // One here goes first: a start that names this Mac's never names another's instead.
@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn a_lookup_tells_the_app_still_reading_from_no_such_session() {
         let listed = Board { lanes: vec![lane("/work/atlas", vec![crate::fixtures::session("claude:claude:abc123")])], ..Board::default() };
-        let client = |board: Board| Client { app: None, verbose: false, cfg: None, board: Some(board), from_app: false, started: false, said: false, me: Some((None, None)), elsewhere: None, veiled: None, mock_ask: None };
+        let client = |board: Board| Client { app: None, verbose: false, cfg: None, board: Some(board), from_app: false, started: false, said: false, me: Some((None, None)), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
         let mut c = client(listed.clone());
         assert_eq!(resolve_session(&mut c, "claude:claude:abc").unwrap(), "claude:claude:abc123");
         assert_eq!(resolve_session(&mut c, "claude:claude:nope").unwrap_err().to_string(), "There's no session claude:claude:nope. `codealong sessions` lists them.");

@@ -510,7 +510,10 @@ export function Quick() {
   const searching = !!query && !inSendTo;
   const archivedMode = withArchived ? 'with' : 'without';
   const onQuickArchivedError = useCallback((e: unknown) => setError(errorText(e)), []);
-  const quickArchived = useQuickArchived(board, current, inSendTo ? sendTo : query, said, withArchived, shown && (searching || inSendTo), devicesOn, deviceLanes, onQuickArchivedError);
+  const quickArchived = useQuickArchived(board, current, inSendTo ? sendTo : query, said, withArchived, shown && (searching || inSendTo), devicesOn, deviceLanes, onQuickArchivedError, {
+    inSendTo,
+    wantSendableCount: shown && !inSendTo && withArchived && worthRouting(query),
+  });
   const machines = useMemo((): Machines => ({ lanes: quickArchived.deviceLanes, on: deviceNow }), [quickArchived.deviceLanes, deviceNow]);
   const searchBoard = quickArchived.board;
   const foundSessions = useMemo(() => (searchBoard && searching ? findSessions(searchBoard, current, query, now, FOUND_ALL, said, archivedMode, machines) : []), [searchBoard, current, query, searching, said, archivedMode, now, machines]);
@@ -523,7 +526,11 @@ export function Quick() {
   const showAll = allFor === query;
   const foundTodos = useMemo(() => (board && searching ? findTodos(board, current, query) : []), [board, current, query, searching]);
   const foundPrs = useMemo(() => (board && searching ? findPrs(board, current, query) : []), [board, current, query, searching]);
-  const sendable = useMemo(() => (board && !inSendTo && worthRouting(query) ? sendTargets(board, current, '', [], now, undefined, archivedMode, 0).count : 0), [board, current, query, inSendTo, archivedMode, now]);
+  const sendable = useMemo(() => {
+    if (!board || inSendTo || !worthRouting(query)) return 0;
+    const live = sendTargets(board, current, '', [], now, undefined, 'without', 0).count;
+    return live + (withArchived ? Math.max(sendTargets(board, current, '', [], now, undefined, 'only', 0).count, quickArchived.sendableExtra) : 0);
+  }, [board, current, query, inSendTo, withArchived, now, quickArchived.sendableExtra]);
 
   const terminalName = places.find((p) => p.place === 'terminal')?.label ?? 'The terminal';
   const placeShown = places.find((p) => p.place === placeNow);

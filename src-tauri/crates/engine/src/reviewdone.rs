@@ -113,19 +113,33 @@ pub struct Finisher {
 }
 
 impl Finisher {
-    /// The review sessions to finish now, at `now` (ms).
-    pub fn due(&mut self, board: &Board, now: i64) -> Vec<Due> {
+    pub fn due_in(&mut self, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64) -> Vec<Due> {
         let prs: HashMap<String, PrNow> = board.prs.iter().map(|p| (pr_key(&p.key), pr_now(p))).collect();
-        self.due_among(board, &prs, board.github_polled, now)
+        self.due_among_in(board, archived, &prs, board.github_polled, now)
+    }
+
+    #[cfg(test)]
+    fn due_among(&mut self, board: &Board, prs: &HashMap<String, PrNow>, read: bool, now: i64) -> Vec<Due> {
+        self.due_among_in(board, &crate::archived::ArchivedIndex::default(), prs, read, now)
     }
 
     /// `due`, with the board's PRs as `prs`, all of them once GitHub's first poll is over (`read`).
-    fn due_among(&mut self, board: &Board, prs: &HashMap<String, PrNow>, read: bool, now: i64) -> Vec<Due> {
+    fn due_among_in(&mut self, board: &Board, archived: &crate::archived::ArchivedIndex, prs: &HashMap<String, PrNow>, read: bool, now: i64) -> Vec<Due> {
         let mut due = Vec::new();
         let mut still = HashSet::new();
-        for s in board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions) {
+        let mut seen = HashSet::new();
+        let sessions = board
+            .lanes
+            .iter()
+            .filter(|l| l.device.is_none())
+            .flat_map(|l| &l.sessions)
+            .chain(archived.iter().filter(|(l, s)| l.device.is_none() && s.live).map(|(_, s)| s));
+        for s in sessions {
+            if !seen.insert(s.key.as_str()) {
+                continue;
+            }
             let Some(pr) = s.helper.as_ref().and_then(|h| h.pr.as_deref()) else { continue };
-            let Some(why) = why(board, s, prs.get(pr).copied(), read, now) else { continue };
+            let Some(why) = why_in(board, archived, s, prs.get(pr).copied(), read, now) else { continue };
             still.insert(s.key.clone());
             if self.asked.get(&s.key).is_some_and(|&at| now - at < AGAIN_MS) {
                 continue;
@@ -140,11 +154,16 @@ impl Finisher {
 
 /// Why `s`, a review of a PR (`pr`, as the board lists it, None when it doesn't, which says the
 /// PR is gone only once `read`), is done with now, if it is.
-fn why(board: &Board, s: &Session, pr: Option<PrNow>, read: bool, now: i64) -> Option<Why> {
-    why_with(board, s, pr, read, now, crate::acp::can_close)
+fn why_in(board: &Board, archived: &crate::archived::ArchivedIndex, s: &Session, pr: Option<PrNow>, read: bool, now: i64) -> Option<Why> {
+    why_with_in(board, archived, s, pr, read, now, crate::acp::can_close)
 }
 
+#[cfg(test)]
 fn why_with(board: &Board, s: &Session, pr: Option<PrNow>, read: bool, now: i64, hosted_closable: impl Fn(&str, crate::model::Harness) -> bool) -> Option<Why> {
+    why_with_in(board, &crate::archived::ArchivedIndex::default(), s, pr, read, now, hosted_closable)
+}
+
+fn why_with_in(board: &Board, archived: &crate::archived::ArchivedIndex, s: &Session, pr: Option<PrNow>, read: bool, now: i64, hosted_closable: impl Fn(&str, crate::model::Harness) -> bool) -> Option<Why> {
     let h = s.helper.as_ref()?;
     // Its PR's rounds go to another session now, as autoreview.rs has it, or one took over the
     // round its turn stopped in on an error, as the board shows it.
@@ -162,7 +181,7 @@ fn why_with(board: &Board, s: &Session, pr: Option<PrNow>, read: bool, now: i64,
     }
     // Something of it Mark as done would end: a terminal, a background job, or a hosted ACP
     // session whose adapter closes its per-session worker.
-    let ends = s.live && matches!(crate::idle::ending_with(board, s, false, hosted_closable), Ok(Ending::Terminal(_) | Ending::Exit(_) | Ending::Job | Ending::Hosted));
+    let ends = s.live && matches!(crate::idle::ending_with_archived(board, archived, s, false, hosted_closable), Ok(Ending::Terminal(_) | Ending::Exit(_) | Ending::Job | Ending::Hosted));
     let unused = now - s.last_activity >= IDLE_MS;
     let done = !s.archived || ends;
     match pr {
@@ -185,11 +204,16 @@ fn replaced(board: &Board, s: &Session) -> bool {
 }
 
 /// Why the review `key` is done with on `board` as it is now, if it still is.
+#[cfg(test)]
 fn due_now(board: &Board, key: &str, now: i64) -> Option<Why> {
-    let (lane, s) = board.session(key)?;
+    due_now_in(board, &crate::archived::ArchivedIndex::default(), key, now)
+}
+
+fn due_now_in(board: &Board, archived: &crate::archived::ArchivedIndex, key: &str, now: i64) -> Option<Why> {
+    let (lane, s) = board.session(key).or_else(|| archived.get(key))?;
     let pr = s.helper.as_ref()?.pr.as_deref().filter(|_| lane.device.is_none())?;
     let listed = board.prs.iter().find(|p| pr_key(&p.key) == pr).map(pr_now);
-    why(board, s, listed, board.github_polled, now)
+    why_in(board, archived, s, listed, board.github_polled, now)
 }
 
 /// Finishes the sessions `due` says, one at a time, as the app's own requests do: Mark as done for
@@ -201,7 +225,8 @@ fn due_now(board: &Board, key: &str, now: i64) -> Option<Why> {
 pub fn run(engine: &Handle, due: Vec<Due>) {
     for d in due {
         // The board as it is now: what came before took a while.
-        if due_now(&engine.board(), &d.key, now_ms()) != Some(d.why) {
+        let (board, archived) = engine.snapshot();
+        if due_now_in(&board, &archived, &d.key, now_ms()) != Some(d.why) {
             continue;
         }
         let went = if d.why.done() {
@@ -222,12 +247,12 @@ pub fn spawn(engine: Handle) {
         let mut finisher = Finisher::default();
         loop {
             std::thread::sleep(TICK);
-            let board = engine.board();
+            let (board, archived) = engine.snapshot();
             // Until the first scan is over, sessions and PRs are only what's come so far.
             if board.loading {
                 continue;
             }
-            let due = finisher.due(&board, now_ms());
+            let due = finisher.due_in(&board, &archived, now_ms());
             if !due.is_empty() {
                 run(&engine, due);
             }

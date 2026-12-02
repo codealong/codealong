@@ -1478,6 +1478,11 @@ window.__TAURI_INTERNALS__ = {
         var items = [];
         var hasMore = false;
         list.forEach(function (e) {
+          if (q.sendable) {
+            var s = e.session;
+            var unattended = ((s.helper && !s.helper.yours) || !!s.headless) && s.status !== 'needs' && s.status !== 'error';
+            if (unattended) return;
+          }
           if (devSet) {
             var dev = e.lane.device ? e.lane.device.short : 'local';
             if (devSet.indexOf(dev) < 0) return;

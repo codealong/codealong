@@ -777,7 +777,8 @@ fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(
 /// found, which the board marks as its orchestrator's (`Session::orchestrator`).
 fn orchestrator_may(engine: &Handle, from: &From, name: &str) -> Result<(), String> {
     let From::Command(Some(caller)) = from else { return Ok(()) };
-    match engine.read(|b| crate::schedules::orchestrate::refused_to(b, caller, name)) {
+    let (board, archived) = engine.snapshot();
+    match crate::schedules::orchestrate::refused_to_in(&board, &archived, caller, name) {
         Some(why) => Err(why),
         None => Ok(()),
     }
@@ -1583,6 +1584,79 @@ mod tests {
         assert!(page_err.contains("boundary group Work"), "{page_err}");
         let newer_err = local(&engine, &from_outsider, api::SESSION_NEWER, "claude:work:secret-1", json!({ "after": 0 })).unwrap_err();
         assert!(newer_err.contains("boundary group Work"), "{newer_err}");
+
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    /// Mark as done (`SESSION_DONE`) against an extracted published board must keep a terminal
+    /// open when a live archived session shares its PID.
+    #[test]
+    fn mark_as_done_keeps_terminal_shared_with_archived_live_session() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-done-shared-arch-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["actions::tests::mark_as_done_keeps_terminal_shared_with_archived_live_session", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+
+        let cfg = config::Config {
+            accounts: vec![config::AccountCfg {
+                name: "opencode".into(),
+                harness: "opencode".into(),
+                home: "~/.opencode".into(),
+                command: None,
+                start: None,
+                acp: None,
+                monthly: None,
+                per_token: false,
+                usage_cap: None,
+                disabled: false,
+                chrome_profile: None,
+            }],
+            ..Default::default()
+        };
+        config::write(&cfg).unwrap();
+
+        let mine = crate::model::Session {
+            harness: crate::model::Harness::Opencode,
+            account: "opencode".into(),
+            title: "Main session".into(),
+            surface: crate::model::Surface::Cli,
+            live: true,
+            pid: Some(777_777),
+            status: crate::model::Status::Idle,
+            ..crate::fixtures::session("opencode:opencode:main-1")
+        };
+        let archived_peer = crate::model::Session {
+            harness: crate::model::Harness::Opencode,
+            account: "opencode".into(),
+            title: "Archived sibling".into(),
+            surface: crate::model::Surface::Cli,
+            live: true,
+            pid: Some(777_777),
+            status: crate::model::Status::Working,
+            archived: true,
+            ..crate::fixtures::session("opencode:opencode:arch-2")
+        };
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/work/app", vec![mine, archived_peer])], ..Default::default() };
+        let engine = Handle::for_tests_extracted(board);
+        assert!(engine.board().session("opencode:opencode:arch-2").is_none());
+
+        let out = local(&engine, &From::Here, api::SESSION_DONE, "opencode:opencode:main-1", api::params::Done::default()).unwrap();
+        let done: api::Done = typed(out).unwrap();
+        assert!(done.done, "session is still archived while leaving the shared terminal open");
+        assert!(done.message.contains("Its terminal stays open: it shows “Archived sibling” too."), "{done:?}");
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }

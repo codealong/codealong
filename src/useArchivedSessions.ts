@@ -574,7 +574,8 @@ export function deviceLanesWithArchivedEntries(deviceLanes: readonly Lane[], ent
 /** On-demand archived search for Quick.tsx: ranks across all projects using Quick closeness +
  *  project affinity + recency (`rankProject`, `saidScores`, `now`) before truncating to `limit`,
  *  fetches count only (`limit: 0`) when Archived is unchecked, clears stale entries across query
- *  changes, and surfaces errors instead of silently swallowing them. */
+ *  changes, tracks eligible Send to recipient counts (`sendableExtra`) independent of the prompt
+ *  words, and surfaces errors instead of silently swallowing them. */
 export function useQuickArchived(
   board: Board | null,
   project: string,
@@ -585,17 +586,22 @@ export function useQuickArchived(
   devices?: DevicesView | null,
   deviceLanes: readonly Lane[] = [],
   onError?: (e: unknown) => void,
-): { board: Board | null; deviceLanes: Lane[]; extraCount: number; error: string | null } {
+  opts?: { inSendTo?: boolean; wantSendableCount?: boolean },
+): { board: Board | null; deviceLanes: Lane[]; extraCount: number; sendableExtra: number; error: string | null } {
+  const inSendTo = !!opts?.inSendTo;
+  const wantSendableCount = !!opts?.wantSendableCount;
   const onErrorNow = useLatest(onError);
-  const serverHas = hasServerArchived(board, devices);
+  const localHasAny = hasAnyInMap(board?.archivedCounts);
+  const localProjectHas = countInMap(board?.archivedCounts, project) > 0;
+  const serverHas = inSendTo ? localHasAny : hasServerArchived(board, devices);
   const archivedRev = board?.archivedRev ?? 0;
-  const remoteSig = remoteArchivedSignature(devices);
+  const remoteSig = inSendTo ? '' : remoteArchivedSignature(devices);
   const saidEntries = query ? [...said.entries()].sort(([a], [b]) => a.localeCompare(b)) : [];
   const saidKeys = saidEntries.map(([k]) => k);
   const saidScoresSig = saidEntries.map(([k, h]) => `${k}=${h.score ?? 0}`).join(',');
-  const filterSig = JSON.stringify([project, query, saidKeys, saidScoresSig, withArchived]);
+  const filterSig = JSON.stringify([project, query, saidKeys, saidScoresSig, withArchived, inSendTo]);
   const params = useMemo(() => {
-    const [p, q, sk, scoresStr, wa] = JSON.parse(filterSig) as [string, string, string[], string, boolean];
+    const [p, q, sk, scoresStr, wa, sendToMode] = JSON.parse(filterSig) as [string, string, string[], string, boolean, boolean];
     const saidScores: Record<string, number> = {};
     if (scoresStr) {
       for (const pair of scoresStr.split(',')) {
@@ -609,7 +615,8 @@ export function useQuickArchived(
       saidKeys: sk.length > 0 ? sk : undefined,
       saidScores: Object.keys(saidScores).length > 0 ? saidScores : undefined,
       limit: wa ? 100 : 0,
-      hasQueryOrArchived: !!q || wa,
+      sendToMode,
+      hasQueryOrArchived: !!q || wa || sendToMode,
     };
   }, [filterSig]);
 
@@ -629,6 +636,7 @@ export function useQuickArchived(
     }
     const id = ++reqId.current;
     setState((prev) => (prev.sig === filterSig ? { ...prev, error: null } : { sig: filterSig, entries: [], count: 0, error: null }));
+    const sendToFilter: Pick<ArchivedQuery, 'devices' | 'sendable'> = params.sendToMode ? { devices: ['local'], sendable: true } : {};
     const req: ArchivedQuery = params.query
       ? {
           // Cross-project Quick ranking: omit hard `project` filter so exact matches in other
@@ -639,10 +647,12 @@ export function useQuickArchived(
           saidScores: params.saidScores,
           now: Date.now(),
           limit: params.limit,
+          ...sendToFilter,
         }
       : {
           project: params.project,
           limit: params.limit,
+          ...sendToFilter,
         };
     archivedSessions(req)
       .then((page) => {
@@ -656,8 +666,35 @@ export function useQuickArchived(
       });
   }, [active, serverHas, filterSig, params, archivedRev, remoteSig, onErrorNow]);
 
+  // Independent count of eligible (non-unattended) local archived Send to recipients in `project`
+  // so `Send to` and Cmd+F stay available when archived results are enabled even if the prompt
+  // doesn't match the archived recipient's title.
+  const sendableSig = JSON.stringify([project, archivedRev]);
+  const [sendableState, setSendableState] = useState<{ sig: string; count: number }>({ sig: '', count: 0 });
+  const sendableReqId = useRef(0);
+
+  useEffect(() => {
+    if (!wantSendableCount || !localProjectHas) {
+      sendableReqId.current += 1;
+      setSendableState({ sig: sendableSig, count: 0 });
+      return;
+    }
+    const id = ++sendableReqId.current;
+    archivedSessions({ project, devices: ['local'], sendable: true, limit: 0 })
+      .then((page) => {
+        if (sendableReqId.current !== id) return;
+        setSendableState({ sig: sendableSig, count: page.total });
+      })
+      .catch((e: unknown) => {
+        if (sendableReqId.current !== id) return;
+        setSendableState({ sig: sendableSig, count: 0 });
+        onErrorNow.current?.(e);
+      });
+  }, [wantSendableCount, localProjectHas, project, sendableSig, onErrorNow]);
+
   const current = state.sig === filterSig ? state : { sig: filterSig, entries: [], count: 0, error: null };
+  const sendableExtra = wantSendableCount && localProjectHas && sendableState.sig === sendableSig ? sendableState.count : 0;
   const merged = useMemo(() => boardWithArchivedEntries(board, withArchived ? current.entries : []), [board, withArchived, current.entries]);
   const mergedDeviceLanes = useMemo(() => deviceLanesWithArchivedEntries(deviceLanes, withArchived ? current.entries : []), [deviceLanes, withArchived, current.entries]);
-  return { board: merged, deviceLanes: mergedDeviceLanes, extraCount: current.count, error: current.error };
+  return { board: merged, deviceLanes: mergedDeviceLanes, extraCount: current.count, sendableExtra, error: current.error };
 }

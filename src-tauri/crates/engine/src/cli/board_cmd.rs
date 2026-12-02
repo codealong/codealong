@@ -1107,7 +1107,7 @@ mod tests {
         let mut b = Board::default();
         b.lanes = vec![lane("/work/a", vec![crate::fixtures::session("claude:claude:abc123")])];
         b.todos = vec![todo("t-abc", TodoStatus::Todo, &[], &[])];
-        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(b), from_app: false, started: false, said: false, me: None, elsewhere: None, veiled: None, mock_ask: None };
+        let mut c = Client { app: None, verbose: false, cfg: None, board: Some(b), from_app: false, started: false, said: false, me: None, active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
         let plan = |v: Value| serde_json::from_value::<CanvasPlan>(v);
         let card = |kind, key: &str| boards::Card { kind, key: key.into() };
         let good = plan(json!({ "frames": [{ "title": " Billing ", "color": "teal", "note": "Invoices", "prs": ["https://github.com/acme/app/pull/7"], "todos": ["t-a"], "sessions": ["claude:claude:abc"], "worktrees": ["/work/a"] }] })).unwrap();
