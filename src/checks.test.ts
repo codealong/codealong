@@ -897,6 +897,65 @@ echo "empty-gate run_cdp: $?: $(count)"
   ]);
 });
 
+test('legacy parallel --listed skips per-set gate checks and tabs in @fixture-run fail cleanly', { timeout: WAIT + 20_000 }, async () => {
+  const lines = await said(
+    `${CHECKS}
+says
+cat >scripts/preview/runner.mjs <<'EOF'
+import { readFileSync } from 'node:fs';
+const plan = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--plan') + 1], 'utf8'));
+for (const r of plan) console.log(JSON.stringify({ id: r.id, status: 0, result: 'PASS 2/2' }));
+EOF
+step mkdir -p .preview/fixture
+echo '{}' >.preview/fixture/board.json
+
+# 1. Under CHECKS_LEGACY=1 with --jobs=2, worker 1 gets only untagged beta while worker 0 gets
+#    tagged alpha: the parent reconciles the whole request so the run passes, while two untagged
+#    checks still fail the parent gate.
+printf '// @fixture-run: %s\\n' "$(light alpha)" >scripts/preview/alpha-check.js
+printf '// beta-check.js\\n//   %s\\n' "$(light beta)" >scripts/preview/beta-check.js
+printf '// gamma-check.js\\n//   %s\\n' "$(light gamma)" >scripts/preview/gamma-check.js
+CHECKS_LEGACY=1 scripts/checks.sh --fixture --prepared --listed --jobs=2 alpha beta >"$tmp/out" 2>&1
+echo "legacy parallel mixed: $?: $(count)"
+CHECKS_LEGACY=1 scripts/checks.sh --fixture --prepared --listed --jobs=2 beta gamma >"$tmp/out" 2>&1
+echo "legacy parallel all-untagged: $?: $(count)"
+
+# 2. A tab inside a @fixture-run command or malformed header must fail discovery and both runners
+#    with a single failure row and valid 6-column TSV (no shifted columns or duplicate gate row).
+tsv_check() {
+  local f="$1"
+  printf 'rows %s badcols %s' "$(wc -l <"$f" | tr -d ' ')" "$(awk -F'\\t' 'NF != 6 { bad++ } END { print bad + 0 }' "$f")"
+}
+printf '// @fixture-run: scripts/preview.sh\\tsessions '\''\'''\'' scripts/preview/alpha-check.js\\n' >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "tab-cmd --list-fixture: $?, err $(grep -c 'malformed @fixture-run command' "$tmp/err")"
+scripts/checks.sh --fixture --prepared --listed --results="$tmp/cdp.tsv" alpha >"$tmp/out" 2>&1
+echo "tab-cmd run_cdp: $?: $(count) $(tsv_check "$tmp/cdp.tsv")"
+CHECKS_LEGACY=1 scripts/checks.sh --fixture --prepared --listed --results="$tmp/legacy.tsv" alpha >"$tmp/out" 2>&1
+echo "tab-cmd run_here: $?: $(count) $(tsv_check "$tmp/legacy.tsv")"
+
+printf '// @fixture-run\\tscripts/preview.sh sessions '\''\'''\'' scripts/preview/alpha-check.js\\n' >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "tab-hdr --list-fixture: $?, err $(grep -c 'malformed @fixture-run header' "$tmp/err")"
+scripts/checks.sh --fixture --prepared --listed --results="$tmp/cdp-hdr.tsv" alpha >"$tmp/out" 2>&1
+echo "tab-hdr run_cdp: $?: $(count) $(tsv_check "$tmp/cdp-hdr.tsv")"
+CHECKS_LEGACY=1 scripts/checks.sh --fixture --prepared --listed --results="$tmp/legacy-hdr.tsv" alpha >"$tmp/out" 2>&1
+echo "tab-hdr run_here: $?: $(count) $(tsv_check "$tmp/legacy-hdr.tsv")"
+`,
+    checks,
+  );
+  expect(lines).toEqual([
+    'legacy parallel mixed: 0: 1 passed, 0 failed.',
+    'legacy parallel all-untagged: 1: 0 passed, 1 failed.',
+    'tab-cmd --list-fixture: 1, err 1',
+    'tab-cmd run_cdp: 1: 0 passed, 1 failed. rows 1 badcols 0',
+    'tab-cmd run_here: 1: 0 passed, 1 failed. rows 1 badcols 0',
+    'tab-hdr --list-fixture: 1, err 1',
+    'tab-hdr run_cdp: 1: 0 passed, 1 failed. rows 1 badcols 0',
+    'tab-hdr run_here: 1: 0 passed, 1 failed. rows 1 badcols 0',
+  ]);
+});
+
 test('every @fixture-run header in scripts/preview/*-check.js is well-formed and unique', () => {
   // Runs in the UI test suite (which CI runs on check-only PRs where cargo test does not run)
   // so a typo in a check's @fixture-run line fails before landing rather than silently dropping
@@ -904,7 +963,7 @@ test('every @fixture-run header in scripts/preview/*-check.js is well-formed and
   const previewDir: string = fileURLToPath(new URL('../scripts/preview', import.meta.url));
   const files: string[] = (readdirSync(previewDir) as string[]).filter((f) => f.endsWith('-check.js')).sort();
   const tagRe = /^\/\/[ \t]*@fixture-run(?:[ \t:]|$)/;
-  const cmdRe = /^(?:PREVIEW_[A-Za-z0-9_]+=\S+\s+)*scripts\/preview\.sh\s+\S+\s+\S+\s+(\S+)$/;
+  const cmdRe = /^(?:PREVIEW_[A-Za-z0-9_]+=\S+ +)*scripts\/preview\.sh +\S+ +\S+ +(\S+)$/;
   const seen = new Map<string, string>();
   const problems: string[] = [];
   for (const name of files) {
@@ -926,6 +985,10 @@ test('every @fixture-run header in scripts/preview/*-check.js is well-formed and
       const cmd = line.slice('// @fixture-run: '.length);
       if (cmd.includes('<')) {
         problems.push(`${rel}:${i + 1}: hand-run command tagged @fixture-run (${cmd})`);
+        continue;
+      }
+      if (cmd.includes('\t')) {
+        problems.push(`${rel}:${i + 1}: tab in @fixture-run command (${cmd})`);
         continue;
       }
       const match = cmdRe.exec(cmd);

@@ -160,7 +160,12 @@ if [ $list_fixture -eq 1 ]; then
         err = 1
         next
       }
-      n = split(cmd, w, /[ \t]+/)
+      if (index(cmd, "\t") > 0) {
+        printf "%s:%d: malformed @fixture-run command (contains tab): %s\n", FILENAME, FNR, cmd > "/dev/stderr"
+        err = 1
+        next
+      }
+      n = split(cmd, w, / +/)
       seen = 0
       ok = 1
       for (i = 1; i <= n; i++) {
@@ -317,22 +322,48 @@ unanswered=""
 # that failed without the check saying (`said` below); then its check, run line and label, for
 # a failure what failed, as the check worded it (`<name>: <why>; <name>: <why>`), and how many
 # passed of how many (`7/9`).
+# Escape tabs so TSV rows stay strictly six tab-separated columns even for malformed headers.
+tsv_cell() {
+  local s="$1" out=""
+  case "$s" in
+    *$'\t'*)
+      while case "$s" in *$'\t'*) true ;; *) false ;; esac; do
+        out="${out}${s%%$'\t'*}\\t"
+        s="${s#*$'\t'}"
+      done
+      REPLY="${out}${s}"
+      ;;
+    *) REPLY="$s" ;;
+  esac
+}
 record() {
-  local row
-  row="$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$1" "$2" "$3" "$4" "${5:-}" "${6:-}")"
+  local REPLY c1 c2 c3 c4 c5 c6 row
+  tsv_cell "$1"; c1="$REPLY"
+  tsv_cell "$2"; c2="$REPLY"
+  tsv_cell "$3"; c3="$REPLY"
+  tsv_cell "$4"; c4="$REPLY"
+  tsv_cell "${5:-}"; c5="$REPLY"
+  tsv_cell "${6:-}"; c6="$REPLY"
+  row="${c1}"$'\t'"${c2}"$'\t'"${c3}"$'\t'"${c4}"$'\t'"${c5}"$'\t'"${c6}"
   printf '%s\n' "$row" >>"$out.runs"
   [ -z "$publish" ] || printf '%s\n' "$row" >>"$publish"
 }
 # Whether a run has a row already: its check and its run line, the whole of each.
 ran() {
-  check="$1" asked="$2" awk -F'\t' '$2 == ENVIRON["check"] && $3 == ENVIRON["asked"] { found = 1 } END { exit !found }' "$out.runs"
+  local REPLY c_check c_asked
+  tsv_cell "$1"; c_check="$REPLY"
+  tsv_cell "$2"; c_asked="$REPLY"
+  check="$c_check" asked="$c_asked" awk -F'\t' '$2 == ENVIRON["check"] && $3 == ENVIRON["asked"] { found = 1 } END { exit !found }' "$out.runs"
 }
 # Whether a run is one to go again: with nothing to go again, every run is; else one that's
 # named, and of a check whose set stopped short, which names none, each it left no row for.
 going_again() {
+  local REPLY c_check c_asked
   [ -s "$out.again" ] || return 0
-  ! grep -qxF -- "$1"$'\t'"$2" "$out.again" || return 0
-  grep -qxF -- "$1"$'\t' "$out.again" && ! ran "$1" "$2"
+  tsv_cell "$1"; c_check="$REPLY"
+  tsv_cell "$2"; c_asked="$REPLY"
+  ! grep -qxF -- "$c_check"$'\t'"$c_asked" "$out.again" || return 0
+  grep -qxF -- "$c_check"$'\t' "$out.again" && ! ran "$1" "$2"
 }
 # Whether a results file has a row whose field `$2` is `$3`, the whole of it. (Not `cut | grep
 # -q`: under pipefail a grep that has its answer fails the cut still writing to it.)
@@ -401,39 +432,42 @@ run_here() {
       label=""
       seen=0
       words=()
-      IFS=$' \t' read -r -a words <<<"$asked"
-      for word in "${words[@]}"; do
-        if [ $seen -eq 0 ]; then
-          case "$word" in
-            scripts/preview.sh) seen=1 ;;
-            PREVIEW_WAIT=*)
-              vars+=("$word")
-              wait_ms="${word#PREVIEW_WAIT=}"
-              ;;
-            PREVIEW_*=*)
-              k="${word%%=*}"
-              v="${word#*=}"
-              case "$k" in *[!A-Za-z0-9_]*) seen=-1 ;; esac
-              [ -n "$v" ] || seen=-1
-              if [ $seen -eq 0 ]; then
+      case "$asked" in *$'\t'*) seen=-1 ;; esac
+      if [ $seen -eq 0 ]; then
+        IFS=' ' read -r -a words <<<"$asked"
+        for word in ${words[@]+"${words[@]}"}; do
+          if [ $seen -eq 0 ]; then
+            case "$word" in
+              scripts/preview.sh) seen=1 ;;
+              PREVIEW_WAIT=*)
                 vars+=("$word")
-                label="$label ${word#PREVIEW_}"
-              fi
-              ;;
-            *) seen=-1 ;;
-          esac
-        elif [ $seen -eq 1 ]; then
-          view="$word"
-          seen=2
-        elif [ $seen -eq 2 ]; then
-          [ "$word" = "''" ] || project="$word"
-          seen=3
-        elif [ $seen -eq 3 ]; then
-          [ "$word" = "$file" ] && seen=4 || seen=-1
-        else
-          seen=-1
-        fi
-      done
+                wait_ms="${word#PREVIEW_WAIT=}"
+                ;;
+              PREVIEW_*=*)
+                k="${word%%=*}"
+                v="${word#*=}"
+                case "$k" in *[!A-Za-z0-9_]*) seen=-1 ;; esac
+                [ -n "$v" ] || seen=-1
+                if [ $seen -eq 0 ]; then
+                  vars+=("$word")
+                  label="$label ${word#PREVIEW_}"
+                fi
+                ;;
+              *) seen=-1 ;;
+            esac
+          elif [ $seen -eq 1 ]; then
+            view="$word"
+            seen=2
+          elif [ $seen -eq 2 ]; then
+            [ "$word" = "''" ] || project="$word"
+            seen=3
+          elif [ $seen -eq 3 ]; then
+            [ "$word" = "$file" ] && seen=4 || seen=-1
+          else
+            seen=-1
+          fi
+        done
+      fi
       if [ $seen -ne 4 ]; then
         printf 'FAIL  %-22s %s\n' "$name" "its header's run line doesn't read as a preview.sh command: $asked"
         failed=$((failed + 1))
@@ -622,10 +656,12 @@ if (existsSync(runsPath)) {
     ranExact.add(`${cols[1]}\t${cols[2]}`);
   }
 }
+const tsvCell = (s) => s.replace(/\t/g, '\\t');
 const goingAgain = (name, asked) => {
   if (!hasAgain) return true;
-  if (againExact.has(`${name}\t${asked}`)) return true;
-  return againExact.has(`${name}\t`) && !ranExact.has(`${name}\t${asked}`);
+  const key = `${tsvCell(name)}\t${tsvCell(asked)}`;
+  if (againExact.has(key)) return true;
+  return againExact.has(`${tsvCell(name)}\t`) && !ranExact.has(key);
 };
 
 // Inherit exported PREVIEW_* variables (e.g. PREVIEW_SCHEME=dark on real data) that checks.sh
@@ -689,29 +725,31 @@ for (const name of wanted) {
     let view = '';
     let project = '';
     let labelExtra = '';
-    let seen = 0;
-    for (const word of asked.split(/\s+/).filter(Boolean)) {
-      if (seen === 0) {
-        if (word === 'scripts/preview.sh') seen = 1;
-        else if (envRe.test(word)) {
-          const eq = word.indexOf('=');
-          const k = word.slice(0, eq);
-          const v = word.slice(eq + 1);
-          vars[k] = v;
-          if (k !== 'PREVIEW_WAIT') labelExtra += ` ${word.slice('PREVIEW_'.length)}`;
+    let seen = asked.includes('\t') ? -1 : 0;
+    if (seen === 0) {
+      for (const word of asked.split(/ +/).filter(Boolean)) {
+        if (seen === 0) {
+          if (word === 'scripts/preview.sh') seen = 1;
+          else if (envRe.test(word)) {
+            const eq = word.indexOf('=');
+            const k = word.slice(0, eq);
+            const v = word.slice(eq + 1);
+            vars[k] = v;
+            if (k !== 'PREVIEW_WAIT') labelExtra += ` ${word.slice('PREVIEW_'.length)}`;
+          } else {
+            seen = -1;
+          }
+        } else if (seen === 1) {
+          view = word;
+          seen = 2;
+        } else if (seen === 2) {
+          project = word === "''" ? '' : word;
+          seen = 3;
+        } else if (seen === 3) {
+          seen = word === file ? 4 : -1;
         } else {
           seen = -1;
         }
-      } else if (seen === 1) {
-        view = word;
-        seen = 2;
-      } else if (seen === 2) {
-        project = word === "''" ? '' : word;
-        seen = 3;
-      } else if (seen === 3) {
-        seen = word === file ? 4 : -1;
-      } else {
-        seen = -1;
       }
     }
     if (seen !== 4) {
@@ -890,8 +928,9 @@ if [ -s "$out.again" ] && [ -z "${CHECKS_SET:-}" ]; then
   skipped=$kept
 fi
 # Every `@fixture-run:` tag declared by the checks asked for must have a recorded result:
-# otherwise a skipped check, a truncated plan, or a silent drop could exit 0.
-if [ $gate -eq 1 ]; then
+# otherwise a skipped check, a truncated plan, or a silent drop could exit 0. Not in a set of a
+# run side by side, whose parent reconciles the whole request once all sets and retries finish.
+if [ $gate -eq 1 ] && [ -z "${CHECKS_SET:-}" ]; then
   expected_gated=0
   for name in "${asked_for[@]}"; do
     file="scripts/preview/$name-check.js"

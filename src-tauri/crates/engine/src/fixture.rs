@@ -1206,8 +1206,9 @@ mod tests {
                     panic!("{rel}:{} has malformed @fixture-run header: {line}", i + 1)
                 });
                 assert!(!run.contains('<'), "{rel} tags a hand-run line with @fixture-run:, which the gate can't run: {run}");
+                assert!(!run.contains('\t'), "{rel}:{} has tab in @fixture-run command: {run}", i + 1);
                 let mut seen = 0u8;
-                for word in run.split_whitespace() {
+                for word in run.split(' ').filter(|w| !w.is_empty()) {
                     match seen {
                         0 if word == "scripts/preview.sh" => seen = 1,
                         0 => {
