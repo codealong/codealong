@@ -1563,9 +1563,10 @@ mod tests {
     fn draws_only_where_its_pictures_can_be_read() {
         use crate::harness::Adapter;
         use crate::os::{as_if, Os};
-        assert!(as_if(Os::MacOs, || super::Antigravity.draws()));
-        assert!(!as_if(Os::Linux, || super::Antigravity.draws()));
-        assert!(!as_if(Os::Windows, || super::Antigravity.draws()));
+        let adapter: &dyn Adapter = &super::Antigravity;
+        assert!(as_if(Os::MacOs, || adapter.draws()));
+        assert!(!as_if(Os::Linux, || adapter.draws()));
+        assert!(!as_if(Os::Windows, || adapter.draws()));
     }
 
     /// Both folders' tables claiming one conversation: the copy from the folder with its record

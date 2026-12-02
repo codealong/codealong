@@ -22,9 +22,9 @@ lists, a subject each). Adding one:
 
 1. A variant of `model::Harness` with its name in `Harness::word` and its config string in
    `Harness::config` and `from_config` (codealong-peer's `model.rs`), in `config::HARNESSES`,
-   regenerate `src/wire/` via `CODEALONG_WRITE_FIXTURES=1 cargo test -p codealong --lib wiretypes`
-   (which exports `Harness` and `HARNESS_CAPS` into `src/wire/`), and update UI labels in
-   `src/harness.ts`.
+   and regenerate `src/wire/` via `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`
+   (which exports `Harness` and `HARNESS_CAPS` from `harness::caps()` into `src/wire/harness.ts`,
+   from which `src/harness.ts` derives its names, apps and capability lists).
 2. A module with a struct implementing `harness::Adapter`, listed in `harness::ADAPTERS`. It must
    say `harness`, `spec` (its folder, the variable that moves it and its command, which is how
    detect.rs finds its accounts), `records`, `targets` (the ways to open a session) and `reader`;
@@ -34,7 +34,8 @@ lists, a subject each). Adding one:
      ahead of its record), `pending`, `answer`, `deny_saying`, `answer_questions`, `open_calls`,
      and `allow_for_review` (what an automatic review's session waits on that Codealong allows a
      reviewer itself, a web search);
-   - opening: `targets`, `open` for a way of its own and `app` for its app's name, `app_bundle`
+   - opening: `targets`, `open` for a way of its own, `app` for its app's name (`app_label` where
+     the UI's app label differs from `app`), and `app_bundle`
      for the app a way lands in (so it can be brought forward); the engine does `focus`,
      `resume` (`resume_typed`, `Session::resume_command` unless the harness types another) and
      `attach` for every harness;
@@ -42,19 +43,23 @@ lists, a subject each). Adding one:
      one (`resume` for what that types) are send.rs's, and a way in of its own (its service, a
      socket, its app) is a type in its module that implements `send::Own` and sends by it, told
      whose the message is and whether it goes in now (`send::Delivery`); `typed_attachments`,
-     `clears_before_typing`, `takes_messages`, and for Send now `steers` and `sends_now_with`
+     `clears_before_typing`, `takes_messages`, `takes_between_steps` (whether a running turn takes
+     in held messages after its current step rather than after the turn), and for Send now `steers`
+     and `sends_now_with`
      (the keys typed in place of Return); for a command of yours led by `!` (⌥⏎ in a window's
      box), `typed_shell_commands` where its terminal's box runs one, or `Own::runs_shell_commands`
      on a way of its own that does (`Delivery::shell_command`);
-   - acting on it: `fork`, `fork_background`, `fork_from` (a copy from before a prompt of
-     yours, Edit from here), `moves_accounts` with `move_to` and
-     `move_to_background` (to another of its accounts), `move_folder` and
-     `move_folder_background` (to another folder, as itself), `side` and `fresh_side` (a
-     throwaway conversation of a session's, or one of its own about a PR), `stop`, `wakes_at`
+   - acting on it: `fork`, `fork_background`, `supports_edit_from` with `fork_from` (a copy from
+     before a prompt of yours, Edit from here), `moves_accounts` with `move_to` and
+     `move_to_background` (to another of its accounts), `supports_move_folder` with `move_folder`
+     and `move_folder_background` (to another folder, as itself), `side` and `supports_fresh_side`
+     with `fresh_side` (a throwaway conversation of a session's, or one of its own about a PR),
+     `stop`, `wakes_at`
      (a wakeup it scheduled in its own process, which `codealong hygiene` keeps it for),
      `exit_command` (an exit that cleans up the worktree it made, with
      `Session::own_worktree`; `exit_keep` where it asks whether to keep it first, which Mark as
-     done answers Keep before removing the worktree itself), `rename`,
+     done answers Keep before removing the worktree itself), `rename_support` and `name_kept` with
+     `rename`,
      `interrupts` and `interrupt`, `archive`, `skips_permission_prompts`, `runs_its_commands`,
      `session_var` (the variable its commands are given the session's ID in);
    - switching a running session: `model_command` and `effort_command` (typed into its terminal),
@@ -68,10 +73,10 @@ lists, a subject each). Adding one:
    - the Schedules view (schedules/harnesses.rs): `own_schedules`, the schedules the harness
      keeps itself (a loop in a session's process, its app's automations), and `open_link` for a
      link one of them gives;
-   - pictures (emblems.rs): `draws` with `draw`, one picture from its own image generation in a
-     run that keeps no record or is hidden as a side conversation is (Antigravity's `agy -p`),
-     false where its picture can't be read; and `src/harness.ts` `draws`, which says the same for
-     the windows;
+   - pictures (emblems.rs): `draws_on` (`DrawsOn`) with `draw`, one picture from its own image
+     generation in a run that keeps no record or is hidden as a side conversation is
+     (Antigravity's `agy -p`), `DrawsOn::None` where its picture can't be read; `dyn Adapter::draws`
+     and `src/harness.ts` `draws` both derive from `draws_on` via `HARNESS_CAPS`;
    - starting (start.rs): `places`, `start_in_terminal`, `runs_in_background` with
      `background_command` and `start_in_background`, `app_link` and `start_in_app`, `models`,
      `takes_model`, `offers_model`, `efforts`, `default_model`, `makes_worktrees`, `isolates`,
@@ -88,7 +93,8 @@ lists, a subject each). Adding one:
    - skills (skills.rs): `worktree_skills` and `account_skills` (the folders it reads them
      from), `builtin_skills` (the ones its program holds), `skill_mention` (how a prompt runs one
      by name) and `skill_uses`;
-   - its accounts: `installed`, `signed_in`, `local_sign_in`, `verify_sign_in` (signin.rs),
+   - its accounts: `is_account` (`false` for an auto-discovered integration outside `[[accounts]]`,
+     like Aside), `installed`, `signed_in`, `local_sign_in`, `verify_sign_in` (signin.rs),
      `sign_in_command`, `folder_use`, `skills_dir`,
      `copies_settings` with `copy_settings` (what a new account takes from another's folder),
      `installs_plugin` (Codealong goes in as a plugin, not a skill copy), `acp_command`,
@@ -127,8 +133,10 @@ lists, a subject each). Adding one:
    place a session starts is a `Place` there too; a worktree folder the harness makes for itself
    is known by its path in repos.rs (`callsign`, `origin`, with an `Origin` of its own in
    codealong-peer); `board::session_headline`'s words for an approval, mirrored in
-   `src/lanes.ts`; and the UI's own lists, which aren't in `HARNESS_CAPS`: names and apps in
-   `src/harness.ts` (`FRESH_SIDES`, `EDITS`, `MOVES_ACCOUNTS`, `HARNESS_DRAWS`, etc. are derived
-   from `src/wire/harness.ts`), which
+   `src/lanes.ts`; and the UI bits that aren't in `HARNESS_CAPS` (`HARNESS_WORD`, `HARNESS_APP`,
+   `ACCOUNT_HARNESSES`, `MOVES_ACCOUNTS`, `MOVES_FOLDERS`, `FRESH_SIDES`, `EDITS`,
+   `TAKES_BETWEEN_STEPS`, `NAME_KEPT`, `renames`, and `draws` in `src/harness.ts` are all derived
+   from `src/wire/harness.ts` via `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`): any
+   special held-message tooltips (`SENDS_HELD_NOW`, `TAKES_ALL_OUT`) in `src/harness.ts`, which
    sessions take `/fork` and `/side` in `src/slash.ts`, a new account's defaults and help in
-   `src/ui/AccountsSection.tsx`, the reply box's words in `src/ui/SessionReply.tsx`.
+   `src/ui/AccountsSection.tsx`, and the reply box's words in `src/ui/SessionReply.tsx`.

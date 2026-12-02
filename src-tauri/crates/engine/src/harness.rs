@@ -638,19 +638,10 @@ pub trait Adapter: Sync {
         bail!("{} can't answer questions about a PR here.", self.harness().word())
     }
 
-    /// Which platforms this harness can draw session emblems on (`draw`).
+    /// Which platforms this harness can draw session emblems on (`draw`). `dyn Adapter::draws` and
+    /// `src/harness.ts` `draws` both derive from this so the engine and UI cannot diverge.
     fn draws_on(&self) -> DrawsOn {
         DrawsOn::None
-    }
-
-    /// Whether its accounts draw pictures (`draw`) on this OS. `src/harness.ts` `draws` says the
-    /// same for the windows.
-    fn draws(&self) -> bool {
-        match self.draws_on() {
-            DrawsOn::All => true,
-            DrawsOn::MacOnly => crate::os::is_macos(),
-            DrawsOn::None => false,
-        }
     }
 
     /// Draws one picture as `prompt` asks, with the account's own image generation, in a
@@ -1506,6 +1497,25 @@ pub enum DrawsOn {
     None,
     MacOnly,
     All,
+}
+
+impl DrawsOn {
+    /// Whether a harness with this capability draws session emblems on this OS.
+    pub fn here(self) -> bool {
+        match self {
+            DrawsOn::All => true,
+            DrawsOn::MacOnly => crate::os::is_macos(),
+            DrawsOn::None => false,
+        }
+    }
+}
+
+impl dyn Adapter {
+    /// Whether this adapter's accounts draw pictures (`draw`) on this OS. Non-overridable and
+    /// derived directly from `draws_on()` so the engine and generated `HARNESS_CAPS` stay in step.
+    pub fn draws(&self) -> bool {
+        self.draws_on().here()
+    }
 }
 
 /// Static capability manifest for one harness, exported to `src/wire/harness.ts`
