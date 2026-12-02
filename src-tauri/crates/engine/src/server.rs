@@ -339,11 +339,23 @@ struct RpcPool<T: Send + 'static> {
 
 impl<T: Send + 'static> RpcPool<T> {
     fn new(workers: usize, queue: usize, name: &'static str, work: impl Fn(T) + Send + Sync + 'static) -> Result<Self, String> {
+        Self::new_with_log(workers, queue, name, std::io::stderr, work)
+    }
+
+    fn new_with_log<W: std::io::Write>(
+        workers: usize,
+        queue: usize,
+        name: &'static str,
+        log: impl Fn() -> W + Send + Sync + 'static,
+        work: impl Fn(T) + Send + Sync + 'static,
+    ) -> Result<Self, String> {
         let (tx, rx) = std::sync::mpsc::sync_channel::<T>(queue.max(1));
         let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+        let log = std::sync::Arc::new(log);
         let work = std::sync::Arc::new(work);
         for i in 0..workers.max(1) {
             let rx = std::sync::Arc::clone(&rx);
+            let log = std::sync::Arc::clone(&log);
             let work = std::sync::Arc::clone(&work);
             std::thread::Builder::new()
                 .name(format!("{name}-{i}"))
@@ -355,7 +367,7 @@ impl<T: Send + 'static> RpcPool<T> {
                     match item {
                         Ok(job) => {
                             if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job))) {
-                                let _ = writeln!(std::io::stderr(), "Codealong {name}-{i} worker panicked: {}", crate::carryon::panic_words(panic.as_ref()));
+                                let _ = writeln!(log(), "Codealong {name}-{i} worker panicked: {}", crate::carryon::panic_words(panic.as_ref()));
                             }
                         }
                         Err(_) => return,
@@ -1095,6 +1107,19 @@ fn handoff_with<S>(
 where
     S: FnOnce(&'static str, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
 {
+    handoff_with_log(name, out, spawn, std::io::stderr, work)
+}
+
+fn handoff_with_log<S, W: std::io::Write>(
+    name: &'static str,
+    out: &UnixStream,
+    spawn: S,
+    log: impl FnOnce() -> W + Send + 'static,
+    work: impl FnOnce(UnixStream) + Send + 'static,
+) -> Result<(), String>
+where
+    S: FnOnce(&'static str, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<()>,
+{
     let dedicated = out.try_clone().map_err(|e| {
         if e.raw_os_error() == Some(libc::EMFILE) {
             out_of_files();
@@ -1107,7 +1132,7 @@ where
         name,
         Box::new(move || {
             if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(dedicated))) {
-                let _ = writeln!(std::io::stderr(), "Codealong {name} thread panicked: {}", crate::carryon::panic_words(panic.as_ref()));
+                let _ = writeln!(log(), "Codealong {name} thread panicked: {}", crate::carryon::panic_words(panic.as_ref()));
             }
         }),
     )
@@ -2823,5 +2848,68 @@ mod tests {
         assert_eq!(custom.hits.len(), 250);
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn rpc_pool_and_handoff_survive_broken_stderr_when_logging_panic() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc, Arc,
+        };
+
+        struct BrokenPipe(Arc<AtomicUsize>);
+        impl std::io::Write for BrokenPipe {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stderr closed"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stderr closed"))
+            }
+        }
+
+        // 1. RpcPool: worker catches panic, writes to failing log sink without unwinding, and
+        //    stays alive to serve the next job on a 1-worker pool.
+        let pool_writes = Arc::new(AtomicUsize::new(0));
+        let log_writes = Arc::clone(&pool_writes);
+        let (done_tx, done_rx) = mpsc::channel();
+        let pool = RpcPool::new_with_log(
+            1,
+            2,
+            "test-broken-log",
+            move || BrokenPipe(Arc::clone(&log_writes)),
+            move |n: usize| {
+                if n == 0 {
+                    panic!("simulated worker panic");
+                }
+                let _ = done_tx.send(n);
+            },
+        )
+        .unwrap();
+        pool.dispatch(0).unwrap();
+        pool.dispatch(99).unwrap();
+        assert_eq!(done_rx.recv_timeout(Duration::from_secs(5)), Ok(99));
+        assert!(pool_writes.load(Ordering::SeqCst) >= 1, "worker panic must exercise broken log sink");
+
+        // 2. handoff_with_log: dedicated closure catches panic and writes to failing log sink
+        //    without panicking back out of the thread entrypoint.
+        let (a, _b) = UnixStream::pair().unwrap();
+        let handoff_writes = Arc::new(AtomicUsize::new(0));
+        let log_writes = Arc::clone(&handoff_writes);
+        let mut ran: Option<Box<dyn FnOnce() + Send + 'static>> = None;
+        handoff_with_log(
+            "test-handoff-broken-log",
+            &a,
+            |_name, task| {
+                ran = Some(task);
+                Ok(())
+            },
+            move || BrokenPipe(Arc::clone(&log_writes)),
+            |_stream| panic!("simulated handoff panic"),
+        )
+        .unwrap();
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ran.take().unwrap()));
+        assert!(res.is_ok(), "broken log writer in handoff_with_log must not unwind");
+        assert!(handoff_writes.load(Ordering::SeqCst) >= 1, "handoff panic must exercise broken log sink");
     }
 }

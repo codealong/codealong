@@ -463,9 +463,10 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, Mutex};
 
-        struct BrokenPipe;
+        struct BrokenPipe(Arc<AtomicUsize>);
         impl std::io::Write for BrokenPipe {
             fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                self.0.fetch_add(1, Ordering::SeqCst);
                 Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "stderr closed"))
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -504,13 +505,18 @@ mod tests {
         let supervisor = Mutex::new(sup);
         let (handle, mut next_board) = crate::engine::Handle::for_tests_engine();
 
+        let writes = Arc::new(AtomicUsize::new(0));
+        let mut sink = BrokenPipe(Arc::clone(&writes));
         // Dispatch twice while stderr fails with BrokenPipe: the mutex must stay unpoisoned and
         // the healthy trailing automation must still run on every board.
         for rev in [1, 2] {
-            supervisor.lock().unwrap().on_board_with_log(&handle, &crate::model::Board { rev, ..Default::default() }, &mut BrokenPipe);
+            supervisor.lock().unwrap().on_board_with_log(&handle, &crate::model::Board { rev, ..Default::default() }, &mut sink);
         }
         assert!(!supervisor.is_poisoned(), "broken log writer must never poison supervisor mutex");
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+        // rev 1 logs panicker + initial fault (2 writes); rev 2 logs panicker only while the same
+        // fault stays deduplicated (1 write).
+        assert_eq!(writes.load(Ordering::SeqCst), 3, "broken log sink must be exercised on every logged failure");
         let b = next_board();
         assert!(b.notices.iter().any(|n| n.key == "automation-panicker"));
         assert!(b.notices.iter().any(|n| n.key == "automation-faulter"));
