@@ -15,8 +15,8 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
 
-/// Default maximum bytes buffered for a single JSONL line (8 MiB).
-pub const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+/// Default maximum bytes buffered for a single JSONL line (16 MiB, matching `transcript::LINE_MAX`).
+pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Result of one incremental tail pass over a newline-delimited file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +144,36 @@ mod tests {
         assert_eq!(r.skipped_oversized, 1);
         // Offset stops strictly before the unterminated oversized trailing line.
         assert_eq!(r.offset, (6 + big.len() + 7) as u64);
+    }
+
+    #[test]
+    fn drains_oversized_line_spanning_multiple_reader_buffers() {
+        let dir = crate::fixtures::scratch("tailer-multibuf");
+        let path = dir.join("log.jsonl");
+        // Larger than 2x the 256 KiB BufReader capacity, with a cap > 256 KiB so the line both
+        // fills across a buffer boundary and drains across subsequent buffer refills.
+        let cap = 300 * 1024;
+        let huge = format!("{}\n", "x".repeat(600 * 1024));
+        let partial_huge = "y".repeat(600 * 1024);
+        std::fs::write(&path, format!("before\n{huge}after\n{partial_huge}")).unwrap();
+
+        let mut seen = Vec::new();
+        let r1 = tail_whole_lines(&path, 0, cap, |line| seen.push(String::from_utf8_lossy(line).into_owned())).unwrap();
+        assert_eq!(seen, vec!["before\n", "after\n"]);
+        assert_eq!(r1.skipped_oversized, 1);
+        let expected_offset = (7 + huge.len() + 6) as u64;
+        assert_eq!(r1.offset, expected_offset);
+
+        // Once the oversized trailing line finishes with '\n', the next pass drains it cleanly.
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"\nfinal\n").unwrap();
+        drop(f);
+
+        seen.clear();
+        let r2 = tail_whole_lines(&path, r1.offset, cap, |line| seen.push(String::from_utf8_lossy(line).into_owned())).unwrap();
+        assert_eq!(seen, vec!["final\n"]);
+        assert_eq!(r2.skipped_oversized, 1);
+        assert_eq!(r2.offset, std::fs::metadata(&path).unwrap().len());
     }
 
     #[test]

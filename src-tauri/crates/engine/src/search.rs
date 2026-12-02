@@ -22,9 +22,6 @@ use crate::util::{now_ms, DAY_MS};
 
 /// A message longer than this is cut: a paste can be hundreds of kilobytes.
 const MAX_TEXT: usize = 32 * 1024;
-/// A single JSONL line longer than this (e.g. a huge base64 tool output) is skipped in chunks
-/// rather than buffered whole in memory.
-const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
 /// How long a list of files stands before a search lists them again.
 const RELIST_EVERY: Duration = Duration::from_secs(20);
 
@@ -59,24 +56,57 @@ impl Entry {
     }
 }
 
-/// One session's record that's a file of lines (a transcript, a rollout): where reading
-/// stopped, and what it said up to there. Its harness reads its lines (`Adapter::prose`).
+/// Shared immutable text of one session file (a transcript, a rollout), stored as append-only
+/// entry chunks so incremental appends share earlier entries and strings without copying them.
 #[derive(Clone)]
 struct FileText {
     key: String,
-    harness: Harness,
-    offset: u64,
-    entries: Vec<Entry>,
+    chunks: Vec<Arc<[Entry]>>,
 }
 
-/// What an account's sessions said where their harness keeps messages in a database
-/// (`Adapter::said`).
-#[derive(Default, Clone)]
-struct RowsText {
+impl FileText {
+    fn new(key: String) -> Self {
+        FileText { key, chunks: Vec::new() }
+    }
+
+    fn entries(&self) -> impl Iterator<Item = &Entry> + Clone {
+        self.chunks.iter().flat_map(|c| c.iter())
+    }
+
+    fn last(&self) -> Option<&Entry> {
+        self.chunks.last().and_then(|c| c.last())
+    }
+}
+
+/// Writer-side tracking for an indexed file: keeps `offset` and `harness` outside the shared
+/// `Arc<FileText>` so tool-call-only appends advance `offset` in place without cloning `FileText`.
+struct FileState {
+    harness: Harness,
+    offset: u64,
+    text: Arc<FileText>,
+}
+
+impl FileState {
+    fn new(key: String, harness: Harness) -> Self {
+        FileState { harness, offset: 0, text: Arc::new(FileText::new(key)) }
+    }
+}
+
+/// Writer-side cursor and per-session shared snapshots for one account whose harness keeps
+/// messages in a database (`Adapter::said`).
+#[derive(Default)]
+struct AccountRows {
     /// The newest write read, so the next read takes only later ones.
     after: i64,
-    /// Session key → message id → what it says.
-    sessions: HashMap<String, HashMap<String, Entry>>,
+    /// Session key → immutable shared snapshot of that session's messages.
+    sessions: HashMap<String, Arc<SessionRows>>,
+}
+
+/// One database-backed session's messages, sharing unchanged `Entry` values via `Arc`.
+#[derive(Clone)]
+struct SessionRows {
+    key: String,
+    msgs: HashMap<String, Arc<Entry>>,
 }
 
 /// Immutable point-in-time search snapshot shared across concurrent readers with zero I/O or
@@ -86,17 +116,19 @@ struct Snapshot {
     days: u32,
     ready: bool,
     files: Vec<Arc<FileText>>,
-    rows: Vec<Arc<RowsText>>,
+    rows: Vec<Arc<SessionRows>>,
 }
 
 #[derive(Default)]
 struct Index {
     scope: Scope,
-    files: HashMap<PathBuf, Arc<FileText>>,
-    rows: HashMap<String, Arc<RowsText>>,
+    files: HashMap<PathBuf, FileState>,
+    rows: HashMap<String, AccountRows>,
     listed: Vec<(PathBuf, String, Harness)>,
     listed_at: Option<Instant>,
-    /// Every listed file has been read once.
+    /// At least one `catch_up_rows` pass has completed for the current scope.
+    rows_ready: bool,
+    /// Every listed file has been read once and the initial database rows pass has completed.
     ready: bool,
 }
 
@@ -112,68 +144,72 @@ impl Store {
         self.snapshot.read().map(|s| Arc::clone(&s)).unwrap_or_default()
     }
 
+    /// Publishes `snap` to readers; callers must hold `self.writer` so snapshots always land in
+    /// writer order (lock order is strictly `writer -> snapshot`, and the replaced snapshot drops
+    /// outside the `snapshot` write lock).
     fn publish(&self, snap: Arc<Snapshot>) {
-        match self.snapshot.write() {
-            Ok(mut slot) => *slot = snap,
-            Err(poisoned) => *poisoned.into_inner() = snap,
-        }
+        let _old = match self.snapshot.write() {
+            Ok(mut slot) => std::mem::replace(&mut *slot, snap),
+            Err(poisoned) => std::mem::replace(&mut *poisoned.into_inner(), snap),
+        };
     }
 
     fn configure(&self, scope: Scope) -> bool {
-        let (changed, snap) = {
-            let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = ix.rescope(scope);
-            (changed, ix.snapshot())
-        };
-        self.publish(snap);
+        let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = ix.rescope(scope);
+        self.publish(ix.snapshot());
         changed
     }
 
     /// Reads every file not read yet, one at a time, publishing immutable snapshots as files land
     /// so concurrent readers never block on disk or SQLite I/O.
     fn warm(&self) {
+        self.warm_with(|| {});
+    }
+
+    fn warm_with(&self, before_rows: impl FnOnce()) {
         let pending: Vec<(PathBuf, String, Harness)> = {
             let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
             ix.relist(true);
-            let snap = ix.snapshot();
-            self.publish(snap);
+            self.publish(ix.snapshot());
             ix.listed.iter().filter(|(p, _, _)| !ix.files.contains_key(p)).cloned().collect()
         };
         let t = Instant::now();
         let mut read = 0u64;
         for (path, key, harness) in pending {
             // Read outside the writer lock, then insert and publish: readers never wait on I/O.
-            let mut file = FileText { key, harness, offset: 0, entries: Vec::new() };
+            let mut file = FileState::new(key, harness);
             read += catch_up(&path, &mut file);
-            let snap = {
-                let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-                if ix.listed.iter().any(|(p, _, _)| *p == path) {
-                    ix.files.entry(path).or_insert_with(|| Arc::new(file));
-                }
-                ix.snapshot()
-            };
-            self.publish(snap);
-        }
-        let (snap, file_count) = {
             let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+            if ix.listed.iter().any(|(p, _, _)| *p == path) {
+                ix.files.entry(path).or_insert(file);
+            }
+            self.publish(ix.snapshot());
+        }
+        let file_count = {
+            let mut ix = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+            before_rows();
             ix.catch_up_rows();
-            ix.ready = ix.listed.iter().all(|(p, _, _)| ix.files.contains_key(p));
-            (ix.snapshot(), ix.files.len())
+            self.publish(ix.snapshot());
+            ix.files.len()
         };
-        self.publish(snap);
         crate::perf::log(&format!("search index: read {} MB in {:?}, {} files", read / (1024 * 1024), t.elapsed(), file_count));
     }
 
     /// Refreshes already-indexed files and DB rows if no writer is currently ingesting; never
     /// blocks readers behind an active warmer or another reader's refresh.
     fn try_refresh(&self) {
+        self.try_refresh_with(|| {});
+    }
+
+    fn try_refresh_with(&self, before_publish: impl FnOnce()) {
         let Ok(mut ix) = self.writer.try_lock() else { return };
         if ix.scope.days == 0 {
             return;
         }
         ix.read_new();
         let snap = ix.snapshot();
-        drop(ix);
+        before_publish();
         self.publish(snap);
     }
 
@@ -362,14 +398,20 @@ pub fn build_now(scope: Scope) {
 }
 
 impl Index {
-    /// Captures an immutable snapshot by cloning `Arc` pointers to each file and row segment.
+    /// Captures an immutable snapshot by cloning `Arc` pointers to each file and per-session row
+    /// segment.
     fn snapshot(&self) -> Arc<Snapshot> {
         Arc::new(Snapshot {
             days: self.scope.days,
             ready: self.ready,
-            files: self.files.values().cloned().collect(),
-            rows: self.rows.values().cloned().collect(),
+            files: self.files.values().map(|f| Arc::clone(&f.text)).collect(),
+            rows: self.rows.values().flat_map(|a| a.sessions.values().cloned()).collect(),
         })
+    }
+
+    fn update_ready(&mut self) {
+        self.ready = (self.scope.days == 0 || self.rows_ready)
+            && self.listed.iter().all(|(p, _, _)| self.files.contains_key(p));
     }
 
     /// Searches `scope` from now on, and starts over unless it's what this one searched: the same
@@ -404,12 +446,12 @@ impl Index {
         self.listed = listed.into_iter().map(|(p, k, harness, _)| (p, k, harness)).collect();
         let keep: std::collections::HashSet<&PathBuf> = self.listed.iter().map(|(p, _, _)| p).collect();
         self.files.retain(|p, _| keep.contains(p));
-        self.ready = self.listed.iter().all(|(p, _, _)| self.files.contains_key(p));
+        self.update_ready();
     }
 
     /// Lists the files again when that's due, and reads what's been added to the ones read
-    /// already and to the rows. Only files whose length actually changed copy-on-write their
-    /// `Arc<FileText>` segment; unchanged files stay shared with existing snapshots.
+    /// already and to the rows. Unchanged files and tool-call-only appends share existing
+    /// `Arc<FileText>` segments; prose appends add a new chunk without copying prior entries.
     fn read_new(&mut self) {
         self.relist(false);
         let known: Vec<PathBuf> = self.listed.iter().map(|(p, _, _)| p.clone()).filter(|p| self.files.contains_key(p)).collect();
@@ -417,7 +459,7 @@ impl Index {
             let changed = self.files.get(&p).is_some_and(|f| std::fs::metadata(&p).is_ok_and(|m| m.len() != f.offset));
             if changed {
                 if let Some(f) = self.files.get_mut(&p) {
-                    catch_up(&p, Arc::make_mut(f));
+                    catch_up(&p, f);
                 }
             }
         }
@@ -425,22 +467,32 @@ impl Index {
     }
 
     /// Reads what was said since the last read where messages are rows (`Adapter::said`).
+    /// Only modified sessions clone their message-id map, while untouched sessions and entries
+    /// stay shared via `Arc`.
     fn catch_up_rows(&mut self) {
-        let since = now_ms() - self.scope.days as i64 * DAY_MS;
-        for a in self.scope.accounts.clone() {
-            let Some(adapter) = harness::of(&a) else { continue };
-            let after = self.rows.get(&a.name).map_or(0, |t| t.after);
-            let said = adapter.said(&a, since, after);
-            if said.is_empty() {
-                continue;
+        if self.scope.days > 0 {
+            let since = now_ms() - self.scope.days as i64 * DAY_MS;
+            for a in self.scope.accounts.clone() {
+                let Some(adapter) = harness::of(&a) else { continue };
+                let after = self.rows.get(&a.name).map_or(0, |t| t.after);
+                let said = adapter.said(&a, since, after);
+                if said.is_empty() {
+                    continue;
+                }
+                let account = self.rows.entry(a.name.clone()).or_default();
+                for m in said {
+                    account.after = account.after.max(m.updated);
+                    let key = crate::model::Session::key_for(adapter.harness(), &a.name, &m.session);
+                    let session = account
+                        .sessions
+                        .entry(key.clone())
+                        .or_insert_with(|| Arc::new(SessionRows { key, msgs: HashMap::new() }));
+                    Arc::make_mut(session).msgs.insert(m.id, Arc::new(Entry::new(m.at, m.you, m.text)));
+                }
             }
-            let text = Arc::make_mut(self.rows.entry(a.name.clone()).or_default());
-            for m in said {
-                text.after = text.after.max(m.updated);
-                let key = crate::model::Session::key_for(adapter.harness(), &a.name, &m.session);
-                text.sessions.entry(key).or_default().insert(m.id, Entry::new(m.at, m.you, m.text));
-            }
+            self.rows_ready = true;
         }
+        self.update_ready();
     }
 
     #[cfg(test)]
@@ -464,15 +516,13 @@ impl Snapshot {
         }
         let mut hits: Vec<(f64, Hit)> = Vec::new();
         for f in &self.files {
-            if let Some(h) = hit(&f.key, f.entries.iter(), words) {
-                hits.push((kept_first(h.score, f.entries.iter().map(|e| e.at).max().unwrap_or(0), now), h));
+            if let Some(h) = hit(&f.key, f.entries(), words) {
+                hits.push((kept_first(h.score, f.entries().map(|e| e.at).max().unwrap_or(0), now), h));
             }
         }
-        for rows in &self.rows {
-            for (key, msgs) in &rows.sessions {
-                if let Some(h) = hit(key, msgs.values(), words) {
-                    hits.push((kept_first(h.score, msgs.values().map(|e| e.at).max().unwrap_or(0), now), h));
-                }
+        for s in &self.rows {
+            if let Some(h) = hit(&s.key, s.msgs.values().map(Arc::as_ref), words) {
+                hits.push((kept_first(h.score, s.msgs.values().map(|e| e.at).max().unwrap_or(0), now), h));
             }
         }
         hits.sort_by(|(a, x), (b, y)| a.total_cmp(b).then(y.at.cmp(&x.at)).then_with(|| x.key.cmp(&y.key)));
@@ -493,8 +543,8 @@ impl Snapshot {
         let sessions: Vec<(&str, Vec<&Entry>)> = self
             .files
             .iter()
-            .map(|f| (f.key.as_str(), f.entries.iter().collect()))
-            .chain(self.rows.iter().flat_map(|r| r.sessions.iter().map(|(k, msgs)| (k.as_str(), msgs.values().collect()))))
+            .map(|f| (f.key.as_str(), f.entries().collect()))
+            .chain(self.rows.iter().map(|s| (s.key.as_str(), s.msgs.values().map(Arc::as_ref).collect())))
             .collect();
         let has: Vec<Vec<u32>> = sessions.iter().map(|(_, msgs)| msgs.iter().map(|e| words_in(&e.lower, &ac)).collect()).collect();
         let n: usize = has.iter().map(Vec::len).sum();
@@ -642,34 +692,51 @@ pub fn snippet(text: &str, words: &[String]) -> String {
 
 /// Reads a file from where the last read stopped to its last complete line. Returns how many
 /// bytes it read. A file that got shorter is read again from the top. Lines longer than
-/// `MAX_LINE_BYTES` are skipped in chunks without buffering them whole.
-fn catch_up(path: &Path, f: &mut FileText) -> u64 {
-    catch_up_capped(path, f, MAX_LINE_BYTES)
+/// `tailer::MAX_LINE_BYTES` (16 MiB, matching `transcript::LINE_MAX`) are skipped in chunks
+/// without buffering them whole.
+fn catch_up(path: &Path, f: &mut FileState) -> u64 {
+    catch_up_capped(path, f, crate::tailer::MAX_LINE_BYTES)
 }
 
-fn catch_up_capped(path: &Path, f: &mut FileText, cap: usize) -> u64 {
+fn catch_up_capped(path: &Path, f: &mut FileState, cap: usize) -> u64 {
     let Ok(meta) = std::fs::metadata(path) else { return 0 };
     let len = meta.len();
+    let mut reset = false;
     if len < f.offset {
         f.offset = 0;
-        f.entries.clear();
+        reset = true;
     }
     if len == f.offset {
+        if reset {
+            f.text = Arc::new(FileText::new(f.text.key.clone()));
+        }
         return 0;
     }
     let harness = f.harness;
+    let mut new_entries: Vec<Entry> = Vec::new();
+    let prev_last = (!reset).then(|| f.text.last()).flatten();
     let Ok(tailed) = crate::tailer::tail_whole_lines(path, f.offset, cap, |buf| {
         if let Some(e) = entry_of(buf, harness) {
+            let last = new_entries.last().or(prev_last);
             // Newer Codex versions record a message as an event and as an item.
-            if f.entries.last().is_some_and(|last| last.you == e.you && last.text == e.text) {
+            if last.is_some_and(|l| l.you == e.you && l.text == e.text) {
                 return;
             }
-            f.entries.push(e);
+            new_entries.push(e);
         }
     }) else {
         return 0;
     };
     f.offset = tailed.offset;
+    if reset || tailed.reset {
+        let mut fresh = FileText::new(f.text.key.clone());
+        if !new_entries.is_empty() {
+            fresh.chunks.push(Arc::from(new_entries));
+        }
+        f.text = Arc::new(fresh);
+    } else if !new_entries.is_empty() {
+        Arc::make_mut(&mut f.text).chunks.push(Arc::from(new_entries));
+    }
     tailed.read
 }
 
@@ -688,6 +755,28 @@ mod tests {
         s.split_whitespace().map(str::to_lowercase).collect()
     }
 
+    fn file_state(key: &str, entries: Vec<Entry>) -> FileState {
+        let mut text = FileText::new(key.into());
+        if !entries.is_empty() {
+            text.chunks.push(Arc::from(entries));
+        }
+        FileState { harness: Harness::Claude, offset: 0, text: Arc::new(text) }
+    }
+
+    fn test_account(name: &str, harness: &str, home: String) -> AccountCfg {
+        AccountCfg { name: name.into(), harness: harness.into(), home, command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }
+    }
+
+    fn init_opencode_db(dir: &Path) -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open(dir.join("opencode.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, fork_session_id TEXT, time_created INTEGER, time_updated INTEGER);
+             CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);",
+        )
+        .unwrap();
+        conn
+    }
+
     #[test]
     fn reads_prompts_and_replies_but_not_tools() {
         let dir = crate::fixtures::scratch("search");
@@ -701,13 +790,13 @@ mod tests {
         ];
         // The last line isn't finished yet.
         std::fs::write(&path, format!("{}\n{}", lines.join("\n"), r#"{"type":"assistant","message":{"content":[{"type":"text","text":"half"#)).unwrap();
-        let mut f = FileText { key: "claude:claude:s".into(), harness: Harness::Claude, offset: 0, entries: Vec::new() };
+        let mut f = FileState::new("claude:claude:s".into(), Harness::Claude);
         catch_up(&path, &mut f);
-        assert_eq!(f.entries.iter().map(|e| (e.you, e.text.as_str())).collect::<Vec<_>>(), vec![(true, "Fix the webhook retries"), (false, "The retry loop lives in stripe.ts.")]);
+        assert_eq!(f.text.entries().map(|e| (e.you, e.text.as_str())).collect::<Vec<_>>(), vec![(true, "Fix the webhook retries"), (false, "The retry loop lives in stripe.ts.")]);
         for w in ["zebra", "giraffe", "okapi", "half"] {
-            assert!(hit(&f.key, f.entries.iter(), &words(w)).is_none(), "{w} shouldn't match");
+            assert!(hit(&f.text.key, f.text.entries(), &words(w)).is_none(), "{w} shouldn't match");
         }
-        let h = hit(&f.key, f.entries.iter(), &words("webhook stripe")).unwrap();
+        let h = hit(&f.text.key, f.text.entries(), &words("webhook stripe")).unwrap();
         assert_eq!(h.snippet, "The retry loop lives in stripe.ts.");
 
         // The rest of the line arrives, then more: only the new bytes are read.
@@ -715,22 +804,21 @@ mod tests {
         std::fs::write(&path, format!("{}\n{}\n", lines.join("\n"), more)).unwrap();
         let before = f.offset;
         assert_eq!(catch_up(&path, &mut f), std::fs::metadata(&path).unwrap().len() - before);
-        let h = hit(&f.key, f.entries.iter(), &words("webhook stripe")).unwrap();
+        let h = hit(&f.text.key, f.text.entries(), &words("webhook stripe")).unwrap();
         assert_eq!(h.snippet, "Done, both webhook and stripe fixed.");
     }
 
     #[test]
     fn accounts_in_another_order_keep_what_was_read() {
-        let account = |name: &str| AccountCfg { name: name.into(), harness: "claude".into(), home: format!("~/.{name}"), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        let scope = |names: &[&str], days: u32| Scope { accounts: names.iter().map(|n| account(n)).collect(), days };
-        let mut ix = Index { scope: scope(&["a", "b"], 14), ready: true, ..Index::default() };
-        ix.files.insert(PathBuf::from("/s.jsonl"), Arc::new(FileText { key: "claude:a:s".into(), harness: Harness::Claude, offset: 10, entries: Vec::new() }));
+        let scope = |names: &[&str], days: u32| Scope { accounts: names.iter().map(|n| test_account(n, "claude", format!("~/.{n}"))).collect(), days };
+        let mut ix = Index { scope: scope(&["a", "b"], 14), rows_ready: true, ready: true, ..Index::default() };
+        ix.files.insert(PathBuf::from("/s.jsonl"), FileState { offset: 10, ..FileState::new("claude:a:s".into(), Harness::Claude) });
         assert!(!ix.rescope(scope(&["b", "a"], 14)));
-        assert!(ix.ready && ix.files.len() == 1);
+        assert!(ix.ready && ix.rows_ready && ix.files.len() == 1);
         assert_eq!(ix.scope.accounts[0].name, "b", "it searches them in the new order");
         // Another account, or other days, start it over.
         assert!(ix.rescope(scope(&["b"], 14)));
-        assert!(!ix.ready && ix.files.is_empty());
+        assert!(!ix.ready && !ix.rows_ready && ix.files.is_empty());
         assert!(ix.rescope(scope(&["b"], 7)));
     }
 
@@ -770,7 +858,7 @@ mod tests {
     fn keeps_the_sessions_the_windows_rank_first() {
         const HOUR: i64 = 60 * 60 * 1000;
         let now = 1_790_200_000_000;
-        let file = |key: &str, ago: i64, you: bool, text: &str| Arc::new(FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: vec![Entry::new(now - ago, you, text.to_string())] });
+        let file = |key: &str, ago: i64, you: bool, text: &str| file_state(key, vec![Entry::new(now - ago, you, text.to_string())]);
         let mut ix = Index::default();
         // Three weeks ago, the words as typed by you; an hour ago, by the agent among others.
         ix.files.insert(PathBuf::from("/old.jsonl"), file("old", 21 * 24 * HOUR, true, "the harbor watch"));
@@ -782,7 +870,7 @@ mod tests {
         ix.files.insert(PathBuf::from("/peer.jsonl"), file("peer", HOUR, true, "the harbor watch"));
         assert_eq!(keys(&ix, 2), vec!["peer", "new"]);
         // The session's last message counts, not when its best line was said.
-        Arc::make_mut(ix.files.get_mut(Path::new("/old.jsonl")).unwrap()).entries.push(Entry::new(now, false, "done".into()));
+        Arc::make_mut(&mut ix.files.get_mut(Path::new("/old.jsonl")).unwrap().text).chunks.push(Arc::from(vec![Entry::new(now, false, "done".into())]));
         assert_eq!(keys(&ix, 1), vec!["old"]);
     }
 
@@ -797,7 +885,7 @@ mod tests {
     #[test]
     fn related_sessions_have_messages_with_the_telling_words_not_all_of_them() {
         let now = 1_790_200_000_000;
-        let file = |key: &str, said: &[(bool, &str)]| Arc::new(FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: said.iter().map(|(you, t)| Entry::new(now - 1_000, *you, t.to_string())).collect() });
+        let file = |key: &str, said: &[(bool, &str)]| file_state(key, said.iter().map(|(you, t)| Entry::new(now - 1_000, *you, t.to_string())).collect());
         let mut ix = Index::default();
         ix.files.insert(PathBuf::from("/webhook.jsonl"), file("webhook", &[(true, "The Stripe webhook retries twice"), (false, "Retrying with backoff in stripe.ts now.")]));
         ix.files.insert(PathBuf::from("/stripe.jsonl"), file("stripe", &[(true, "Update the stripe plan names, then retry the sync")]));
@@ -830,7 +918,7 @@ mod tests {
     #[test]
     fn a_long_conversation_with_every_word_apart_loses_to_a_message_with_them_together() {
         let now = 1_790_200_000_000;
-        let file = |key: &str, said: Vec<String>| Arc::new(FileText { key: key.into(), harness: Harness::Claude, offset: 0, entries: said.into_iter().map(|t| Entry::new(now - 1_000, true, t)).collect() });
+        let file = |key: &str, said: Vec<String>| file_state(key, said.into_iter().map(|t| Entry::new(now - 1_000, true, t)).collect());
         let mut ix = Index::default();
         let mut long: Vec<String> = (0..30).map(|i| format!("step {i} of the plan")).collect();
         long.extend(["the overflow is fine".into(), "chips are fine".into(), "the strip is fine".into()]);
@@ -858,18 +946,13 @@ mod tests {
         {
             let mut ix = store.writer.lock().unwrap();
             ix.scope.days = 14;
+            ix.rows_ready = true;
             ix.ready = true;
             ix.files.insert(
                 PathBuf::from("/live.jsonl"),
-                Arc::new(FileText {
-                    key: "claude:a:live".into(),
-                    harness: Harness::Claude,
-                    offset: 10,
-                    entries: vec![Entry::new(now_ms() - 1_000, true, "Webhook retry backoff strategy".into())],
-                }),
+                FileState { offset: 10, ..file_state("claude:a:live", vec![Entry::new(now_ms() - 1_000, true, "Webhook retry backoff strategy".into())]) },
             );
-            let snap = ix.snapshot();
-            store.publish(snap);
+            store.publish(ix.snapshot());
         }
 
         let writer_entered = Arc::new(Barrier::new(2));
@@ -894,17 +977,175 @@ mod tests {
     }
 
     #[test]
-    fn catch_up_skips_oversized_line_without_losing_following_lines() {
+    fn publish_stays_serialized_under_writer_lock_so_configure_cannot_be_overwritten() {
+        use std::sync::Barrier;
+
+        let store = Arc::new(Store::default());
+        {
+            let mut ix = store.writer.lock().unwrap();
+            ix.scope.days = 14;
+            ix.rows_ready = true;
+            ix.ready = true;
+            ix.files.insert(
+                PathBuf::from("/stale.jsonl"),
+                FileState { offset: 10, ..file_state("claude:a:stale", vec![Entry::new(now_ms() - 1_000, true, "harbor signal".into())]) },
+            );
+            store.publish(ix.snapshot());
+        }
+
+        let started = Arc::new(Barrier::new(2));
+        let s_cfg = Arc::clone(&store);
+        let started_cfg = Arc::clone(&started);
+        let mut cfg_thread = None;
+
+        store.try_refresh_with(|| {
+            // The writer lock must still be held at publish time so configure(days = 0) cannot
+            // slip in, publish an empty snapshot, and then be overwritten by this refresh.
+            assert!(store.writer.try_lock().is_err(), "try_refresh must hold writer through publish");
+            cfg_thread = Some(std::thread::spawn(move || {
+                started_cfg.wait();
+                s_cfg.configure(Scope { accounts: Vec::new(), days: 0 });
+            }));
+            started.wait();
+        });
+        cfg_thread.unwrap().join().unwrap();
+
+        let found = store.find(&words("harbor signal"), 10);
+        assert!(found.off, "configure(days = 0) must not be overwritten by an older refresh");
+        assert!(found.hits.is_empty());
+    }
+
+    #[test]
+    fn database_only_scope_stays_building_until_first_rows_read_finishes() {
+        use std::sync::Barrier;
+
+        let dir = crate::fixtures::scratch("search-db-only-ready");
+        let conn = init_opencode_db(&dir);
+        let now = now_ms();
+        conn.execute("INSERT INTO session_v2 VALUES ('s1', NULL, NULL, ?1, ?1)", [now - 1_000]).unwrap();
+        conn.execute(
+            "INSERT INTO session_message VALUES ('m1', 's1', 'user', ?1, ?1, ?2)",
+            rusqlite::params![now - 1_000, r#"{"text":"opencode db query needle"}"#],
+        )
+        .unwrap();
+        drop(conn);
+
+        let store = Arc::new(Store::default());
+        store.configure(Scope { accounts: vec![test_account("oc", "opencode", dir.to_string_lossy().into_owned())], days: 14 });
+
+        let at_rows = Arc::new(Barrier::new(2));
+        let resume_rows = Arc::new(Barrier::new(2));
+        let (s_warm, at_w, resume_w) = (Arc::clone(&store), Arc::clone(&at_rows), Arc::clone(&resume_rows));
+        let warmer = std::thread::spawn(move || {
+            s_warm.warm_with(|| {
+                // Held inside the writer lock right before the first SQLite catch_up_rows().
+                at_w.wait();
+                resume_w.wait();
+            });
+        });
+
+        at_rows.wait();
+        let during = store.find(&words("opencode needle"), 10);
+        assert!(during.building, "DB-only scope must report building=true before first catch_up_rows completes");
+        assert!(!during.off);
+
+        resume_rows.wait();
+        warmer.join().unwrap();
+
+        let after = store.find(&words("opencode needle"), 10);
+        assert!(!after.building && !after.off);
+        assert_eq!(after.hits.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), ["opencode:oc:s1"]);
+    }
+
+    #[test]
+    fn incremental_file_refresh_shares_unchanged_text_and_prior_chunks() {
+        use std::io::Write;
+
+        let dir = crate::fixtures::scratch("search-cow-file");
+        let path = dir.join("s.jsonl");
+        let prompt = r#"{"type":"user","timestamp":"2026-09-24T10:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"first message"}}"#;
+        std::fs::write(&path, format!("{prompt}\n")).unwrap();
+
+        let mut f = FileState::new("claude:claude:s".into(), Harness::Claude);
+        catch_up(&path, &mut f);
+        let snap1 = Arc::clone(&f.text);
+        let chunk0 = Arc::clone(&snap1.chunks[0]);
+
+        // Appending a tool-result-only line advances offset without cloning FileText at all.
+        let tool_only = r#"{"type":"user","timestamp":"2026-09-24T10:00:05Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ignored tool output"}]}}"#;
+        let mut out = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(out, "{tool_only}").unwrap();
+        drop(out);
+
+        let before = f.offset;
+        assert!(catch_up(&path, &mut f) > 0);
+        assert!(f.offset > before);
+        assert!(Arc::ptr_eq(&snap1, &f.text), "tool-call-only append must not clone FileText");
+
+        // Appending a prose line adds a new chunk while sharing prior chunks without copying them.
+        let reply = r#"{"type":"assistant","timestamp":"2026-09-24T10:00:10Z","message":{"role":"assistant","content":[{"type":"text","text":"second message"}]}}"#;
+        let mut out = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(out, "{reply}").unwrap();
+        drop(out);
+
+        assert!(catch_up(&path, &mut f) > 0);
+        assert!(!Arc::ptr_eq(&snap1, &f.text));
+        assert_eq!(f.text.chunks.len(), 2);
+        assert!(Arc::ptr_eq(&chunk0, &f.text.chunks[0]), "prior chunk entries must stay shared");
+        assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["first message", "second message"]);
+    }
+
+    #[test]
+    fn incremental_row_refresh_shares_untouched_sessions_and_entries() {
+        let dir = crate::fixtures::scratch("search-cow-rows");
+        let conn = init_opencode_db(&dir);
+        let now = now_ms();
+        conn.execute("INSERT INTO session_v2 VALUES ('s1', NULL, NULL, ?1, ?1)", [now - 5_000]).unwrap();
+        conn.execute("INSERT INTO session_v2 VALUES ('s2', NULL, NULL, ?1, ?1)", [now - 5_000]).unwrap();
+        conn.execute("INSERT INTO session_message VALUES ('m1', 's1', 'user', ?1, ?1, ?2)", rusqlite::params![now - 5_000, r#"{"text":"session one initial"}"#]).unwrap();
+        conn.execute("INSERT INTO session_message VALUES ('m2', 's2', 'user', ?1, ?1, ?2)", rusqlite::params![now - 5_000, r#"{"text":"session two untouched"}"#]).unwrap();
+
+        let mut ix = Index {
+            scope: Scope { accounts: vec![test_account("oc", "opencode", dir.to_string_lossy().into_owned())], days: 14 },
+            ..Index::default()
+        };
+        ix.catch_up_rows();
+        // Hold a snapshot so every Arc has strong_count == 2 (forcing CoW where mutated).
+        let snap1 = ix.snapshot();
+        let s1_before = snap1.rows.iter().find(|s| s.key == "opencode:oc:s1").cloned().unwrap();
+        let s2_before = snap1.rows.iter().find(|s| s.key == "opencode:oc:s2").cloned().unwrap();
+        let m1_before = Arc::clone(s1_before.msgs.get("m1").unwrap());
+
+        // Stream a new message into s1 only.
+        conn.execute("UPDATE session_v2 SET time_updated = ?1 WHERE id = 's1'", [now - 1_000]).unwrap();
+        conn.execute("INSERT INTO session_message VALUES ('m3', 's1', 'user', ?1, ?1, ?2)", rusqlite::params![now - 1_000, r#"{"text":"session one follow up"}"#]).unwrap();
+        drop(conn);
+
+        ix.catch_up_rows();
+        let snap2 = ix.snapshot();
+        let s1_after = snap2.rows.iter().find(|s| s.key == "opencode:oc:s1").cloned().unwrap();
+        let s2_after = snap2.rows.iter().find(|s| s.key == "opencode:oc:s2").cloned().unwrap();
+
+        assert!(Arc::ptr_eq(&s2_before, &s2_after), "untouched session must share the same Arc<SessionRows>");
+        assert!(!Arc::ptr_eq(&s1_before, &s1_after));
+        assert!(Arc::ptr_eq(&m1_before, s1_after.msgs.get("m1").unwrap()), "untouched entry in modified session must stay shared");
+        assert_eq!(s1_after.msgs.get("m3").unwrap().text, "session one follow up");
+    }
+
+    #[test]
+    fn catch_up_skips_oversized_line_spanning_multiple_reader_buffers() {
+        assert_eq!(crate::tailer::MAX_LINE_BYTES, 16 * 1024 * 1024, "search line cap must match transcript::LINE_MAX");
         let dir = crate::fixtures::scratch("search-oversized-line");
         let path = dir.join("s.jsonl");
         let small1 = r#"{"type":"user","timestamp":"2026-09-24T10:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"alpha signal"}}"#;
-        let huge = format!(r#"{{"type":"user","timestamp":"2026-09-24T10:01:00Z","message":{{"role":"user","content":"{}"}}}}"#, "x".repeat(400));
+        // Larger than 2x the 256 KiB BufReader buffer so draining spans multiple refills.
+        let huge = format!(r#"{{"type":"user","timestamp":"2026-09-24T10:01:00Z","message":{{"role":"user","content":"{}"}}}}"#, "x".repeat(600 * 1024));
         let small2 = r#"{"type":"user","timestamp":"2026-09-24T10:02:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"omega signal"}}"#;
         std::fs::write(&path, format!("{small1}\n{huge}\n{small2}\n")).unwrap();
 
-        let mut f = FileText { key: "claude:claude:s".into(), harness: Harness::Claude, offset: 0, entries: Vec::new() };
-        let read = catch_up_capped(&path, &mut f, 256);
+        let mut f = FileState::new("claude:claude:s".into(), Harness::Claude);
+        let read = catch_up_capped(&path, &mut f, 300 * 1024);
         assert_eq!(read, std::fs::metadata(&path).unwrap().len());
-        assert_eq!(f.entries.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["alpha signal", "omega signal"]);
+        assert_eq!(f.text.entries().map(|e| e.text.as_str()).collect::<Vec<_>>(), vec!["alpha signal", "omega signal"]);
     }
 }

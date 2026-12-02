@@ -33,7 +33,7 @@ const INPUT_MAX: usize = 4000;
 const OUTPUT_MAX: usize = 6000;
 const CHUNK: u64 = 256 * 1024;
 /// Lines past this are skipped rather than parsed: a pasted image or a huge tool output.
-const LINE_MAX: usize = 16 * 1024 * 1024;
+const LINE_MAX: usize = crate::tailer::MAX_LINE_BYTES;
 
 /// The kind of an item that only carries a prompt's images, for a record that keeps them on a
 /// line of its own ahead of the prompt (Codex). `shown` hands them to the prompt that follows;
