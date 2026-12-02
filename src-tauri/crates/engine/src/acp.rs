@@ -2376,14 +2376,14 @@ done"#
 
         let acct = AccountCfg { name: account.into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
         let open = crate::codex::ThreadInfo { id: "legacy1".into(), cwd: "/w".into(), last_ts: boot1 - 30_000, turn_open: true, turn_started_at: Some(boot1 - 60_000), last_prompt_at: Some(boot1 - 60_000), ..Default::default() };
-        let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, boot1 - 120_000, boot1, None);
+        let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, boot1 - 120_000, boot1, None).unwrap();
         assert!(s.cut_off.is_some());
         overlay(&mut s, boot1 - 120_000);
         assert_eq!(s.cut_off, None, "legacy paused rollout must not auto-carry-on after upgrade");
         assert!(!crate::reconnect::cut_off_here(&s));
 
         // Conflicting old entry (`turn: 1000, paused_turn: 2000`) also suppresses carry-on.
-        let mut sb = crate::codex::session::codex_session(&acct, &crate::codex::ThreadInfo { id: "both_paused".into(), ..open.clone() }, None, None, Some(false), false, boot1 - 120_000, boot1, None);
+        let mut sb = crate::codex::session::codex_session(&acct, &crate::codex::ThreadInfo { id: "both_paused".into(), ..open.clone() }, None, None, Some(false), false, boot1 - 120_000, boot1, None).unwrap();
         overlay(&mut sb, boot1 - 120_000);
         assert_eq!(sb.cut_off, None, "newer paused_turn must beat stale older turn on load");
         assert!(!crate::reconnect::cut_off_here(&sb));
@@ -2397,7 +2397,7 @@ done"#
         assert_eq!(h2.not_cut_off, Some(boot1), "second restart must not advance the legacy boundary");
         state().sessions.insert(key.clone(), h2);
         let newer = crate::codex::ThreadInfo { turn_started_at: Some(boot1 + 10_000), last_prompt_at: Some(boot1 + 10_000), last_ts: boot1 + 20_000, ..open };
-        let mut s2 = crate::codex::session::codex_session(&acct, &newer, None, None, Some(false), false, boot1 - 120_000, boot2, None);
+        let mut s2 = crate::codex::session::codex_session(&acct, &newer, None, None, Some(false), false, boot1 - 120_000, boot2, None).unwrap();
         overlay(&mut s2, boot1 - 120_000);
         assert!(s2.cut_off.is_some(), "intervening terminal turn cut-off must survive a second restart");
         assert!(crate::reconnect::cut_off_here(&s2));
@@ -3106,7 +3106,8 @@ done"#;
         let acct = AccountCfg { name: account.into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
         let compose = move |reg_status: &str| {
             let reg = crate::claude::RegistryEntry { pid: 1, session_id: "s-wait".into(), cwd: "/w".into(), started_at: Some(1_000), status: reg_status.into(), status_updated_at: Some(2_000), ..Default::default() };
-            let mut s = crate::claude::session::claude_session(&acct, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet::default()).unwrap();
+            let tr = crate::claude::TranscriptInfo { session_id: "s-wait".into(), cwd: "/w".into(), first_prompt: Some("Pick an option".into()), last_ts: 1_500, ..Default::default() };
+            let mut s = crate::claude::session::claude_session(&acct, Some(&reg), Some(&tr), 0, 3_000, &crate::claude::session::Quiet::default()).unwrap();
             overlay(&mut s, 0);
             s
         };
@@ -3204,7 +3205,7 @@ done"#;
 
         let acct = AccountCfg { name: account.into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
         let open = crate::codex::ThreadInfo { id: "c-steer".into(), cwd: "/w".into(), last_ts: steered_start + 1_000, turn_open: true, turn_started_at: Some(steered_start), last_prompt_at: Some(prior_end - 5_000), ..Default::default() };
-        let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, prior_end - 20_000, paused_at + 1_000, None);
+        let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, prior_end - 20_000, paused_at + 1_000, None).unwrap();
         assert!(s.cut_off.is_some());
         overlay(&mut s, prior_end - 20_000);
         assert_eq!(s.cut_off, None, "cancelled steered turn must not auto-carry-on after adapter exit");
@@ -3215,14 +3216,14 @@ done"#;
         assert_eq!((reloaded.cut_off, reloaded.not_cut_off), (None, Some(paused_at)));
         state().sessions.insert(key.clone(), reloaded);
 
-        let mut after_restart = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, prior_end - 20_000, paused_at + 2_000, None);
+        let mut after_restart = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, prior_end - 20_000, paused_at + 2_000, None).unwrap();
         overlay(&mut after_restart, prior_end - 20_000);
         assert_eq!(after_restart.cut_off, None, "restart must keep suppressing the cancelled steered turn");
         assert!(!crate::reconnect::cut_off_here(&after_restart));
 
         // A later genuine turn started after the cancellation keeps its cut-off.
         let later_turn = crate::codex::ThreadInfo { turn_started_at: Some(paused_at + 10_000), last_prompt_at: Some(paused_at + 10_000), last_ts: paused_at + 15_000, ..open };
-        let mut later = crate::codex::session::codex_session(&acct, &later_turn, None, None, Some(false), false, prior_end - 20_000, paused_at + 20_000, None);
+        let mut later = crate::codex::session::codex_session(&acct, &later_turn, None, None, Some(false), false, prior_end - 20_000, paused_at + 20_000, None).unwrap();
         overlay(&mut later, prior_end - 20_000);
         assert!(later.cut_off.is_some(), "a genuine later turn must preserve its cut-off");
         assert!(crate::reconnect::cut_off_here(&later));
@@ -3388,7 +3389,7 @@ done"#;
         assert_eq!(state().sessions[&key].cut_off, None);
 
         let open = crate::codex::ThreadInfo { id: "c-steer-prior".into(), cwd: "/w".into(), last_ts: steered_start + 1_000, turn_open: true, turn_started_at: Some(steered_start), last_prompt_at: Some(steered_start - 5_000), ..Default::default() };
-        let mut s = crate::codex::session::codex_session(&a, &open, None, None, Some(false), false, 0, paused_at + 1_000, None);
+        let mut s = crate::codex::session::codex_session(&a, &open, None, None, Some(false), false, 0, paused_at + 1_000, None).unwrap();
         assert!(s.cut_off.is_some());
         overlay(&mut s, 0);
         assert_eq!(s.cut_off, None, "steered turn cancelled while prior prompt finished must not Carry on");

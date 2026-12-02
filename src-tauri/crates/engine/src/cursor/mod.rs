@@ -229,6 +229,21 @@ impl Chat {
     pub fn generating(&self) -> bool {
         self.status == "generating"
     }
+
+    /// Whether the chat has any recorded turn, message, prompt, or active generation.
+    pub fn has_turns(&self) -> bool {
+        self.messages > 0
+            || self.generating()
+            || self.tail.turn_open
+            || self.tail.first_prompt.is_some()
+            || self.tail.last_prompt_at.is_some()
+            || self.tail.last_text.is_some()
+            || self.tail.last_tool.is_some()
+            || self.tail.error.is_some()
+            || !self.tail.open.is_empty()
+            || !self.tail.work.is_empty()
+            || self.transcript_at.is_some()
+    }
 }
 
 /// What a chat's latest messages say.
@@ -658,13 +673,13 @@ impl crate::harness::Reader for Reader {
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
         let rows = self.chats.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
         rows.iter()
-            .map(|c| {
+            .filter_map(|c| {
                 let key = Session::key_for(Harness::Cursor, &account.name, &c.id);
-                let mut s = session::cursor_session(account, c, self.held(&c.id), self.prompt_of(c).as_ref(), self.app_running, look.seen.seen_at(&key), look.now);
+                let mut s = session::cursor_session(account, c, self.held(&c.id), self.prompt_of(c).as_ref(), self.app_running, look.seen.seen_at(&key), look.now)?;
                 s.archived |= look.archived_here(&key, s.last_activity);
                 s.mode = chat_mode(c, self.auto_run.get(&account.name).unwrap_or(&AutoRun::default()));
                 s.model = c.model.as_deref().map(|m| model_name(m, &self.names));
-                s
+                Some(s)
             })
             .collect()
     }
@@ -1908,7 +1923,7 @@ mod tests {
         println!("{} chats ({app_ms} ms for the app's), the app {}running, {} command line processes", chats.len(), if app_running { "" } else { "not " }, procs.len());
         let now = crate::util::now_ms();
         for c in &chats {
-            let s = session::cursor_session(&account, c, None, None, app_running, 0, now);
+            let Some(s) = session::cursor_session(&account, c, None, None, app_running, 0, now) else { continue };
             println!("{:8} {:3} {:40} {:50} | {} | {:?} {:?}", format!("{:?}", s.status), if c.cli { "cli" } else { "app" }, one_line(&s.title, 40), one_line(&s.cwd, 50), one_line(s.excerpt.as_deref().unwrap_or(""), 60), s.model, s.branch);
         }
         let newest = chats.iter().find(|c| !c.cli).expect("an app chat");

@@ -13,12 +13,15 @@ const OPENCODE_STALE_MS: i64 = 15 * 60 * 1000;
 /// An OpenCode session. `live` is what its background service says, when the service is
 /// running; without it, a prompt after the last run ended means a run in progress, until the
 /// session goes quiet. `terminal` is the interactive OpenCode showing it, if one is.
-pub fn opencode_session(account: &AccountCfg, row: &SessionRow, live: Option<&Live>, terminal: Option<u32>, seen_at: i64, now: i64) -> Session {
+pub fn opencode_session(account: &AccountCfg, row: &SessionRow, live: Option<&Live>, terminal: Option<u32>, seen_at: i64, now: i64) -> Option<Session> {
     let running = match live {
         Some(l) => l.active.contains(&row.id),
         None => row.turn_open() && now - row.last_ts < OPENCODE_STALE_MS,
     };
     let pending = live.and_then(|l| l.pending.get(&row.id)).cloned();
+    if !running && pending.is_none() && !row.has_turns() {
+        return None;
+    }
     let asked_since = pending.as_ref().map(|p| p.since);
     // A run's end is news until you open the session here or look at it in OpenCode.
     let unseen = row.idle_at.filter(|_| !running).map(|t| t > seen_at && row.viewed_at.map(|v| v < t).unwrap_or(true)).unwrap_or(false);
@@ -39,7 +42,7 @@ pub fn opencode_session(account: &AccountCfg, row: &SessionRow, live: Option<&Li
     let action = if terminal.is_some() { "focus" } else { "resume" };
     let harness = Harness::from_config(&account.harness);
     let known = Session::new(harness, &account.name, &row.id);
-    board::finalize_session(
+    Some(board::finalize_session(
         Session {
             // Every id starts `ses_`, which says nothing.
             short_id: short_id(row.id.trim_start_matches("ses_")),
@@ -68,7 +71,7 @@ pub fn opencode_session(account: &AccountCfg, row: &SessionRow, live: Option<&Li
         facts,
         &title,
         action,
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -95,35 +98,53 @@ mod tests {
             ..Default::default()
         };
         // Without the service, a prompt after the last run's end is a run in progress.
-        let s = opencode_session(&a, &row, None, None, 0, NOW);
+        let s = opencode_session(&a, &row, None, None, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.excerpt.as_deref()), (Status::Working, true, Some("bash · `npm test`")));
         assert_eq!(s.open_target, "s|opencode:opencode:ses_abc1234567|resume");
         assert_eq!(s.resume_command.as_deref(), Some("opencode --session ses_abc1234567"));
         assert_eq!(s.short_id, "abc1234");
         row.last_ts = NOW - OPENCODE_STALE_MS - 1;
-        assert_eq!(opencode_session(&a, &row, None, None, 0, NOW).status, Status::Idle);
+        assert_eq!(opencode_session(&a, &row, None, None, 0, NOW).unwrap().status, Status::Idle);
         // The service knows better either way.
         row.last_ts = NOW - 1_000;
         let quiet = Live::default();
-        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, 0, NOW).status, Status::Idle);
+        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, 0, NOW).unwrap().status, Status::Idle);
         let mut busy = Live::default();
         busy.active.insert("ses_abc1234567".into());
-        assert_eq!(opencode_session(&a, &row, Some(&busy), Some(42), 0, NOW).open_target, "s|opencode:opencode:ses_abc1234567|focus");
+        assert_eq!(opencode_session(&a, &row, Some(&busy), Some(42), 0, NOW).unwrap().open_target, "s|opencode:opencode:ses_abc1234567|focus");
         busy.pending.insert("ses_abc1234567".into(), crate::opencode::Asked { id: "per_1".into(), ask: "Bash · `npm install`".into(), since: NOW - 3_000 });
-        let s = opencode_session(&a, &row, Some(&busy), None, 0, NOW);
+        let s = opencode_session(&a, &row, Some(&busy), None, 0, NOW).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref(), s.status_since), (Status::Needs, Some("Bash · `npm install`"), Some(NOW - 3_000)));
         assert_eq!(session_headline(&s).0, format!("`opencode` asks for approval · {}", s.title));
         // A run that ended is news until seen here or viewed in OpenCode.
         row.idle_at = Some(NOW - 500);
         row.outcome = Some("succeeded".into());
-        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, NOW - 2_000, NOW).status, Status::Unread);
-        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, NOW, NOW).status, Status::Idle);
+        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, NOW - 2_000, NOW).unwrap().status, Status::Unread);
+        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, NOW, NOW).unwrap().status, Status::Idle);
         row.viewed_at = Some(NOW - 100);
-        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, NOW - 2_000, NOW).status, Status::Idle);
+        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, NOW - 2_000, NOW).unwrap().status, Status::Idle);
         row.viewed_at = None;
         row.outcome = Some("failed".into());
-        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, NOW - 2_000, NOW).status, Status::Error);
+        assert_eq!(opencode_session(&a, &row, Some(&quiet), None, NOW - 2_000, NOW).unwrap().status, Status::Error);
         row.archived_at = Some(NOW);
-        assert!(opencode_session(&a, &row, Some(&quiet), None, NOW - 2_000, NOW).archived);
+        assert!(opencode_session(&a, &row, Some(&quiet), None, NOW - 2_000, NOW).unwrap().archived);
+    }
+
+    #[test]
+    fn zero_turn_opencode_sessions_stay_off_the_board() {
+        let a = AccountCfg { name: "opencode".into(), harness: "opencode".into(), home: "~/.local/share/opencode".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let empty = SessionRow {
+            id: "ses_empty00001".into(),
+            directory: "/r/meadow".into(),
+            title: Some("Meadow scratch".into()),
+            created_at: NOW - 5_000,
+            updated_at: NOW - 5_000,
+            last_ts: NOW - 5_000,
+            ..Default::default()
+        };
+        assert!(opencode_session(&a, &empty, None, Some(42), 0, NOW).is_none());
+        let mut active = Live::default();
+        active.active.insert(empty.id.clone());
+        assert_eq!(opencode_session(&a, &empty, Some(&active), Some(42), 0, NOW).unwrap().status, Status::Working);
     }
 }

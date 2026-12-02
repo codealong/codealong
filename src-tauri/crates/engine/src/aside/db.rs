@@ -72,6 +72,22 @@ pub struct SessionRow {
     pub last_tool: Option<String>,
 }
 
+impl SessionRow {
+    /// Whether the session has any recorded turn, prompt, reply, queued prompt, or suspension.
+    pub fn has_turns(&self) -> bool {
+        self.first_prompt.is_some()
+            || self.last_prompt.is_some()
+            || self.last_prompt_at.is_some()
+            || self.last_text.is_some()
+            || self.last_tool.is_some()
+            || self.last_finished_at.is_some()
+            || self.last_aborted_at.is_some()
+            || !self.queued.is_empty()
+            || self.context.is_some()
+            || self.suspension.is_some()
+    }
+}
+
 /// One turn from `session_turns`, used both for status summaries and as a transcript fallback
 /// when an ephemeral session's `messages.jsonl` isn't on disk.
 #[derive(Debug, Clone, PartialEq)]

@@ -17,7 +17,10 @@ const ANTIGRAVITY_STALE_MS: i64 = 30 * 60 * 1000;
 /// you. A turn that ended on an error says why, by the note it ended with: a lost connection
 /// (which the engine may carry on, `engine::with_connections`), the account's quota, or anything
 /// else, which shows as an error until it's seen.
-pub fn antigravity_session(account: &AccountCfg, c: &Conversation, process: Option<&Process>, app_running: bool, seen_at: i64, now: i64) -> Session {
+pub fn antigravity_session(account: &AccountCfg, c: &Conversation, process: Option<&Process>, app_running: bool, seen_at: i64, now: i64) -> Option<Session> {
+    if !c.has_turns() {
+        return None;
+    }
     // Its latest step can be later than its summary says: another `agy` writes back older copies
     // of the row. The note a failed turn ended with is its latest step, read whether or not a
     // process has it.
@@ -100,7 +103,7 @@ pub fn antigravity_session(account: &AccountCfg, c: &Conversation, process: Opti
         _ => m,
     });
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &c.id);
-    board::finalize_session(
+    Some(board::finalize_session(
         Session {
             surface: if c.cli { Surface::Cli } else { Surface::App },
             live: matches!(status, Status::Working | Status::Needs) || process.is_some(),
@@ -132,7 +135,7 @@ pub fn antigravity_session(account: &AccountCfg, c: &Conversation, process: Opti
         facts,
         &title,
         action,
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -165,20 +168,20 @@ mod tests {
         };
         c.tail.last_tool = Some("Run command · `npm test`".into());
         c.tail.last_text = Some("The tests pass now.".into());
-        let s = antigravity_session(&a, &c, None, true, 0, NOW);
+        let s = antigravity_session(&a, &c, None, true, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.surface, s.started_at, s.excerpt.as_deref()), (Status::Working, true, Surface::App, Some(NOW - 10_000), Some("Run command · `npm test`")));
         assert_eq!(s.open_target, "s|antigravity:antigravity:c1|antigravity");
         assert_eq!((s.cwd.as_str(), s.resume_command.as_deref()), ("/r", None));
         // With the app quit nothing runs it, whatever its summary was left saying, and it goes
         // quiet when nothing has been written for a while.
-        assert_eq!(antigravity_session(&a, &c, None, false, NOW, NOW).status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &c, None, false, NOW, NOW).unwrap().status, Status::Idle);
         c.last_modified = NOW - ANTIGRAVITY_STALE_MS - 1;
-        assert_eq!(antigravity_session(&a, &c, None, true, 0, NOW).status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &c, None, true, 0, NOW).unwrap().status, Status::Idle);
         c.last_modified = NOW - 1_000;
         // A step whose permission prompt is up needs you, and says what waits.
         c.waiting = true;
         c.tail.open = vec![Call { label: "Run command · `rm -rf build`".into(), ..Default::default() }];
-        let s = antigravity_session(&a, &c, None, true, 0, NOW);
+        let s = antigravity_session(&a, &c, None, true, 0, NOW).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref()), (Status::Needs, Some("Run command · `rm -rf build`")));
         assert_eq!(session_headline(&s).0, format!("`antigravity` asks for approval · {}", s.title));
         c.waiting = false;
@@ -186,13 +189,13 @@ mod tests {
         // your turn.
         c.status = "cascade_run_status_idle".into();
         c.not_fully_idle = false;
-        let s = antigravity_session(&a, &c, None, true, NOW - 2_000, NOW);
+        let s = antigravity_session(&a, &c, None, true, NOW - 2_000, NOW).unwrap();
         assert_eq!((s.status, s.live, s.excerpt.as_deref()), (Status::Unread, false, Some("The tests pass now.")));
-        assert_eq!(antigravity_session(&a, &c, None, true, NOW, NOW).status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &c, None, true, NOW, NOW).unwrap().status, Status::Idle);
         c.last_input = Some(NOW - 500);
-        assert_eq!(antigravity_session(&a, &c, None, true, 0, NOW).status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &c, None, true, 0, NOW).unwrap().status, Status::Idle);
         c.killed = true;
-        assert_eq!(antigravity_session(&a, &c, None, true, 0, NOW).status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &c, None, true, 0, NOW).unwrap().status, Status::Idle);
     }
 
     #[test]
@@ -201,59 +204,59 @@ mod tests {
         let c = Conversation { id: "c2".into(), cli: true, preview: Some("Fix the build".into()), status: "cascade_run_status_running".into(), not_fully_idle: true, last_modified: NOW - 2 * ANTIGRAVITY_STALE_MS, last_input: Some(NOW - 3 * ANTIGRAVITY_STALE_MS), ..Default::default() };
         // In its terminal UI: it works however long it's been quiet, and its tab is where it opens.
         let ui = Process { pid: 41, conversation: Some("c2".into()), terminal: true, logs: Vec::new(), started: None };
-        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.surface, s.pid), (Status::Working, true, Surface::Cli, Some(41)));
         assert_eq!((s.open_target.as_str(), s.resume_command.as_deref()), ("s|antigravity:antigravity:c2|focus", Some("agy --conversation c2")));
         // Another `agy` that starts marks its summary idle while the terminal UI goes on with the
         // turn: it still works, and a step that waits on you needs you. Once the turn is over
         // and no step runs, what it left is yours to read.
         let mut idled = Conversation { status: "cascade_run_status_idle".into(), not_fully_idle: false, idled_by_another: true, ..c.clone() };
-        assert_eq!(antigravity_session(&a, &idled, Some(&ui), false, 0, NOW).status, Status::Working);
+        assert_eq!(antigravity_session(&a, &idled, Some(&ui), false, 0, NOW).unwrap().status, Status::Working);
         idled = Conversation { idled_by_another: false, step_under_way: true, waiting: true, ..idled };
-        assert_eq!(antigravity_session(&a, &idled, Some(&ui), false, 0, NOW).status, Status::Needs);
+        assert_eq!(antigravity_session(&a, &idled, Some(&ui), false, 0, NOW).unwrap().status, Status::Needs);
         idled.waiting = false;
-        assert_eq!(antigravity_session(&a, &idled, Some(&ui), false, 0, NOW).status, Status::Working);
+        assert_eq!(antigravity_session(&a, &idled, Some(&ui), false, 0, NOW).unwrap().status, Status::Working);
         idled.step_under_way = false;
-        assert_eq!(antigravity_session(&a, &idled, Some(&ui), false, 0, NOW).status, Status::Unread);
+        assert_eq!(antigravity_session(&a, &idled, Some(&ui), false, 0, NOW).unwrap().status, Status::Unread);
         // Its terminal UI's log says it started a turn that no step has ended: it works while the
         // model thinks before its next step. A message typed meanwhile waits in the UI's queue.
         let mut told = idled.clone();
         told.said.prompted = Some(("c2".into(), NOW - 9_000));
-        assert_eq!(antigravity_session(&a, &told, Some(&ui), false, 0, NOW).status, Status::Working);
+        assert_eq!(antigravity_session(&a, &told, Some(&ui), false, 0, NOW).unwrap().status, Status::Working);
         told.said.queued = vec![NOW - 6_000, NOW - 4_000];
-        let s = antigravity_session(&a, &told, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &told, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.queued_at), (Status::Working, Some(NOW - 4_000)));
-        assert_eq!(antigravity_session(&a, &told, None, false, 0, NOW).queued_at, None);
+        assert_eq!(antigravity_session(&a, &told, None, false, 0, NOW).unwrap().queued_at, None);
         // A step ended the turn, or Escape stopped it: what it left is yours to read, even when the
         // summary is an older copy from before your prompt, by when its latest step began.
         told.said.queued.clear();
         told.last_input = Some(NOW - 9_000);
         let ended = Conversation { turn_ended: true, latest_step_at: Some(NOW - 3_000), ..told.clone() };
-        let s = antigravity_session(&a, &ended, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &ended, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.status_since, s.last_activity), (Status::Unread, Some(NOW - 3_000), NOW - 3_000));
-        assert_eq!(antigravity_session(&a, &Conversation { latest_step_at: None, ..ended.clone() }, Some(&ui), false, 0, NOW).status, Status::Idle);
-        assert_eq!(antigravity_session(&a, &ended, Some(&ui), false, NOW - 2_000, NOW).status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &Conversation { latest_step_at: None, ..ended.clone() }, Some(&ui), false, 0, NOW).unwrap().status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &ended, Some(&ui), false, NOW - 2_000, NOW).unwrap().status, Status::Idle);
         told.said.stopped = Some(NOW - 1_000);
         told.latest_step_at = Some(NOW - 3_000);
-        assert_eq!(antigravity_session(&a, &told, Some(&ui), false, 0, NOW).status, Status::Unread);
+        assert_eq!(antigravity_session(&a, &told, Some(&ui), false, 0, NOW).unwrap().status, Status::Unread);
         // A print run has no terminal to show.
         let print = Process { terminal: false, ..ui.clone() };
-        let s = antigravity_session(&a, &c, Some(&print), false, 0, NOW);
+        let s = antigravity_session(&a, &c, Some(&print), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.pid, s.open_target.as_str()), (Status::Working, true, None, "s|antigravity:antigravity:c2|resume"));
         // A print run that goes on with an old conversation leaves its summary as it was until
         // it ends: its record says a turn is under way, and that it's over.
         let mut resumed = Conversation { status: "cascade_run_status_idle".into(), not_fully_idle: false, ..c.clone() };
         resumed.tail.turn_open = true;
-        assert_eq!(antigravity_session(&a, &resumed, Some(&print), false, 0, NOW).status, Status::Working);
+        assert_eq!(antigravity_session(&a, &resumed, Some(&print), false, 0, NOW).unwrap().status, Status::Working);
         resumed.tail.turn_open = false;
-        assert_eq!(antigravity_session(&a, &resumed, Some(&print), false, NOW, NOW).status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &resumed, Some(&print), false, NOW, NOW).unwrap().status, Status::Idle);
         // Its process gone mid-turn (killed, a closed tab), its summary still says running: it
         // isn't, and what it left is yours to read.
-        let s = antigravity_session(&a, &c, None, true, 0, NOW);
+        let s = antigravity_session(&a, &c, None, true, 0, NOW).unwrap();
         assert_eq!((s.status, s.live), (Status::Unread, false));
         // An account with a command of its own resumes with it.
         let own = AccountCfg { command: Some("agy --sandbox".into()), ..a.clone() };
-        assert_eq!(antigravity_session(&own, &c, None, false, 0, NOW).resume_command.as_deref(), Some("agy --sandbox --conversation c2"));
+        assert_eq!(antigravity_session(&own, &c, None, false, 0, NOW).unwrap().resume_command.as_deref(), Some("agy --sandbox --conversation c2"));
     }
 
     #[test]
@@ -269,7 +272,7 @@ mod tests {
         // While the command does something, or before it's been looked at, the session waits on
         // it, since its turn ended.
         for active_at in [Some(NOW - 2 * MIN), None] {
-            let s = antigravity_session(&a, &Conversation { background: Some(build(active_at)), ..c.clone() }, Some(&ui), false, 0, NOW);
+            let s = antigravity_session(&a, &Conversation { background: Some(build(active_at)), ..c.clone() }, Some(&ui), false, 0, NOW).unwrap();
             assert_eq!((s.status, s.excerpt.as_deref(), s.background.as_deref()), (Status::Working, Some("Waiting on `npm test && scripts/land.sh`"), Some("npm test && scripts/land.sh")));
             assert_eq!(s.status_since, Some(ended));
             assert!(s.left_running() && !crate::harness::turn_running(&s), "no turn to stop");
@@ -277,32 +280,30 @@ mod tests {
         // Still for `BACKGROUND_QUIET_MS`, it's left sitting there: the turn's reply is yours to
         // read, and then it's idle, still with the command.
         c.background = Some(build(Some(NOW - BACKGROUND_QUIET_MS)));
-        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref(), s.background.as_deref(), s.live), (Status::Unread, Some("Left running · `npm test && scripts/land.sh`"), Some("npm test && scripts/land.sh"), true));
-        let s = antigravity_session(&a, &c, Some(&ui), false, NOW - MIN, NOW);
+        let s = antigravity_session(&a, &c, Some(&ui), false, NOW - MIN, NOW).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref()), (Status::Idle, Some("Left running · `npm test && scripts/land.sh`")));
         // With its process gone, so is the command.
-        let s = antigravity_session(&a, &c, None, false, NOW - MIN, NOW);
+        let s = antigravity_session(&a, &c, None, false, NOW - MIN, NOW).unwrap();
         assert_eq!((s.status, s.background), (Status::Idle, None));
         // Without one, a step running on with the turn over is working, as it was.
-        let s = antigravity_session(&a, &Conversation { background: None, ..c.clone() }, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &Conversation { background: None, ..c.clone() }, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref(), s.background), (Status::Working, Some("Run command · `npm test && scripts/land.sh`"), None));
     }
 
     #[test]
-    fn a_command_line_conversation_never_prompted_waits_at_its_box() {
+    fn a_command_line_conversation_never_prompted_stays_off_the_board_until_prompted() {
         const HOUR: i64 = 3_600_000;
         let a = acct();
-        let c = Conversation { id: "c5".into(), cli: true, status: "cascade_run_status_idle".into(), ..Default::default() };
+        let c = Conversation { id: "c5".into(), cli: true, title: Some("Meadow scratch".into()), status: "cascade_run_status_idle".into(), ..Default::default() };
         let ui = Process { pid: 41, conversation: Some("c5".into()), terminal: true, logs: Vec::new(), started: Some(NOW - 16 * HOUR) };
-        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW);
-        assert_eq!((s.status, s.live, s.last_activity, s.excerpt.as_deref()), (Status::Idle, true, NOW - 16 * HOUR, None));
-        assert_eq!(antigravity_session(&a, &c, Some(&ui), false, 0, NOW + HOUR).last_activity, NOW - 16 * HOUR);
-        // A prompt goes in, as its log says, before a step or the row has a time: it works, from
-        // then.
+        assert!(antigravity_session(&a, &c, Some(&ui), false, 0, NOW).is_none());
+        // A prompt goes in, as its log says, before a step or the row has a time: it appears and
+        // works from then.
         let mut told = c.clone();
         (told.said.prompted, told.last_input) = (Some(("c5".into(), NOW - 1_000)), Some(NOW - 1_000));
-        let s = antigravity_session(&a, &told, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &told, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.last_activity, s.last_prompt_at), (Status::Working, NOW - 1_000, NOW - 1_000));
     }
 
@@ -316,28 +317,28 @@ mod tests {
 
         // A lost connection: a finished turn, which the engine may carry on, saying what failed.
         c.failed = failed(FailedOn::Connection, "Its request to the API failed: broken pipe");
-        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.connection_lost, s.limit.is_some()), (Status::Unread, Some(ConnectionLost { at: NOW - 1_000, continues: false }), false));
         assert_eq!((s.live, s.excerpt.as_deref()), (true, Some("Its request to the API failed: broken pipe")));
         // The quota: stopped at its limit until it lifts, which waits on you.
         c.failed = failed(FailedOn::Quota { resets_at: Some(NOW + 8_000_000) }, "Individual quota reached.");
-        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.connection_lost.is_some()), (Status::Error, false));
         assert_eq!(s.limit, Some(SessionLimit { at: NOW - 1_000, resets_at: Some(NOW + 8_000_000), ..SessionLimit::default() }));
         assert_eq!(session_headline(&s).0, format!("`antigravity` hit its usage limit · {}", s.title));
         // Anything else is an error until it's seen, in its own words.
         c.failed = failed(FailedOn::Other, "NOT_FOUND (code 404): models/barium-b-agy is not found");
-        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.limit.is_none(), s.excerpt.as_deref()), (Status::Error, true, Some("NOT_FOUND (code 404): models/barium-b-agy is not found")));
-        assert_eq!(antigravity_session(&a, &c, Some(&ui), false, NOW, NOW).status, Status::Idle);
+        assert_eq!(antigravity_session(&a, &c, Some(&ui), false, NOW, NOW).unwrap().status, Status::Idle);
         // Its terminal closed, and another `agy` put back an older copy of its row: the note says
         // when it failed, which you haven't seen.
         let restored = Conversation { last_modified: NOW - 30_000, ..c.clone() };
-        let s = antigravity_session(&a, &restored, None, false, NOW - 20_000, NOW);
+        let s = antigravity_session(&a, &restored, None, false, NOW - 20_000, NOW).unwrap();
         assert_eq!((s.status, s.last_activity), (Status::Error, NOW - 1_000));
         // Sent something since, it works again, and the failure is behind it.
         c.status = "cascade_run_status_running".into();
-        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW);
+        let s = antigravity_session(&a, &c, Some(&ui), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.limit, s.connection_lost), (Status::Working, None, None));
     }
 }

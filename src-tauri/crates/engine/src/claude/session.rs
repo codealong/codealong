@@ -191,6 +191,15 @@ pub fn claude_session(
     let agents = reg.zip(tr).map(|(r, t)| agents_left_running(r, t)).unwrap_or_default();
     // An approval up in the Claude app is what a busy session waits on, however long it's quiet.
     let app_ask = quiet.app_ask.filter(|_| reg.is_some_and(|r| r.status == "busy"));
+    // A session with no recorded turns yet (an idle terminal tab, a startup dialog before the
+    // first prompt, or a metadata-only transcript) stays off the board and out of Your turn until
+    // its first turn starts.
+    let has_turn = tr.is_some_and(TranscriptInfo::has_turns)
+        || app_ask.is_some()
+        || reg.is_some_and(|r| matches!(r.status.as_str(), "busy" | "shell") || r.asks.is_some());
+    if !has_turn {
+        return None;
+    }
     // The registry doesn't refresh while a session is busy; its transcript, status changes and
     // subagent logs do. Stuck mid-turn, it can't go on without you; with its turn over, it isn't
     // mid-turn.
@@ -820,5 +829,27 @@ mod tests {
         let ended = TranscriptInfo { unfinished: None, ..cut };
         let done = claude_session(&a, None, Some(&ended), 0, NOW, &Quiet::default()).unwrap();
         assert_eq!((done.cut_off, done.status), (None, Status::Unread));
+    }
+
+    #[test]
+    fn zero_turn_claude_sessions_stay_off_the_board_and_out_of_your_turn() {
+        let a = acct("claude");
+        let fresh = |status: &str, waiting_for: Option<&str>| RegistryEntry {
+            name: Some("meadow-scratch".into()),
+            waiting_for: waiting_for.map(String::from),
+            ..reg(status, NOW - 10)
+        };
+        // Live idle tab or startup dialog before the first prompt has no turns yet.
+        assert!(claude_session(&a, Some(&fresh("idle", None)), None, 0, NOW, &Quiet::default()).is_none());
+        assert!(claude_session(&a, Some(&fresh("waiting", Some("dialog open"))), None, 0, NOW, &Quiet::default()).is_none());
+        // A metadata-only transcript (no prompts, replies, or tool calls) also stays off.
+        let meta_only = TranscriptInfo { session_id: "empty0001".into(), cwd: "/r/meadow".into(), title: Some("meadow-scratch".into()), last_ts: NOW - 10, ..Default::default() };
+        assert!(claude_session(&a, None, Some(&meta_only), 0, NOW, &Quiet::default()).is_none());
+        assert!(claude_session(&a, Some(&fresh("idle", None)), Some(&meta_only), 0, NOW, &Quiet::default()).is_none());
+        // Once the first turn starts (busy) or a prompt is recorded, it appears on the board.
+        let starting = claude_session(&a, Some(&fresh("busy", None)), None, 0, NOW, &Quiet::default()).unwrap();
+        assert_eq!(starting.status, Status::Working);
+        let prompted = TranscriptInfo { first_prompt: Some("Draft release notes".into()), ..meta_only };
+        assert!(claude_session(&a, None, Some(&prompted), 0, NOW, &Quiet::default()).is_some());
     }
 }

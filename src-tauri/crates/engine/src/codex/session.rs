@@ -58,7 +58,10 @@ fn codex_origin(account: &AccountCfg, th: &ThreadInfo) -> Option<SessionOrigin> 
 /// when that isn't known, and `quit` whether its last turn was stopped as the app quit
 /// (`codex/applog.rs`) rather than by you. `asked` is the approval Codex's hook handed over that
 /// its turn waits on (codex/asks.rs `waiting`): what it would do, and when it asked.
-pub fn codex_session(account: &AccountCfg, th: &ThreadInfo, name: Option<&str>, terminal: Option<u32>, held: Option<bool>, quit: bool, seen_at: i64, now: i64, asked: Option<(String, i64)>) -> Session {
+pub fn codex_session(account: &AccountCfg, th: &ThreadInfo, name: Option<&str>, terminal: Option<u32>, held: Option<bool>, quit: bool, seen_at: i64, now: i64, asked: Option<(String, i64)>) -> Option<Session> {
+    if !th.has_turns() && asked.is_none() {
+        return None;
+    }
     let fresh = now - th.last_ts < CODEX_STALE_MS;
     // The app runs the threads of `~/.codex` only.
     let app_account = account.home_path() == crate::util::home().join(".codex");
@@ -109,7 +112,7 @@ pub fn codex_session(account: &AccountCfg, th: &ThreadInfo, name: Option<&str>, 
         (Surface::Cli, None) => "resume",
     };
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &th.id);
-    board::finalize_session(
+    Some(board::finalize_session(
         Session {
             surface,
             live: (th.turn_open && fresh && cut_off.is_none()) || terminal.is_some(),
@@ -152,7 +155,7 @@ pub fn codex_session(account: &AccountCfg, th: &ThreadInfo, name: Option<&str>, 
         facts,
         &title,
         action,
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -195,32 +198,32 @@ mod tests {
         let question = codealong_peer::api::Question { question: "Which color?".into(), header: None, options: Vec::new(), multi_select: false, form: None };
         let aside = Aside { id: "call_1".into(), at: NOW - 2_000, questions: vec![question] };
         let mut th = ThreadInfo { id: "01a0c4a6".into(), cwd: "/r".into(), last_ts: NOW - 1_000, turn_open: true, turn_started_at: Some(NOW - 5_000), asked_aside: Some(aside), ..Default::default() };
-        let s = codex_session(&a, &th, None, None, None, false, 0, NOW, None);
+        let s = codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref(), s.need()), (Status::Needs, Some("Asks you · Which color?"), Some(Need::Question)));
         th.turn_open = false;
         th.last_complete_at = Some(NOW - 1_000);
-        assert_eq!(codex_session(&a, &th, None, None, None, false, NOW, NOW, None).status, Status::Needs);
+        assert_eq!(codex_session(&a, &th, None, None, None, false, NOW, NOW, None).unwrap().status, Status::Needs);
         th.pending_approval = Some("Run · `yarn install`".into());
-        assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).excerpt.as_deref(), Some("Run · `yarn install`"));
+        assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap().excerpt.as_deref(), Some("Run · `yarn install`"));
     }
 
     #[test]
     fn maps_codex_statuses() {
         let a = acct();
         let mut th = ThreadInfo { id: "01a0c4a6".into(), cwd: "/r".into(), last_ts: NOW - 1_000, turn_open: true, turn_started_at: Some(NOW - 5_000), ..Default::default() };
-        assert_eq!(codex_session(&a, &th, Some("Photo tools"), None, None, false, 0, NOW, None).status, Status::Working);
-        assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).open_target, "s|codex:codex:01a0c4a6|codex");
-        assert!(!codex_session(&a, &th, None, None, None, false, 0, NOW, None).headless);
-        assert!(codex_session(&a, &ThreadInfo { exec: true, ..th.clone() }, None, None, None, false, 0, NOW, None).headless, "a `codex exec` run");
-        assert!(!codex_session(&a, &ThreadInfo { exec: true, ..th.clone() }, None, Some(42), None, false, 0, NOW, None).headless, "resumed in a terminal");
+        assert_eq!(codex_session(&a, &th, Some("Photo tools"), None, None, false, 0, NOW, None).unwrap().status, Status::Working);
+        assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap().open_target, "s|codex:codex:01a0c4a6|codex");
+        assert!(!codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap().headless);
+        assert!(codex_session(&a, &ThreadInfo { exec: true, ..th.clone() }, None, None, None, false, 0, NOW, None).unwrap().headless, "a `codex exec` run");
+        assert!(!codex_session(&a, &ThreadInfo { exec: true, ..th.clone() }, None, Some(42), None, false, 0, NOW, None).unwrap().headless, "resumed in a terminal");
         th.last_ts = NOW - CODEX_STALE_MS - 1;
-        assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).status, Status::Idle);
+        assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap().status, Status::Idle);
         th.turn_open = false;
         th.last_complete_at = Some(NOW - 1_000);
-        assert_eq!(codex_session(&a, &th, None, None, None, false, NOW - 2_000, NOW, None).status, Status::Unread);
-        assert_eq!(codex_session(&a, &th, None, None, None, false, NOW, NOW, None).status, Status::Idle);
+        assert_eq!(codex_session(&a, &th, None, None, None, false, NOW - 2_000, NOW, None).unwrap().status, Status::Unread);
+        assert_eq!(codex_session(&a, &th, None, None, None, false, NOW, NOW, None).unwrap().status, Status::Idle);
         th.pending_approval = Some("Run · `yarn install`".into());
-        let asks = codex_session(&a, &th, None, None, None, false, 0, NOW, None);
+        let asks = codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap();
         // It waits from its request, not from the turn before it.
         assert_eq!((asks.status, asks.status_since), (Status::Needs, Some(th.last_ts)));
         // A computer-use call that hasn't answered in a minute is waiting for approval.
@@ -228,13 +231,13 @@ mod tests {
         th.turn_open = true;
         th.last_ts = NOW - 30_000;
         th.pending_calls = vec![PendingCall { call_id: "c".into(), at: NOW - 30_000, what: "Inspect the Dock".into(), limit_ms: 60_000, input: String::new() }];
-        assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).status, Status::Working);
+        assert_eq!(codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap().status, Status::Working);
         th.pending_calls[0].at = NOW - 61_000;
-        let waiting = codex_session(&a, &th, None, None, None, false, 0, NOW, None);
+        let waiting = codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap();
         assert_eq!((waiting.status, waiting.status_since), (Status::Needs, Some(NOW - 61_000)));
         assert_eq!(waiting.excerpt.as_deref(), Some("Waiting for approval? · Inspect the Dock"));
         // One Codex's hook handed over waits from the moment it asked, and says so for sure.
-        let asked = codex_session(&a, &th, None, None, None, false, 0, NOW, Some(("`touch ~/.northwind`".into(), NOW - 2_000)));
+        let asked = codex_session(&a, &th, None, None, None, false, 0, NOW, Some(("`touch ~/.northwind`".into(), NOW - 2_000))).unwrap();
         assert_eq!((asked.status, asked.status_since), (Status::Needs, Some(NOW - 2_000)));
         assert_eq!(asked.excerpt.as_deref(), Some("Waiting for approval · `touch ~/.northwind`"));
     }
@@ -254,20 +257,20 @@ mod tests {
             pending_calls: vec![PendingCall { call_id: "c".into(), at: NOW - 30_000, what: "Run · `sleep 120`".into(), limit_ms: 1_000, input: String::new() }],
             ..Default::default()
         };
-        let cut = codex_session(&a, &th, None, None, Some(false), false, 0, NOW, None);
+        let cut = codex_session(&a, &th, None, None, Some(false), false, 0, NOW, None).unwrap();
         assert_eq!((cut.cut_off, cut.status, cut.live, cut.status_since), (Some(NOW - 30_000), Status::Error, false, Some(NOW - 30_000)));
         // What it was on, and no guess that it waits for an approval.
         assert_eq!(cut.excerpt.as_deref(), Some("Run the slow test"));
         // Seen since: it stays cut off, as news no longer.
-        let seen = codex_session(&a, &th, None, None, Some(false), false, NOW, NOW, None);
+        let seen = codex_session(&a, &th, None, None, Some(false), false, NOW, NOW, None).unwrap();
         assert_eq!((seen.cut_off, seen.status), (Some(NOW - 30_000), Status::Idle));
         // Held open, in a terminal, or not known: it may still be going.
         for (terminal, held) in [(None, Some(true)), (Some(42), Some(false)), (None, None)] {
-            assert_eq!(codex_session(&a, &th, None, terminal, held, false, 0, NOW, None).cut_off, None, "{terminal:?} {held:?}");
+            assert_eq!(codex_session(&a, &th, None, terminal, held, false, 0, NOW, None).unwrap().cut_off, None, "{terminal:?} {held:?}");
         }
         // A turn that ended isn't cut off, held or not.
         let ended = ThreadInfo { turn_open: false, pending_calls: Vec::new(), ..th };
-        assert_eq!(codex_session(&a, &ended, None, None, Some(false), false, 0, NOW, None).cut_off, None);
+        assert_eq!(codex_session(&a, &ended, None, None, Some(false), false, 0, NOW, None).unwrap().cut_off, None);
     }
 
     #[test]
@@ -285,22 +288,22 @@ mod tests {
             last_agent_message: Some("The export runs now.".into()),
             ..Default::default()
         };
-        let cut = codex_session(&a, &th, None, None, Some(true), true, NOW - 500_000, NOW, None);
+        let cut = codex_session(&a, &th, None, None, Some(true), true, NOW - 500_000, NOW, None).unwrap();
         assert_eq!((cut.cut_off, cut.status, cut.live, cut.status_since), (Some(NOW - 400_000), Status::Error, false, Some(NOW - 400_000)));
         assert_eq!(session_headline(&cut), ("`codex` was cut off · Export the kestrel report".to_string(), Some("Export the kestrel report".to_string())));
         // Seen since it was stopped, though the app wrote to it after: news no longer.
-        assert_eq!(codex_session(&a, &th, None, None, Some(true), true, NOW - 200_000, NOW, None).status, Status::Idle);
+        assert_eq!(codex_session(&a, &th, None, None, Some(true), true, NOW - 200_000, NOW, None).unwrap().status, Status::Idle);
         // Stopped by you, its turn just ended.
-        let stopped = codex_session(&a, &th, None, None, Some(true), false, NOW - 500_000, NOW, None);
+        let stopped = codex_session(&a, &th, None, None, Some(true), false, NOW - 500_000, NOW, None).unwrap();
         assert_eq!((stopped.cut_off, stopped.status), (None, Status::Unread));
         // Another account's, which the app doesn't run, or one a terminal UI has open: stopped
         // there as the app happened to quit.
         let other = AccountCfg { name: "codex2".into(), home: "~/.codex2".into(), command: Some("CODEX_HOME=~/.codex2 codex".into()), ..a.clone() };
-        assert_eq!(codex_session(&other, &th, None, None, Some(true), true, NOW - 500_000, NOW, None).status, Status::Unread);
-        assert_eq!(codex_session(&a, &th, None, Some(42), Some(true), true, NOW - 500_000, NOW, None).cut_off, None);
+        assert_eq!(codex_session(&other, &th, None, None, Some(true), true, NOW - 500_000, NOW, None).unwrap().status, Status::Unread);
+        assert_eq!(codex_session(&a, &th, None, Some(42), Some(true), true, NOW - 500_000, NOW, None).unwrap().cut_off, None);
         // A turn started since is the thread's news.
         let again = ThreadInfo { turn_open: true, interrupted_at: None, last_ts: NOW - 1_000, ..th };
-        assert_eq!(codex_session(&a, &again, None, None, Some(true), true, 0, NOW, None).cut_off, None);
+        assert_eq!(codex_session(&a, &again, None, None, Some(true), true, 0, NOW, None).unwrap().cut_off, None);
     }
 
     #[test]
@@ -314,27 +317,36 @@ mod tests {
             last_user_message: Some("On your PR #7: ken approved it.".into()),
             ..Default::default()
         };
-        let s = codex_session(&a, &th, None, None, None, false, 0, NOW, None);
+        let s = codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap();
         assert_eq!((s.title.as_str(), s.first_prompt.as_deref(), s.last_prompt.as_deref()), ("Tidy the photo uploader", Some("Tidy the photo uploader"), Some("On your PR #7: ken approved it.")));
-        assert_eq!(codex_session(&a, &th, Some("Photo uploader"), None, None, false, 0, NOW, None).title, "Photo uploader");
+        assert_eq!(codex_session(&a, &th, Some("Photo uploader"), None, None, false, 0, NOW, None).unwrap().title, "Photo uploader");
         // Its first not known (too far from its start), its latest.
         let far = ThreadInfo { first_prompt: None, first_prompt_unread: true, ..th };
-        assert_eq!(codex_session(&a, &far, None, None, None, false, 0, NOW, None).title, "On your PR #7: ken approved it.");
+        assert_eq!(codex_session(&a, &far, None, None, None, false, 0, NOW, None).unwrap().title, "On your PR #7: ken approved it.");
     }
 
     #[test]
     fn a_codex_cli_thread_opens_in_its_terminal() {
         let a = AccountCfg { name: "codex2".into(), harness: "codex".into(), home: "~/.codex2".into(), command: Some("CODEX_HOME=~/.codex2 codex".into()), start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        let th = ThreadInfo { id: "01a0e375".into(), cwd: "/r".into(), last_ts: NOW - 1_000, cli: true, ..Default::default() };
-        let open = codex_session(&a, &th, None, Some(42), None, false, 0, NOW, None);
+        let th = ThreadInfo { id: "01a0e375".into(), cwd: "/r".into(), last_ts: NOW - 1_000, cli: true, first_prompt: Some("Check lint".into()), ..Default::default() };
+        let open = codex_session(&a, &th, None, Some(42), None, false, 0, NOW, None).unwrap();
         assert_eq!((open.surface, open.live, open.pid, open.open_target.as_str()), (Surface::Cli, true, Some(42), "s|codex:codex2:01a0e375|focus"));
-        let closed = codex_session(&a, &th, None, None, None, false, 0, NOW, None);
+        let closed = codex_session(&a, &th, None, None, None, false, 0, NOW, None).unwrap();
         assert_eq!((closed.surface, closed.live, closed.open_target.as_str()), (Surface::Cli, false, "s|codex:codex2:01a0e375|resume"));
         assert_eq!(closed.resume_command.as_deref(), Some("CODEX_HOME=~/.codex2 codex resume 01a0e375"));
         assert!(!closed.app_account, "the Codex app runs ~/.codex only");
         // An app thread resumed in a terminal shows there while it's open.
         let app = ThreadInfo { cli: false, ..th };
-        assert_eq!(codex_session(&a, &app, None, Some(7), None, false, 0, NOW, None).surface, Surface::Cli);
-        assert_eq!(codex_session(&a, &app, None, None, None, false, 0, NOW, None).surface, Surface::App);
+        assert_eq!(codex_session(&a, &app, None, Some(7), None, false, 0, NOW, None).unwrap().surface, Surface::Cli);
+        assert_eq!(codex_session(&a, &app, None, None, None, false, 0, NOW, None).unwrap().surface, Surface::App);
+    }
+
+    #[test]
+    fn zero_turn_codex_threads_stay_off_the_board() {
+        let a = acct();
+        let empty = ThreadInfo { id: "01a0empty".into(), cwd: "/r/meadow".into(), started_at: Some(NOW - 5_000), last_ts: NOW - 5_000, cli: true, ..Default::default() };
+        assert!(codex_session(&a, &empty, Some("Meadow scratch"), Some(42), Some(true), false, 0, NOW, None).is_none());
+        let started = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - 1_000), ..empty };
+        assert_eq!(codex_session(&a, &started, Some("Meadow scratch"), Some(42), Some(true), false, 0, NOW, None).unwrap().status, Status::Working);
     }
 }

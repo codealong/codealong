@@ -512,7 +512,8 @@ impl Reader {
                 continue;
             }
             let cached_turns = self.live_turns.remove(&key);
-            if !row.ephemeral || row.archived_at.is_some() || row.updated_at < since || kept.iter().any(|k| k.row.id == row.id) {
+            let has_turns = row.has_turns() || cached_turns.as_ref().is_some_and(|t| !t.is_empty());
+            if !row.ephemeral || !has_turns || row.archived_at.is_some() || row.updated_at < since || kept.iter().any(|k| k.row.id == row.id) {
                 continue;
             }
             row.status = "idle".to_string();
@@ -631,11 +632,11 @@ impl crate::harness::Reader for Reader {
             .map(|r| &r.row);
         live.iter()
             .chain(kept)
-            .map(|r| {
+            .filter_map(|r| {
                 let key = Session::key_for(Harness::Aside, &account.name, &r.id);
-                let mut s = session::aside_session(account, r, self.daemon_alive, look.seen.seen_at(&key), look.now);
+                let mut s = session::aside_session(account, r, self.daemon_alive, look.seen.seen_at(&key), look.now)?;
                 s.archived |= look.archived_only_here(&key, s.last_activity);
-                s
+                Some(s)
             })
             .collect()
     }
@@ -806,6 +807,62 @@ mod tests {
         let expired = purged_at + EPHEMERAL_KEEP_MS;
         assert!(crate::harness::Reader::tick(&mut reader, std::slice::from_ref(&acct), &look(expired)).dirty);
         assert!(crate::harness::Reader::sessions(&reader, &acct, &look(expired)).is_empty());
+    }
+
+    #[test]
+    fn purged_zero_turn_ephemeral_aside_session_is_not_retained_or_unread() {
+        let dir = crate::fixtures::scratch("aside-ephemeral-empty");
+        let conn = rusqlite::Connection::open(dir.join("state.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, workspace_path TEXT);
+             CREATE TABLE sessions (
+                id TEXT PRIMARY KEY, project_id TEXT, parent_id TEXT, branched_from TEXT,
+                title TEXT, trigger TEXT, status TEXT, model TEXT, permission_mode TEXT,
+                context_window TEXT, queued_messages TEXT, cwd TEXT, suspension TEXT,
+                tool_state TEXT, active_tab_target_id TEXT, browser_binding TEXT,
+                incognito INTEGER DEFAULT 0, ephemeral INTEGER DEFAULT 0,
+                read_at INTEGER, archived_at INTEGER, created_at INTEGER, updated_at INTEGER
+             );
+             CREATE TABLE session_turns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, user_message TEXT,
+                final_assistant_message TEXT, started_at INTEGER, finished_at INTEGER,
+                aborted_at INTEGER, abort_reason TEXT
+             );
+             CREATE TABLE session_tabs (id TEXT PRIMARY KEY, session_id TEXT, target_id TEXT, url TEXT, updated_at INTEGER);
+             INSERT INTO sessions VALUES (
+                'emptyrepl0000001', NULL, NULL, NULL, 'Quick REPL', '{\"type\":\"user\",\"source\":\"cli\"}', 'idle',
+                '{}', 'guard', '{}', '[]', '/Users/me/.aside/u/0', NULL, '{}', NULL, NULL,
+                0, 1, NULL, NULL, 1796086590, 1796086592
+             );",
+        )
+        .unwrap();
+
+        let acct = AccountCfg {
+            name: "aside".into(),
+            harness: "aside".into(),
+            home: dir.to_string_lossy().into_owned(),
+            command: Some("aside".into()),
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let seen = crate::state::SeenState::default();
+        let now = 1_796_086_600_000_i64;
+        let look = |t: i64| Look { seen: &seen, since: now - 3_600_000, now: t, ps: crate::procs::Listing::default() };
+
+        let mut reader = Reader::new();
+        crate::harness::Reader::scan(&mut reader, std::slice::from_ref(&acct), &look(now));
+        assert!(crate::harness::Reader::sessions(&reader, &acct, &look(now)).is_empty());
+
+        conn.execute("DELETE FROM sessions WHERE id = 'emptyrepl0000001'", []).unwrap();
+        drop(conn);
+
+        reader.reread(&acct, &look(now + 2_000));
+        assert!(crate::harness::Reader::sessions(&reader, &acct, &look(now + 3_000)).is_empty());
     }
 
     #[test]
