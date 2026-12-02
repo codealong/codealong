@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use super::{key_of, queue, state, Claim, Hosted};
+use super::{key_of, queue, state, Claim, HeldPrompt, Hosted};
 use crate::config;
 use crate::model::{Harness, QueuedMessage};
 use crate::store;
@@ -33,7 +33,7 @@ pub(super) struct Remembered {
     pub(super) tracks_pause: bool,
     /// Prompts queued behind a running turn, kept across crashes so they aren't lost (`note_queue`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) queue: Vec<QueuedMessage>,
+    pub(super) queue: Vec<HeldPrompt>,
     /// Unsent user prompts returned to the reply box after a stop or error (`note_queue`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) returned: Vec<QueuedMessage>,
@@ -273,7 +273,7 @@ pub(super) fn note_queue(key: &str) {
     let _ = try_note_queue(key);
 }
 
-fn note_queue_in(path: &Path, key: &str, queue: &[QueuedMessage], returned: &[QueuedMessage]) -> Result<()> {
+fn note_queue_in(path: &Path, key: &str, queue: &[HeldPrompt], returned: &[QueuedMessage]) -> Result<()> {
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
         let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) else {
             return false;
@@ -344,7 +344,7 @@ mod tests {
         let key = key_of(Harness::Antigravity, "antigravity", "s-q");
         remember_in(&path, Remembered::new(Harness::Antigravity, "antigravity".into(), "s-q".into(), "/w".into())).unwrap();
 
-        let q1 = QueuedMessage { id: "acp-q-1".into(), at: 100, text: "Follow up".into() };
+        let q1 = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "Follow up".into(), author: Some(queue::QueueAuthor::User) };
         let r1 = QueuedMessage { id: "acp-q-0".into(), at: 50, text: "Earlier".into() };
         state().sessions.insert(
             key.clone(),
@@ -366,7 +366,7 @@ mod tests {
         // Without an active turn, leftover user queued prompts move into `returned`.
         let hosted_idle = saved[0].clone().into_hosted(2000);
         assert!(hosted_idle.queue.is_empty());
-        assert_eq!(hosted_idle.returned, vec![r1, q1]);
+        assert_eq!(hosted_idle.returned, vec![r1, q1.into_wire()]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
