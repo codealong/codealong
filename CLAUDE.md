@@ -295,8 +295,9 @@ outside `os/`, a file's length), in their plain form: its lists only go down.
   - bumps `feed::READS` when another device shows it, so a kept copy without it is sent again.
 
   The windows' wire types, IPC command manifests and harness capabilities are generated directly
-  from Rust by `wiretypes.rs` (`ts-rs`, writing `src/wire/{types,commands,harness}.ts`,
-  re-exported by `src/types.ts` and `src/harness.ts`). A new message goes only to peers that say
+  from Rust by `wiretypes.rs` (`ts-rs`, writing `src/wire/{types,commands,harness}.ts`: `types.ts`
+  is re-exported by `src/types.ts`, `commands.ts` is imported by `src/api/`, and `harness.ts` feeds
+  `src/harness.ts`). A new message goes only to peers that say
   they know it: the iPhone app builds on `codealong-peer` at a pinned commit and talks to Macs
   of other builds.
 - Other Macs' worktrees never go into the board, which is what the engine acts on and sends
@@ -314,8 +315,9 @@ outside `os/`, a file's length), in their plain form: its lists only go down.
   `App.tsx`. The quick panel's words are pure functions in `start.ts`, `route.ts` and
   `quick.ts`, with tests that pin them.
 - The engine's subsystems are structs of their own with `on_*` methods, as `GhPoll`
-  (`ghpoll.rs`) is, with rules tested on made-up clocks; server automations implement
-  `Automation` under `serve.rs`'s panic-isolated `Supervisor`. Work the engine waits on from
+  (`ghpoll.rs`) is, with rules tested on made-up clocks; board-driven automations implement
+  `automate::Automation` under `automate::Supervisor` (run by `serve.rs` alongside clock-driven
+  loops). Work the engine waits on from
   another thread goes through `throttle::background`, so its flag comes off however the work ends.
 - What Codealong does to a session or a worktree, or asks of a device, is a request in
   `crates/engine/src/actions.rs` (`REQUESTS`, handlers under `actions/`), and who may ask for it

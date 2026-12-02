@@ -118,7 +118,8 @@ lists, a subject each). Adding one:
    engine's thread; none of them runs a program, as the engine's thread would wait for it:
    processes come in `Look::ps`, open files from `procs::open_files`), `archives_changed`, and
    `sessions`, put together in `<harness>/session.rs` using `board::StatusFacts`,
-   `board::resolve_status`, and `board::finalize_session` for its status rules, with
+   `board::resolve_status`, and `board::finalize_session` for its status rules (setting status,
+   normalized title, and `open_target`), with
    where each came from (`Session::origin`: what it's a fork of, or which session started it)
    when its records say; `cwds` (the folders sessions ran in, for their lanes) and `logs` (records that are files
    of lines, searched for a session's worktrees and PRs). Plan usage that comes with the
@@ -136,7 +137,8 @@ lists, a subject each). Adding one:
    `src/lanes.ts`; and the UI bits that aren't in `HARNESS_CAPS` (`HARNESS_WORD`, `HARNESS_APP`,
    `ACCOUNT_HARNESSES`, `MOVES_ACCOUNTS`, `MOVES_FOLDERS`, `FRESH_SIDES`, `EDITS`,
    `TAKES_BETWEEN_STEPS`, `NAME_KEPT`, `renames`, and `draws` in `src/harness.ts` are all derived
-   from `src/wire/harness.ts` via `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`): any
+   from `src/wire/harness.ts` via `CODEALONG_WRITE_FIXTURES=1 cargo test --lib wiretypes`, with
+   expectations pinned in `src/harness.test.ts`): any
    special held-message tooltips (`SENDS_HELD_NOW`, `TAKES_ALL_OUT`) in `src/harness.ts`, which
    sessions take `/fork` and `/side` in `src/slash.ts`, a new account's defaults and help in
    `src/ui/AccountsSection.tsx`, and the reply box's words in `src/ui/SessionReply.tsx`.
