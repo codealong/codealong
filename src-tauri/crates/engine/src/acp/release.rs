@@ -249,6 +249,9 @@ fn check_releasable(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
     if h.deleting {
         bail!("It's being archived.");
     }
+    if h.loading > 0 {
+        bail!("It's being picked up in Codealong: wait a moment.");
+    }
     if h.running || !h.permissions.is_empty() {
         bail!("It's taking a turn in Codealong: stop it first.");
     }
@@ -644,5 +647,20 @@ mod tests {
         st.agents.remove(acct);
         drop(st);
         drop(ag);
+    }
+
+    #[test]
+    fn release_refuses_session_while_pickup_is_loading() {
+        let key = key_of(Harness::Claude, "test-release-loading", "s1");
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: "test-release-loading".into(), id: "s1".into(), cwd: "/w".into(), loaded: false, held: false, loading: 1, running: false, ..Default::default() },
+        );
+        let err = can_release(&key, Harness::Claude).unwrap_err().to_string();
+        assert!(err.contains("being picked up"), "{err}");
+        let err = release(&key, Harness::Claude).unwrap_err().to_string();
+        assert!(err.contains("being picked up"), "{err}");
+        assert!(state().sessions.contains_key(&key), "loading session must remain in hosted map");
+        state().sessions.remove(&key);
     }
 }
