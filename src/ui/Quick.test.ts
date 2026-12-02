@@ -709,6 +709,95 @@ describe.each(PLATFORMS)('the quick panel’s keys in its box, as %s presses the
     expect(await key('Tab')).toEqual([true, [HIDE, answer(WREN)]]);
   });
 
+  it('resolves checkout isolation per suggested repo through useQuickRouting when only the runner-up isolates', async () => {
+    setPlatform(platform);
+    const APP_WT = '/r/northwind/app-wt';
+    const SITE_WT = '/r/atlas/site-wt';
+    const twoRepoBoard = board({
+      decisions: { default: 'jev', quick_panel: true, sessions: false, todos: false, pull_requests: false, prompts: false },
+      projects: [
+        { name: 'Northwind', lanes: 2, repos: [{ name: 'app', lanes: 2, folder: false }] },
+        { name: 'Atlas', lanes: 2, repos: [{ name: 'site', lanes: 2, folder: false }] },
+      ],
+      lanes: [
+        fx.lane({ id: APP, path: APP, project: 'Northwind', repo: 'app', repoSlug: 'northwind/app', origin: 'main', reuse: 'open', sessions: [fx.session({ key: KESTREL, title: 'Kestrel', status: 'working', live: true, pid: 4242 })] }),
+        fx.lane({ id: APP_WT, path: APP_WT, project: 'Northwind', repo: 'app', repoSlug: 'northwind/app', origin: 'script', reuse: 'free', sessions: [] }),
+        fx.lane({ id: SITE, path: SITE, project: 'Atlas', repo: 'site', repoSlug: 'atlas/site', origin: 'main', reuse: 'open', sessions: [fx.session({ key: CEDAR, title: 'Cedar', status: 'working', live: true, pid: 4243 })] }),
+        fx.lane({ id: SITE_WT, path: SITE_WT, project: 'Atlas', repo: 'site', repoSlug: 'atlas/site', origin: 'script', reuse: 'free', sessions: [] }),
+      ],
+      todos: [],
+      prs: [],
+    });
+    const options: StartOptions = {
+      accounts: [
+        fx.startAccount({ name: 'personal', places: [{ place: 'terminal', label: 'Terminal' }], chosen: 'terminal' }),
+        fx.startAccount({ name: 'work', places: [{ place: 'claude-app', label: 'Claude app', isolatesIn: [APP, SITE] }], chosen: 'claude-app' }),
+      ],
+      groups: [
+        { name: 'personal-group', strategy: 'usage', members: [{ account: 'personal' }] },
+        { name: 'work-group', strategy: 'usage', members: [{ account: 'work' }] },
+      ],
+      codexProjects: [],
+      claudeModels: [],
+    };
+    const routeAnswer = {
+      action: 'start',
+      actions: [['start', 0.95]],
+      sessions: [],
+      noSession: 1,
+      lanes: [
+        { id: APP, p: 0.6 },
+        { id: SITE, p: 0.4 },
+      ],
+      repos: [
+        { id: 'Northwind/app', p: 0.6 },
+        { id: 'Atlas/site', p: 0.4 },
+      ],
+      ownWorktree: 0,
+      ownWorktreeAsked: 0,
+      habit: { new: 0, of: 0 },
+      duplicate: null,
+      projectAgents: {
+        Northwind: [{ account: 'personal-group', model: null, p: 0.9 }],
+        Atlas: [{ account: 'work-group', model: null, p: 0.9 }],
+      },
+      model: 'jev',
+      ms: 5,
+      inputTokens: 1,
+    };
+    const openRouted = async () => {
+      await panel({ open: { project: 'All projects' }, board: twoRepoBoard, options });
+      engine.answer('route_quick', routeAnswer);
+      await write(PROMPT);
+      await pause(500);
+      await settle();
+      told = engine.calls.length;
+    };
+    await openRouted();
+    // Top suggestion (Northwind/app on non-isolating `personal`) starts in its free worktree
+    // APP_WT (folded into compose as the leading start); runner-up (Atlas/site on isolating `work`)
+    // must start in its main checkout SITE rather than SITE_WT.
+    expect(rows()).toContain(`start:${SITE}`);
+    expect(rows()).not.toContain(`start:${SITE_WT}`);
+    expect(await key('Enter')).toEqual([
+      true,
+      [HIDE, `start_from_quick ${JSON.stringify({ spec: { laneId: APP_WT, account: 'personal', place: 'terminal', prompt: PROMPT, model: null, effort: null, worktree: false, todos: [] } })}`],
+    ]);
+    await openRouted();
+    const runnerIdx = rows().indexOf(`start:${SITE}`);
+    expect(runnerIdx).toBeGreaterThanOrEqual(0);
+    // Select the runner-up row and press Enter to verify it launches in SITE on `work` (claude-app).
+    const startIdx = rows().indexOf(selected() ?? undefined);
+    for (let i = startIdx; i !== runnerIdx; i += startIdx < runnerIdx ? 1 : -1) {
+      await key(startIdx < runnerIdx ? 'Down' : 'Up');
+    }
+    expect(selected()).toBe(`start:${SITE}`);
+    expect(await key('Enter')).toEqual([
+      true,
+      [HIDE, `start_from_quick ${JSON.stringify({ spec: { laneId: SITE, account: 'work', place: 'claude-app', prompt: PROMPT, model: null, effort: null, worktree: false, todos: [] } })}`],
+    ]);
+  });
+
   it('set to listen, starts listening with ⏎ or ⌘⏎, makes a new line with ⇧⏎ and has no list to move through', async () => {
     setPlatform(platform);
     // With no chats on the board, its session starts where a new one would: in the app.
