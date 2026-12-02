@@ -694,9 +694,9 @@ fn build_supervisor(continuer: Arc<Mutex<reconnect::Continuer>>, reviewer: Arc<M
     supervisor.add(RerequestAutomation(Arc::new(Mutex::new(rerequest::Rerequester::default()))));
     supervisor.add(HelpersAutomation(Arc::new(Mutex::new(helpers::Reporter::new()))));
     supervisor.add(AutoreviewAutomation(reviewer));
-    supervisor.add(AgentDoneAutomation);
-    supervisor.add(AgentMoveAutomation);
-    supervisor.add(OutboxAutomation);
+    supervisor.add(AgentDoneAutomation(None));
+    supervisor.add(AgentMoveAutomation(None));
+    supervisor.add(OutboxAutomation(None));
     supervisor
 }
 
@@ -710,21 +710,21 @@ fn dispatch_supervisor(supervisor: &Mutex<automate::Supervisor>, engine: &Handle
     match supervisor.lock() {
         Ok(mut sup) => sup.on_board(engine, board),
         Err(_) => {
-            engine.went(
-                engine::Trouble::Engine,
-                Err("Background automations stopped after an internal error. Quitting Codealong and its server starts them afresh.".into()),
+            engine.automation_fault(
+                "supervisor",
+                Some("Background automations stopped after an internal error. Quitting Codealong and its server starts them afresh.".into()),
             );
         }
     }
 }
 
-fn lock_wake<'a, T>(mutex: &'a Mutex<T>, name: &'static str, trouble: engine::Trouble, engine: &Handle) -> Option<std::sync::MutexGuard<'a, T>> {
+fn lock_wake<'a, T>(mutex: &'a Mutex<T>, name: &'static str, engine: &Handle) -> Option<std::sync::MutexGuard<'a, T>> {
     match lock_automation(mutex, name) {
         Ok(guard) => Some(guard),
         Err(why) => {
             use std::io::Write;
             let _ = writeln!(std::io::stderr(), "Automation '{name}' wake loop aborted: {why}");
-            engine.went(trouble, Err(why));
+            engine.automation_fault(name, Some(why));
             None
         }
     }
@@ -734,9 +734,6 @@ struct LimitsAutomation(limits::Mover);
 impl automate::Automation for LimitsAutomation {
     fn name(&self) -> &'static str {
         "limits"
-    }
-    fn trouble(&self) -> engine::Trouble {
-        engine::Trouble::Limits
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         for (key, to) in self.0.due(board, board.generated_at) {
@@ -752,9 +749,6 @@ impl automate::Automation for NudgesAutomation {
     fn name(&self) -> &'static str {
         "nudges"
     }
-    fn trouble(&self) -> engine::Trouble {
-        engine::Trouble::Nudges
-    }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let (due, wake) = {
             let mut n = lock_automation(&self.0, self.name())?;
@@ -768,7 +762,7 @@ impl automate::Automation for NudgesAutomation {
             let (engine, nudger) = (engine.clone(), self.0.clone());
             automate::spawn_wake_loop("codealong-nudges-wake", at, move |at| {
                 let board = engine.board();
-                let (due, next) = lock_wake(&nudger, "nudges", engine::Trouble::Nudges, &engine)?.woke(at, &board, util::now_ms());
+                let (due, next) = lock_wake(&nudger, "nudges", &engine)?.woke(at, &board, util::now_ms());
                 if !due.is_empty() {
                     let (engine, nudger) = (engine.clone(), nudger.clone());
                     automate::spawn_worker("codealong-nudges", move || nudges::send_now(&engine, &nudger, due));
@@ -784,9 +778,6 @@ struct ReconnectAutomation(Arc<Mutex<reconnect::Continuer>>);
 impl automate::Automation for ReconnectAutomation {
     fn name(&self) -> &'static str {
         "reconnect"
-    }
-    fn trouble(&self) -> engine::Trouble {
-        engine::Trouble::Reconnect
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
@@ -804,9 +795,6 @@ impl automate::Automation for RerequestAutomation {
     fn name(&self) -> &'static str {
         "rerequest"
     }
-    fn trouble(&self) -> engine::Trouble {
-        engine::Trouble::Rerequests
-    }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let Ok(cfg) = config::current() else { return Ok(()) };
         let due = lock_automation(&self.0, self.name())?.due(board, &cfg.pull_requests, board.generated_at);
@@ -823,9 +811,6 @@ impl automate::Automation for HelpersAutomation {
     fn name(&self) -> &'static str {
         "helpers"
     }
-    fn trouble(&self) -> engine::Trouble {
-        engine::Trouble::Helpers
-    }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let starts = origins::current();
         let (due, wake) = {
@@ -840,7 +825,7 @@ impl automate::Automation for HelpersAutomation {
             let (engine, reporter) = (engine.clone(), self.0.clone());
             automate::spawn_wake_loop("codealong-helpers-wake", at, move |at| {
                 let board = engine.board();
-                let (due, next) = lock_wake(&reporter, "helpers", engine::Trouble::Helpers, &engine)?.woke(at, &origins::current(), &board, util::now_ms());
+                let (due, next) = lock_wake(&reporter, "helpers", &engine)?.woke(at, &origins::current(), &board, util::now_ms());
                 if !due.is_empty() {
                     let (engine, reporter) = (engine.clone(), reporter.clone());
                     automate::spawn_worker("codealong-helpers", move || helpers::send_now(&engine, &reporter, due));
@@ -867,42 +852,42 @@ impl automate::Automation for AutoreviewAutomation {
     }
 }
 
-struct AgentDoneAutomation;
+struct AgentDoneAutomation(Option<Arc<Mutex<agentdone::Waiting>>>);
 impl automate::Automation for AgentDoneAutomation {
     fn name(&self) -> &'static str {
         "agentdone"
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
-        agentdone::end_due(engine, board, board.generated_at);
-        Ok(())
+        match &self.0 {
+            Some(state) => agentdone::end_due_on(state, engine, board, board.generated_at),
+            None => agentdone::end_due(engine, board, board.generated_at),
+        }
     }
 }
 
-struct AgentMoveAutomation;
+struct AgentMoveAutomation(Option<Arc<Mutex<agentmove::Queue>>>);
 impl automate::Automation for AgentMoveAutomation {
     fn name(&self) -> &'static str {
         "agentmove"
     }
-    fn trouble(&self) -> engine::Trouble {
-        engine::Trouble::AgentMove
-    }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
-        agentmove::tick(engine, board, board.generated_at);
-        Ok(())
+        match &self.0 {
+            Some(state) => agentmove::tick_on(state, engine, board, board.generated_at),
+            None => agentmove::tick(engine, board, board.generated_at),
+        }
     }
 }
 
-struct OutboxAutomation;
+struct OutboxAutomation(Option<Arc<Mutex<outbox::Outbox>>>);
 impl automate::Automation for OutboxAutomation {
     fn name(&self) -> &'static str {
         "outbox"
     }
-    fn trouble(&self) -> engine::Trouble {
-        engine::Trouble::HeldMessages
-    }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
-        outbox::send_due(engine, board, util::now_ms());
-        Ok(())
+        match &self.0 {
+            Some(state) => outbox::send_due_on(state, engine, board, util::now_ms()),
+            None => outbox::send_due(engine, board, util::now_ms()),
+        }
     }
 }
 
@@ -1020,11 +1005,45 @@ mod tests {
         let (handle, mut next_board) = engine::Handle::for_tests_engine();
         supervisor.on_board(&handle, &crate::model::Board::default());
         let b1 = next_board();
-        let notice = b1.notices.iter().find(|n| n.key == "nudges").expect("poisoned nudges surfaces board notice");
+        let notice = b1.notices.iter().find(|n| n.key == "automation-nudges").expect("poisoned nudges surfaces board notice");
         assert!(notice.text.contains("nudges"), "{}", notice.text);
         supervisor.on_board(&handle, &crate::model::Board { rev: 2, ..Default::default() });
         let b2 = next_board();
-        assert!(b2.notices.iter().any(|n| n.key == "nudges"), "{:?}", b2.notices);
+        assert!(b2.notices.iter().any(|n| n.key == "automation-nudges"), "{:?}", b2.notices);
+    }
+
+    #[test]
+    fn poisoned_agentmove_agentdone_and_outbox_keep_outage_visible_on_second_board() {
+        fn poison<T: Default + Send + 'static>() -> Arc<Mutex<T>> {
+            let m = Arc::new(Mutex::new(T::default()));
+            let c = Arc::clone(&m);
+            let _ = std::thread::spawn(move || {
+                let _g = c.lock().unwrap();
+                panic!("poison state");
+            })
+            .join();
+            assert!(m.is_poisoned());
+            m
+        }
+
+        let mut supervisor = automate::Supervisor::new();
+        supervisor.add(AgentMoveAutomation(Some(poison::<agentmove::Queue>())));
+        supervisor.add(AgentDoneAutomation(Some(poison::<agentdone::Waiting>())));
+        supervisor.add(OutboxAutomation(Some(poison::<outbox::Outbox>())));
+
+        let (handle, mut next_board) = engine::Handle::for_tests_engine();
+        supervisor.on_board(&handle, &crate::model::Board { rev: 1, ..Default::default() });
+        let b1 = next_board();
+        for key in ["automation-agentmove", "automation-agentdone", "automation-outbox"] {
+            assert!(b1.notices.iter().any(|n| n.key == key), "missing {key} on board 1: {:?}", b1.notices);
+        }
+
+        // Second board must keep all three outages visible rather than silently returning Ok(()).
+        supervisor.on_board(&handle, &crate::model::Board { rev: 2, ..Default::default() });
+        let b2 = next_board();
+        for key in ["automation-agentmove", "automation-agentdone", "automation-outbox"] {
+            assert!(b2.notices.iter().any(|n| n.key == key), "missing {key} on board 2: {:?}", b2.notices);
+        }
     }
 
     #[test]
@@ -1041,7 +1060,7 @@ mod tests {
         let (handle, mut next_board) = engine::Handle::for_tests_engine();
         dispatch_supervisor(&supervisor, &handle, &crate::model::Board::default());
         let b = next_board();
-        let notice = b.notices.iter().find(|n| n.key == "engine").expect("poisoned supervisor surfaces engine notice");
+        let notice = b.notices.iter().find(|n| n.key == "automation-supervisor").expect("poisoned supervisor surfaces dedicated automation notice");
         assert!(notice.text.contains("Background automations stopped"), "{}", notice.text);
     }
 }

@@ -92,8 +92,10 @@ impl Handle {
         let handle = Handle { tx, published, terminal_use: None, in_memory: true };
         let next_board = Box::new(move || {
             while let Ok(msg) = rx.try_recv() {
-                if let Msg::Went(what, why) = msg {
-                    engine.set_trouble(what, why);
+                match msg {
+                    Msg::Went(what, why) => engine.set_trouble(what, why),
+                    Msg::AutomationFault(name, why) => engine.set_automation_fault(name, why),
+                    _ => {}
                 }
             }
             engine.compose()
@@ -469,6 +471,13 @@ impl Handle {
     /// what does each): a failure is a notice until a later one works.
     pub fn went(&self, what: Trouble, result: std::result::Result<(), String>) {
         let _ = self.tx.send(Msg::Went(what, result.err()));
+    }
+
+    /// Records or clears an internal supervisor/mutex fault for a named background automation
+    /// (`automate::Supervisor`, `serve.rs`), kept apart from operational `Trouble` notices so
+    /// recovery never clears a worker's delivery failure.
+    pub fn automation_fault(&self, name: impl Into<String>, fault: Option<String>) {
+        let _ = self.tx.send(Msg::AutomationFault(name.into(), fault));
     }
 
     /// What your other devices run, as their latest boards say (peers.rs): the PRs a session runs

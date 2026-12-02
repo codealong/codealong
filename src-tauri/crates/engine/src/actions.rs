@@ -1425,7 +1425,7 @@ mod tests {
         ended.status = crate::model::Status::Unread;
         ended.status_since = Some(at - 1_000);
         let b2 = Board { lanes: vec![crate::fixtures::lane("/work", vec![ended])], ..Board::default() };
-        crate::agentmove::tick(&engine, &b2, at);
+        crate::agentmove::tick(&engine, &b2, at).unwrap();
         assert_eq!(crate::agentmove::pending_for(key).map(|p| p.id), Some(id.clone()));
 
         // Always is refused, and Allow from another Mac is refused.

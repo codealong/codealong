@@ -116,7 +116,7 @@ pub fn wait_readable(wake: &WakeRx, streams: &[&UnixStream], timeout: std::time:
     for s in streams {
         pfds.push(libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 });
     }
-    let ms = timeout.as_millis().min(i32::MAX as u128) as libc::c_int;
+    let ms = if timeout.is_zero() { 0 } else { timeout.as_millis().max(1).min(i32::MAX as u128) as libc::c_int };
     // SAFETY: `pfds` is a valid contiguous buffer of `pfds.len()` `pollfd` entries.
     let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, ms) };
     if rc <= 0 {
@@ -128,35 +128,106 @@ pub fn wait_readable(wake: &WakeRx, streams: &[&UnixStream], timeout: std::time:
     pfds[1..].iter().map(|p| p.revents != 0).collect()
 }
 
-#[cfg(windows)]
-pub struct Waker;
+/// Waits up to `timeout` until `stream` is ready for a non-blocking write (or reports error/hangup).
+/// Returns `Ok(true)` if ready or interrupted (so callers enforcing an absolute deadline recompute
+/// remaining time), `Ok(false)` on timeout.
+#[cfg(unix)]
+pub fn wait_writable(stream: &UnixStream, timeout: std::time::Duration) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+    let mut pfd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+    let ms = if timeout.is_zero() { 0 } else { timeout.as_millis().max(1).min(i32::MAX as u128) as libc::c_int };
+    // SAFETY: `pfd` is a valid `pollfd` struct.
+    let rc = unsafe { libc::poll(&mut pfd, 1, ms) };
+    if rc < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::Interrupted {
+            return Ok(true);
+        }
+        return Err(err);
+    }
+    Ok(rc > 0 && pfd.revents != 0)
+}
 
 #[cfg(windows)]
-pub struct WakeRx;
+pub struct Waker(std::net::TcpStream);
+
+#[cfg(windows)]
+pub struct WakeRx(std::net::TcpStream);
 
 #[cfg(windows)]
 pub fn waker() -> std::io::Result<(Waker, WakeRx)> {
-    Ok((Waker, WakeRx))
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let tx = std::net::TcpStream::connect(addr)?;
+    let local = tx.local_addr()?;
+    let rx = loop {
+        let (rx, peer) = listener.accept()?;
+        if peer == local {
+            break rx;
+        }
+    };
+    tx.set_nonblocking(true)?;
+    rx.set_nonblocking(true)?;
+    let _ = tx.set_nodelay(true);
+    Ok((Waker(tx), WakeRx(rx)))
 }
 
 #[cfg(windows)]
 impl Waker {
-    pub fn wake(&self) {}
+    pub fn wake(&self) {
+        use std::io::Write;
+        let _ = (&self.0).write(&[1]);
+    }
 
     pub fn try_clone(&self) -> std::io::Result<Self> {
-        Ok(Self)
+        Ok(Self(self.0.try_clone()?))
     }
 }
 
 #[cfg(windows)]
 impl WakeRx {
-    pub fn drain(&self) {}
+    pub fn drain(&self) {
+        use std::io::Read;
+        let mut buf = [0u8; 64];
+        while matches!((&self.0).read(&mut buf), Ok(n) if n > 0) {}
+    }
 }
 
 #[cfg(windows)]
-pub fn wait_readable(_wake: &WakeRx, streams: &[&UnixStream], timeout: std::time::Duration) -> Vec<bool> {
-    std::thread::sleep(timeout.min(std::time::Duration::from_millis(5)));
-    vec![true; streams.len()]
+pub fn wait_readable(wake: &WakeRx, streams: &[&UnixStream], timeout: std::time::Duration) -> Vec<bool> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, SOCKET, WSAPOLLFD};
+
+    let mut pfds: Vec<WSAPOLLFD> = Vec::with_capacity(streams.len() + 1);
+    pfds.push(WSAPOLLFD { fd: wake.0.as_raw_socket() as SOCKET, events: POLLRDNORM, revents: 0 });
+    for s in streams {
+        pfds.push(WSAPOLLFD { fd: s.as_raw_socket() as SOCKET, events: POLLRDNORM, revents: 0 });
+    }
+    let ms = if timeout.is_zero() { 0 } else { timeout.as_millis().max(1).min(i32::MAX as u128) as i32 };
+    // SAFETY: `pfds` is a valid contiguous buffer of `pfds.len()` `WSAPOLLFD` entries.
+    let rc = unsafe { WSAPoll(pfds.as_mut_ptr(), pfds.len() as u32, ms) };
+    if rc <= 0 {
+        return vec![false; streams.len()];
+    }
+    if pfds[0].revents != 0 {
+        wake.drain();
+    }
+    pfds[1..].iter().map(|p| p.revents != 0).collect()
+}
+
+#[cfg(windows)]
+pub fn wait_writable(stream: &UnixStream, timeout: std::time::Duration) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLWRNORM, SOCKET, WSAPOLLFD};
+
+    let mut pfd = WSAPOLLFD { fd: stream.as_raw_socket() as SOCKET, events: POLLWRNORM, revents: 0 };
+    let ms = if timeout.is_zero() { 0 } else { timeout.as_millis().max(1).min(i32::MAX as u128) as i32 };
+    // SAFETY: `pfd` is a valid `WSAPOLLFD` struct.
+    let rc = unsafe { WSAPoll(&mut pfd, 1, ms) };
+    if rc < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(rc > 0 && pfd.revents != 0)
 }
 
 #[cfg(test)]
@@ -168,17 +239,22 @@ mod tests {
     #[test]
     fn wait_readable_reports_readable_streams_and_wakes_on_signal() {
         let (wake_tx, wake_rx) = waker().unwrap();
-        let (mut writer, reader) = UnixStream::pair().unwrap();
-        reader.set_nonblocking(true).unwrap();
+        let (mut writer_a, reader_a) = UnixStream::pair().unwrap();
+        let (_writer_b, reader_b) = UnixStream::pair().unwrap();
+        reader_a.set_nonblocking(true).unwrap();
+        reader_b.set_nonblocking(true).unwrap();
 
-        // Signalling the waker wakes `wait_readable` cleanly even with no stream data.
+        // Signalling the waker wakes `wait_readable` cleanly and leaves unread sockets false.
         wake_tx.wake();
-        let flags = wait_readable(&wake_rx, &[&reader], Duration::from_secs(5));
-        assert_eq!(flags.len(), 1);
+        assert!(wait_readable(&wake_rx, &[], Duration::from_secs(5)).is_empty());
 
-        // Writing to the paired stream causes `wait_readable` to mark it ready.
-        writer.write_all(b"hi\n").unwrap();
-        let flags = wait_readable(&wake_rx, &[&reader], Duration::from_secs(5));
-        assert_eq!(flags, vec![true]);
+        wake_tx.wake();
+        let flags = wait_readable(&wake_rx, &[&reader_a, &reader_b], Duration::from_secs(5));
+        assert_eq!(flags, vec![false, false]);
+
+        // Writing to one stream marks only that stream ready.
+        writer_a.write_all(b"hi\n").unwrap();
+        let flags = wait_readable(&wake_rx, &[&reader_a, &reader_b], Duration::from_secs(5));
+        assert_eq!(flags, vec![true, false]);
     }
 }

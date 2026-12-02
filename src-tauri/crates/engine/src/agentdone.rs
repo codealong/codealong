@@ -361,22 +361,30 @@ pub fn wait_for_turn(key: &str, archive: bool) {
     }
 }
 
+const POISONED_MSG: &str = "The agentdone automation stopped after an internal error (its state was left inconsistent). Quitting Codealong and its server starts it afresh.";
+
 /// The sessions to end now, as `board` shows them at `now`.
-fn due(board: &Board, now: i64) -> Vec<Due> {
-    let Ok(mut w) = waiting().lock() else { return Vec::new() };
+fn due_on(waiting: &Mutex<Waiting>, board: &Board, now: i64) -> Result<Vec<Due>, String> {
+    let mut w = waiting.lock().map_err(|_| POISONED_MSG.to_string())?;
     if w.asked.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // Without settings that read, a reply is taken to ask something by its question mark alone.
     let jev = crate::config::current().is_ok_and(|c| c.decisions.sessions);
-    w.due(board, now, jev)
+    Ok(w.due(board, now, jev))
 }
 
 /// Ends the sessions due now, as `board` shows them at `now`: from each board the engine
 /// publishes (serve.rs), and on `spawn`'s clock. Each on a thread of its own: closing a terminal
 /// takes a moment. Taken off the queue as they're found, so the two never end one twice.
-pub fn end_due(engine: &Handle, board: &Board, now: i64) {
-    for Due { key, archive } in due(board, now) {
+/// Returns `Err` if the waiting mutex is poisoned so `automate::Supervisor` keeps the outage
+/// visible instead of clearing it.
+pub fn end_due(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
+    end_due_on(waiting(), engine, board, now)
+}
+
+pub(crate) fn end_due_on(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
+    for Due { key, archive } in due_on(waiting, board, now)? {
         let engine = engine.clone();
         let label = key.clone();
         crate::throttle::background(
@@ -392,6 +400,7 @@ pub fn end_due(engine: &Handle, board: &Board, now: i64) {
             },
         );
     }
+    Ok(())
 }
 
 /// How often the clock looks while a session waits to be ended.
@@ -404,8 +413,15 @@ const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 pub fn spawn(engine: Handle) {
     let started = std::thread::Builder::new().name("codealong-agentdone".into()).spawn(move || loop {
         std::thread::sleep(LOOK_EVERY);
-        if waiting().lock().is_ok_and(|w| !w.asked.is_empty()) {
-            end_due(&engine, &engine.board(), now_ms());
+        match waiting().lock() {
+            Ok(w) if w.asked.is_empty() => continue,
+            Ok(w) => {
+                drop(w);
+                if let Err(why) = end_due(&engine, &engine.board(), now_ms()) {
+                    engine.automation_fault("agentdone", Some(why));
+                }
+            }
+            Err(_) => engine.automation_fault("agentdone", Some(POISONED_MSG.to_string())),
         }
     });
     if let Err(e) = started {

@@ -605,13 +605,20 @@ pub fn overlay(s: &mut Session) {
     crate::board::apply_move_ask(s, req.at, ready_at, req.label());
 }
 
+const POISONED_MSG: &str = "The agentmove automation stopped after an internal error (its state was left inconsistent). Quitting Codealong and its server starts it afresh.";
+
 /// Advances queued self-moves against `board` at `now`: called on every published board (serve.rs)
-/// and on the background clock (`spawn`).
-pub fn tick(engine: &Handle, board: &Board, now: i64) {
+/// and on the background clock (`spawn`). Returns `Err` if the move queue mutex is poisoned so
+/// `automate::Supervisor` keeps the outage visible instead of clearing it.
+pub fn tick(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
+    tick_on(queue(), engine, board, now)
+}
+
+pub(crate) fn tick_on(queue: &Mutex<Queue>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
     let result = {
-        let Ok(mut q) = queue().lock() else { return };
+        let mut q = queue.lock().map_err(|_| POISONED_MSG.to_string())?;
         if q.is_empty() {
-            return;
+            return Ok(());
         }
         q.tick(board, now)
     };
@@ -622,6 +629,7 @@ pub fn tick(engine: &Handle, board: &Board, now: i64) {
         let engine = engine.clone();
         std::thread::spawn(move || execute_auto(&engine, req));
     }
+    Ok(())
 }
 
 /// Outcome of checking an automatic deferred move right before execution (`check_auto_ready`).
@@ -730,8 +738,15 @@ fn execute_auto(engine: &Handle, mut req: MoveRequest) {
 pub fn spawn(engine: Handle) {
     let started = std::thread::Builder::new().name("codealong-agentmove".into()).spawn(move || loop {
         std::thread::sleep(LOOK_EVERY);
-        if queue().lock().is_ok_and(|q| !q.is_empty()) {
-            tick(&engine, &engine.board(), now_ms());
+        match queue().lock() {
+            Ok(q) if q.is_empty() => continue,
+            Ok(q) => {
+                drop(q);
+                if let Err(why) = tick(&engine, &engine.board(), now_ms()) {
+                    engine.automation_fault("agentmove", Some(why));
+                }
+            }
+            Err(_) => engine.automation_fault("agentmove", Some(POISONED_MSG.to_string())),
         }
     });
     if let Err(e) = started {
@@ -1238,7 +1253,7 @@ mod tests {
         let mut ended = session(key, Status::Unread);
         ended.status_since = Some(at - 1_000);
         // Advance the request into confirming state without a refreshing engine first.
-        tick(&Handle::for_tests(), &board_with(vec![ended]), at);
+        tick(&Handle::for_tests(), &board_with(vec![ended]), at).unwrap();
         assert!(pending_for(key).is_some());
 
         // Build the board with the active move-ask overlay (`Status::Needs`, `waits_on_you == true`).
