@@ -1394,7 +1394,7 @@ fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
     let (mut moved, mut persist) = (false, None);
     set(key, |h| {
         if h.cwd != cwd { h.cwd = cwd.to_string(); moved = true; }
-        (h.loaded, h.held) = (true, true);
+        h.held = true;
         if h.adopting {
             (h.adopting, h.remembered) = (false, true);
             persist = release::harness_of(key).map(|harness| Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone()));
@@ -1404,7 +1404,7 @@ fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
     if let Some(r) = persist { remember_for(key, r); } else if moved { note_cwd(key); }
     let answer = start_mode(ag, id, answer)?;
     let options = answer.get("configOptions").cloned().unwrap_or_default();
-    set(key, |h| (h.no_model, h.options) = (h.no_model.take().or_else(|| no_model(&options, None)), options));
+    set(key, |h| (h.loaded, h.no_model, h.options) = (true, h.no_model.take().or_else(|| no_model(&options, None)), options));
     Ok(answer)
 }
 
@@ -2854,6 +2854,81 @@ done"#,
         assert!(adopted, "start_mode failure happens after pickup succeeded");
         wait_until("session/close sent after start_mode failure", 10, || heard(&dir).iter().any(|l| l.contains("session/close")));
         assert!(!state().sessions[&key].held, "deferred close must tear down the worker after start_mode error");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// If `start_mode`'s `session/set_config_option` fails without Archive, `load` records `h.held`
+    /// for worker tracking/cleanup but leaves `h.loaded = false`, so the next `send` re-runs pickup
+    /// and retries `session/set_config_option` (e.g. `"plan"`) before sending `session/prompt`.
+    #[test]
+    fn start_mode_failure_leaves_session_unloaded_so_next_send_retries_mode_before_prompt() {
+        init(|_| {});
+        let account = "test-start-mode-retry";
+        let dir = store::test_dir("acp-start-mode-retry");
+        let app_home = dir.join("antigravity");
+        let cli_home = dir.join("antigravity-cli");
+        std::fs::create_dir_all(&app_home).unwrap();
+        std::fs::create_dir_all(&cli_home).unwrap();
+        std::fs::write(cli_home.join("settings.json"), r#"{"agentMode":"plan"}"#).unwrap();
+        let mode_opts = |cur: &str| json!([
+            { "id": "mode", "category": "mode", "currentValue": cur, "options": [{ "value": "default" }, { "value": "plan" }] },
+            { "id": "model", "category": "model", "currentValue": "gemini", "options": [{ "value": "gemini" }] },
+        ]);
+        let default_path = dir.join("default");
+        let plan_path = dir.join("plan");
+        std::fs::write(&default_path, serde_json::to_string(&mode_opts("default")).unwrap()).unwrap();
+        std::fs::write(&plan_path, serde_json::to_string(&mode_opts("plan")).unwrap()).unwrap();
+        let script = format!(
+            r#"mode_attempts=0
+while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+case "$line" in
+  *'"method":"session/resume"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":%s}}}}\n' "$id" "$(cat '{}')" ;;
+  *'"method":"session/set_config_option"'*)
+    mode_attempts=$((mode_attempts + 1))
+    if [ "$mode_attempts" -eq 1 ]; then
+      printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"mode temporarily failed"}}}}\n' "$id"
+    else
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":%s}}}}\n' "$id" "$(cat '{}')"
+    fi ;;
+  *'"method":"session/prompt"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id" ;;
+esac
+done"#,
+            default_path.display(),
+            plan_path.display()
+        );
+        let key = key_of(Harness::Antigravity, account, "s-sm-retry");
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", &script, "sh"]).arg(dir.join("heard"));
+        let ag = connect_as(account, Some((Harness::Antigravity, app_home.clone())), None, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        state().agents.insert(account.into(), ag);
+
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": app_home.to_string_lossy() })).unwrap();
+        let err = adopt(&a, "s-sm-retry", Path::new("/w"), "First prompt", None, None).unwrap_err().to_string();
+        assert!(err.contains("mode temporarily failed"), "{err}");
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.held, "worker ownership must be recorded after session/resume");
+            assert!(!h.loaded, "session must remain unloaded when start_mode fails so next send retries mode");
+        }
+        assert!(!heard(&dir).iter().any(|l| l.contains(r#""method":"session/prompt""#)));
+
+        assert_eq!(send(&a, &key, "Second prompt", None).unwrap(), "Sent.");
+        wait_until("second prompt completes", 10, || state().sessions.get(&key).is_some_and(|h| !h.running && h.loaded));
+        assert_eq!(current_option(&state().sessions[&key].options, "mode").as_deref(), Some("plan"));
+
+        let lines = heard(&dir);
+        let mode_pos: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains(r#""method":"session/set_config_option""#) && l.contains(r#""value":"plan""#)).map(|(i, _)| i).collect();
+        let prompt_pos: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains(r#""method":"session/prompt""#)).map(|(i, _)| i).collect();
+        assert_eq!(mode_pos.len(), 2, "second send must retry session/set_config_option: {lines:?}");
+        assert_eq!(prompt_pos.len(), 1, "{lines:?}");
+        assert!(mode_pos[1] < prompt_pos[0], "retried start_mode must run before session/prompt: {lines:?}");
 
         state().sessions.remove(&key);
         state().agents.remove(account);
