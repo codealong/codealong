@@ -596,9 +596,10 @@ impl Link {
     }
 
     /// Tells the child something that takes no answer, if `wanted()` still says so once no other
-    /// line can go before it (`write_if`). Returns whether the notification was written.
+    /// line can go before it (`write_if`). Uses `WRITE_TIMEOUT` so a blocked stdin pipe cannot
+    /// hold the writer mutex indefinitely. Returns whether the notification was written.
     pub fn notify_if(&self, method: &str, params: Value, wanted: impl FnOnce() -> bool) -> io::Result<bool> {
-        self.write_if(&self.marked(note_line(method, params)), None, wanted)
+        self.write_if(&self.marked(note_line(method, params)), Some(Instant::now() + WRITE_TIMEOUT), wanted)
     }
 
     /// Answers request `id` of the child's.

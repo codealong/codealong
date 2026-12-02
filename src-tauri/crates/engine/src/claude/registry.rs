@@ -30,6 +30,9 @@ pub struct RegistryEntry {
     pub cwd: String,
     /// `busy`, `idle`, `shell`, `waiting`, `blocked`…
     pub status: String,
+    /// Whether the raw JSON explicitly carried a `status` string (`parse_registry` defaults a
+    /// missing or null field to `"idle"`, which isn't positive idle evidence for ACP recovery).
+    pub status_explicit: bool,
     /// What a `waiting` session waits on (`PERMISSION_PROMPT`, `INPUT_NEEDED`).
     pub waiting_for: Option<String>,
     pub kind: Option<String>,
@@ -110,6 +113,7 @@ pub fn parse_registry(text: &str) -> Option<RegistryEntry> {
         pid: raw.pid,
         session_id: raw.session_id?,
         cwd: raw.cwd?,
+        status_explicit: raw.status.is_some(),
         status: raw.status.unwrap_or_else(|| "idle".into()),
         waiting_for: text_of(raw.waiting_for),
         kind: raw.kind,

@@ -1401,7 +1401,7 @@ fn acp_turn_ended_from_entries(
             continue;
         }
         matched = true;
-        if e.status != "idle" {
+        if !e.status_explicit || e.status != "idle" {
             return None;
         }
         let at = e.status_updated_at?;
@@ -2307,6 +2307,7 @@ done
             session_id: "s1".into(),
             cwd: "/w".into(),
             status: status.into(),
+            status_explicit: true,
             entrypoint: Some("sdk-ts".into()),
             started_at: Some(1_000),
             status_updated_at: Some(updated),
@@ -2324,6 +2325,13 @@ done
         let r_before = reg("idle", prompt_sent_at);
         let idle_before = claude_session(&a, Some(&r_before), Some(&tr), 0, now, &Quiet::default()).unwrap();
         assert_eq!(acp_turn_ended_from_entries(&idle_before, &[r_before], adapter_pid, prompt_sent_at, is_owned), None);
+
+        // A parsed record with a missing or null `status` defaults to `"idle"` in `parse_registry`,
+        // but lacks `status_explicit` and must NOT count as positive idle evidence.
+        let r_omitted = super::registry::parse_registry(r#"{"pid":42,"sessionId":"s1","cwd":"/w","entrypoint":"sdk-ts","statusUpdatedAt":20000}"#).unwrap();
+        assert_eq!((r_omitted.status.as_str(), r_omitted.status_explicit), ("idle", false));
+        let omitted = claude_session(&a, Some(&r_omitted), Some(&tr), 0, now, &Quiet::default()).unwrap();
+        assert_eq!(acp_turn_ended_from_entries(&omitted, &[r_omitted], adapter_pid, prompt_sent_at, is_owned), None);
 
         // An unrecognized registry status gives `turn_open = false` in `claude_session`, but must
         // NOT count as positive idle evidence.
