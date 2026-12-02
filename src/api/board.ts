@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Pushes, type BoardPush } from '../boardPush';
 import type { BoardDoc, BoardOp } from '../boards/model';
 import type { Board, EditorIcon, TextFound } from '../types';
+import type { JsonValue } from '../wire/types';
 import { appCall, serverCall, inTauri, onWindowEvent } from './core';
 
 /** Who in this window hears of each board, and the pushes put together into boards for them
@@ -187,7 +188,10 @@ export function onBoardAsk(cb: (ask: BoardAsk) => void): () => void {
 /** Answers a `codealong board …` request: its result, or why there's none. */
 export async function boardAnswer(id: number, answer: { result: unknown } | { error: string }): Promise<void> {
   if (!inTauri) return;
-  await appCall('board_answer', { id, ...('error' in answer ? { result: null, error: answer.error } : { result: answer.result, error: null }) });
+  await appCall('board_answer', {
+    id,
+    ...('error' in answer ? { result: null, error: answer.error } : { result: (answer.result ?? null) as JsonValue, error: null }),
+  });
 }
 
 /** Sessions whose prompts and replies have every word (search.rs). */

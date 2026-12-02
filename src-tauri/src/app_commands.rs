@@ -8,7 +8,7 @@ use tauri::{Manager, State};
 
 use crate::util::words;
 use crate::{
-    attachments, bar, barfeed, board_ask, caret, chrome, config, desktop, dictation, editors,
+    api, attachments, bar, barfeed, board_ask, caret, chrome, config, desktop, dictation, editors,
     engine, flash, front, geometry, glass, harness, improve, irohnet, kept, launch, lineage,
     listen, model, os, panel, peek, peerfeed, perf, place_cmd, pointer, prdiff, quick, schedules,
     sentfiles, sounds, start, starting, updates, util, view, waiting, zoom, Floating,
@@ -840,16 +840,16 @@ fn bring_terminal_forward(app: &tauri::AppHandle, mirror: &view::Mirror, key: &s
 /// Goes on with a session that isn't running where `resume` says, as the server does it
 /// (calls.rs `resume_session`), then brings forward the app it went on in.
 #[tauri::command]
-async fn resume_session(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, resume: start::ResumeIn, prompt: Option<String>) -> Result<serde_json::Value, String> {
+async fn resume_session(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, resume: start::ResumeIn, prompt: Option<String>) -> Result<api::Sent, String> {
     let place = resume.place;
-    place_cmd::call_and_front(app, mirror.inner().clone(), key.clone(), place, move || view::call("resume_session", serde_json::json!({ "key": key, "resume": resume, "prompt": prompt }))).await
+    place_cmd::call_and_front(app, mirror.inner().clone(), key.clone(), place, move || view::call_as("resume_session", serde_json::json!({ "key": key, "resume": resume, "prompt": prompt }))).await
 }
 
 /// Moves a session to another place (`calls.rs` `switch_session_place`), then brings forward the
 /// app it went on in.
 #[tauri::command]
-async fn switch_session_place(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, place: start::Place) -> Result<serde_json::Value, String> {
-    place_cmd::call_and_front(app, mirror.inner().clone(), key.clone(), place, move || view::call("switch_session_place", serde_json::json!({ "key": key, "place": place }))).await
+async fn switch_session_place(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, key: String, place: start::Place) -> Result<api::Sent, String> {
+    place_cmd::call_and_front(app, mirror.inner().clone(), key.clone(), place, move || view::call_as("switch_session_place", serde_json::json!({ "key": key, "place": place }))).await
 }
 
 /// Forks a session as the server does it (calls.rs `fork_session`), then brings your terminal
@@ -1314,12 +1314,6 @@ fn replace_type_path(compact: &str, needle: &str, replacement: &str) -> String {
 
 #[cfg(test)]
 fn ts_type<T: ts_rs::TS + 'static>(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> (String, bool) {
-    if std::any::TypeId::of::<T>() == std::any::TypeId::of::<serde_json::Value>() {
-        return ("unknown".to_string(), false);
-    }
-    if std::any::TypeId::of::<T>() == std::any::TypeId::of::<Option<serde_json::Value>>() {
-        return ("unknown".to_string(), true);
-    }
     <T as ts_rs::TS>::visit_generics(v);
     <T as ts_rs::TS>::visit_dependencies(v);
     v.visit::<T>();
@@ -1443,8 +1437,8 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(open_harness_link(harness: model::Harness, url: String) -> ()),
         app_cmd!(open_pr_file(ask: prdiff::Ask) -> ()),
         app_cmd!(run_command(key: String, folder: String, text: String, block: bool, fresh: Option<bool>) -> String),
-        app_cmd!(resume_session(key: String, resume: start::ResumeIn, prompt: Option<String>) -> serde_json::Value),
-        app_cmd!(switch_session_place(key: String, place: start::Place) -> serde_json::Value),
+        app_cmd!(resume_session(key: String, resume: start::ResumeIn, prompt: Option<String>) -> api::Sent),
+        app_cmd!(switch_session_place(key: String, place: start::Place) -> api::Sent),
         app_cmd!(fork_session(key: String, background: Option<bool>, prompt: Option<String>, from: Option<u64>, side: Option<String>) -> start::Started),
         app_cmd!(sign_in(name: String) -> ()),
         app_cmd!(play_sound(name: String, volume: u32) -> ()),

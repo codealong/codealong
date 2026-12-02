@@ -25,17 +25,17 @@ export function serverCall<K extends ServerCommandName, R = ServerCommands[K]['r
   return tauriInvoke<R>(cmd, args[0] as InvokeArgs | undefined);
 }
 
+type RawByteArgs = Uint8Array | ArrayBuffer | number[];
+
 type AppArgs<K extends AppCommandName> = [AppCommands[K]['args']] extends [Record<string, never>]
   ? []
-  : [AppCommands[K]['args']] extends [Uint8Array]
-    ? [args: Uint8Array, options?: InvokeOptions]
-    : [args: AppCommands[K]['args'], options?: InvokeOptions];
+  : [AppCommands[K]['args']] extends [RawByteArgs]
+    ? [args: AppCommands[K]['args'], options?: InvokeOptions]
+    : Record<never, never> extends AppCommands[K]['args']
+      ? [args?: AppCommands[K]['args'], options?: InvokeOptions]
+      : [args: AppCommands[K]['args'], options?: InvokeOptions];
 
-type AppWireResult<K extends AppCommandName, R> = [unknown] extends [AppCommands[K]['result']]
-  ? R
-  : FieldOk<AppCommands[K]['result'], R> extends true
-    ? R
-    : { readonly __wireMismatch: FieldOk<AppCommands[K]['result'], R> };
+type AppWireResult<K extends AppCommandName, R> = FieldOk<AppCommands[K]['result'], R> extends true ? R : { readonly __wireMismatch: FieldOk<AppCommands[K]['result'], R> };
 
 /** Calls an app-side Tauri command registered in `src-tauri/src/app_commands.rs` (`app_commands!`),
  *  checking its name, arguments, and return shape against `AppCommands` in `commands.ts`. */

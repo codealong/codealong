@@ -1,16 +1,16 @@
 //! Shared app-side helper for server calls that open or move a session into a `start::Place` and
-//! then bring that place's app forward on this machine (`lib.rs` `resume_session`,
+//! then bring that place's app forward on this machine (`app_commands.rs` `resume_session`,
 //! `switch_session_place`).
 
 use crate::{blocking, front, peerfeed, quick, start, view};
 
-pub(crate) async fn call_and_front(
+pub(crate) async fn call_and_front<T: Send + 'static>(
     app: tauri::AppHandle,
     mirror: view::Mirror,
     key: String,
     place: start::Place,
-    call: impl FnOnce() -> Result<serde_json::Value, String> + Send + 'static,
-) -> Result<serde_json::Value, String> {
+    call: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     blocking(move || {
         let said = call()?;
         if peerfeed::split_remote(&key).is_none() {
