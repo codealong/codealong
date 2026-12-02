@@ -113,6 +113,10 @@ struct Views {
     asks: HashMap<u64, AskWaiter>,
     /// A session asked to be shown while no view was connected, for the next one to show.
     show: Option<(Instant, Value)>,
+    /// Latest serialized `"devices"` event line (`emit_devices`), cached so a connecting or
+    /// reconnecting view clones an `Arc<str>` under the global lock without calling `peers.view()`
+    /// or running JSON serialization while blocking other views.
+    latest_devices: Option<Arc<str>>,
 }
 
 fn views() -> &'static Mutex<Views> {
@@ -155,6 +159,25 @@ pub fn emit(event: &str, payload: &impl Serialize) {
     });
 }
 
+/// Delivers a `"devices"` snapshot to every connected view and caches its serialized JSON line so
+/// newly connecting views receive an ordered snapshot via an `Arc::clone` without locking `peers`
+/// or serializing `DevicesView` under the global views mutex.
+pub fn emit_devices(view: &crate::peers::DevicesView) {
+    let Some(line) = line("devices", view) else { return };
+    let Ok(mut v) = views().lock() else { return };
+    v.latest_devices = Some(line.clone());
+    if v.views.is_empty() {
+        return;
+    }
+    v.views.retain(|view| match view.send(line.clone()) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("Let a view go (pid {}): {}", view.info.pid, if matches!(e, mpsc::TrySendError::Full(_)) { "it fell behind" } else { "it's gone" });
+            false
+        }
+    });
+}
+
 /// Delivers `board` to every connected view: views opting into `board_push` compute incremental
 /// `board-push` deltas on their own writer thread (`windowfeed::Feed`), avoiding a ~2 MB full
 /// serialization and socket transfer on every tick. Clones only the shared `Arc`, never the board.
@@ -187,17 +210,36 @@ pub fn list() -> Vec<Info> {
     views().lock().map(|v| v.views.iter().filter(|view| alive(view.info.pid)).map(|view| view.info.clone()).collect()).unwrap_or_default()
 }
 
-/// Serves a view on its connection until it goes: `first` (the board as it is, and the rest of
-/// what a view starts from), then whatever is emitted. `first` is worked out as the view is taken
-/// on, so nothing emitted meanwhile comes before it.
+/// Serves a view on its connection until it goes: `first` (computed outside the global views lock),
+/// then whatever is emitted.
 pub fn serve(stream: UnixStream, info: Info, first: impl FnOnce() -> Vec<Arc<str>>) {
-    serve_inner(stream, info, None::<fn() -> Arc<crate::model::Board>>, first);
+    let initial_lines = first();
+    serve_inner(stream, info, None::<fn() -> Arc<crate::model::Board>>, initial_lines, None, None::<fn()>);
 }
 
 /// Like `serve`, seeding the view's `windowfeed::Feed` from `initial_board` so views with
-/// `info.board_push` receive a `board-push` full frame followed immediately by incremental deltas.
-pub fn serve_with_board(stream: UnixStream, info: Info, initial_board: impl FnOnce() -> Arc<crate::model::Board>, extra_first: impl FnOnce() -> Vec<Arc<str>>) {
-    serve_inner(stream, info, Some(initial_board), extra_first);
+/// `info.board_push` receive a `board-push` full frame followed immediately by incremental deltas,
+/// and delivering the latest cached `"devices"` event (or `fallback_devices`, computed outside the
+/// global views lock when no `"devices"` event has been emitted yet) ahead of queued updates.
+pub fn serve_with_board(
+    stream: UnixStream,
+    info: Info,
+    initial_board: impl FnOnce() -> Arc<crate::model::Board>,
+    fallback_devices: impl FnOnce() -> Option<Arc<str>>,
+) {
+    serve_with_board_hook(stream, info, initial_board, fallback_devices, None::<fn()>);
+}
+
+fn serve_with_board_hook(
+    stream: UnixStream,
+    info: Info,
+    initial_board: impl FnOnce() -> Arc<crate::model::Board>,
+    fallback_devices: impl FnOnce() -> Option<Arc<str>>,
+    after_first: Option<impl FnOnce()>,
+) {
+    let need_fallback = views().lock().is_ok_and(|v| v.latest_devices.is_none());
+    let fallback = if need_fallback { fallback_devices() } else { None };
+    serve_inner(stream, info, Some(initial_board), Vec::new(), Some(fallback), after_first);
 }
 
 fn board_push_line(push: &crate::windowfeed::Push) -> Arc<str> {
@@ -208,7 +250,9 @@ fn serve_inner(
     mut stream: UnixStream,
     info: Info,
     initial_board: Option<impl FnOnce() -> Arc<crate::model::Board>>,
-    first: impl FnOnce() -> Vec<Arc<str>>,
+    mut first_lines: Vec<Arc<str>>,
+    fallback_devices: Option<Option<Arc<str>>>,
+    after_first: Option<impl FnOnce()>,
 ) {
     // An app of another build is told so, and starts its own server, or gives way to the newer
     // app this one is (view.rs `follow`), rather than showing what it doesn't know.
@@ -222,14 +266,13 @@ fn serve_inner(
     let mut feed = crate::windowfeed::Feed::default();
     let (tx, rx) = mpsc::sync_channel(QUEUE);
     let board: Arc<Mutex<Option<Arc<crate::model::Board>>>> = Default::default();
-    let (id, first_snapshot) = {
+    let (id, first_snapshot, first_devices) = {
         let Ok(mut v) = views().lock() else { return };
-        // Capture only the initial `Arc<Board>` under the views mutex; encode it after releasing
-        // the lock so full-board serialization/hashing never stalls `emit_board` or other events.
+        // Capture only immutable `Arc` snapshots under the global views mutex; encode and write
+        // them after releasing the lock so no slow serialization or `peers.view()` call stalls
+        // other connected views.
         let first_snapshot = initial_board.map(|get_board| get_board());
-        for line in first() {
-            let _ = tx.try_send(Item::Line(line));
-        }
+        let first_devices = fallback_devices.and_then(|fallback| v.latest_devices.clone().or(fallback));
         // One app at a time, the one opened last, as an app opening asks the others to quit
         // (view.rs `take_over`): two opened at once both found none to ask. The same app
         // connecting again (its server restarted) is neither.
@@ -253,13 +296,14 @@ fn serve_inner(
         v.next += 1;
         eprintln!("A view connected: pid {}, {} ({})", info.pid, info.version, info.engine);
         v.views.push(View { id, info, tx, board: board.clone() });
-        (id, first_snapshot)
+        (id, first_snapshot, first_devices)
     };
     let ping = line("ping", &Value::Null).unwrap_or_else(|| "\n".into());
     let _ = stream.set_write_timeout(Some(WRITE_WAIT));
     let mut open = true;
-    // Write the initial board snapshot before draining `rx` so its position ahead of queued
-    // updates is preserved while encoding runs outside the global views lock.
+    // Write initial board, cached/fallback devices, and static initial lines before draining `rx`
+    // so their order ahead of queued updates is preserved while all serialization happens outside
+    // the global views lock.
     if let Some(b) = first_snapshot {
         let first_board = if uses_push {
             feed.push(&b).ok().map(|p| board_push_line(&p)).or_else(|| line("board", &*b))
@@ -270,6 +314,26 @@ fn serve_inner(
             if stream.write_all(l.as_bytes()).and_then(|_| stream.flush()).is_err() {
                 open = false;
             }
+        }
+    }
+    if open {
+        if let Some(l) = first_devices {
+            if stream.write_all(l.as_bytes()).and_then(|_| stream.flush()).is_err() {
+                open = false;
+            }
+        }
+    }
+    if open {
+        for l in first_lines.drain(..) {
+            if stream.write_all(l.as_bytes()).and_then(|_| stream.flush()).is_err() {
+                open = false;
+                break;
+            }
+        }
+    }
+    if open {
+        if let Some(hook) = after_first {
+            hook();
         }
     }
     while open {
@@ -427,7 +491,11 @@ mod tests {
 
     /// Views are one set for the process, so the tests that connect them take turns.
     fn turn() -> std::sync::MutexGuard<'static, ()> {
-        test_turn()
+        let guard = test_turn();
+        if let Ok(mut v) = views().lock() {
+            v.latest_devices = None;
+        }
+        guard
     }
 
     /// A view connected, once the server holds it: another of the same app's may be held already.
@@ -546,8 +614,10 @@ mod tests {
     }
 
     /// Boards that come faster than an app takes them wait one at a time through `emit_board`:
-    /// neither a `board_push` subscriber nor a full-board subscriber is let go, both reach the
-    /// latest board across skipped revisions, and what was said beside them comes whole.
+    /// gating each writer right after its initial rev 0 board and publishing revs 1..=10 proves
+    /// intermediate revisions are actually coalesced into a single `0 -> 10` delta for `board_push`
+    /// subscribers and a single rev 10 full board for legacy subscribers, while side events arrive
+    /// in full.
     #[test]
     fn boards_an_app_is_slow_to_take_wait_as_the_latest() {
         let _t = turn();
@@ -555,7 +625,7 @@ mod tests {
             let mut s = crate::fixtures::session("claude:a:1");
             s.title = format!("rev {rev}");
             let mut lane = crate::fixtures::lane("/work/app", vec![s]);
-            lane.detail = Some("x".repeat(4096));
+            lane.detail = Some("x".repeat(256));
             crate::model::Board {
                 rev,
                 generated_at: 1_000 + rev as i64,
@@ -563,35 +633,59 @@ mod tests {
                 ..Default::default()
             }
         };
-        let connect_board = |info: Info, initial: Arc<crate::model::Board>| {
+        let connect_gated = |info: Info, initial: Arc<crate::model::Board>| {
             let (server, client) = UnixStream::pair().unwrap();
+            let (ready_tx, ready_rx) = mpsc::channel();
+            let (go_tx, go_rx) = mpsc::channel();
             let (pid, before) = (info.pid, holding(info.pid));
-            std::thread::spawn(move || serve_with_board(server, info, move || initial, Vec::new));
+            std::thread::spawn(move || {
+                serve_with_board_hook(
+                    server,
+                    info,
+                    move || initial,
+                    || None,
+                    Some(move || {
+                        let _ = ready_tx.send(());
+                        let _ = go_rx.recv();
+                    }),
+                )
+            });
             let until = Instant::now() + Duration::from_secs(5);
             while holding(pid) == before && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            BufReader::new(client)
+            ready_rx.recv_timeout(Duration::from_secs(5)).expect("writer wrote initial board and reached gate");
+            (BufReader::new(client), go_tx)
         };
 
         let initial = Arc::new(make_board(0));
-        let mut push_r = connect_board(Info { pid: 4_000_041, board_push: true, ..Default::default() }, Arc::clone(&initial));
-        let mut full_r = connect_board(Info { pid: 4_000_042, board_push: false, ..Default::default() }, Arc::clone(&initial));
-        for rev in 1..300u64 {
+        let (mut push_r, push_go) = connect_gated(Info { pid: 4_000_041, board_push: true, ..Default::default() }, Arc::clone(&initial));
+        let (mut full_r, full_go) = connect_gated(Info { pid: 4_000_042, board_push: false, ..Default::default() }, Arc::clone(&initial));
+
+        // Publish 10 boards while both writers are paused after rev 0: only one `Item::Board` slot
+        // is queued per view, so revisions 1..=9 must coalesce into rev 10.
+        for rev in 1..=10u64 {
             emit_board(&Arc::new(make_board(rev)));
-            if rev % 50 == 0 {
+            if rev == 5 {
                 emit("hosted-stream", &json!({ "key": "k", "text": rev }));
             }
         }
         emit("side", &json!({ "done": true }));
 
-        // Slow `board_push` subscriber reconstructs every frame cleanly across skipped revisions.
-        let (mut push_board, mut push_streams) = (None, 0);
+        // Release both writers to drain their queues.
+        push_go.send(()).unwrap();
+        full_go.send(()).unwrap();
+
+        // `board_push` subscriber gets exactly two frames: full rev 0, then ONE delta `0 -> 10`.
+        let (mut push_board, mut push_frames, mut push_streams) = (None, Vec::new(), 0);
         loop {
             let e = next(&mut push_r);
             match e["event"].as_str() {
                 Some("board-push") => {
                     let payload = serde_json::to_string(&e["payload"]).unwrap();
+                    let (rev, base) = crate::windowfeed::push_meta(&payload).unwrap();
+                    let is_full = e["payload"].get("full").is_some();
+                    push_frames.push((is_full, base, rev));
                     let next_b = crate::windowfeed::apply_push(push_board.as_ref(), &payload).unwrap().expect("push chains cleanly");
                     push_board = Some(next_b);
                 }
@@ -600,22 +694,24 @@ mod tests {
                 other => panic!("unexpected event for board_push view: {other:?}"),
             }
         }
-        let final_push = push_board.expect("at least one board-push");
-        assert_eq!((final_push.rev, final_push.lanes[0].sessions[0].title.as_str(), push_streams), (299, "rev 299", 5));
+        assert_eq!(push_frames, vec![(true, None, 0), (false, Some(0), 10)], "intermediate revisions must coalesce into one delta");
+        let final_push = push_board.expect("final push board");
+        assert_eq!((final_push.rev, final_push.lanes[0].sessions[0].title.as_str(), push_streams), (10, "rev 10", 1));
         assert_eq!(holding(4_000_041), 1, "board_push view still held");
 
-        // Slow non-`board_push` subscriber receives full `board` events coalesced to the latest.
-        let (mut last_full, mut full_streams) = (0u64, 0);
+        // Legacy subscriber gets exactly two full boards: rev 0, then ONE coalesced rev 10.
+        let (mut full_revs, mut full_streams) = (Vec::new(), 0);
         loop {
             let e = next(&mut full_r);
             match e["event"].as_str() {
-                Some("board") => last_full = e["payload"]["rev"].as_u64().unwrap(),
+                Some("board") => full_revs.push(e["payload"]["rev"].as_u64().unwrap()),
                 Some("hosted-stream") => full_streams += 1,
                 Some("side") => break,
                 other => panic!("unexpected event for full-board view: {other:?}"),
             }
         }
-        assert_eq!((last_full, full_streams), (299, 5));
+        assert_eq!(full_revs, vec![0, 10], "intermediate full boards must coalesce to latest");
+        assert_eq!(full_streams, 1);
         assert_eq!(holding(4_000_042), 1, "full-board view still held");
 
         drop(push_r);
@@ -623,6 +719,83 @@ mod tests {
         emit("ping", &Value::Null);
         gone(4_000_041);
         gone(4_000_042);
+    }
+
+    #[test]
+    fn connecting_view_does_not_hold_global_lock_for_devices_and_orders_cached_devices_ahead_of_updates() {
+        let _t = turn();
+
+        // 1. While a connecting view runs its slow `fallback_devices` closure, existing views must
+        //    continue receiving events immediately (proving `views()` is not held across it).
+        let mut existing = connect(Info { pid: 4_000_061, since: 1_000, ..Default::default() }, vec![]);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (server_fb, client_fb) = UnixStream::pair().unwrap();
+        let initial = Arc::new(crate::model::Board { rev: 1, ..Default::default() });
+        let fallback_thread = std::thread::spawn(move || {
+            serve_with_board(
+                server_fb,
+                Info { pid: 4_000_062, since: 1_000, board_push: true, ..Default::default() },
+                move || initial,
+                move || {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.recv();
+                    line("devices", &crate::peers::DevicesView { enabled: false, ..Default::default() })
+                },
+            );
+        });
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("fallback entered");
+        emit("hosted-stream", &json!({ "key": "k", "text": "unblocked" }));
+        assert_eq!(next(&mut existing)["payload"]["text"], "unblocked");
+        release_tx.send(()).unwrap();
+        let mut fb_r = BufReader::new(client_fb);
+        assert_eq!(next(&mut fb_r)["event"], "board-push");
+        let fb_dev = next(&mut fb_r);
+        assert_eq!((fb_dev["event"].as_str(), fb_dev["payload"]["enabled"].as_bool()), (Some("devices"), Some(false)));
+
+        // 2. Once `emit_devices` caches a serialized snapshot, a newly connecting view uses the
+        //    cached event without invoking `fallback_devices` and writes it strictly ahead of
+        //    subsequent queued updates.
+        let v1 = crate::peers::DevicesView { enabled: true, ..Default::default() };
+        emit_devices(&v1);
+        assert_eq!(next(&mut existing)["payload"]["enabled"], true);
+        assert_eq!(next(&mut fb_r)["payload"]["enabled"], true);
+
+        let (server_cached, client_cached) = UnixStream::pair().unwrap();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        let initial2 = Arc::new(crate::model::Board { rev: 2, ..Default::default() });
+        let cached_thread = std::thread::spawn(move || {
+            serve_with_board_hook(
+                server_cached,
+                Info { pid: 4_000_063, since: 1_000, board_push: true, ..Default::default() },
+                move || initial2,
+                || panic!("cached devices snapshot should bypass fallback_devices"),
+                Some(move || {
+                    let _ = ready_tx.send(());
+                    let _ = go_rx.recv();
+                }),
+            );
+        });
+        ready_rx.recv_timeout(Duration::from_secs(5)).expect("cached view wrote initial board + cached devices");
+        let v2 = crate::peers::DevicesView { enabled: false, ..Default::default() };
+        emit_devices(&v2);
+        go_tx.send(()).unwrap();
+
+        let mut cached_r = BufReader::new(client_cached);
+        assert_eq!(next(&mut cached_r)["event"], "board-push");
+        let first_dev = next(&mut cached_r);
+        let second_dev = next(&mut cached_r);
+        assert_eq!((first_dev["event"].as_str(), first_dev["payload"]["enabled"].as_bool()), (Some("devices"), Some(true)));
+        assert_eq!((second_dev["event"].as_str(), second_dev["payload"]["enabled"].as_bool()), (Some("devices"), Some(false)));
+
+        drop((existing, fb_r, cached_r));
+        emit("ping", &Value::Null);
+        for pid in [4_000_061, 4_000_062, 4_000_063] {
+            gone(pid);
+        }
+        fallback_thread.join().unwrap();
+        cached_thread.join().unwrap();
     }
 
     #[test]
@@ -678,7 +851,7 @@ mod tests {
                 server,
                 Info { pid, board_push: true, ..Default::default() },
                 move || first_board,
-                Vec::new,
+                || None,
             )
         });
         let until = Instant::now() + Duration::from_secs(5);

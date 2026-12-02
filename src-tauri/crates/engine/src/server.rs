@@ -1212,9 +1212,9 @@ where
             let (engine, peers) = (ctx.engine.clone(), ctx.peers.clone());
             // The board as it is and your other devices' worktrees: what a view starts from.
             let initial = move || engine.board();
-            let extra = move || crate::views::line("devices", &peers.view()).into_iter().collect();
+            let fallback_devices = move || crate::views::line("devices", &peers.view());
             if let Err(e) = handoff_with("socket-sub", out, spawn, move |stream| {
-                crate::views::serve_with_board(stream, view, initial, extra);
+                crate::views::serve_with_board(stream, view, initial, fallback_devices);
             }) {
                 eprintln!("View subscribe handoff failed: {e}");
             }
