@@ -5607,31 +5607,42 @@ done
         let hosted_path = dir.join("hosted.json");
         let gate = dir.join("finish-first");
         let switch_gate = dir.join("finish-switch");
+        let cancel_gate = dir.join("finish-third");
+        struct TouchOnDrop(PathBuf);
+        impl Drop for TouchOnDrop { fn drop(&mut self) { let _ = std::fs::write(&self.0, b"unwind"); } }
+        let _touch_gates = (TouchOnDrop(gate.clone()), TouchOnDrop(switch_gate.clone()), TouchOnDrop(cancel_gate.clone()));
         let account = "test-adapter-reconcile-no-false-cancel";
         let key = key_of(Harness::Claude, account, "s1");
         remember_in(&hosted_path, Remembered::new(Harness::Claude, account.into(), "s1".into(), "/w".into())).unwrap();
         // Fake adapter: emits an autonomous `agent_thought_chunk`, answers prompt #1 once `gate`
-        // exists, holds `session/set_config_option` behind `switch_gate`, and answers prompt #2 immediately.
+        // exists, holds `session/set_config_option` behind `switch_gate`, answers prompt #2
+        // immediately, and holds prompt #3 behind `cancel_gate` so a real user Stop can stay pending.
         let script = format!(
             r#"
 gate="{gate}"
 switch_gate="{switch_gate}"
-first=1
-first_id=""
+cancel_gate="{cancel_gate}"
+prompt_n=0
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$1"
   id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
   case "$line" in
     *'"method":"session/prompt"'*)
-      if [ "$first" = "1" ]; then
-        first=0
-        first_id="$id"
+      prompt_n=$((prompt_n + 1))
+      if [ "$prompt_n" = "1" ]; then
+        pid1="$id"
         (
           while [ ! -f "$gate" ]; do sleep 0.02; done
-          printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$first_id"
+          printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$pid1"
         ) &
-      else
+      elif [ "$prompt_n" = "2" ]; then
         printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id"
+      else
+        pid3="$id"
+        (
+          while [ ! -f "$cancel_gate" ]; do sleep 0.02; done
+          printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"cancelled"}}}}\n' "$pid3"
+        ) &
       fi
       ;;
     *'"method":"session/set_config_option"'*)
@@ -5647,7 +5658,8 @@ while IFS= read -r line; do
 done
 "#,
             gate = gate.display(),
-            switch_gate = switch_gate.display()
+            switch_gate = switch_gate.display(),
+            cancel_gate = cancel_gate.display()
         );
         let ag = stand_in_managed_claude(account, &script, &dir, &home_dir, Some(package_stamp()), &claude_0812_init());
         let pid = ag.client.pid();
@@ -5745,21 +5757,39 @@ done
         assert_eq!(prompts.len(), 2, "both prompts must have run: {prompts:?}");
         assert!(cancels.is_empty(), "inferred-idle must not send session/cancel for an active, switching, or newly started turn: {cancels:?}");
 
-        // 4. An explicitly cancelled turn (`Claim::is_cancelled`) that is still settling past the
-        // idle grace window must NOT trigger a second `session/cancel` from inferred-idle recovery.
+        // 4. A real pending prompt stopped by the user (`cancel()`) whose adapter holds the reply
+        // past the idle grace window must NOT trigger a second `session/cancel` from recovery.
+        assert_eq!(send(&a, &key, "Third prompt to stop", None).unwrap().message, "Sent.");
+        wait_until("third prompt in flight", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some() && h.prompt_sent_at.is_some()));
+        let third_req_id = state().sessions[&key].prompt_id.unwrap();
+        assert!(ag.client.is_pending(third_req_id));
+        cancel(&key).unwrap();
+        wait_until("user stop cancel delivered", 10, || {
+            heard(&dir).iter().filter(|l| l.contains(r#""method":"session/cancel""#)).count() == 1
+        });
+        assert!(ag.client.is_pending(third_req_id), "third prompt must still be pending on rpc::Link");
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
-            let cancelled = Claim::already_cancelled();
-            h.running = true;
-            h.turn = Some(cancelled);
-            h.prompt_id = Some(999);
             h.prompt_sent_at = Some(sent_at);
             h.last_update_at = sent_at;
         }
         let mut s_cancelled = idle_sess();
         overlay_with(&mut s_cancelled, 0, ended_at + HARNESS_IDLE_GRACE_MS + 60_000, HARNESS_IDLE_GRACE_MS);
         assert!(state().sessions[&key].reconciling.is_none() && state().sessions[&key].cancelling == 0);
+        // Also verify `settle_ended_turn`'s writer-locked predicate rejects a cancelled real prompt.
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.reconciling = Some(ReconcileState { prompt_id: third_req_id, ended_at, sent: false });
+            h.cancelling += 1;
+        }
+        settle_ended_turn(Arc::clone(&ag), key.clone(), "s1".into(), third_req_id, ended_at);
+        wait_until("cancelled-turn settle aborted cleanly", 10, || state().sessions.get(&key).is_some_and(|h| h.cancelling == 0 && h.reconciling.is_none()));
+        std::fs::write(&cancel_gate, b"go").unwrap();
+        wait_until("stopped third prompt settled", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
+        let final_cancels: Vec<_> = heard(&dir).into_iter().filter(|l| l.contains(r#""method":"session/cancel""#)).collect();
+        assert_eq!(final_cancels.len(), 1, "recovery must not send a second session/cancel after user Stop: {final_cancels:?}");
 
         state().sessions.remove(&key);
         state().agents.remove(account);
