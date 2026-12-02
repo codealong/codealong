@@ -1,0 +1,400 @@
+//! Session controls: resume, model/effort/mode/place switches, cancel/steer/queue, tasks, archive/seen, search/route, side conversations, snooze/raise/quiet/label/pin.
+
+use super::*;
+
+/// Goes on with a session that isn't running where it says (`start::resume`), answering how it
+/// went as a send does, out of the archive as a send takes it. Where its harness copied it (a
+/// background job's), the copy takes its place, as a move's does.
+pub(super) fn resume(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let p: params::Resume = c.read()?;
+    unarchive_to_send(engine, c, key);
+    let board = engine.board();
+    let resumed = crate::start::resume(&board, &*cfg()?, key, &p.resume, &p.prompt, &sender_of(c.from)).map_err(words)?;
+    if !p.prompt.trim().is_empty() {
+        note_talking(engine, c, resumed.key.as_deref().unwrap_or(key));
+    }
+    if let Some(copy) = resumed.key.as_deref().filter(|k| *k != key) {
+        hand_over(engine, key, copy);
+    }
+    if matches!(c.from, From::Device | From::Phone) && resumed.sent.opened {
+        return Err(format!("It needs someone at this device: {}", resumed.sent.message));
+    }
+    to_value(resumed.sent)
+}
+
+/// Moves a session to another place (`start::switch_place`), releasing Codealong or closing its
+/// terminal first, and handing over to the copy when a background resume makes one.
+pub(super) fn switch_place(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let p: params::Place = c.read()?;
+    unarchive_to_send(engine, c, key);
+    let board = engine.board();
+    let resumed = crate::start::switch_place(&board, &*cfg()?, key, p.place, &sender_of(c.from)).map_err(words)?;
+    engine.hosted_changed();
+    if let Some(copy) = resumed.key.as_deref().filter(|k| *k != key) {
+        hand_over(engine, key, copy);
+    }
+    to_value(resumed.sent)
+}
+
+/// Switches a running session's model, for it alone (`send::switch_model`). Says what happened.
+pub(super) fn switch_model(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Model = c.read()?;
+    to_value(send::switch_model(&engine.board(), &*cfg()?, c.session()?, &p.model).map_err(words)?)
+}
+
+/// Switches a running session's effort level, for it alone (`send::switch_effort`). Says what
+/// happened.
+pub(super) fn switch_effort(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Effort = c.read()?;
+    to_value(send::switch_effort(&engine.board(), &*cfg()?, c.session()?, &p.effort).map_err(words)?)
+}
+
+/// Switches a session to another of the modes it offers, for it alone (`send::switch_mode`): one
+/// Codealong runs through its agent, one in a terminal by Shift+Tab pressed there. Says what
+/// happened, and the mode it's in now.
+pub(super) fn switch_mode(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Mode = c.read()?;
+    let switched = send::switch_mode(&engine.board(), &*cfg()?, c.session()?, &p.mode).map_err(words)?;
+    // The mode a press in a terminal is expected to have led to shows from the next board.
+    engine.hosted_changed();
+    to_value(switched)
+}
+
+/// Stops the turn it's taking: one Codealong runs, through its agent; any other, through its
+/// harness (`Adapter::interrupt`). Says what happened, and logs it (stops.rs).
+pub(super) fn cancel(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let board = engine.board();
+    let who = stops::who(&board, c.from);
+    if acp::hosts(key) {
+        let title = board.session(key).map(|(_, s)| s.title.clone()).unwrap_or_default();
+        return stops::noted(Stop::Stop, key, &title, &who, || acp::cancel(key)).map(|_| json!("Stopped.")).map_err(words);
+    }
+    let cfg = cfg()?;
+    let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    if !harness::turn_running(s) {
+        return Err("Its turn has already ended.".into());
+    }
+    stops::noted(Stop::Stop, key, &s.title, &who, || harness::adapter(s.harness).interrupt(&harness::Ctx { account: &account }, s)).map(Value::String).map_err(words)
+}
+
+/// Sends a message its harness holds until the turn ends into the turn it's taking now
+/// (`Adapter::steer_queued`), holding the session's input box meanwhile as a send does
+/// (`send::at_the_box`). Where that stops the step the turn is on, it's logged as a stop
+/// (stops.rs). Says what happened.
+pub(super) fn steer(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Steer = c.read()?;
+    let key = c.session()?;
+    // The session as it is once the box is held: a Remove before it may have taken the message out.
+    crate::send::at_the_box(key, || {
+        let (cfg, board) = (cfg()?, engine.board());
+        let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+        if !harness::turn_running(s) {
+            return Err("Its turn has already ended, so it takes what's held next.".into());
+        }
+        let adapter = harness::adapter(s.harness);
+        let steer = || adapter.steer_queued(&harness::Ctx { account: &account }, s, &p.id);
+        let said = if adapter.steer_queued_stops() { stops::noted(Stop::SendNow, &s.key, &s.title, &stops::who(&board, c.from), steer) } else { steer() };
+        said.map(Value::String).map_err(words)
+    })
+}
+
+/// Takes a message its harness holds until the turn ends out of what it holds
+/// (`Adapter::remove_queued`), so it never goes, holding the session's input box meanwhile as a
+/// send does (`send::at_the_box`). Says what happened, and where the others it held went back in
+/// after it, the ids they went under (`api::Unqueued`).
+pub(super) fn unqueue(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Steer = c.read()?;
+    let key = c.session()?;
+    crate::send::at_the_box(key, || {
+        let (cfg, board) = (cfg()?, engine.board());
+        let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+        let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx { account: &account }, s, &p.id).map_err(words)?;
+        serde_json::to_value(removed).map_err(words)
+    })
+}
+
+/// The session `key` and the command it left running in the background that `id` names
+/// (`Session::tasks`), with its account, for what its harness does to one.
+pub(super) fn with_task<T>(engine: &Handle, key: &str, id: &str, act: impl FnOnce(&dyn harness::Adapter, &harness::Ctx, &crate::model::Session, &crate::model::BackgroundTask) -> anyhow::Result<T>) -> Result<T, String> {
+    let (cfg, board) = (cfg()?, engine.board());
+    let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    let task = s.tasks.iter().find(|t| t.id == id).ok_or("That command isn't on the session's list any more.")?;
+    act(harness::adapter(s.harness), &harness::Ctx { account: &account }, s, task).map_err(words)
+}
+
+/// The last of what a command a session left running in the background printed
+/// (`Adapter::task_output`).
+pub(super) fn task_output(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Task = c.read()?;
+    to_value(with_task(engine, c.session()?, &p.id, |a, ctx, s, t| a.task_output(ctx, s, t))?)
+}
+
+/// Stops a command a session left running in the background (`Adapter::stop_task`), saying how
+/// it went.
+pub(super) fn task_stop(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Task = c.read()?;
+    to_value(with_task(engine, c.session()?, &p.id, |a, ctx, s, t| a.stop_task(ctx, s, t))?)
+}
+
+/// The time of this device's board that shows a change, for a window here to know when the
+/// engine has caught up (ahead.ts); none for another device, whose boards keep their own time.
+pub(super) fn shown_at(c: &Call, at: Option<i64>) -> Value {
+    if *c.from == From::Here { json!(at) } else { Value::Null }
+}
+
+/// Archives it, or unarchives it with `archived: false` (Codex threads in Codex itself).
+/// From the command, archiving holds to idle/stopped sessions without live work (agentdone.rs).
+pub(super) fn archive(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Archive = c.read()?;
+    let key = c.session()?;
+    if let From::Command(by) = c.from {
+        let board = engine.board();
+        let (_, s) = engine.find_session(key).ok_or("Codealong doesn't list that session.")?;
+        if p.archived && !s.archived {
+            crate::agentdone::may_archive_from_command(&board, by.as_deref(), &s)?;
+        }
+    }
+    // How it stands as it's archived (dismissed.rs), read before it is.
+    let leaving = if p.archived { engine.read(|b| b.session(key).and_then(|(_, s)| crate::dismissed::leaving(b, s, crate::dismissed::What::Archive, c.from))) } else { None };
+    let at = engine.archive(key, p.archived).map_err(words)?.at;
+    match leaving {
+        Some(leaving) => leaving.note(),
+        None if !p.archived => crate::dismissed::undone(key),
+        None => {}
+    }
+    Ok(shown_at(c, at))
+}
+
+/// Archives or unarchives one or more idle sessions from the command (agentdone.rs).
+pub(super) fn agent_archive(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::AgentArchive = c.read()?;
+    to_value(crate::agentdone::archive_batch(engine, c.from, &p.keys, p.archived)?)
+}
+
+/// Names it where its harness keeps its name, so the harness shows it too.
+pub(super) fn rename(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Rename = c.read()?;
+    let at = engine.rename(c.session()?, &p.name).map_err(words)?;
+    Ok(shown_at(c, at))
+}
+
+/// Marks finished turns seen, several sessions at once (`keys`).
+pub(super) fn mark_seen(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let keys = c.read::<params::Keys>()?.keys;
+    Ok(match c.from {
+        From::Here => json!(engine.mark_seen_shown(keys)),
+        From::Device | From::Phone | From::Command(_) => {
+            engine.mark_seen(keys);
+            Value::Null
+        }
+    })
+}
+
+/// Marks sessions unread, several at once (`keys`): each is Your turn again until it's seen or
+/// prompted (`board::apply_unread`).
+pub(super) fn mark_unread(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let keys = c.read::<params::Keys>()?.keys;
+    Ok(match c.from {
+        From::Here => json!(engine.mark_unread_shown(keys)),
+        From::Device | From::Phone | From::Command(_) => {
+            engine.mark_unread(keys);
+            Value::Null
+        }
+    })
+}
+
+/// Marks the turn a session is taking seen, for its own agent alone (`board::apply_agent_seen`):
+/// whether a turn holds anything for you is the agent's to say only of its own, so neither
+/// another session nor a window asks it (yours is Mark as seen).
+pub(super) fn agent_seen(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::AgentSeen = c.read()?;
+    let key = c.session()?;
+    let From::Command(Some(by)) = c.from else {
+        return Err("Only a session's own agent marks its turn seen, with `codealong session seen me` run in the session.".into());
+    };
+    if by != key {
+        return Err("A session marks only its own turn seen (`codealong session seen me`): whether another's needs its user is theirs to see.".into());
+    }
+    let note = p.note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    if note.as_ref().is_some_and(|n| n.chars().count() > crate::tags::NOTE_LONGEST) {
+        return Err(format!("The note is at most {} characters: a sentence on what the turn came to.", crate::tags::NOTE_LONGEST));
+    }
+    if !engine.read(|b| b.session(key).is_some()) {
+        return Err("Codealong doesn't list that session.".into());
+    }
+    Ok(shown_at(c, engine.agent_seen(key, note)))
+}
+
+/// What was said in this device's sessions.
+pub(super) fn search(_: &Handle, c: &Call) -> Result<Value, String> {
+    to_value(crate::search::typed(&c.read::<params::Search>()?.words))
+}
+
+/// What another device found, by the keys its sessions have here.
+pub(super) fn found_back(v: Value, device: &str) -> Result<Value, String> {
+    let mut found: crate::search::Found = typed(v)?;
+    for h in &mut found.hits {
+        h.key = peerfeed::remote_key(device, &h.key);
+    }
+    to_value(found)
+}
+
+/// Where typed text goes, as the quick panel suggests it (route.rs).
+pub(super) fn route(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Route = c.read()?;
+    let project = Some(p.project.as_str()).filter(|p| !p.is_empty()).unwrap_or(crate::route::ALL_PROJECTS);
+    to_value(crate::route::suggest(&engine.board(), project, &p.text).map_err(words)?)
+}
+
+
+/// Asks a throwaway copy of it `text`, on the side (side.rs): the session carries on, unaware.
+/// Returns the side conversation with the question in it; the answer goes to the windows. A
+/// helper you ask about is one you've taken up, as one you send a message to is (`note_talking`),
+/// so it's listed where its side conversation is.
+pub(super) fn side_ask(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Side = c.read()?;
+    let key = c.session()?;
+    let asked_at = now_ms();
+    let side = crate::side::ask(&engine.board(), &*cfg()?, key, &p.text, p.from.as_deref()).map_err(words)?;
+    // Seen as of the question, once its copy has it: its answer comes after that, however late
+    // the engine takes the mark, and brings the session back (board.rs `apply_side_answer`). One
+    // that couldn't be asked isn't marked at all.
+    if p.seen {
+        engine.mark_seen_at(vec![key.to_string()], asked_at);
+    }
+    note_talking(engine, c, key);
+    to_value(side)
+}
+
+/// A fork told what was said in a side conversation needs a Mac that knows to: one from before
+/// would fork without it, and the copy would start on what to do with none of what it was about.
+pub(super) fn fork_with_side(params: &Value) -> Option<(&'static str, &'static str)> {
+    params.get("side").is_some_and(|s| !s.is_null()).then_some((codealong_peer::proto::SIDE_FORK, "to fork from a side conversation from here: its version would fork without what was said there."))
+}
+
+/// A question that goes on in the side conversation a window reads needs a Mac that knows to: one
+/// from before would ask the open one, or a new copy that knows none of it.
+pub(super) fn side_from(params: &Value) -> Option<(&'static str, &'static str)> {
+    params.get("from").is_some_and(|f| !f.is_null()).then_some((codealong_peer::proto::SIDE_FROM, "to go on with a side conversation from before from here: its version would ask a new copy that knows none of it."))
+}
+
+/// Closes its side conversation: a copy that's answering answers what it was asked and then ends,
+/// and what was said is kept to read (`side::close`, `side::past`).
+pub(super) fn side_close(_: &Handle, c: &Call) -> Result<Value, String> {
+    crate::side::close(c.session()?);
+    Ok(Value::Null)
+}
+
+/// Its open side conversation, if it has one.
+pub(super) fn side_get(_: &Handle, c: &Call) -> Result<Value, String> {
+    to_value(crate::side::get(c.session()?))
+}
+
+/// The side conversations kept for it, the latest first.
+pub(super) fn side_past(_: &Handle, c: &Call) -> Result<Value, String> {
+    to_value(crate::side::past(c.session()?))
+}
+
+/// Forgets one of its kept side conversations, by id.
+pub(super) fn side_forget(_: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::SideForget = c.read()?;
+    crate::side::forget(&p.id).map_err(words)?;
+    Ok(Value::Null)
+}
+
+/// Another device's side conversation, by the key its session has here.
+pub(super) fn side_back(v: Value, device: &str) -> Result<Value, String> {
+    let Some(mut side) = typed::<Option<crate::side::Side>>(v)? else { return Ok(Value::Null) };
+    side.key = peerfeed::remote_key(device, &side.key);
+    to_value(side)
+}
+
+/// Another device's kept side conversations, by the key their session has here.
+pub(super) fn kept_back(v: Value, device: &str) -> Result<Value, String> {
+    let mut kept: Vec<crate::side::Kept> = typed(v)?;
+    for k in &mut kept {
+        k.key = peerfeed::remote_key(device, &k.key);
+    }
+    to_value(kept)
+}
+
+/// The skills its box's `/` list offers: its folder's and its account's, as this machine reads them
+/// (skills.rs).
+pub(super) fn session_skills(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let (cwd, account) = engine.read(|b| b.session(key).map(|(_, s)| (s.cwd.clone(), s.account.clone()))).ok_or("That session isn't on the board any more.")?;
+    let folders: Vec<String> = Some(cwd).filter(|f| !f.is_empty()).into_iter().collect();
+    to_value(crate::skills::list(&folders, &[account], &*cfg()?))
+}
+
+/// Opens one of a worktree's targets (`target`), as a click does: a session's terminal, the
+/// worktree in an editor (`engine::open_on`).
+pub(super) fn open(engine: &Handle, c: &Call) -> Result<Value, String> {
+    engine.open(c.key, &c.read::<params::Open>()?.target).map_err(words)?;
+    Ok(Value::Null)
+}
+
+/// Snoozes sessions (`keys`) until `until` (ms since the epoch), or wakes them with none.
+pub(super) fn snooze(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Snooze = c.read()?;
+    let wake = p.wake_on();
+    Ok(shown_at(c, engine.snooze(p.keys, p.until, wake)))
+}
+
+
+/// Moves sessions (`keys`) to the top of what waits on you, or back to their places with `raised`
+/// false (`board::apply_raise`). One the command asks for, here or through another device, is an
+/// agent's: it goes after the ones you moved, says who and why, and is turned down where you've
+/// said otherwise (`board::raise_refused`).
+pub(super) fn raise(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Raise = c.read()?;
+    let agent = p.agent || matches!(c.from, From::Command(_));
+    let note = p.note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    if note.as_ref().is_some_and(|n| n.chars().count() > crate::tags::NOTE_LONGEST) {
+        return Err(format!("The note is at most {} characters: a sentence on why.", crate::tags::NOTE_LONGEST));
+    }
+    let by = crate::model::Raised { at: 0, agent, by: p.by.filter(|_| agent), by_title: p.by_title.filter(|_| agent), note };
+    Ok(shown_at(c, engine.raise(p.keys, p.raised, by)?))
+}
+
+/// Quiets sessions (`keys`), or makes them heard again with `quiet` false.
+pub(super) fn quiet(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Quiet = c.read()?;
+    Ok(shown_at(c, engine.quiet(p.keys, p.quiet)))
+}
+
+/// Puts labels on sessions (`keys`), by name or id, making a label of a name that's none yet, and
+/// takes others off. A window here is answered as `shown_at` says; anyone else with the names of
+/// the labels each wears now, by its key here (`labels`), which the command says: another Mac's
+/// board shows them only with this one's next feed. Null when the engine didn't show the change
+/// in time, as a busy one may not: the board would still have the labels from before.
+pub(super) fn label(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Label = c.read()?;
+    let keys = p.keys.clone();
+    let at = engine.label(p.keys, p.add, p.remove)?;
+    if *c.from == From::Here {
+        return Ok(json!(at));
+    }
+    Ok(json!({ "labels": at.map(|_| engine.read(|b| worn_by(b, &keys))) }))
+}
+
+/// The names of the labels each of `keys` wears on `board`, none for one it doesn't list.
+pub(super) fn worn_by(board: &crate::model::Board, keys: &[String]) -> BTreeMap<String, Vec<String>> {
+    keys.iter().map(|k| (k.clone(), board.session(k).map(|(_, s)| s.labels.iter().map(|l| l.name.clone()).collect()).unwrap_or_default())).collect()
+}
+
+/// Pins sessions (`keys`) at the top of the pinned ones, or unpins them with `pinned` false.
+pub(super) fn pin(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Pin = c.read()?;
+    Ok(shown_at(c, engine.pin(p.keys, p.pinned)))
+}
+
+/// Makes helpers (`keys`) sessions of your own, for good.
+pub(super) fn make_own(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Own = c.read()?;
+    Ok(shown_at(c, engine.make_own(p.keys)))
+}
+

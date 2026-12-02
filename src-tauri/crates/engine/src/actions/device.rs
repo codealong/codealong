@@ -1,0 +1,244 @@
+//! PR detail/review/merge, image transfer, worktree preview/reusable/removal, and voice/meeting controls.
+
+use super::*;
+
+/// A PR's description, reviews, comments and changed files, as this device's `gh` reads them.
+/// With it, your draft review of it, which a review would submit: the device shows it first.
+pub(super) fn pr_detail(_engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Pr = c.read()?;
+    let (detail, yours) = std::thread::scope(|scope| {
+        let detail = scope.spawn(|| crate::github::detail(&p.repo, p.number));
+        let yours = scope.spawn(|| crate::github::your_review(&p.repo, p.number));
+        (detail.join(), yours.join())
+    });
+    let mut detail = detail.map_err(|_| "GitHub request failed".to_string())?.map_err(words)?.for_devices();
+    detail.draft = yours.ok().and_then(Result::ok).and_then(|y| y.draft).map(|d| d.for_devices());
+    serde_json::to_value(detail).map_err(words)
+}
+
+/// What a PR's merge box offers you: the engine's own box, in the shape codealong-peer's
+/// `pr::MergeBox` reads.
+pub(super) fn pr_merge_box(_engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Pr = c.read()?;
+    serde_json::to_value(crate::prmerge::merge_box(&p.repo, p.number).map_err(words)?).map_err(words)
+}
+
+/// Reviews a PR as you, as the PR card's box does (calls.rs `review_pr`).
+pub(super) fn pr_review(engine: &Handle, c: &Call) -> Result<Value, String> {
+    use codealong_peer::pr::Verdict;
+    let p: params::PrReview = c.read()?;
+    let verdict = match p.verdict {
+        Verdict::Approve => crate::github::Verdict::Approve,
+        Verdict::Comment => crate::github::Verdict::Comment,
+        Verdict::RequestChanges => crate::github::Verdict::RequestChanges,
+    };
+    // It submits your draft review, comments and all: only the one the asking device showed, as
+    // it was read here.
+    let found = crate::github::your_review(&p.repo, p.number).map_err(|e| format!("Couldn't look for a draft review of yours on #{}, which a review would submit: {}", p.number, words(e)))?.draft;
+    draft_shown(found.as_ref().map(|d| (d.stamp(), d.count as u64, d.comments.len() as u64)), p.draft.as_deref(), p.number)?;
+    let reviewed = crate::github::review_with(&p.repo, p.number, verdict, &p.body, found.as_ref()).map_err(words)?;
+    engine.approved(&p.repo, p.number, verdict, reviewed.commit.clone());
+    serde_json::to_value(codealong_peer::pr::Reviewed { draft: reviewed.draft.map(|n| n as u64) }).map_err(words)
+}
+
+/// Whether a review may go: it submits your draft review of the PR (`found`: its stamp, how many
+/// comments it has and how many of them were read), so only when that's the one the asking device
+/// showed (`shown`, its stamp), unchanged, and it was shown whole: the stamp can't see comments
+/// past the ones read. A draft gone since is no matter: the review goes alone.
+pub(super) fn draft_shown(found: Option<(String, u64, u64)>, shown: Option<&str>, number: u64) -> Result<(), String> {
+    match (found, shown) {
+        (Some((_, n, _)), None) => Err(format!("You have a draft review of #{number} on GitHub with {n} {}, which this would submit. Open the PR again to read it first.", if n == 1 { "comment" } else { "comments" })),
+        (Some((stamp, _, _)), Some(shown)) if stamp != shown => Err(format!("Your draft review of #{number} has changed since it was shown. Open the PR again to read it first.")),
+        (Some((_, n, read)), Some(_)) if n > read => Err(format!("Your draft review of #{number} has {n} comments, more than another device is shown: finish it on GitHub.")),
+        _ => Ok(()),
+    }
+}
+
+/// Does what the merge box does, as you (calls.rs `merge_pr`). The op crosses in codealong-peer's
+/// shape, which is the engine's own (`prmerge::Op`), as its tests check.
+pub(super) fn pr_merge(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::PrMerge = c.read()?;
+    let op: crate::prmerge::Op = serde_json::from_value(serde_json::to_value(&p.op).map_err(words)?).map_err(|e| format!("The merge box's act doesn't read: {e}"))?;
+    let acted = crate::prmerge::act(p.number, &p.id, &op).map_err(words)?;
+    if acted.merged {
+        engine.merged(&p.repo, p.number);
+    } else {
+        engine.pr_changed();
+    }
+    serde_json::to_value(codealong_peer::pr::Merged { note: acted.note, merged: acted.merged }).map_err(words)
+}
+
+/// Sets sessions that need you (`keys`) aside until their side conversations answer
+/// (`board::apply_aside`).
+pub(super) fn aside(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let keys = c.read::<params::Keys>()?.keys;
+    Ok(shown_at(c, engine.aside(keys)))
+}
+
+/// Snoozes your review of PRs (`keys`, `owner/name#number`) until `until`, or wakes it.
+pub(super) fn pr_snooze(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Snooze = c.read()?;
+    let wake = p.wake_on();
+    Ok(shown_at(c, engine.snooze_reviews(p.keys, p.until, wake)))
+}
+
+/// Keeps an image another device will send a session or start one with, as a paste into the
+/// reply box does (lib.rs `save_attachment`): only an image, which the prompt refers to and
+/// every harness's send turns into its way to the file (`attachments::expand`).
+pub(super) fn image_keep(_engine: &Handle, c: &Call) -> Result<Value, String> {
+    use crate::attachments;
+    let p: params::ImageKeep = c.read()?;
+    let bytes = data_encoding::BASE64.decode(p.data.as_bytes()).map_err(|_| "The image didn't arrive whole.".to_string())?;
+    if attachments::image_kind(&bytes).is_none() {
+        return Err("That isn't an image an agent can be sent: PNG, JPEG, GIF or WebP.".into());
+    }
+    if bytes.len() > api::IMAGE_MAX_BYTES.min(attachments::MAX_IMAGE_BYTES) {
+        return Err(format!("That image is over {} MB.", api::IMAGE_MAX_BYTES / (1024 * 1024)));
+    }
+    let kept = attachments::keep(&bytes, &p.name).map_err(words)?;
+    serde_json::to_value(api::Kept { reference: kept.reference(), path: kept.path }).map_err(words)
+}
+
+/// An image a prompt refers to, for another device to show in the conversation: only one
+/// Codealong kept (`attachments::locate`), so nothing else on this Mac can be read.
+pub(super) fn image_read(_engine: &Handle, c: &Call) -> Result<Value, String> {
+    use crate::attachments;
+    let p: params::ImageRead = c.read()?;
+    let file = p.path.starts_with(attachments::IMAGES).then(|| attachments::locate(&p.path)).flatten().ok_or("That isn't one of Codealong's images.")?;
+    let bytes = kept_image(&file, api::IMAGE_MAX_BYTES)?;
+    serde_json::to_value(api::Image { data: data_encoding::BASE64.encode(&bytes), mime: attachments::mime(&p.path).into() }).map_err(words)
+}
+
+/// An image a session on another device refers to (`images/<hash>.<ext>`), for a window here to
+/// show (lib.rs `serve_image`): asked of that device (`api::IMAGE_READ`) and kept here by the
+/// bytes that came (`attachments::keep_image_in`), so it's asked for once. One at a time from
+/// each device (`one_at_a_time`): a conversation's images all load at once, and a device cuts
+/// off one that asks it for too much at once (peers.rs `REQUESTS_MAX`).
+pub fn image_from(engine: &Handle, peers: &Peers, device: &str, path: &str) -> Result<Vec<u8>, String> {
+    use crate::attachments;
+    let turn = one_at_a_time(device);
+    let _one = turn.lock().unwrap_or_else(|e| e.into_inner());
+    // A window may have had it come while this one waited.
+    if let Some(bytes) = attachments::locate(path).and_then(|f| std::fs::read(f).ok()) {
+        return Ok(bytes);
+    }
+    let image: api::Image = typed(run_on(engine, peers, api::IMAGE_READ, Some(device), params::ImageRead { path: path.into() })?)?;
+    let bytes = data_encoding::BASE64.decode(image.data.as_bytes()).map_err(|_| "The image didn't arrive whole.".to_string())?;
+    attachments::keep_image_in(&attachments::images_dir(), &bytes).ok_or("That isn't an image a window can show.")?;
+    Ok(bytes)
+}
+
+/// What a device's images are asked for under, one at a time: a device of its own each, so one
+/// slow to answer holds up none of the others'.
+pub(super) fn one_at_a_time(device: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    static TURNS: std::sync::Mutex<BTreeMap<String, std::sync::Arc<std::sync::Mutex<()>>>> = std::sync::Mutex::new(BTreeMap::new());
+    TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(device.to_string()).or_default().clone()
+}
+
+/// An image file's bytes, when it's a file of its own (not a link, which could lead anywhere)
+/// and no bigger than `most`.
+pub(super) fn kept_image(file: &std::path::Path, most: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let gone = || "That image is gone from this machine.".to_string();
+    let f = crate::os::files::open_no_follow(file).map_err(|_| gone())?;
+    let meta = f.metadata().map_err(|_| gone())?;
+    if !meta.is_file() {
+        return Err(gone());
+    }
+    if meta.len() > most as u64 {
+        return Err(format!("That image is over {} MB, too big to send.", most / (1024 * 1024)));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    f.take(most as u64 + 1).read_to_end(&mut bytes).map_err(|_| gone())?;
+    if bytes.len() > most {
+        return Err(format!("That image is over {} MB, too big to send.", most / (1024 * 1024)));
+    }
+    Ok(bytes)
+}
+
+
+/// Changes the worktree's preview: its URL, port and the Chrome profile it opens in
+/// (`previews::set`). Says whether that changed anything and what it's set to now, and, for a
+/// window here, the time of the board that shows it (`at`).
+pub(super) fn set_preview(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let (set, at) = engine.set_preview(c.key, &c.read::<params::Preview>()?).map_err(words)?;
+    Ok(json!({ "at": shown_at(c, at), "changed": set.changed, "preview": set.preview }))
+}
+
+/// Marks the worktree reusable or not (`reusable::mark`). Says whether that changed it, and the
+/// time of the board that shows it, as `set_preview` does.
+/// What this Mac can hear with, and the apps that record or play now (listen.rs `hearing`).
+pub(super) fn hearing(_: &Handle, _: &Call) -> Result<Value, String> {
+    let cfg = crate::config::current().map_err(words)?;
+    crate::listen::turned_on(&cfg).map_err(words)?;
+    to_value(crate::listen::hearing(&cfg))
+}
+
+/// Takes the meeting on offer or passes on it (meetings.rs): the listening it started, or nothing.
+pub(super) fn meeting(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Meeting = c.read()?;
+    if !p.take {
+        crate::meetings::pass(engine, &p.id);
+        return Ok(Value::Null);
+    }
+    let listening = crate::meetings::take(engine, &p.id, p.role).map_err(words)?;
+    serde_json::to_value(listening).map_err(|e| e.to_string())
+}
+
+/// Has macOS ask for your calendar, when it hasn't yet: where the calendar stands after.
+pub(super) fn calendar(engine: &Handle, _: &Call) -> Result<Value, String> {
+    let status = crate::meetings::ask(engine).map_err(words)?;
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
+/// Listen now (meetings.rs `now`): the listening it started, once its session has it.
+pub(super) fn listen_now(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::ListenNow = c.read()?;
+    let listening = crate::meetings::now(engine, p.meeting.as_deref(), &p.lane, &p.ask).map_err(words)?;
+    serde_json::to_value(listening).map_err(|e| e.to_string())
+}
+
+/// Starts or ends a session's listening: the listening as it is now. A meeting's that you end
+/// moments after it began, with nothing heard, was started by mistake, and is put away with its
+/// session (meetings.rs `put_away`).
+pub(super) fn listen(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Listen = c.read()?;
+    let key = c.session()?;
+    let listening = if p.on { crate::listen::start(engine, key, &p.ask) } else { crate::listen::stop(key) }.map_err(words)?;
+    // Done with as it ended (`listen::stop`), so its session was never told to finish up.
+    if !p.on && listening.done && crate::meetings::stray(&listening) {
+        crate::meetings::put_away(engine, &listening);
+    }
+    serde_json::to_value(listening).map_err(|e| e.to_string())
+}
+
+pub(super) fn set_reusable(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let (changed, at) = engine.set_reusable(c.key, c.read::<params::Reusable>()?.on).map_err(words)?;
+    Ok(json!({ "at": shown_at(c, at), "changed": changed }))
+}
+
+/// Removes the worktree when nothing in it would be lost, or with `dry_run` only says whether it
+/// can go and what would run (cleanup.rs). One that stays answers why, not an error: it's the
+/// answer to the question the menu and the command ask.
+pub(super) fn remove_worktree(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Remove = c.read()?;
+    if p.dry_run {
+        let plan = crate::cleanup::plan(&engine.board(), &*cfg()?, c.key, None)?;
+        // What would run only for one that can go: listed for one that stays, the commands read
+        // as something to run by hand.
+        let steps = if plan.kept.is_none() { plan.steps() } else { Vec::new() };
+        let message = match (&plan.kept, &plan.skipped) {
+            (Some(why), _) => format!("{} stays: {why}.", plan.name),
+            (None, Some(why)) => format!("{} can go: nothing in it would be lost. The repo's WorktreeRemove hook won't run ({why}), so git removes it.", plan.name),
+            (None, None) => format!("{} can go: nothing in it would be lost.", plan.name),
+        };
+        return to_value(api::Removal { removed: plan.kept.is_none(), message, steps, noted: false });
+    }
+    // What failed partway, as what stays, is said, not an error: the worktree is still there.
+    let done = crate::cleanup::remove(&|| engine.board(), &*cfg()?, c.key, None)?;
+    to_value(match done.result {
+        Ok(gone) => api::Removal { removed: true, message: gone.said, steps: done.plan.steps(), noted: gone.partly },
+        Err(why) => api::Removal { removed: false, message: why, steps: Vec::new(), noted: false },
+    })
+}
+

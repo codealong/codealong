@@ -1,0 +1,472 @@
+//! Conversation pages, live stream, pending asks, prompt sending, suggestions, and tagging.
+
+use super::*;
+
+/// A page of the conversation, from its own record (transcript.rs): the newest without
+/// `before`, else what came before it.
+pub(super) fn page(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Page = c.read()?;
+    to_value(transcript::page_with(&engine.board(), &engine.archived(), &*cfg()?, c.session()?, p.before, 60).map_err(words)?)
+}
+
+/// What it said and did after `after`, as it goes on.
+pub(super) fn newer(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Newer = c.read()?;
+    to_value(transcript::newer_with(&engine.board(), &engine.archived(), &*cfg()?, c.session()?, p.after).map_err(words)?)
+}
+
+/// What it waits on you to allow, when Codealong can answer for it (`Adapter::pending`).
+pub(super) fn pending(engine: &Handle, c: &Call) -> Result<Value, String> {
+    to_value(pending_of(engine, c.session()?)?)
+}
+
+/// What the session `key` waits on you for: a terminal run, a move confirmation, or its harness.
+pub(super) fn pending_of(engine: &Handle, key: &str) -> Result<Option<api::Pending>, String> {
+    if let Some(asked) = crate::terminal::of_session(key) {
+        let terminal = engine.read(|b| crate::launch::terminal_name(&b.apps.terminal_id));
+        return Ok(Some(crate::terminal::pending(&asked, &terminal)));
+    }
+    if let Some(asked) = crate::agentmove::pending_for(key) { return Ok(Some(asked)); }
+    if acp::hosts(key) {
+        return aside::hosted_pending(engine, key);
+    }
+    let (cfg, board) = (cfg()?, engine.board());
+    let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    Ok(harness::adapter(s.harness).pending(&harness::Ctx { account: &account }, s))
+}
+
+/// How a message sent to it would reach it (send.rs `way_in`).
+pub(super) fn way(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    if acp::hosts(key) {
+        return Ok(Value::Null);
+    }
+    to_value(send::way_in(&engine.board(), &*cfg()?, key).map_err(words)?)
+}
+
+/// The reply a session is writing that its record doesn't have yet: one Codealong runs, or one
+/// whose harness hands it over as it's written (`Adapter::writing`). For a panel that opens
+/// mid-turn, and again as the record grows.
+pub(super) fn stream(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    if let Some(s) = acp::stream(key) {
+        return to_value(Some(s));
+    }
+    // Off the board's lock: a harness may look at the session's record.
+    let Some(s) = engine.read(|b| b.session(key).map(|(_, s)| s.clone())) else { return Ok(Value::Null) };
+    let text = harness::adapter(s.harness).writing(&s);
+    to_value(text.map(|text| api::Stream { key: key.to_string(), text, tool: None }))
+}
+
+/// How long a deny that couldn't carry your words waits for the session to stop waiting on you
+/// before they're sent.
+pub(super) const ANSWERED_WAIT: Duration = Duration::from_secs(10);
+
+/// Allows or denies the tool call `id` it waits on, if it's still the one waiting; or, with
+/// `answers`, answers the questions it asks (`Pending::questions`). A deny with a `message`
+/// tells it what to do instead: in the same answer where its harness takes words with one
+/// (`Adapter::deny_saying`), else sent as a prompt once it no longer waits.
+pub(super) fn answer_call(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let said = answer_here(engine, c)?;
+    let p: params::Answer = c.read()?;
+    // A call you allowed or denied here is counted with your part in the work (turns.rs); an
+    // answer to its question is in its record.
+    if let (Some(answer), true, true) = (p.answer, matches!(c.from, From::Here | From::Phone), p.answers.as_ref().is_none_or(|a| a.is_null())) {
+        let word = match answer {
+            api::Answer::Allow => "allow",
+            api::Answer::Always => "always",
+            api::Answer::Deny => "deny",
+        };
+        crate::turns::note_answer(c.session()?, word, "");
+    }
+    // Answering what it waited on (a question, a permission, or words in place of the call)
+    // answers what was suggested and tagged on it, as a message does (`send_prompt`).
+    forget_suggested(engine, c.from, c.session()?);
+    Ok(said)
+}
+
+/// Runs a command you ran for the session (led by `!` in its box, or Run on a shell block in its
+/// conversation) in a new tab of your terminal, as you, and has the session told what it printed
+/// once it ends (terminal.rs `report_ended`): an agent that writes a command for you to run wants
+/// what it prints, whatever its harness.
+pub(super) fn run_command(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    if !matches!(c.from, From::Here | From::Phone) {
+        return Err("A command runs for a session only when you ask on the machine it runs on or from your phone.".into());
+    }
+    let p: params::RunCommand = c.read()?;
+    let command = command_to_run(&p)?;
+    let (apps, lanes, found) = engine.read(|b| (b.apps.clone(), b.lanes.clone(), b.session(key).map(|(l, s)| (s.title.clone(), crate::board::session_folder(&l.path, &s.cwd)))));
+    let (title, folder) = found.ok_or("Codealong doesn't list that session.")?;
+    // A phone doesn't know the session's folder as this Mac has it, so it leaves it to this Mac.
+    let cwd = if p.folder.is_empty() { folder } else { p.folder };
+    let (id, at) = crate::terminal::new_id();
+    let asked = crate::terminal::Asked { id, ask: crate::terminal::Ask { session: key.to_string(), command, cwd: cwd.into(), ..Default::default() }, at };
+    let run = crate::terminal::start_with(&asked, &apps, &lanes, &title, true, p.fresh).map_err(words)?;
+    // The session waits on it meanwhile, unless what it prints can't be sent to it.
+    let told = cfg().is_ok_and(|cfg| crate::send::takes_unattended(&engine.board(), &cfg, key));
+    crate::terminal::report(&run, told);
+    engine.hosted_changed();
+    Ok(json!(format!("Running it in {}. What it prints goes to the session when it ends.", run.place())))
+}
+
+/// What `run_command` runs: a block without its comments (runcode.rs), its `!` the shell's; a
+/// command led by `!` as typed, as the box's bash mode runs one.
+pub(super) fn command_to_run(p: &params::RunCommand) -> Result<String, String> {
+    if p.block {
+        return crate::runcode::command(&p.text).map_err(words);
+    }
+    let command = crate::send::shell_command_body(&p.text).to_string();
+    match crate::terminal::refused(&command) {
+        Some(why) => Err(why.into()),
+        None => Ok(command),
+    }
+}
+
+/// Answers a command the session's agent asks to run in your terminal (terminal.rs): Deny refuses
+/// it, with your words when you wrote some, and Allow opens its tab. Only you allow it, from a
+/// window here or your phone: the command may only deny (`deny_only`), and another Mac's request
+/// may come from an agent there. It's asked every time, so there's no Always.
+pub(super) fn answer_run(engine: &Handle, c: &Call, key: &str, id: &str, answer: api::Answer, saying: Option<&str>) -> Result<Value, String> {
+    let gone = || "It isn't waiting on that any more: its agent stopped asking.".to_string();
+    match answer {
+        api::Answer::Deny => crate::terminal::deny(key, id, saying).map(Value::String).ok_or_else(gone),
+        api::Answer::Always => Err("A command for your terminal is asked about every time: allow it once, or deny it.".into()),
+        api::Answer::Allow if !matches!(c.from, From::Here | From::Phone) => Err("A command runs in your terminal only when you allow it on its machine or from your phone.".into()),
+        api::Answer::Allow => {
+            let open = |a: &crate::terminal::Asked| {
+                let (apps, lanes, title) = engine.read(|b| (b.apps.clone(), b.lanes.clone(), b.session(&a.ask.session).map(|(_, s)| s.title.clone()).unwrap_or_default()));
+                crate::terminal::start(a, &apps, &lanes, &title, false)
+            };
+            let said = crate::terminal::allow(key, id, open).ok_or_else(gone)?.map_err(words)?;
+            Ok(Value::String(said))
+        }
+    }
+}
+
+/// The answer itself, as `answer_call` says.
+pub(super) fn answer_here(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let p: params::Answer = c.read()?;
+    let (answer, id) = (p.answer.ok_or("The request has no answer.")?, p.id);
+    let answers = p.answers.filter(|a| !a.is_null());
+    let saying = p.message.as_deref().map(str::trim).filter(|m| !m.is_empty() && answer == api::Answer::Deny && answers.is_none());
+    if crate::terminal::is_id(&id) { return answer_run(engine, c, key, &id, answer, saying); }
+    if crate::agentmove::is_id(&id) { return crate::agentmove::answer(engine, c, key, &id, answer, saying); }
+    if acp::hosts(key) {
+        // What it asks of you there is a form (acp/forms.rs), answered with what you picked and
+        // wrote, or questions its agent asked without waiting on them (actions/aside.rs).
+        if let Some(said) = aside::answer(engine, c, key, &id, answer, answers.as_ref(), saying)? { return Ok(said) }
+        if let Some(a) = &answers {
+            return acp::answer_form(key, &id, a).map(Value::String).map_err(words);
+        }
+        // Questions declined with words: the words answer them, as a hook's deny carries them in
+        // a terminal (`Adapter::deny_saying`), where its form takes them.
+        if let Some(m) = saying {
+            if let Some(said) = acp::answer_saying(key, &id, m).map_err(words)? {
+                note_talking(engine, c, key);
+                return Ok(Value::String(said));
+            }
+        }
+        // A session Codealong runs takes a message while it waits, after its current turn.
+        let said = noting_deny(engine, c, key, answer == api::Answer::Deny, || acp::answer(key, &id, answer)).map_err(words)?;
+        return match saying {
+            Some(m) => sent_after(engine, c, key, m, &said),
+            None => Ok(Value::String(said)),
+        };
+    }
+    let (cfg, board) = (cfg()?, engine.board());
+    let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    let ctx = harness::Ctx { account: &account };
+    let adapter = harness::adapter(s.harness);
+    let stops_it = answer == api::Answer::Deny && adapter.deny_stops(&id);
+    if let Some(m) = saying {
+        if let Some(said) = adapter.deny_saying(&ctx, s, &id, m).map_err(words)? {
+            note_talking(engine, c, key);
+            return Ok(Value::String(said));
+        }
+        let said = noting_deny(engine, c, key, stops_it, || adapter.answer(&ctx, s, &id, answer)).map_err(words)?;
+        return sent_after(engine, c, key, m, &said);
+    }
+    match answers {
+        Some(a) => adapter.answer_questions(&ctx, s, &id, &a),
+        None => noting_deny(engine, c, key, stops_it, || adapter.answer(&ctx, s, &id, answer)),
+    }
+    .map(Value::String)
+    .map_err(words)
+}
+
+/// Answers the call of the session `key` as `act` does, and logs it in stops.log as it's made
+/// when it's a deny that ends the turn (`stops_it`, `Adapter::deny_stops`), as a prompt's No does.
+/// What's sent after it (`sent_after`) isn't part of it. A deny whose words a hook carries
+/// (`Adapter::deny_saying`) lets the turn go on, so it isn't logged.
+pub(super) fn noting_deny<E: std::fmt::Display>(engine: &Handle, c: &Call, key: &str, stops_it: bool, act: impl FnOnce() -> Result<String, E>) -> Result<String, E> {
+    if !stops_it {
+        return act();
+    }
+    let board = engine.board();
+    let title = board.session(key).map(|(_, s)| s.title.clone()).unwrap_or_default();
+    stops::noted(Stop::Deny, key, &title, &stops::who(&board, c.from), act)
+}
+
+/// Sends `text` to the session `key` after a deny that couldn't carry it (`said` says how that
+/// went), once the session no longer waits on you: typed into a prompt that's still up, a
+/// Return would answer it (send.rs never types into one).
+pub(crate) fn sent_after(engine: &Handle, c: &Call, key: &str, text: &str, said: &str) -> Result<Value, String> {
+    sent_after_with(engine, c, key, text, said, cfg, |k, t, s| send::send_here(engine, k, t, s, false).map(|sent| sent.message))
+}
+
+pub(crate) fn sent_after_with(
+    engine: &Handle,
+    c: &Call,
+    key: &str,
+    text: &str,
+    said: &str,
+    load_cfg: impl Fn() -> Result<std::sync::Arc<config::Config>, String>,
+    deliver: impl FnOnce(&str, &str, send::Sender) -> anyhow::Result<String>,
+) -> Result<Value, String> {
+    let until = std::time::Instant::now() + ANSWERED_WAIT;
+    while !acp::hosts(key) {
+        let cfg = load_cfg()?;
+        let board = engine.board();
+        let (s, _) = harness::find(&board, &cfg, key).map_err(words)?;
+        if !send::waits_on_you(s) {
+            break;
+        }
+        if std::time::Instant::now() > until {
+            return Err(format!("{said} It still says it's waiting on you, so what you wrote wasn't sent."));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let msg = deliver(key, text, sender_of(c.from)).map_err(|e| format!("{said} What you wrote wasn't sent: {}", words(e)))?;
+    note_talking(engine, c, key);
+    Ok(Value::String(format!("Denied it, then sent what you wrote. {msg}")))
+}
+
+/// Notes who sent the session `key` a message, or asked about it on the side, for a helper's
+/// turns to be yours while you're talking to it (`Helper::yours`): what you sent from a window or
+/// your phone makes it yours, and an agent's message gives it back to its agent. Another
+/// device's claims nothing of yours, as an agent there may have sent it, and changes nothing.
+pub(super) fn note_talking(engine: &Handle, c: &Call, key: &str) {
+    if let Some(yours) = talks(c.from) {
+        engine.talking(key, yours);
+    }
+}
+
+/// Whether a message from `from` makes a helper yours (true), gives it back to its agent
+/// (false), or changes nothing (`note_talking`).
+pub(super) fn talks(from: &From) -> Option<bool> {
+    match from {
+        From::Here | From::Phone => Some(true),
+        From::Command(_) => Some(false),
+        From::Device => None,
+    }
+}
+
+/// Who a message is from, as send.rs tells the session.
+pub(super) fn sender_of(from: &From) -> send::Sender {
+    match from {
+        // What you type on your phone is yours too: a phone runs no agents that could have typed it.
+        From::Here | From::Phone => send::Sender::You,
+        From::Device => send::Sender::Elsewhere,
+        From::Command(session) => send::Sender::Agent(session.clone()),
+    }
+}
+
+/// Who a message is from (`sender_of`), unless the command that sent it was run by a copy
+/// answering in the session's own side conversation: it found no session running it (a copy is
+/// none of the board's) and handed on that copy's secret (`params::Send::side`, side.rs
+/// `sent_by_copy`). Then it's the side conversation's, told there to send it. A window is you
+/// whatever it says, and a session the command found is that session's agent.
+pub(super) fn sender_for(from: &From, by_its_copy: impl FnOnce() -> Option<String>) -> send::Sender {
+    match from {
+        From::Command(None) => match by_its_copy() {
+            Some(id) => send::Sender::Side(Some(id)),
+            None => sender_of(from),
+        },
+        _ => sender_of(from),
+    }
+}
+
+/// Sends it a prompt where it runs (send.rs), into its running turn at once with `now`: yours
+/// from a window, an agent's from the command, which is held until the session no longer waits
+/// on its user to answer a prompt (outbox.rs). From another device, one that would only open
+/// with the prompt ready to send is refused: that needs someone here.
+pub(super) fn send_prompt(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let p: params::Send = c.read()?;
+    let key = c.session()?;
+    unarchive_to_send(engine, c, key);
+    let sender = match sender_for(c.from, || crate::side::sent_by_copy(key, &p.side)) {
+        send::Sender::Agent(from) if p.fyi => send::Sender::AgentFyi(from),
+        other => other,
+    };
+    let from_agent = sender.agent_key().map(str::to_string);
+    // One of the replies suggested for it, sent as it was written.
+    let suggested = matches!(c.from, From::Here | From::Phone) && engine.read(|b| b.session(key).and_then(|(_, s)| s.suggestions.as_ref()).is_some_and(|sg| sg.replies.iter().any(|r| r.trim() == p.text.trim())));
+    let mut sent = crate::outbox::send_or_hold(engine, key, &p.text, sender, p.now).map_err(words)?;
+    if let Some(from_key) = from_agent.as_deref() {
+        if let Some(warning) = crate::chatter::record_and_warn(&engine.board(), from_key, key) {
+            sent.message = format!("{}\n\nWarning: {warning}", sent.message);
+        }
+    }
+    note_talking(engine, c, key);
+    if matches!(c.from, From::Device | From::Phone) && sent.opened {
+        return Err(format!("It needs someone at this device: {}", sent.message));
+    }
+    // What its user sent answers what was suggested and tagged, in every window at once, rather
+    // than once its record shows the prompt. Not what an agent sent, nor what's only on the
+    // clipboard for its app to take.
+    if !sent.opened {
+        forget_suggested(engine, c.from, key);
+        if suggested {
+            crate::turns::note_answer(key, "suggested", &p.text);
+        }
+    }
+    to_value(sent)
+}
+
+/// Takes a session out of the archive as it's sent something, before it's sent: you took it up
+/// again, and a harness may not go on with one it archived (Codex resumes no archived thread).
+/// Not for an agent's message here, which never resumes a session you archived (send.rs
+/// `wakes`), and has one that takes it in active again, which ends an archive in Codealong by
+/// itself. A send goes on when this fails, saying nothing of it: the message is what was asked
+/// for, and the session still shows archived.
+pub(super) fn unarchive_to_send(engine: &Handle, c: &Call, key: &str) {
+    let archived = engine.find_session(key).is_some_and(|(_, s)| s.archived);
+    if !unarchives(c.from, archived) {
+        return;
+    }
+    match engine.archive(key, false) {
+        Ok(_) => crate::dismissed::undone(key),
+        Err(e) => eprintln!("Couldn't take {key} out of the archive to send it a message: {e:#}"),
+    }
+}
+
+/// Whether a message from `from` takes a session out of the archive (`unarchive_to_send`).
+pub(super) fn unarchives(from: &From, archived: bool) -> bool {
+    archived && !matches!(from, From::Command(_))
+}
+
+/// Takes away the replies suggested for a session and any tag on it, when it has either, as its
+/// user sent it a prompt or answered a question or permission. Not for the command, where an
+/// agent may have asked.
+pub(super) fn forget_suggested(engine: &Handle, from: &From, key: &str) {
+    if matches!(from, From::Command(_)) {
+        return;
+    }
+    let moved = crate::board::MovedOn::Prompt { at: crate::util::now_ms() };
+    let mut changed = false;
+    if let Some(at) = crate::suggestions::current().sessions.get(key).map(|g| g.at) {
+        match crate::suggestions::forget(&[(key.to_string(), at, moved)]) {
+            Ok(true) => changed = true,
+            Ok(false) => {}
+            Err(e) => eprintln!("Couldn't forget the replies suggested for {key}: {e:#}"),
+        }
+    }
+    if let Some(at) = crate::tags::current().sessions.get(key).map(|t| t.at) {
+        match crate::tags::forget(&[(key.to_string(), at, moved)]) {
+            Ok(true) => changed = true,
+            Ok(false) => {}
+            Err(e) => eprintln!("Couldn't forget the tag on {key}: {e:#}"),
+        }
+    }
+    if changed {
+        engine.suggested(false);
+    }
+}
+
+/// Suggests replies for it, or picks choices of the questions it asks, in place of any it had,
+/// or with neither takes them away (suggestions.rs). They're the session's until something is
+/// sent to it or a turn of its starts. Says what was done, in a sentence.
+pub(super) fn suggest(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let p: params::Suggest = c.read()?;
+    let Some(session) = engine.read(|b| b.session(key).map(|(_, s)| s.clone())) else {
+        return Err("Codealong doesn't list that session.".into());
+    };
+    let replies = crate::suggestions::tidy(p.replies).map_err(words)?;
+    let note = crate::suggestions::tidy_note(p.note).map_err(words)?;
+    let n = replies.len();
+    // Picks go by the questions it asks now. Replies to questions would only decline them, so a
+    // session asking some gets picks instead.
+    let picking = p.picks.iter().any(|p| !p.trim().is_empty());
+    let pending = if picking || (n > 0 && send::waits_on_you(&session)) { pending_of(engine, key)? } else { None };
+    // Answered where it runs, it may have gone on to other questions in the same turn since they
+    // were read, which picks for those would answer.
+    if let (true, Some(read), Some(now)) = (picking, p.pending.as_deref(), pending.as_ref()) {
+        if now.id != read {
+            return Err("It asks other questions now than the ones you read. Read them again (`codealong session pending`).".into());
+        }
+    }
+    let asked = pending.map(|p| p.questions).unwrap_or_default();
+    if n > 0 && !asked.is_empty() {
+        return Err("It asks you questions, which a reply would decline: pick among its choices instead (`--pick`; `codealong session pending` lists them).".into());
+    }
+    let crate::suggestions::Picked { picks, why } = if picking { crate::suggestions::picked(&asked, &p.picks, &p.why).map_err(words)? } else { crate::suggestions::Picked { picks: BTreeMap::new(), why: BTreeMap::new() } };
+    // What was read is where they answer from; without it (an older Mac's agent), where it stands.
+    let read = p.prompt_at.unwrap_or(session.last_prompt_at);
+    let suggesting = n > 0 || !picks.is_empty();
+    if suggesting {
+        if let Some(why) = crate::board::suggestion_refused(&session, read) {
+            return Err(why);
+        }
+    }
+    let filled = |v: Option<String>| v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let questions = picks.len();
+    let suggested = suggesting.then(|| crate::model::Suggestions { replies, picks, why, note, by: filled(p.by), by_title: filled(p.by_title), at: crate::util::now_ms(), prompt_at: Some(read) });
+    let changed = crate::suggestions::set(key, suggested).map_err(words)?;
+    // Waited for whoever asked, so that what they read next (an agent's `codealong sessions`)
+    // has them.
+    let at = if changed { engine.suggested(true) } else { None };
+    if *c.from == From::Here {
+        return Ok(json!(at));
+    }
+    Ok(json!(match (n, questions) {
+        (0, 1) => "Picked a choice for its question. It shows picked in the session's question in Codealong, to answer with a click, until it's answered or a turn of its starts.".to_string(),
+        (0, q) if q > 1 => format!("Picked choices for its {q} questions. They show picked in the session's questions in Codealong, to answer with a click, until they're answered or a turn of its starts."),
+        (0, _) if changed => "Took its suggested replies away.".to_string(),
+        (0, _) => "It had no suggested replies.".to_string(),
+        (1, _) => "Suggested a reply. It shows above the session's box in Codealong until something is sent to the session or a turn of its starts.".to_string(),
+        (n, _) => format!("Suggested {n} replies. They show above the session's box in Codealong until something is sent to the session or a turn of its starts."),
+    }))
+}
+
+/// Tags a session with an agent's read of where it stands, in place of any tag it had, or with
+/// nothing said takes the tag away (tags.rs). It's the session's until something is sent to it
+/// or a turn of its starts. Says what was done, in a sentence.
+pub(super) fn tag(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let key = c.session()?;
+    let mut p: params::Tag = c.read()?;
+    let Some(session) = engine.read(|b| b.session(key).map(|(_, s)| s.clone())) else {
+        return Err("Codealong doesn't list that session.".into());
+    };
+    let now = crate::util::now_ms();
+    // The words again, from when its last reply was written, which only this Mac knows: what
+    // the command counted them from may have moved since.
+    if let Some(said) = p.waits_words.as_deref() {
+        p.waits_until = Some(crate::tags::waits_until(said, crate::insights::replied_at(&session), now, &crate::schedules::rule::Local).map_err(words)?);
+    }
+    let insight = crate::tags::read(&p, now).map_err(words)?;
+    // What was read is where the tag speaks from; without it (an older Mac's agent), where it stands.
+    let read = p.prompt_at.unwrap_or(session.last_prompt_at);
+    if insight.is_some() {
+        if let Some(why) = crate::board::read_refused(&session, read, "tag") {
+            return Err(why);
+        }
+    }
+    let tagging = insight.is_some();
+    let tag = insight.map(|insight| crate::tags::Tag { insight, at: crate::util::now_ms(), prompt_at: read });
+    let changed = crate::tags::set(key, tag).map_err(words)?;
+    // Waited for whoever asked, so that what they read next (an agent's `codealong sessions`)
+    // has it.
+    let at = if changed { engine.suggested(true) } else { None };
+    if *c.from == From::Here {
+        return Ok(json!(at));
+    }
+    Ok(json!(match (tagging, changed) {
+        (true, _) => "Tagged. It shows on the session in Codealong, over Jev's read of it, until something is sent to the session or a turn of its starts.".to_string(),
+        (false, true) => "Took its tag away.".to_string(),
+        (false, false) => "It had no tag.".to_string(),
+    }))
+}
+
