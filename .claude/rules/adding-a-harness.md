@@ -117,8 +117,8 @@ lists, a subject each). Adding one:
    `processes` once the processes are listed after a tick, `poll` for what's asked off the
    engine's thread; none of them runs a program, as the engine's thread would wait for it:
    processes come in `Look::ps`, open files from `procs::open_files`), `archives_changed`, and
-   `sessions`, put together in the module's session builder using `board::StatusFacts` and
-   `board::resolve_status` for its status rules, with
+   `sessions`, put together in `<harness>/session.rs` using `board::StatusFacts`,
+   `board::resolve_status`, and `board::finalize_session` for its status rules, with
    where each came from (`Session::origin`: what it's a fork of, or which session started it)
    when its records say; `cwds` (the folders sessions ran in, for their lanes) and `logs` (records that are files
    of lines, searched for a session's worktrees and PRs). Plan usage that comes with the
