@@ -947,7 +947,7 @@ calls! {
     /// non-empty, or standalone (`""`, shown in a window of its own). `size` and `theme` are the
     /// window's, which it measured.
     fn terminal_open(c, key: String, folder: String, command: Option<String>, size: Option<terminals::Size>, theme: Option<terminals::Theme>) -> Result<terminals::Glance, String> {
-        if !key.is_empty() && c.engine.read(|b| b.session(&key).is_none()) {
+        if !key.is_empty() && c.engine.find_session(&key).is_none() {
             return Err("Codealong doesn't list that session.".into());
         }
         let dir = crate::launch::folder_of_file(&util::expand(&folder)).map_err(words)?;
@@ -1210,5 +1210,46 @@ mod tests {
         .unwrap();
         assert_eq!(listed.folders[0].skills[0].name, "review");
         assert_eq!(listed.folders[0].skills[0].uses, 0);
+    }
+
+    #[test]
+    fn terminal_open_accepts_archived_sessions_and_standalone_keys() {
+        let dir = crate::fixtures::scratch("calls-term");
+        let file = dir.join("notes.md");
+        std::fs::write(&file, "# notes").unwrap();
+        let archived = model::Session { archived: true, live: false, ..crate::fixtures::session("claude:claude:arch-1") };
+        let board = model::Board { lanes: vec![crate::fixtures::lane("/r", vec![archived])], ..model::Board::default() };
+        let handle = engine::Handle::for_tests_extracted(board);
+        assert!(handle.read(|b| b.session("claude:claude:arch-1").is_none()), "archived session extracted off live board");
+        let hooks = peers::Hooks { snapshot: Box::new(Default::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
+        let c = Ctx { engine: handle, peers: peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
+
+        // Unknown session keys are still rejected.
+        let unknown = call(&c, "terminal_open", serde_json::json!({ "key": "claude:claude:missing", "folder": dir.to_string_lossy() })).unwrap().unwrap_err();
+        assert_eq!(unknown, "Codealong doesn't list that session.");
+
+        // An extracted archived session passes the session check (missing path reports the path error, not unknown session).
+        let gone = call(&c, "terminal_open", serde_json::json!({ "key": "claude:claude:arch-1", "folder": dir.join("gone.md").to_string_lossy() })).unwrap().unwrap_err();
+        assert_eq!(gone, "gone.md isn't on this machine any more.");
+
+        // On platforms with embedded terminals, both an archived session key (resolving a file to its parent folder)
+        // and an empty standalone key open a terminal cleanly.
+        if crate::os::current() != crate::os::Os::Windows {
+            let opened: terminals::Glance = serde_json::from_value(
+                call(&c, "terminal_open", serde_json::json!({ "key": "claude:claude:arch-1", "folder": file.to_string_lossy() })).unwrap().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(opened.session, "claude:claude:arch-1");
+            assert_eq!(std::path::Path::new(&opened.folder), dir.as_path());
+            let _ = terminals::close(&opened.id);
+
+            let standalone: terminals::Glance = serde_json::from_value(
+                call(&c, "terminal_open", serde_json::json!({ "key": "", "folder": dir.to_string_lossy() })).unwrap().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(standalone.session, "");
+            assert_eq!(std::path::Path::new(&standalone.folder), dir.as_path());
+            let _ = terminals::close(&standalone.id);
+        }
     }
 }
