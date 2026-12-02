@@ -845,9 +845,9 @@ Right-click a path, a file sent or cited, or such a call's line, for Open, Open 
 (`[apps] editor`), Reveal in Finder, New terminal in Codealong, Open in your terminal app (`[apps]
 terminal`, phrased as Open folder in your terminal for a file, and left out when `[apps] terminal`
 is already `"codealong"`), and Copy path. Both terminal items open in the folder itself or, for a
-file, in its parent folder: New terminal in Codealong opens in the session's drawer when
-right-clicked inside a session panel (or in a terminal window of its own outside one, omitted on
-Windows), and your terminal app follows `[apps] new_terminal`. A link a reply makes to a file on your Mac
+file, in its parent folder: New terminal in Codealong (not on Windows) opens in the session's
+drawer when right-clicked inside a session panel, or in a terminal window of its own outside one,
+and your terminal app follows `[apps] new_terminal`. A link a reply makes to a file on your Mac
 (`[plan](file:///…/plan.md)`, `#L42` for a line) opens the same way once Codealong has found the
 file, except a Markdown file linked without a line, or one sent you, which opens in a preview inside
 Codealong, drawn as a reply is, with Open in your editor, Open, Reveal in Finder and Copy path along
