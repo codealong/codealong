@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use super::{state, Claim, Hosted};
+use super::{key_of, state, Claim, Hosted};
 use crate::config;
 use crate::model::Harness;
 use crate::store;
@@ -123,11 +123,62 @@ pub(super) fn note_turn_in(path: &Path, account: &str, id: &str, began: i64, mar
     Ok(())
 }
 
-/// Updates `hosted.json` when a remembered session resumed in a fallback folder.
-pub(super) fn note_cwd(key: &str, cwd: &str) {
+/// Syncs `hosted.json`'s `cwd` for `key` to its current in-memory `Hosted::cwd` under
+/// `TURN_SYNC`, so overlapping resumes always converge disk to memory.
+pub(super) fn note_cwd(key: &str) {
     let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((account, id, path)) = state().sessions.get(key).filter(|h| h.remembered).map(|h| (h.account.clone(), h.id.clone(), hosted_file_of(h))) else { return };
-    let _ = store::noted(&path, store::change(&path, WHAT, |all: &mut Vec<Remembered>| {
-        all.iter_mut().find(|r| r.account == account && r.id == id && r.cwd != cwd).is_some_and(|r| { r.cwd = cwd.to_string(); true })
-    }));
+    let Some((cwd, path)) = state().sessions.get(key).filter(|h| h.remembered).map(|h| (h.cwd.clone(), hosted_file_of(h))) else {
+        return;
+    };
+    let _ = store::noted(&path, note_cwd_in(&path, key, &cwd));
+}
+
+fn note_cwd_in(path: &Path, key: &str, cwd: &str) -> Result<()> {
+    store::change(path, WHAT, |all: &mut Vec<Remembered>| {
+        let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) else {
+            return false;
+        };
+        if r.cwd == cwd {
+            return false;
+        }
+        r.cwd = cwd.to_string();
+        true
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_cwd_matches_full_session_key_and_reads_live_cwd() {
+        let dir = store::test_dir("acp-note-cwd");
+        let path = dir.join("hosted.json");
+        let account = "shared-acct";
+        let claude_key = key_of(Harness::Claude, account, "s1");
+        let codex_key = key_of(Harness::Codex, account, "s1");
+        remember_in(&path, Remembered { harness: Harness::Claude, account: account.into(), id: "s1".into(), cwd: "/old-claude".into(), turn: None, paused_turn: None }).unwrap();
+        remember_in(&path, Remembered { harness: Harness::Codex, account: account.into(), id: "s1".into(), cwd: "/old-codex".into(), turn: None, paused_turn: None }).unwrap();
+
+        state().sessions.insert(
+            claude_key.clone(),
+            Hosted { account: account.into(), id: "s1".into(), cwd: "/new-claude".into(), remembered: true, remembered_file: Some(path.clone()), ..Default::default() },
+        );
+        // Updates only Claude's entry using its live in-memory cwd.
+        note_cwd(&claude_key);
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        assert_eq!(saved[0].cwd, "/new-claude");
+        assert_eq!(saved[1].cwd, "/old-codex");
+
+        // Re-running when Claude already matches must not skip to Codex's entry.
+        note_cwd(&claude_key);
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        assert_eq!(saved[0].cwd, "/new-claude");
+        assert_eq!(saved[1].cwd, "/old-codex");
+        assert_ne!(claude_key, codex_key);
+
+        state().sessions.remove(&claude_key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1262,16 +1262,23 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
 }
 
 /// Folder to resume a hosted session in: its own while on disk, else its lane's (`fallback`).
-/// Only missing (`NotFound`) or non-directory paths fall back; lookup errors surface untouched.
+/// Only missing (`NotFound` / `NotADirectory`) or non-directory paths fall back; other lookup
+/// errors surface without redirecting the session or rewriting `hosted.json`.
 fn resume_cwd(cwd: &str, fallback: Option<&Path>) -> Result<String> {
     resume_cwd_with(cwd, fallback, |p| std::fs::metadata(p).map(|m| m.is_dir()))
+}
+
+fn is_missing_dir_err(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
 }
 
 fn resume_cwd_with(cwd: &str, fallback: Option<&Path>, stat: impl Fn(&Path) -> std::io::Result<bool>) -> Result<String> {
     match stat(Path::new(cwd)) {
         Ok(true) => Ok(cwd.to_string()),
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => bail!("Couldn't read {}: {e}", crate::util::tilde(Path::new(cwd))),
-        _ => Ok(fallback.filter(|p| stat(p).unwrap_or(false)).map_or_else(|| cwd.to_string(), |d| d.to_string_lossy().into_owned())),
+        Err(e) if !is_missing_dir_err(&e) => bail!("Couldn't read {}: {e}", crate::util::tilde(Path::new(cwd))),
+        _ => Ok(fallback
+            .filter(|p| stat(p).unwrap_or(false))
+            .map_or_else(|| cwd.to_string(), |d| d.to_string_lossy().into_owned())),
     }
 }
 
@@ -1279,7 +1286,14 @@ fn resume_cwd_with(cwd: &str, fallback: Option<&Path>, stat: impl Fn(&Path) -> s
 /// Returns the agent's answer, which lists the session's config options.
 fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
     let params = session_params(ag, Path::new(cwd), Some(id));
-    let missing_cwd = |e: anyhow::Error| if std::fs::metadata(cwd).map_or_else(|err| err.kind() == std::io::ErrorKind::NotFound, |m| !m.is_dir()) && e.to_string().contains("cwd") { anyhow!("Its folder ({}) is gone, so it has nowhere to run.", crate::util::tilde(Path::new(cwd))) } else { e };
+    let missing_cwd = |e: anyhow::Error| {
+        let missing = std::fs::metadata(cwd).map_or_else(|err| is_missing_dir_err(&err), |m| !m.is_dir());
+        if missing && e.to_string().contains("cwd") {
+            anyhow!("Its folder ({}) is gone, so it has nowhere to run.", crate::util::tilde(Path::new(cwd)))
+        } else {
+            e
+        }
+    };
     let answer = if ag.can("resume") {
         ag.request("session/resume", params, Some(REQUEST_TIMEOUT)).map_err(missing_cwd)?
     } else if ag.can("load") {
@@ -1294,10 +1308,18 @@ fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
     let options = answer.get("configOptions").cloned().unwrap_or_default();
     let mut moved = false;
     set(key, |h| {
-        if h.cwd != cwd { (h.cwd, moved) = (cwd.to_string(), true); }
-        (h.loaded, h.held, h.no_model, h.options) = (true, true, h.no_model.take().or_else(|| no_model(&options, None)), options);
+        if h.cwd != cwd {
+            h.cwd = cwd.to_string();
+            moved = true;
+        }
+        h.loaded = true;
+        h.held = true;
+        h.no_model = h.no_model.take().or_else(|| no_model(&options, None));
+        h.options = options;
     });
-    if moved { note_cwd(key, cwd); }
+    if moved {
+        note_cwd(key);
+    }
     Ok(answer)
 }
 
@@ -3899,6 +3921,17 @@ done"#
         assert_eq!(resume_cwd(&gone.to_string_lossy(), Some(&dir.join("also-gone"))).unwrap(), gone.to_string_lossy());
         assert_eq!(resume_cwd(&gone.to_string_lossy(), None).unwrap(), gone.to_string_lossy());
 
+        // NotADirectory (e.g. a file where a parent dir used to be) also falls back to the lane.
+        let child_of_file = file.join("child");
+        assert_eq!(resume_cwd(&child_of_file.to_string_lossy(), Some(&lane)).unwrap(), lane.to_string_lossy());
+        assert_eq!(
+            resume_cwd_with(&own.to_string_lossy(), Some(&lane), |p| {
+                if p == own { Err(std::io::Error::new(std::io::ErrorKind::NotADirectory, "not a directory")) } else { Ok(true) }
+            })
+            .unwrap(),
+            lane.to_string_lossy(),
+        );
+
         // Permission or I/O lookup errors surface instead of silently redirecting to the lane.
         let err = resume_cwd_with(&own.to_string_lossy(), Some(&lane), |p| {
             if p == own { Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied")) } else { Ok(true) }
@@ -3962,7 +3995,7 @@ done"#
         // the lane folder and updates hosted.json.
         state().sessions.get_mut(&key).unwrap().loaded = false;
         state().sessions.get_mut(&key).unwrap().cwd = gone.to_string_lossy().into_owned();
-        note_cwd(&key, &gone.to_string_lossy());
+        note_cwd(&key);
         assert_eq!(crate::send::send(&board, &cfg, &key, "What is left?", crate::send::Sender::You, false).unwrap().message, "Sent.");
         wait_until("turn finished", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
         let all = resumes(&heard(&dir));
