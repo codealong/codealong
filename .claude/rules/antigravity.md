@@ -328,8 +328,8 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   `gemini-3.8-flash`…) and `thought_level` (`low`..`xhigh`, absent on models without levels such
   as `gemini-pro-orchestrator-neon` and `gpt-oss-120b-medium`), plus `mode` (`default`,
   `accept-edits`, `auto`, `plan`; `session/new` starts at `default` even when `settings.json`
-  sets `agentMode`, and `session/resume` puts a session back in `default`): `acp.rs` (`set_model`,
-  `overlay`) splits and recombines them, `Antigravity::mode` names the four modes, and
+  sets `agentMode`, and `session/resume` puts a session back in `default`): `acp/options.rs`
+  (`set_model`) and `acp.rs` (`overlay`) split and recombine them, `Antigravity::mode` names the four modes, and
   `acp/start_mode.rs` switches a session to the settings' `agentMode` as it starts and as it's picked up
   (`Antigravity::acp_start_mode`). `agy` 1.5.16 deletes `agentMode` from settings.json in nearly
   every run that isn't its terminal UI or `agy acp` (print runs, `agy models`), which Codealong

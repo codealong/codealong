@@ -585,23 +585,20 @@ impl Link {
         got.and_then(|a| a)
     }
 
-    /// Resolves pending request `id` locally with `result` when the child never answers it.
-    /// Returns true if `id` was still waiting and was settled here; false if its answer already
-    /// arrived or the client closed. Any late answer the child writes afterward goes to `on`.
-    pub fn resolve_pending(&self, id: u64, result: Value) -> bool {
-        let asker = lock(&self.waiting).as_mut().and_then(|w| w.remove(&id));
-        match asker {
-            Some(asker) => {
-                let _ = asker.send(Ok(result));
-                true
-            }
-            None => false,
-        }
+    /// Whether request `id` is still waiting for an answer from the child.
+    pub fn is_pending(&self, id: u64) -> bool {
+        lock(&self.waiting).as_ref().is_some_and(|w| w.contains_key(&id))
     }
 
     /// Tells the child something that takes no answer.
     pub fn notify(&self, method: &str, params: Value) -> io::Result<()> {
         self.send(&self.marked(note_line(method, params)))
+    }
+
+    /// Tells the child something that takes no answer, if `wanted()` still says so once no other
+    /// line can go before it (`write_if`). Returns whether the notification was written.
+    pub fn notify_if(&self, method: &str, params: Value, wanted: impl FnOnce() -> bool) -> io::Result<bool> {
+        self.write_if(&self.marked(note_line(method, params)), None, wanted)
     }
 
     /// Answers request `id` of the child's.
@@ -941,15 +938,17 @@ mod tests {
     }
 
     #[test]
-    fn resolving_a_pending_request_locally_unblocks_it_and_keeps_the_client_working() {
-        let (client, rx) = child("read one; read go; answer \"$one\"; read two; answer \"$two\"; cat >/dev/null", Wire::JsonRpc2);
+    fn is_pending_and_notify_if_serialize_against_in_flight_requests() {
+        let (client, _rx) = child("read one; read two; answer \"$one\"; read three; answer \"$three\"; cat >/dev/null", Wire::JsonRpc2);
         let (id, answer_rx) = client.start_request_if("session/prompt", json!({}), None, || true).unwrap().unwrap();
-        assert!(client.resolve_pending(id, json!({ "stopReason": "end_turn" })));
-        assert!(!client.resolve_pending(id, json!({ "stopReason": "end_turn" })));
-        assert_eq!(client.finish_request(id, answer_rx, Some(Instant::now() + Duration::from_secs(5))).unwrap(), json!({ "stopReason": "end_turn" }));
-        // A late answer for the settled id does not disturb later requests.
-        client.notify("go", Value::Null).unwrap();
-        assert_eq!(next(&rx).0, Some(json!({ "id": id, "result": { "method": "session/prompt" } })));
+        assert!(client.is_pending(id));
+        // Still pending: notify_if writes once wanted() returns true under the writer lock.
+        assert!(client.notify_if("poke", json!({}), || client.is_pending(id)).unwrap());
+        assert_eq!(client.finish_request(id, answer_rx, Some(Instant::now() + Duration::from_secs(5))).unwrap(), json!({ "method": "session/prompt" }));
+        assert!(!client.is_pending(id));
+        // Once settled, notify_if does not write when wanted() checks is_pending(id).
+        assert!(!client.notify_if("session/cancel", json!({}), || client.is_pending(id)).unwrap());
+        // Next request is unaffected because the stale cancel was never written.
         assert_eq!(client.request("after", json!({}), SOON).unwrap(), json!({ "method": "after" }));
     }
 }

@@ -95,13 +95,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 /// picked up in the process, which can take a while, and a later one means it went on elsewhere.
 const CUT_OFF_PROMPT_MS: i64 = 5 * 60_000;
 
-/// How long a hosted session's harness must stay idle (with no ACP updates) after a running turn
-/// began before Codealong concludes the adapter orphaned `session/prompt` and settles it.
+/// How long a hosted session's harness must stay idle (with no ACP updates) after a running turn's
+/// `session/prompt` was written before Codealong concludes the adapter orphaned it and settles it.
 const HARNESS_IDLE_GRACE_MS: i64 = 15_000;
 
-/// How long `settle_ended_turn` waits after `session/cancel` for the adapter to answer an orphaned
-/// `session/prompt` before resolving the pending RPC locally (`rpc::Link::resolve_pending`).
-const SETTLE_CANCEL_WAIT: Duration = Duration::from_secs(2);
+/// Managed npm adapter version affected by the folded autonomous-turn prompt hang (fixed upstream
+/// in `0.114.0` via `answersPendingPrompt`). Scopes inferred-idle recovery away from custom `acp`
+/// commands and upgraded adapters.
+const FOLDED_PROMPT_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.81.2";
 
 /// Brief pause before sending a queued follow-up after reconciling an orphaned prompt via
 /// `session/cancel`, so `claude-agent-acp`'s post-resolve `query.interrupt()` finishes first.
@@ -200,6 +201,9 @@ struct Hosted {
     /// The JSON-RPC id of the in-flight `session/prompt` request once written (`run_turn`), for
     /// server hand-over (`acp/handover.rs`).
     prompt_id: Option<u64>,
+    /// When the in-flight `session/prompt` RPC was written (`run_turn`), cleared as soon as its
+    /// response arrives so delayed pickup and post-turn switches are excluded from recovery.
+    prompt_sent_at: Option<i64>,
     /// When the running turn started, or the last one ended.
     since: i64,
     /// When the running turn began or last saw ACP update/permission activity (`reconcile_ended`).
@@ -415,6 +419,10 @@ impl Agent {
             other => caps.pointer(&format!("/sessionCapabilities/{other}")).is_some(),
         }
     }
+
+    fn needs_folded_prompt_recovery(&self) -> bool {
+        self.packages.as_deref().is_some_and(|p| p.split(',').any(|spec| spec == FOLDED_PROMPT_PACKAGE))
+    }
 }
 
 /// What Codealong tells an adapter it takes. The agents read and write files and run commands
@@ -598,6 +606,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
                 }
             }
             h.prompt_id = None;
+            h.prompt_sent_at = None;
             h.reconciling = None;
             h.running = false;
             h.since = now;
@@ -1245,6 +1254,7 @@ fn begin(h: &mut Hosted) -> Claim {
     h.close_after_turn = false;
     h.turn = Some(turn.clone());
     h.prompt_id = None;
+    h.prompt_sent_at = None;
     h.reconciling = None;
     // After the last turn's begin, cancel and end, within a millisecond too (`note_turn`).
     h.since = next_note_id(h, now_ms());
@@ -1271,7 +1281,7 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>, Opti
         if h.adopting && !h.held && h.loading <= 1 && h.queue.is_empty() && h.permissions.is_empty() {
             st.sessions.remove(key);
         } else {
-            (h.running, h.turn, h.prompt_id, h.reconciling, h.pending_model, h.pending_effort) = (false, None, None, None, None, None);
+            (h.running, h.turn, h.prompt_id, h.prompt_sent_at, h.reconciling, h.pending_model, h.pending_effort) = (false, None, None, None, None, None, None);
             (h.since, h.error, h.cut_off, h.not_cut_off) = was;
             let (had, returned) = queue::return_all(h);
             if had {
@@ -1303,14 +1313,12 @@ fn resume_turn(ag: Arc<Agent>, key: String, turn: Claim, req_id: u64, rx: Receiv
 }
 
 /// Clears per-turn fields on `h` once its `session/prompt` finishes, returning `(cut_mid_work,
-/// paused_cut, reconciled_end, queue_changed)` where `reconciled_end` is the harness's turn-end
-/// timestamp if the turn was closed by `settle_ended_turn`.
-fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool, began: Option<i64>, switch_err: Option<String>, now: i64) -> (bool, bool, Option<i64>, bool) {
+/// paused_cut, queue_changed)`.
+fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool, began: Option<i64>, switch_err: Option<String>, now: i64) -> (bool, bool, bool) {
     let (cut_mid_work, paused_cut) = (cut && h.permissions.is_empty() && !turn.is_cancelled(), cut && !(h.permissions.is_empty() && !turn.is_cancelled()));
     if cut_mid_work { (h.cut_off, h.not_cut_off) = (began, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
     if cut { (h.pending_model, h.pending_effort) = (None, None); }
-    let reconciled_end = h.reconciling.take().filter(|(id, _)| !cut && r.is_ok() && Some(*id) == h.prompt_id).map(|(_, at)| at);
-    (h.prompt_id, h.tool) = (None, None);
+    (h.prompt_id, h.prompt_sent_at, h.reconciling, h.tool) = (None, None, None, None);
     h.permissions.clear();
     h.text.clear();
     h.error = match r {
@@ -1328,7 +1336,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
         }
     }
     let queue_changed = r.is_err() && queue::return_on_error(h);
-    (cut_mid_work, paused_cut, reconciled_end, queue_changed)
+    (cut_mid_work, paused_cut, queue_changed)
 }
 fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>, mut resumed: Option<(Claim, u64, Receiver<rpc::Answer>, i64)>) {
     std::thread::spawn(move || {
@@ -1363,9 +1371,12 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                 };
                 let r = match started {
                     Ok((req_id, rx)) => {
+                        let sent_at = now_ms();
                         set(&key, |h| {
                             if h.turn.as_ref().is_some_and(|t| t.is(&turn)) {
                                 h.prompt_id = Some(req_id);
+                                h.prompt_sent_at = Some(sent_at);
+                                h.last_update_at = h.last_update_at.max(sent_at);
                             }
                         });
                         ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e))
@@ -1376,6 +1387,17 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             };
             // Its process ended under it, as it does when the app ends: cut off partway.
             let cut = r.is_err() && ag.client.is_closed();
+            // Clear `prompt_id` / `prompt_sent_at` as soon as `session/prompt` settles, before any
+            // post-turn model/effort switch (which can wait up to `REQUEST_TIMEOUT`) so recovery
+            // never treats a settled prompt as still pending during a queued switch.
+            let reconciled_end = {
+                let mut st = state();
+                st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).and_then(|h| {
+                    let rec = h.reconciling.take().filter(|(id, _)| !cut && r.is_ok() && Some(*id) == h.prompt_id).map(|(_, at)| at);
+                    (h.prompt_id, h.prompt_sent_at) = (None, None);
+                    rec
+                })
+            };
             // If the server is handing adapters over right as this turn's response arrived, finish
             // recording this turn's result and leave any queued switches/prompts for the new server.
             if HANDING_OVER.load(Ordering::SeqCst) {
@@ -1383,7 +1405,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     let mut st = state();
                     let Some(h) = st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else { return };
                     let now = now_ms();
-                    let (cut_mid_work, paused_cut, reconciled_end, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, None, now);
+                    let (cut_mid_work, paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, None, now);
                     (h.running, h.turn, h.since) = (false, None, reconciled_end.unwrap_or(now));
                     (cut_mid_work, paused_cut, now, queue_changed)
                 };
@@ -1416,7 +1438,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     continue;
                 }
                 let now = now_ms();
-                let (cut_mid_work, paused_cut, reconciled_end, mut queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
+                let (cut_mid_work, paused_cut, mut queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
                 let (next, deferred_close) = if h.queue.is_empty() {
                     (h.running, h.turn, h.since) = (false, None, reconciled_end.unwrap_or(now));
                     let should_close = std::mem::take(&mut h.close_after_turn);
@@ -1492,7 +1514,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     if h.turn.as_ref().is_some_and(Claim::stop) {
         let queue_changed = queue::return_all(h).0;
-        (h.running, h.turn, h.prompt_id, h.reconciling, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, None, now_ms());
+        (h.running, h.turn, h.prompt_id, h.prompt_sent_at, h.reconciling, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, None, None, now_ms());
         return Ok((None, queue_changed));
     }
     let Some(ag) = live_agent.filter(|_| h.running || !h.permissions.is_empty() || h.loaded) else {
@@ -1646,36 +1668,42 @@ pub fn stream(key: &str) -> Option<Stream> {
     Some(Stream { key: key.to_string(), text: h.text.clone(), tool: h.tool.clone() })
 }
 
-/// Closes an orphaned `session/prompt` whose harness has stayed idle past `HARNESS_IDLE_GRACE_MS`
-/// (`overlay_at`): notifies `session/cancel` so adapters like `claude-agent-acp` clear their queued
-/// turn and resolve the prompt RPC, falling back to `rpc::Link::resolve_pending` if the adapter
-/// still does not answer within `cancel_wait`.
-fn settle_ended_turn(ag: Arc<Agent>, key: String, id: String, req_id: u64, ended_at: i64, cancel_wait: Duration) {
-    std::thread::spawn(move || {
-        struct Cancelling<'a>(&'a str);
-        impl Drop for Cancelling<'_> { fn drop(&mut self) { set(self.0, |h| h.cancelling = h.cancelling.saturating_sub(1)); } }
-        let _cancelling = Cancelling(&key);
-        let still_reconciling = || {
+/// Sends `session/cancel` for an orphaned `session/prompt` whose adapter-owned harness process
+/// reported an explicit `"idle"` transition past `HARNESS_IDLE_GRACE_MS` (`overlay_at`),
+/// revalidating the exact pending request inside `rpc::Link::notify_if`'s serialized write lock.
+/// Waits for the adapter itself to settle `session/prompt` rather than forging a local answer,
+/// so queued follow-up prompts stay in `h.queue` until any slow `cancel()` cleanup finishes.
+fn settle_ended_turn(ag: Arc<Agent>, key: String, id: String, req_id: u64, ended_at: i64) {
+    struct ReconcileGuard { key: String, req_id: u64, ended_at: i64, sent: bool }
+    impl Drop for ReconcileGuard {
+        fn drop(&mut self) {
+            set(&self.key, |h| {
+                h.cancelling = h.cancelling.saturating_sub(1);
+                if !self.sent && h.reconciling == Some((self.req_id, self.ended_at)) {
+                    h.reconciling = None;
+                }
+            });
+        }
+    }
+    let mut guard = ReconcileGuard { key: key.clone(), req_id, ended_at, sent: false };
+    let key_err = key.clone();
+    let spawned = std::thread::Builder::new().name("acp-reconcile".into()).spawn(move || {
+        let sent = ag.client.notify_if("session/cancel", json!({ "sessionId": id }), || {
             !HANDING_OVER.load(Ordering::SeqCst)
+                && ag.client.is_pending(req_id)
                 && state().sessions.get(&key).is_some_and(|h| {
                     h.running && h.prompt_id == Some(req_id) && h.permissions.is_empty() && h.reconciling == Some((req_id, ended_at))
                 })
-        };
-        if !still_reconciling() {
-            return;
+        });
+        if matches!(sent, Ok(true)) {
+            guard.sent = true;
+            eprintln!("codealong: closing hosted turn for {key} (harness idle since {ended_at}, adapter didn't answer prompt {req_id})");
         }
-        eprintln!("codealong: closing hosted turn for {key} (harness idle since {ended_at}, adapter didn't answer prompt {req_id})");
-        let _ = ag.client.notify("session/cancel", json!({ "sessionId": id }));
-        drop(_cancelling);
-        let until = std::time::Instant::now() + cancel_wait;
-        while std::time::Instant::now() < until {
-            if !still_reconciling() { return; }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        if still_reconciling() {
-            ag.client.resolve_pending(req_id, json!({ "stopReason": "end_turn" }));
-        }
+        drop(guard);
     });
+    if let Err(e) = spawned {
+        eprintln!("codealong: couldn't start reconcile thread for {key_err}: {e}");
+    }
 }
 
 /// Lays what the process knows over a session read from its records.
@@ -1684,30 +1712,79 @@ pub fn overlay(s: &mut Session, seen_at: i64) {
     overlay_at(s, seen_at, now_ms());
 }
 
-/// `overlay` at clock `now`, also reconciling any orphaned `session/prompt` whose harness already
-/// reported the turn ended (`Adapter::acp_turn_ended`) past `HARNESS_IDLE_GRACE_MS`.
+/// `overlay` at clock `now`, also reconciling any orphaned `session/prompt` on a managed adapter
+/// whose harness process reported an explicit `"idle"` transition (`Adapter::acp_turn_ended`) past
+/// `HARNESS_IDLE_GRACE_MS`.
 pub fn overlay_at(s: &mut Session, seen_at: i64, now: i64) {
-    overlay_with(s, seen_at, now, HARNESS_IDLE_GRACE_MS, SETTLE_CANCEL_WAIT);
+    overlay_with(s, seen_at, now, HARNESS_IDLE_GRACE_MS);
 }
 
-fn overlay_with(s: &mut Session, seen_at: i64, now: i64, grace_ms: i64, cancel_wait: Duration) {
-    let settle = {
-        let mut st = state();
+fn overlay_with(s: &mut Session, seen_at: i64, now: i64, grace_ms: i64) {
+    let candidate = {
+        let st = state();
         let Some(h) = st.sessions.get(&s.key) else { return };
         let alive = h.loaded && alive(&st, &h.account);
-        let ended = (alive && h.running && !h.deleting && h.loading == 0 && h.cancelling == 0 && h.permissions.is_empty() && !HANDING_OVER.load(Ordering::SeqCst))
-            .then(|| h.prompt_id.zip(crate::harness::adapter(s.harness).acp_turn_ended(s, h.since)))
-            .flatten()
-            .filter(|&(req_id, ended_at)| now - ended_at >= grace_ms && now - h.last_update_at >= grace_ms && h.reconciling.map(|(r, _)| r) != Some(req_id))
-            .map(|(req_id, ended_at)| (h.account.clone(), req_id, ended_at));
-        let settle = ended.and_then(|(account, req_id, ended_at)| {
-            let ag = st.agents.get(&account).cloned()?;
+        let candidate = (alive && h.running && !h.deleting && h.loading == 0 && h.cancelling == 0 && h.permissions.is_empty() && !HANDING_OVER.load(Ordering::SeqCst))
+            .then(|| {
+                let ag = st.agents.get(&h.account)?;
+                if !ag.needs_folded_prompt_recovery() {
+                    return None;
+                }
+                let (req_id, sent_at) = h.prompt_id.zip(h.prompt_sent_at)?;
+                if now - sent_at < grace_ms || now - h.last_update_at < grace_ms || h.reconciling.map(|(r, _)| r) == Some(req_id) {
+                    return None;
+                }
+                let (_, home) = ag.who.as_ref()?;
+                Some((ag.clone(), home.clone(), req_id, sent_at))
+            })
+            .flatten();
+        if candidate.is_none() {
+            apply_hosted_overlay(s, h, alive, seen_at);
+            return;
+        }
+        candidate
+    };
+    let confirmed = candidate.and_then(|(ag, home, req_id, sent_at)| {
+        if !ag.client.is_pending(req_id) {
+            return None;
+        }
+        let ended_at = crate::harness::adapter(s.harness).acp_turn_ended(s, &home, ag.client.pid(), sent_at)?;
+        (now - ended_at >= grace_ms).then_some((ag, req_id, sent_at, ended_at))
+    });
+    let settle = {
+        let mut st = state();
+        let Some(alive) = st.sessions.get(&s.key).map(|h| h.loaded && alive(&st, &h.account)) else { return };
+        let settle = confirmed.and_then(|(ag, req_id, sent_at, ended_at)| {
             let h = st.sessions.get_mut(&s.key)?;
+            let still_ok = alive
+                && h.running
+                && !h.deleting
+                && h.loading == 0
+                && h.cancelling == 0
+                && h.permissions.is_empty()
+                && !HANDING_OVER.load(Ordering::SeqCst)
+                && h.prompt_id == Some(req_id)
+                && h.prompt_sent_at == Some(sent_at)
+                && now - h.last_update_at >= grace_ms
+                && h.reconciling.map(|(r, _)| r) != Some(req_id)
+                && ag.client.is_pending(req_id);
+            if !still_ok {
+                return None;
+            }
             h.reconciling = Some((req_id, ended_at));
             h.cancelling += 1;
             Some((ag, s.key.clone(), h.id.clone(), req_id, ended_at))
         });
         let h = &st.sessions[&s.key];
+        apply_hosted_overlay(s, h, alive, seen_at);
+        settle
+    };
+    if let Some((ag, key, id, req_id, ended_at)) = settle {
+        settle_ended_turn(ag, key, id, req_id, ended_at);
+    }
+}
+
+fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, seen_at: i64) {
         s.hosted = true;
         // You're at it here, whatever started it: one taken on from a `claude -p` run included.
         s.headless = false;
@@ -1762,11 +1839,6 @@ fn overlay_with(s: &mut Session, seen_at: i64, now: i64, grace_ms: i64, cancel_w
                 seen_at,
             },
         );
-        settle
-    };
-    if let Some((ag, key, id, req_id, ended_at)) = settle {
-        settle_ended_turn(ag, key, id, req_id, ended_at, cancel_wait);
-    }
 }
 
 #[cfg(test)]
@@ -5116,14 +5188,35 @@ done"#
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A hosted Claude session whose adapter absorbed a `session/prompt` into an autonomous turn
-    /// and never answered it closes once Claude's live registry reports `idle` past the grace
-    /// window, clearing `hosted.json`'s open turn, preserving the harness's turn-end timestamp,
-    /// leaving background shells as Waiting, and running any queued follow-up prompt.
+    fn stand_in_managed_claude(account: &str, script: &str, dir: &Path, home_dir: &Path, packages: Option<String>) -> Arc<Agent> {
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", script, "sh"]).arg(dir.join("heard"));
+        let ag = connect_as(account, Some((Harness::Claude, home_dir.to_path_buf())), packages, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
+        state().agents.insert(account.into(), ag.clone());
+        ag
+    }
+
+    fn write_claude_reg(home_dir: &Path, pid: u32, session_id: &str, status: &str, updated_at: i64) {
+        let sessions_dir = home_dir.join("sessions");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        std::fs::write(
+            sessions_dir.join(format!("{pid}.json")),
+            format!(r#"{{"pid":{pid},"sessionId":"{session_id}","cwd":"/w","status":"{status}","entrypoint":"sdk-ts","statusUpdatedAt":{updated_at}}}"#),
+        )
+        .unwrap();
+    }
+
+    /// A hosted Claude session on managed `claude-agent-acp` 0.81.2 whose adapter absorbed a
+    /// `session/prompt` into an autonomous turn and never answered it closes once the
+    /// adapter-owned Claude process reports explicit `"idle"` past the grace window (after
+    /// `prompt_sent_at`), clearing `hosted.json`'s open turn, preserving the harness's turn-end
+    /// timestamp, leaving background shells as Waiting, and running any queued follow-up prompt.
+    /// Custom `acp` commands and upgraded adapters are unaffected.
     #[test]
     fn orphaned_prompt_closes_once_harness_is_idle_and_flushes_queue() {
         init(|_| {});
         let dir = store::test_dir("acp-reconcile-cancel");
+        let home_dir = dir.join("claude-home");
         let hosted_path = dir.join("hosted.json");
         let account = "test-adapter-reconcile-cancel";
         let key = key_of(Harness::Claude, account, "s1");
@@ -5154,16 +5247,17 @@ while IFS= read -r line; do
   esac
 done
 "#;
-        let _ag = stand_in(account, script, &dir);
-        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        let ag = stand_in_managed_claude(account, script, &dir, &home_dir, Some(package_stamp()));
+        let pid = ag.client.pid();
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": home_dir })).unwrap();
         state().sessions.insert(
             key.clone(),
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
         assert_eq!(send(&a, &key, "PR checks failed", None).unwrap().message, "Sent.");
-        wait_until("prompt written", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some()));
-        let began = state().sessions[&key].since;
-        let ended_at = began + 10_000;
+        wait_until("prompt written", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some() && h.prompt_sent_at.is_some()));
+        let sent_at = state().sessions[&key].prompt_sent_at.unwrap();
+        let ended_at = sent_at + 10_000;
         let now = ended_at + HARNESS_IDLE_GRACE_MS + 1_000;
         let claude_sess = |status: Status, turn_open: bool, since: i64| Session {
             harness: Harness::Claude,
@@ -5177,46 +5271,59 @@ done
             ..crate::fixtures::session(&key)
         };
 
-        // Busy, pre-turn idle, within grace window, or active subagents must NOT close the turn.
+        // Delayed prompt write: an earlier autonomous turn went idle after `begin` (`h.since`) but
+        // before `prompt_sent_at` — must NOT cancel the newly written prompt.
+        state().sessions.get_mut(&key).unwrap().since = sent_at - 20_000;
+        write_claude_reg(&home_dir, pid, "s1", "idle", sent_at - 1_000);
+        let mut pre_write = claude_sess(Status::Unread, false, sent_at - 1_000);
+        overlay_with(&mut pre_write, 0, now, HARNESS_IDLE_GRACE_MS);
+        assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
+
+        // Busy, within grace window, active subagents, or non-0.81.2 package must NOT close the turn.
+        write_claude_reg(&home_dir, pid, "s1", "idle", ended_at);
         for (mut s, check_now) in [
             (claude_sess(Status::Working, true, ended_at), now),
-            (claude_sess(Status::Unread, false, began), now),
             (claude_sess(Status::Unread, false, ended_at), ended_at + HARNESS_IDLE_GRACE_MS - 1),
             (Session { agents: vec!["subagent".into()], ..claude_sess(Status::Working, false, ended_at) }, now),
         ] {
-            overlay_with(&mut s, 0, check_now, HARNESS_IDLE_GRACE_MS, Duration::from_millis(500));
+            overlay_with(&mut s, 0, check_now, HARNESS_IDLE_GRACE_MS);
             assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
         }
+
+        // Verify scoping helper for managed 0.81.2 vs upgraded stamp.
+        assert!(ag.needs_folded_prompt_recovery());
+        assert!(!FOLDED_PROMPT_PACKAGE.contains("0.114.0"));
 
         // Recent ACP streaming update resets the grace window and must hold off reconciliation.
         state().sessions.get_mut(&key).unwrap().last_update_at = now - 1_000;
         let mut recent_update = claude_sess(Status::Unread, false, ended_at);
-        overlay_with(&mut recent_update, 0, now, HARNESS_IDLE_GRACE_MS, Duration::from_millis(500));
+        overlay_with(&mut recent_update, 0, now, HARNESS_IDLE_GRACE_MS);
         assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
 
-        // Past both grace windows with Claude idle: settles cleanly via `session/cancel`.
-        state().sessions.get_mut(&key).unwrap().last_update_at = began;
+        // Past both grace windows with adapter-owned Claude idle: settles cleanly via `session/cancel`.
+        state().sessions.get_mut(&key).unwrap().last_update_at = sent_at;
         let mut idle = claude_sess(Status::Unread, false, ended_at);
-        overlay_with(&mut idle, 0, now, HARNESS_IDLE_GRACE_MS, Duration::from_millis(500));
+        overlay_with(&mut idle, 0, now, HARNESS_IDLE_GRACE_MS);
         wait_until("orphaned prompt settled", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
         {
             let st = state();
             let h = &st.sessions[&key];
             assert_eq!((h.since, h.error.as_deref(), h.cut_off), (ended_at, None, None));
         }
-        let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
-        assert_eq!(disk[0].turn, None, "hosted.json open turn must be cleared after reconciliation");
+        wait_until("hosted.json open turn cleared", 10, || {
+            store::read_or_default::<Vec<Remembered>>(&hosted_path).first().is_some_and(|r| r.turn.is_none())
+        });
 
         // Next overlay shows the harness's ended state at `ended_at` (not `now`), and a background
         // Bash shell shows Waiting on the shell rather than stuck working.
         let mut after = claude_sess(Status::Unread, false, ended_at);
-        overlay_with(&mut after, 0, now, HARNESS_IDLE_GRACE_MS, Duration::from_millis(500));
+        overlay_with(&mut after, 0, now, HARNESS_IDLE_GRACE_MS);
         assert_eq!((after.status, after.status_since), (Status::Unread, Some(ended_at)));
         let mut seen = claude_sess(Status::Working, false, ended_at);
-        overlay_with(&mut seen, ended_at, now, HARNESS_IDLE_GRACE_MS, Duration::from_millis(500));
+        overlay_with(&mut seen, ended_at, now, HARNESS_IDLE_GRACE_MS);
         assert_eq!((seen.status, seen.status_since), (Status::Idle, Some(ended_at)));
         let mut bg_shell = Session { background: Some("gh run watch".into()), ..claude_sess(Status::Working, true, ended_at) };
-        overlay_with(&mut bg_shell, 0, now, HARNESS_IDLE_GRACE_MS, Duration::from_millis(500));
+        overlay_with(&mut bg_shell, 0, now, HARNESS_IDLE_GRACE_MS);
         assert_eq!((bg_shell.status, bg_shell.background.as_deref()), (Status::Working, Some("gh run watch")));
 
         // Follow-up prompt on the same adapter runs and completes normally after reconciliation.
@@ -5229,48 +5336,70 @@ done
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// If an adapter ignores `session/cancel` as well as leaving `session/prompt` unanswered,
-    /// `settle_ended_turn` resolves the pending RPC locally after `cancel_wait` and flushes any
-    /// queued follow-up prompt.
+    /// When `cancel()` in `claude-agent-acp` 0.81.2 awaits cleanup before walking `turnQueue` and
+    /// resolving every queued turn as `"cancelled"`, Codealong must hold queued follow-up prompts
+    /// until the adapter confirms settlement of the orphaned prompt — never sending the follow-up
+    /// early where the delayed cancel walk would silently discard it.
     #[test]
-    fn orphaned_prompt_settles_locally_when_adapter_ignores_cancel() {
+    fn delayed_cancel_keeps_queued_followup_until_adapter_settles() {
         init(|_| {});
-        let dir = store::test_dir("acp-reconcile-local");
+        let dir = store::test_dir("acp-reconcile-delayed-cancel");
+        let home_dir = dir.join("claude-home");
         let hosted_path = dir.join("hosted.json");
-        let account = "test-adapter-reconcile-local";
+        let account = "test-adapter-reconcile-delayed-cancel";
         let key = key_of(Harness::Claude, account, "s1");
         remember_in(&hosted_path, Remembered::new(Harness::Claude, account.into(), "s1".into(), "/w".into())).unwrap();
-        // Fake adapter: completely ignores prompt #1 and `session/cancel`, then answers prompt #2.
-        let script = r#"
+        // Fake adapter: buffers prompt #1, and on `session/cancel` waits 350ms before draining any
+        // queued prompt ids received so far as "cancelled" (matching 0.81.2's awaited cleanup +
+        // turnQueue walk), then answers any later prompt normally with "end_turn".
+        let qfile = dir.join("queue");
+        let script = format!(
+            r#"
+q="{qfile}"
+: > "$q"
 first=1
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$1"
-  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
   case "$line" in
     *'"method":"session/prompt"'*)
       if [ "$first" = "1" ]; then
         first=0
+        printf '%s\n' "$id" >> "$q"
+      elif [ -s "$q" ]; then
+        printf '%s\n' "$id" >> "$q"
       else
-        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id"
       fi
+      ;;
+    *'"method":"session/cancel"'*)
+      (
+        sleep 0.35
+        while IFS= read -r qid; do
+          [ -n "$qid" ] && printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"cancelled"}}}}\n' "$qid"
+        done < "$q"
+        : > "$q"
+      ) &
       ;;
   esac
 done
-"#;
-        let _ag = stand_in(account, script, &dir);
-        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+"#,
+            qfile = qfile.display()
+        );
+        let ag = stand_in_managed_claude(account, &script, &dir, &home_dir, Some(package_stamp()));
+        let pid = ag.client.pid();
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": home_dir })).unwrap();
         state().sessions.insert(
             key.clone(),
             Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
         assert_eq!(send(&a, &key, "First prompt", None).unwrap().message, "Sent.");
-        wait_until("prompt written", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some()));
-        // Queue a follow-up while the first turn appears stuck.
+        wait_until("prompt written", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some() && h.prompt_sent_at.is_some()));
         assert_eq!(send(&a, &key, "Queued follow-up", None).unwrap().message, "Queued: it goes after the current turn.");
-        let began = state().sessions[&key].since;
-        let ended_at = began + 10_000;
+        let sent_at = state().sessions[&key].prompt_sent_at.unwrap();
+        let ended_at = sent_at + 10_000;
         let now = ended_at + HARNESS_IDLE_GRACE_MS + 1_000;
-        state().sessions.get_mut(&key).unwrap().last_update_at = began;
+        write_claude_reg(&home_dir, pid, "s1", "idle", ended_at);
 
         let mut idle = Session {
             harness: Harness::Claude,
@@ -5283,38 +5412,92 @@ done
             last_activity: ended_at,
             ..crate::fixtures::session(&key)
         };
-        overlay_with(&mut idle, 0, now, HARNESS_IDLE_GRACE_MS, Duration::from_millis(120));
-        // Local fallback settles turn #1 and flushes the queued follow-up turn #2 to completion.
+        overlay_with(&mut idle, 0, now, HARNESS_IDLE_GRACE_MS);
+        // Queued follow-up must wait for the delayed cancel to settle turn #1, then run cleanly.
         wait_until("orphaned prompt and queued follow-up settled", 10, || state().sessions.get(&key).is_some_and(|h| !h.running && h.queue.is_empty()));
         assert_eq!(state().sessions[&key].error, None);
-        let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
-        assert_eq!(disk[0].turn, None);
-        let prompts: Vec<_> = heard(&dir).into_iter().filter(|l| l.contains(r#""method":"session/prompt""#)).collect();
-        assert_eq!(prompts.len(), 2, "queued prompt must be sent once orphaned prompt settles: {prompts:?}");
+        wait_until("hosted.json open turn cleared", 10, || {
+            store::read_or_default::<Vec<Remembered>>(&hosted_path).first().is_some_and(|r| r.turn.is_none())
+        });
+        let seen = heard(&dir);
+        let prompts: Vec<_> = seen.iter().filter(|l| l.contains(r#""method":"session/prompt""#)).collect();
+        assert_eq!(prompts.len(), 2, "follow-up prompt must be sent after adapter settles turn #1: {prompts:?}");
+        // Verify prompt #2 arrived AFTER session/cancel and was not cancelled (queue stayed empty).
+        let cancel_pos = seen.iter().position(|l| l.contains(r#""method":"session/cancel""#)).unwrap();
+        let second_prompt_pos = seen.iter().rposition(|l| l.contains(r#""method":"session/prompt""#)).unwrap();
+        assert!(second_prompt_pos > cancel_pos, "follow-up must follow cancel settlement: {seen:?}");
 
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Custom `acp` commands (`packages: None`) and upgraded `claude-agent-acp` adapters must not
+    /// trigger the 0.81.2 folded-prompt recovery workaround.
+    #[test]
+    fn custom_and_upgraded_adapters_skip_folded_prompt_recovery() {
+        init(|_| {});
+        for (label, packages) in [
+            ("custom", None),
+            ("upgraded", Some("@agentclientprotocol/claude-agent-acp@0.114.0,@agentclientprotocol/codex-acp@1.13.1".to_string())),
+        ] {
+            let dir = store::test_dir(&format!("acp-reconcile-skip-{label}"));
+            let home_dir = dir.join("claude-home");
+            let account = format!("test-adapter-reconcile-skip-{label}");
+            let key = key_of(Harness::Claude, &account, "s1");
+            let script = r#"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$1"
+done
+"#;
+            let ag = stand_in_managed_claude(&account, script, &dir, &home_dir, packages);
+            let pid = ag.client.pid();
+            let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": home_dir })).unwrap();
+            state().sessions.insert(key.clone(), Hosted { account: account.clone(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() });
+            assert_eq!(send(&a, &key, "Prompt", None).unwrap().message, "Sent.");
+            wait_until("prompt written", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some() && h.prompt_sent_at.is_some()));
+            let sent_at = state().sessions[&key].prompt_sent_at.unwrap();
+            let ended_at = sent_at + 10_000;
+            write_claude_reg(&home_dir, pid, "s1", "idle", ended_at);
+            let mut idle = Session {
+                harness: Harness::Claude,
+                account: account.clone(),
+                id: "s1".into(),
+                live: true,
+                status: Status::Unread,
+                turn_open: false,
+                status_since: Some(ended_at),
+                last_activity: ended_at,
+                ..crate::fixtures::session(&key)
+            };
+            overlay_with(&mut idle, 0, ended_at + HARNESS_IDLE_GRACE_MS + 1_000, HARNESS_IDLE_GRACE_MS);
+            assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none(), "{label} adapter must not reconcile");
+            state().sessions.remove(&key);
+            state().agents.remove(&account);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// Inferred-idle reconciliation must never send `session/cancel` for a turn that has really
-    /// started: a new autonomous turn streaming updates within the 15s grace window, an update
-    /// arriving after reconciliation was armed, or a prompt queued in that window that runs once
-    /// the prior turn settles on its own.
+    /// started, during a delayed post-turn model switch, or across the writer-lock boundary once
+    /// the original prompt has settled.
     #[test]
     fn inferred_idle_never_cancels_a_newly_started_turn() {
         init(|_| {});
         let dir = store::test_dir("acp-reconcile-no-false-cancel");
+        let home_dir = dir.join("claude-home");
         let hosted_path = dir.join("hosted.json");
         let gate = dir.join("finish-first");
+        let switch_gate = dir.join("finish-switch");
         let account = "test-adapter-reconcile-no-false-cancel";
         let key = key_of(Harness::Claude, account, "s1");
         remember_in(&hosted_path, Remembered::new(Harness::Claude, account.into(), "s1".into(), "/w".into())).unwrap();
-        // Fake adapter: emits a live autonomous `agent_thought_chunk` on `emit_update`, answers
-        // prompt #1 once `gate` exists, and answers prompt #2 immediately. Records every message.
+        // Fake adapter: emits an autonomous `agent_thought_chunk`, answers prompt #1 once `gate`
+        // exists, holds `session/set_config_option` behind `switch_gate`, and answers prompt #2 immediately.
         let script = format!(
             r#"
 gate="{gate}"
+switch_gate="{switch_gate}"
 first=1
 first_id=""
 while IFS= read -r line; do
@@ -5333,32 +5516,44 @@ while IFS= read -r line; do
         printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id"
       fi
       ;;
+    *'"method":"session/set_config_option"'*)
+      (
+        while [ ! -f "$switch_gate" ]; do sleep 0.02; done
+        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id"
+      ) &
+      ;;
     *'"method":"test/autonomous_update"'*)
       printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_thought_chunk","content":{{"type":"text","text":"waking"}}}}}}}}\n'
       ;;
   esac
 done
 "#,
-            gate = gate.display()
+            gate = gate.display(),
+            switch_gate = switch_gate.display()
         );
-        let ag = stand_in(account, &script, &dir);
-        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        let ag = stand_in_managed_claude(account, &script, &dir, &home_dir, Some(package_stamp()));
+        let pid = ag.client.pid();
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": home_dir })).unwrap();
+        let options = json!([{ "id": "model", "category": "model", "currentValue": "sonnet", "options": [{ "value": "sonnet" }, { "value": "opus" }] }]);
         state().sessions.insert(
             key.clone(),
-            Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+            Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, options, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
         assert_eq!(send(&a, &key, "First prompt", None).unwrap().message, "Sent.");
-        wait_until("first prompt in flight", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some()));
-        // Backdate `since` into the past so `ended_at` is also in the past, letting real `now_ms()`
-        // updates advance `last_update_at` cleanly past `ended_at`.
-        let (began, first_req_id) = {
+        wait_until("first prompt in flight", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some() && h.prompt_sent_at.is_some()));
+        // Backdate `since`/`prompt_sent_at` into the past so `ended_at` is also in the past,
+        // letting real `now_ms()` updates advance `last_update_at` cleanly past `ended_at`.
+        let (sent_at, first_req_id) = {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
-            h.since = now_ms() - 60_000;
-            h.last_update_at = h.since;
-            (h.since, h.prompt_id.unwrap())
+            let back = now_ms() - 60_000;
+            h.since = back;
+            h.prompt_sent_at = Some(back);
+            h.last_update_at = back;
+            (back, h.prompt_id.unwrap())
         };
-        let ended_at = began + 1_000;
+        let ended_at = sent_at + 1_000;
+        write_claude_reg(&home_dir, pid, "s1", "idle", ended_at);
         let idle_sess = || Session {
             harness: Harness::Claude,
             account: account.into(),
@@ -5372,20 +5567,18 @@ done
         };
 
         // 1. Within the 15s grace window, a newly started autonomous turn emits an ACP update.
-        // Backdate `last_update_at` first so we can observe `on_update` advancing it to `now_ms()`.
         let stale_update = ended_at;
         state().sessions.get_mut(&key).unwrap().last_update_at = stale_update;
         ag.client.notify("test/autonomous_update", json!({})).unwrap();
         wait_until("autonomous update advanced last_update_at", 10, || state().sessions.get(&key).is_some_and(|h| h.last_update_at > stale_update));
-        // Even past `ended_at + HARNESS_IDLE_GRACE_MS`, the fresh update holds off reconciliation.
         let check_now = state().sessions[&key].last_update_at + HARNESS_IDLE_GRACE_MS - 1;
         let mut s = idle_sess();
-        overlay_with(&mut s, 0, check_now, HARNESS_IDLE_GRACE_MS, Duration::from_millis(200));
+        overlay_with(&mut s, 0, check_now, HARNESS_IDLE_GRACE_MS);
         assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
 
         // 2. If an active-work update arrives right after `reconciling` was armed (before the
-        // settle thread sends `session/cancel`), `on_update` clears `reconciling` and
-        // `settle_ended_turn` aborts without notifying `session/cancel`.
+        // settle thread writes `session/cancel`), `on_update` clears `reconciling` and `notify_if`
+        // aborts without writing `session/cancel`.
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -5394,22 +5587,45 @@ done
         }
         ag.client.notify("test/autonomous_update", json!({})).unwrap();
         wait_until("activity update cleared reconciling", 10, || state().sessions.get(&key).is_some_and(|h| h.reconciling.is_none()));
-        settle_ended_turn(Arc::clone(&ag), key.clone(), "s1".into(), first_req_id, ended_at, Duration::from_millis(100));
+        settle_ended_turn(Arc::clone(&ag), key.clone(), "s1".into(), first_req_id, ended_at);
         wait_until("aborted settle decremented cancelling", 10, || state().sessions.get(&key).is_some_and(|h| h.cancelling == 0));
 
-        // 3. A user prompt sent during the 15s grace window queues behind turn #1; once turn #1
-        // finishes on its own, turn #2 runs to completion and no `session/cancel` was ever sent.
+        // 3. Queue both a model switch and a follow-up prompt in the grace window, then let prompt #1
+        // finish on its own so the post-turn model switch blocks behind `switch_gate`. While the
+        // post-turn switch waits with Claude idle past 15s, `prompt_id` is already cleared and
+        // `is_pending(first_req_id)` is false -> `overlay_with` and a late `settle_ended_turn`
+        // for `first_req_id` must NOT send `session/cancel`.
+        assert_eq!(switch(&a, &key, Switch::Model("opus"), None).unwrap(), Switched::Queued);
         assert_eq!(send(&a, &key, "Follow-up in grace window", None).unwrap().message, "Queued: it goes after the current turn.");
-        let mut s_grace = idle_sess();
-        overlay_with(&mut s_grace, 0, ended_at + HARNESS_IDLE_GRACE_MS - 1, HARNESS_IDLE_GRACE_MS, Duration::from_millis(200));
         std::fs::write(&gate, b"go").unwrap();
+        wait_until("post-turn model switch in flight", 10, || {
+            heard(&dir).iter().any(|l| l.contains(r#""method":"session/set_config_option""#))
+        });
+        assert_eq!(state().sessions[&key].prompt_id, None, "prompt_id must clear before post-turn switches");
+        assert!(!ag.client.is_pending(first_req_id));
+        let mut s_switch = idle_sess();
+        overlay_with(&mut s_switch, 0, ended_at + HARNESS_IDLE_GRACE_MS + 60_000, HARNESS_IDLE_GRACE_MS);
+        assert!(state().sessions[&key].reconciling.is_none());
+        // Simulate a stale settle thread racing past prompt #1's completion: `notify_if` revalidates
+        // `is_pending(first_req_id)` under the writer lock and refuses to write `session/cancel`.
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.reconciling = Some((first_req_id, ended_at));
+            h.cancelling += 1;
+        }
+        settle_ended_turn(Arc::clone(&ag), key.clone(), "s1".into(), first_req_id, ended_at);
+        wait_until("stale settle aborted cleanly", 10, || state().sessions.get(&key).is_some_and(|h| h.cancelling == 0 && h.reconciling.is_none()));
+
+        // Let the post-turn model switch finish -> queued follow-up runs and completes cleanly.
+        std::fs::write(&switch_gate, b"go").unwrap();
         wait_until("both turns finished cleanly", 10, || state().sessions.get(&key).is_some_and(|h| !h.running && h.queue.is_empty()));
         assert_eq!(state().sessions[&key].error, None);
         let seen = heard(&dir);
         let prompts: Vec<_> = seen.iter().filter(|l| l.contains(r#""method":"session/prompt""#)).collect();
         let cancels: Vec<_> = seen.iter().filter(|l| l.contains(r#""method":"session/cancel""#)).collect();
         assert_eq!(prompts.len(), 2, "both prompts must have run: {prompts:?}");
-        assert!(cancels.is_empty(), "inferred-idle must not send session/cancel for an active or newly started turn: {cancels:?}");
+        assert!(cancels.is_empty(), "inferred-idle must not send session/cancel for an active, switching, or newly started turn: {cancels:?}");
 
         state().sessions.remove(&key);
         state().agents.remove(account);
