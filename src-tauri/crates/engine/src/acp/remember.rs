@@ -38,9 +38,30 @@ impl Remembered {
         Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true }
     }
 
-    pub(super) fn into_hosted(self, now: i64) -> Hosted {
-        let not_cut_off = self.paused_at.or_else(|| (self.paused_turn.is_some() || (!self.tracks_pause && self.turn.is_none())).then_some(now));
-        Hosted { account: self.account, id: self.id, cwd: self.cwd, remembered: true, cut_off: self.turn, not_cut_off, ..Default::default() }
+    fn needs_migration(&self) -> bool {
+        !self.tracks_pause || (self.turn.is_some() && self.paused_turn.is_some()) || (self.paused_turn.is_some() && self.paused_at.is_none())
+    }
+
+    /// Resolves any conflicting `turn` / `paused_turn` markers by timestamp order and records a
+    /// fixed `paused_at` boundary once for legacy entries so later server restarts do not keep
+    /// advancing the suppression window.
+    fn normalize(&mut self, now: i64) -> bool {
+        let (to_turn, to_paused, to_at) = if self.paused_turn.is_some_and(|p| self.turn.is_none_or(|t| p >= t)) {
+            (None, self.paused_turn, self.paused_at.or(Some(now)))
+        } else if self.turn.is_some() {
+            (self.turn, None, None)
+        } else {
+            let at = self.paused_at.or_else(|| (!self.tracks_pause).then_some(now));
+            (None, None, at)
+        };
+        let changed = self.turn != to_turn || self.paused_turn != to_paused || self.paused_at != to_at || !self.tracks_pause;
+        (self.turn, self.paused_turn, self.paused_at, self.tracks_pause) = (to_turn, to_paused, to_at, true);
+        changed
+    }
+
+    pub(super) fn into_hosted(mut self, now: i64) -> Hosted {
+        self.normalize(now);
+        Hosted { account: self.account, id: self.id, cwd: self.cwd, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
     }
 }
 
@@ -60,9 +81,30 @@ pub(super) fn remembered_path() -> PathBuf {
 }
 
 /// The sessions to pick up again at launch. A file that doesn't parse gives none, and is left
-/// as it is (`remember_in`).
-pub(super) fn load_remembered() -> Vec<Remembered> {
-    store::read_or_default(&remembered_path())
+/// as it is (`remember_in`). Persists one-time migration of legacy / conflicting pause markers so
+/// their suppression boundary stays fixed across subsequent restarts.
+pub(super) fn load_remembered(now: i64) -> Vec<Remembered> {
+    load_remembered_in(&remembered_path(), now)
+}
+
+pub(super) fn load_remembered_in(path: &Path, now: i64) -> Vec<Remembered> {
+    let mut all: Vec<Remembered> = store::read_or_default(path);
+    if all.iter().any(Remembered::needs_migration) {
+        let _ = store::noted(
+            path,
+            store::change(path, WHAT, |list: &mut Vec<Remembered>| {
+                let mut changed = false;
+                for r in list {
+                    changed |= r.normalize(now);
+                }
+                changed
+            }),
+        );
+        for r in &mut all {
+            r.normalize(now);
+        }
+    }
+    all
 }
 
 pub(super) fn remember(r: Remembered) {

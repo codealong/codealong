@@ -50,7 +50,7 @@ pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle,
 #[cfg(test)]
 pub(crate) use release::with_held_running_for_test;
 #[cfg(test)]
-use remember::{note_turn_in, remember_in};
+use remember::{load_remembered_in, note_turn_in, remember_in};
 use remember::{load_remembered, note_cwd, note_turn, remember, remembered_path, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
 pub use steer::steer;
@@ -164,6 +164,8 @@ struct Hosted {
     /// freeing its per-session worker while keeping it in `hosted.json`. Cleared on send or
     /// unarchive.
     close_after_turn: bool,
+    /// In-flight `session/resume` / `session/load` pickup (`Loading` guard; defers `close_when_idle`).
+    loading: usize,
     /// In-flight `cancel()` writing permission cancellations and `session/cancel` (`handover.rs`).
     cancelling: usize,
     running: bool,
@@ -300,7 +302,7 @@ fn state() -> std::sync::MutexGuard<'static, State> {
     if !s.remembered {
         s.remembered = true;
         let now = now_ms();
-        for r in load_remembered() {
+        for r in load_remembered(now) {
             let key = key_of(r.harness, &r.account, &r.id);
             s.sessions.entry(key).or_insert_with(|| r.into_hosted(now));
         }
@@ -852,11 +854,12 @@ pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&
     let ag = agent(a)?;
     let key = key_of(harness, &a.name, id);
     let cwd_s = cwd.to_string_lossy().into_owned();
-    let mut hosted = Hosted { account: a.name.clone(), id: id.to_string(), cwd: cwd_s.clone(), loaded: false, remembered: true, ..Default::default() };
+    let mut hosted = Hosted { account: a.name.clone(), id: id.to_string(), cwd: cwd_s.clone(), loaded: false, loading: 1, remembered: true, ..Default::default() };
     let was = (hosted.since, hosted.error.clone(), hosted.cut_off, hosted.not_cut_off);
     // Its turn begins as it's taken on, so a send meanwhile goes after it.
     let turn = (!prompt.trim().is_empty()).then(|| begin(&mut hosted));
     state().sessions.insert(key.clone(), hosted);
+    let _loading = Loading(&key);
     let loaded = match load(&ag, &key, id, &cwd_s) {
         Ok(r) => r,
         Err(e) => {
@@ -864,6 +867,10 @@ pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&
             return Err(e);
         }
     };
+    if turn.as_ref().is_some_and(Claim::stopped) {
+        set(&key, |h| h.remembered = false);
+        bail!("Stopped before it was sent.");
+    }
     remember(Remembered::new(harness, a.name.clone(), id.to_string(), cwd_s));
     let options = match tune(&ag, id, &loaded, model, effort) {
         Ok(o) => o,
@@ -876,6 +883,7 @@ pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&
     };
     let no_model = no_model(&options, model);
     set(&key, |h| (h.options, h.no_model) = (options, no_model));
+    drop(_loading);
     if let Some(turn) = turn {
         run_turn(ag, key.clone(), prompt.to_string(), turn);
     }
@@ -1239,13 +1247,18 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
         } else {
             let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
             let turn = begin(h);
-            Some((h.id.clone(), h.cwd.clone(), h.loaded && alive, was, turn))
+            let already_loaded = h.loaded && alive;
+            if !already_loaded {
+                h.loading += 1;
+            }
+            Some((h.id.clone(), h.cwd.clone(), already_loaded, was, turn))
         }
     };
     notify(Change::Board);
     let Some((id, cwd, loaded, was, turn)) = begun else {
         return Ok("Queued: it goes after the current turn.".into());
     };
+    let _loading = (!loaded).then_some(Loading(key));
     let ag = match if loaded { agent(a) } else { resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))) } {
         Ok(ag) => ag,
         Err(e) => {
@@ -1253,10 +1266,12 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
             return Err(e);
         }
     };
-    // Stopped while it was being picked up: the turn has ended, and this never goes.
+    // Stopped while it was being picked up: the turn has ended, and this never goes. Dropping
+    // `_loading` closes the worker if archiving deferred `close_after_turn` while `load` ran.
     if turn.stopped() {
         bail!("Stopped before it was sent.");
     }
+    drop(_loading);
     run_turn(ag, key.to_string(), text.to_string(), turn);
     Ok("Sent.".into())
 }
@@ -1282,9 +1297,33 @@ fn resume_cwd_with(cwd: &str, fallback: Option<&Path>, stat: impl Fn(&Path) -> s
     }
 }
 
+/// Tracks an in-flight `session/resume` / `session/load` pickup so `release::close_when_idle`
+/// defers worker teardown until pickup lands instead of returning early while `!h.held`.
+struct Loading<'a>(&'a str);
+
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        let deferred = {
+            let mut st = state();
+            let should_close = st.sessions.get_mut(self.0).is_some_and(|h| {
+                h.loading = h.loading.saturating_sub(1);
+                h.loading == 0 && !h.running && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn)
+            });
+            if should_close { release::claim_close(&mut st, self.0) } else { None }
+        };
+        if let Some((ag, id)) = deferred {
+            if let Err(e) = release::finish_close(&ag, self.0, &id) {
+                eprintln!("codealong: couldn't close {} after pickup: {e:#}", self.0);
+            }
+        }
+    }
+}
+
 /// Opens a session in the process: resumed where the agent can, else loaded from its history.
 /// Returns the agent's answer, which lists the session's config options.
 fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
+    set(key, |h| h.loading += 1);
+    let _loading = Loading(key);
     let params = session_params(ag, Path::new(cwd), Some(id));
     let missing_cwd = |e: anyhow::Error| {
         let missing = std::fs::metadata(cwd).map_or_else(|err| is_missing_dir_err(&err), |m| !m.is_dir());
@@ -1642,26 +1681,9 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
 /// answered as cancelled first, as the protocol asks. A turn whose prompt hasn't been written
 /// yet, its session still being picked up in the process, ends here, and its prompt never goes.
 pub fn cancel(key: &str) -> Result<()> {
-    check_not_handing_over()?;
     let asked = {
         let mut st = state();
-        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-        h.queue.clear();
-        if h.turn.as_ref().is_some_and(Claim::stop) {
-            h.running = false;
-            h.turn = None;
-            h.prompt_id = None;
-            h.pending_model = None;
-            h.pending_effort = None;
-            h.since = now_ms();
-            None
-        } else {
-            if let Some(turn) = h.turn.as_ref() {
-                turn.mark_cancelled();
-            }
-            h.cancelling += 1;
-            Some((h.account.clone(), h.id.clone(), std::mem::take(&mut h.permissions), h.running.then_some(h.since)))
-        }
+        cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))?
     };
     let Some((account, id, permissions, began)) = asked else {
         notify(Change::Board);
@@ -1680,6 +1702,31 @@ pub fn cancel(key: &str) -> Result<()> {
     ag.client.notify("session/cancel", json!({ "sessionId": id }))?;
     notify(Change::Board);
     Ok(())
+}
+
+/// Checks `handing_over` under `state()` before mutating session state so `hand_over()` can never
+/// freeze stdin between `cancel` draining `permissions` and writing their replies.
+fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<Option<(String, String, Vec<Permission>, Option<i64>)>> {
+    if handing_over {
+        bail!("Codealong is updating its server.");
+    }
+    let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+    h.queue.clear();
+    if h.turn.as_ref().is_some_and(Claim::stop) {
+        h.running = false;
+        h.turn = None;
+        h.prompt_id = None;
+        h.pending_model = None;
+        h.pending_effort = None;
+        h.since = now_ms();
+        Ok(None)
+    } else {
+        if let Some(turn) = h.turn.as_ref() {
+            turn.mark_cancelled();
+        }
+        h.cancelling += 1;
+        Ok(Some((h.account.clone(), h.id.clone(), std::mem::take(&mut h.permissions), h.running.then_some(h.since))))
+    }
 }
 
 /// Stops a running hosted turn (including an autonomous turn on a loaded adapter or one waiting on
@@ -2338,33 +2385,69 @@ done"#
     /// while a new turn started after upgrade is still treated as cut off if interrupted.
     #[test]
     fn legacy_hosted_json_without_pause_tracking_suppresses_existing_open_codex_rollout() {
-        let now = 1_800_000_000_000_i64;
+        let dir = store::test_dir("acp-legacy-hosted-migrate");
+        let path = dir.join("hosted.json");
+        let boot1 = 1_800_000_000_000_i64;
         let account = "test-codex-legacy-hosted";
-        let raw = format!(r#"[{{"harness":"codex","account":"{account}","id":"legacy1","cwd":"/w"}}]"#);
-        let list: Vec<Remembered> = serde_json::from_str(&raw).unwrap();
+        let raw = format!(
+            r#"[{{"harness":"codex","account":"{account}","id":"legacy1","cwd":"/w"}},{{"harness":"codex","account":"{account}","id":"both_paused","cwd":"/w","turn":1000,"paused_turn":2000}},{{"harness":"codex","account":"{account}","id":"both_active","cwd":"/w","turn":3000,"paused_turn":2000}}]"#
+        );
+        std::fs::write(&path, &raw).unwrap();
+        let loaded1 = load_remembered_in(&path, boot1);
+        assert_eq!(loaded1.len(), 3);
         let key = key_of(Harness::Codex, account, "legacy1");
-        state().sessions.insert(key.clone(), list.into_iter().next().unwrap().into_hosted(now));
+        let key_paused = key_of(Harness::Codex, account, "both_paused");
+        let key_active = key_of(Harness::Codex, account, "both_active");
+        for r in loaded1 {
+            let k = key_of(r.harness, &r.account, &r.id);
+            state().sessions.insert(k, r.into_hosted(boot1));
+        }
+        // Conflicting markers from an older writer resolve by timestamp order on load:
+        // older `turn` + newer `paused_turn` suppresses carry-on; newer `turn` keeps `cut_off`.
+        {
+            let st = state();
+            assert_eq!((st.sessions[&key_paused].cut_off, st.sessions[&key_paused].not_cut_off), (None, Some(boot1)));
+            assert_eq!((st.sessions[&key_active].cut_off, st.sessions[&key_active].not_cut_off), (Some(3_000), None));
+        }
 
         let acct = AccountCfg { name: account.into(), harness: "codex".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        let open = crate::codex::ThreadInfo { id: "legacy1".into(), cwd: "/w".into(), last_ts: now - 30_000, turn_open: true, turn_started_at: Some(now - 60_000), last_prompt_at: Some(now - 60_000), ..Default::default() };
-        let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, now - 120_000, now, None);
+        let open = crate::codex::ThreadInfo { id: "legacy1".into(), cwd: "/w".into(), last_ts: boot1 - 30_000, turn_open: true, turn_started_at: Some(boot1 - 60_000), last_prompt_at: Some(boot1 - 60_000), ..Default::default() };
+        let mut s = crate::codex::session::codex_session(&acct, &open, None, None, Some(false), false, boot1 - 120_000, boot1, None);
         assert!(s.cut_off.is_some());
-        overlay(&mut s, now - 120_000);
+        overlay(&mut s, boot1 - 120_000);
         assert_eq!(s.cut_off, None, "legacy paused rollout must not auto-carry-on after upgrade");
         assert!(!crate::reconnect::cut_off_here(&s));
 
-        // A new turn started after upgrade is not suppressed.
-        let newer = crate::codex::ThreadInfo { turn_started_at: Some(now + 10_000), last_prompt_at: Some(now + 10_000), last_ts: now + 20_000, ..open };
-        let mut s2 = crate::codex::session::codex_session(&acct, &newer, None, None, Some(false), false, now - 120_000, now + 30_000, None);
-        overlay(&mut s2, now - 120_000);
-        assert!(s2.cut_off.is_some());
+        // Conflicting old entry (`turn: 1000, paused_turn: 2000`) also suppresses carry-on.
+        let mut sb = crate::codex::session::codex_session(&acct, &crate::codex::ThreadInfo { id: "both_paused".into(), ..open.clone() }, None, None, Some(false), false, boot1 - 120_000, boot1, None);
+        overlay(&mut sb, boot1 - 120_000);
+        assert_eq!(sb.cut_off, None, "newer paused_turn must beat stale older turn on load");
+        assert!(!crate::reconnect::cut_off_here(&sb));
+
+        // A new terminal turn started after boot 1 (`boot1 + 10s`) gets cut off; even after a
+        // SECOND server restart (`boot2 = boot1 + 60s`), the persisted migration boundary stays
+        // fixed at `boot1`, so the intervening terminal cut-off is still preserved.
+        let boot2 = boot1 + 60_000;
+        let loaded2 = load_remembered_in(&path, boot2);
+        let h2 = loaded2.into_iter().find(|r| r.id == "legacy1").unwrap().into_hosted(boot2);
+        assert_eq!(h2.not_cut_off, Some(boot1), "second restart must not advance the legacy boundary");
+        state().sessions.insert(key.clone(), h2);
+        let newer = crate::codex::ThreadInfo { turn_started_at: Some(boot1 + 10_000), last_prompt_at: Some(boot1 + 10_000), last_ts: boot1 + 20_000, ..open };
+        let mut s2 = crate::codex::session::codex_session(&acct, &newer, None, None, Some(false), false, boot1 - 120_000, boot2, None);
+        overlay(&mut s2, boot1 - 120_000);
+        assert!(s2.cut_off.is_some(), "intervening terminal turn cut-off must survive a second restart");
         assert!(crate::reconnect::cut_off_here(&s2));
+
         state().sessions.remove(&key);
+        state().sessions.remove(&key_paused);
+        state().sessions.remove(&key_active);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A `send()` blocked in `session/resume` has `h.running == true` while `!s.live`: Mark as done
     /// (`idle::ending`) still routes to `Ending::Turn` -> `cancel_and_wait`, stopping the claim so
-    /// no `session/prompt` goes out once `session/resume` finally answers.
+    /// no `session/prompt` goes out once `session/resume` finally answers; and archiving during
+    /// pickup (`close_when_idle`) defers teardown until pickup completes and sends `session/close`.
     #[test]
     fn blocked_session_resume_is_stopped_by_done_before_prompt_sends() {
         init(|_| {});
@@ -2379,6 +2462,9 @@ case "$line" in
     id=${{line#*\"id\":}}; id=${{id%%,*}}
     while [ ! -f '{}' ]; do sleep 0.05; done
     printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id" ;;
+  *'"method":"session/close"'*)
+    id=${{line#*\"id\":}}; id=${{id%%,*}}
+    printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id" ;;
 esac
 done"#,
             gate.display()
@@ -2386,7 +2472,7 @@ done"#,
         let key = key_of(Harness::Claude, account, "s-resume");
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-resume".into(), cwd: "/w".into(), loaded: false, ..Default::default() });
         stand_in(account, &script, &dir);
-        *state().agents[account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        *state().agents[account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
         let send_key = key.clone();
         let sender = std::thread::spawn(move || send(&a, &send_key, "Never send this", None));
@@ -2399,15 +2485,149 @@ done"#,
         assert!(crate::idle::ending(&b, &s, false).is_err());
         assert_eq!(crate::idle::ending(&b, &s, true), Ok(crate::idle::Ending::Turn));
         cancel_and_wait(&key).unwrap();
+        // Archiving before the resume finishes must defer `session/close` until pickup lands.
+        close_when_idle(&key);
 
         std::fs::write(&gate, "go").unwrap();
         let err = sender.join().unwrap().unwrap_err().to_string();
         assert!(err.contains("Stopped before it was sent"), "{err}");
         assert!(!heard(&dir).iter().any(|l| l.contains("session/prompt")), "prompt must never be written after Done cancelled pickup");
+        wait_until("session/close written after pickup", 10, || heard(&dir).iter().any(|l| l.contains("session/close")));
+        assert!(!state().sessions[&key].held, "worker must be closed after blocked resume completes");
 
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `acp::adopt` claims its turn before blocking in `session/resume`, while the published board
+    /// still shows `hosted == false` and `live == false`. Mark as done against that pre-adoption
+    /// board must still detect the claim, stop the prompt, and close the worker once resume returns.
+    #[test]
+    fn blocked_adoption_is_stopped_by_done_against_pre_adoption_board() {
+        init(|_| {});
+        let account = "test-blocked-adopt-done";
+        let dir = store::test_dir("acp-blocked-adopt");
+        let gate = dir.join("release");
+        let script = format!(
+            r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in
+  *'"method":"session/resume"'*)
+    id=${{line#*\"id\":}}; id=${{id%%,*}}
+    while [ ! -f '{}' ]; do sleep 0.05; done
+    printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id" ;;
+  *'"method":"session/close"'*)
+    id=${{line#*\"id\":}}; id=${{id%%,*}}
+    printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id" ;;
+esac
+done"#,
+            gate.display()
+        );
+        let key = key_of(Harness::Claude, account, "s-adopt");
+        stand_in(account, &script, &dir);
+        *state().agents[account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        let adopter = std::thread::spawn(move || adopt(&a, "s-adopt", Path::new("/w"), "Never send after adopt", None, None));
+        wait_until("adopt session/resume written", 10, || heard(&dir).iter().any(|l| l.contains("session/resume")));
+
+        // Board published before adoption has `hosted == false` and `live == false`.
+        let pre = Session { hosted: false, live: false, status: Status::Idle, ..crate::fixtures::session(&key) };
+        let b = crate::model::Board { lanes: vec![crate::fixtures::lane("/w", vec![pre.clone()])], ..Default::default() };
+        assert!(crate::idle::ending(&b, &pre, false).is_err());
+        assert_eq!(crate::idle::ending(&b, &pre, true), Ok(crate::idle::Ending::Turn));
+        cancel_and_wait(&key).unwrap();
+        close_when_idle(&key);
+
+        std::fs::write(&gate, "go").unwrap();
+        let err = adopter.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("Stopped before it was sent"), "{err}");
+        assert!(!heard(&dir).iter().any(|l| l.contains("session/prompt")), "adopted prompt must not be sent after Done");
+        wait_until("session/close written after blocked adopt", 10, || heard(&dir).iter().any(|l| l.contains("session/close")));
+        assert!(!state().sessions[&key].held);
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// After `cancel` drains an autonomous Claude turn's ACP form while the Claude registry still
+    /// reports `"waiting"`, the real `overlay` must preserve `s.turn_open` so `wait_turn_stopped`
+    /// keeps waiting until the registry becomes `"idle"`.
+    #[test]
+    fn done_waits_after_form_drain_while_claude_registry_is_still_waiting() {
+        init(|_| {});
+        let account = "test-waiting-after-form-drain";
+        let dir = store::test_dir("acp-waiting-form-drain");
+        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#;
+        let key = key_of(Harness::Claude, account, "s-wait");
+        let perm = Permission { rpc: json!("f-wait"), tool_call: "t1".into(), label: crate::board::asks_you("Pick"), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 2_500, form: None };
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-wait".into(), cwd: "/w".into(), loaded: true, running: false, since: 1_000, permissions: vec![perm], ..Default::default() });
+        stand_in(account, script, &dir);
+
+        let acct = AccountCfg { name: account.into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let compose = move |reg_status: &str| {
+            let reg = crate::claude::RegistryEntry { pid: 1, session_id: "s-wait".into(), cwd: "/w".into(), started_at: Some(1_000), status: reg_status.into(), status_updated_at: Some(2_000), ..Default::default() };
+            let mut s = crate::claude::session::claude_session(&acct, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet::default()).unwrap();
+            overlay(&mut s, 0);
+            s
+        };
+        let pre = compose("waiting");
+        assert_eq!((pre.status, pre.stalled_since, pre.turn_open), (Status::Needs, None, true));
+
+        // Cancel drains the pending ACP form while Claude's registry is still `"waiting"`.
+        cancel_and_wait(&key).unwrap();
+        let after_drain = compose("waiting");
+        assert!(after_drain.live && after_drain.turn_open, "overlay must preserve turn_open while live registry is still waiting");
+
+        let is_idle = Arc::new(AtomicBool::new(false));
+        let flag = is_idle.clone();
+        let (handle, _) = crate::engine::Handle::for_tests_refreshing(
+            crate::model::Board { lanes: vec![crate::fixtures::lane("/w", vec![after_drain])], ..Default::default() },
+            move || {
+                let s = compose(if flag.load(Ordering::SeqCst) { "idle" } else { "waiting" });
+                crate::model::Board { lanes: vec![crate::fixtures::lane("/w", vec![s])], ..Default::default() }
+            },
+        );
+        let done = Arc::new(AtomicBool::new(false));
+        let done_bg = done.clone();
+        let h_bg = handle.clone();
+        let k_bg = key.clone();
+        let waiter = std::thread::spawn(move || {
+            crate::idle::wait_turn_stopped(&h_bg, &k_bg, Duration::from_secs(5)).unwrap();
+            done_bg.store(true, Ordering::SeqCst);
+        });
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(!done.load(Ordering::SeqCst), "Done must wait while registry is still waiting");
+        is_idle.store(true, Ordering::SeqCst);
+        handle.hosted_changed();
+        waiter.join().unwrap();
+        assert!(done.load(Ordering::SeqCst));
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `cancel_begin` checks `handing_over` under the `state()` lock before mutating the session,
+    /// so a cancel arriving at the handover boundary leaves permissions, queue, and claim intact.
+    #[test]
+    fn cancel_rejects_under_state_lock_when_handover_begins_without_draining_permissions() {
+        let key = key_of(Harness::Claude, "test-cancel-handover-race", "s1");
+        let claim = Claim::already_sent();
+        let perm = Permission { rpc: json!(1), tool_call: "t1".into(), label: "Run".into(), input: None, options: Vec::new(), plan: false, answering: false, asked_at: 100, form: None };
+        let mut st = State::default();
+        st.sessions.insert(
+            key.clone(),
+            Hosted { account: "test-cancel-handover-race".into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, turn: Some(claim.clone()), permissions: vec![perm], queue: vec!["next".into()], ..Default::default() },
+        );
+        let err = cancel_begin(&mut st, &key, true).unwrap_err();
+        assert!(err.to_string().contains("updating its server"), "{err}");
+        let h = &st.sessions[&key];
+        assert_eq!(h.permissions.len(), 1, "permissions must not be drained when handover rejects cancel");
+        assert_eq!(h.queue, vec!["next"]);
+        assert_eq!(h.cancelling, 0);
+        assert!(!claim.is_cancelled());
     }
 
     /// An intentional `cancel` on an already-sent turn marks the turn cancelled, so an adapter

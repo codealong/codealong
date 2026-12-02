@@ -2044,8 +2044,10 @@ mod tests {
                     "side-past" => Ok(json!([{ "id": "7-1", "key": params["key"], "title": "s2", "startedAt": 1, "lastAt": 2, "turns": [{ "question": "Why?", "answer": "Because it is.", "done": true, "at": 1 }] }])),
                     "session-rename" | "mark-seen" | "session-archive" => Ok(Value::Null),
                     // As a Mac does that knows it, asked to end work under way; else as one from
-                    // before it does (and a stop timeout reaches the caller without archiving).
+                    // before it does (and a stop timeout or nested operation error reaches the
+                    // caller without archiving).
                     "session-done" if params["key"] == "claude:claude:stuck" => Err("Its turn didn't stop: The agent didn't finish stopping its turn in time.".into()),
+                    "session-done" if params["key"] == "claude:claude:nested-unknown" => Err("Its turn didn't stop: adapter doesn't know how to session/delete.".into()),
                     "session-done" if params["stop"] == true => Ok(json!({ "done": true, "message": "Done with “s2”: its turn is stopped and it's archived.", "noted": false })),
                     "session-done" => Err("Codealong on this device doesn't know how to session-done yet; update it here.".into()),
                     // A request that takes a while, as a side question does.
@@ -2526,13 +2528,19 @@ mod tests {
         assert_eq!(answer, json!({ "done": true, "message": "Done with “s2”: its turn is stopped and it's archived.", "noted": false }));
         assert_eq!(asked(), vec![("session-done".to_string(), json!({ "key": "claude:claude:s2", "stop": true }))]);
 
-        // A stop timeout from the peer must reach the caller without falling back to
-        // `mark-seen` + `session-archive`.
+        // A stop timeout or nested error containing `UNKNOWN` for another operation must reach
+        // the caller without falling back to `mark-seen` + `session-archive`.
         b.asked.lock().unwrap().clear();
         let stuck_key = format!("@{}:claude:claude:stuck", short_of(&key_of(&b)));
         let err = crate::actions::run(&engine, &a.peers, codealong_peer::api::SESSION_DONE, &stuck_key, codealong_peer::api::params::Done { stop: true, ..Default::default() }).unwrap_err();
         assert!(err.contains("Its turn didn't stop"), "{err}");
         assert_eq!(asked(), vec![("session-done".to_string(), json!({ "key": "claude:claude:stuck", "stop": true }))]);
+
+        b.asked.lock().unwrap().clear();
+        let nested_key = format!("@{}:claude:claude:nested-unknown", short_of(&key_of(&b)));
+        let err = crate::actions::run(&engine, &a.peers, codealong_peer::api::SESSION_DONE, &nested_key, codealong_peer::api::params::Done { stop: true, ..Default::default() }).unwrap_err();
+        assert!(err.contains("session/delete"), "{err}");
+        assert_eq!(asked(), vec![("session-done".to_string(), json!({ "key": "claude:claude:nested-unknown", "stop": true }))]);
         for m in [&a, &b] {
             let _ = std::fs::remove_dir_all(&m.dir);
         }
