@@ -666,7 +666,10 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             Ok(at) => Reply::ok(at),
             Err(e) => Reply::err(e),
         },
-        Request::Search { words } => Reply::ok(crate::search::find(&words, 1000)),
+        Request::Search { words } => match crate::calls::call(ctx, "search_text", serde_json::json!({ "words": words })) {
+            Some(answer) => answered(answer),
+            None => Reply::err(format!("{UNKNOWN_REQUEST}: no call search_text")),
+        },
         Request::Accounts => answered(engine.accounts_as_kept().map_err(crate::util::words)),
         // `connection` answers it by the socket's own process; this is for an asker with none.
         Request::AccountCheck { pid, args, session_var, group } => answered(crate::cli::account_check_on(engine, pid, &args, session_var.as_deref(), group.as_deref())),
@@ -678,7 +681,11 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             view.me.load = engine.read(|b| b.load.clone());
             Reply::ok(view)
         }
-        Request::Elsewhere => Reply::ok(peers.view().lanes),
+        Request::Elsewhere => match crate::calls::call(ctx, "devices", serde_json::json!({})) {
+            Some(Ok(mut v)) => Reply::ok(v.get_mut("lanes").map(Value::take).unwrap_or_else(|| serde_json::json!([]))),
+            Some(Err(e)) => Reply::err(e),
+            None => Reply::err(format!("{UNKNOWN_REQUEST}: no call devices")),
+        },
         Request::DeviceAsk { device, request, params } => answered(crate::actions::command_may_ask(&request, &params).and_then(|_| peers.ask(&device, &request, params, Duration::from_secs(40)))),
         Request::Run { name, key, params, from } => {
             let was_archived = name == codealong_peer::api::SESSION_ARCHIVE && engine.find_session(&key).is_some_and(|(_, s)| s.archived);
@@ -1299,5 +1306,22 @@ mod tests {
         got.sort();
         assert_eq!(got, (0..24).collect::<Vec<_>>());
         assert!(max_seen.load(Ordering::SeqCst) <= 2, "concurrency exceeded pool size");
+    }
+
+    #[test]
+    fn legacy_search_and_elsewhere_requests_match_calls_dispatch() {
+        let dir = crate::fixtures::scratch("server-legacy-calls");
+        let hooks = crate::peers::Hooks { board: Box::new(std::sync::Arc::default), answer: Box::new(|_, _, _| Err("no".into())), emit: Box::new(|_| {}), side: Box::new(|_| {}) };
+        let ctx = Ctx { engine: Handle::over(crate::model::Board::default()), peers: crate::peers::Peers::new(dir.to_path_buf(), hooks), reviews: Default::default() };
+
+        let legacy_search = handle_request(&ctx, Ok(Request::Search { words: vec![] }));
+        let call_search = handle_request(&ctx, Ok(Request::call("search_text", serde_json::json!({ "words": [] }))));
+        assert!(legacy_search.ok && call_search.ok);
+        assert_eq!(legacy_search.result, call_search.result);
+
+        let legacy_elsewhere = handle_request(&ctx, Ok(Request::Elsewhere));
+        let call_devices = handle_request(&ctx, Ok(Request::call("devices", serde_json::json!({}))));
+        assert!(legacy_elsewhere.ok && call_devices.ok);
+        assert_eq!(legacy_elsewhere.result, call_devices.result.and_then(|mut v| v.get_mut("lanes").map(Value::take)));
     }
 }
