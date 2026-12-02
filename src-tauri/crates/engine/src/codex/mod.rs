@@ -895,6 +895,10 @@ impl crate::harness::Adapter for Codex {
         archived_in_codex(appserver::set_archived(&account.home_path(), id, archived))
     }
 
+    fn has_own_archive(&self) -> bool {
+        true
+    }
+
     /// codex-acp's own app-server keeps the thread's writer lock even after `session/close`
     /// (1.13.1, checked 2026-10-11), so another terminal or the Codex app can't write to a thread
     /// it loaded while that adapter runs.

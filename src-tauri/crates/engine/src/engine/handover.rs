@@ -40,6 +40,9 @@ impl Engine {
         }
         let _ = self.seen.hand_over(from, copy, was_pinned, now);
         self.seen.set_archived(from, true, now, only_here);
+        // Close the old session's ACP worker when idle (or as soon as its turn ends), matching
+        // `Handle::set_archived`, so a synchronously moved hosted session doesn't stay live.
+        crate::acp::close_when_idle(from);
         (todos_changed, true)
     }
 
@@ -125,6 +128,21 @@ mod tests {
         let t = &engine.todos.todos[0];
         assert_eq!(t.primary.as_ref().map(|p| p.session.as_str()), Some(copy));
         assert!(t.sessions.iter().any(|s| s == copy) && t.sessions.iter().any(|s| s == from));
+    }
+
+    #[test]
+    fn hand_over_engine_state_closes_source_acp_worker() {
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::new(RwLock::new(Arc::default())));
+        let acct = "test-handover-acp-close";
+        let from = "claude:test-handover-acp-close:old";
+        let copy = "claude:claude2:new";
+        let lanes = todos::LaneIndex::of(&[]);
+        let closed = crate::acp::with_held_running_for_test(acct, from, || {
+            let _ = engine.hand_over_engine_state(&lanes, from, copy, false, false, 1_800_000_000_000);
+            true
+        });
+        assert!(closed, "handing over a hosted session must request ACP close for the moved source");
     }
 
     #[test]

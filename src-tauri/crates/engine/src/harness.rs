@@ -1146,6 +1146,13 @@ pub trait Adapter: Sync {
         Ok(None)
     }
 
+    /// Whether this harness tracks archives natively (`archive` archives in the harness itself),
+    /// so Codealong defers to the harness's own archive state unless Codealong archived it
+    /// `only_here` (`ArchivedSession::only_here`).
+    fn has_own_archive(&self) -> bool {
+        false
+    }
+
     /// The folder the harness keeps the sessions it starts without a folder of yours in (an
     /// app's chats, each in a folder it makes there), and what to call the lane that lists them
     /// all: a session with no lane would be on no list.

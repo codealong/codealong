@@ -46,6 +46,8 @@ pub use install::{adapter_command, install_adapters, refresh_adapters};
 use install::{package_stamp, runs_a_package, INSTALLING};
 use modelless::{listed_again, lists_no_model, no_model, ready_model, NoModel};
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
+#[cfg(test)]
+pub(crate) use release::with_held_running_for_test;
 use start_mode::start_mode;
 pub use steer::steer;
 
