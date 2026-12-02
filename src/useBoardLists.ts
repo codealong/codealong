@@ -122,7 +122,7 @@ export interface ListsInput {
   /** Whether a column of its Kanban is open: a folded one is a rail until it's opened. */
   columnOpen: (c: KanbanColumn) => boolean;
   /** On-demand paginated & hydrated archived sessions (useArchivedSessions.ts). */
-  archived?: { items: SessionItem[]; total: number | null; hydrated: readonly SessionItem[] };
+  archived?: { items: SessionItem[]; total: number | null; hydrated: readonly SessionItem[]; loading?: boolean; error?: string | null };
 }
 
 /** The lists, each kept while what it's made from stays the same. */
@@ -139,13 +139,24 @@ export function useBoardLists(input: ListsInput) {
   const deviceWorking = useMemo(() => deviceCountsOf(withDevices(board?.lanes ?? [], deviceLanes, []), devices?.devices ?? [], workingOn), [board?.lanes, deviceLanes, devices?.devices]);
   const lanes = useMemo(() => unarchived(rawLanes), [rawLanes]);
   const projectLanes = useMemo(() => lanes.filter((l) => inProject(l, current)), [lanes, current]);
-  // Archived sessions are narrowed to the agents picked, as the rest are, and merged with the
-  // on-demand paginated pages loaded from the engine's archive index.
+  // Archived sessions are narrowed to the agents picked and Devices filter, as the rest are, and
+  // merged with the on-demand paginated pages loaded from the engine's archive index.
   const localArchived = useMemo(() => archivedIn(rawLanes, current, query, said).filter((r) => sessionInFacets(r, facets)), [rawLanes, current, query, said, facets]);
-  const archivedItems = useMemo(() => mergeArchivedItems(localArchived, archived?.items ?? [], rawLanes), [localArchived, archived?.items, rawLanes]);
+  const archivedItems = useMemo(() => mergeArchivedItems(localArchived, archived?.items ?? [], rawLanes, deviceFilter), [localArchived, archived?.items, rawLanes, deviceFilter]);
   const archivedTotal = useMemo(
-    () => archivedSectionCount(board, current, localArchived, archived?.items ?? [], archived?.total ?? null, !!(query || facets.agents?.length || facets.sessionLabels?.length)),
-    [board, current, localArchived, archived?.items, archived?.total, query, facets.agents, facets.sessionLabels],
+    () =>
+      archivedSectionCount(
+        board,
+        current,
+        localArchived,
+        archived?.items ?? [],
+        archived?.total ?? null,
+        !!(query || facets.agents?.length || facets.sessionLabels?.length),
+        devices,
+        deviceFilter,
+        !!archived?.loading,
+      ),
+    [board, current, localArchived, archived?.items, archived?.total, archived?.loading, query, facets.agents, facets.sessionLabels, devices, deviceFilter],
   );
   // Worktrees active since the cutoff and pinned ones, each showing only its sessions active
   // since then.
@@ -190,7 +201,7 @@ export function useBoardLists(input: ListsInput) {
     [orchestratorRows, listeningRows, pinnedRows, topHelpers, sessionSecs, groupedSecs, archivedItems],
   );
   const sessionRows = useMemo<ListRow[]>(() => visibleSessionRows(sessionParts, sectionFolded, groupCollapsed ? (g) => groupCollapsed('sessions', g) : undefined), [sessionParts, sectionFolded, groupCollapsed]);
-  const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived) || archivedTotal > 0, [sessionParts, showArchived, archivedTotal]);
+  const hasSessions = useMemo(() => hasSessionSections(sessionParts, showArchived) || archivedTotal > 0 || !!archived?.error, [sessionParts, showArchived, archivedTotal, archived?.error]);
   // What waits on you, for working through it from a session's panel (useWaitingQueue.ts).
   const waitingRows = useMemo(() => waitingQueue([...orchestratorRows, ...shownSessions]), [orchestratorRows, shownSessions]);
 

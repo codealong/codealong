@@ -369,12 +369,14 @@ export function scheduleSessions(item: Pick<ScheduleItem, 'runs'>, homes: Readon
   const families: Placed[][] = [];
   const latest = (a: Placed, b: Placed) => b.session.lastActivity - a.session.lastActivity;
   for (const run of item.runs) {
-    const head = run.session ? homes.get(run.session) : undefined;
-    if (!head || seen.has(head.session.key)) continue;
-    seen.add(head.session.key);
-    const kids = [...homes.values()].filter((p) => p.session.origin?.key === head.session.key && p.session.origin.how === 'started' && !p.session.helper && !p.session.headless && !seen.has(p.session.key)).sort(latest);
+    const runKey = run.session;
+    if (!runKey || seen.has(runKey)) continue;
+    seen.add(runKey);
+    const head = homes.get(runKey);
+    const kids = [...homes.values()].filter((p) => p.session.origin?.key === runKey && p.session.origin.how === 'started' && !p.session.helper && !p.session.headless && !seen.has(p.session.key)).sort(latest);
     for (const k of kids) seen.add(k.session.key);
-    families.push([head, ...kids]);
+    const family = head ? [head, ...kids] : kids;
+    if (family.length > 0) families.push(family);
   }
   const listed = (p: Placed, i: number) => !p.session.archived && (i === 0 || SESSION_AT_WORK.includes(p.session.status));
   const every = families.flatMap((f, i) => f.map((p) => ({ p, listed: listed(p, i) })));

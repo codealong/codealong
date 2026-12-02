@@ -1440,15 +1440,29 @@ window.__TAURI_INTERNALS__ = {
         var list = entries.slice().sort(function (a, b) {
           return (b.session.lastActivity - a.session.lastActivity) || a.session.key.localeCompare(b.session.key);
         });
-        if (q.keys && q.keys.length > 0) {
+        var hasKeys = q.keys && q.keys.length > 0;
+        var hasOrigins = q.originKeys && q.originKeys.length > 0;
+        if (hasKeys || hasOrigins) {
           var by = {};
           list.forEach(function (e) { by[e.session.key] = e; });
           var seenK = {};
           var got = [];
-          q.keys.forEach(function (k) { if (!seenK[k] && by[k]) { seenK[k] = true; got.push(by[k]); } });
+          (q.keys || []).forEach(function (k) { if (!seenK[k] && by[k]) { seenK[k] = true; got.push(by[k]); } });
+          if (hasOrigins) {
+            var origSet = {};
+            q.originKeys.forEach(function (k) { origSet[k] = true; });
+            list.forEach(function (e) {
+              var s = e.session;
+              if (!seenK[s.key] && s.origin && s.origin.how === 'started' && origSet[s.origin.key] && !s.helper && !s.headless) {
+                seenK[s.key] = true;
+                got.push(e);
+              }
+            });
+          }
           return { items: got, total: got.length, nextCursor: null };
         }
-        var proj = q.project && q.project !== 'All projects' ? q.project : null;
+        var proj = !q.rankProject && q.project && q.project !== 'All projects' ? q.project : null;
+        var devSet = q.devices && q.devices.length ? q.devices : null;
         var toks = (q.query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
         var saidSet = {};
         (q.saidKeys || []).forEach(function (k) { saidSet[k] = true; });
@@ -1464,14 +1478,20 @@ window.__TAURI_INTERNALS__ = {
         var items = [];
         var hasMore = false;
         list.forEach(function (e) {
+          if (devSet) {
+            var dev = e.lane.device ? e.lane.device.short : 'local';
+            if (devSet.indexOf(dev) < 0) return;
+          }
           if (proj) {
-            if (proj === 'Chats' ? !(e.lane.chats || e.lane.startsChats) : e.lane.project !== proj) return;
+            if (proj === 'codealong:general-chat' ? !e.lane.chats : e.lane.project !== proj) return;
           }
           if (agentSet && agentSet.indexOf(e.session.account) < 0) return;
           if (labelSet && !(e.session.labels || []).some(function (l) { return labelSet.indexOf(l.name.toLowerCase()) >= 0; })) return;
           if (toks.length > 0 && !saidSet[e.session.key]) {
-            var hay = [e.session.title, e.session.account, e.lane.callsign, e.lane.repo, e.lane.branch || '', e.lane.project].map(function (s) { return (s || '').toLowerCase(); });
-            if (!toks.every(function (t) { return hay.some(function (h) { return h.indexOf(t) >= 0; }); })) return;
+            var prStr = e.lane.pr ? ('#' + e.lane.pr.number + ' ' + e.lane.pr.title) : '';
+            var lblStr = (e.session.labels || []).map(function (l) { return l.name; }).join(' ');
+            var hay = [e.session.title, e.session.name || '', e.session.excerpt || '', e.session.account, e.session.branch || '', e.lane.callsign, e.lane.repo, e.lane.branch || '', e.lane.project, prStr, lblStr].join(' ').toLowerCase();
+            if (!toks.every(function (t) { return hay.indexOf(t) >= 0; })) return;
           }
           total += 1;
           if (after) {

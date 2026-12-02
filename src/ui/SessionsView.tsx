@@ -391,7 +391,10 @@ interface SessionsViewProps {
   archivedLoading?: boolean;
   /** True while the next page of archived sessions is loading. */
   archivedLoadingMore?: boolean;
+  /** Error message when reading archived sessions failed. */
+  archivedError?: string | null;
   onLoadMoreArchived?: () => void;
+  onRetryArchived?: () => void;
   /** Whether a section (`orchestrators`, `listening`, `pinned`, `pinnedGroups`, a status/day id,
    *  or `archived`) is folded, and its header toggle handler (undefined when non-toggleable, e.g.
    *  active sections while searching). */
@@ -440,7 +443,7 @@ interface SessionsViewProps {
 const NO_KEYS: ReadonlySet<string> = new Set();
 
 export function SessionsView(props: SessionsViewProps) {
-  const { orchestrators = [], listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, onLoadMoreArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
+  const { orchestrators = [], listening, pinned, topHelpers, sections, groups, groupActs, sort, lines, now, selectedKey, picked, domId, onSelect, onPickThese, onOpen, onContextMenu, onPrMenu, onPrShow, onPrOpen, onPlacePinned, onUnpin, pinnedKeys, desktop, archived, archivedCount, archivedHasMore, archivedLoading, archivedLoadingMore, archivedError, onLoadMoreArchived, onRetryArchived, sectionFolded, sectionToggle, todosFor, helpersOf, helpersShown, onToggleHelpers, runsOf, onToggleRuns, sidesOf, sideGlancesOf, onToggleSides, onShowSide, startingOf, selectedStarting, onShowStarting, onStartingMenu, helperActions, onShowTodo, onFilterLabel, saidOf, movedToOf, onShowSession } = props;
   const archivedTotal = archivedCount ?? archived.length;
   const archivedRemaining = Math.max(0, archivedTotal - archived.length);
   const isFolded = (id: string) => !!sectionFolded?.(id);
@@ -646,7 +649,7 @@ export function SessionsView(props: SessionsViewProps) {
           )}
         </div>
       )}
-      {archivedTotal > 0 && (
+      {(archivedTotal > 0 || !!archivedError) && (
         <section className="ca-bayblock ca-archived">
           <SectionHeader icon="archive" label="Archived" count={archivedTotal} folded={isFolded('archived')} onToggle={toggleSection('archived')} />
           {!isFolded('archived') && (
@@ -656,7 +659,17 @@ export function SessionsView(props: SessionsViewProps) {
               ) : (
                 archived.map((r) => family(r, [], null, () => undefined))
               )}
-              {archivedHasMore && onLoadMoreArchived && (
+              {archivedError && (
+                <div className="ca-archived-error" role="alert">
+                  <span>{archivedError}</span>
+                  {onRetryArchived && (
+                    <button type="button" className="ca-btn ca-archived-more" onClick={onRetryArchived}>
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
+              {archivedHasMore && onLoadMoreArchived && !archivedError && (
                 <div className="ca-archived-foot">
                   <button type="button" className="ca-btn ca-archived-more" disabled={archivedLoadingMore} onClick={onLoadMoreArchived}>
                     {archivedLoadingMore ? 'Loading…' : archivedRemaining > 0 ? `Show more (${archivedRemaining} more)` : 'Show more'}

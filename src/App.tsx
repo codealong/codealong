@@ -130,6 +130,9 @@ export function App() {
   }, []);
   const [query, setQuery] = useState('');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // A click on a row's PR chip or worktree heading drills the right panel into it while keeping
+  // the row selected; clicking that row again clears the drill.
+  const [drill, setDrill] = useState<Drill | null>(null);
   // The session shown in Sessions as you moved it (menus.ts `moving`) until its copy takes its place.
   const [moving, setMoving] = useState<MovingSession | null>(null);
   const [savedViews, keepSaved] = useSavedViews();
@@ -218,15 +221,20 @@ export function App() {
 
   // What was said in sessions, here and on your other devices, for the search to find them by.
   const textSearch = useTextSearch(query, { ready: !!board, devices: deviceLanes.length > 0 });
-  const neededArchivedKeys = useMemo(() => neededArchivedKeysOf(board, shownBoard, selectedKey), [board, shownBoard, selectedKey]);
+  const neededArchived = useMemo(() => neededArchivedKeysOf(board, shownBoard, selectedKey, { drill, devices, view }), [board, shownBoard, selectedKey, drill, devices, view]);
+  const onArchivedError = useCallback((e: unknown) => setToast(errorText(e)), [setToast]);
   const archivedState = useArchivedSessions({
     board,
+    devices,
+    deviceFilter,
     project: boardsProject,
     open: !sectionFolds.isFolded('archived') || !!query,
     query,
     said: textSearch.said,
     facets,
-    neededKeys: neededArchivedKeys,
+    neededKeys: neededArchived.keys,
+    neededOriginKeys: neededArchived.originKeys,
+    onError: onArchivedError,
   });
 
   // What each view lists, from the board, the filters and the search (boardLists.ts).
@@ -335,7 +343,7 @@ export function App() {
   }, [view, selectedKey, laneById]);
   const [pendingKanbanNonAgent, setPendingKanbanNonAgent] = useState<string | null>(null);
   const activeSessions = useMemo(() => activeSessionRows(lists.sessionParts), [lists.sessionParts]);
-  const archivedSelected = view === 'sessions' && sectionFolds.showArchived && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
+  const archivedSelected = view === 'sessions' && selectedSessionKey ? archivedState.byKey.get(selectedSessionKey) : undefined;
   const selected = selectedRow(view, selectedKey, visible, {
     todoItems: lists.todoItems,
     prRows: lists.prRows,
@@ -425,7 +433,8 @@ export function App() {
   // picked together show their own panel over it (MainPanel.tsx). A session a PR's or todo's panel
   // lists shows in the peek instead (MainPanel.tsx `peekFromPanel`), and the canvas shows each
   // thing on its own card, so nothing there shows in another's place.
-  const [drill, setDrill] = useState<Drill | null>(null);
+  // A click on a row's PR chip or worktree heading drills the right panel into it while keeping
+  // the row selected; clicking that row again clears the drill.
   /** A press on a list's row, before it selects the row. On the row whose panel shows a PR or
    *  worktree in its place, it brings the row's own panel back, which selecting a row that's
    *  selected already wouldn't. */
@@ -660,6 +669,7 @@ export function App() {
   const takeLink = useRevealAsks({ board, devices, deviceLanes, reveal, setToast, todoStore });
   const { reveal: mainReveal } = useMainReveal({
     board,
+    devices,
     deviceLanes,
     loading,
     prefs,

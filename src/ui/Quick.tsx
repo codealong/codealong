@@ -35,7 +35,8 @@
 
 import { reuse } from '../reuse';
 import { aimAfter, aimAfterChange, aimedAt, aimedAtNothing, aimedByScroll, clickDoes, type Aim } from '../aim';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { errorText } from '../report';
 import { hideQuick, onBoard, onDevices, onQuickChat, showQuick } from '../api';
 import { macSays } from '../listening';
 import { boardAhead, useAhead } from '../ahead';
@@ -505,11 +506,12 @@ export function Quick() {
   const readyList = useMemo(() => (board && listing ? readyTodos(board, current) : null), [board, current, listing]);
   const attention = useMemo(() => (board && listing ? attentionRows(board, current, MAX_ROWS - (readyList?.rows.length ?? 0)) : null), [board, current, listing, readyList]);
   const recent = useMemo(() => (board && attention ? recentRows(board, current, new Set(attention.rows.map((r) => r.key)), now) : null), [board, current, attention, now]);
-  const machines = useMemo((): Machines => ({ lanes: deviceLanes, on: deviceNow }), [deviceLanes, deviceNow]);
-  const { found: textFound, said } = useTextSearch(inSendTo ? sendTo : query, { ready: !!board, devices: machines.lanes.length > 0 && !inSendTo });
+  const { found: textFound, said } = useTextSearch(inSendTo ? sendTo : query, { ready: !!board, devices: deviceLanes.length > 0 && !inSendTo });
   const searching = !!query && !inSendTo;
   const archivedMode = withArchived ? 'with' : 'without';
-  const quickArchived = useQuickArchived(board, current, inSendTo ? sendTo : query, said, withArchived, shown && (searching || inSendTo));
+  const onQuickArchivedError = useCallback((e: unknown) => setError(errorText(e)), []);
+  const quickArchived = useQuickArchived(board, current, inSendTo ? sendTo : query, said, withArchived, shown && (searching || inSendTo), devicesOn, deviceLanes, onQuickArchivedError);
+  const machines = useMemo((): Machines => ({ lanes: quickArchived.deviceLanes, on: deviceNow }), [quickArchived.deviceLanes, deviceNow]);
   const searchBoard = quickArchived.board;
   const foundSessions = useMemo(() => (searchBoard && searching ? findSessions(searchBoard, current, query, now, FOUND_ALL, said, archivedMode, machines) : []), [searchBoard, current, query, searching, said, archivedMode, now, machines]);
   const archivedFound = useMemo(() => {
