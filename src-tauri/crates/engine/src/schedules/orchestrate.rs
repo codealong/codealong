@@ -145,9 +145,10 @@ pub fn name(scope: &Orchestrates) -> String {
 /// Macs may carry for a project orchestrator (`session_title`).
 pub const NAME: &str = "Orchestrator";
 
-/// The title an orchestrator's session called `title` shows: keeps its project-prefixed name
-/// ("Northwind orchestrator") and any custom title you gave it, and prefixes the project when an
-/// older session or peer sent the bare default `NAME` ("Orchestrator") for a project orchestrator.
+/// The title a linked peer's orchestrator session shows (`peerfeed.rs`): keeps a project-prefixed
+/// name ("Northwind orchestrator") and any custom title, and restores the project prefix when an
+/// older Mac sent the stripped bare default `NAME` ("Orchestrator") for a project orchestrator.
+/// Local sessions keep their harness title as-is so explicit user renames are preserved.
 pub fn session_title<'a>(title: &'a str, project: Option<&str>) -> std::borrow::Cow<'a, str> {
     match project.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) if title.trim() == NAME => std::borrow::Cow::Owned(format!("{p} orchestrator")),

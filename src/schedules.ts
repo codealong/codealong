@@ -46,13 +46,16 @@ export function whenIcon(when: ScheduleWhen): string {
 /** When it runs next, as its row says it: `in 42m`, `Fri 9:00 AM`; `Paused`, or nothing for one
  *  that runs only when something happens, or that's finished. A time that's come and not yet run
  *  is `due now`. */
-/** What the Schedules view calls a schedule: its name, keeping a project orchestrator's project
- *  prefix ("Northwind orchestrator", orchestrate.rs `name`) and adding it if an older project
- *  orchestrator was stored as bare "Orchestrator". A custom name stays as-is. */
-export function scheduleName(s: Pick<ScheduleItem, 'name' | 'orchestrates'>): string {
-  const project = s.orchestrates?.project?.trim();
-  if (project && s.name.trim() === 'Orchestrator') return `${project} orchestrator`;
-  return s.name;
+/** The accessible label for a schedule's row in SchedulesView. Non-orchestrators use their stored
+ *  name directly. A project orchestrator keeping its generated `<Project> orchestrator` name
+ *  already says its scope, so it needs no suffix; All projects and custom-named orchestrators
+ *  append `, for <scope>` (avoiding substring matches that could hide the project). */
+export function scheduleRowLabel(s: Pick<ScheduleItem, 'name' | 'orchestrates'>): string {
+  if (!s.orchestrates) return s.name;
+  const project = s.orchestrates.project?.trim();
+  const norm = (t: string) => t.trim().split(/\s+/).join(' ').toLowerCase();
+  if (project && norm(s.name) === norm(`${project} orchestrator`)) return s.name;
+  return `${s.name}, for ${project || ALL_PROJECTS}`;
 }
 
 /** When it runs next: on its row in the list (`Next in 2h`, `Looks in 5m`, `Paused`), or at the
@@ -119,7 +122,7 @@ const BY: Record<ScheduleSort, (a: ScheduleItem, b: ScheduleItem) => number> = {
   next: (a, b) => ascending(comes(a), comes(b)),
   last: (a, b) => ascending(-(a.runs[0]?.at ?? -Infinity), -(b.runs[0]?.at ?? -Infinity)),
   added: (a, b) => ascending(-a.createdAt, -b.createdAt),
-  name: (a, b) => scheduleName(a).localeCompare(scheduleName(b), undefined, { sensitivity: 'base', numeric: true }),
+  name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
 };
 const SORTED = (sort: ScheduleSort) => (a: ScheduleItem, b: ScheduleItem) => BY[sort](a, b) || ascending(a.createdAt, b.createdAt);
 

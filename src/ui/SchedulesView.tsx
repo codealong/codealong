@@ -17,7 +17,7 @@ import { ago, absolute } from '../format';
 import { groupOptions, groupsOf, noneLabel, type ListGroup } from '../groups';
 import { HARNESS_WORD } from '../harness';
 import type { Placed } from '../lanes';
-import { doesWords, nextWords, OUTCOME_WORD, scheduleName, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
+import { doesWords, nextWords, OUTCOME_WORD, scheduleRowLabel, whenIcon, type ScheduleListing, type ScheduleSection, type ScheduleSort } from '../schedules';
 import type { HarnessSchedule, ScheduleItem } from '../types';
 import { GroupBlock, useGroupDrag, type GroupActs } from './Groups';
 import { AgentRow } from './LaneRow';
@@ -192,18 +192,11 @@ export function SchedulesView(props: SchedulesViewProps) {
       </>
     );
     const added = sort === 'added';
-    const displayName = scheduleName(s);
-    const projectScope = s.orchestrates?.project?.trim();
-    const rowLabel = s.orchestrates
-      ? projectScope && displayName.toLowerCase().includes(projectScope.toLowerCase())
-        ? displayName
-        : `${displayName}, for ${projectScope || 'All projects'}`
-      : s.name;
     return (
       <Fragment key={s.id}>
         <Row
           id={scheduleRowId(s.id)}
-          label={rowLabel}
+          label={scheduleRowLabel(s)}
           selected={s.id === selectedId && !selectedSession}
           className={cx('ca-lane', 'is-item', 'ca-schedrow', slim && 'is-slim', (s.paused || done) && 'is-paused', !done && !!s.problem && 'is-problem')}
           onSelect={() => onSelect(s.id)}
@@ -216,7 +209,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           <div className="ca-seg ca-seg-main">
             <div className="ca-lane-line1">
               <SessionEmblem emblem={s.emblem} of={s.id} />
-              <span className="ca-lane-headline ca-schedrow-name">{displayName}</span>
+              <span className="ca-lane-headline ca-schedrow-name">{s.name}</span>
               <span className="ca-lane-detail">{s.whenWords}</span>
               {slim && (
                 <>
