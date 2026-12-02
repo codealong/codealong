@@ -232,7 +232,7 @@ export interface AppCommands {
   reveal_file: { args: { path: string }; result: void };
   review_in_codex: { args: { url: string }; result: void };
   run_command: { args: { key: string; folder: string; text: string; block: boolean; fresh?: boolean | null }; result: string };
-  save_attachment: { args: Uint8Array | ArrayBuffer | number[]; result: Attachment };
+  save_attachment: { args: Uint8Array | ArrayBuffer; result: Attachment };
   schedule_times: { args: { rule: string }; result: ScheduleTimes };
   sent_files: { args: { paths: Array<string> }; result: Array<SentState> };
   session_at: { args: { key: string }; result: SessionAt | null };

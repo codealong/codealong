@@ -25,7 +25,7 @@ export function serverCall<K extends ServerCommandName, R = ServerCommands[K]['r
   return tauriInvoke<R>(cmd, args[0] as InvokeArgs | undefined);
 }
 
-type RawByteArgs = Uint8Array | ArrayBuffer | number[];
+type RawByteArgs = Uint8Array | ArrayBuffer;
 
 type AppArgs<K extends AppCommandName> = [AppCommands[K]['args']] extends [Record<string, never>]
   ? []

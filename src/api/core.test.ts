@@ -42,7 +42,6 @@ function _compileTimeChecks() {
   const _quickChat: Promise<ShortcutStatus> = appCall('quick_shortcut', { which: 'chat' });
   const _att: Promise<Attachment> = appCall('save_attachment', new Uint8Array([1, 2]), { headers: { 'x-name': 'a.png' } });
   const _attBuf: Promise<Attachment> = appCall('save_attachment', new ArrayBuffer(4), { headers: { 'x-name': 'a.png' } });
-  const _attNums: Promise<Attachment> = appCall('save_attachment', [1, 2, 3]);
   const _boardAnswerNull: Promise<void> = appCall('board_answer', { id: 1, result: null });
   const _waitingJson: Promise<JsonValue> = appCall('waiting_asked');
   const _waitingUnknown: Promise<unknown> = appCall('waiting_asked');
@@ -70,6 +69,8 @@ function _compileTimeChecks() {
   void appCall('fit_bar', { width: '100', height: 20 });
   // @ts-expect-error unexpected args for zero-arg command
   void appCall('keep_session', { extra: true });
+  // @ts-expect-error number[] is coerced to a CSV string by Tauri's fetch body, not raw bytes
+  void appCall('save_attachment', [1, 2, 3]);
   // @ts-expect-error required JsonValue argument rejects undefined
   void appCall('board_answer', { id: 1, result: undefined });
   // @ts-expect-error JsonValue result cannot be narrowed to number without validation
@@ -86,7 +87,6 @@ function _compileTimeChecks() {
     _quickChat,
     _att,
     _attBuf,
-    _attNums,
     _boardAnswerNull,
     _waitingJson,
     _waitingUnknown,
