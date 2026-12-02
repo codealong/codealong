@@ -2954,7 +2954,8 @@ come back to it; right-click a saved view to update or delete it (they're kept p
 config.toml), with the agents, repos and labels picked. It starts folded to a rail of the views and
 devices, whose filter button opens it and carries a badge while a filter narrows the view (the
 strip over the list shows each of them as a chip, too); ⌃⌘S, or
-the button beside the traffic lights, opens and folds it, and it stays as you left it. Its foot
+the button beside the traffic lights, opens and folds it, and it stays as you left it. In full
+screen, where macOS hides the traffic lights, that button takes their corner, over the rail. Its foot
 has Settings, Analytics, a button that opens Codealong's repo on GitHub and the theme switch;
 folded, the rail keeps the first three.
 
