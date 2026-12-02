@@ -247,6 +247,34 @@ impl TranscriptInfo {
     pub fn active_at(&self) -> i64 {
         self.compacted.unwrap_or(self.last_ts)
     }
+
+    /// Whether the transcript records at least one turn or prompt rather than startup metadata alone.
+    pub fn has_turns(&self) -> bool {
+        self.first_prompt.is_some()
+            || self.last_prompt.is_some()
+            || self.last_prompt_at.is_some()
+            || self.input_at.is_some()
+            || self.last_text.is_some()
+            || self.last_tool.is_some()
+            || self.pending_tool.is_some()
+            || self.ended_at.is_some()
+            || self.unfinished.is_some()
+            || self.compacted.is_some()
+            || self.held.is_some()
+            || self.limit.is_some()
+            || self.connection_lost.is_some()
+            || self.api_error.is_some()
+            || self.signed_out.is_some()
+            || self.model.is_some()
+            || self.context.is_some()
+            || !self.work.is_empty()
+            || !self.queue.is_empty()
+            || !self.background.shells.is_empty()
+            || !self.background.agents.is_empty()
+            || !self.background.ended.is_empty()
+            || self.continued_in.is_some()
+            || self.copied_from.is_some()
+    }
 }
 
 /// Transcript files modified since `since_ms`, one level below `<home>/projects`.

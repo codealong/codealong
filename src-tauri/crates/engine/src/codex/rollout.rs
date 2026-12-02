@@ -88,6 +88,29 @@ pub struct ThreadInfo {
     pub terminals: super::background::Terminals,
 }
 
+impl ThreadInfo {
+    /// Whether the rollout records at least one turn or prompt rather than `session_meta` alone.
+    pub fn has_turns(&self) -> bool {
+        self.turn_open
+            || self.turn_id.is_some()
+            || self.turn_started_at.is_some()
+            || self.last_complete_at.is_some()
+            || self.interrupted_at.is_some()
+            || self.first_prompt.is_some()
+            || self.first_prompt_unread
+            || self.last_user_message.is_some()
+            || self.last_prompt_at.is_some()
+            || self.last_agent_message.is_some()
+            || self.pending_approval.is_some()
+            || self.asked_aside.is_some()
+            || !self.pending_calls.is_empty()
+            || !self.work.is_empty()
+            || self.context.is_some()
+            || !self.terminals.running.is_empty()
+            || !self.terminals.ended.is_empty()
+    }
+}
+
 /// A tool call without its output yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingCall {

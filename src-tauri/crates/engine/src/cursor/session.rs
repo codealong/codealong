@@ -40,17 +40,21 @@ pub fn cursor_turn_under_way(c: &Chat, p: &Process, now: i64) -> bool {
 /// it's seen.
 /// `asked`: the permission prompt a command line chat's terminal shows, which nothing else says
 /// (`cursor::Asked`).
-pub fn cursor_session(account: &AccountCfg, c: &Chat, process: Option<&Process>, asked: Option<&Asked>, app_running: bool, seen_at: i64, now: i64) -> Session {
+pub fn cursor_session(account: &AccountCfg, c: &Chat, process: Option<&Process>, asked: Option<&Asked>, app_running: bool, seen_at: i64, now: i64) -> Option<Session> {
+    let prompted_unwritten = c.unwritten && process.is_some_and(|p| !p.terminal || p.prompt.is_some());
     let under_way = match (c.cli, process) {
         // Its database comes a few seconds before its transcript has the prompt it was started
         // on, which it's taking a turn on all the same: for as long as a start takes, at most.
-        (true, Some(p)) => cursor_turn_under_way(c, p, now) || !p.terminal || c.unwritten || (p.prompt.is_some() && c.tail.first_prompt.is_none() && now - c.created_at < CURSOR_STARTING_MS),
+        (true, Some(p)) => cursor_turn_under_way(c, p, now) || !p.terminal || prompted_unwritten || (p.prompt.is_some() && c.tail.first_prompt.is_none() && now - c.created_at < CURSOR_STARTING_MS),
         (true, None) => false,
         (false, _) => c.generating() && app_running && now - c.last_updated < CURSOR_STALE_MS,
     };
-    let held_up = c.unwritten && process.is_some_and(|p| p.terminal) && now - c.created_at >= CURSOR_STARTING_MS;
+    let held_up = prompted_unwritten && process.is_some_and(|p| p.terminal) && now - c.created_at >= CURSOR_STARTING_MS;
     let asked = asked.filter(|_| c.cli && under_way);
     let waiting = held_up || asked.is_some() || under_way && !c.cli && (c.blocking || c.tail.open.iter().any(|call| call.waits));
+    if !c.has_turns() && !under_way && !waiting {
+        return None;
+    }
     let news = c.last_updated > seen_at;
     let facts = StatusFacts {
         needs: waiting,
@@ -78,7 +82,7 @@ pub fn cursor_session(account: &AccountCfg, c: &Chat, process: Option<&Process>,
     };
     let known = Session::new(Harness::from_config(&account.harness), &account.name, &c.id);
     let last_prompt_at = c.tail.last_prompt_at.unwrap_or(c.created_at);
-    board::finalize_session(
+    Some(board::finalize_session(
         Session {
             surface: if c.cli { Surface::Cli } else { Surface::App },
             live: under_way || process.is_some(),
@@ -103,7 +107,7 @@ pub fn cursor_session(account: &AccountCfg, c: &Chat, process: Option<&Process>,
         facts,
         &title,
         action,
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -126,89 +130,93 @@ mod tests {
         c.tail.last_tool = Some("Run · `cargo test`".into());
         c.tail.last_text = Some("The tests pass now.".into());
         c.tail.last_prompt_at = Some(NOW - 5_000);
-        let s = cursor_session(&a, &c, None, None, true, 0, NOW);
+        let s = cursor_session(&a, &c, None, None, true, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.surface, s.excerpt.as_deref()), (Status::Working, true, Surface::App, Some("Run · `cargo test`")));
         assert_eq!((s.open_target.as_str(), s.resume_command.as_deref(), s.status_since), ("s|cursor:cursor:c1|cursor", None, Some(NOW - 5_000)));
         assert_eq!((s.model.as_deref(), s.branch.as_deref(), s.cwd.as_str()), (Some("gpt-5.5"), Some("fix"), "/r"));
         // With the app quit, or nothing written for a long while, nothing runs it, whatever the
         // app left saying.
-        assert_eq!(cursor_session(&a, &c, None, None, false, 0, NOW).status, Status::Unread);
+        assert_eq!(cursor_session(&a, &c, None, None, false, 0, NOW).unwrap().status, Status::Unread);
         c.last_updated = NOW - CURSOR_STALE_MS - 1;
-        assert!(!cursor_session(&a, &c, None, None, true, 0, NOW).live);
+        assert!(!cursor_session(&a, &c, None, None, true, 0, NOW).unwrap().live);
         c.last_updated = NOW - 1_000;
         // A call waiting to be allowed needs you, and says what waits.
         c.blocking = true;
         c.tail.open = vec![Call { label: "Run · `rm -rf target`".into(), open: true, waits: true, ..Default::default() }];
-        let s = cursor_session(&a, &c, None, None, true, 0, NOW);
+        let s = cursor_session(&a, &c, None, None, true, 0, NOW).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref()), (Status::Needs, Some("Run · `rm -rf target`")));
         assert_eq!(session_headline(&s).0, format!("`cursor` asks for approval · {}", s.title));
         // Waiting is only while it runs: an aborted chat often keeps the app's flag.
         c.status = "aborted".into();
-        assert_eq!(cursor_session(&a, &c, None, None, true, NOW, NOW).status, Status::Idle);
+        assert_eq!(cursor_session(&a, &c, None, None, true, NOW, NOW).unwrap().status, Status::Idle);
         c.blocking = false;
         c.tail.open.clear();
         // Done: its reply is news until you've seen it; an error says so until then.
         c.status = "completed".into();
-        let s = cursor_session(&a, &c, None, None, true, NOW - 2_000, NOW);
+        let s = cursor_session(&a, &c, None, None, true, NOW - 2_000, NOW).unwrap();
         assert_eq!((s.status, s.live, s.excerpt.as_deref()), (Status::Unread, false, Some("The tests pass now.")));
-        assert_eq!(cursor_session(&a, &c, None, None, true, NOW, NOW).status, Status::Idle);
+        assert_eq!(cursor_session(&a, &c, None, None, true, NOW, NOW).unwrap().status, Status::Idle);
         c.tail.error = Some("Connection failed".into());
-        let s = cursor_session(&a, &c, None, None, true, NOW - 2_000, NOW);
+        let s = cursor_session(&a, &c, None, None, true, NOW - 2_000, NOW).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref()), (Status::Error, Some("Connection failed")));
         c.archived = true;
-        assert!(cursor_session(&a, &c, None, None, true, 0, NOW).archived);
+        assert!(cursor_session(&a, &c, None, None, true, 0, NOW).unwrap().archived);
     }
 
     #[test]
     fn a_cursor_command_line_chat_runs_while_its_process_has_it() {
         let a = acct();
         let mut c = Chat { id: "c2".into(), cli: true, title: Some("Fix the build".into()), created_at: NOW - 9_000, last_updated: NOW - 2_000, ..Default::default() };
+        c.tail.first_prompt = Some("Fix the build".into());
         c.tail.turn_open = true;
         let ui = Process { pid: 41, chat: Some("c2".into()), terminal: true, prompt: None, started: None };
-        let s = cursor_session(&a, &c, Some(&ui), None, false, 0, NOW);
+        let s = cursor_session(&a, &c, Some(&ui), None, false, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.surface, s.pid), (Status::Working, true, Surface::Cli, Some(41)));
         assert_eq!((s.open_target.as_str(), s.resume_command.as_deref()), ("s|cursor:cursor:c2|focus", Some("cursor-agent --resume c2")));
         // Its terminal shows a permission prompt, which nothing else says: it waits on you, as an
         // approval and not a question of its reply's.
         let asked = Asked { question: "Allow this web search?".into(), what: "🔍 Web Search: northwind traders".into(), why: None, always: None, tells: false, waiting: 1 };
-        let s = cursor_session(&a, &c, Some(&ui), Some(&asked), false, 0, NOW);
+        let s = cursor_session(&a, &c, Some(&ui), Some(&asked), false, 0, NOW).unwrap();
         assert_eq!((s.status, s.asks, s.excerpt.as_deref()), (Status::Needs, false, Some("Web search · northwind traders")));
         assert_eq!(session_headline(&s).0, "`cursor` asks for approval · Fix the build");
         // At its prompt, its turn over: still running, and yours to read.
         c.tail.turn_open = false;
-        let s = cursor_session(&a, &c, Some(&ui), None, false, 0, NOW);
+        let s = cursor_session(&a, &c, Some(&ui), None, false, 0, NOW).unwrap();
         assert_eq!((s.status, s.live), (Status::Unread, true));
         // A print run has no terminal to show, and works until it ends.
         let print = Process { terminal: false, ..ui.clone() };
-        let s = cursor_session(&a, &c, Some(&print), None, false, 0, NOW);
+        let s = cursor_session(&a, &c, Some(&print), None, false, 0, NOW).unwrap();
         assert_eq!((s.status, s.pid, s.open_target.as_str()), (Status::Working, None, "s|cursor:cursor:c2|resume"));
         // Gone: what it left is yours to read, and a new terminal resumes it.
-        let s = cursor_session(&a, &c, None, None, true, 0, NOW);
+        let s = cursor_session(&a, &c, None, None, true, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.open_target.as_str()), (Status::Unread, false, "s|cursor:cursor:c2|resume"));
         // At rest since its transcript's last write: a mode switched later writes only its
         // database, which is activity but no new status.
         let switched = Chat { last_updated: NOW - 1_000, transcript_at: Some(NOW - 2_000), ..c.clone() };
-        let s = cursor_session(&a, &switched, None, None, true, 0, NOW);
+        let s = cursor_session(&a, &switched, None, None, true, 0, NOW).unwrap();
         assert_eq!((s.status_since, s.last_activity), (Some(NOW - 2_000), NOW - 1_000));
-        // Started, with its chat not written yet: starting, then waiting on what it asks first in
-        // its terminal, where it's opened, and with no chat to resume.
+        // Started on a prompt, with its chat not written yet: starting, then waiting on what it
+        // asks first in its terminal, where it's opened, and with no chat to resume.
         let review = Chat { id: "c3".into(), cli: true, unwritten: true, created_at: NOW - 5_000, last_updated: NOW - 5_000, ..Default::default() };
         let ui = Process { pid: 42, chat: Some("c3".into()), terminal: true, prompt: Some("Review pull request #7".into()), started: None };
-        let s = cursor_session(&a, &review, Some(&ui), None, false, 0, NOW);
+        let s = cursor_session(&a, &review, Some(&ui), None, false, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.pid, s.resume_command.as_deref()), (Status::Working, true, Some(42), None));
-        let s = cursor_session(&a, &review, Some(&ui), None, false, 0, NOW + CURSOR_STARTING_MS);
+        let s = cursor_session(&a, &review, Some(&ui), None, false, 0, NOW + CURSOR_STARTING_MS).unwrap();
         assert_eq!((s.status, s.excerpt.as_deref(), s.open_target.as_str()), (Status::Needs, Some("Cursor asks something in its terminal before it starts"), "s|cursor:cursor:c3|focus"));
         assert_eq!(session_headline(&s).0, "`cursor` asks for approval · Cursor chat");
+        // An interactive terminal started with no prompt stays off the board.
+        let unprompted = Process { prompt: None, ..ui.clone() };
+        assert!(cursor_session(&a, &review, Some(&unprompted), None, false, 0, NOW).is_none());
+        assert!(cursor_session(&a, &review, Some(&unprompted), None, false, 0, NOW + CURSOR_STARTING_MS).is_none());
         // A print run asks nothing: it works until it writes its chat.
-        let s = cursor_session(&a, &review, Some(&Process { terminal: false, ..ui.clone() }), None, false, 0, NOW + CURSOR_STARTING_MS);
+        let s = cursor_session(&a, &review, Some(&Process { terminal: false, ..ui.clone() }), None, false, 0, NOW + CURSOR_STARTING_MS).unwrap();
         assert_eq!(s.status, Status::Working);
         // Written, before its transcript has the prompt it was started on: at work on it. Started
-        // with none, it waits at its box.
+        // with none (or once the start window lapses with nothing written), it stays off the board.
         let written = Chat { unwritten: false, ..review.clone() };
-        assert_eq!(cursor_session(&a, &written, Some(&ui), None, false, 0, NOW).status, Status::Working);
-        assert_eq!(cursor_session(&a, &written, Some(&Process { prompt: None, ..ui.clone() }), None, false, NOW, NOW).status, Status::Idle);
-        // A transcript that never gets it doesn't keep it at work for good.
-        assert_eq!(cursor_session(&a, &written, Some(&ui), None, false, NOW, NOW + CURSOR_STARTING_MS).status, Status::Idle);
+        assert_eq!(cursor_session(&a, &written, Some(&ui), None, false, 0, NOW).unwrap().status, Status::Working);
+        assert!(cursor_session(&a, &written, Some(&unprompted), None, false, 0, NOW).is_none());
+        assert!(cursor_session(&a, &written, Some(&ui), None, false, NOW, NOW + CURSOR_STARTING_MS).is_none());
     }
 
     /// A reviewer's terminal was closed with its turn under way, so its transcript never got the
@@ -224,26 +232,26 @@ mod tests {
         cut.tail.turn_open = true;
         cut.tail.last_prompt_at = Some(NOW - HOUR - 60_000);
         let resumed = Process { pid: 43, chat: Some("c4".into()), terminal: true, prompt: None, started: Some(NOW - 61_000) };
-        let s = cursor_session(&a, &cut, Some(&resumed), None, false, 0, NOW);
+        let s = cursor_session(&a, &cut, Some(&resumed), None, false, 0, NOW).unwrap();
         assert_eq!((s.status, s.live, s.pid), (Status::Unread, true, Some(43)));
-        assert_eq!(cursor_session(&a, &cut, Some(&resumed), None, false, NOW, NOW).status, Status::Idle, "seen");
+        assert_eq!(cursor_session(&a, &cut, Some(&resumed), None, false, NOW, NOW).unwrap().status, Status::Idle, "seen");
         // A prompt its terminal showed before isn't its wait now.
         let asked = Asked { question: "Allow this web search?".into(), what: "🔍 Web Search: northwind traders".into(), why: None, always: None, tells: false, waiting: 1 };
-        assert_eq!(cursor_session(&a, &cut, Some(&resumed), Some(&asked), false, NOW, NOW).status, Status::Idle);
+        assert_eq!(cursor_session(&a, &cut, Some(&resumed), Some(&asked), false, NOW, NOW).unwrap().status, Status::Idle);
         // Sent a prompt, it writes its transcript within moments: at work on a turn of its own.
         let prompted = Chat { last_updated: NOW - 1_000, transcript_at: Some(NOW - 1_000), ..cut.clone() };
-        assert_eq!(cursor_session(&a, &prompted, Some(&resumed), None, false, 0, NOW).status, Status::Working);
+        assert_eq!(cursor_session(&a, &prompted, Some(&resumed), None, false, 0, NOW).unwrap().status, Status::Working);
         // Resumed on a prompt (a review's next round), it's at work from the start, for as long
         // as a start takes without the transcript saying so.
         let on_prompt = Process { prompt: Some("It has new commits".into()), started: Some(NOW - 5_000), ..resumed.clone() };
-        assert_eq!(cursor_session(&a, &cut, Some(&on_prompt), None, false, 0, NOW).status, Status::Working);
-        assert_eq!(cursor_session(&a, &cut, Some(&on_prompt), None, false, NOW + CURSOR_STARTING_MS, NOW + CURSOR_STARTING_MS).status, Status::Idle);
+        assert_eq!(cursor_session(&a, &cut, Some(&on_prompt), None, false, 0, NOW).unwrap().status, Status::Working);
+        assert_eq!(cursor_session(&a, &cut, Some(&on_prompt), None, false, NOW + CURSOR_STARTING_MS, NOW + CURSOR_STARTING_MS).unwrap().status, Status::Idle);
         // One that has run since before its transcript's last write is taking that turn, and a
         // process whose start the kernel doesn't say is taken to be.
         let since = Process { started: Some(NOW - 2 * HOUR), ..resumed.clone() };
-        assert_eq!(cursor_session(&a, &cut, Some(&since), None, false, 0, NOW).status, Status::Working);
-        assert_eq!(cursor_session(&a, &cut, Some(&Process { started: None, ..resumed.clone() }), None, false, 0, NOW).status, Status::Working);
+        assert_eq!(cursor_session(&a, &cut, Some(&since), None, false, 0, NOW).unwrap().status, Status::Working);
+        assert_eq!(cursor_session(&a, &cut, Some(&Process { started: None, ..resumed.clone() }), None, false, 0, NOW).unwrap().status, Status::Working);
         // A print run works until it ends, whatever its transcript says.
-        assert_eq!(cursor_session(&a, &cut, Some(&Process { terminal: false, ..resumed }), None, false, 0, NOW).status, Status::Working);
+        assert_eq!(cursor_session(&a, &cut, Some(&Process { terminal: false, ..resumed }), None, false, 0, NOW).unwrap().status, Status::Working);
     }
 }

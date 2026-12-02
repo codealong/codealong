@@ -70,6 +70,17 @@ impl SessionRow {
             (None, _) => false,
         }
     }
+
+    /// Whether the session has any recorded turn, message, or completed run.
+    pub fn has_turns(&self) -> bool {
+        self.last_prompt.is_some()
+            || self.last_prompt_at.is_some()
+            || self.last_text.is_some()
+            || self.last_tool.is_some()
+            || self.idle_at.is_some()
+            || self.outcome.is_some()
+            || self.context.is_some()
+    }
 }
 
 /// Sessions updated since `since_ms`, plus any in `keep` (pinned ones), however old. Subagent
@@ -1193,14 +1204,14 @@ impl crate::harness::Reader for Reader {
             latest.entry(r.directory.as_str()).or_insert(r.id.as_str());
         }
         rows.iter()
-            .map(|r| {
+            .filter_map(|r| {
                 let key = Session::key_for(Harness::Opencode, &account.name, &r.id);
                 let latest_here = latest.get(r.directory.as_str()) == Some(&r.id.as_str());
                 let terminal = terminal_for(&self.terminals, r, latest_here).map(|t| t.pid);
-                let mut s = session::opencode_session(account, r, live, terminal, look.seen.seen_at(&key), look.now);
+                let mut s = session::opencode_session(account, r, live, terminal, look.seen.seen_at(&key), look.now)?;
                 // Archived in OpenCode, or here until it's active again.
                 s.archived |= look.archived_here(&key, s.last_activity);
-                s
+                Some(s)
             })
             .collect()
     }

@@ -290,6 +290,30 @@ impl Conversation {
     fn unwritten_prompt(&self) -> Option<i64> {
         self.said.prompted.as_ref().filter(|(to, at)| *to == self.id && self.prompted_at.map_or(true, |step| step < *at)).map(|(_, at)| *at)
     }
+
+    /// Whether the conversation has any recorded turn, prompt, step, or active run.
+    pub fn has_turns(&self) -> bool {
+        self.step_count > 0
+            || self.last_input.is_some()
+            || self.prompted_at.is_some()
+            || self.latest_step_at.is_some()
+            || self.asked.is_some()
+            || self.preview.is_some()
+            || self.tail.turn_open
+            || self.tail.last_text.is_some()
+            || self.tail.last_tool.is_some()
+            || !self.tail.open.is_empty()
+            || !self.tail.work.is_empty()
+            || self.failed.is_some()
+            || self.turn_ended
+            || self.step_under_way
+            || self.idled_by_another
+            || self.waiting
+            || self.running()
+            || self.said.prompted.as_ref().is_some_and(|(to, _)| *to == self.id)
+            || !self.said.queued.is_empty()
+            || self.background.is_some()
+    }
 }
 
 /// Whether a conversation's summary says idle only because another `agy` started, from its row
@@ -958,13 +982,13 @@ impl crate::harness::Reader for Reader {
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session> {
         let rows = self.conversations.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
         rows.iter()
-            .map(|c| {
+            .filter_map(|c| {
                 let key = Session::key_for(Harness::Antigravity, &account.name, &c.id);
                 let process = self.processes.iter().find(|p| p.conversation.as_deref() == Some(c.id.as_str()));
                 let left = self.background_of(c, look).map(|b| Conversation { background: Some(b), ..c.clone() });
-                let mut s = session::antigravity_session(account, left.as_ref().unwrap_or(c), process, self.app_running, look.seen.seen_at(&key), look.now);
+                let mut s = session::antigravity_session(account, left.as_ref().unwrap_or(c), process, self.app_running, look.seen.seen_at(&key), look.now)?;
                 s.archived = look.archived_here(&key, s.last_activity);
-                s
+                Some(s)
             })
             .collect()
     }
@@ -1905,7 +1929,7 @@ mod tests {
         assert_eq!(c.tail.open[0].input, "ls /definitely-not-here");
 
         // The panel reads its record, and what it waits on is the call with no result.
-        let session = Session { surface: Surface::Cli, ..session::antigravity_session(&account, c, None, false, 0, look.now) };
+        let session = Session { surface: Surface::Cli, ..session::antigravity_session(&account, c, None, false, 0, look.now).unwrap() };
         // What it was first asked, and when, come from its record; the title from its row.
         let began = parse_rfc3339_ms("2026-10-01T16:55:10Z");
         assert_eq!((session.first_prompt.as_deref(), session.started_at, session.title.as_str()), (Some("Count the lines, then fix notes.txt"), began, "Fix Notes File"));
@@ -1944,7 +1968,7 @@ mod tests {
         reader.reread(&account, &look);
         let c = &reader.conversations["antigravity"][0];
         assert!(c.idled_by_another && c.step_under_way && c.waiting);
-        assert_eq!(session::antigravity_session(&account, c, reader.processes.first(), false, 0, look.now).status, crate::model::Status::Needs);
+        assert_eq!(session::antigravity_session(&account, c, reader.processes.first(), false, 0, look.now).unwrap().status, crate::model::Status::Needs);
         reader.reread(&account, &look);
         assert!(reader.conversations["antigravity"][0].idled_by_another);
         // You cancel the call, and the turn's end writes the time and count of its latest step.
@@ -1954,7 +1978,7 @@ mod tests {
         let c = &reader.conversations["antigravity"][0];
         assert!(!c.idled_by_another && !c.step_under_way && !c.waiting);
         assert_eq!((c.asked.as_deref(), c.started_at), (Some("Count the lines, then fix notes.txt"), began), "kept from the row before");
-        assert_eq!(session::antigravity_session(&account, c, reader.processes.first(), false, 0, look.now).status, crate::model::Status::Unread);
+        assert_eq!(session::antigravity_session(&account, c, reader.processes.first(), false, 0, look.now).unwrap().status, crate::model::Status::Unread);
         // Unchanged and unheld: the cached start time stays on the conversation.
         reader.processes.clear();
         assert!(!reader.reread(&account, &look).added);
@@ -2009,7 +2033,7 @@ mod tests {
         let seen = crate::state::SeenState::default();
         let look = Look { seen: &seen, since: 0, now: parse_rfc3339_ms("2026-10-01T16:56:00Z").unwrap(), ps: Default::default() };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
-        let status = |reader: &Reader| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now).status;
+        let status = |reader: &Reader| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now).unwrap().status;
         reader.reread(&account, &look);
         assert_eq!(status(&reader), crate::model::Status::Working);
         steps.execute("UPDATE steps SET status = 3 WHERE idx = 2", []).unwrap();
@@ -2048,7 +2072,7 @@ mod tests {
     /// the row whatever `since` says while the process has it, until its log says a prompt went
     /// in.
     #[test]
-    fn an_agy_never_prompted_waits_at_its_box() {
+    fn an_agy_never_prompted_stays_off_the_board_until_prompted() {
         use crate::model::Status;
         let root = crate::fixtures::scratch("antigravity-unprompted");
         let dir = root.join("antigravity-cli");
@@ -2071,8 +2095,7 @@ mod tests {
         reader.track_logs();
         let session = |reader: &Reader, now: i64| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, now);
         reader.reread(&account, &look);
-        let s = session(&reader, now);
-        assert_eq!((s.status, s.last_activity), (Status::Idle, opened), "before its row is written");
+        assert!(session(&reader, now).is_none(), "before its first prompt, even before its row is written");
         summaries
             .execute_batch(
                 "INSERT INTO conversation_summaries (conversation_id, step_count, last_modified_time, workspace_uris, status, last_user_input_time, app_data_dir) VALUES \
@@ -2082,13 +2105,12 @@ mod tests {
         reader.reread(&account, &look);
         let c = &reader.conversations["antigravity"][0];
         assert_eq!((c.cwd.as_deref(), c.idled_by_another), (Some("/Users/me/projects/northwind"), false), "read from its row");
-        let s = session(&reader, now + 3_600_000);
-        assert_eq!((s.status, s.live, s.last_activity), (Status::Idle, true, opened));
-        // You write to it at last: it works from then, before a step or its row has a time.
+        assert!(session(&reader, now + 3_600_000).is_none(), "still zero-turn after its empty row arrives");
+        // You write to it at last: it appears and works from then, before a step or its row has a time.
         use std::io::Write as _;
         std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(format!("{}\n", glog("17:59:00.000000", "Forwarding user message to conversation c1 (items=1, media=0)")).as_bytes()).unwrap();
         reader.reread(&account, &look);
-        let s = session(&reader, now);
+        let s = session(&reader, now).unwrap();
         assert_eq!((s.status, s.last_activity), (Status::Working, on_14th("17:59:00.000")));
         // With its process gone, it's left out as any row that old is.
         reader.processes.clear();
@@ -2216,7 +2238,7 @@ mod tests {
         let c = |said: Said| Conversation { id: "c1".into(), cli: true, mode: policy_mode(2, false), said, ..Default::default() };
         let started = "CLI settings initialized: permissions=<nil>, toolPermission=request-review";
         let shown = |c: &Conversation, p: Option<&Process>| {
-            let s = session::antigravity_session(&account, c, p, false, 0, 1_792_000_000_000);
+            let s = session::antigravity_session(&account, c, p, false, 0, 1_792_000_000_000).unwrap();
             (s.mode.map(|m| (m.label, m.id)), s.modes.into_iter().map(|m| m.label).collect::<Vec<_>>())
         };
         let auto = c(said(&[started, "SetCycleMode called: auto", "Forwarding user message to conversation c1 (items=1, media=0)"]));
@@ -2435,7 +2457,7 @@ mod tests {
         let look = Look { seen: &seen, since: 0, now: on_14th("17:50:00.000"), ps: Default::default() };
         let mut reader = Reader { processes: vec![Process { pid: 7, conversation: Some("c1".into()), terminal: true, logs: vec![log.clone()], started: None }], looked_at: Some(Instant::now()), ..Reader::default() };
         reader.track_logs();
-        let session = |reader: &Reader| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now);
+        let session = |reader: &Reader| session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now).unwrap();
         // First read with the model thinking after a call: no step runs, the row says idle, and
         // nothing was read before.
         reader.reread(&account, &look);
@@ -2520,7 +2542,7 @@ mod tests {
             // The processes are the test's, however long it takes.
             reader.looked_at = Some(Instant::now());
             reader.reread(&account, &look);
-            session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now)
+            session::antigravity_session(&account, &reader.conversations["antigravity"][0], reader.processes.first(), false, 0, look.now).unwrap()
         };
         let prompted = |reader: &mut Reader| session(reader).last_prompt_at;
         // Neither the row's older copy nor the log's earlier time.
@@ -2786,9 +2808,9 @@ mod tests {
         use crate::harness::Adapter as _;
         use crate::send::Route;
         let a = AccountCfg { name: "antigravity".into(), harness: "antigravity".into(), home: "~/.gemini/antigravity".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        let c = Conversation { id: "c1".into(), cli: true, ..Default::default() };
+        let c = Conversation { id: "c1".into(), cli: true, preview: Some("Check logs".into()), ..Default::default() };
         let ui = Process { pid: 41, conversation: Some("c1".into()), terminal: true, logs: Vec::new(), started: None };
-        let session = |c: &Conversation, p: Option<&Process>| session::antigravity_session(&a, c, p, true, 0, 0);
+        let session = |c: &Conversation, p: Option<&Process>| session::antigravity_session(&a, c, p, true, 0, 0).unwrap();
         // Typed into its terminal; a new terminal resumes one that isn't running; a print run
         // has it until it ends.
         assert_eq!(Antigravity.routes(&a, &session(&c, Some(&ui))), [Route::Type { pid: 41 }]);

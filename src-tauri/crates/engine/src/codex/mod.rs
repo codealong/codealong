@@ -1351,12 +1351,12 @@ impl crate::harness::Reader for Reader {
         let threads: Vec<(&str, &str, i64, i64, bool)> = mine().map(|(_, th)| (th.id.as_str(), th.cwd.as_str(), th.started_at.unwrap_or(0), th.last_ts, th.cli)).collect();
         let terminals = pair_terminals(&self.terminals, &threads);
         mine()
-            .map(|(path, th)| {
+            .filter_map(|(path, th)| {
                 let key = Session::key_for(Harness::Codex, &account.name, &th.id);
                 let name = index.and_then(|i| i.get(&th.id)).map(|(n, _)| n.as_str());
                 let asked = asks::waiting(th, &self.notes).map(|n| (n.what(), n.at));
                 let held = self.held(path, th);
-                let mut s = session::codex_session(account, th, name, terminals.get(&th.id).copied(), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked);
+                let mut s = session::codex_session(account, th, name, terminals.get(&th.id).copied(), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked)?;
                 s.tasks = session::codex_tasks(th, held, self.terminals_since(path), look.now);
                 s.archived = path.starts_with(&archived_dir) || look.archived_only_here(&key, s.last_activity);
                 // What its terminal UI's `/permissions` lists, which Codealong picks from there
@@ -1369,7 +1369,7 @@ impl crate::harness::Reader for Reader {
                     s.queued_at = queued.iter().map(|m| m.at).max();
                     s.queued = queued.clone();
                 }
-                s
+                Some(s)
             })
             .collect()
     }
@@ -1950,7 +1950,7 @@ mod tests {
         assert!(reader.sessions(&account, &look).is_empty());
 
         // Discovery also works without a create event, including files from older day folders.
-        std::fs::write(&path, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"new-thread\",\"cwd\":\"/codealong-test-missing-repo\"}}\n").unwrap();
+        std::fs::write(&path, "{\"type\":\"session_meta\",\"payload\":{\"id\":\"new-thread\",\"cwd\":\"/codealong-test-missing-repo\"}}\n{\"timestamp\":\"2026-09-24T18:35:00.000Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Start new work\"}}\n").unwrap();
         std::fs::write(home.join("session_index.jsonl"), "{\"id\":\"new-thread\",\"thread_name\":\"New work\"}\n").unwrap();
         assert!(reader.poll_rollouts(accounts, &look).added, "a thread that's new may need a lane");
         assert_eq!(reader.sessions(&account, &look)[0].title, "New work");
@@ -2076,6 +2076,9 @@ mod tests {
         assert!(!reader.rollouts.contains_key(&path), "nor one halfway through its first line");
         std::fs::write(&path, format!("{meta}\n")).unwrap();
         assert!(reader.poll_rollouts(accounts, &look).added, "it's read once its first line is whole");
+        assert!(reader.sessions(&account, &look).is_empty(), "a zero-turn rollout stays off the board until its first turn");
+        std::fs::write(&path, format!("{meta}\n{{\"timestamp\":\"2026-10-22T20:30:20.000Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_started\"}}}}\n")).unwrap();
+        reader.poll_rollouts(accounts, &look);
         assert_eq!(reader.sessions(&account, &look).iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["helper"]);
 
         // A startup scan that comes on one as it's made leaves it for the poll too.
@@ -2083,7 +2086,7 @@ mod tests {
         std::fs::write(&early, "").unwrap();
         reader.scan(accounts, &look);
         assert!(!reader.rollouts.contains_key(&early));
-        std::fs::write(&early, format!("{}\n", meta.replace("\"helper\"", "\"second\""))).unwrap();
+        std::fs::write(&early, format!("{}\n{{\"timestamp\":\"2026-10-22T20:31:05.000Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_started\"}}}}\n", meta.replace("\"helper\"", "\"second\""))).unwrap();
         reader.poll_rollouts(accounts, &look);
         assert!(reader.sessions(&account, &look).iter().any(|s| s.id == "second"));
 
@@ -2138,7 +2141,7 @@ mod tests {
         let name = format!("rollout-2026-09-01T18-00-00-{id}.jsonl");
         let archived = home.join("archived_sessions");
         std::fs::create_dir_all(&archived).unwrap();
-        std::fs::write(archived.join(&name), format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/codealong-test-missing-repo\",\"thread_source\":\"user\"}}}}\n")).unwrap();
+        std::fs::write(archived.join(&name), format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/codealong-test-missing-repo\",\"thread_source\":\"user\"}}}}\n{{\"timestamp\":\"2026-09-01T18:01:00.000Z\",\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"last_agent_message\":\"Finished.\"}}}}\n")).unwrap();
         let account = AccountCfg { name: "studio".into(), harness: "codex".into(), home: home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
         let accounts = std::slice::from_ref(&account);
         let key = Session::key_for(Harness::Codex, "studio", id);

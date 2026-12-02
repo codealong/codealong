@@ -1094,7 +1094,8 @@ mod tests {
         let account = crate::config::AccountCfg { name: "claude".into(), harness: "claude".into(), home: "/h".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
         let make = move |reg_status: &str, with_form: bool| {
             let reg = crate::claude::RegistryEntry { pid: 1, session_id: "auto-form".into(), cwd: "/work".into(), started_at: Some(1_000), status: reg_status.into(), status_updated_at: Some(2_000), ..Default::default() };
-            let mut s = crate::claude::session::claude_session(&account, Some(&reg), None, 0, 3_000, &crate::claude::session::Quiet::default()).unwrap();
+            let tr = crate::claude::TranscriptInfo { session_id: "auto-form".into(), cwd: "/work".into(), first_prompt: Some("Consolidate".into()), last_ts: 1_500, ..Default::default() };
+            let mut s = crate::claude::session::claude_session(&account, Some(&reg), Some(&tr), 0, 3_000, &crate::claude::session::Quiet::default()).unwrap();
             s.hosted = true;
             if with_form {
                 s.status = Status::Needs;
@@ -1144,7 +1145,7 @@ mod tests {
         let aside = crate::codex::Aside { id: "call_1".into(), at: 2_000, questions: vec![crate::harness::Question { header: None, question: "Which color?".into(), options: vec![], multi_select: false, form: None }] };
         let build = |turn_open: bool| {
             let th = crate::codex::ThreadInfo { id: "c-steer".into(), cwd: "/work".into(), last_ts: 2_500, turn_open, turn_started_at: Some(1_500), asked_aside: Some(aside.clone()), ..Default::default() };
-            let mut s = crate::codex::session::codex_session(&account, &th, None, None, Some(true), false, 0, 3_000, None);
+            let mut s = crate::codex::session::codex_session(&account, &th, None, None, Some(true), false, 0, 3_000, None).unwrap();
             s.hosted = true;
             s.live = true;
             s

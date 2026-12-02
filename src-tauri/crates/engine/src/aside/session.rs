@@ -13,10 +13,13 @@ const ASIDE_STALE_MS: i64 = 15 * 60 * 1000;
 /// `Aside Daemon` is running: a row left as `running` after Aside quit isn't working. Guard
 /// approvals and `ask_user_question` prompts surface as Needs you; finished turns unread in both
 /// Codealong and Aside (`read_at`) surface as Your turn.
-pub fn aside_session(account: &AccountCfg, row: &SessionRow, daemon_alive: bool, seen_at: i64, now: i64) -> Session {
+pub fn aside_session(account: &AccountCfg, row: &SessionRow, daemon_alive: bool, seen_at: i64, now: i64) -> Option<Session> {
     let harness = Harness::from_config(&account.harness);
     let known = Session::new(harness, &account.name, &row.id);
     let running = row.status == "running" && daemon_alive && now - row.updated_at < ASIDE_STALE_MS;
+    if !running && !row.has_turns() {
+        return None;
+    }
     let active_at = row.last_finished_at.or(row.last_aborted_at).unwrap_or(row.updated_at).max(row.updated_at);
     let unseen = !running && active_at > seen_at && row.read_at.map_or(true, |r| r < active_at);
     let failed = matches!(row.status.as_str(), "error" | "failed")
@@ -62,7 +65,7 @@ pub fn aside_session(account: &AccountCfg, row: &SessionRow, daemon_alive: bool,
         .map(|(i, text)| QueuedMessage { id: format!("q{i}"), at: row.updated_at, text: text.clone() })
         .collect();
     let queued_at = (!queued.is_empty()).then_some(row.updated_at);
-    board::finalize_session(
+    Some(board::finalize_session(
         Session {
             surface: if row.trigger_source.as_deref() == Some("cli") { Surface::Cli } else { Surface::App },
             live: running || row.suspension.is_some(),
@@ -90,7 +93,7 @@ pub fn aside_session(account: &AccountCfg, row: &SessionRow, daemon_alive: bool,
         facts,
         &title,
         "aside",
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -122,29 +125,47 @@ mod tests {
             ..Default::default()
         };
         // Unread when finished and unseen in both Codealong and Aside.
-        let unread = aside_session(&a, &base, true, 0, NOW);
+        let unread = aside_session(&a, &base, true, 0, NOW).unwrap();
         assert_eq!((unread.status, unread.open_target.as_str()), (Status::Unread, "s|aside:aside:B8pSr9eKgXpPL3Z4|aside"));
         // Read in Aside (`read_at >= updated_at`) or seen in Codealong → Idle.
-        assert_eq!(aside_session(&a, &SessionRow { read_at: Some(NOW - 5_000), ..base.clone() }, true, 0, NOW).status, Status::Idle);
-        assert_eq!(aside_session(&a, &base, true, NOW - 5_000, NOW).status, Status::Idle);
+        assert_eq!(aside_session(&a, &SessionRow { read_at: Some(NOW - 5_000), ..base.clone() }, true, 0, NOW).unwrap().status, Status::Idle);
+        assert_eq!(aside_session(&a, &base, true, NOW - 5_000, NOW).unwrap().status, Status::Idle);
         // Running needs live daemon and fresh update.
         let running = SessionRow { status: "running".into(), last_tool: Some("repl · `openTab(...)`".into()), ..base.clone() };
-        let w = aside_session(&a, &running, true, 0, NOW);
+        let w = aside_session(&a, &running, true, 0, NOW).unwrap();
         assert_eq!((w.status, w.live, w.excerpt.as_deref()), (Status::Working, true, Some("repl · `openTab(...)`")));
-        assert_eq!(aside_session(&a, &running, false, 0, NOW).status, Status::Unread, "dead daemon isn't working");
+        assert_eq!(aside_session(&a, &running, false, 0, NOW).unwrap().status, Status::Unread, "dead daemon isn't working");
         // Guard approval and ask_user_question suspensions → Needs with proper Need classification.
         let guard = SessionRow { suspension: Some(Suspension { kind: SuspensionKind::Approval, label: "Allow write to ~/Desktop".into() }), ..running.clone() };
-        let g = aside_session(&a, &guard, true, 0, NOW);
+        let g = aside_session(&a, &guard, true, 0, NOW).unwrap();
         assert_eq!((g.status, g.need(), g.excerpt.as_deref()), (Status::Needs, Some(Need::Approval), Some("Allow write to ~/Desktop")));
         let question = SessionRow { suspension: Some(Suspension { kind: SuspensionKind::Question, label: "Work or Personal?".into() }), ..running.clone() };
-        let q = aside_session(&a, &question, true, 0, NOW);
+        let q = aside_session(&a, &question, true, 0, NOW).unwrap();
         assert_eq!((q.status, q.need(), q.excerpt.as_deref()), (Status::Needs, Some(Need::Question), Some("Asks you · Work or Personal?")));
         // Parent and branch lineage map to Started (as a helper) / Fork origins.
-        let child = aside_session(&a, &SessionRow { parent_id: Some("parent1".into()), ..base.clone() }, true, NOW, NOW);
+        let child = aside_session(&a, &SessionRow { parent_id: Some("parent1".into()), ..base.clone() }, true, NOW, NOW).unwrap();
         assert_eq!(child.origin, Some(SessionOrigin { key: "aside:aside:parent1".into(), how: OriginHow::Started }));
         assert_eq!(child.helper, Some(Helper { parent: Some("aside:aside:parent1".into()), pr: None, report: false, yours: false }));
-        let fork = aside_session(&a, &SessionRow { branched_from: Some("orig1".into()), ..base }, true, NOW, NOW);
+        let fork = aside_session(&a, &SessionRow { branched_from: Some("orig1".into()), ..base }, true, NOW, NOW).unwrap();
         assert_eq!(fork.origin, Some(SessionOrigin { key: "aside:aside:orig1".into(), how: OriginHow::Fork }));
         assert_eq!(fork.helper, None);
+    }
+
+    #[test]
+    fn zero_turn_aside_sessions_stay_off_the_board_and_out_of_your_turn() {
+        let a = acct();
+        let empty = SessionRow {
+            id: "emptyrepl000001".into(),
+            title: Some("Quick REPL".into()),
+            status: "idle".into(),
+            cwd: "/Users/me/.aside/u/0".into(),
+            created_at: NOW - 5_000,
+            updated_at: NOW - 3_000,
+            ..Default::default()
+        };
+        assert!(aside_session(&a, &empty, true, 0, NOW).is_none());
+        // A running turn before its row is committed still shows as Working.
+        let starting = SessionRow { status: "running".into(), ..empty };
+        assert_eq!(aside_session(&a, &starting, true, 0, NOW).unwrap().status, Status::Working);
     }
 }
