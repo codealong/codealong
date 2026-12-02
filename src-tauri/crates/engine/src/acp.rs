@@ -176,6 +176,9 @@ struct Hosted {
     prompt_id: Option<u64>,
     /// When the running turn started, or the last one ended.
     since: i64,
+    /// Monotonic `hosted.json` turn-note id (`note_turn`), strictly increasing across `begin`,
+    /// queued prompt starts, and `cancel_begin` even within the same millisecond.
+    note_seq: i64,
     /// The permission requests waiting for an answer, in the order asked: each waits for its own,
     /// and an agent asks several at once for calls it makes together (claude-agent-acp asks for
     /// each of the parallel reads Claude Code makes). The first is the one shown. Forms to fill
@@ -553,7 +556,7 @@ fn let_go(st: &mut State, account: &str) {
                 if !waiting && !turn.is_cancelled() {
                     (h.cut_off, h.not_cut_off) = (Some(h.since), None);
                 } else {
-                    h.not_cut_off = Some(now);
+                    h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now)));
                 }
             }
             h.prompt_id = None;
@@ -1411,6 +1414,14 @@ fn set(key: &str, f: impl FnOnce(&mut Hosted)) {
     }
 }
 
+/// Allocates the next strictly increasing `hosted.json` turn-note id at or after `at`, advancing
+/// past both `h.since` and any previously reserved `h.note_seq`.
+fn next_note_id(h: &mut Hosted, at: i64) -> i64 {
+    let id = at.max(h.since + 1).max(h.note_seq + 1);
+    h.note_seq = id;
+    id
+}
+
 /// Marks the session's turn begun, for whoever runs it (`run_turn`): a send from then on queues
 /// behind it, while the session is still being picked up in the process too. Returns the turn's
 /// claim on its prompt.
@@ -1420,9 +1431,8 @@ fn begin(h: &mut Hosted) -> Claim {
     h.close_after_turn = false;
     h.turn = Some(turn.clone());
     h.prompt_id = None;
-    // After the last turn's begin and end, within a millisecond too: a turn's note in hosted.json
-    // is known by it (`note_turn`).
-    h.since = now_ms().max(h.since + 1);
+    // After the last turn's begin, cancel and end, within a millisecond too (`note_turn`).
+    h.since = next_note_id(h, now_ms());
     h.error = None;
     h.cut_off = None;
     h.not_cut_off = None;
@@ -1590,7 +1600,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     let Some(h) = st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else { return };
                     let now = now_ms();
                     let (cut_mid_work, paused_cut) = (cut && h.permissions.is_empty() && !turn.is_cancelled(), cut && !(h.permissions.is_empty() && !turn.is_cancelled()));
-                    if cut_mid_work { (h.cut_off, h.not_cut_off) = (began, None); } else if paused_cut { h.not_cut_off = Some(now); }
+                    if cut_mid_work { (h.cut_off, h.not_cut_off) = (began, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
                     if cut {
                         h.pending_model = None;
                         h.pending_effort = None;
@@ -1647,7 +1657,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                 }
                 let now = now_ms();
                 let (cut_mid_work, paused_cut) = (cut && h.permissions.is_empty() && !turn.is_cancelled(), cut && !(h.permissions.is_empty() && !turn.is_cancelled()));
-                if cut_mid_work { (h.cut_off, h.not_cut_off) = (began, None); } else if paused_cut { h.not_cut_off = Some(now); }
+                if cut_mid_work { (h.cut_off, h.not_cut_off) = (began, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
                 if cut {
                     h.pending_model = None;
                     h.pending_effort = None;
@@ -1690,7 +1700,9 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                     let close = if should_close { release::claim_close(&mut st, &key) } else { None };
                     (None, close)
                 } else {
-                    h.since = now;
+                    h.since = next_note_id(h, now);
+                    h.cut_off = None;
+                    h.not_cut_off = None;
                     let next = Claim::default();
                     h.turn = Some(next.clone());
                     (Some((h.queue.remove(0), next)), None)
@@ -1719,66 +1731,51 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
     });
 }
 
+struct CancelAsked { ag: Arc<Agent>, id: String, permissions: Vec<Permission>, cancel_id: i64, at: i64 }
+
 /// Stops the running turn. The agent ends it as cancelled; the permission requests waiting are
 /// answered as cancelled first, as the protocol asks. A turn whose prompt hasn't been written
 /// yet, its session still being picked up in the process, ends here, and its prompt never goes.
 pub fn cancel(key: &str) -> Result<()> {
-    let asked = {
-        let mut st = state();
-        cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))?
-    };
-    let Some((account, id, permissions, began, at)) = asked else {
-        notify(Change::Board);
-        return Ok(());
-    };
+    let asked = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
+    cancel_finish(key, asked)
+}
+
+fn cancel_finish(key: &str, asked: Option<CancelAsked>) -> Result<()> {
+    let Some(asked) = asked else { notify(Change::Board); return Ok(()); };
     struct Cancelling<'a>(&'a str);
     impl Drop for Cancelling<'_> { fn drop(&mut self) { set(self.0, |h| h.cancelling = h.cancelling.saturating_sub(1)); } }
     let _cancelling = Cancelling(key);
-    let ag = state().agents.get(&account).cloned().ok_or_else(|| anyhow!("That session isn't running."))?;
-    note_turn(key, began, TurnMark::Paused(at));
-    for p in permissions {
-        ag.client.respond(&p.rpc, p.called_off())?;
-    }
-    ag.client.notify("session/cancel", json!({ "sessionId": id }))?;
+    note_turn(key, asked.cancel_id, TurnMark::Paused(asked.at));
+    let rpc = asked.permissions.into_iter().try_for_each(|p| asked.ag.client.respond(&p.rpc, p.called_off()))
+        .and_then(|()| asked.ag.client.notify("session/cancel", json!({ "sessionId": asked.id })));
     notify(Change::Board);
-    Ok(())
+    rpc.map_err(Into::into)
 }
 
-/// Checks `handing_over` under `state()` before mutating session state so `hand_over()` can never
-/// freeze stdin between `cancel` draining `permissions` and writing their replies.
-fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<Option<(String, String, Vec<Permission>, i64, i64)>> {
-    if handing_over {
-        bail!("Codealong is updating its server.");
-    }
-    let has_agent = st.sessions.get(key).is_some_and(|h| st.agents.contains_key(&h.account));
+/// Checks `handing_over` and live-adapter ownership under `state()` before mutating session state,
+/// reserving a monotonic `hosted.json` note id independent of any in-flight `session/prompt` or
+/// same-tick `begin`.
+fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<Option<CancelAsked>> {
+    if handing_over { bail!("Codealong is updating its server."); }
+    let account = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?.account.clone();
+    let live_agent = st.agents.get(&account).filter(|ag| !ag.client.is_closed()).cloned();
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-    h.queue.clear();
     if h.turn.as_ref().is_some_and(Claim::stop) {
-        h.running = false;
-        h.turn = None;
-        h.prompt_id = None;
-        h.pending_model = None;
-        h.pending_effort = None;
-        h.since = now_ms();
-        Ok(None)
-    } else {
-        if let Some(turn) = h.turn.as_ref() {
-            turn.mark_cancelled();
-        }
-        let at = now_ms();
-        // Record a pause boundary for harness-observed turns (`!h.running`, e.g. Codex steering's
-        // `startedNewTurn`) too, so an adapter exit before `turn_aborted` won't trigger Carry on.
-        let began = if h.running {
-            h.since
-        } else {
-            if has_agent {
-                h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
-            }
-            at.max(h.since)
-        };
-        h.cancelling += 1;
-        Ok(Some((h.account.clone(), h.id.clone(), std::mem::take(&mut h.permissions), began, at)))
+        h.queue.clear();
+        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, now_ms());
+        return Ok(None);
     }
+    let Some(ag) = live_agent.filter(|_| h.running || !h.permissions.is_empty() || h.loaded) else {
+        bail!("That session isn't running.");
+    };
+    h.queue.clear();
+    if let Some(turn) = h.turn.as_ref() { turn.mark_cancelled(); }
+    let at = now_ms();
+    let cancel_id = next_note_id(h, at);
+    h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
+    h.cancelling += 1;
+    Ok(Some(CancelAsked { ag, id: h.id.clone(), permissions: std::mem::take(&mut h.permissions), cancel_id, at }))
 }
 
 /// Stops a running hosted turn (including an autonomous turn on a loaded adapter or one waiting on
@@ -2870,7 +2867,7 @@ done"#;
             key.clone(),
             Hosted { account: "test-cancel-handover-race".into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, turn: Some(claim.clone()), permissions: vec![perm], queue: vec!["next".into()], ..Default::default() },
         );
-        let err = cancel_begin(&mut st, &key, true).unwrap_err();
+        let err = cancel_begin(&mut st, &key, true).err().expect("handover must reject cancel");
         assert!(err.to_string().contains("updating its server"), "{err}");
         let h = &st.sessions[&key];
         assert_eq!(h.permissions.len(), 1, "permissions must not be drained when handover rejects cancel");
@@ -2936,6 +2933,228 @@ done"#;
         assert!(crate::reconnect::cut_off_here(&later));
 
         state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// If the adapter exits and `stopped()` / `let_go()` removes it between `cancel_begin` and
+    /// `cancel_finish`, `cancel_finish` still persists `TurnMark::Paused` to `hosted.json` using
+    /// the captured cancellation rather than bailing on a second agent lookup and leaving an
+    /// `Active` marker that would trigger Carry on after a restart.
+    #[test]
+    fn cancel_persists_pause_when_adapter_exits_between_begin_and_write() {
+        init(|_| {});
+        let dir = store::test_dir("acp-cancel-exit-race");
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-cancel-exit-race";
+        let key = key_of(Harness::Codex, account, "s-exit-race");
+        let began = now_ms() - 5_000;
+        remember_in(&hosted_path, Remembered::new(Harness::Codex, account.into(), "s-exit-race".into(), "/w".into())).unwrap();
+        note_turn_in(&hosted_path, account, "s-exit-race", began, TurnMark::Active).unwrap();
+        let script = r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+case "$line" in *'"method":"test/exit"'*) exit 0 ;; esac
+done"#;
+        let ag = stand_in(account, script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-exit-race".into(), cwd: "/w".into(), loaded: true, held: true, running: true, turn: Some(Claim::already_sent()), since: began, note_seq: began, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+
+        let asked = {
+            let mut st = state();
+            cancel_begin(&mut st, &key, false).unwrap().expect("cancel_begin must accept live running turn")
+        };
+        let (cancel_id, at) = (asked.cancel_id, asked.at);
+        // Adapter dies and `stopped()` -> `let_go()` clears `st.agents` and takes `h.turn` before
+        // `cancel_finish` runs.
+        ag.client.notify("test/exit", json!({})).unwrap();
+        wait_until("adapter exit to clear state", 10, || {
+            let st = state();
+            !st.agents.contains_key(account) && st.sessions[&key].turn.is_none() && asked.ag.client.is_closed()
+        });
+
+        let _ = cancel_finish(&key, Some(asked));
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert_eq!(h.cancelling, 0);
+            assert_eq!(h.cut_off, None);
+            assert!(h.not_cut_off.is_some());
+        }
+        let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
+        let r = disk.iter().find(|r| r.id == "s-exit-race").unwrap();
+        assert_eq!((r.turn, r.paused_turn, r.paused_at), (None, Some(cancel_id), Some(at)));
+        let reloaded = load_remembered_in(&hosted_path, at + 1_000).into_iter().find(|r| r.id == "s-exit-race").unwrap().into_hosted(at + 1_000);
+        assert_eq!((reloaded.cut_off, reloaded.not_cut_off), (None, Some(at)));
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two remembered sessions on one account share its adapter process: cancelling an unloaded
+    /// session while another session on that account keeps the adapter alive must fail without
+    /// mutating the unloaded session's in-memory or persisted `cut_off` recovery state.
+    #[test]
+    fn cancel_on_unloaded_session_sharing_live_adapter_preserves_cut_off() {
+        init(|_| {});
+        let dir = store::test_dir("acp-cancel-shared-acct");
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-cancel-shared-acct";
+        let key_unloaded = key_of(Harness::Codex, account, "s-unloaded");
+        let key_loaded = key_of(Harness::Codex, account, "s-loaded");
+        remember_in(&hosted_path, Remembered::new(Harness::Codex, account.into(), "s-unloaded".into(), "/w".into())).unwrap();
+        remember_in(&hosted_path, Remembered::new(Harness::Codex, account.into(), "s-loaded".into(), "/w".into())).unwrap();
+        note_turn_in(&hosted_path, account, "s-unloaded", 1_000, TurnMark::Active).unwrap();
+        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#;
+        stand_in(account, script, &dir);
+        state().sessions.insert(
+            key_unloaded.clone(),
+            Hosted { account: account.into(), id: "s-unloaded".into(), cwd: "/w".into(), loaded: false, running: false, cut_off: Some(1_000), note_seq: 1_000, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+        state().sessions.insert(
+            key_loaded.clone(),
+            Hosted { account: account.into(), id: "s-loaded".into(), cwd: "/w".into(), loaded: true, running: false, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+
+        let err = cancel(&key_unloaded).unwrap_err();
+        assert!(err.to_string().contains("isn't running"), "{err}");
+        {
+            let st = state();
+            let h = &st.sessions[&key_unloaded];
+            assert_eq!((h.cut_off, h.not_cut_off, h.cancelling), (Some(1_000), None, 0));
+        }
+        let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
+        let r = disk.iter().find(|r| r.id == "s-unloaded").unwrap();
+        assert_eq!((r.turn, r.paused_turn, r.paused_at), (Some(1_000), None, None), "unloaded session recovery state must survive");
+
+        // The loaded sibling session on the same live adapter still cancels normally.
+        cancel(&key_loaded).unwrap();
+        wait_until("cancel for loaded session", 10, || heard(&dir).iter().any(|l| l.contains(r#""sessionId":"s-loaded""#)));
+        assert!(!heard(&dir).iter().any(|l| l.contains(r#""sessionId":"s-unloaded""#)));
+
+        state().sessions.remove(&key_unloaded);
+        state().sessions.remove(&key_loaded);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When Stop arrives while `h.running` is still true for a prior `session/prompt` (e.g.
+    /// `run_turn_loop` applying a queued model switch after the prompt returned while a steered
+    /// `startedNewTurn` is running), the prior prompt's successful completion (`TurnMark::Done`)
+    /// must not wipe the cancellation's pause boundary in memory or `hosted.json`.
+    #[test]
+    fn cancel_during_running_prior_prompt_preserves_steered_pause_when_prior_prompt_succeeds() {
+        init(|_| {});
+        let dir = store::test_dir("acp-cancel-steered-prior-running");
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-cancel-steered-prior";
+        let key = key_of(Harness::Codex, account, "c-steer-prior");
+        remember_in(&hosted_path, Remembered::new(Harness::Codex, account.into(), "c-steer-prior".into(), "/w".into())).unwrap();
+        let script = r#"prompt_id=""
+switch_id=""
+while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+case "$line" in
+  *'"method":"session/prompt"'*) prompt_id="$id" ;;
+  *'"method":"test/end_prompt"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt_id" ;;
+  *'"method":"session/set_config_option"'*) switch_id="$id" ;;
+  *'"method":"session/cancel"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[]}}\n' "$switch_id" ;;
+  *'"method":"test/exit"'*) exit 0 ;;
+esac
+done"#;
+        let options = json!([{ "id": "model", "category": "model", "type": "select", "currentValue": "gpt-5", "options": [{ "value": "gpt-5" }, { "value": "o3" }] }]);
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "c-steer-prior".into(), cwd: "/w".into(), loaded: true, held: true, options, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+        let ag = stand_in(account, script, &dir);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "codex", "home": "/h" })).unwrap();
+        assert_eq!(send(&a, &key, "First turn", None).unwrap(), "Sent.");
+        wait_until("prompt written", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/prompt""#)));
+        // Queue a model switch and finish the prompt so `run_turn_loop` stays `h.running == true`
+        // inside `apply_queued_switch` when a steered `startedNewTurn` and Stop arrive.
+        set(&key, |h| h.pending_model = Some("o3".into()));
+        ag.client.notify("test/end_prompt", json!({})).unwrap();
+        wait_until("queued model switch started", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/set_config_option""#)));
+        assert!(state().sessions[&key].running, "prior turn must still hold h.running during queued switch");
+
+        let steered_start = now_ms();
+        cancel(&key).unwrap();
+        wait_until("prior turn to finish ok after cancel", 10, || !state().sessions[&key].running);
+        // Adapter exits before writing `turn_aborted` for the steered turn.
+        ag.client.notify("test/exit", json!({})).unwrap();
+        wait_until("adapter exit", 10, || !state().sessions[&key].loaded);
+
+        let paused_at = state().sessions[&key].not_cut_off.expect("prior prompt Ok completion must keep cancel pause boundary");
+        assert!(paused_at >= steered_start);
+        assert_eq!(state().sessions[&key].cut_off, None);
+
+        let open = crate::codex::ThreadInfo { id: "c-steer-prior".into(), cwd: "/w".into(), last_ts: steered_start + 1_000, turn_open: true, turn_started_at: Some(steered_start), last_prompt_at: Some(steered_start - 5_000), ..Default::default() };
+        let mut s = crate::codex::session::codex_session(&a, &open, None, None, Some(false), false, 0, paused_at + 1_000, None);
+        assert!(s.cut_off.is_some());
+        overlay(&mut s, 0);
+        assert_eq!(s.cut_off, None, "steered turn cancelled while prior prompt finished must not Carry on");
+        assert!(!crate::reconnect::cut_off_here(&s));
+
+        let reloaded = load_remembered_in(&hosted_path, paused_at + 2_000).into_iter().find(|r| r.id == "c-steer-prior").unwrap().into_hosted(paused_at + 2_000);
+        assert_eq!((reloaded.cut_off, reloaded.not_cut_off), (None, Some(paused_at)));
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A non-running `cancel_begin` reserves a strictly increasing `hosted.json` note id under
+    /// `state()` without moving `h.since`, so a `begin()` in the exact same millisecond gets a
+    /// strictly greater id and a delayed pause write arriving after the new turn's `Active` write
+    /// cannot replace it.
+    #[test]
+    fn same_tick_cancel_and_begin_reserve_distinct_note_ids_across_reverse_writes() {
+        let dir = store::test_dir("acp-same-tick-note-id");
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-same-tick-note-id";
+        let key = key_of(Harness::Codex, account, "s-same-tick");
+        remember_in(&hosted_path, Remembered::new(Harness::Codex, account.into(), "s-same-tick".into(), "/w".into())).unwrap();
+        let script = r#"while IFS= read -r line; do :; done"#;
+        let ag = stand_in(account, script, &dir);
+        let prior_end = now_ms() - 10_000;
+        let mut st = State::default();
+        st.agents.insert(account.into(), ag);
+        st.sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-same-tick".into(), cwd: "/w".into(), loaded: true, running: false, since: prior_end, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+
+        let asked = cancel_begin(&mut st, &key, false).unwrap().expect("cancel_begin must accept loaded session");
+        let h = st.sessions.get_mut(&key).unwrap();
+        assert_eq!(h.since, prior_end, "non-running cancel must not advance h.since");
+        let _turn = begin(h);
+        let new_began = h.since;
+        assert!(new_began > asked.cancel_id, "begin ({new_began}) must be strictly greater than cancel_id ({})", asked.cancel_id);
+
+        // Pin `h.since` ahead of the wall clock so `now_ms()` cannot rescue a missing reservation:
+        // `cancel_begin` and `begin` must still allocate strictly distinct ids.
+        let pinned = now_ms() + 60_000;
+        h.running = false;
+        h.turn = None;
+        h.since = pinned;
+        let asked2 = cancel_begin(&mut st, &key, false).unwrap().expect("second cancel_begin must accept loaded session");
+        let h = st.sessions.get_mut(&key).unwrap();
+        assert_eq!(h.since, pinned, "non-running cancel must leave h.since intact");
+        let _turn2 = begin(h);
+        let new_began2 = h.since;
+        assert!(new_began2 > asked2.cancel_id, "pinned begin ({new_began2}) must be strictly greater than cancel_id ({})", asked2.cancel_id);
+
+        // Reverse-order persistence: new turn's Active lands first, then delayed cancel's Paused.
+        note_turn_in(&hosted_path, account, "s-same-tick", new_began2, TurnMark::Active).unwrap();
+        note_turn_in(&hosted_path, account, "s-same-tick", asked2.cancel_id, TurnMark::Paused(asked2.at)).unwrap();
+        let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
+        let r = disk.iter().find(|r| r.id == "s-same-tick").unwrap();
+        assert_eq!((r.turn, r.paused_turn, r.paused_at), (Some(new_began2), None, None), "delayed pause write must not overwrite the newer turn's Active marker");
+
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
     }

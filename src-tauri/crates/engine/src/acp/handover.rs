@@ -44,6 +44,8 @@ struct HandedSession {
     running: bool,
     prompt_id: Option<u64>,
     since: i64,
+    #[serde(default)]
+    note_seq: i64,
     permissions: Vec<Permission>,
     queue: Vec<String>,
     pending_model: Option<String>,
@@ -234,6 +236,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     running: h.running,
                     prompt_id: h.prompt_id,
                     since: h.since,
+                    note_seq: h.note_seq,
                     permissions: h.permissions.clone(),
                     queue: h.queue.clone(),
                     pending_model: h.pending_model.clone(),
@@ -358,6 +361,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 turn: Some(turn.clone()),
                                 prompt_id: Some(req_id),
                                 since: s.since,
+                                note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
                                 queue: s.queue,
                                 pending_model: s.pending_model,
@@ -372,7 +376,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 #[cfg(test)]
                                 remembered_file: s.remembered_file,
                                 cut_off: None,
-                                not_cut_off: None,
+                                not_cut_off: s.not_cut_off,
                                 ..Default::default()
                             },
                         );
@@ -399,6 +403,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 turn: None,
                                 prompt_id: None,
                                 since: s.since,
+                                note_seq: s.note_seq.max(s.since),
                                 permissions: Vec::new(),
                                 queue: Vec::new(),
                                 pending_model: None,
@@ -413,7 +418,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 #[cfg(test)]
                                 remembered_file: s.remembered_file,
                                 cut_off: (!suppressed).then_some(s.since),
-                                not_cut_off: suppressed.then_some(now),
+                                not_cut_off: suppressed.then(|| s.not_cut_off.map_or(now, |w| w.max(now))),
                                 ..Default::default()
                             },
                         );
@@ -435,6 +440,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             turn: None,
                             prompt_id: None,
                             since: s.since,
+                            note_seq: s.note_seq.max(s.since),
                             permissions: s.permissions,
                             queue: s.queue,
                             pending_model: s.pending_model,

@@ -61,7 +61,8 @@ impl Remembered {
 
     pub(super) fn into_hosted(mut self, now: i64) -> Hosted {
         self.normalize(now);
-        Hosted { account: self.account, id: self.id, cwd: self.cwd, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
+        let note_seq = self.turn.max(self.paused_turn).unwrap_or(0);
+        Hosted { account: self.account, id: self.id, cwd: self.cwd, note_seq, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
     }
 }
 
@@ -193,7 +194,7 @@ pub(super) fn note_turn_in(path: &Path, account: &str, id: &str, began: i64, mar
             TurnMark::Active if latest.is_some_and(|t| t > began) => (r.turn, r.paused_turn, r.paused_at),
             TurnMark::Active => (Some(began), None, None),
             TurnMark::Paused(_) if latest.is_some_and(|t| t > began) => (r.turn.filter(|&t| t != began), r.paused_turn, r.paused_at),
-            TurnMark::Paused(at) => (None, Some(began), if r.paused_turn == Some(began) { r.paused_at.max(Some(at)) } else { Some(at) }),
+            TurnMark::Paused(at) => (None, Some(began), if r.turn.is_none() { r.paused_at.max(Some(at)) } else { Some(at) }),
             TurnMark::Done => {
                 let keep_paused = r.paused_turn.filter(|&p| p != began);
                 (r.turn.filter(|&t| t != began), keep_paused, r.paused_at.filter(|_| keep_paused.is_some()))
