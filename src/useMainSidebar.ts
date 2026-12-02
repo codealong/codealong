@@ -121,7 +121,8 @@ export function useMainSidebar(d: MainSidebarDeps) {
   };
   const viewSuggestion = viewSuggestionOf(view, current, filtersOn, pickNames);
   const applySaved = (v: SavedView) => {
-    // Every field is checked against what exists now: a project or device can be gone since.
+    // Checks project, view, device, age, and `facets.labels` against what exists now (a project,
+    // device, or label may be gone); `v.filter` and other facets (repos, authors) are restored as saved.
     if (v.project !== current && (v.project === ALL_PROJECTS || projects.some((p) => p.name === v.project))) pickProject(v.project);
     const known = views.find((x) => x.id === v.view);
     if (known) setView(known.id);

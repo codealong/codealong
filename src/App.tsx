@@ -120,8 +120,8 @@ export function App() {
   const { view, views, setView, age, setAge, lastLayout, canvasMode, setCanvasMode, boardsOn } = prefs;
 
   const [bayFilter, setBayFilter] = useState<readonly Filter[]>([]);
-  // What else the sidebar narrows a view to: agents and labels in Sessions, repos and labels in PRs,
-  // labels in Todo and Kanban (boardLists.ts `Facets`). Each view keeps its own while another shows.
+  // Sidebar facets (`boardLists.ts` `facetsIn`): agents/labels in Sessions, repos/labels/authors in PRs,
+  // and shared `facets.labels` across Todo, Kanban and Canvas (picking a label in one narrows the others).
   const [facets, setFacets] = useState<Facets>({});
   /** Nothing in the sidebar hides anything: for showing a row wherever it is. */
   const clearFilters = useCallback(() => {
@@ -600,8 +600,8 @@ export function App() {
     unfoldSessionRow, revealSession: (laneId, key) => reveal.current({ kind: 'session', laneId, key }), sayQueue: queue.say, setBoxFocus,
   });
 
-  // Rows picked together in Sessions, on the Worktrees board and in PRs, and what's done to all
-  // of them (useListPicks.ts); the Todo view's are its own.
+  // Rows picked together in Sessions (including worktree headings when grouped by worktree),
+  // Kanban and PRs, and what's done to all of them (useListPicks.ts); Todo's are its own.
   const picks = useListPicks({
     view,
     loading,
@@ -824,7 +824,7 @@ export function App() {
   // PR links in conversations and descriptions (PrLink.tsx): a click shows the PR as its chip
   // does, and their cards show the PR and its sessions here. A link to a session or a todo
   // (SessionLink.tsx) shows it here the same way.
-  // Its worktrees with their archived sessions, which a PR lists with the rest.
+  // Live worktrees (plus any archived sessions still carried on a lane, e.g. older remote replicas).
   usePrLinks(
     board?.prs,
     lists.rawLanes,

@@ -310,9 +310,9 @@ export function useMainActions(deps: MainActionsDeps) {
   /** A click on a PR's chip, or on a link to it in a panel (PrLink.tsx), wherever this window shows
    *  one. In Sessions, Todo and Kanban, the PR's panel shows in place of the one beside the
    *  list, with the way back to it (`drill`), so the list stays as it was; a chip on a list's row
-   *  selects the row first (`row`), so the way back is to its panel. In PRs and on the canvas, its
-   *  row or card (`reveal`). A PR the board doesn't list has no panel here, so it opens on GitHub
-   *  instead. */
+   *  selects the row first (`row`), so the way back is to its panel. Elsewhere (including PRs and
+   *  the canvas), `reveal` switches to PRs and selects the PR's row. A PR the board doesn't list
+   *  has no panel here, so it opens on GitHub instead. */
   const showPrOf = (p: Pick<Pr, 'url'>, row?: { key: string; select: () => void }) => {
     const item = board?.prs.find((x) => x.url === p.url);
     if (!item) {
@@ -331,12 +331,6 @@ export function useMainActions(deps: MainActionsDeps) {
   /** Pins or unpins a worktree. Its lines keep their keys as the row moves, so what was selected stays selected. */
   const toggleLanePin = useCallback((lane: Lane) => lanePins.toggle(lane.id), [lanePins]);
 
-  /**
-   * A session's right-click menu, as every window has it (menus.ts), with what only this window
-   * does: rename it in a sheet, add it to a todo, pin it, add it to the canvas, undo an archive. Each list pins what it
-   * shows: Sessions pins the session; the board and the sidebar, lists of worktrees, pin the
-   * session's worktree.
-   */
   const todoItemsRef = useLatest(todoView.todoMenuItems);
   const editorIcons = useEditorIcons(board?.apps);
   const editors = board ? { apps: board.apps, icons: editorIcons } : undefined;
@@ -375,6 +369,12 @@ export function useMainActions(deps: MainActionsDeps) {
     openSettings,
     setCleaning,
   };
+  /**
+   * A session's right-click menu, as every window has it (menus.ts), with what only this window
+   * does: rename it in a sheet, add it to a todo, pin it, add it to the canvas, undo an archive.
+   * Callers pass `pin: 'session'` (Sessions, Kanban, Canvas) to pin the session itself, or
+   * `'worktree'` (worktree-oriented links) to pin its worktree.
+   */
   const sessionCan = (lane: Lane, s: Session, pin: 'session' | 'worktree') => sessionCanOf(mainHas, lane, s, pin);
   const sessionMenuSpec = (lane: Lane, s: Session, pin: 'session' | 'worktree'): MenuSpec => menus.sessionMenu(lane, s, sessionCan(lane, s, pin));
   const sessionMenu = (lane: Lane, s: Session, pin: 'session' | 'worktree') => void showContextMenu(sessionMenuSpec(lane, s, pin)).catch((e: unknown) => setToast(String(e)));
