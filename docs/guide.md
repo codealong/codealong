@@ -5765,12 +5765,10 @@ touching the same code, a production change planned while a deploy runs. A proje
 its own orchestrator's while that one is on, else All projects', so two never read the same session.
 What it does is the codealong skill's `references/orchestrate.md`.
 
-Its session is called Orchestrator, whatever it keeps watch over, and so is what it suggests
-(Suggested by Orchestrator), and so is its row in Schedules, whose when says the project. Its
-schedule keeps its project's name underneath (Northwind orchestrator), which `codealong schedule`
-finds it by, and a session put away keeps it in Archived; a name you give it yourself stays, one
-that only changes that name's case (Northwind Orchestrator) too, for that day's session. Which
-project it keeps watch over is over its title in its header, in its place in the quick panel and
+A project's orchestrator is called `<Project> orchestrator` (for example `Northwind orchestrator`)
+in Sessions, Schedules, Archived and `codealong schedule`, while the All-projects orchestrator is
+called `Orchestrator`; a name you give it yourself stays, for that day's session. Which
+project it keeps watch over is also over its title in its header, in its place in the quick panel and
 in Send to's suggestion, and, where several are listed, on its row's chip, where Elsewhere's chats
 would be; the quick panel's search finds it by the project's name. Its session leads
 the Sessions of what it keeps watch over, above the pinned ones, under Orchestrator: under a

@@ -511,8 +511,8 @@ fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session) {
     if let Some(i) = s.insight.as_mut() {
         crate::insights::settle_put_off(i);
     }
-    // An orchestrator's session is called Orchestrator here, whatever an older Mac
-    // called it (orchestrate.rs `session_title`).
+    // A project orchestrator keeps its project-prefixed title here, even when an older Mac sent
+    // it stripped to "Orchestrator" (orchestrate.rs `session_title`).
     if let Some(o) = &s.orchestrator {
         let title = crate::schedules::orchestrate::session_title(&s.title, o.project.as_deref());
         if title != s.title {
@@ -520,7 +520,7 @@ fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session) {
             if let Some(lead) = s.headline.strip_suffix(s.title.as_str()) {
                 s.headline = format!("{lead}{title}");
             }
-            s.title = title.to_string();
+            s.title = title.into_owned();
         }
     }
 }
@@ -1095,18 +1095,25 @@ mod tests {
         let lanes = for_windows("a1b2c3d4e5", &tag, &replica);
         let waits: Vec<Option<i64>> = lanes[0].sessions.iter().map(|s| s.insight.as_ref().and_then(|i| i.waits_until)).collect();
         assert_eq!(waits, [None, Some(9)]);
-        // An older Mac's orchestrator, named for its project, is called Orchestrator here, its
-        // headline too.
+        // A project orchestrator keeps its project prefix here, and an older Mac's bare
+        // "Orchestrator" gets the project prefix restored on its title and headline.
         let mut replica = Replica::default();
-        let orchestrator = Session {
+        let prefixed = Session {
             title: "Northwind orchestrator".into(),
             headline: "`claude` · Northwind orchestrator".into(),
             orchestrator: Some(crate::model::Orchestrator { schedule: "s-1".into(), project: Some("Northwind".into()), ..Default::default() }),
             ..session("claude:claude:o", Status::Idle)
         };
-        replica.apply(FeedMsg { rev: 1, full: true, lanes: vec![lane("/a", vec![orchestrator])], ..Default::default() });
+        let older_stripped = Session {
+            title: "Orchestrator".into(),
+            headline: "`claude` · Orchestrator".into(),
+            orchestrator: Some(crate::model::Orchestrator { schedule: "s-2".into(), project: Some("Atlas".into()), ..Default::default() }),
+            ..session("claude:claude:o2", Status::Idle)
+        };
+        replica.apply(FeedMsg { rev: 1, full: true, lanes: vec![lane("/a", vec![prefixed, older_stripped])], ..Default::default() });
         let lanes = for_windows("a1b2c3d4e5", &tag, &replica);
-        assert_eq!((lanes[0].sessions[0].title.as_str(), lanes[0].sessions[0].headline.as_str()), ("Orchestrator", "`claude` · Orchestrator"));
+        assert_eq!((lanes[0].sessions[0].title.as_str(), lanes[0].sessions[0].headline.as_str()), ("Northwind orchestrator", "`claude` · Northwind orchestrator"));
+        assert_eq!((lanes[0].sessions[1].title.as_str(), lanes[0].sessions[1].headline.as_str()), ("Atlas orchestrator", "`claude` · Atlas orchestrator"));
     }
 
     #[test]

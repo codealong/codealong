@@ -645,8 +645,8 @@ function SessionLabelChips({ labels, onFilter }: { labels: Label[] | undefined; 
 }
 
 /** Where a session's row says it is: its worktree, or for an orchestrator, what it keeps watch over.
- *  Every orchestrator is called Orchestrator and lives among Codealong's chats, so under All
- *  projects, where each one leads Sessions, their rows read apart only by this. */
+ *  An orchestrator lives among Codealong's chats, so under All projects its chip says its scope
+ *  instead of Elsewhere / Chats. */
 function PlaceChip({ session: s, lane, short = false, alwaysName = false }: { session: Session; lane: Lane; short?: boolean; alwaysName?: boolean }) {
   const o = s.orchestrator;
   if (!o) return <WorktreeChip lane={lane} short={short} alwaysName={alwaysName} />;

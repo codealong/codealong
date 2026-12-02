@@ -46,15 +46,13 @@ export function whenIcon(when: ScheduleWhen): string {
 /** When it runs next, as its row says it: `in 42m`, `Fri 9:00 AM`; `Paused`, or nothing for one
  *  that runs only when something happens, or that's finished. A time that's come and not yet run
  *  is `due now`. */
-/** What the Schedules view calls a schedule: its name, or Orchestrator for an orchestrator with the
- *  name it was given ("Northwind orchestrator", orchestrate.rs `name`), which stays its own so
- *  `codealong schedule` finds each by it, its when saying which project (`whenWords`). A name you
- *  gave one yourself stays. */
+/** What the Schedules view calls a schedule: its name, keeping a project orchestrator's project
+ *  prefix ("Northwind orchestrator", orchestrate.rs `name`) and adding it if an older project
+ *  orchestrator was stored as bare "Orchestrator". A custom name stays as-is. */
 export function scheduleName(s: Pick<ScheduleItem, 'name' | 'orchestrates'>): string {
-  // Spaces as one, in the same case, as orchestrate.rs `session_title` matches it.
-  const said = (t: string) => t.trim().split(/\s+/).join(' ');
-  const given = s.orchestrates?.project ? `${s.orchestrates.project} orchestrator` : 'Orchestrator';
-  return s.orchestrates && said(s.name) === said(given) ? 'Orchestrator' : s.name;
+  const project = s.orchestrates?.project?.trim();
+  if (project && s.name.trim() === 'Orchestrator') return `${project} orchestrator`;
+  return s.name;
 }
 
 /** When it runs next: on its row in the list (`Next in 2h`, `Looks in 5m`, `Paused`), or at the

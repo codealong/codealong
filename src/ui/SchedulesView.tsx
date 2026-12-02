@@ -192,11 +192,18 @@ export function SchedulesView(props: SchedulesViewProps) {
       </>
     );
     const added = sort === 'added';
+    const displayName = scheduleName(s);
+    const projectScope = s.orchestrates?.project?.trim();
+    const rowLabel = s.orchestrates
+      ? projectScope && displayName.toLowerCase().includes(projectScope.toLowerCase())
+        ? displayName
+        : `${displayName}, for ${projectScope || 'All projects'}`
+      : s.name;
     return (
       <Fragment key={s.id}>
         <Row
           id={scheduleRowId(s.id)}
-          label={s.orchestrates ? `${scheduleName(s)}, for ${s.orchestrates.project ?? 'All projects'}` : s.name}
+          label={rowLabel}
           selected={s.id === selectedId && !selectedSession}
           className={cx('ca-lane', 'is-item', 'ca-schedrow', slim && 'is-slim', (s.paused || done) && 'is-paused', !done && !!s.problem && 'is-problem')}
           onSelect={() => onSelect(s.id)}
@@ -209,7 +216,7 @@ export function SchedulesView(props: SchedulesViewProps) {
           <div className="ca-seg ca-seg-main">
             <div className="ca-lane-line1">
               <SessionEmblem emblem={s.emblem} of={s.id} />
-              <span className="ca-lane-headline ca-schedrow-name">{scheduleName(s)}</span>
+              <span className="ca-lane-headline ca-schedrow-name">{displayName}</span>
               <span className="ca-lane-detail">{s.whenWords}</span>
               {slim && (
                 <>
