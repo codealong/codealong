@@ -572,6 +572,28 @@ mod tests {
     #[test]
     fn publish_releases_board_lock_before_calling_emit() {
         use super::*;
+
+        // `publish` calls `link_origins` (which reads/prunes `origins.json` under the support
+        // folder), so run it in a subprocess with an isolated temporary home.
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-publish-lock-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::publish::tests::publish_releases_board_lock_before_calling_emit", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), std::path::PathBuf::from(own), "never the real home folder");
+
         let (tx, _rx) = channel();
         let slot: Arc<RwLock<Arc<Board>>> = Arc::new(RwLock::new(Arc::default()));
         let check = Arc::clone(&slot);
@@ -587,5 +609,6 @@ mod tests {
         );
         engine.publish();
         assert!(saw_unlocked.load(std::sync::atomic::Ordering::SeqCst), "publish must release the board RwLock before invoking emit");
+        std::fs::write(home().join("ran"), "").unwrap();
     }
 }
