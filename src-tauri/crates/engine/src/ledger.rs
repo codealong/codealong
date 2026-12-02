@@ -1758,9 +1758,17 @@ mod tests {
         let cursor = file_row(&db, &file.to_string_lossy()).unwrap().unwrap();
         assert_eq!((cursor.offset, cursor.size, cursor.state.fast, cursor.state.parent.as_str()), (replacement.len() as u64, replacement.len() as u64, false, ""));
 
-        // Pass 3 (truncation observed before tail_file): shorter replacement resets state too.
-        std::fs::write(&file, format!("fast\nparent oldroot\n{pad}")).unwrap();
+        // Pass 3 (truncation observed before tail_file): first append `fast` and `parent` past
+        // the saved offset so they actually populate cursor state and `parents`, then replace with
+        // a shorter file and assert the pre-check resets both.
+        std::fs::write(&file, format!("{replacement}fast\nparent oldroot\n{pad}")).unwrap();
         read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
+        let cursor = file_row(&db, &file.to_string_lossy()).unwrap().unwrap();
+        assert_eq!((cursor.state.fast, cursor.state.parent.as_str()), (true, "oldroot"));
+        let parent_rows: i64 = db
+            .query_row("SELECT count(*) FROM parents WHERE key = ?1", ["codex:codex:leaf"], |r| r.get(0))
+            .unwrap();
+        assert_eq!(parent_rows, 1);
         let shorter = "call c3 500\n";
         std::fs::write(&file, shorter).unwrap();
         read_file(&db, &a, "codex", &tf, &parse, &no_model).unwrap();
@@ -1768,6 +1776,12 @@ mod tests {
             .query_row("SELECT s.key, c.fast, c.sub FROM calls c JOIN sessions s ON s.id = c.session WHERE c.id = ?1", [row_id("codex", "c3")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .unwrap();
         assert_eq!(c3, ("codex:codex:leaf".into(), 0, 0));
+        let parent_rows: i64 = db
+            .query_row("SELECT count(*) FROM parents WHERE key = ?1", ["codex:codex:leaf"], |r| r.get(0))
+            .unwrap();
+        assert_eq!(parent_rows, 0);
+        let cursor = file_row(&db, &file.to_string_lossy()).unwrap().unwrap();
+        assert_eq!((cursor.offset, cursor.size, cursor.state.fast, cursor.state.parent.as_str()), (shorter.len() as u64, shorter.len() as u64, false, ""));
     }
 
     #[test]
