@@ -749,10 +749,12 @@ pub struct Glance {
     pub mic: bool,
     pub playback: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
     pub apps: Vec<String>,
     /// You're on speakers, as it was heard to be (echo.rs): the microphone hears the others too,
     /// and what of You's repeats Them's is left out of the transcript (`Repeats`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub speakers: bool,
     pub transcript: String,
     pub notes: String,

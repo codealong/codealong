@@ -45,6 +45,7 @@ pub enum State {
 pub struct Found {
     /// What the account would be called: the wrapper or alias that runs it, else its folder's.
     pub name: String,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "crate::model::Harness"))]
     pub harness: String,
     /// The config folder, with `~` for the home folder.
     pub home: String,

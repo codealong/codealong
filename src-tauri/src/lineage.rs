@@ -44,6 +44,7 @@ pub struct Line {
     #[cfg_attr(test, ts(type = "{ x: number; y: number; w: number; h: number }"))]
     pub to: PageRect,
     /// Where the line bows out when the cards are one over the other.
+    #[cfg_attr(test, ts(type = "'left' | 'right'"))]
     pub side: &'static str,
 }
 

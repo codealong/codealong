@@ -170,7 +170,7 @@ function ToolLineView({ item, result, state, compact = false, onOpen }: { item: 
       )}
       {open && !questions && (
         <div className="ca-thread-tooldetail">
-          {item.input && <CodeBlock text={item.input} className="ca-thread-in" run={item.shell && state !== 'asks' ? { folder: item.cwd } : undefined} />}
+          {item.input && <CodeBlock text={item.input} className="ca-thread-in" run={item.shell && state !== 'asks' ? { folder: item.cwd ?? undefined } : undefined} />}
           {output && (
             <CodeBlock text={output} className={cx('ca-thread-out', failed && 'is-failed')}>
               {linked(output)}
@@ -312,7 +312,7 @@ function SaidView({ item, result, asked, now, label, who, head, foot, onPutBack,
       {ran ? (
         <div className="ca-thread-ran">
           {/* As typed in the session's box, led by its `!`. */}
-          <CodeBlock text={`! ${item.input ?? ''}`} className="ca-thread-in" run={item.shell ? { folder: item.cwd, session: true } : undefined} />
+          <CodeBlock text={`! ${item.input ?? ''}`} className="ca-thread-in" run={item.shell ? { folder: item.cwd ?? undefined, session: true } : undefined} />
           {result?.output && (
             <CodeBlock text={result.output} className="ca-thread-out">
               {linked(result.output)}

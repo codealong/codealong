@@ -156,7 +156,7 @@ export function Waiting({ session: s, onGrow }: { session: Session; onGrow: () =
           ) : command ? (
             <>
               <span className="ca-working-word is-lead">Waiting on</span>
-              <code className="ca-ic" title={s.background}>
+              <code className="ca-ic" title={s.background ?? undefined}>
                 {command}
               </code>
             </>

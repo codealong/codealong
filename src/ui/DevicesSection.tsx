@@ -263,8 +263,8 @@ function DeviceCard({ dev, now, busy, onColor, onUnlink }: { dev: DeviceView; no
         <button
           type="button"
           className="ca-devcolor"
-          title={`${COLOR_WORD[dev.color]}: the color of ${dev.name}'s badge. Click to change it.`}
-          aria-label={`${dev.name}'s color, ${COLOR_WORD[dev.color]}`}
+          title={`${COLOR_WORD[dev.color as LabelColor]}: the color of ${dev.name}'s badge. Click to change it.`}
+          aria-label={`${dev.name}'s color, ${COLOR_WORD[dev.color as LabelColor]}`}
           onClick={(e) => void showContextMenu(LABEL_COLORS.map((c: LabelColor) => ({ label: COLOR_WORD[c], checked: dev.color === c, run: () => onColor(c) })), below(e.currentTarget))}
         >
           <i className={`ca-labeldot is-${dev.color}`} aria-hidden="true" />

@@ -15,7 +15,7 @@
 // Only tests import this file. Nothing the app's pages load reaches it, so it isn't in the bundle.
 
 import { afterEach, beforeAll } from 'vitest';
-import type { CommandName } from './generated/commands';
+import type { CommandName } from '../wire/commands';
 
 /** A known Tauri command name (with plugin / ad-hoc strings still accepted). */
 export type TestedCommand = CommandName | (string & {});

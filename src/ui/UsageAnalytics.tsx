@@ -236,7 +236,7 @@ function PartTable({ analytics, by, lanes, sessions, onShowSession }: Props & { 
         {rows.map((r) => (
           <tr key={r.key}>
             <th scope="row">
-              <span className="ca-usage-name">{by === 'session' ? <SessionName id={r.key} title={r.title} sessions={sessions} onShow={onShowSession} /> : <span>{r.key || 'Unknown'}</span>}</span>
+              <span className="ca-usage-name">{by === 'session' ? <SessionName id={r.key} title={r.title ?? undefined} sessions={sessions} onShow={onShowSession} /> : <span>{r.key || 'Unknown'}</span>}</span>
               {by === 'session' && <span className="ca-usage-note">{[r.account, r.folder && r.folder.split('/').pop(), r.began && r.began !== 'you' && BEGAN.find((b) => b.id === r.began)?.label].filter(Boolean).join(' · ')}</span>}
             </th>
             <td className="is-num" title={`${count(cameIn(r))} turns in all`}>

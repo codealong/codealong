@@ -5,7 +5,7 @@
 import { invoke as tauriInvoke, type InvokeArgs, type InvokeOptions } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import type { AppCommandName, AppCommands, AppEventName, AppEvents, ServerCommandName, ServerCommands } from '../testing/generated/commands';
+import type { AppCommandName, AppCommands, AppEventName, AppEvents, ServerCommandName, ServerCommands } from '../wire/commands';
 import type { FieldOk } from '../testing/wireCompat';
 import type { Notice, PointerProbe } from '../types';
 import { pageZoom } from '../zoom';
@@ -20,7 +20,7 @@ type ServerArgs<K extends ServerCommandName> = [ServerCommands[K]['args']] exten
 type WireResult<K extends ServerCommandName, R> = FieldOk<ServerCommands[K]['result'], R> extends true ? R : { readonly __wireMismatch: FieldOk<ServerCommands[K]['result'], R> };
 
 /** Calls a server command from `calls.rs` (`calls!`), checking its name, arguments, and return
- *  shape against the manifest generated in `src/testing/generated/commands.ts`. */
+ *  shape against the manifest generated in `src/wire/commands.ts`. */
 export function serverCall<K extends ServerCommandName, R = ServerCommands[K]['result']>(cmd: K, ...args: ServerArgs<K>): Promise<R | WireResult<K, R>> {
   return tauriInvoke<R>(cmd, args[0] as InvokeArgs | undefined);
 }

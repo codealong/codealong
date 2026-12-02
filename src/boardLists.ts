@@ -310,7 +310,7 @@ export function prFacetOptions(rows: PrRowItem[], f: Facets, shown: (r: PrRowIte
       open.filter((r) => prInFacets(r, { ...f, prLabels: [] })),
       (r) => (r.pr.labels ?? []).map((l) => l.name),
       f.prLabels,
-      (name) => ({ label: name, color: labels.get(name)?.color, title: labels.get(name)?.description }),
+      (name) => ({ label: name, color: labels.get(name)?.color, title: labels.get(name)?.description ?? undefined }),
     ),
   };
 }
@@ -471,7 +471,7 @@ export interface HelperCount {
 
 /** Each session's helpers (`Session.helper`), by the session's key: the ones not archived. */
 export function helperCounts(items: SessionItem[]): Map<string, HelperCount> {
-  return countsBy(items, (s) => s.helper?.parent);
+  return countsBy(items, (s) => s.helper?.parent ?? undefined);
 }
 
 /** The sessions `items` holds under each session's key, by `parentOf`, the archived ones left
@@ -494,7 +494,7 @@ function countsBy(items: SessionItem[], parentOf: (s: Session) => string | undef
           key: s.key,
           title: s.title,
           status: s.status,
-          background: s.background,
+          background: s.background ?? undefined,
           since: s.statusSince ?? s.lastActivity,
           review: s.helper?.pr ? `#${s.helper.pr.split('#')[1]}` : null,
           excerpt: s.excerpt,

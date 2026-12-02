@@ -69,8 +69,10 @@ pub struct Talk {
     /// `listening` while the key is down; then `settling` until the last words are in; then one
     /// of `typed` (it went to a window's caret or a session's box), `sent`, `asked` (the quick
     /// panel has it), `nothing` (nothing was said) or `failed`.
+    #[cfg_attr(test, ts(type = "'listening' | 'settling' | 'typed' | 'sent' | 'asked' | 'started' | 'nothing' | 'failed'"))]
     pub phase: &'static str,
     /// `looking` or `orchestrator`.
+    #[cfg_attr(test, ts(type = "'looking' | 'orchestrator'"))]
     pub to: &'static str,
     /// The session it's for, by title, where one is known.
     #[serde(skip_serializing_if = "Option::is_none")]

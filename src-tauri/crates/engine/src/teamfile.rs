@@ -54,6 +54,7 @@ pub struct TeamCfg {
     pub nudge_about: Option<NudgeAbout>,
     /// Its PRs waiting on your review go ahead of the sessions that need you, for everyone
     /// (`[pull_requests] reviews_first`).
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub reviews_first: Option<bool>,
     /// What the team suggests each person turns on, for them to take or not.
     pub suggests: RepoCfg,
@@ -336,6 +337,7 @@ pub struct TeamFile {
     /// What it sets; none when it goes unused (`error`).
     pub settings: Option<TeamCfg>,
     /// Why it goes unused.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub error: Option<String>,
     /// Keys it has that this Codealong passed over.
     pub skipped: Vec<String>,

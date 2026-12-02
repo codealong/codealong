@@ -33,6 +33,7 @@ pub struct PrReview {
     pub mine: bool,
     /// Written by a GitHub App bot (`__typename == "Bot"` or `[bot]` login).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub bot: bool,
 }
 
@@ -47,6 +48,7 @@ pub struct PrComment {
     pub author: String,
     /// Written by a GitHub App bot (`__typename == "Bot"` or `[bot]` login).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub bot: bool,
     /// As written, in Markdown.
     pub body: String,
@@ -57,13 +59,17 @@ pub struct PrComment {
     /// A thread on the code: its line in the file's new version, or the old one's when `before`,
     /// none for one on the whole file or one the PR's changes since moved (`outdated`). The
     /// windows show the lines around it from the PR's diff.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub line: Option<u64>,
     /// A thread on the code on the file as it was before the PR (`diffSide: LEFT`): on a line it
     /// removes, or one beside them, numbered as the file was.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub before: bool,
     /// A thread on the code whose line the PR's changes since moved or changed.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub outdated: bool,
     /// A thread on the code: how many replies follow its first comment.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u64>", optional))]
     pub replies: u64,
     /// A thread on the code that's been resolved.
     pub resolved: bool,
@@ -98,6 +104,7 @@ pub struct PrFile {
     /// Its path before the PR renamed it, for the side of its diff before (prdiff.rs). Only this
     /// Mac's windows open it, so devices aren't sent it.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub previous: Option<String>,
 }
 

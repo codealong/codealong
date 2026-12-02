@@ -41,10 +41,13 @@ pub struct Look {
     /// It's there; adding one that isn't makes it.
     pub exists: bool,
     /// Why it can't be added, when it can't.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub refused: Option<String>,
     /// The worktree on the board it is or is in: that one is started in, and nothing is added.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub lane: Option<String>,
     /// The project config.toml lists it in already, where adding it leaves it.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub project: Option<String>,
     /// The folders in the one typed (in its parent, while a name is typed after the last `/`)
     /// whose names start with that name, as `shown` writes them.

@@ -25,7 +25,7 @@ pub struct Ctx {
     pub reviews: Arc<Mutex<autoreview::Reviewer>>,
 }
 
-/// Metadata for one `calls!` handler, for generating `src/testing/generated/commands.ts`.
+/// Metadata for one `calls!` handler, for generating `src/wire/commands.ts`.
 #[cfg(feature = "ts-bindings")]
 pub struct CallMeta {
     pub name: &'static str,

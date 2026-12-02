@@ -8,7 +8,7 @@ import { type Field, mineOf, offerWords, pullRequestsFor, PULL_REQUESTS_OFF, rep
 import { groupReviewWords, reviewsRunIn } from '../../review';
 import { errorText } from '../../report';
 import { withLists } from '../../start';
-import type { AgentMove, Lane, NudgeAbout, OwnReviewsCfg, Profile, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, ReviewStart, ReviewSubmit, RoutingGroup, SessionsCfg, StartAccount, TeamCfg, TeamFile, Usage, Verdict, WhenLimited } from '../../types';
+import type { AgentMove, Lane, NudgeAbout, OwnReviewsCfg, Profile, PullRequestsCfg, RepoCfg, ReviewPost, ReviewsCfg, ReviewStart, ReviewSubmit, RoutingGroup, SessionsCfg, StartAccount, TeamCfg, TeamFile, Usage, Verdict } from '../../types';
 import { AgentPromptBox } from '../AgentPromptBox';
 import { Button, CheckBox, cx, Icon, Seg } from '../primitives';
 import { ProfileSelect } from '../ProfileSelect';
@@ -23,11 +23,11 @@ import { AGENT_MOVE, hibernateOptions, WHEN_LIMITED, type PaneProps } from './sh
  *  primary session that stopped before its PR had news for it; and `hibernate_after`, about one
  *  left idle a long while. */
 function LimitsField({ cfg, disabled, onSave }: PaneProps) {
-  const limits = { when_hit: 'suggest' as WhenLimited, continue_when_lifted: true, ...cfg.limits };
+  const limits = cfg.limits;
   const value = limits.when_hit;
   const lifted = limits.continue_when_lifted ?? true;
   const agents = MOVES_ACCOUNTS.map((h) => HARNESS_WORD[h]).join(', ');
-  const sessions: SessionsCfg = { block_flagged_sessions: true, continue_after_network_error: true, continue_after_sign_in: true, continue_after_restart: true, resume_for_sessions_it_started: true, resume_for_any_session: true, resume_for_pr_news: true, ...cfg.sessions };
+  const sessions: SessionsCfg = cfg.sessions;
   const continues = sessions.continue_after_network_error;
   const signsIn = sessions.continue_after_sign_in ?? true;
   const restarts = sessions.continue_after_restart ?? true;

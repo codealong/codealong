@@ -1,6 +1,6 @@
 // Accounts, setup, config, updates, zoom, decision models, analytics, theme, and browser helpers.
 
-import type { ServerCommands } from '../testing/generated/commands';
+import type { ServerCommands } from '../wire/commands';
 import type { AccountCfg, AccountInfo, AgentsStatus, Analytics, AtLogin, ChromeProfile, Config, ConfigView, ExperimentReport, FolderLook, FoundAccount, JevReport, ResetUsed, SessionSpent, SetupView, StartPlace, Theme, TokenReport, Training, UpdateView } from '../types';
 import type { ZoomStep } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
@@ -98,7 +98,7 @@ export async function getConfig(): Promise<ConfigView> {
 /** Saves every setting, in place in config.toml. */
 export async function saveConfig(config: Config): Promise<void> {
   if (!inTauri) throw new Error('Saving settings needs the app.');
-  // `Config` and its sub-structs are structurally verified by src/testing/modelFields.ts;
+  // `Config` and its sub-structs are generated directly from Rust in src/wire/types.ts;
   // Rust's `#[serde(default)]` fills in optional fields omitted by older UI snapshots.
   await serverCall('save_config', { config: config as unknown as ServerCommands['save_config']['args']['config'] });
 }

@@ -58,15 +58,18 @@ pub struct AppNames {
     /// The editors installed here, in menu order: the Open in menus list the ones besides
     /// `editor_id`, and a folder opens in one with the target `l|editor|<id>`.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<crate::config_types::Profile>>", optional))]
     pub editors: Vec<crate::config_types::Profile>,
     /// The editor a PR's changed file opens in as a diff (editors.rs `diff_editor`): yours when it
     /// can, else the first installed that can; none when none can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_editor: Option<crate::config_types::Profile>,
     /// `[apps] new_terminal`: where a terminal Codealong opens goes.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config_types::NewTerminal>", optional))]
     pub new_terminal: crate::config_types::NewTerminal,
     /// `[apps] run_in`: where a session's new terminals and the commands run from it open.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config_types::RunIn>", optional))]
     pub run_in: crate::config_types::RunIn,
 }
 
@@ -76,20 +79,26 @@ pub struct AppNames {
 #[serde(rename_all = "camelCase")]
 pub struct AccountInfo {
     pub name: String,
+    #[cfg_attr(feature = "ts-bindings", ts(as = "codealong_peer::model::Harness"))]
     pub harness: String,
     pub home: String,
     pub command: Option<String>,
     /// Where its sessions start unless you pick another (config.toml's `start`).
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<codealong_peer::api::Place>", optional = nullable))]
     pub start: Option<String>,
     /// config.toml's `acp`, `monthly`, `per_token` and `usage_cap`, named as there: Settings saves the
     /// accounts whole, so it hands back what it was given.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub acp: Option<String>,
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub monthly: Option<f64>,
     #[serde(rename = "per_token")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub per_token: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "usage_cap")]
     pub usage_cap: Option<u8>,
     /// Turned off (config.toml's `disabled`): Codealong starts nothing on it.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub disabled: bool,
     /// config.toml's `chrome_profile`, named as there: the Chrome profile the pages its sessions
     /// make open in.
@@ -131,10 +140,12 @@ pub struct Notice {
     pub text: String,
     /// When what it tells of ends, where that's known: the hour of a rate limit.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub until: Option<i64>,
     /// The PR (`owner/name#number`) whose review didn't start or wasn't posted, which the notice
     /// offers to try again (autoreview.rs `again`).
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub review_again: Option<String>,
     /// The account whose sign-in was turned down, which the notice offers to sign in
     /// (`board::signed_out_notices`).
@@ -183,6 +194,7 @@ pub struct PrItem {
     pub review_requested: bool,
     /// Who asked for it, when GitHub says; often not the author.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub requested_by: Option<String>,
     /// When your review was last asked for, when GitHub says: what the review waits on you since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +210,7 @@ pub struct PrItem {
     pub snoozed_until: Option<i64>,
     /// What wakes the PR's snooze early before `snoozed_until`, when snoozed until an event.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub snoozed_wake: Option<SnoozeWake>,
     /// Its primary session is told of what happens on it (nudges.rs): turned on for this PR, from
     /// its card or menu or by `codealong pr nudge`, or for every PR of yours by `[pull_requests]
@@ -237,9 +250,11 @@ pub struct PrItem {
     /// else the one that pushed to its branch most, the one that opened it winning a tie, else
     /// the one that started first (board.rs `pr_primary`). Only it is nudged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub primary: Option<String>,
     /// Why `primary` is the one it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub primary_by: Option<PrimaryBy>,
     pub head: String,
     pub base: Option<String>,
@@ -259,6 +274,7 @@ pub struct PrItem {
     pub sessions: Vec<PrSession>,
     /// The commit its branch is at, when GitHub says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub head_oid: Option<String>,
     /// Which harness wrote the PR when its head commit or description says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -268,15 +284,19 @@ pub struct PrItem {
     pub labels: Vec<PrLabel>,
     /// Where Codealong's own review of it stands, once it's had one (autoreview.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub auto_review: Option<AutoReview>,
     /// The review you last submitted on it, once you have (github.rs `last_review_of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub last_review: Option<LastReview>,
     /// It's approved only by approvals of an earlier commit (github.rs `stale_approval_of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub stale_approval: Option<StaleApproval>,
     /// Whose move it is, where that says more than its review state (`board::turn_of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub turn: Option<Turn>,
     /// What this machine's automatic reviews of it come to (autoreview.rs `shared_review`), as its
     /// feed tells your other machines (peerfeed.rs), which weigh it as this one does.
@@ -464,10 +484,12 @@ pub struct PrSession {
     pub lane: String,
     /// How often its records show it pushed to the PR's branch before the PR ended.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u32>", optional))]
     pub pushes: u32,
     /// One on another of your machines is the PR's primary session there, which that machine's
     /// nudges tell, and this is why (peerfeed.rs `pr_sessions_for_windows`). This machine's own is
     /// the PR's `primary`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub primary: Option<PrimaryBy>,
 }

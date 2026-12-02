@@ -896,7 +896,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     const at = head || it.at;
     if (it.kind === 'codealong' && !it.withdrawn)
       return (
-        <CodealongCard key={keyOf(it)} item={it} at={at} glance={it.glance} now={now}>
+        <CodealongCard key={keyOf(it)} item={it} at={at} glance={it.glance ?? undefined} now={now}>
           <Said item={shown} result={r.result} now={0} who="Codealong" onMenu={onMenu} />
         </CodealongCard>
       );

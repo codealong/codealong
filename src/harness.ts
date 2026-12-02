@@ -2,7 +2,7 @@
 // opens in when it isn't in the terminal.
 
 import { platform } from './platform';
-import { HARNESS_CAPS, HARNESS_IDS, HARNESS_NAME_MAX } from './testing/generated/harness';
+import { HARNESS_CAPS, HARNESS_IDS, HARNESS_NAME_MAX } from './wire/harness';
 import type { Harness, Session, Usage } from './types';
 
 function mapCaps<T>(pick: (c: (typeof HARNESS_CAPS)[Harness]) => T): Record<Harness, T> {

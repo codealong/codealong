@@ -123,7 +123,7 @@ calls_for() {
     # (wiretypes.rs, board.rs, windowfeed.rs), the tokens (geometry.rs, quick.rs) and Settings
     # (emblems.rs). The rest of src/testing/ is the unit tests' own (their stand-in for the
     # engine, their page), which no engine test reads.
-    src/testing/modelFields.ts | src/testing/generated/* | src/testing/ruleCases.json | src/testing/boardPushes.json | src/styles/tokens.css | src/ui/settings/GeneralPanes.tsx | design/*)
+    src/wire/* | src/testing/ruleCases.json | src/testing/boardPushes.json | src/styles/tokens.css | src/ui/settings/GeneralPanes.tsx | design/*)
       echo engine
       echo ui
       echo checks

@@ -254,7 +254,7 @@ function PeerLabel({ item, sessionKey, at }: { item: TranscriptItem; sessionKey?
  *  conversations list for older messages without an id when more than one could match). */
 function SidePeerLabel({ sessionKey, item, at }: { sessionKey: string; item: TranscriptItem; at: number }) {
   const { open, kept } = useKnownSides(sessionKey);
-  const target = sideForMessage(open, kept, item.fromSide, at);
+  const target = sideForMessage(open, kept, item.fromSide ?? undefined, at);
   if (!target) return <>{peerLabel(item)}</>;
   const name = item.from ? `“${item.from}”` : 'Side conversation';
   const title =

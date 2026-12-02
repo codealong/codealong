@@ -59,16 +59,21 @@ pub struct BarFeed {
     pub loading: bool,
     /// The board's time: a change the bar shows ahead of the engine goes once a feed this new
     /// arrives (src/ahead.ts).
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<i64>", optional))]
     pub generated_at: i64,
     pub theme: Theme,
     /// Whether the floating bar shows what's behind it through macOS's glass (`[appearance] glass`,
     /// glass.rs, `src/glass.ts`). Docked in the notch it stays opaque black.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub glass: bool,
     /// The zoom, in percent: the session or PR the notch shows draws at it (zoom.rs).
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<u32>", optional))]
     pub zoom: u32,
     /// Whether keyboard shortcuts show all the time (`[appearance] show_keys`, src/keysShown.ts).
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub show_keys: bool,
     /// How tool calls appear in conversations (`[appearance] tools`, src/toolDisplay.ts).
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<crate::config::ToolDisplay>", optional))]
     pub tools: crate::config::ToolDisplay,
     /// What the mark's colors say, as on the board, with your other devices' sessions it lists.
     pub logo_status: LogoStatus,
@@ -101,14 +106,17 @@ pub struct BarFeed {
     pub todos: Vec<BarTodo>,
     /// Unassigned todos that wait on you by their due date (`todo_lists`): the most overdue
     /// first. Both lists are the board's (`Board::todo_queue`).
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<BarTodo>>", optional))]
     pub due: Vec<BarTodo>,
     /// What waits on you, in the order the queue goes to it (`[queue] order`, config.rs
     /// `QueueCfg::kinds`): the notch works through its rows and draws its count by it. The
     /// reviews and todos of a kind left out aren't on the feed at all.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
     pub queue_order: Vec<String>,
     /// The other devices whose sessions it lists, by short id: those connected now. One that
     /// wasn't on the feed before has just come back, and what it brings isn't news to sound or
     /// knock for (sounds.rs, src/mark.ts).
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<Vec<String>>", optional))]
     pub devices: Vec<String>,
     /// The sessions that are listening (listen.rs), each with its title: the bar shows that one
     /// is, for as long as it is, and what it last said that wasn't nothing (`Glance::cue`).
@@ -154,8 +162,10 @@ pub struct BarItem {
     pub status: Status,
     /// Working only in that it waits on a command left running in the background
     /// (`Session::waits_in_background`): its pill draws a clock, not a spinner.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub waiting: bool,
     /// Needs you only because its last reply asks you something: marking it seen settles it.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub asks: bool,
     /// Its last turn was cut off (`Session::cut_off`): marking it seen settles it too.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,6 +216,7 @@ pub struct BarItem {
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub finished: bool,
     /// Its turn is running and Codealong can stop it: its menu offers Stop.
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub stoppable: bool,
     /// Its emblem (`Session::emblem`), drawn on its pill beside its title.
     #[serde(skip_serializing_if = "Option::is_none")]
