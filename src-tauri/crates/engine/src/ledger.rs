@@ -628,8 +628,8 @@ fn read_file_with(
         return Ok(0);
     }
     let (offset, mut state) = match had {
-        Some(f) if f.offset <= size => (f.offset, f.state),
-        _ => (0, TokenState::default()),
+        Some(f) => (f.offset, f.state),
+        None => (0, TokenState::default()),
     };
     let seed_state = |st: &mut TokenState| {
         st.session = token_file.session.clone();

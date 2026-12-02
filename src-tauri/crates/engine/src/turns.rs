@@ -287,8 +287,8 @@ fn read_file_capped(
         return Ok(ReadFile::default());
     }
     let (offset, mut state) = match had {
-        Some(f) if f.offset <= size => (f.offset, serde_json::from_str::<State>(&f.state).unwrap_or_default()),
-        _ => (0, State::default()),
+        Some(f) => (f.offset, serde_json::from_str::<State>(&f.state).unwrap_or_default()),
+        None => (0, State::default()),
     };
     state.session = session.to_string();
     let mut rows = Vec::new();
@@ -1018,32 +1018,46 @@ mod tests {
         let saved: State = serde_json::from_str(&ledger::cursor_get(&db, ledger::CURSOR_TURNS, &key).unwrap().unwrap().state).unwrap();
         assert!(saved.n > 0 && !saved.said.is_empty() && saved.stopped);
 
-        // Pass 2: rewrite the file shorter so read_file rewinds from byte 0 with fresh State.
+        // Pass 2: rewrite the file shorter so `read_file` feeds the saved offset into `tail_file`
+        // and resets state through its production `TailEvent::Reset` arm (no bogus `#1` row added).
         std::fs::write(&path, "you:fresh\n").unwrap();
         read_file(&db, &a, "claude", &path, "claude:claude:r1", &step, now, &mut dirty).unwrap();
         let rewound: State = serde_json::from_str(&ledger::cursor_get(&db, ledger::CURSOR_TURNS, &key).unwrap().unwrap().state).unwrap();
         assert_eq!(rewound.n, 1);
         assert!(rewound.said.is_empty() && !rewound.stopped);
+        let r1_ids: Vec<i64> = db
+            .prepare("SELECT t.id FROM turns t JOIN sessions s ON s.id = t.session WHERE s.key = 'claude:claude:r1' ORDER BY t.seq")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .flatten()
+            .collect();
+        assert_eq!(r1_ids, vec![ledger::row_id("claude", "claude:claude:r1#0")]);
 
-        // Also prove the mid-read truncation path (`tail_file` seeing start_offset > len
-        // on the open descriptor) resets non-default State before pushing any rewound row.
-        let mut stale = State { session: "claude:claude:r2".into(), n: 7, said: "stale reply".into(), stopped: true, ..State::default() };
-        let mut rows = Vec::new();
-        let file = std::fs::File::open(&path).unwrap();
-        let tailed = crate::tailer::tail_file(file, 999, crate::tailer::MAX_LINE_BYTES, |ev| match ev {
-            crate::tailer::TailEvent::Reset => {
-                stale = State { session: "claude:claude:r2".into(), ..State::default() };
-                rows.clear();
-            }
-            crate::tailer::TailEvent::Line(line) => push_row(&mut rows, line, &mut stale, &step),
-        })
-        .unwrap();
-        assert!(tailed.reset);
-        assert_eq!(rows.len(), 1);
-        assert!(rows[0].first, "rewound first prompt must have first=true");
-        assert!(rows[0].before.is_empty(), "rewound first prompt must not carry stale said");
-        assert!(!rows[0].after_stop, "rewound first prompt must not carry stale stopped");
-        assert_eq!(rows[0].came.id, "claude:claude:r2#0");
+        // Pass 3: a file whose first read saved non-empty `said` + `stopped = true` with no turn
+        // row yet, then shrinks to a single prompt — proves the production `TailEvent::Reset` arm
+        // clears stale `before`/`after_stop` and writes `#0` into SQLite.
+        let path2 = dir.join("s2.jsonl");
+        std::fs::write(&path2, "agent:stale reply before truncation\nstop\nagent:extra padding so pass 2 shrinks\n").unwrap();
+        read_file(&db, &a, "claude", &path2, "claude:claude:r2", &step, now, &mut dirty).unwrap();
+        let key2 = path2.to_string_lossy().to_string();
+        let saved2: State = serde_json::from_str(&ledger::cursor_get(&db, ledger::CURSOR_TURNS, &key2).unwrap().unwrap().state).unwrap();
+        assert!(!saved2.said.is_empty() && saved2.stopped);
+
+        std::fs::write(&path2, "you:fresh\n").unwrap();
+        read_file(&db, &a, "claude", &path2, "claude:claude:r2", &step, now, &mut dirty).unwrap();
+        let row: (i64, String, Option<String>, i64, Option<String>) = db
+            .query_row(
+                "SELECT t.id, t.opening, t.before, t.after_stop, t.stance FROM turns t JOIN sessions s ON s.id = t.session WHERE s.key = 'claude:claude:r2'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, ledger::row_id("claude", "claude:claude:r2#0"));
+        assert_eq!(row.1, "fresh");
+        assert_eq!(row.2, None, "rewound first prompt must not carry stale before");
+        assert_eq!(row.3, 0, "rewound first prompt must not carry stale after_stop");
+        assert_eq!(row.4.as_deref(), Some("sets-out"), "rewound first prompt must have first=true");
     }
 
     #[test]
