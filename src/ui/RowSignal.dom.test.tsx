@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { act } from '../testing/dom';
 import * as fx from '../testing/fixtures';
-import type { HelperCount, RunCount, SideCount } from '../boardLists';
+import { schedulesIn, type HelperCount, type RunCount, type SideCount } from '../boardLists';
 import { ALL_PROJECTS } from '../quick';
 import { blankSchedule } from '../schedules';
 import type { ScheduleItem } from '../types';
@@ -424,6 +424,83 @@ describe('PRs, Todo, and Schedules row cleanups', () => {
       }
     } finally {
       openView.unmount();
+    }
+  });
+});
+
+describe('SchedulesView orchestrator display and search parity', () => {
+  it('renders stored orchestrator names directly so searching by the displayed row title always matches', () => {
+    const atlasBare: ScheduleItem = {
+      ...blankSchedule(''),
+      id: 'o-atlas',
+      name: 'Orchestrator',
+      orchestrates: { project: 'Atlas' },
+      whenWords: 'When something in Atlas needs a look',
+      runs: [],
+      asked: 0,
+    };
+    const northwind: ScheduleItem = {
+      ...blankSchedule(''),
+      id: 'o-nw',
+      name: 'Northwind orchestrator',
+      orchestrates: { project: 'Northwind' },
+      whenWords: 'When something in Northwind needs a look',
+      runs: [],
+      asked: 0,
+    };
+    const devops: ScheduleItem = {
+      ...blankSchedule(''),
+      id: 'o-ops',
+      name: 'Devops watch',
+      orchestrates: { project: 'Ops' },
+      whenWords: 'When something in Ops needs a look',
+      runs: [],
+      asked: 0,
+    };
+    const items = [atlasBare, northwind, devops];
+    const view = mount(
+      <SchedulesView
+        listing={{ sections: [{ id: 'active', rows: items }, { id: 'oneOff', rows: [] }, { id: 'finished', rows: [] }], grouped: null }}
+        groupActs={{ onSelect: () => {}, onOpen: () => {}, onOpenTarget: () => {}, onMenu: () => {}, onPrMenu: () => {}, onPrShow: () => {}, onPrOpen: () => {}, onToggle: () => {} }}
+        sort="next"
+        slim
+        harnessItems={[]}
+        now={fx.NOW}
+        selectedId={null}
+        selectedSession={null}
+        sessionTitle={() => null}
+        sessionsOf={() => ({ rows: [], more: 0 })}
+        placed={() => null}
+        allShown={new Set()}
+        showFinished={false}
+        onToggleFinished={() => {}}
+        onToggleAll={() => {}}
+        onSelect={() => {}}
+        onEdit={() => {}}
+        onMenu={() => {}}
+        onSelectSession={() => {}}
+        onOpenSession={() => {}}
+        onSessionMenu={() => {}}
+        onOpenHarness={() => {}}
+        onNew={() => {}}
+      />,
+    );
+    try {
+      const row = (id: string) => view.el.querySelector<HTMLElement>(`#schedule-${id}`);
+      const shown = (id: string) => row(id)?.querySelector('.ca-schedrow-name')?.textContent ?? '';
+      expect(shown('o-atlas')).toBe('Orchestrator');
+      expect(shown('o-nw')).toBe('Northwind orchestrator');
+      expect(shown('o-ops')).toBe('Devops watch');
+      // Accessible labels omit scope only on the exact generated `<Project> orchestrator` title.
+      expect(row('o-atlas')?.getAttribute('aria-label')).toBe('Orchestrator, for Atlas');
+      expect(row('o-nw')?.getAttribute('aria-label')).toBe('Northwind orchestrator');
+      expect(row('o-ops')?.getAttribute('aria-label')).toBe('Devops watch, for Ops');
+      // Searching Schedules by the exact rendered row title finds each orchestrator.
+      expect(schedulesIn(items, [], 'Atlas', shown('o-atlas')).map((x) => x.id)).toEqual(['o-atlas']);
+      expect(schedulesIn(items, [], ALL_PROJECTS, shown('o-nw')).map((x) => x.id)).toEqual(['o-nw']);
+      expect(schedulesIn(items, [], 'Ops', shown('o-ops')).map((x) => x.id)).toEqual(['o-ops']);
+    } finally {
+      view.unmount();
     }
   });
 });
