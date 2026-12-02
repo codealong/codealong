@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ALL_PROJECTS } from './quick';
-import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, newScheduleFolder, nextWords, preferOptions, runsOnce, scheduleBySession, scheduleLane, scheduleLanes, scheduleListing, scheduleName, scheduleOf, scheduleProject, scheduleSections, scheduleSessions, sessionFolder, type ScheduleGrouping, type ScheduleSort } from './schedules';
+import { asksRunsOn, blankSchedule, doesWords, fireCommand, firstSchedule, newScheduleFolder, nextWords, preferOptions, runsOnce, scheduleBySession, scheduleLane, scheduleLanes, scheduleListing, scheduleOf, scheduleProject, scheduleRowLabel, scheduleSections, scheduleSessions, sessionFolder, type ScheduleGrouping, type ScheduleSort } from './schedules';
 import * as fx from './testing/fixtures';
 import type { DevicesView, Schedule, ScheduleItem } from './types';
 
@@ -286,14 +286,16 @@ describe('schedules', () => {
   });
 });
 
-describe('scheduleName', () => {
-  it('keeps a project orchestrator’s project prefix, upgrades bare Orchestrator, and preserves custom names', () => {
-    expect(scheduleName({ name: 'Northwind orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Northwind orchestrator');
-    expect(scheduleName({ name: 'Orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Northwind orchestrator');
-    expect(scheduleName({ name: 'Orchestrator', orchestrates: {} })).toBe('Orchestrator');
-    expect(scheduleName({ name: 'Weekly hygiene' })).toBe('Weekly hygiene');
-    // A name you gave one yourself stays.
-    expect(scheduleName({ name: 'Night watch', orchestrates: { project: 'Northwind' } })).toBe('Night watch');
-    expect(scheduleName({ name: 'Northwind Orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Northwind Orchestrator');
+describe('scheduleRowLabel', () => {
+  it('omits the scope suffix only for the exact generated project orchestrator title', () => {
+    expect(scheduleRowLabel({ name: 'Northwind orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Northwind orchestrator');
+    expect(scheduleRowLabel({ name: 'Northwind Orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Northwind Orchestrator');
+    expect(scheduleRowLabel({ name: 'Orchestrator', orchestrates: {} })).toBe('Orchestrator, for All projects');
+    expect(scheduleRowLabel({ name: 'Orchestrator', orchestrates: { project: 'Northwind' } })).toBe('Orchestrator, for Northwind');
+    expect(scheduleRowLabel({ name: 'Night watch', orchestrates: { project: 'Northwind' } })).toBe('Night watch, for Northwind');
+    // A custom title containing the project name as a substring inside another word still keeps its scope.
+    expect(scheduleRowLabel({ name: 'Devops watch', orchestrates: { project: 'Ops' } })).toBe('Devops watch, for Ops');
+    expect(scheduleRowLabel({ name: 'Daily watch', orchestrates: { project: 'AI' } })).toBe('Daily watch, for AI');
+    expect(scheduleRowLabel({ name: 'Weekly hygiene' })).toBe('Weekly hygiene');
   });
 });

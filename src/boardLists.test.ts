@@ -1389,6 +1389,13 @@ describe('the Schedules view’s list', () => {
   it('narrows to what the find has, by name, when or what it says', () => {
     expect(names(schedulesIn(items, lanes, ALL_PROJECTS, 'gh run'))).toEqual(['Deploys']);
     expect(names(schedulesIn(items, lanes, 'Northwind', 'standup'))).toEqual([]);
+    // Orchestrators keep their stored names authoritative so searching by what's shown always finds them.
+    const orchs = [
+      item('Northwind orchestrator', '', { orchestrates: { project: 'Northwind' }, whenWords: 'When something in Northwind needs a look' }),
+      item('Orchestrator', '', { id: 'o-renamed', orchestrates: { project: 'Atlas' }, whenWords: 'When something in Atlas needs a look' }),
+    ];
+    expect(schedulesIn(orchs, lanes, ALL_PROJECTS, 'Northwind orchestrator').map((x) => x.id)).toEqual(['Northwind orchestrator']);
+    expect(schedulesIn(orchs, lanes, 'Atlas', 'Orchestrator').map((x) => x.id)).toEqual(['o-renamed']);
   });
 
   it('lists the harnesses’ own in the project of the session each wakes, or the folder it starts in', () => {

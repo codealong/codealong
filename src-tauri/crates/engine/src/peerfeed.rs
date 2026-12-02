@@ -498,7 +498,7 @@ pub fn perf_line(to: &str, msg: &FeedMsg) -> String {
     format!("feed to {to}: {kb:.1} KB, {what}: {} lanes, {partial} of them with only their sessions that changed, {sessions} sessions", msg.lanes.len())
 }
 
-fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session) {
+fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session, lane_headline: &mut String) {
     s.key = remote_key(short, &s.key);
     // It came from a session on that device too, and a helper helps one there.
     if let Some(o) = &mut s.origin {
@@ -516,9 +516,14 @@ fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session) {
     if let Some(o) = &s.orchestrator {
         let title = crate::schedules::orchestrate::session_title(&s.title, o.project.as_deref());
         if title != s.title {
-            // Its headline ends with its title (board.rs `session_headline`).
+            // Its headline ends with its title (board.rs `session_headline`), and its lane's
+            // headline may carry that exact session headline too.
             if let Some(lead) = s.headline.strip_suffix(s.title.as_str()) {
-                s.headline = format!("{lead}{title}");
+                let updated = format!("{lead}{title}");
+                if *lane_headline == s.headline {
+                    *lane_headline = updated.clone();
+                }
+                s.headline = updated;
             }
             s.title = title.into_owned();
         }
@@ -530,7 +535,7 @@ fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session) {
 pub fn entry_for_windows(short: &str, tag: &DeviceTag, mut entry: crate::archived::ArchivedEntry) -> crate::archived::ArchivedEntry {
     entry.lane.id = remote_key(short, &entry.lane.id);
     entry.lane.device = Some(tag.clone());
-    rewrite_session_for_windows(short, &mut entry.session);
+    rewrite_session_for_windows(short, &mut entry.session, &mut entry.lane.headline);
     entry
 }
 
@@ -673,7 +678,7 @@ pub fn for_windows(short: &str, tag: &DeviceTag, replica: &Replica) -> Vec<Lane>
             l.id = remote_key(short, &l.id);
             l.device = Some(tag.clone());
             for s in &mut l.sessions {
-                rewrite_session_for_windows(short, s);
+                rewrite_session_for_windows(short, s, &mut l.headline);
             }
             l
         })
@@ -1096,7 +1101,8 @@ mod tests {
         let waits: Vec<Option<i64>> = lanes[0].sessions.iter().map(|s| s.insight.as_ref().and_then(|i| i.waits_until)).collect();
         assert_eq!(waits, [None, Some(9)]);
         // A project orchestrator keeps its project prefix here, and an older Mac's bare
-        // "Orchestrator" gets the project prefix restored on its title and headline.
+        // "Orchestrator" gets the project prefix restored on its title, session headline, and
+        // lane headline when the lane carries that session's headline.
         let mut replica = Replica::default();
         let prefixed = Session {
             title: "Northwind orchestrator".into(),
@@ -1110,10 +1116,17 @@ mod tests {
             orchestrator: Some(crate::model::Orchestrator { schedule: "s-2".into(), project: Some("Atlas".into()), ..Default::default() }),
             ..session("claude:claude:o2", Status::Idle)
         };
-        replica.apply(FeedMsg { rev: 1, full: true, lanes: vec![lane("/a", vec![prefixed, older_stripped])], ..Default::default() });
+        let mut lane_same = lane("/a", vec![older_stripped.clone()]);
+        lane_same.headline = "`claude` · Orchestrator".into();
+        let mut lane_other = lane("/b", vec![prefixed, older_stripped]);
+        lane_other.headline = "`claude` · Another session".into();
+        replica.apply(FeedMsg { rev: 1, full: true, lanes: vec![lane_same, lane_other], ..Default::default() });
         let lanes = for_windows("a1b2c3d4e5", &tag, &replica);
-        assert_eq!((lanes[0].sessions[0].title.as_str(), lanes[0].sessions[0].headline.as_str()), ("Northwind orchestrator", "`claude` · Northwind orchestrator"));
-        assert_eq!((lanes[0].sessions[1].title.as_str(), lanes[0].sessions[1].headline.as_str()), ("Atlas orchestrator", "`claude` · Atlas orchestrator"));
+        assert_eq!(lanes[0].headline, "`claude` · Atlas orchestrator");
+        assert_eq!((lanes[0].sessions[0].title.as_str(), lanes[0].sessions[0].headline.as_str()), ("Atlas orchestrator", "`claude` · Atlas orchestrator"));
+        assert_eq!(lanes[1].headline, "`claude` · Another session");
+        assert_eq!((lanes[1].sessions[0].title.as_str(), lanes[1].sessions[0].headline.as_str()), ("Northwind orchestrator", "`claude` · Northwind orchestrator"));
+        assert_eq!((lanes[1].sessions[1].title.as_str(), lanes[1].sessions[1].headline.as_str()), ("Atlas orchestrator", "`claude` · Atlas orchestrator"));
     }
 
     #[test]

@@ -100,12 +100,6 @@ impl Engine {
         };
         for s in &mut sessions {
             if let Some(o) = by.get(&s.key) {
-                // Keep the schedule's project-prefixed title, and prefix bare "Orchestrator"
-                // sessions from older runs.
-                let title = crate::schedules::orchestrate::session_title(&s.title, o.project.as_deref());
-                if title != s.title {
-                    s.title = title.into_owned();
-                }
                 s.orchestrator = Some(o.clone());
             }
         }
@@ -739,5 +733,29 @@ mod tests {
         );
         assert!(!back.iter().find(|s| s.key == "claude:claude-work:old").unwrap().archived);
         assert!(back.iter().find(|s| s.key == "claude:claude-work2:copy").unwrap().archived);
+    }
+
+    #[test]
+    fn with_orchestrators_preserves_local_session_titles_including_explicit_rename_to_orchestrator() {
+        use super::*;
+        use crate::schedules::{orchestrate, Outcome, RunRecord, Schedule, Track};
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let sched = |id: &str, project: Option<&str>| Schedule { id: id.into(), ..orchestrate::schedule(orchestrate::Orchestrates::of(project), "", None) };
+        e.schedules.schedules = vec![sched("s-nw", Some("Northwind")), sched("s-at", Some("Atlas"))];
+        let track = |thread: &str| Track { thread: Some(thread.into()), runs: vec![RunRecord { at: 10, outcome: Outcome::Started, ..RunRecord::default() }], ..Track::default() };
+        e.schedule_runs.of.insert("s-nw".into(), track("claude:claude:nw"));
+        e.schedule_runs.of.insert("s-at".into(), track("claude:claude:at"));
+
+        let nw = Session { title: "Northwind orchestrator".into(), ..Session::new(Harness::Claude, "claude", "nw") };
+        // Explicitly renamed to bare "Orchestrator" in the harness: local refreshes must keep it.
+        let at_renamed = Session { title: "Orchestrator".into(), ..Session::new(Harness::Claude, "claude", "at") };
+        let out = e.with_orchestrators(vec![nw, at_renamed]);
+
+        let find = |k: &str| out.iter().find(|s| s.key == k).unwrap();
+        assert_eq!(find("claude:claude:nw").title, "Northwind orchestrator");
+        assert_eq!(find("claude:claude:nw").orchestrator.as_ref().and_then(|o| o.project.as_deref()), Some("Northwind"));
+        assert_eq!(find("claude:claude:at").title, "Orchestrator");
+        assert_eq!(find("claude:claude:at").orchestrator.as_ref().and_then(|o| o.project.as_deref()), Some("Atlas"));
     }
 }
