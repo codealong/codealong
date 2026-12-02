@@ -3,8 +3,9 @@
 //! rules are named from here, so the harnesses' readers and the engine call `board::rule`
 //! whichever file it's in:
 //!
-//! - `board/sessions.rs`: a session's status from what its harness recorded, a status ladder
-//!   and a builder for each harness (`claude_session`, `codex_session`…).
+//! - `board/sessions.rs`: neutral session status resolution (`StatusFacts`, `resolve_status`)
+//!   and shared excerpt/title formatting (`finalize_session`); each harness's own builder lives
+//!   in `<harness>/session.rs` so `board` never imports harness modules.
 //! - `board/overlays.rs`: what Codealong lays over that status afterwards (`apply_*`): Jev's
 //!   read of a reply, quiet, helpers and headless runs, side conversations, a mark of unread,
 //!   a snooze, a move to the top.

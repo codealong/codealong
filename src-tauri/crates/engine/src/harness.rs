@@ -15,8 +15,8 @@
 //!
 //! Reading sessions for the board is a `Reader`, one a harness, which the engine keeps and
 //! never looks inside: it holds what the harness's files said at the last read, says which
-//! folders to watch, takes in the files that change, and puts the sessions together with the
-//! `board::*_session` status rules.
+//! folders to watch, takes in the files that change, and builds sessions in `<harness>/session.rs`
+//! using `board::StatusFacts`, `board::resolve_status`, and `board::finalize_session`.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
