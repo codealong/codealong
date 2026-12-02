@@ -1179,7 +1179,7 @@ fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(
     }
     let ag = agent(a)?;
     if !loaded {
-        load(&ag, key, &id, &resume_cwd(&cwd, fallback))?;
+        load(&ag, key, &id, &resume_cwd(&cwd, fallback)?)?;
     }
     let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or_default();
     Ok((ag, id, options))
@@ -1353,7 +1353,7 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
     let Some((id, cwd, loaded, was, turn)) = begun else {
         return Ok("Queued: it goes after the current turn.".into());
     };
-    let ag = match agent(a).and_then(|ag| if loaded { Ok(ag) } else { load(&ag, key, &id, &resume_cwd(&cwd, fallback)).map(|_| ag) }) {
+    let ag = match if loaded { agent(a) } else { resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))) } {
         Ok(ag) => ag,
         Err(e) => {
             abandon(key, &turn, was, &e);
@@ -1369,16 +1369,24 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
 }
 
 /// Folder to resume a hosted session in: its own while on disk, else its lane's (`fallback`).
-fn resume_cwd(cwd: &str, fallback: Option<&Path>) -> String {
-    if !Path::new(cwd).is_dir() { if let Some(d) = fallback.filter(|p| p.is_dir()) { return d.to_string_lossy().into_owned(); } }
-    cwd.to_string()
+/// Only missing (`NotFound`) or non-directory paths fall back; lookup errors surface untouched.
+fn resume_cwd(cwd: &str, fallback: Option<&Path>) -> Result<String> {
+    resume_cwd_with(cwd, fallback, |p| std::fs::metadata(p).map(|m| m.is_dir()))
+}
+
+fn resume_cwd_with(cwd: &str, fallback: Option<&Path>, stat: impl Fn(&Path) -> std::io::Result<bool>) -> Result<String> {
+    match stat(Path::new(cwd)) {
+        Ok(true) => Ok(cwd.to_string()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => bail!("Couldn't read {}: {e}", crate::util::tilde(Path::new(cwd))),
+        _ => Ok(fallback.filter(|p| stat(p).unwrap_or(false)).map_or_else(|| cwd.to_string(), |d| d.to_string_lossy().into_owned())),
+    }
 }
 
 /// Opens a session in the process: resumed where the agent can, else loaded from its history.
 /// Returns the agent's answer, which lists the session's config options.
 fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
     let params = session_params(ag, Path::new(cwd), Some(id));
-    let missing_cwd = |e: anyhow::Error| if !Path::new(cwd).is_dir() && e.to_string().contains("cwd") { anyhow!("Its folder ({}) is gone, so it has nowhere to run.", crate::util::tilde(Path::new(cwd))) } else { e };
+    let missing_cwd = |e: anyhow::Error| if std::fs::metadata(cwd).map_or_else(|err| err.kind() == std::io::ErrorKind::NotFound, |m| !m.is_dir()) && e.to_string().contains("cwd") { anyhow!("Its folder ({}) is gone, so it has nowhere to run.", crate::util::tilde(Path::new(cwd))) } else { e };
     let answer = if ag.can("resume") {
         ag.request("session/resume", params, Some(REQUEST_TIMEOUT)).map_err(missing_cwd)?
     } else if ag.can("load") {
@@ -4027,13 +4035,24 @@ done"#
         let own = dir.join("own");
         let lane = dir.join("lane");
         let gone = dir.join("gone");
+        let file = dir.join("not-a-dir");
         std::fs::create_dir_all(&own).unwrap();
         std::fs::create_dir_all(&lane).unwrap();
+        std::fs::write(&file, "x").unwrap();
 
-        assert_eq!(resume_cwd(&own.to_string_lossy(), Some(&lane)), own.to_string_lossy());
-        assert_eq!(resume_cwd(&gone.to_string_lossy(), Some(&lane)), lane.to_string_lossy());
-        assert_eq!(resume_cwd(&gone.to_string_lossy(), Some(&dir.join("also-gone"))), gone.to_string_lossy());
-        assert_eq!(resume_cwd(&gone.to_string_lossy(), None), gone.to_string_lossy());
+        assert_eq!(resume_cwd(&own.to_string_lossy(), Some(&lane)).unwrap(), own.to_string_lossy());
+        assert_eq!(resume_cwd(&gone.to_string_lossy(), Some(&lane)).unwrap(), lane.to_string_lossy());
+        assert_eq!(resume_cwd(&file.to_string_lossy(), Some(&lane)).unwrap(), lane.to_string_lossy());
+        assert_eq!(resume_cwd(&gone.to_string_lossy(), Some(&dir.join("also-gone"))).unwrap(), gone.to_string_lossy());
+        assert_eq!(resume_cwd(&gone.to_string_lossy(), None).unwrap(), gone.to_string_lossy());
+
+        // Permission or I/O lookup errors surface instead of silently redirecting to the lane.
+        let err = resume_cwd_with(&own.to_string_lossy(), Some(&lane), |p| {
+            if p == own { Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied")) } else { Ok(true) }
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("Couldn't read") && err.contains("permission denied"), "{err}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4043,7 +4062,7 @@ done"#
         init(|_| {});
         let dir = store::test_dir("acp-cwd-fallback");
         let lane = dir.join("repo");
-        let gone = lane.join(".claude/worktrees/vast-puzzling-tower");
+        let gone = lane.join(".claude/worktrees/kestrel-fix");
         std::fs::create_dir_all(&lane).unwrap();
         let hosted_path = dir.join("hosted.json");
         let account = "test-adapter-cwd-fallback";
@@ -4062,7 +4081,6 @@ done"#
         let ag = stand_in(account, &script, &dir);
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
         let cfg: crate::config::Config = serde_json::from_value(json!({ "accounts": [{ "name": account, "harness": "claude", "home": "/h" }] })).unwrap();
-        let a = &cfg.accounts[0];
 
         // Switching mode on an unloaded session whose worktree is gone resumes in the lane folder
         // and persists the updated cwd to hosted.json.
@@ -4070,28 +4088,36 @@ done"#
             key.clone(),
             Hosted { account: account.into(), id: "s1".into(), cwd: gone.to_string_lossy().into_owned(), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
-        let mut s = Session { title: "Quarterly reviews".into(), account: account.into(), harness: Harness::Claude, hosted: true, cwd: gone.to_string_lossy().into_owned(), ..crate::fixtures::session(&key) };
+        let mut s = Session { title: "Fix the build".into(), account: account.into(), harness: Harness::Claude, hosted: true, cwd: gone.to_string_lossy().into_owned(), ..crate::fixtures::session(&key) };
         overlay(&mut s, 0);
         s.modes = vec![crate::model::SessionMode::new(ModeKind::Asks, "Default", "").with_id("default"), crate::model::SessionMode::new(ModeKind::Plan, "Plan", "").with_id("plan")];
         let board = crate::model::Board { lanes: vec![crate::fixtures::lane(&lane.to_string_lossy(), vec![s])], ..Default::default() };
         assert_eq!(crate::send::switch_mode(&board, &cfg, &key, "plan").unwrap().mode, "plan");
 
         let lane_s = lane.to_string_lossy().into_owned();
-        let log = heard(&dir);
-        assert!(log[0].contains(r#""method":"session/resume""#) && log[0].contains(&lane_s) && !log[0].contains("vast-puzzling-tower"), "{log:?}");
+        let resumes = |lines: &[String]| -> Vec<Value> {
+            lines.iter().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["method"] == "session/resume").collect()
+        };
+        let first = resumes(&heard(&dir));
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(first[0]["params"]["cwd"].as_str(), Some(lane_s.as_str()));
         assert_eq!(state().sessions[&key].cwd, lane_s);
         let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
         assert_eq!(saved[0].cwd, lane_s);
 
-        // Sending after unloading again with a missing cwd also falls back to the lane folder.
+        // Sending through send::send after unloading again with a missing cwd also falls back to
+        // the lane folder and updates hosted.json.
         state().sessions.get_mut(&key).unwrap().loaded = false;
         state().sessions.get_mut(&key).unwrap().cwd = gone.to_string_lossy().into_owned();
-        assert_eq!(send(a, &key, "What is left?", Some(&lane)).unwrap(), "Sent.");
+        note_cwd(&key, &gone.to_string_lossy());
+        assert_eq!(crate::send::send(&board, &cfg, &key, "What is left?", crate::send::Sender::You, false).unwrap().message, "Sent.");
         wait_until("turn finished", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
-        let log = heard(&dir);
-        let second_resume = log.iter().filter(|l| l.contains(r#""method":"session/resume""#)).nth(1).expect("second resume");
-        assert!(second_resume.contains(&lane_s) && !second_resume.contains("vast-puzzling-tower"), "{second_resume}");
+        let all = resumes(&heard(&dir));
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert_eq!(all[1]["params"]["cwd"].as_str(), Some(lane_s.as_str()));
         assert_eq!(state().sessions[&key].cwd, lane_s);
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(saved[0].cwd, lane_s);
 
         state().sessions.remove(&key);
         state().agents.remove(account);
