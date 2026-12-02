@@ -190,7 +190,7 @@ struct State {
     /// keeps their harness processes off the board and out of permission hooks.
     oneshot_pids: std::collections::HashSet<u32>,
     /// Copies the server's previous build started that still ran as this one began
-    /// (`side-copies.json`, `init`).
+    /// (`side-copies.json`, `take_over_copies`).
     inherited: Vec<Running>,
     next: u64,
 }
@@ -246,7 +246,6 @@ pub fn init(notify: impl Fn(Side) + Send + Sync + 'static, changed: impl Fn() + 
         return;
     }
     let _ = CHANGED.set(Box::new(changed));
-    state().inherited = still_running(&store::read_or_default::<Vec<Running>>(&copies_path()), crate::procs::proc_start_ms);
     KEEPS.store(true, Ordering::Relaxed);
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(60));
@@ -336,13 +335,19 @@ pub fn runs(pid: u32) -> bool {
 /// input and output closed, still listed among the account's live sessions (2.1.334,
 /// 2026-12-02), and the new build knew nothing of it. So each copy's process is written down as
 /// it starts (`note_running`), by its start time too, which a later process given the same pid
-/// doesn't share, and the next build reads the ones still running (`init`).
+/// doesn't share, and the next build reads the ones still running (`take_over_copies`).
 const COPIES_WHAT: &str = "the processes of the side conversations' copies";
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 struct Running {
     pid: u32,
     started: i64,
+}
+
+/// Takes in the copies the server's previous build started that still run, for `runs`: called by
+/// the server before the engine's first scan (serve.rs `start`), which would list one otherwise.
+pub fn take_over_copies() {
+    state().inherited = still_running(&store::read_or_default::<Vec<Running>>(&copies_path()), crate::procs::proc_start_ms);
 }
 
 fn copies_path() -> PathBuf {
@@ -2005,7 +2010,7 @@ mod tests {
     #[test]
     fn a_copy_the_last_build_started_is_known_until_it_ends() {
         let path = crate::store::test_dir("side-copies").join("side-copies.json");
-        let mut copy = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut copy = std::process::Command::new(crate::procs::posix_tool("sleep")).arg("30").spawn().unwrap();
         let pid = copy.id();
         note_running(&path, pid);
         let inherited = still_running(&store::read_or_default::<Vec<Running>>(&path), crate::procs::proc_start_ms);

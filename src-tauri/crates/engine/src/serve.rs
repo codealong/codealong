@@ -168,6 +168,9 @@ pub fn start() -> Result<Ctx, String> {
         }
         h.terminals
     });
+    // And the side conversations' copies the last build left running, which it hands nothing of:
+    // the first scan would list one as a session (side.rs `runs`).
+    side::take_over_copies();
     // Your other devices (peers.rs). They come before the engine, which publishes to them, and ask
     // it for the board and for answers once it's there.
     let engine_slot: Arc<OnceLock<Handle>> = Default::default();
