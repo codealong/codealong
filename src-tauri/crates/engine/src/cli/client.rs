@@ -276,12 +276,16 @@ impl Client {
     /// (server.rs `Elsewhere`): every key with `@<short>:` in front. None without the server, or
     /// from a server from before it said them.
     pub(super) fn elsewhere(&mut self) -> &[Lane] {
+        #[derive(serde::Deserialize)]
+        struct DevicesLanes {
+            #[serde(default)]
+            lanes: Vec<Lane>,
+        }
         if self.elsewhere.is_none() {
             let lanes = match self.app.is_some() {
-                true => match server::ask(&Request::Elsewhere) {
-                    Some(Ok(v)) => serde_json::from_value(v).unwrap_or_default(),
-                    _ => Vec::new(),
-                },
+                true => call_typed::<DevicesLanes>("devices", serde_json::json!({}))
+                    .map(|v| v.lanes)
+                    .unwrap_or_default(),
                 false => Vec::new(),
             };
             self.elsewhere = Some(lanes);
@@ -321,10 +325,7 @@ impl Client {
     /// every word: the app's index, or one built from the files now.
     pub(super) fn search_text(&mut self, words: &[String]) -> HashMap<String, String> {
         let from_app = match self.app.is_some() {
-            true => match server::ask(&Request::Search { words: words.to_vec() }) {
-                Some(Ok(v)) => serde_json::from_value::<search::Found>(v).ok(),
-                _ => None,
-            },
+            true => call_typed::<search::Found>("search_text", serde_json::json!({ "words": words })).ok(),
             false => None,
         };
         let found = from_app.unwrap_or_else(|| {
