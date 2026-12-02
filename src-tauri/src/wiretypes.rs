@@ -308,7 +308,7 @@ fn generate() -> (String, String) {
     cmd_body.push_str("}\n\nexport type ServerCommandName = keyof ServerCommands;\n\nexport interface AppCommands {\n");
     for cmd in &app_cmds {
         let args = if cmd.raw_bytes {
-            "Uint8Array".to_string()
+            "Uint8Array | ArrayBuffer | number[]".to_string()
         } else if cmd.args.is_empty() {
             "Record<string, never>".to_string()
         } else {
@@ -623,4 +623,25 @@ fn every_emitted_event_is_registered() {
     assert!(missing.is_empty(), "Events emitted or listened to without an entry in wiretypes.rs `app_events`: {missing:?}");
     let stale: Vec<&str> = registered.iter().copied().filter(|e| !found.contains(*e)).collect();
     assert!(stale.is_empty(), "Events registered in wiretypes.rs `app_events` but neither emitted nor listened to: {stale:?}");
+}
+
+#[test]
+fn shared_commands_agree_between_server_and_app_manifests() {
+    let cfg = TsConfig::new().with_large_int("number");
+    struct Noop;
+    impl TypeVisitor for Noop {
+        fn visit<T: TS + 'static + ?Sized>(&mut self) {}
+    }
+    let mut noop = Noop;
+    let server: BTreeMap<&str, crate::calls::CallMeta> = crate::calls::manifest(&cfg, &mut noop).into_iter().map(|c| (c.name, c)).collect();
+    let app = crate::app_commands::manifest(&cfg, &mut noop);
+    let mut shared = Vec::new();
+    for cmd in app {
+        let Some(srv) = server.get(cmd.name) else { continue };
+        shared.push(cmd.name);
+        assert!(!cmd.raw_bytes, "shared command {} cannot use raw_bytes on the app side", cmd.name);
+        assert_eq!(cmd.args, srv.args, "shared command {} args differ between AppCommands and ServerCommands", cmd.name);
+        assert_eq!(cmd.result, srv.result, "shared command {} result differs between AppCommands and ServerCommands", cmd.name);
+    }
+    assert!(!shared.is_empty(), "expected shared commands between ServerCommands and AppCommands");
 }

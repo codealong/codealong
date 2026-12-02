@@ -5,6 +5,7 @@ import type { PrTab } from '../agentReview';
 import type { AgentTask } from '../agentTasks';
 import type { NewSession } from '../newSession';
 import type { Attachment, BarFeed, BarNote, Board, DesktopFeed, DesktopPinned, Lane, LineageFeed, MeetingAhead, PeekOpen, PeekShown, PrAt, Session, ShortcutStatus, Started, StartSpec } from '../types';
+import type { JsonValue } from '../wire/types';
 import { pageZoom } from '../zoom';
 import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent, windowLabel } from './core';
 
@@ -31,7 +32,7 @@ export async function sessionWindow(key: string, keys: boolean): Promise<void> {
  *  window comes forward on it, as `showMain` brings it. */
 export async function sessionPutBack(key: string, reveal: Reveal | null = null): Promise<void> {
   if (!inTauri) return;
-  await appCall('session_put_back', { key, reveal });
+  await appCall('session_put_back', { key, reveal: reveal as unknown as JsonValue | null });
 }
 
 /** The sessions kept in windows of their own. */
@@ -66,7 +67,7 @@ export async function takeOpenedLink(): Promise<string | null> {
 /** Brings the main window forward, showing a session, worktree, PR or todo if given. */
 export async function showMain(reveal: Reveal | null = null): Promise<void> {
   if (!inTauri) return;
-  await appCall('show_main', { reveal });
+  await appCall('show_main', { reveal: reveal as unknown as JsonValue | null });
 }
 
 /** Calls `cb` when the floating bar asks this window to show something. Only events sent to
@@ -496,7 +497,7 @@ export interface QuickOpen {
 /** Opens the quick panel. */
 export async function showQuick(context: QuickOpen = {}): Promise<void> {
   if (!inTauri) return;
-  await appCall('show_quick', { context });
+  await appCall('show_quick', { context: context as unknown as JsonValue });
 }
 
 /** Opens the quick panel on a session Codealong offers to start (agentTasks.ts): its prompt
@@ -542,13 +543,14 @@ export interface WaitingOpen {
 /** Brings up the window that works through what waits on you. */
 export async function showWaiting(context: WaitingOpen = {}): Promise<void> {
   if (!inTauri) return;
-  await appCall('show_waiting', { context });
+  await appCall('show_waiting', { context: context as unknown as JsonValue });
 }
 
 /** What the latest open of the waiting window asked for, for its page as it comes up. */
 export async function waitingAsked(): Promise<WaitingOpen | null> {
   if (!inTauri) return null;
-  return appCall('waiting_asked');
+  const raw = await appCall('waiting_asked');
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as WaitingOpen) : null;
 }
 
 /** Calls `cb` as the waiting window is brought up again, with what for. */

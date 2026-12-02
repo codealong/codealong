@@ -25,7 +25,7 @@ mod bin_check {
 // Headless engine, system helpers, and peer protocol re-exported so desktop shell modules keep
 // referring to `crate::<mod>` cleanly without coupling the engine to Tauri or windowing.
 pub(crate) use codealong_engine::{
-    attachments, barfeed, boards, build_info, calls, chrome, claude, cli, codex, config, ear,
+    api, attachments, barfeed, boards, build_info, calls, chrome, claude, cli, codex, config, ear,
     editors, emblems, engine, geometry, harness, improve_model, install, irohnet, launch, listen,
     model, peerfeed, perf, prdiff, procs, schedules, serve, server, shown, snapshot, sounds, start,
     starting, store, todos, util, views, windowfeed, zoom_scale,
