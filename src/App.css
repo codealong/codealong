@@ -80,6 +80,12 @@
 .is-windows .ca-win--app .ca-win-bar-start {
   padding-left: 0;
 }
+/* In full screen macOS hides them until the pointer reaches the top, so the sidebar's toggle takes
+   their corner, over the middle of the rail's 52px column (its buttons') below. */
+.is-fullscreen .ca-win--app .ca-win-bar-start {
+  padding-left: 0;
+  margin-left: calc((52px - 28px) / 2 - var(--space-4));
+}
 /* The sidebar's toggle, beside the traffic lights as in the Finder. */
 .ca-sidetoggle {
   flex: none;
