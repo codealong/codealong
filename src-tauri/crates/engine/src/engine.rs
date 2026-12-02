@@ -345,7 +345,7 @@ fn starting_board_from(cfg: &Config) -> Board {
     }
 }
 
-pub fn start(emit: impl Fn(&Board) + Send + 'static) -> Handle {
+pub fn start(emit: impl Fn(&Arc<Board>) + Send + 'static) -> Handle {
     let (tx, rx) = channel();
     let board = Arc::new(RwLock::new(Arc::new(starting_board())));
     let archived = Arc::new(RwLock::new(Arc::new(crate::archived::ArchivedIndex::default())));
@@ -434,7 +434,7 @@ pub(crate) use publish::board_hash;
 use watch::is_noise;
 
 struct Engine {
-    emit: Box<dyn Fn(&Board) + Send>,
+    emit: Box<dyn Fn(&Arc<Board>) + Send>,
     tx: Sender<Msg>,
     board: Arc<RwLock<Arc<Board>>>,
     /// On-demand archived session index kept beside the live board (`archived.rs`).
@@ -641,7 +641,7 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(emit: Box<dyn Fn(&Board) + Send>, tx: Sender<Msg>, board: Arc<RwLock<Arc<Board>>>) -> Engine {
+    fn new(emit: Box<dyn Fn(&Arc<Board>) + Send>, tx: Sender<Msg>, board: Arc<RwLock<Arc<Board>>>) -> Engine {
         let git_jobs = spawn_git_workers(tx.clone());
         let reads = RepoReads::new(&tx);
         let back = tx.clone();
@@ -1644,7 +1644,7 @@ mod tests {
         let on = config::render(&Config { devices: crate::config::DevicesCfg { enabled: true, ..Default::default() }, ..off });
         // The scan's first board goes out before the watcher starts: devices are turned on then.
         let edited = AtomicBool::new(false);
-        let emit = move |_: &Board| {
+        let emit = move |_: &Arc<Board>| {
             if !edited.swap(true, Ordering::SeqCst) {
                 std::fs::write(config::config_path(), &on).unwrap();
             }

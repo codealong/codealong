@@ -599,7 +599,7 @@ mod tests {
         let saw_unlocked = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = Arc::clone(&saw_unlocked);
         let mut engine = Engine::new(
-            Box::new(move |b: &Board| {
+            Box::new(move |b: &Arc<Board>| {
                 assert_eq!(b.rev, 1);
                 flag.store(check.try_write().is_ok(), std::sync::atomic::Ordering::SeqCst);
             }),

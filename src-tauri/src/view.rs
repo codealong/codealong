@@ -59,10 +59,21 @@ impl Mirror {
     }
 }
 
+/// How a board update in `Mirror` should be fanned out to Tauri windows (`lib.rs`).
+pub enum BoardOut<'a> {
+    /// Prebuilt `BoardPush` translated directly from a server `board-push` or local-notice delta,
+    /// ready to emit to windows without re-serializing or re-hashing the board.
+    Push(crate::windowfeed::Push),
+    /// Raw server `"board"` JSON (when local notices didn't alter it) for `Feed::push_raw`.
+    Raw(&'a str),
+    /// No prebuilt push available; fall back to `Feed::push`.
+    Full,
+}
+
 /// What the app does with what the server tells it.
 pub struct Hooks {
-    /// A board, once it's in the mirror, with the raw server JSON when local notices didn't alter it.
-    pub board: Box<dyn Fn(&Board, Option<&str>) + Send>,
+    /// A board, once it's in the mirror, with the push or raw server JSON for window fan-out.
+    pub board: Box<dyn Fn(&Board, BoardOut<'_>) + Send>,
     /// Your other devices, as Settings › Devices and the views show them, with their worktrees.
     pub devices: Box<dyn Fn(&[Lane], Value) + Send>,
     /// A session, worktree, PR or todo to show in the main window.
@@ -237,7 +248,8 @@ fn wait_connected(within: Duration) -> bool {
 /// start lock (`one`) is let go once it has, so this app is on the server before any other app
 /// starting decides whether to replace it.
 fn listen(mirror: &Mirror, me: &views::Info, hooks: &Hooks, taken: &mut Taken, one: crate::store::Lock) -> std::io::Result<()> {
-    taken.server_rev = 0;
+    taken.server_rev = None;
+    taken.min_server_rev = None;
     let mut one = Some(one);
     let mut stream = UnixStream::connect(server::path())?;
     stream.set_read_timeout(Some(SILENT))?;
@@ -267,8 +279,17 @@ fn listen(mirror: &Mirror, me: &views::Info, hooks: &Hooks, taken: &mut Taken, o
             }
             _ => {}
         }
-        take(mirror, hooks, taken, &e.event, e.payload);
+        if take(mirror, hooks, taken, &e.event, e.payload) == TakeOutcome::Reconnect {
+            return Err(std::io::Error::other("board stream diverged; reconnecting"));
+        }
     }
+}
+
+/// Whether `listen` should keep reading this subscription or reconnect for a fresh ordered snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TakeOutcome {
+    Continue,
+    Reconnect,
 }
 
 /// What the app keeps of what it took: the count it gives each board (`rev`), the server's own
@@ -277,7 +298,11 @@ fn listen(mirror: &Mirror, me: &views::Info, hooks: &Hooks, taken: &mut Taken, o
 struct Taken {
     rev: u64,
     /// The server's own board revision as last applied, for chaining `board-push` deltas.
-    server_rev: u64,
+    /// `Option<u64>` so a cold-start `starting_board()` full frame at rev 0 is a valid baseline.
+    server_rev: Option<u64>,
+    /// Floor set after an out-of-band `Request::Board` resync so stale frames still queued on this
+    /// connection (`rev <= min_server_rev`) are discarded instead of rolling back or re-resyncing.
+    min_server_rev: Option<u64>,
     notices: Vec<Notice>,
     local: Vec<(String, String)>,
 }
@@ -292,16 +317,17 @@ impl Taken {
 
     /// Puts `board` in the mirror, counted on from the last, and hands it on without holding the
     /// mirror lock across the downstream window fan-out.
-    fn hand_on(&mut self, mirror: &Mirror, hooks: &Hooks, mut board: Board, raw: Option<&str>) {
+    fn hand_on<'a>(&mut self, mirror: &Mirror, hooks: &Hooks, mut board: Board, build_out: impl FnOnce(&Board, u64, u64) -> BoardOut<'a>) {
+        let prev_rev = self.rev;
         self.rev += 1;
         board.rev = self.rev;
         board.notices = self.notices();
-        let raw = raw.filter(|_| self.local.is_empty());
+        let out = build_out(&board, prev_rev, self.rev);
         let shared = Arc::new(board);
         if let Ok(mut held) = mirror.0.write() {
             *held = shared.clone();
         }
-        (hooks.board)(&shared, raw);
+        (hooks.board)(&shared, out);
     }
 }
 
@@ -312,60 +338,123 @@ fn local_problems() -> Vec<(String, String)> {
     found
 }
 
+fn resync_board() -> Result<Board, String> {
+    match server::ask_within(&Request::Board, Duration::from_secs(10)) {
+        Some(Ok(v)) => serde_json::from_value::<Board>(v).map_err(|e| format!("The server's board resync didn't read: {e}")),
+        Some(Err(e)) => Err(format!("The server's board resync failed: {e}")),
+        None => Err("The server didn't answer the board resync.".into()),
+    }
+}
+
 /// What the app does with one event.
-fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload: &RawValue) {
+fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload: &RawValue) -> TakeOutcome {
+    take_with(mirror, hooks, taken, event, payload, resync_board, local_problems)
+}
+
+fn take_with(
+    mirror: &Mirror,
+    hooks: &Hooks,
+    taken: &mut Taken,
+    event: &str,
+    payload: &RawValue,
+    mut resync: impl FnMut() -> Result<Board, String>,
+    mut problems: impl FnMut() -> Vec<(String, String)>,
+) -> TakeOutcome {
     match event {
         // A ping comes every few seconds: one of the app's own files going wrong, or right again,
         // is said then, where an idle server publishes no board to say it with.
         "ping" => {
-            let now = local_problems();
+            let now = problems();
             if now != taken.local {
                 taken.local = now;
-                taken.hand_on(mirror, hooks, (*mirror.board()).clone(), None);
+                let board = (*mirror.board()).clone();
+                taken.hand_on(mirror, hooks, board, |board, prev_rev, rev| {
+                    let push = if prev_rev > 0 {
+                        crate::windowfeed::notices_push(prev_rev, rev, &board.notices)
+                    } else {
+                        crate::windowfeed::full_push(board, rev)
+                    };
+                    push.map(BoardOut::Push).unwrap_or(BoardOut::Full)
+                });
             }
+            TakeOutcome::Continue
         }
         "board" => {
             // A board follows a change to config.toml within moments: the app reads it then too.
             crate::config::follow_file();
             let board: Board = match serde_json::from_str(payload.get()) {
                 Ok(b) => b,
-                Err(e) => return eprintln!("The server's board didn't read: {e}"),
+                Err(e) => {
+                    eprintln!("The server's board didn't read: {e}");
+                    return TakeOutcome::Continue;
+                }
             };
-            taken.server_rev = board.rev;
+            if taken.min_server_rev.is_some_and(|min| board.rev <= min) {
+                return TakeOutcome::Continue;
+            }
+            taken.server_rev = Some(board.rev);
             taken.notices = board.notices.clone();
-            taken.local = local_problems();
-            taken.hand_on(mirror, hooks, board, Some(payload.get()));
+            taken.local = problems();
+            let has_local = !taken.local.is_empty();
+            taken.hand_on(mirror, hooks, board, |_, _, _| {
+                if has_local {
+                    BoardOut::Full
+                } else {
+                    BoardOut::Raw(payload.get())
+                }
+            });
+            TakeOutcome::Continue
         }
         "board-push" => {
             crate::config::follow_file();
-            let prev = if taken.server_rev > 0 {
-                let mut b = (*mirror.board()).clone();
-                // Restore the server's notices before applying a delta so local app notices aren't
-                // baked into `taken.notices` when the push didn't touch `notices`.
-                b.notices = taken.notices.clone();
-                Some(b)
-            } else {
-                None
-            };
-            let applied = crate::windowfeed::apply_push_from(prev.as_ref().map(|b| (b, taken.server_rev)), payload.get());
-            let board = match applied {
-                Ok(Some(b)) => b,
-                Ok(None) => {
-                    // Base revision diverged: read a full board snapshot once to resync.
-                    match server::ask_within(&Request::Board, Duration::from_secs(10)) {
-                        Some(Ok(v)) => match serde_json::from_value::<Board>(v) {
-                            Ok(b) => b,
-                            Err(e) => return eprintln!("The server's board resync didn't read: {e}"),
-                        },
-                        _ => return,
-                    }
+            let incoming_rev = match crate::windowfeed::push_rev(payload.get()) {
+                Ok(rev) => rev,
+                Err(e) => {
+                    eprintln!("The server's board-push didn't read: {e}");
+                    return TakeOutcome::Reconnect;
                 }
-                Err(e) => return eprintln!("The server's board-push didn't read: {e}"),
             };
-            taken.server_rev = board.rev;
+            if taken.min_server_rev.is_some_and(|min| incoming_rev <= min) {
+                return TakeOutcome::Continue;
+            }
+            // Borrow the mirror's `Arc<Board>` directly without cloning it; server-only notices
+            // are supplied out-of-band so local app notices never leak into `taken.notices`.
+            let current = mirror.board();
+            let applied = crate::windowfeed::apply_push_with_notices(
+                taken.server_rev.map(|rev| (&*current, rev)),
+                Some(&taken.notices),
+                payload.get(),
+            );
+            let (board, resynced) = match applied {
+                Ok(Some(b)) => (b, false),
+                Ok(None) => match resync() {
+                    Ok(b) => (b, true),
+                    Err(e) => {
+                        eprintln!("{e}; reconnecting.");
+                        return TakeOutcome::Reconnect;
+                    }
+                },
+                Err(e) => {
+                    eprintln!("The server's board-push didn't read: {e}; reconnecting.");
+                    return TakeOutcome::Reconnect;
+                }
+            };
+            taken.server_rev = Some(board.rev);
+            if resynced {
+                taken.min_server_rev = Some(board.rev);
+            }
             taken.notices = board.notices.clone();
-            taken.local = local_problems();
-            taken.hand_on(mirror, hooks, board, None);
+            taken.local = problems();
+            let has_local = !taken.local.is_empty();
+            taken.hand_on(mirror, hooks, board, |board, prev_rev, rev| {
+                let push = if resynced {
+                    crate::windowfeed::full_push(board, rev)
+                } else {
+                    crate::windowfeed::translate_push(payload.get(), board, prev_rev, rev, &current.notices, has_local)
+                };
+                push.map(BoardOut::Push).unwrap_or(BoardOut::Full)
+            });
+            TakeOutcome::Continue
         }
         "devices" => {
             #[derive(Deserialize, Default)]
@@ -377,11 +466,13 @@ fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload:
             if let Ok(view) = serde_json::from_str(payload.get()) {
                 (hooks.devices)(&lanes.lanes, view);
             }
+            TakeOutcome::Continue
         }
         "show" => {
             if let Ok(reveal) = serde_json::from_str(payload.get()) {
                 (hooks.show)(reveal);
             }
+            TakeOutcome::Continue
         }
         "ask" => {
             #[derive(Deserialize)]
@@ -390,7 +481,7 @@ fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload:
                 ask: String,
                 payload: Value,
             }
-            let Ok(a) = serde_json::from_str::<Ask>(payload.get()) else { return };
+            let Ok(a) = serde_json::from_str::<Ask>(payload.get()) else { return TakeOutcome::Continue };
             let answer = hooks.ask.clone();
             std::thread::spawn(move || {
                 let got = answer(&a.ask, a.payload);
@@ -400,12 +491,17 @@ fn take(mirror: &Mirror, hooks: &Hooks, taken: &mut Taken, event: &str, payload:
                 };
                 let _ = server::ask_within(&Request::ViewAnswer { id: a.id, result, error }, Duration::from_secs(10));
             });
+            TakeOutcome::Continue
         }
-        "quit" => (hooks.quit)(),
+        "quit" => {
+            (hooks.quit)();
+            TakeOutcome::Continue
+        }
         other => {
             if let Ok(v) = serde_json::from_str(payload.get()) {
                 (hooks.event)(other, v);
             }
+            TakeOutcome::Continue
         }
     }
 }
@@ -518,7 +614,7 @@ mod tests {
     #[test]
     fn the_apps_own_problems_go_beside_the_servers_notices() {
         let server = crate::engine::store_notice("todos.json", "todos.json doesn't read.");
-        let taken = Taken { rev: 0, server_rev: 0, notices: vec![server.clone()], local: vec![("desktop.json".into(), "Couldn't write desktop.json.".into()), ("todos.json".into(), "here too".into())] };
+        let taken = Taken { rev: 0, server_rev: None, min_server_rev: None, notices: vec![server.clone()], local: vec![("desktop.json".into(), "Couldn't write desktop.json.".into()), ("todos.json".into(), "here too".into())] };
         let keys: Vec<String> = taken.notices().into_iter().map(|n| n.key).collect();
         assert_eq!(keys, ["todos.json", "desktop.json"]);
     }
@@ -530,5 +626,175 @@ mod tests {
         let b = m.board();
         assert!(a.loading && a.rev == 0);
         assert!(Arc::ptr_eq(&a, &b), "Mirror::board() returns a shared Arc without deep-cloning");
+    }
+
+    #[test]
+    fn cold_start_rev_zero_full_frame_chains_with_rev_one_delta() {
+        let pushes: Arc<Mutex<Vec<(bool, String)>>> = Arc::default();
+        let log = Arc::clone(&pushes);
+        let h = Hooks {
+            board: Box::new(move |_, out| match out {
+                BoardOut::Push(p) => log.lock().unwrap().push((p.whole, p.json.get().to_string())),
+                BoardOut::Raw(_) | BoardOut::Full => panic!("expected prebuilt BoardOut::Push"),
+            }),
+            devices: Box::new(|_, _| {}),
+            show: Box::new(|_| {}),
+            ask: Arc::new(|_, _| Ok(Value::Null)),
+            event: Box::new(|_, _| {}),
+            quit: Box::new(|| {}),
+            connected: Box::new(|_| {}),
+        };
+        let (mirror, mut taken) = (Mirror::new(), Taken::default());
+        let mut server_feed = crate::windowfeed::Feed::default();
+        let b0 = Board { rev: 0, loading: true, generated_at: 100, ..Default::default() };
+        let b1 = Board { rev: 1, loading: false, generated_at: 200, ..Default::default() };
+        let p0 = server_feed.push(&b0).unwrap();
+        let p1 = server_feed.push(&b1).unwrap();
+        assert!(p0.whole && !p1.whole);
+
+        let no_resync = || -> Result<Board, String> { panic!("rev-0 baseline should not trigger resync") };
+        let no_problems = Vec::new;
+        assert_eq!(take_with(&mirror, &h, &mut taken, "board-push", &raw(p0.json.get()), no_resync, no_problems), TakeOutcome::Continue);
+        assert_eq!(taken.server_rev, Some(0));
+        assert_eq!(take_with(&mirror, &h, &mut taken, "board-push", &raw(p1.json.get()), no_resync, no_problems), TakeOutcome::Continue);
+        assert_eq!(taken.server_rev, Some(1));
+
+        let sent = pushes.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].0 && !sent[1].0, "second frame stays a delta");
+        let w0 = crate::windowfeed::apply_push(None, &sent[0].1).unwrap().unwrap();
+        let w1 = crate::windowfeed::apply_push(Some(&w0), &sent[1].1).unwrap().unwrap();
+        assert_eq!((w1.rev, w1.loading, w1.generated_at), (2, false, 200));
+        assert_eq!(serde_json::to_value(&w1).unwrap(), serde_json::to_value(&*mirror.board()).unwrap());
+    }
+
+    #[test]
+    fn resync_discards_queued_older_full_and_delta_frames_and_reconnects_on_failure() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let (mirror, h, mut taken) = (Mirror::new(), hooks(heard.clone()), Taken::default());
+        let mut feed = crate::windowfeed::Feed::default();
+        let b1 = Board { rev: 1, loading: false, generated_at: 1_000, ..Default::default() };
+        let p1 = feed.push(&b1).unwrap();
+        let no_problems = Vec::new;
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(p1.json.get()), || panic!("unexpected resync"), no_problems),
+            TakeOutcome::Continue
+        );
+        assert_eq!((mirror.board().rev, mirror.board().generated_at), (1, 1_000));
+
+        // Diverged delta (base: 9, rev: 10) triggers resync returning rev 12.
+        let mut resync_calls = 0usize;
+        let b12 = Board { rev: 12, loading: false, generated_at: 12_000, ..Default::default() };
+        let resync_ok = || -> Result<Board, String> {
+            resync_calls += 1;
+            Ok(b12.clone())
+        };
+        let diverged = r#"{"rev":10,"base":9,"fields":{"generatedAt":10000}}"#;
+        assert_eq!(take_with(&mirror, &h, &mut taken, "board-push", &raw(diverged), resync_ok, no_problems), TakeOutcome::Continue);
+        assert_eq!(resync_calls, 1);
+        assert_eq!((mirror.board().rev, mirror.board().generated_at, taken.server_rev), (2, 12_000, Some(12)));
+
+        // Queued older FULL frame (rev 10) and older delta (rev 11) must be discarded without rollback or extra resync.
+        let b10 = Board { rev: 10, loading: true, generated_at: 10_000, ..Default::default() };
+        let queued_full = format!(r#"{{"rev":10,"full":{}}}"#, serde_json::to_string(&b10).unwrap());
+        let queued_delta = r#"{"rev":11,"base":10,"fields":{"generatedAt":11000}}"#;
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(&queued_full), || panic!("stale full must not resync"), no_problems),
+            TakeOutcome::Continue
+        );
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(queued_delta), || panic!("stale delta must not resync"), no_problems),
+            TakeOutcome::Continue
+        );
+        assert_eq!((mirror.board().rev, mirror.board().generated_at, mirror.board().loading), (2, 12_000, false));
+
+        // A newer delta chained onto rev 12 applies cleanly.
+        let delta13 = r#"{"rev":13,"base":12,"fields":{"generatedAt":13000}}"#;
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(delta13), || panic!("rev 13 should chain"), no_problems),
+            TakeOutcome::Continue
+        );
+        assert_eq!((mirror.board().rev, mirror.board().generated_at, taken.server_rev), (3, 13_000, Some(13)));
+
+        // A failed resync requests reconnection instead of leaving the mirror stale.
+        let diverged_again = r#"{"rev":20,"base":19,"fields":{"generatedAt":20000}}"#;
+        assert_eq!(
+            take_with(&mirror, &h, &mut taken, "board-push", &raw(diverged_again), || Err("timeout".into()), no_problems),
+            TakeOutcome::Reconnect
+        );
+    }
+
+    #[test]
+    fn local_notice_update_between_server_pushes_chains_window_revisions() {
+        let emitted: Arc<Mutex<Vec<(bool, String)>>> = Arc::default();
+        let log = Arc::clone(&emitted);
+        let h = Hooks {
+            board: Box::new(move |_, out| match out {
+                BoardOut::Push(p) => log.lock().unwrap().push((p.whole, p.json.get().to_string())),
+                BoardOut::Raw(_) | BoardOut::Full => panic!("expected forwarded BoardOut::Push"),
+            }),
+            devices: Box::new(|_, _| {}),
+            show: Box::new(|_| {}),
+            ask: Arc::new(|_, _| Ok(Value::Null)),
+            event: Box::new(|_, _| {}),
+            quit: Box::new(|| {}),
+            connected: Box::new(|_| {}),
+        };
+        let (mirror, mut taken) = (Mirror::new(), Taken::default());
+        let mut server_feed = crate::windowfeed::Feed::default();
+        let s_notice = crate::engine::store_notice("todos.json", "server err");
+
+        let b0 = Board { rev: 0, loading: true, generated_at: 100, ..Default::default() };
+        let b1 = Board { rev: 1, loading: false, generated_at: 200, ..Default::default() };
+        let b2 = Board { rev: 2, loading: false, generated_at: 300, notices: vec![s_notice], ..Default::default() };
+        let b3 = Board { rev: 3, loading: false, generated_at: 400, ..b2.clone() };
+        let pushes: Vec<_> = [&b0, &b1, &b2, &b3].into_iter().map(|b| server_feed.push(b).unwrap()).collect();
+
+        let no_resync = || -> Result<Board, String> { panic!("unexpected resync") };
+        let mut current_local: Vec<(String, String)> = Vec::new();
+        let mut window_board: Option<Board> = None;
+        let mut checked = 0usize;
+        let verify = |emitted: &Arc<Mutex<Vec<(bool, String)>>>, window_board: &mut Option<Board>, mirror: &Mirror, checked: &mut usize, expect_whole: bool| {
+            let list = emitted.lock().unwrap();
+            assert_eq!(list.len(), *checked + 1);
+            let (whole, json) = &list[*checked];
+            assert_eq!(*whole, expect_whole, "step {}", *checked);
+            let next = crate::windowfeed::apply_push(window_board.as_ref(), json).unwrap().expect("window push chains");
+            assert_eq!(serde_json::to_value(&next).unwrap(), serde_json::to_value(&*mirror.board()).unwrap(), "step {}", *checked);
+            *window_board = Some(next);
+            *checked += 1;
+        };
+
+        // Step 0: server full push (rev 0 -> app rev 1).
+        take_with(&mirror, &h, &mut taken, "board-push", &raw(pushes[0].json.get()), no_resync, || current_local.clone());
+        verify(&emitted, &mut window_board, &mirror, &mut checked, true);
+
+        // Step 1: server delta (rev 1 -> app rev 2).
+        take_with(&mirror, &h, &mut taken, "board-push", &raw(pushes[1].json.get()), no_resync, || current_local.clone());
+        verify(&emitted, &mut window_board, &mirror, &mut checked, false);
+
+        // Step 2: ping adds a local store notice (app rev 2 -> 3) between server pushes!
+        current_local.push(("desktop.json".into(), "disk full".into()));
+        take_with(&mirror, &h, &mut taken, "ping", &raw("null"), no_resync, || current_local.clone());
+        verify(&emitted, &mut window_board, &mirror, &mut checked, false);
+        assert_eq!(window_board.as_ref().unwrap().notices.len(), 1);
+
+        // Step 3: server delta adds a server notice while local notice stays active (app rev 3 -> 4).
+        take_with(&mirror, &h, &mut taken, "board-push", &raw(pushes[2].json.get()), no_resync, || current_local.clone());
+        verify(&emitted, &mut window_board, &mirror, &mut checked, false);
+        let keys: Vec<_> = window_board.as_ref().unwrap().notices.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, ["todos.json", "desktop.json"]);
+
+        // Step 4: ping clears the local notice (app rev 4 -> 5).
+        current_local.clear();
+        take_with(&mirror, &h, &mut taken, "ping", &raw("null"), no_resync, || current_local.clone());
+        verify(&emitted, &mut window_board, &mirror, &mut checked, false);
+        let keys: Vec<_> = window_board.as_ref().unwrap().notices.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(keys, ["todos.json"]);
+
+        // Step 5: next server delta chains onto app rev 5 -> 6 cleanly.
+        take_with(&mirror, &h, &mut taken, "board-push", &raw(pushes[3].json.get()), no_resync, || current_local.clone());
+        verify(&emitted, &mut window_board, &mirror, &mut checked, false);
+        assert_eq!(window_board.as_ref().unwrap().rev, 6);
     }
 }
