@@ -78,6 +78,22 @@ pub struct ArchivedQuery {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub keys: Option<Vec<String>>,
+    /// Session keys whose started child sessions (`origin.key`, `origin.how == "started"`,
+    /// non-helper, non-headless) should also be hydrated (used by Schedules to recover full run
+    /// families when a run head or its spawned sessions are archived).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub origin_keys: Option<Vec<String>>,
+    /// Optional lane IDs to restrict non-key queries to (used when forwarding a local project
+    /// filter to a linked device whose repo slugs map to that project locally).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub lane_ids: Option<Vec<String>>,
+    /// Optional device filter (`"local"` for this machine, or `<short>` for a linked device).
+    /// Omitted or empty queries this machine and all linked devices.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub devices: Option<Vec<String>>,
     /// When set, searches across ALL projects and ranks matches by Quick closeness + project
     /// affinity (`ANOTHER_PROJECT`) + recency before truncating to `limit`.
     #[serde(default)]
@@ -150,7 +166,7 @@ impl ArchivedIndex {
                 continue;
             }
             let lane_id = lane.id.clone();
-            let lane_project = lane.project.clone();
+            let lane_project = count_key(lane).to_string();
             let mut has_own_archived = false;
             let mut kept = Vec::with_capacity(lane.sessions.len());
             for s in std::mem::take(&mut lane.sessions) {
@@ -183,7 +199,7 @@ impl ArchivedIndex {
                 continue;
             }
             let lane_id = lane.id.clone();
-            let lane_project = lane.project.clone();
+            let lane_project = count_key(lane).to_string();
             lanes.insert(lane_id.clone(), clone_lane_header(lane));
             for s in &lane.sessions {
                 if s.archived && s.visitor.is_none() {
@@ -201,7 +217,7 @@ impl ArchivedIndex {
         let mut lanes = BTreeMap::new();
         let lane_id = entry.lane.id.clone();
         let mut counts = BTreeMap::new();
-        *counts.entry(entry.lane.project.clone()).or_insert(0) += 1;
+        *counts.entry(count_key(&entry.lane).to_string()).or_insert(0) += 1;
         lanes.insert(lane_id.clone(), clone_lane_header(&entry.lane));
         Self::finish(lanes, vec![Entry { lane_id, session: entry.session }], counts)
     }
@@ -265,15 +281,33 @@ impl ArchivedIndex {
     }
 
     /// Queries archived sessions with optional project, text/transcript search, Quick ranking,
-    /// facet filters, active-PID filter, explicit key hydration, and keyset cursor pagination.
+    /// facet filters, active-PID filter, explicit key/origin-family hydration, lane ID restriction,
+    /// and keyset cursor pagination.
     pub fn query(&self, q: &ArchivedQuery) -> ArchivedPage {
-        if let Some(keys) = q.keys.as_ref().filter(|k| !k.is_empty()) {
-            let mut seen = HashSet::with_capacity(keys.len());
+        let has_keys = q.keys.as_ref().is_some_and(|k| !k.is_empty());
+        let has_origins = q.origin_keys.as_ref().is_some_and(|k| !k.is_empty());
+        if has_keys || has_origins {
+            let keys = q.keys.as_deref().unwrap_or(&[]);
+            let origins: HashSet<&str> = q.origin_keys.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
+            let mut seen = HashSet::with_capacity(keys.len() + origins.len());
             let mut items = Vec::with_capacity(keys.len());
             for key in keys {
                 if seen.insert(key.as_str()) {
                     if let Some(&idx) = self.by_key.get(key) {
                         if let Some(entry) = self.materialize(&self.entries[idx]) {
+                            items.push(entry);
+                        }
+                    }
+                }
+            }
+            if !origins.is_empty() {
+                for e in &self.entries {
+                    let s = &e.session;
+                    let is_child = s.origin.as_ref().is_some_and(|o| o.how == crate::model::OriginHow::Started && origins.contains(o.key.as_str()))
+                        && s.helper.is_none()
+                        && !s.headless;
+                    if is_child && seen.insert(s.key.as_str()) {
+                        if let Some(entry) = self.materialize(e) {
                             items.push(entry);
                         }
                     }
@@ -298,13 +332,14 @@ impl ArchivedIndex {
         let said: HashSet<&str> = q.said_keys.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
         let agents: HashSet<&str> = q.agents.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
         let labels: Vec<String> = q.labels.as_deref().unwrap_or(&[]).iter().map(|s| s.to_lowercase()).collect();
+        let lane_ids: HashSet<&str> = q.lane_ids.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
         let limit = q.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
 
         // Quick search mode: search across ALL projects and rank by Quick match closeness +
         // project affinity + recency before truncating to `limit`.
         if let Some(rank_project) = q.rank_project.as_deref().map(str::trim) {
             if !tokens.is_empty() {
-                return self.query_ranked(rank_project, &tokens, &said, q.said_scores.as_ref(), &agents, &labels, q.now, limit);
+                return self.query_ranked(rank_project, &tokens, &said, q.said_scores.as_ref(), &agents, &labels, &lane_ids, q.now, limit);
             }
         }
 
@@ -316,6 +351,9 @@ impl ArchivedIndex {
         let mut has_more = false;
 
         for e in &self.entries {
+            if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
+                continue;
+            }
             let Some(lane) = self.lanes.get(&e.lane_id) else { continue };
             if !matches_project(lane, project) {
                 continue;
@@ -363,6 +401,7 @@ impl ArchivedIndex {
         said_scores: Option<&HashMap<String, u8>>,
         agents: &HashSet<&str>,
         labels: &[String],
+        lane_ids: &HashSet<&str>,
         now: Option<i64>,
         limit: usize,
     ) -> ArchivedPage {
@@ -372,6 +411,9 @@ impl ArchivedIndex {
         let mut scored: Vec<(f64, usize)> = Vec::new();
 
         for (idx, e) in self.entries.iter().enumerate() {
+            if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
+                continue;
+            }
             let Some(lane) = self.lanes.get(&e.lane_id) else { continue };
             if !agents.is_empty() && !agents.contains(e.session.account.as_str()) {
                 continue;
@@ -446,7 +488,171 @@ fn compute_hash(lanes: &BTreeMap<String, Lane>, entries: &[Entry]) -> u64 {
     }
 }
 
-fn matches_project(lane: &Lane, project: Option<&str>) -> bool {
+/// Project key used in `Board::archived_counts` and `DeviceView::archived_counts`.
+pub fn count_key(lane: &Lane) -> &str {
+    if lane.chats { CHATS } else { &lane.project }
+}
+
+/// Translates a multi-device `ArchivedQuery` into the local-only query for this machine's
+/// `ArchivedIndex`, or `None` when the query targets only linked devices.
+pub fn local_query(q: &ArchivedQuery) -> Option<ArchivedQuery> {
+    if q.active_pid == Some(true) {
+        return Some(q.clone());
+    }
+    let has_keys = q.keys.as_ref().is_some_and(|k| !k.is_empty());
+    let has_origins = q.origin_keys.as_ref().is_some_and(|k| !k.is_empty());
+    if has_keys || has_origins {
+        let keys: Vec<String> = q.keys.as_deref().unwrap_or(&[]).iter().filter(|k| crate::peerfeed::split_remote(k).is_none()).cloned().collect();
+        let origins: Vec<String> = q.origin_keys.as_deref().unwrap_or(&[]).iter().filter(|k| crate::peerfeed::split_remote(k).is_none()).cloned().collect();
+        if keys.is_empty() && origins.is_empty() {
+            return None;
+        }
+        return Some(ArchivedQuery {
+            keys: (!keys.is_empty()).then_some(keys),
+            origin_keys: (!origins.is_empty()).then_some(origins),
+            ..Default::default()
+        });
+    }
+    if let Some(devs) = q.devices.as_ref().filter(|d| !d.is_empty()) {
+        if !devs.iter().any(|d| d == "local") {
+            return None;
+        }
+    }
+    let said_keys = q.said_keys.as_ref().map(|ks| ks.iter().filter(|k| crate::peerfeed::split_remote(k).is_none()).cloned().collect::<Vec<_>>()).filter(|v| !v.is_empty());
+    let said_scores = q.said_scores.as_ref().map(|m| m.iter().filter(|(k, _)| crate::peerfeed::split_remote(k).is_none()).map(|(k, &v)| (k.clone(), v)).collect::<HashMap<_, _>>()).filter(|m| !m.is_empty());
+    Some(ArchivedQuery {
+        said_keys,
+        said_scores,
+        devices: None,
+        cursor: cursor_for_source(q.cursor.as_deref(), None),
+        ..q.clone()
+    })
+}
+
+/// Translates a merged multi-device keyset cursor (`"<last_activity>:<key>"`) into the exact
+/// source-local cursor for either this machine (`remote_short == None`) or a linked device
+/// (`remote_short == Some(short)`), preserving exact tie-breaking across identical timestamps.
+pub fn cursor_for_source(cursor: Option<&str>, remote_short: Option<&str>) -> Option<String> {
+    let (at, after_key) = parse_cursor(cursor?)?;
+    match remote_short {
+        None => {
+            if crate::peerfeed::split_remote(&after_key).is_some() {
+                // Remote keys (`@<short>:...`) sort before local keys (`claude:...`), so at the
+                // same timestamp every local key is still strictly after `after_key`.
+                Some(format_cursor(at, ""))
+            } else {
+                Some(format_cursor(at, &after_key))
+            }
+        }
+        Some(short) => {
+            let prefix = format!("@{short}:");
+            if let Some(own) = after_key.strip_prefix(&prefix) {
+                Some(format_cursor(at, own))
+            } else if prefix.as_str() < after_key.as_str() {
+                // Every key from `short` at `at` sorted before `after_key`; skip timestamp `at`.
+                Some(format_cursor(at, "\u{10FFFF}"))
+            } else {
+                // Every key from `short` at `at` sorts after `after_key`; include timestamp `at`.
+                Some(format_cursor(at, ""))
+            }
+        }
+    }
+}
+
+/// Merges `ArchivedPage` responses from this machine and linked devices into one consistent page
+/// for `q` (preserving explicit key order, Quick cross-project ranking, or keyset pagination).
+pub fn merge_query_pages(q: &ArchivedQuery, sources: Vec<ArchivedPage>) -> ArchivedPage {
+    let has_keys = q.keys.as_ref().is_some_and(|k| !k.is_empty());
+    let has_origins = q.origin_keys.as_ref().is_some_and(|k| !k.is_empty());
+    if has_keys || has_origins {
+        let mut by_key: HashMap<String, ArchivedEntry> = HashMap::new();
+        for page in sources {
+            for entry in page.items {
+                by_key.entry(entry.session.key.clone()).or_insert(entry);
+            }
+        }
+        let mut items = Vec::with_capacity(by_key.len());
+        let mut taken = HashSet::new();
+        for k in q.keys.as_deref().unwrap_or(&[]) {
+            if taken.insert(k.clone()) {
+                if let Some(entry) = by_key.remove(k) {
+                    items.push(entry);
+                }
+            }
+        }
+        let mut rest: Vec<ArchivedEntry> = by_key.into_values().collect();
+        rest.sort_by(|a, b| b.session.last_activity.cmp(&a.session.last_activity).then_with(|| a.session.key.cmp(&b.session.key)));
+        items.extend(rest);
+        let total = items.len();
+        return ArchivedPage { items, total, next_cursor: None };
+    }
+
+    let limit = q.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
+    let tokens: Vec<String> = q.query.as_deref().unwrap_or("").split_whitespace().map(str::to_lowercase).collect();
+    let total: usize = sources.iter().map(|p| p.total).sum();
+
+    if let Some(rank_project) = q.rank_project.as_deref().map(str::trim) {
+        if !tokens.is_empty() {
+            if limit == 0 {
+                return ArchivedPage { items: Vec::new(), total, next_cursor: None };
+            }
+            let now = q.now.unwrap_or_else(crate::util::now_ms);
+            let asked = tokens.join(" ");
+            let said: HashSet<&str> = q.said_keys.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
+            let preferred = (!rank_project.is_empty() && rank_project != ALL_PROJECTS).then_some(rank_project);
+            let mut seen = HashSet::new();
+            let mut scored: Vec<(f64, ArchivedEntry)> = Vec::new();
+            for page in sources {
+                for entry in page.items {
+                    if !seen.insert(entry.session.key.clone()) {
+                        continue;
+                    }
+                    let closeness = quick_closeness(&entry.lane, &entry.session, &tokens, &asked, &said, q.said_scores.as_ref())
+                        .unwrap_or(CLOSENESS_SAID);
+                    let away = if preferred.is_none() || matches_project(&entry.lane, preferred) { 0.0 } else { ANOTHER_PROJECT };
+                    let age = (1.0 + (now - entry.session.last_activity).max(0) as f64 / HOUR_MS).log2();
+                    scored.push((away + closeness + 1.0 + age, entry));
+                }
+            }
+            scored.sort_by(|(ca, a), (cb, b)| {
+                ca.total_cmp(cb)
+                    .then_with(|| b.session.last_activity.cmp(&a.session.last_activity))
+                    .then_with(|| a.session.key.cmp(&b.session.key))
+            });
+            let items = scored.into_iter().take(limit).map(|(_, e)| e).collect();
+            return ArchivedPage { items, total, next_cursor: None };
+        }
+    }
+
+    let any_source_more = sources.iter().any(|p| p.next_cursor.is_some());
+    let after = q.cursor.as_deref().and_then(parse_cursor);
+    let mut seen = HashSet::new();
+    let mut all: Vec<ArchivedEntry> = Vec::new();
+    for page in sources {
+        for entry in page.items {
+            if let Some((at, ref key)) = after {
+                let cmp = at.cmp(&entry.session.last_activity).then_with(|| entry.session.key.as_str().cmp(key.as_str()));
+                if cmp != std::cmp::Ordering::Greater {
+                    continue;
+                }
+            }
+            if seen.insert(entry.session.key.clone()) {
+                all.push(entry);
+            }
+        }
+    }
+    all.sort_by(|a, b| b.session.last_activity.cmp(&a.session.last_activity).then_with(|| a.session.key.cmp(&b.session.key)));
+    let has_more = all.len() > limit || (all.len() == limit && any_source_more);
+    all.truncate(limit);
+    let next_cursor = if has_more {
+        all.last().map(|last| format_cursor(last.session.last_activity, &last.session.key))
+    } else {
+        None
+    };
+    ArchivedPage { items: all, total, next_cursor }
+}
+
+pub fn matches_project(lane: &Lane, project: Option<&str>) -> bool {
     match project {
         None => true,
         Some(p) if p == CHATS => lane.chats,
@@ -733,6 +939,67 @@ mod tests {
 
         let project_res = idx.query(&ArchivedQuery { project: Some("Chats".into()), ..Default::default() });
         assert_eq!(project_res.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["arch:real"]);
+        assert_eq!(b.archived_counts.get(CHATS), Some(&1));
+        assert_eq!(b.archived_counts.get("Chats"), Some(&1));
+    }
+
+    #[test]
+    fn origin_keys_hydrates_archived_schedule_run_families() {
+        let mut child = archived_session("arch:child", "Follow-up fix", "claude", 2_000);
+        child.origin = Some(crate::model::SessionOrigin { key: "arch:head".into(), how: crate::model::OriginHow::Started });
+        let mut helper = archived_session("arch:helper", "Helper", "claude", 2_500);
+        helper.origin = Some(crate::model::SessionOrigin { key: "arch:head".into(), how: crate::model::OriginHow::Started });
+        helper.helper = Some(crate::model::Helper { parent: Some("arch:head".into()), pr: None, yours: false, report: false });
+
+        let l = lane("/p/north", vec![archived_session("arch:head", "Schedule run", "claude", 1_000), child, helper]);
+        let mut b = Board { lanes: vec![l], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        let page = idx.query(&ArchivedQuery {
+            keys: Some(vec!["arch:head".into()]),
+            origin_keys: Some(vec!["arch:head".into()]),
+            ..Default::default()
+        });
+        let keys: Vec<&str> = page.items.iter().map(|e| e.session.key.as_str()).collect();
+        assert_eq!(keys, vec!["arch:head", "arch:child"]);
+    }
+
+    #[test]
+    fn merge_query_pages_paginates_across_local_and_remote_without_gaps_on_equal_timestamps() {
+        let l_local = lane("/p/north", vec![
+            archived_session("claude:a:l1", "Local 1", "claude", 5_000),
+            archived_session("claude:a:l2", "Local 2", "claude", 4_000),
+        ]);
+        let mut b_local = Board { lanes: vec![l_local], ..Board::default() };
+        let idx_local = ArchivedIndex::extract(&mut b_local);
+
+        let l_remote = lane("/p/north", vec![
+            archived_session("claude:b:r1", "Remote 1", "claude", 5_000),
+            archived_session("claude:b:r2", "Remote 2", "claude", 4_000),
+        ]);
+        let mut b_remote = Board { lanes: vec![l_remote], ..Board::default() };
+        let idx_remote = ArchivedIndex::extract(&mut b_remote);
+
+        let query_merged = |cursor: Option<String>| {
+            let q = ArchivedQuery { limit: Some(2), cursor: cursor.clone(), ..Default::default() };
+            let local_p = idx_local.query(&ArchivedQuery { cursor: cursor_for_source(cursor.as_deref(), None), ..q.clone() });
+            let mut remote_p = idx_remote.query(&ArchivedQuery { cursor: cursor_for_source(cursor.as_deref(), Some("mini")), ..q.clone() });
+            for e in &mut remote_p.items {
+                e.lane.id = format!("@mini:{}", e.lane.id);
+                e.session.key = format!("@mini:{}", e.session.key);
+            }
+            merge_query_pages(&q, vec![local_p, remote_p])
+        };
+
+        let p1 = query_merged(None);
+        assert_eq!(p1.total, 4);
+        assert_eq!(p1.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["@mini:claude:b:r1", "claude:a:l1"]);
+        assert!(p1.next_cursor.is_some());
+
+        let p2 = query_merged(p1.next_cursor);
+        assert_eq!(p2.total, 4);
+        assert_eq!(p2.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["@mini:claude:b:r2", "claude:a:l2"]);
+        assert!(p2.next_cursor.is_none());
     }
 
     #[test]

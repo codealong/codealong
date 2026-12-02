@@ -233,6 +233,15 @@ pub(super) fn search(_: &Handle, c: &Call) -> Result<Value, String> {
     to_value(crate::search::typed(&c.read::<params::Search>()?.words))
 }
 
+/// On-demand archived sessions query answered for a linked device (`api::ARCHIVED_SESSIONS`).
+pub(super) fn archived_sessions(engine: &Handle, c: &Call) -> Result<Value, String> {
+    let query: crate::archived::ArchivedQuery = c.read()?;
+    let (board, archived) = engine.snapshot();
+    let mut page = archived.query(&query);
+    page.items = page.items.into_iter().map(|e| crate::peerfeed::shareable_entry(&e, &board.pinned)).collect();
+    to_value(page)
+}
+
 /// What another device found, by the keys its sessions have here.
 pub(super) fn found_back(v: Value, device: &str) -> Result<Value, String> {
     let mut found: crate::search::Found = typed(v)?;

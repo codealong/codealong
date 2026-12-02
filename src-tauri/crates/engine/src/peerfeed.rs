@@ -14,7 +14,7 @@
 //! The feed's messages and the replica are in codealong-peer (peer/src/feed.rs), which apps that
 //! only watch share; this file has the sending side.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 use serde::Serialize;
@@ -43,6 +43,13 @@ pub struct Snapshot {
     usage_hash: u64,
     prs_hash: u64,
     schedules_hash: u64,
+    /// Per-lane count of archived own sessions for peers advertising `proto::ARCHIVED`.
+    archived_counts: BTreeMap<String, usize>,
+    archived_counts_hash: u64,
+    /// Snapshot with archived sessions reinserted inline in `lanes`, for older peers that do NOT
+    /// advertise `proto::ARCHIVED` and cannot query `api::ARCHIVED_SESSIONS`. Built only when
+    /// archived sessions exist.
+    with_archived: Option<Box<Snapshot>>,
     /// Filtered views for devices that don't know newer harnesses: without Aside (knows Cursor),
     /// and without any gated harness (before Cursor). Built only when the snapshot has such rows.
     without_aside: Option<Box<Snapshot>>,
@@ -68,26 +75,30 @@ fn filter_snapshot(snap: &Snapshot, keep: impl Fn(Harness) -> bool) -> Option<Bo
             prs_hash: snap.prs_hash,
             schedules: snap.schedules.clone(),
             schedules_hash: snap.schedules_hash,
+            archived_counts: snap.archived_counts.clone(),
+            archived_counts_hash: snap.archived_counts_hash,
+            with_archived: None,
             without_aside: None,
             older: None,
         })
     })
 }
 
-pub fn snapshot(board: &Board, device: DeviceInfo) -> Snapshot {
-    let mut lanes: Vec<Lane> = board.lanes.iter().map(shareable).collect();
-    // Each session's place among the pins, which the board keeps apart from its sessions.
-    for s in lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()) {
-        s.pin = board.pinned.iter().position(|k| *k == s.key).map(|i| i as u32);
-    }
-    let usage = board.usage.clone();
-    let prs = pr_cards(board);
+fn build_snapshot(
+    generated_at: i64,
+    device: DeviceInfo,
+    lanes: Vec<Lane>,
+    usage: Vec<Usage>,
+    prs: Vec<PrCard>,
+    schedules: Shared,
+    archived_counts: BTreeMap<String, usize>,
+) -> Snapshot {
     let prs_hash = hash_of(&prs);
-    let schedules = board.shared_schedules.clone();
     let schedules_hash = hash_of(&schedules);
+    let archived_counts_hash = hash_of(&archived_counts);
     let session_hashes = lanes.iter().map(|l| l.sessions.iter().map(hash_of).collect()).collect();
     let mut snap = Snapshot {
-        generated_at: board.generated_at,
+        generated_at,
         lane_hashes: lanes.iter().map(hash_of).collect(),
         session_hashes,
         device_hash: hash_of(&device),
@@ -99,11 +110,67 @@ pub fn snapshot(board: &Board, device: DeviceInfo) -> Snapshot {
         prs_hash,
         schedules,
         schedules_hash,
+        archived_counts,
+        archived_counts_hash,
+        with_archived: None,
         without_aside: None,
         older: None,
     };
     snap.without_aside = filter_snapshot(&snap, |h| crate::harness::adapter(h).peer_capability() != Some(codealong_peer::proto::ASIDE));
     snap.older = filter_snapshot(&snap, reads_everywhere);
+    snap
+}
+
+pub fn snapshot(board: &Board, device: DeviceInfo) -> Snapshot {
+    snapshot_with_archived(board, &crate::archived::ArchivedIndex::default(), device)
+}
+
+/// Builds a peer snapshot from an atomic `(Board, ArchivedIndex)` pair:
+/// - Peers advertising `proto::ARCHIVED` receive live-only `lanes` plus per-lane `archived_counts`.
+/// - Older peers without `proto::ARCHIVED` receive `with_archived` with archived sessions
+///   reinserted inline in `lanes` so they lose no search or PR history.
+pub fn snapshot_with_archived(board: &Board, archived: &crate::archived::ArchivedIndex, device: DeviceInfo) -> Snapshot {
+    let mut lanes: Vec<Lane> = board.lanes.iter().map(shareable).collect();
+    for s in lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()) {
+        s.pin = board.pinned.iter().position(|k| *k == s.key).map(|i| i as u32);
+    }
+    let usage = board.usage.clone();
+    let prs = pr_cards(board);
+    let schedules = board.shared_schedules.clone();
+
+    let mut archived_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for (lane, _) in archived.iter() {
+        *archived_counts.entry(lane.id.clone()).or_insert(0) += 1;
+    }
+
+    let mut snap = build_snapshot(board.generated_at, device.clone(), lanes.clone(), usage.clone(), prs.clone(), schedules.clone(), archived_counts);
+
+    if !archived.is_empty() {
+        let mut by_lane: HashMap<String, usize> = lanes.iter().enumerate().map(|(i, l)| (l.id.clone(), i)).collect();
+        for (lane, s) in archived.iter() {
+            let mut s = shareable_session(s);
+            s.pin = board.pinned.iter().position(|k| *k == s.key).map(|i| i as u32);
+            if let Some(&idx) = by_lane.get(&lane.id) {
+                if !lanes[idx].sessions.iter().any(|existing| existing.key == s.key) {
+                    lanes[idx].sessions.push(s);
+                }
+            } else {
+                let mut added = shareable(lane);
+                added.sessions = vec![s];
+                by_lane.insert(added.id.clone(), lanes.len());
+                lanes.push(added);
+            }
+        }
+        snap.with_archived = Some(Box::new(build_snapshot(
+            board.generated_at,
+            device,
+            lanes,
+            usage,
+            prs,
+            schedules,
+            BTreeMap::new(),
+        )));
+    }
     snap
 }
 
@@ -196,7 +263,8 @@ pub fn knows_every_harness(knows: &[String]) -> bool {
 /// harnesses it can't read (`harness_known`).
 pub fn for_knows(v: &mut serde_json::Value, knows: &[String]) {
     use serde_json::Value;
-    let unknown = |v: &Value| v.get("harness").and_then(Value::as_str).is_some_and(|h| crate::config::HARNESSES.contains(&h) && !harness_known(Harness::from_config(h), knows));
+    let harness_unknown = |obj: &Value| obj.get("harness").and_then(Value::as_str).is_some_and(|h| crate::config::HARNESSES.contains(&h) && !harness_known(Harness::from_config(h), knows));
+    let unknown = |v: &Value| harness_unknown(v) || v.get("session").is_some_and(harness_unknown);
     match v {
         Value::Array(items) => {
             items.retain(|item| !unknown(item));
@@ -227,6 +295,16 @@ pub fn peer_items_as_notes(page: &mut serde_json::Value) {
     }
 }
 
+fn shareable_session(s: &crate::model::Session) -> crate::model::Session {
+    let mut s = s.clone();
+    s.pid = None;
+    s.resume_command = None;
+    s.attach_command = None;
+    s.open_target = String::new();
+    s.app_account = false;
+    s
+}
+
 /// A lane as another device may see it: nothing that only works here.
 pub fn shareable(lane: &Lane) -> Lane {
     let mut l = lane.clone();
@@ -235,13 +313,18 @@ pub fn shareable(lane: &Lane) -> Lane {
     // Its URL opens here: localhost, or a name a proxy on this Mac serves.
     l.preview = None;
     for s in &mut l.sessions {
-        s.pid = None;
-        s.resume_command = None;
-        s.attach_command = None;
-        s.open_target = String::new();
-        s.app_account = false;
+        *s = shareable_session(s);
     }
     l
+}
+
+/// An archived entry as another device may see it (`api::ARCHIVED_SESSIONS`): strips local-only
+/// fields and attaches its pin rank.
+pub fn shareable_entry(entry: &crate::archived::ArchivedEntry, pinned: &[String]) -> crate::archived::ArchivedEntry {
+    let lane = shareable(&entry.lane);
+    let mut session = shareable_session(&entry.session);
+    session.pin = pinned.iter().position(|k| *k == session.key).map(|i| i as u32);
+    crate::archived::ArchivedEntry { lane, session }
 }
 
 fn hash_of<T: Serialize>(v: &T) -> u64 {
@@ -260,6 +343,7 @@ pub struct Outbox {
     usage: Option<u64>,
     prs: Option<u64>,
     schedules: Option<u64>,
+    archived_counts: Option<u64>,
     /// The other device knows Cursor (`proto::CURSOR`) and Aside (`proto::ASIDE`): a device
     /// lacking either gets the snapshot without the harnesses it can't read.
     knows_cursor: bool,
@@ -276,6 +360,9 @@ pub struct Outbox {
     knows_emblems: bool,
     /// The other device takes a lane with only its sessions that changed (`proto::SESSIONS`).
     knows_sessions: bool,
+    /// The other device queries archived sessions on demand (`proto::ARCHIVED`), so archived rows
+    /// stay off live `lanes` and only per-lane `archived_counts` go on the feed.
+    knows_archived: bool,
     /// Each session's hash in the lanes whose sessions the other device's copy has as they were
     /// sent, by lane and key: the lanes it was sent whole on this connection, or has as they are
     /// now. A lane it has some other way is sent whole once.
@@ -294,13 +381,14 @@ impl Outbox {
             knows_once: says(codealong_peer::proto::SCHEDULES_ONCE),
             knows_emblems: says(codealong_peer::proto::EMBLEM_PICTURES),
             knows_sessions: says(codealong_peer::proto::SESSIONS),
+            knows_archived: says(codealong_peer::proto::ARCHIVED),
             ..Outbox::default()
         }
     }
 
     /// Starts over, so the next feed carries everything, for the same device.
     pub fn restart(&mut self) {
-        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_once: self.knows_once, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, ..Outbox::default() };
+        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_once: self.knows_once, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, knows_archived: self.knows_archived, ..Outbox::default() };
     }
 
     /// Picks up where the other device's copy leaves off (`Msg::Have`): the lanes it has, by the
@@ -316,13 +404,14 @@ impl Outbox {
 
     /// What to send for `snap`, or None when nothing changed since the last feed.
     pub fn next(&mut self, snap: &Snapshot) -> Option<FeedMsg> {
+        let base = if self.knows_archived { snap } else { snap.with_archived.as_deref().unwrap_or(snap) };
         let snap = match (self.knows_cursor, self.knows_aside) {
-            (true, true) => snap,
-            (true, false) => snap.without_aside.as_deref().unwrap_or(snap),
-            (false, _) => snap.older.as_deref().unwrap_or(snap),
+            (true, true) => base,
+            (true, false) => base.without_aside.as_deref().unwrap_or(base),
+            (false, _) => base.older.as_deref().unwrap_or(base),
         };
         let full = self.rev == 0;
-        let mut msg = FeedMsg { full, generated_at: snap.generated_at, ..Default::default() };
+        let mut msg = FeedMsg { full, generated_at: snap.generated_at, archived_on_demand: self.knows_archived, ..Default::default() };
         if full || self.device != Some(snap.device_hash) {
             msg.device = Some(snap.device.clone());
             self.device = Some(snap.device_hash);
@@ -340,6 +429,10 @@ impl Outbox {
         if self.knows_schedules && self.schedules != Some(snap.schedules_hash) {
             msg.schedules = Some(if self.knows_once { snap.schedules.clone() } else { codealong_peer::schedules::for_older(&snap.schedules) });
             self.schedules = Some(snap.schedules_hash);
+        }
+        if self.knows_archived && (full || self.archived_counts != Some(snap.archived_counts_hash)) {
+            msg.archived_counts = Some(snap.archived_counts.clone());
+            self.archived_counts = Some(snap.archived_counts_hash);
         }
         let mut here: HashSet<&str> = HashSet::new();
         for (i, (lane, h)) in snap.lanes.iter().zip(&snap.lane_hashes).enumerate() {
@@ -385,7 +478,7 @@ impl Outbox {
         }
         if !full {
             msg.gone = gone;
-            if msg.device.is_none() && msg.usage.is_none() && msg.prs.is_none() && msg.schedules.is_none() && msg.lanes.is_empty() && msg.gone.is_empty() {
+            if msg.device.is_none() && msg.usage.is_none() && msg.prs.is_none() && msg.schedules.is_none() && msg.archived_counts.is_none() && msg.lanes.is_empty() && msg.gone.is_empty() {
                 return None;
             }
         }
@@ -405,6 +498,169 @@ pub fn perf_line(to: &str, msg: &FeedMsg) -> String {
     format!("feed to {to}: {kb:.1} KB, {what}: {} lanes, {partial} of them with only their sessions that changed, {sessions} sessions", msg.lanes.len())
 }
 
+fn rewrite_session_for_windows(short: &str, s: &mut crate::model::Session) {
+    s.key = remote_key(short, &s.key);
+    // It came from a session on that device too, and a helper helps one there.
+    if let Some(o) = &mut s.origin {
+        o.key = remote_key(short, &o.key);
+    }
+    if let Some(p) = s.helper.as_mut().and_then(|h| h.parent.as_mut()) {
+        *p = remote_key(short, p);
+    }
+    // Its read as this Mac shows one, whatever an older Mac's held of it.
+    if let Some(i) = s.insight.as_mut() {
+        crate::insights::settle_put_off(i);
+    }
+    // An orchestrator's session is called Orchestrator here, whatever an older Mac
+    // called it (orchestrate.rs `session_title`).
+    if let Some(o) = &s.orchestrator {
+        let title = crate::schedules::orchestrate::session_title(&s.title, o.project.as_deref());
+        if title != s.title {
+            // Its headline ends with its title (board.rs `session_headline`).
+            if let Some(lead) = s.headline.strip_suffix(s.title.as_str()) {
+                s.headline = format!("{lead}{title}");
+            }
+            s.title = title.to_string();
+        }
+    }
+}
+
+/// Prefixes a remote `ArchivedEntry` (from `api::ARCHIVED_SESSIONS`) with `@<short>:` and tags
+/// its lane with `tag`, matching `for_windows`.
+pub fn entry_for_windows(short: &str, tag: &DeviceTag, mut entry: crate::archived::ArchivedEntry) -> crate::archived::ArchivedEntry {
+    entry.lane.id = remote_key(short, &entry.lane.id);
+    entry.lane.device = Some(tag.clone());
+    rewrite_session_for_windows(short, &mut entry.session);
+    entry
+}
+
+/// Maps a linked device's per-lane archived counts into this device's project names (`map_lane`).
+pub fn archived_counts_for_windows(replica: &Replica, map_lane: impl Fn(&mut Lane)) -> BTreeMap<String, usize> {
+    if !replica.archived_on_demand || replica.archived_counts.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut out: BTreeMap<String, usize> = BTreeMap::new();
+    for (lane_id, &count) in &replica.archived_counts {
+        if count == 0 {
+            continue;
+        }
+        let key = match replica.lanes.iter().find(|l| &l.id == lane_id) {
+            Some(l) => {
+                let mut mapped = crate::model::clone_lane_header(l);
+                map_lane(&mut mapped);
+                crate::archived::count_key(&mapped).to_string()
+            }
+            None => crate::board::ELSEWHERE.to_string(),
+        };
+        *out.entry(key).or_insert(0) += count;
+    }
+    out
+}
+
+/// Translates a local `ArchivedQuery` into the peer-local query to send to linked device `short`,
+/// or `None` if `short` cannot have any matching archived entries (skipping the network call).
+pub fn remote_archived_query(q: &crate::archived::ArchivedQuery, short: &str, replica: &Replica, map_lane: impl Fn(&mut Lane)) -> Option<crate::archived::ArchivedQuery> {
+    let prefix = format!("@{short}:");
+    let has_keys = q.keys.as_ref().is_some_and(|k| !k.is_empty());
+    let has_origins = q.origin_keys.as_ref().is_some_and(|k| !k.is_empty());
+    if has_keys || has_origins {
+        let own_keys: Vec<String> = q.keys.as_deref().unwrap_or(&[]).iter().filter_map(|k| k.strip_prefix(&prefix).map(str::to_string)).collect();
+        let own_origins: Vec<String> = q.origin_keys.as_deref().unwrap_or(&[]).iter().filter_map(|k| k.strip_prefix(&prefix).map(str::to_string)).collect();
+        if own_keys.is_empty() && own_origins.is_empty() {
+            return None;
+        }
+        return Some(crate::archived::ArchivedQuery {
+            keys: (!own_keys.is_empty()).then_some(own_keys),
+            origin_keys: (!own_origins.is_empty()).then_some(own_origins),
+            ..Default::default()
+        });
+    }
+    if let Some(devs) = q.devices.as_ref().filter(|d| !d.is_empty()) {
+        if !devs.iter().any(|d| d == short) {
+            return None;
+        }
+    }
+    if replica.archived_on_demand && replica.archived_counts.values().copied().sum::<usize>() == 0 {
+        return None;
+    }
+    let ranked = q.rank_project.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
+        && q.query.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let mut lane_ids: Option<Vec<String>> = None;
+    if !ranked {
+        if let Some(proj) = q.project.as_deref().map(str::trim).filter(|p| !p.is_empty() && *p != "All projects") {
+            let matching: Vec<String> = replica
+                .lanes
+                .iter()
+                .filter(|l| {
+                    let mut mapped = crate::model::clone_lane_header(l);
+                    map_lane(&mut mapped);
+                    crate::archived::matches_project(&mapped, Some(proj))
+                })
+                .map(|l| l.id.clone())
+                .collect();
+            if matching.is_empty() {
+                return None;
+            }
+            lane_ids = Some(matching);
+        }
+    }
+    let said_keys: Option<Vec<String>> = q.said_keys.as_ref().map(|ks| ks.iter().filter_map(|k| k.strip_prefix(&prefix).map(str::to_string)).collect()).filter(|v: &Vec<String>| !v.is_empty());
+    let said_scores: Option<HashMap<String, u8>> = q.said_scores.as_ref().map(|m| m.iter().filter_map(|(k, &v)| k.strip_prefix(&prefix).map(|own| (own.to_string(), v))).collect()).filter(|m: &HashMap<String, u8>| !m.is_empty());
+    Some(crate::archived::ArchivedQuery {
+        project: None,
+        query: q.query.clone(),
+        said_keys,
+        said_scores,
+        agents: q.agents.clone(),
+        labels: q.labels.clone(),
+        keys: None,
+        origin_keys: None,
+        lane_ids,
+        devices: None,
+        rank_project: ranked.then(|| "All projects".to_string()),
+        now: q.now,
+        active_pid: None,
+        cursor: crate::archived::cursor_for_source(q.cursor.as_deref(), Some(short)),
+        limit: q.limit,
+    })
+}
+
+/// Queries a linked device's archived sessions via `api::ARCHIVED_SESSIONS` and maps returned
+/// entries into local `@<short>:` keys and local projects.
+pub fn fetch_remote_archived(
+    peers: &crate::peers::Peers,
+    short: &str,
+    tag: &DeviceTag,
+    query: crate::archived::ArchivedQuery,
+    map_lane: impl Fn(&mut Lane),
+) -> Option<crate::archived::ArchivedPage> {
+    let got = crate::actions::ask_device(peers, codealong_peer::api::ARCHIVED_SESSIONS, short, query);
+    let mut page = got.and_then(crate::actions::typed::<crate::archived::ArchivedPage>).ok()?;
+    page.items = page.items.into_iter().map(|e| {
+        let mut e = entry_for_windows(short, tag, e);
+        map_lane(&mut e.lane);
+        e
+    }).collect();
+    Some(page)
+}
+
+/// Fallback archived query against a linked device's cached `Replica::lanes` (for older peers
+/// that still include archived sessions inline in `FeedMsg::lanes` or when a peer is offline).
+pub fn query_replica_archived(replica: &Replica, short: &str, tag: &DeviceTag, q: &crate::archived::ArchivedQuery, map_lane: impl Fn(&mut Lane)) -> crate::archived::ArchivedPage {
+    let mut lanes = for_windows(short, tag, replica);
+    for l in &mut lanes {
+        map_lane(l);
+    }
+    if !lanes.iter().any(|l| l.sessions.iter().any(|s| s.archived && s.visitor.is_none())) {
+        return crate::archived::ArchivedPage::default();
+    }
+    let idx = crate::archived::ArchivedIndex::from_board(&Board { lanes, ..Board::default() });
+    let mut local_q = q.clone();
+    local_q.devices = None;
+    local_q.lane_ids = None;
+    idx.query(&local_q)
+}
+
 /// A linked device's worktrees as this device's windows get them: every lane id and session key with
 /// the device's short id in front, and each lane tagged with the device.
 pub fn for_windows(short: &str, tag: &DeviceTag, replica: &Replica) -> Vec<Lane> {
@@ -416,30 +672,7 @@ pub fn for_windows(short: &str, tag: &DeviceTag, replica: &Replica) -> Vec<Lane>
             l.id = remote_key(short, &l.id);
             l.device = Some(tag.clone());
             for s in &mut l.sessions {
-                s.key = remote_key(short, &s.key);
-                // It came from a session on that device too, and a helper helps one there.
-                if let Some(o) = &mut s.origin {
-                    o.key = remote_key(short, &o.key);
-                }
-                if let Some(p) = s.helper.as_mut().and_then(|h| h.parent.as_mut()) {
-                    *p = remote_key(short, p);
-                }
-                // Its read as this Mac shows one, whatever an older Mac's held of it.
-                if let Some(i) = s.insight.as_mut() {
-                    crate::insights::settle_put_off(i);
-                }
-                // An orchestrator's session is called Orchestrator here, whatever an older Mac
-                // called it (orchestrate.rs `session_title`).
-                if let Some(o) = &s.orchestrator {
-                    let title = crate::schedules::orchestrate::session_title(&s.title, o.project.as_deref());
-                    if title != s.title {
-                        // Its headline ends with its title (board.rs `session_headline`).
-                        if let Some(lead) = s.headline.strip_suffix(s.title.as_str()) {
-                            s.headline = format!("{lead}{title}");
-                        }
-                        s.title = title.to_string();
-                    }
-                }
+                rewrite_session_for_windows(short, s);
             }
             l
         })
@@ -452,11 +685,15 @@ pub fn for_windows(short: &str, tag: &DeviceTag, replica: &Replica) -> Vec<Lane>
 /// else one it visited: `board::home`), by the PR's key in lowercase, since two checkouts can spell
 /// a repo differently. A PR of this device's shows them beside its own (src/boardLists.ts
 /// `prRowOf`), and the device's primary session of it where this one has none. One its worktrees
-/// no longer list is left out.
+/// no longer list is left out unless the peer serves archived sessions on demand
+/// (`replica.archived_on_demand`), in which case archived sessions stay off `replica.lanes` while
+/// their lane remains listed.
 pub fn pr_sessions_for_windows(short: &str, replica: &Replica) -> Vec<(String, PrSession)> {
     let lists = |l: &&Lane, k: &str| l.sessions.iter().any(|s| s.key == k);
     let lane_of = |p: &PrCard, i: usize, k: &str| {
-        let said = p.session_lanes.get(i).and_then(|id| replica.lanes.iter().find(|l| &l.id == id && lists(l, k)));
+        let said = p.session_lanes.get(i).and_then(|id| {
+            replica.lanes.iter().find(|l| &l.id == id && (replica.archived_on_demand || lists(l, k)))
+        });
         said.or_else(|| crate::board::home(&replica.lanes, k).map(|(l, _)| l))
     };
     // The engine says the two together (board.rs `pr_primary`); a Mac from before says neither.
@@ -901,5 +1138,48 @@ mod tests {
         replica.prs[0].primary = None;
         replica.prs[0].primary_by = None;
         assert_eq!(pr_sessions_for_windows("a1b2c3d4e5", &replica), [at("claude:claude:s1", "/a"), at("claude:claude:v", "/b")]);
+    }
+
+    #[test]
+    fn capability_negotiation_preserves_archived_rows_for_older_peers_and_keeps_them_off_new_feeds() {
+        let live = session("claude:claude:live1", Status::Idle);
+        let mut arch = session("claude:claude:arch1", Status::Stopped);
+        arch.archived = true;
+        let mut p = pr(7, crate::model::PrState::Open, false, None);
+        p.key = "org/repo#7".into();
+        p.sessions = vec![
+            PrSession { key: "claude:claude:live1".into(), lane: "/a".into(), pushes: 0, primary: None },
+            PrSession { key: "claude:claude:arch1".into(), lane: "/a".into(), pushes: 0, primary: None },
+        ];
+        let mut b = Board { generated_at: 10, prs: vec![p], ..board(vec![lane("/a", vec![live, arch])]) };
+        let idx = crate::archived::ArchivedIndex::extract(&mut b);
+        assert_eq!(b.lanes[0].sessions.len(), 1);
+        assert!(idx.contains("claude:claude:arch1"));
+
+        let snap = snapshot_with_archived(&b, &idx, info("Mini"));
+
+        // Older peer (does not advertise `proto::ARCHIVED`): receives archived rows inline in lanes.
+        let older_knows: Vec<String> = codealong_peer::proto::KNOWS.iter().copied().filter(|&k| k != codealong_peer::proto::ARCHIVED).map(String::from).collect();
+        let mut older_out = Outbox::for_device(&older_knows);
+        let older_msg = older_out.next(&snap).unwrap();
+        assert!(!older_msg.archived_on_demand);
+        assert!(older_msg.archived_counts.is_none());
+        let older_keys: Vec<&str> = older_msg.lanes[0].sessions.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(older_keys, ["claude:claude:live1", "claude:claude:arch1"]);
+
+        // Updated peer (advertises `proto::ARCHIVED`): live-only lanes + archived_counts + PR links kept.
+        let new_knows: Vec<String> = codealong_peer::proto::KNOWS.iter().copied().map(String::from).collect();
+        let mut new_out = Outbox::for_device(&new_knows);
+        let new_msg = new_out.next(&snap).unwrap();
+        assert!(new_msg.archived_on_demand);
+        assert_eq!(new_msg.archived_counts.as_ref().and_then(|c| c.get("/a")), Some(&1));
+        assert_eq!(new_msg.lanes[0].sessions.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), ["claude:claude:live1"]);
+
+        let mut replica = Replica::default();
+        replica.apply(new_msg);
+        assert!(replica.archived_on_demand);
+        assert_eq!(replica.archived_counts.get("/a"), Some(&1));
+        let pr_keys: Vec<String> = pr_sessions_for_windows("mini", &replica).into_iter().map(|(_, s)| s.key).collect();
+        assert_eq!(pr_keys, ["@mini:claude:claude:live1", "@mini:claude:claude:arch1"]);
     }
 }

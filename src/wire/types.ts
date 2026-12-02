@@ -433,6 +433,22 @@ labels?: Array<string>,
  */
 keys?: Array<string>, 
 /**
+ * Session keys whose started child sessions (`origin.key`, `origin.how == "started"`,
+ * non-helper, non-headless) should also be hydrated (used by Schedules to recover full run
+ * families when a run head or its spawned sessions are archived).
+ */
+originKeys?: Array<string>, 
+/**
+ * Optional lane IDs to restrict non-key queries to (used when forwarding a local project
+ * filter to a linked device whose repo slugs map to that project locally).
+ */
+laneIds?: Array<string>, 
+/**
+ * Optional device filter (`"local"` for this machine, or `<short>` for a linked device).
+ * Omitted or empty queries this machine and all linked devices.
+ */
+devices?: Array<string>, 
+/**
  * When set, searches across ALL projects and ranks matches by Quick closeness + project
  * affinity (`ANOTHER_PROJECT`) + recency before truncating to `limit`.
  */
@@ -1584,7 +1600,17 @@ load?: Load | null,
  * Its projects as it names them, from its worktrees as they came (`projects_there`): Settings ›
  * Devices' Sync projects asks an agent to match this device's to them (src/agentTasks.ts).
  */
-projects?: Array<ProjectThere>, };
+projects?: Array<ProjectThere>, 
+/**
+ * Per-project archived session counts on this device (mapped into local project names), when
+ * it serves archived sessions on demand (`proto::ARCHIVED`).
+ */
+archivedCounts?: { [key in string]: number }, 
+/**
+ * Whether this device keeps archived sessions off live `lanes` and serves them via
+ * `api::ARCHIVED_SESSIONS`.
+ */
+archivedOnDemand?: boolean, };
 
 export type DevicesCfg = { enabled: boolean, 
 /**

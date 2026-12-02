@@ -9,7 +9,7 @@
 //! go around with that device's short id in front (`remote_key`), so an id from there is never
 //! taken for one here.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -86,6 +86,14 @@ pub struct FeedMsg {
     /// a device that says it keeps them (`proto::SCHEDULES`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedules: Option<Shared>,
+    /// Number of archived own sessions per lane id on the sender, when it changed: only sent to a
+    /// device that says it queries archives on demand (`proto::ARCHIVED`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_counts: Option<BTreeMap<String, usize>>,
+    /// True when the sender kept archived sessions off `lanes` because the receiver advertised
+    /// `proto::ARCHIVED`. Never set for older peers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archived_on_demand: bool,
 }
 
 /// How this build reads a feed's lanes. A lane or a session that gains a field another device shows
@@ -103,8 +111,8 @@ pub struct FeedMsg {
 /// `Session::tasks`; 27: `Session::orchestrator`; 28: `Orchestrator::looked_at`; 29: `Session::signed_out`;
 /// 30: `SessionInsight::waits_by_jev`; 31: `Session::peers`; 32: `Session::backdrop`, since taken out; 33:
 /// `Session::snoozed_for_room`; 34: `Session::moved_to`; 35: `Session::snoozed_wake` and
-/// `SessionInsight::snooze_for`.
-pub const READS: u32 = 35;
+/// `SessionInsight::snooze_for`; 36: `FeedMsg::archived_counts` and `FeedMsg::archived_on_demand`.
+pub const READS: u32 = 36;
 
 /// What this device knows of a linked device's board, kept up to date by its feeds, and kept on disk
 /// so a device that's asleep still shows as it was when last seen.
@@ -125,6 +133,13 @@ pub struct Replica {
     /// The schedules it shares, as its feeds last said.
     #[serde(default)]
     pub schedules: Shared,
+    /// Archived own session counts per lane id on the sender (`proto::ARCHIVED`).
+    #[serde(default)]
+    pub archived_counts: BTreeMap<String, usize>,
+    /// True when the sender keeps archived sessions off `lanes` and serves them via
+    /// `api::ARCHIVED_SESSIONS`.
+    #[serde(default)]
+    pub archived_on_demand: bool,
     /// How the build that read its last whole feed reads them (`READS`); 0 from builds before the
     /// stamp.
     #[serde(default)]
@@ -150,6 +165,10 @@ impl Replica {
         }
         if !knows.iter().any(|k| k == crate::proto::SCHEDULES) {
             self.schedules = Shared::default();
+        }
+        if !knows.iter().any(|k| k == crate::proto::ARCHIVED) {
+            self.archived_counts.clear();
+            self.archived_on_demand = false;
         }
     }
 
@@ -185,6 +204,12 @@ impl Replica {
         }
         if let Some(schedules) = msg.schedules {
             self.schedules = schedules;
+        }
+        if msg.archived_on_demand {
+            self.archived_on_demand = true;
+        }
+        if let Some(counts) = msg.archived_counts {
+            self.archived_counts = counts;
         }
         if !msg.gone.is_empty() {
             let gone: HashSet<&String> = msg.gone.iter().collect();
