@@ -173,7 +173,12 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     act(() => {
       root.render(createElement(SessionThread, { session: working, now: 1_700_000_500_000, onOpen: () => {}, fallback: null, answeredBelow: true }));
     });
+    // LiveReply flushes streamed text on the next animation frame (liveReply.ts `nextFrame`), so
+    // wait for a frame rather than only `setTimeout(0)` turns, which can finish before jsdom's rAF.
+    const frame = () => act(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
     for (let i = 0; i < 6; i++) await settle();
+    await frame();
+    await settle();
 
     // The exact text already in the transcript must not be duplicated by Writing.
     const agentBubbles = [...host.querySelectorAll('.ca-thread-said.is-agent')];
@@ -194,7 +199,8 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     act(() => {
       engine.emit('hosted-stream', { key: 'antigravity:antigravity:s1', text: 'CI just finished and PR #321 landed.', tool: null });
     });
-    for (let i = 0; i < 4; i++) await settle();
+    await frame();
+    await settle();
     const afterStream = [...host.querySelectorAll('.ca-thread-said')];
     const writingIdx = afterStream.findIndex((el) => el.textContent?.includes('CI just finished'));
     const queuedIdx = afterStream.findIndex((el) => el.getAttribute('data-prompt') === 'queued:acp-q-1');
