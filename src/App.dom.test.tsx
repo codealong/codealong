@@ -5,6 +5,11 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { board as makeBoard, devicesView, lane as makeLane, session as makeSession } from './testing/fixtures';
+import type { ShortcutKeys } from './types';
+import type { AppCommands, CommandName, ServerCommands } from './wire/commands';
+
+type Commands = ServerCommands & AppCommands;
+type Reply<K extends CommandName> = Commands[K]['result'] | ((args: Record<string, unknown>) => Commands[K]['result']);
 
 // jsdom does not ship matchMedia or ResizeObserver.
 if (!window.matchMedia) {
@@ -51,17 +56,28 @@ describe('App root smoke', () => {
       projects: [{ name: 'Acme', lanes: 1, repos: [{ name: 'smoke', lanes: 1, folder: false }] }],
     });
 
-    engine.answer('get_board', board);
-    engine.answer('get_devices', devicesView());
-    engine.answer('setup_needed', false);
-    engine.answer('get_editor_icons', {});
-    engine.answer('saved_views_load', []);
-    engine.answer('boards_list', []);
-    engine.answer('desktop_pins', []);
-    engine.answer('bar_mode', { mode: 'floating' });
-    engine.answer('session_page', { items: [], before: null, after: 0, key: session.key });
-    engine.answer('session_way_in', { mode: 'terminal', label: 'Terminal' });
-    engine.answer('session_stream', null);
+    const stubbed: CommandName[] = [];
+    const stub = <K extends CommandName>(cmd: K, reply: Reply<K>) => {
+      stubbed.push(cmd);
+      engine.answer(cmd, reply);
+    };
+    const emptyPage = { items: [], before: null, after: 0 };
+    stub('get_board', board);
+    stub('devices', devicesView());
+    stub('setup_needed', false);
+    stub('boards_list', []);
+    stub('desktop_pins', []);
+    stub('bar_mode', { mode: 'floating', notch: null, keepOpen: false });
+    stub('terminal_windows', []);
+    stub('update_status', { current: '0.38.0', state: 'idle' });
+    stub('quick_shortcut', (args) => ({ which: (args.which as ShortcutKeys | undefined) ?? 'quick', shortcut: '', error: null }));
+    stub('session_windows', []);
+    stub('take_opened_link', null);
+    stub('side_get', null);
+    stub('session_page', emptyPage);
+    stub('session_newer', emptyPage);
+    stub('session_way', { kind: 'typed', app: 'Terminal' });
+    stub('session_stream', null);
 
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const container = document.createElement('div');
@@ -75,6 +91,9 @@ describe('App root smoke', () => {
       await settle();
       await settle();
       expect(container.textContent).toContain('Verify root shell mount');
+      expect(engine.unanswered).toEqual([]);
+      const called = new Set(engine.calls.map((c) => c.cmd));
+      expect(stubbed.filter((cmd) => !called.has(cmd))).toEqual([]);
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       await act(async () => root.unmount());
