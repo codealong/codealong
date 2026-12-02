@@ -109,6 +109,9 @@ pub(super) fn unqueue(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Steer = c.read()?;
     let key = c.session()?;
     crate::send::at_the_box(key, || {
+        if crate::acp::hosts(key) {
+            return serde_json::to_value(crate::acp::unqueue(key, &p.id).map_err(words)?).map_err(words);
+        }
         let (cfg, board) = (cfg()?, engine.board());
         let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
         let removed = harness::adapter(s.harness).remove_queued(&harness::Ctx { account: &account }, s, &p.id).map_err(words)?;

@@ -390,7 +390,6 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     };
   }, [s.key, askStream, reply]);
   const active = s.status === 'working' || s.status === 'needs';
-  const writes = useSyncExternalStore(reply.subscribe, () => active && !!reply.get()?.text);
 
   // Each read from the start: cursors are places in one record, and a job that went on from
   // another session's conversation writes its own at its next prompt, so the view reads from
@@ -746,18 +745,15 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
   const told = useMemo(() => new Map(items.filter((it) => it.kind === 'codealong').flatMap((it) => [toldIn(it.text)].flatMap((t) => (t ? [[it, t] as const] : [])))), [items]);
   const undrawn = useCallback((it: TranscriptItem) => told.size > 0 && it.kind === 'agent' && saysNothing(it.text), [told]);
   const rawRows = useMemo(() => rowsOf(folded, toolDisplay), [folded, toolDisplay]);
-  const rows = useMemo(() => foldTurns(rawRows, { mode: toolDisplay, active: active || writes, undrawn }), [rawRows, toolDisplay, active, writes, undrawn]);
-  // Runs go by what's drawn: a run's time under a dash that isn't would be lost.
-  const headings = useMemo(() => headingsOf(folded.filter((it) => !undrawn(it))), [folded, undrawn]);
-  const editable = useMemo(() => editablePrompts(items, before == null), [items, before]);
   // Your messages to it still on their way, less the ones its record has now.
   const ahead = useAhead();
   const sends = useMemo(() => ahead.filter((a) => a.change.kind === 'send' && a.change.key === s.key), [ahead, s.key]);
   const { showing: sent, found } = useMemo(() => inRecord(sends, items), [sends, items]);
-  // What its harness holds until the turn ends, as the board lists it (the Codex app's queue),
-  // which has it after a relaunch, and one sent from elsewhere too: one of yours it holds, by the
-  // id its send went under, shows there rather than twice. One you sent into the turn from there
-  // (Send now) shows as a message sent instead, and one you took out (Remove, Edit) not at all.
+  // What its harness or Codealong holds until the turn ends, as the board lists it (the Codex
+  // app's queue, Claude Code's queue, hosted ACP sessions), which has it after a relaunch, and one
+  // sent from elsewhere too: one of yours it holds, by the id its send went under, shows there
+  // rather than twice. One you sent into the turn from there (Send now) shows as a message sent
+  // instead, and one you took out (Remove, Edit) not at all.
   const removals = useMemo(() => ahead.flatMap((a) => (a.change.kind === 'unqueue' && a.change.key === s.key ? [{ id: a.change.id, going: a.doneAt == null }] : [])), [ahead, s.key]);
   const queued = useMemo(() => {
     const steered = new Set(sends.flatMap((a) => (a.change.kind === 'send' && a.change.steers ? [a.change.steers] : [])));
@@ -796,6 +792,21 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
     const held = new Set(queued.map((m) => m.id));
     return sent.filter((a) => a.queuedAs == null || (!held.has(a.queuedAs) && !removing));
   }, [sent, queued, removing]);
+  // A live ACP stream holds its text until the next tool call or turn end, even after the harness
+  // has already flushed that exact message to its transcript: suppress the duplicate once recorded.
+  const recorded = useMemo(() => {
+    if (showing.some((a) => a.change.kind === 'send' && !a.change.working)) return null;
+    const last = items[items.length - 1];
+    return last?.kind === 'agent' ? last.text.trim() : null;
+  }, [items, showing]);
+  const writes = useSyncExternalStore(reply.subscribe, () => {
+    const t = active ? reply.get()?.text : null;
+    return !!t && t.trim() !== recorded;
+  });
+  const rows = useMemo(() => foldTurns(rawRows, { mode: toolDisplay, active: active || writes, undrawn }), [rawRows, toolDisplay, active, writes, undrawn]);
+  // Runs go by what's drawn: a run's time under a dash that isn't would be lost.
+  const headings = useMemo(() => headingsOf(folded.filter((it) => !undrawn(it))), [folded, undrawn]);
+  const editable = useMemo(() => editablePrompts(items, before == null), [items, before]);
   // A reply streaming in starts a run of its own after yours on their way or another speaker, and
   // otherwise goes on with the agent's, whose time it then says under it (`headingsOf` `open`).
   const startsRun = showing.length > 0 || heads(headings.last, 'agent', now);
@@ -953,6 +964,7 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               <Writing
                 reply={reply}
                 active={active}
+                recorded={recorded}
                 now={now}
                 label={s.status === 'working' ? 'Writing' : undefined}
                 who={s.account}
@@ -992,22 +1004,24 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
               {queued.map((m) => {
                 const words = heldWords(sends, m);
                 const noEdit = uneditable(words, aside);
+                // Hosted ACP sessions hold their queue in Codealong until the current turn ends
+                // (never between steps, and without Claude Code's terminal give-all-back quirk).
+                const queueHarness = s.hosted ? null : s.harness;
                 return (
                   <NotYetSaid
                     key={queuedKey(m)}
                     prompt={queuedKey(m)}
                     text={m.text}
-                    state={queuedState(s.harness)}
-                    // While the turn would take it sooner, as Steer beside it in the Codex app does,
-                    // and Claude Code's send-now key under it in its terminal; Remove, as the trash
-                    // beside it in the Codex app, while keys reach Claude Code's box; and Edit, as ↑
-                    // there, where there's a box below for it to go to.
+                    state={queuedState(queueHarness)}
+                    // While the turn would take it sooner (`steerable`), each held message offers
+                    // Send now, Edit and Remove; hosted ACP sessions hold the queue in Codealong,
+                    // so they offer Edit and Remove even without mid-turn steering.
                     action={
-                      s.steerable && (
+                      (s.steerable || s.hosted) && (
                         <span className="ca-thread-heldacts">
-                          <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={sendsHeldNow(s.harness)} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />
-                          {answeredBelow && <Button variant="ghost" size="sm" icon="pencil" className="ca-thread-editheld" title={noEdit ?? editsHeld(s.harness)} aria-label="Edit" disabled={removing || noEdit != null} onClick={() => words != null && edit(m, words)} />}
-                          <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={removesHeld(s.harness)} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />
+                          {s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={sendsHeldNow(s.harness)} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />}
+                          {answeredBelow && <Button variant="ghost" size="sm" icon="pencil" className="ca-thread-editheld" title={noEdit ?? editsHeld(queueHarness)} aria-label="Edit" disabled={removing || noEdit != null} onClick={() => words != null && edit(m, words)} />}
+                          <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={removesHeld(queueHarness)} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />
                         </span>
                       )
                     }

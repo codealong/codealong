@@ -4835,11 +4835,18 @@ running?: RunningIn | null,
  */
 queuedAt?: number | null, 
 /**
- * The messages it holds, in the order they'll go, where its harness says what they are (the
- * Codex app's follow-up queue): a window shows them at the end of its conversation, whoever
- * sent them, until they go in. Empty where it holds none or its harness doesn't say.
+ * The messages it holds, in the order they'll go, where its harness or Codealong says what
+ * they are (the Codex app's follow-up queue, Claude Code's queue, hosted ACP sessions): a
+ * window shows them at the end of its conversation, whoever sent them, until they go in.
+ * Empty where it holds none or its harness doesn't say.
  */
 queued?: Array<QueuedMessage>, 
+/**
+ * Queued user messages that weren't sent because the running turn stopped or failed (hosted
+ * ACP sessions): each window puts them back into the session's reply box once, by id, so
+ * nothing the user queued is silently discarded. Empty once the next turn begins.
+ */
+returnedQueued?: Array<QueuedMessage>, 
 /**
  * How its turn ended, as Jev read it (insights.rs, when `[decisions] sessions` is on) or as an
  * agent tagged it (`codealong session tag`, tags.rs): `by` names the agent's session.

@@ -7,9 +7,9 @@ use std::sync::Mutex;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use super::{key_of, state, Claim, Hosted};
+use super::{key_of, queue, state, Claim, Hosted};
 use crate::config;
-use crate::model::Harness;
+use crate::model::{Harness, QueuedMessage};
 use crate::store;
 use crate::util::now_ms;
 
@@ -31,11 +31,17 @@ pub(super) struct Remembered {
     /// Set by builds that record `paused_turn` explicitly; absent on legacy entries that only cleared `turn`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tracks_pause: bool,
+    /// Prompts queued behind a running turn, kept across crashes so they aren't lost (`note_queue`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) queue: Vec<QueuedMessage>,
+    /// Unsent user prompts returned to the reply box after a stop or error (`note_queue`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) returned: Vec<QueuedMessage>,
 }
 
 impl Remembered {
     pub(super) fn new(harness: Harness, account: String, id: String, cwd: String) -> Self {
-        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true }
+        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), returned: Vec::new() }
     }
 
     fn needs_migration(&self) -> bool {
@@ -62,7 +68,17 @@ impl Remembered {
     pub(super) fn into_hosted(mut self, now: i64) -> Hosted {
         self.normalize(now);
         let note_seq = self.turn.max(self.paused_turn).unwrap_or(0);
-        Hosted { account: self.account, id: self.id, cwd: self.cwd, note_seq, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
+        // If a turn was cut off, keep queued prompts behind it so `reconnect` (or manual Carry on)
+        // runs them in order once the resumed turn finishes; if no turn was running, return any
+        // leftover user-authored queued prompts to the reply box instead of leaving them stranded.
+        let (queue, returned) = if self.turn.is_some() {
+            (self.queue, self.returned)
+        } else {
+            let mut returned = self.returned;
+            queue::return_from(&mut returned, self.queue);
+            (Vec::new(), returned)
+        };
+        Hosted { account: self.account, id: self.id, cwd: self.cwd, note_seq, queue, returned, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
     }
 }
 
@@ -231,6 +247,31 @@ fn note_cwd_in(path: &Path, key: &str, cwd: &str) -> Result<()> {
     Ok(())
 }
 
+/// Syncs `hosted.json`'s `queue` and `returned` lists for `key` to its current in-memory state
+/// under `TURN_SYNC`, so overlapping queue changes always converge disk to memory.
+pub(super) fn note_queue(key: &str) {
+    let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((queue, returned, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| Some((h.queue.clone(), h.returned.clone(), hosted_file_of(h)?))) else {
+        return;
+    };
+    let _ = store::noted(&path, note_queue_in(&path, key, &queue, &returned));
+}
+
+fn note_queue_in(path: &Path, key: &str, queue: &[QueuedMessage], returned: &[QueuedMessage]) -> Result<()> {
+    store::change(path, WHAT, |all: &mut Vec<Remembered>| {
+        let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) else {
+            return false;
+        };
+        if r.queue == queue && r.returned == returned {
+            return false;
+        }
+        r.queue = queue.to_vec();
+        r.returned = returned.to_vec();
+        true
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +318,40 @@ mod tests {
         assert_eq!(migrated.len(), 1);
         assert!(migrated[0].tracks_pause);
         assert_eq!(migrated[0].paused_at, Some(5_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn note_queue_persists_and_into_hosted_restores_or_returns_by_turn_state() {
+        let dir = store::test_dir("acp-note-queue");
+        let path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, "antigravity", "s-q");
+        remember_in(&path, Remembered::new(Harness::Antigravity, "antigravity".into(), "s-q".into(), "/w".into())).unwrap();
+
+        let q1 = QueuedMessage { id: "acp-q-1".into(), at: 100, text: "Follow up".into() };
+        let r1 = QueuedMessage { id: "acp-q-0".into(), at: 50, text: "Earlier".into() };
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: "antigravity".into(), id: "s-q".into(), cwd: "/w".into(), queue: vec![q1.clone()], returned: vec![r1.clone()], remembered: true, remembered_file: Some(path.clone()), ..Default::default() },
+        );
+        note_queue(&key);
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        assert_eq!(saved[0].queue, vec![q1.clone()]);
+        assert_eq!(saved[0].returned, vec![r1.clone()]);
+        state().sessions.remove(&key);
+
+        // With an active cut-off turn, queued prompts stay in `queue` behind it.
+        let mut with_turn = saved[0].clone();
+        with_turn.turn = Some(1000);
+        let hosted = with_turn.into_hosted(2000);
+        assert_eq!(hosted.queue, vec![q1.clone()]);
+        assert_eq!(hosted.returned, vec![r1.clone()]);
+
+        // Without an active turn, leftover user queued prompts move into `returned`.
+        let hosted_idle = saved[0].clone().into_hosted(2000);
+        assert!(hosted_idle.queue.is_empty());
+        assert_eq!(hosted_idle.returned, vec![r1, q1]);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
