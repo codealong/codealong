@@ -54,8 +54,8 @@ pub use options::{switch, switch_mode, Switched};
 use options::{active_model, apply_queued_switch, current_option, modes_offered, offered_option, set_config, set_model, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
-pub use queue::{ack_returned, glance as glance_batched, unqueue};
-use queue::flush_queued;
+pub use queue::{ack_returned, glance as glance_batched, unqueue, QueueAuthor};
+use queue::{flush_queued, HeldPrompt};
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
 #[cfg(test)]
 pub(crate) use release::with_held_running_for_test;
@@ -231,10 +231,10 @@ struct Hosted {
     /// in wait here too (`Permission::form`).
     permissions: Vec<Permission>,
     /// Prompts sent while a turn ran, sent in order once it ends (`acp/queue.rs`).
-    queue: Vec<QueuedMessage>,
+    queue: Vec<HeldPrompt>,
     /// Queued prompt claimed for the next turn while `ready_model` / `start_request_if` runs,
     /// kept recoverable (and on disk in `hosted.json`) until `session/prompt` is written.
-    starting_prompt: Option<QueuedMessage>,
+    starting_prompt: Option<HeldPrompt>,
     /// Unsent user prompts returned to the reply box when a turn stopped or failed (`acp/queue.rs`).
     returned: Vec<QueuedMessage>,
     /// Model and effort switches requested while a turn ran, applied once it ends (before any
@@ -1132,6 +1132,16 @@ pub fn in_turn(key: &str) -> bool {
 /// Sends a prompt to a session Codealong runs. Says what happened, and when queued behind a
 /// running turn, the id `Session::queued` lists it under.
 pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> Result<crate::send::Sent> {
+    send_inner(a, key, text, fallback, None)
+}
+
+/// Sends a prompt to a session Codealong runs, recording its known `QueueAuthor` if it queues
+/// behind a running turn so user-edited copies of automated prompts keep user authorship.
+pub fn send_as(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>) -> Result<crate::send::Sent> {
+    send_inner(a, key, text, fallback, author)
+}
+
+fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>) -> Result<crate::send::Sent> {
     in_app()?;
     // Whether a turn is running or this one begins is decided under one lock, before the session
     // is picked up in the process: two sends at once start one turn, the other queued behind it.
@@ -1153,7 +1163,7 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
                 bail!("It's still being picked up in Codealong: send again in a moment.");
             }
             h.close_after_turn = false;
-            let (queued, replaced) = queue::enqueue_with_replaced(h, text.to_string());
+            let (queued, replaced) = queue::enqueue_with_replaced(h, text.to_string(), author);
             Err((queued.id, replaced))
         } else {
             let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);

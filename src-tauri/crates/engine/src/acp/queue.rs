@@ -4,24 +4,28 @@
 //! to keep automated backlogs from drowning a session:
 //! - User-authored prompts stay FIFO among themselves and sit ahead of automated Codealong/agent
 //!   messages so a user reply isn't buried behind a review backlog.
-//! - A newer own-PR review (`autoreview::glance`) for the same PR supersedes an older queued
-//!   review for that PR in place.
-//! - When draining, consecutive `by_codealong` messages coalesce (up to `MAX_BATCH_ITEMS` /
+//! - A newer Codealong own-PR review (`glance::of_single` with `About::Review` and a PR URL)
+//!   supersedes an older queued review for that same PR in place.
+//! - When draining, consecutive Codealong messages coalesce (up to `MAX_BATCH_ITEMS` /
 //!   `MAX_BATCH_BYTES`) into a single turn instead of running N separate turns, while staying
 //!   individual items in `Session::queued` until popped so Edit / Remove still work per card.
 //!
-//! Queued prompts are persisted in `hosted.json` across server crashes (`remember::try_note_queue`
-//! / `note_queue`), and user prompts are returned to the reply box (`Hosted::returned` ->
-//! `Session::returned_queued`) when a turn is stopped or fails instead of being silently discarded.
-//! A prompt claimed for the next turn stays in `Hosted::starting_prompt` (and on disk in
-//! `hosted.json`) until `session/prompt` is actually written, so a Stop or crash during
-//! `ready_model` still recovers it.
+//! Each newly queued prompt carries its known `QueueAuthor` from `send.rs` (`HeldPrompt::author`),
+//! so editing and resending a queued Codealong item from the reply box stays user-authored even if
+//! its text retains Codealong's byline; legacy entries without `author` fall back to byline
+//! inference. Queued prompts are persisted in `hosted.json` across server crashes
+//! (`remember::try_note_queue` / `note_queue`), and user prompts are returned to the reply box
+//! (`Hosted::returned` -> `Session::returned_queued`) when a turn is stopped or fails instead of
+//! being silently discarded. A prompt claimed for the next turn stays in `Hosted::starting_prompt`
+//! (and on disk in `hosted.json`) until `session/prompt` is actually written, so a Stop or crash
+//! during `ready_model` still recovers it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
 
 use super::{apply_queued_switch, begin, notify, run_turn, state, try_note_queue, Agent, Change, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
@@ -40,54 +44,129 @@ const MAX_BATCH_BYTES: usize = 32 * 1024;
 /// Suffix of the leading line on a coalesced batch (`format_batch` / `glance`).
 const BATCH_LEAD_SUFFIX: &str = " messages from Codealong arrived while your last turn ran; handle them together:";
 
-/// Identity of an own-PR review message for deduplicating stale queued reviews of the same PR.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum ReviewPr {
-    Url(String),
-    Number(u64),
+/// Known sender of a queued hosted ACP prompt, preserved across persistence and handover so
+/// user-edited copies of automated messages are never reclassified by their retained byline.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum QueueAuthor {
+    User,
+    Codealong,
+    Agent,
 }
 
-/// Returns the PR identity if `text` is a Codealong-bylined own-PR review (`autoreview::glance`),
-/// so a newer review for the same PR can supersede an older queued one without colliding across
-/// repositories or matching user-authored prompts.
-fn review_pr_key(text: &str) -> Option<ReviewPr> {
-    let body = crate::send::from_codealong(text)?;
-    let body = body.strip_prefix(crate::send::RESUMED_TO_TELL).map_or(body, str::trim_start);
-    let pr = crate::autoreview::glance(body)?.pr?;
-    Some(match pr.url {
-        Some(url) => ReviewPr::Url(url.trim().to_string()),
-        None => ReviewPr::Number(pr.number),
-    })
+impl QueueAuthor {
+    /// Maps a `send::Sender` to its known queue authorship category (`None` for `Elsewhere`, where
+    /// another Mac or `--snapshot --send` may have sent an agent or user prompt, falling back to
+    /// byline inference).
+    pub fn from_sender(sender: &crate::send::Sender) -> Option<Self> {
+        match sender {
+            crate::send::Sender::You => Some(Self::User),
+            crate::send::Sender::Elsewhere => None,
+            crate::send::Sender::Codealong => Some(Self::Codealong),
+            crate::send::Sender::Agent(_) | crate::send::Sender::AgentFyi(_) | crate::send::Sender::Side(_) => Some(Self::Agent),
+        }
+    }
 }
 
-/// Builds a new queued prompt with a unique id across turns and restarts.
-pub(super) fn make(text: String) -> QueuedMessage {
+/// Internal queued prompt entry stored on `Hosted::queue`, `hosted.json`, and handover snapshots.
+/// Wire-compatible with `QueuedMessage`: older builds ignore the optional `author` field, and
+/// legacy entries without `author` fall back to byline inference.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(super) struct HeldPrompt {
+    pub(super) id: String,
+    pub(super) at: i64,
+    pub(super) text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) author: Option<QueueAuthor>,
+}
+
+impl HeldPrompt {
+    pub(super) fn into_wire(self) -> QueuedMessage {
+        QueuedMessage { id: self.id, at: self.at, text: self.text }
+    }
+
+    pub(super) fn to_wire(&self) -> QueuedMessage {
+        QueuedMessage { id: self.id.clone(), at: self.at, text: self.text.clone() }
+    }
+}
+
+impl From<QueuedMessage> for HeldPrompt {
+    fn from(m: QueuedMessage) -> Self {
+        Self { id: m.id, at: m.at, text: m.text, author: None }
+    }
+}
+
+/// Whether `entry` is a user-authored prompt: honors known `author`, falling back to byline
+/// inference for legacy entries without one.
+pub(super) fn is_user(entry: &HeldPrompt) -> bool {
+    match entry.author {
+        Some(QueueAuthor::User) => true,
+        Some(QueueAuthor::Codealong | QueueAuthor::Agent) => false,
+        None => is_user_prompt(&entry.text),
+    }
+}
+
+/// Whether `entry` is an automated message from Codealong itself: honors known `author`, falling
+/// back to `send::from_codealong` for legacy entries without one.
+fn is_codealong(entry: &HeldPrompt) -> bool {
+    match entry.author {
+        Some(QueueAuthor::Codealong) => true,
+        Some(QueueAuthor::User | QueueAuthor::Agent) => false,
+        None => crate::send::from_codealong(&entry.text).is_some(),
+    }
+}
+
+/// Returns the canonical PR URL if `entry` is a Codealong-bylined own-PR review (`About::Review`
+/// via `glance::of_single`, respecting schedule/nudge/helper precedence). Returns `None` when the
+/// entry is not from Codealong, is another kind of Codealong message quoting review text, or has
+/// no PR URL (so URL-less legacy reviews from different repositories never collide).
+fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
+    if !is_codealong(entry) {
+        return None;
+    }
+    let body = crate::send::from_codealong(&entry.text)?;
+    let g = crate::glance::of_single(body);
+    if g.about != crate::glance::About::Review {
+        return None;
+    }
+    g.pr?.url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty())
+}
+
+/// Builds a new queued prompt with a unique id across turns and restarts (`author: None`).
+pub(super) fn make(text: String) -> HeldPrompt {
+    make_as(text, None)
+}
+
+/// Builds a new queued prompt with an explicit optional `author`.
+pub(super) fn make_as(text: String, author: Option<QueueAuthor>) -> HeldPrompt {
     let at = now_ms();
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    QueuedMessage { id: format!("acp-q-{at}-{seq}"), at, text }
+    HeldPrompt { id: format!("acp-q-{at}-{seq}"), at, text, author }
 }
 
-/// Enqueues `text` into `h.queue`, returning `(msg, replaced)` where `replaced` holds any older
-/// same-PR review(s) superseded in place so callers can roll back if persisting `hosted.json` fails:
+/// Enqueues `text` into `h.queue` with optional known `author`, returning `(msg, replaced)` where
+/// `replaced` holds any older same-PR review(s) superseded in place so callers can roll back if
+/// persisting `hosted.json` fails:
 /// - User prompts insert ahead of non-user messages (FIFO among user prompts).
 /// - Own-PR reviews for a PR that already has a queued review replace the older review in place.
 /// - Other messages append at the back.
-pub(super) fn enqueue_with_replaced(h: &mut Hosted, text: String) -> (QueuedMessage, Vec<QueuedMessage>) {
-    let msg = make(text);
+pub(super) fn enqueue_with_replaced(h: &mut Hosted, text: String, author: Option<QueueAuthor>) -> (QueuedMessage, Vec<HeldPrompt>) {
+    let entry = make_as(text, author);
+    let wire = entry.to_wire();
     let mut replaced = Vec::new();
-    if is_user_prompt(&msg.text) {
-        if let Some(pos) = h.queue.iter().position(|m| !is_user_prompt(&m.text)) {
-            h.queue.insert(pos, msg.clone());
+    if is_user(&entry) {
+        if let Some(pos) = h.queue.iter().position(|m| !is_user(m)) {
+            h.queue.insert(pos, entry);
         } else {
-            h.queue.push(msg.clone());
+            h.queue.push(entry);
         }
-    } else if let Some(pr_key) = review_pr_key(&msg.text) {
-        if let Some(pos) = h.queue.iter().position(|m| review_pr_key(&m.text).as_ref() == Some(&pr_key)) {
-            replaced.push(std::mem::replace(&mut h.queue[pos], msg.clone()));
+    } else if let Some(pr_key) = review_pr_key(&entry) {
+        if let Some(pos) = h.queue.iter().position(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
+            replaced.push(std::mem::replace(&mut h.queue[pos], entry));
             let mut idx = 0;
             let mut kept = Vec::with_capacity(h.queue.len());
             for item in std::mem::take(&mut h.queue) {
-                if idx <= pos || review_pr_key(&item.text).as_ref() != Some(&pr_key) {
+                if idx <= pos || review_pr_key(&item).as_deref() != Some(pr_key.as_str()) {
                     kept.push(item);
                 } else {
                     replaced.push(item);
@@ -96,79 +175,148 @@ pub(super) fn enqueue_with_replaced(h: &mut Hosted, text: String) -> (QueuedMess
             }
             h.queue = kept;
         } else {
-            h.queue.push(msg.clone());
+            h.queue.push(entry);
         }
     } else {
-        h.queue.push(msg.clone());
+        h.queue.push(entry);
     }
-    (msg, replaced)
+    (wire, replaced)
 }
 
-/// Enqueues `text` into `h.queue` and returns the queued message.
+/// Enqueues `text` into `h.queue` with optional known `author` and returns the queued wire message.
 #[cfg(test)]
-pub(super) fn enqueue(h: &mut Hosted, text: String) -> QueuedMessage {
-    enqueue_with_replaced(h, text).0
+pub(super) fn enqueue(h: &mut Hosted, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
+    enqueue_with_replaced(h, text, author).0
 }
 
 /// Normalizes a restored or handed-over queue: deduplicates same-PR own reviews (keeping the
 /// latest at the first occurrence's slot) and stably partitions user prompts ahead of automated
 /// messages so displayed order matches dequeue order.
-pub(super) fn normalize(queue: &mut Vec<QueuedMessage>) {
+pub(super) fn normalize(queue: &mut Vec<HeldPrompt>) {
     if queue.len() < 2 {
         return;
     }
-    let mut first_pos: HashMap<ReviewPr, usize> = HashMap::new();
-    let mut out: Vec<QueuedMessage> = Vec::with_capacity(queue.len());
-    for msg in std::mem::take(queue) {
-        if let Some(pr_key) = review_pr_key(&msg.text) {
+    let mut first_pos: HashMap<String, usize> = HashMap::new();
+    let mut out: Vec<HeldPrompt> = Vec::with_capacity(queue.len());
+    for entry in std::mem::take(queue) {
+        if let Some(pr_key) = review_pr_key(&entry) {
             if let Some(&pos) = first_pos.get(&pr_key) {
-                out[pos] = msg;
+                out[pos] = entry;
                 continue;
             }
             first_pos.insert(pr_key, out.len());
         }
-        out.push(msg);
+        out.push(entry);
     }
-    out.sort_by_key(|m| !is_user_prompt(&m.text));
+    out.sort_by_key(|m| !is_user(m));
     *queue = out;
 }
 
-/// Formats 2+ consecutive `by_codealong` bodies as one Codealong-bylined prompt.
+/// Formats 2+ consecutive `by_codealong` bodies as one Codealong-bylined prompt. Every non-empty
+/// line inside each body is indented by two spaces under `### Message k of n` (as `glance::item`
+/// indents list items), so a body quoting a `### Message …` heading can never collide with a real
+/// boundary.
 fn format_batch(bodies: &[&str]) -> String {
     let n = bodies.len();
     let mut out = format!("{n}{BATCH_LEAD_SUFFIX}");
     for (i, body) in bodies.iter().enumerate() {
         let k = i + 1;
-        out.push_str(&format!("\n\n### Message {k} of {n}\n\n{}", body.trim()));
+        out.push_str(&format!("\n\n### Message {k} of {n}\n\n"));
+        for (j, line) in body.trim().split('\n').enumerate() {
+            if j > 0 {
+                out.push('\n');
+            }
+            if !line.is_empty() {
+                out.push_str("  ");
+                out.push_str(line);
+            }
+        }
     }
     crate::send::by_codealong(&out)
+}
+
+/// Parses a `format_batch` body (past `FROM_CODEALONG_ITSELF`) back into its `n` unindented item
+/// bodies. Rejects counts outside `2..=MAX_BATCH_ITEMS` before allocating and rejects malformed
+/// boundaries or unindented lines.
+fn parse_batch_items(text: &str) -> Option<Vec<String>> {
+    let mut lines = text.split('\n');
+    let first = lines.next()?;
+    let n: usize = first.strip_suffix(BATCH_LEAD_SUFFIX)?.parse().ok()?;
+    if !(2..=MAX_BATCH_ITEMS).contains(&n) {
+        return None;
+    }
+    if lines.next()? != "" || lines.next()? != format!("### Message 1 of {n}") || lines.next()? != "" {
+        return None;
+    }
+    let mut items: Vec<String> = Vec::with_capacity(n);
+    let mut cur: Vec<&str> = Vec::new();
+    let mut next_k = 2usize;
+    let mut expect_blank = false;
+    for line in lines {
+        if expect_blank {
+            if !line.is_empty() {
+                return None;
+            }
+            expect_blank = false;
+            continue;
+        }
+        if next_k <= n && line == format!("### Message {next_k} of {n}") {
+            if cur.pop() != Some("") {
+                return None;
+            }
+            items.push(cur.join("\n"));
+            cur.clear();
+            next_k += 1;
+            expect_blank = true;
+        } else if line.is_empty() {
+            cur.push("");
+        } else if let Some(unindented) = line.strip_prefix("  ") {
+            cur.push(unindented);
+        } else {
+            return None;
+        }
+    }
+    if expect_blank || next_k != n + 1 {
+        return None;
+    }
+    items.push(cur.join("\n"));
+    Some(items)
 }
 
 /// Claims the next prompt to run from `h.queue` into `h.starting_prompt` (so it stays persisted
 /// in `hosted.json` and recoverable on Stop until `session/prompt` is actually written):
 /// - Any queued user prompt runs first (one per turn, unchanged).
-/// - Otherwise, if the head is a `by_codealong` message, consecutive `by_codealong` messages up
-///   to `MAX_BATCH_ITEMS` / `MAX_BATCH_BYTES` are coalesced into one turn.
+/// - Otherwise, if the head is a Codealong message, consecutive Codealong messages up to
+///   `MAX_BATCH_ITEMS` / `MAX_BATCH_BYTES` are coalesced into one turn.
 /// - Otherwise, pops the head message unchanged.
 pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
     if h.queue.is_empty() {
         return None;
     }
-    if let Some(pos) = h.queue.iter().position(|m| is_user_prompt(&m.text)) {
-        let msg = h.queue.remove(pos);
-        let text = msg.text.clone();
-        h.starting_prompt = Some(msg);
+    if let Some(pos) = h.queue.iter().position(is_user) {
+        let entry = h.queue.remove(pos);
+        let text = entry.text.clone();
+        h.starting_prompt = Some(entry);
+        return Some(text);
+    }
+    if !is_codealong(&h.queue[0]) {
+        let entry = h.queue.remove(0);
+        let text = entry.text.clone();
+        h.starting_prompt = Some(entry);
         return Some(text);
     }
     let Some(first_body) = crate::send::from_codealong(&h.queue[0].text) else {
-        let msg = h.queue.remove(0);
-        let text = msg.text.clone();
-        h.starting_prompt = Some(msg);
+        let entry = h.queue.remove(0);
+        let text = entry.text.clone();
+        h.starting_prompt = Some(entry);
         return Some(text);
     };
     let mut count = 1usize;
     let mut bytes = first_body.len();
     while count < h.queue.len() && count < MAX_BATCH_ITEMS {
+        if !is_codealong(&h.queue[count]) {
+            break;
+        }
         let Some(body) = crate::send::from_codealong(&h.queue[count].text) else { break };
         if bytes + body.len() > MAX_BATCH_BYTES {
             break;
@@ -177,56 +325,81 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
         count += 1;
     }
     if count == 1 {
-        let msg = h.queue.remove(0);
-        let text = msg.text.clone();
-        h.starting_prompt = Some(msg);
+        let entry = h.queue.remove(0);
+        let text = entry.text.clone();
+        h.starting_prompt = Some(entry);
         return Some(text);
     }
-    let drained: Vec<QueuedMessage> = h.queue.drain(..count).collect();
+    let drained: Vec<HeldPrompt> = h.queue.drain(..count).collect();
     let bodies: Vec<&str> = drained.iter().map(|m| crate::send::from_codealong(&m.text).unwrap_or(&m.text)).collect();
     let text = format_batch(&bodies);
-    h.starting_prompt = Some(QueuedMessage { id: drained[0].id.clone(), at: drained.last().unwrap().at, text: text.clone() });
+    h.starting_prompt = Some(HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text: text.clone(), author: Some(QueueAuthor::Codealong) });
     Some(text)
 }
 
-/// What a coalesced batch (`format_batch`) comes to on its card in the conversation (glance.rs).
-pub fn glance(text: &str) -> Option<crate::glance::Glance> {
-    let (first, rest) = text.split_once("\n\n")?;
-    let n: usize = first.strip_suffix(BATCH_LEAD_SUFFIX)?.parse().ok()?;
-    if n < 2 {
-        return None;
-    }
-    let mut items = Vec::with_capacity(n);
-    let mut rem = rest;
-    for k in 1..=n {
-        let header = format!("### Message {k} of {n}\n\n");
-        let after_header = rem.strip_prefix(&header)?;
-        if k < n {
-            let next_sep = format!("\n\n### Message {} of {n}\n\n", k + 1);
-            let at = after_header.find(&next_sep)?;
-            items.push(after_header[..at].trim());
-            rem = &after_header[at + 2..];
-        } else {
-            items.push(after_header.trim());
+/// Extracts `owner/repo` from a GitHub-style PR URL (`https://host/owner/repo/pull/123`).
+fn pr_repo_slug(url: &str) -> Option<&str> {
+    let after = url.split("://").nth(1)?;
+    let path = after.split_once('/')?.1;
+    let (repo, _) = path.rsplit_once("/pull/")?;
+    (!repo.is_empty()).then_some(repo)
+}
+
+/// Formats a PR label as `#N`, qualifying with `owner/repo#N` when `ambiguous` contains `N`
+/// (multiple repositories share `#N` in the same batch).
+fn pr_label(pr: &crate::glance::Pr, ambiguous: &HashSet<u64>) -> String {
+    if ambiguous.contains(&pr.number) {
+        if let Some(repo) = pr.url.as_deref().and_then(pr_repo_slug) {
+            return format!("{repo}#{}", pr.number);
         }
     }
+    format!("#{}", pr.number)
+}
+
+/// What a coalesced batch (`format_batch`) comes to on its card in the conversation (glance.rs).
+/// Preserves structured helper session links (`Part::session`) and disambiguates same-number PRs
+/// from different repositories.
+pub fn glance(text: &str) -> Option<crate::glance::Glance> {
+    let items = parse_batch_items(text)?;
+    let n = items.len();
     let parsed: Vec<crate::glance::Glance> = items.iter().map(|body| crate::glance::of_single(body)).collect();
+    let mut urls_by_num: HashMap<u64, HashSet<Option<&str>>> = HashMap::new();
+    for g in &parsed {
+        if let Some(p) = &g.pr {
+            urls_by_num.entry(p.number).or_default().insert(p.url.as_deref());
+        }
+    }
+    let ambiguous: HashSet<u64> = urls_by_num.into_iter().filter(|(_, urls)| urls.len() > 1).map(|(num, _)| num).collect();
+
     let first_about = parsed[0].about;
     let about = if parsed.iter().all(|g| g.about == first_about) { first_about } else { crate::glance::About::Other };
-    let line = if about == crate::glance::About::Review && parsed.iter().all(|g| g.pr.is_some()) {
-        let prs: Vec<String> = parsed.iter().filter_map(|g| g.pr.as_ref().map(|p| format!("#{}", p.number))).collect();
-        format!("{n} reviews: {}", prs.join(", "))
-    } else {
-        let summaries: Vec<String> = parsed
-            .iter()
-            .map(|g| match &g.pr {
-                Some(p) => format!("#{} {}", p.number, g.words()),
+    if about == crate::glance::About::Review && parsed.iter().all(|g| g.pr.is_some()) {
+        let prs: Vec<String> = parsed.iter().filter_map(|g| g.pr.as_ref().map(|p| pr_label(p, &ambiguous))).collect();
+        return Some(crate::glance::line(about, &format!("{n} reviews: {}", prs.join(", "))));
+    }
+    let mut parts: Vec<crate::glance::Part> = Vec::with_capacity(n);
+    for g in &parsed {
+        if g.parts.iter().any(|p| p.session.is_some()) {
+            for (idx, p) in g.parts.iter().enumerate() {
+                let line = if idx == 0 {
+                    match &g.pr {
+                        Some(pr) => format!("{} {}", pr_label(pr, &ambiguous), p.line),
+                        None => p.line.clone(),
+                    }
+                } else {
+                    p.line.clone()
+                };
+                parts.push(crate::glance::Part { session: p.session.clone(), line: crate::glance::cut(&line) });
+            }
+        } else {
+            let line = match &g.pr {
+                Some(pr) => format!("{} {}", pr_label(pr, &ambiguous), g.words()),
                 None => g.words(),
-            })
-            .collect();
-        format!("{n} updates: {}", summaries.join(" · "))
-    };
-    Some(crate::glance::line(about, &line))
+            };
+            parts.push(crate::glance::Part { session: None, line: crate::glance::cut(&line) });
+        }
+    }
+    Some(crate::glance::Glance { about, pr: None, parts })
 }
 
 /// Whether `text` is a prompt the user wrote, rather than a bylined message from Codealong itself
@@ -236,12 +409,12 @@ pub(super) fn is_user_prompt(text: &str) -> bool {
 }
 
 /// Moves any user-authored prompts from `queue` into `returned`. Returns `(had_any, returned_any)`.
-pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<QueuedMessage>) -> (bool, bool) {
+pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<HeldPrompt>) -> (bool, bool) {
     let had_any = !queue.is_empty();
     let mut returned_any = false;
-    for msg in queue {
-        if is_user_prompt(&msg.text) {
-            returned.push(msg);
+    for entry in queue {
+        if is_user(&entry) {
+            returned.push(entry.into_wire());
             returned_any = true;
         }
     }
@@ -288,14 +461,14 @@ pub(super) fn shown(list: &[QueuedMessage]) -> Vec<QueuedMessage> {
 
 /// Projects `h.queue` and `h.returned` onto `s` for the board.
 pub(super) fn overlay(h: &Hosted, s: &mut Session) {
-    s.queued = shown(&h.queue);
+    s.queued = h.queue.iter().map(|m| QueuedMessage { id: m.id.clone(), at: m.at, text: crate::attachments::shorten(&m.text) }).collect();
     s.queued_at = h.queue.iter().map(|m| m.at).max();
     s.returned_queued = shown(&h.returned);
 }
 
 /// Removes `id` from `h.queue` under `st`, refusing while a server hand-over is under way so a
 /// removal can never race past `hand_over`'s snapshot and still be sent by the successor.
-pub(super) fn unqueue_begin(st: &mut State, key: &str, id: &str, handing_over: bool) -> Result<(usize, QueuedMessage)> {
+pub(super) fn unqueue_begin(st: &mut State, key: &str, id: &str, handing_over: bool) -> Result<(usize, HeldPrompt)> {
     if handing_over {
         bail!("Codealong is updating its server.");
     }
@@ -412,30 +585,30 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Harness, Session};
+    use crate::model::{Harness, PrItem, PrState, Session};
 
     #[test]
     fn return_all_keeps_starting_and_user_prompts_and_skips_bylines() {
         let mut h = Hosted::default();
-        let starting = make("Claimed during model setup".into());
+        let starting = make_as("Claimed during model setup".into(), Some(QueueAuthor::User));
         h.starting_prompt = Some(starting.clone());
-        let user = enqueue(&mut h, "How much work remains?".into());
-        enqueue(&mut h, crate::send::by_codealong("PR merged."));
-        enqueue(&mut h, "This message is from another agent, “Helper” (claude on claude, session claude:claude:h), sent with `codealong session send`; it isn't from your user.\n\nDone.".into());
-        let user2 = enqueue(&mut h, "Also check tests.".into());
+        let user = enqueue(&mut h, "How much work remains?".into(), Some(QueueAuthor::User));
+        enqueue(&mut h, crate::send::by_codealong("PR merged."), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, "This message is from another agent, “Helper” (claude on claude, session claude:claude:h), sent with `codealong session send`; it isn't from your user.\n\nDone.".into(), Some(QueueAuthor::Agent));
+        let user2 = enqueue(&mut h, "Also check tests.".into(), Some(QueueAuthor::User));
 
         let (had, returned) = return_all(&mut h);
         assert!(had && returned);
         assert!(h.starting_prompt.is_none());
         assert!(h.queue.is_empty());
-        assert_eq!(h.returned, vec![starting, user, user2]);
+        assert_eq!(h.returned, vec![starting.into_wire(), user, user2]);
     }
 
     #[test]
     fn overlay_exposes_queued_and_returned_messages() {
         let mut h = Hosted::default();
-        let q = enqueue(&mut h, "Next step".into());
-        let r = make("Stopped step".into());
+        let q = enqueue(&mut h, "Next step".into(), Some(QueueAuthor::User));
+        let r = make("Stopped step".into()).into_wire();
         h.returned.push(r.clone());
         let mut s = Session::new(Harness::Antigravity, "antigravity", "s1");
 
@@ -450,19 +623,75 @@ mod tests {
         let key = "antigravity:test-unqueue-handover:s1".to_string();
         let mut st = State::default();
         let mut h = Hosted::default();
-        let q = enqueue(&mut h, "Keep me".into());
+        let q = enqueue(&mut h, "Keep me".into(), Some(QueueAuthor::User));
         st.sessions.insert(key.clone(), h);
 
         let err = unqueue_begin(&mut st, &key, &q.id, true).unwrap_err();
         assert!(err.to_string().contains("updating its server"), "{err}");
-        assert_eq!(st.sessions[&key].queue, vec![q]);
+        assert_eq!(st.sessions[&key].queue.iter().map(HeldPrompt::to_wire).collect::<Vec<_>>(), vec![q]);
+    }
+
+    #[test]
+    fn held_prompt_serde_accepts_with_and_without_author() {
+        let modern: Vec<HeldPrompt> = serde_json::from_str(r#"[{"id":"acp-q-1","at":123,"text":"hello","author":"user"}]"#).unwrap();
+        assert_eq!(modern, vec![HeldPrompt { id: "acp-q-1".into(), at: 123, text: "hello".into(), author: Some(QueueAuthor::User) }]);
+
+        let no_author: Vec<HeldPrompt> = serde_json::from_str(r#"[{"id":"acp-q-2","at":124,"text":"legacy"}]"#).unwrap();
+        assert_eq!(no_author, vec![HeldPrompt { id: "acp-q-2".into(), at: 124, text: "legacy".into(), author: None }]);
+    }
+
+    fn sample_pr(repo: &str, num: u64) -> PrItem {
+        PrItem {
+            key: format!("{repo}#{num}"),
+            repo_slug: repo.into(),
+            repo: repo.rsplit('/').next().unwrap_or(repo).into(),
+            project: "P".into(),
+            number: num,
+            title: format!("Fix #{num}"),
+            url: format!("https://github.com/{repo}/pull/{num}"),
+            state: PrState::Open,
+            author: Some("gwen".into()),
+            mine: true,
+            review_requested: false,
+            requested_by: None,
+            requested_at: None,
+            reviewers_asked: Vec::new(),
+            snoozed_until: None,
+            snoozed_wake: None,
+            nudge: true,
+            nudge_by_default: false,
+            watched: false,
+            review_first: false,
+            waits_to_merge: false,
+            taken_over: false,
+            primary: None,
+            primary_by: None,
+            head: format!("fix-{num}"),
+            base: Some("main".into()),
+            checks: Default::default(),
+            merge: crate::model::Merge::Unknown,
+            additions: 1,
+            deletions: 0,
+            changed_files: 1,
+            created_at: 0,
+            updated_at: 0,
+            merged_at: None,
+            closed_at: None,
+            lanes: Vec::new(),
+            sessions: Vec::new(),
+            head_oid: None,
+            authored_by: None,
+            labels: Vec::new(),
+            auto_review: None,
+            last_review: None,
+            stale_approval: None,
+            turn: None,
+            shared_review: Default::default(),
+        }
     }
 
     fn review_msg(repo: &str, num: u64, sha: &str, extra: &str) -> String {
-        let base = format!(
-            "Codex, gpt-6.2-astra reviewed your pull request #{num} “Fix #{num}” (https://github.com/{repo}/pull/{num}) at {sha}, as gwen has another agent review the pull requests their sessions open. Its review is in [review-{num}-{sha}.md](files/ab/review-{num}-{sha}.md), with 2 comments on lines. It's that agent's review, not gwen's word: fix what holds up, and say which findings you leave and why. {}",
-            crate::nudges::NOT_A_MERGE
-        );
+        let base = crate::autoreview::back_message(&sample_pr(repo, num), sha, "Codex, gpt-6.2-astra", "gwen", &format!("[review-{num}-{sha}.md](files/ab/review-{num}-{sha}.md)"), 2);
         let body = if extra.is_empty() { base } else { format!("{base}\n\n{extra}") };
         crate::send::by_codealong(&body)
     }
@@ -474,11 +703,11 @@ mod tests {
     #[test]
     fn user_prompts_jump_ahead_of_automated_messages_in_fifo_order() {
         let mut h = Hosted::default();
-        let r1 = enqueue(&mut h, review_msg("codealong/codealong", 305, "1111111", ""));
-        let r2 = enqueue(&mut h, review_msg("codealong/codealong", 306, "2222222", ""));
-        let u1 = enqueue(&mut h, "How much work do we have left?".into());
-        let u2 = enqueue(&mut h, "How much work remains here?".into());
-        let r3 = enqueue(&mut h, review_msg("codealong/codealong", 307, "3333333", ""));
+        let r1 = enqueue(&mut h, review_msg("codealong/codealong", 305, "1111111", ""), Some(QueueAuthor::Codealong));
+        let r2 = enqueue(&mut h, review_msg("codealong/codealong", 306, "2222222", ""), Some(QueueAuthor::Codealong));
+        let u1 = enqueue(&mut h, "How much work do we have left?".into(), Some(QueueAuthor::User));
+        let u2 = enqueue(&mut h, "How much work remains here?".into(), Some(QueueAuthor::User));
+        let r3 = enqueue(&mut h, review_msg("codealong/codealong", 307, "3333333", ""), Some(QueueAuthor::Codealong));
 
         assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![u1.id.as_str(), u2.id.as_str(), r1.id.as_str(), r2.id.as_str(), r3.id.as_str()]);
 
@@ -500,35 +729,92 @@ mod tests {
     }
 
     #[test]
+    fn edited_codealong_prompt_sent_by_user_keeps_user_priority_and_is_not_batched_or_replaced() {
+        let mut h = Hosted::default();
+        let r1 = enqueue(&mut h, review_msg("codealong/codealong", 305, "1111111", ""), Some(QueueAuthor::Codealong));
+        let r2 = enqueue(&mut h, review_msg("codealong/codealong", 306, "2222222", ""), Some(QueueAuthor::Codealong));
+
+        // User clicked Edit on a queued Codealong review (retaining FROM_CODEALONG_ITSELF), added
+        // instructions, and resent as Sender::You -> QueueAuthor::User.
+        let edited_text = format!("{}\n\nFocus only on finding #1.", review_msg("codealong/codealong", 305, "1111111", ""));
+        let edited = enqueue(&mut h, edited_text.clone(), QueueAuthor::from_sender(&crate::send::Sender::You));
+        assert_eq!(h.queue.len(), 3);
+        assert_eq!(h.queue[0].id, edited.id);
+        assert_eq!(h.queue[1].id, r1.id);
+        assert_eq!(h.queue[2].id, r2.id);
+
+        // A newer automated review for #305 replaces r1, NEVER the user's edited prompt.
+        let r1_v2 = enqueue(&mut h, review_msg("codealong/codealong", 305, "3333333", ""), Some(QueueAuthor::Codealong));
+        assert_eq!(h.queue.len(), 3);
+        assert_eq!(h.queue[0].id, edited.id);
+        assert_eq!(h.queue[1].id, r1_v2.id);
+
+        // Dequeue runs the user's edited prompt first on its own (never coalesced into a batch),
+        // keeping its user authorship in `starting_prompt` until `session/prompt` is written.
+        assert_eq!(take_next(&mut h), Some(edited_text.clone()));
+        assert_eq!(h.starting_prompt.as_ref().map(|m| m.author), Some(Some(QueueAuthor::User)));
+        assert_eq!(h.queue.len(), 2);
+
+        // Stop/error returns user-authored prompts (both claimed `starting_prompt` and queued)
+        // even when their text still starts with Codealong's byline.
+        let edited2 = enqueue(&mut h, edited_text.clone(), Some(QueueAuthor::User));
+        let (_, returned_any) = return_all(&mut h);
+        assert!(returned_any);
+        assert_eq!(h.returned, vec![edited, edited2]);
+    }
+
+    #[test]
     fn newer_own_review_supersedes_older_queued_review_for_same_pr_only() {
         let mut h = Hosted::default();
-        let r1 = enqueue(&mut h, review_msg("codealong/codealong", 305, "aaaaaaa", ""));
-        let r_other_pr = enqueue(&mut h, review_msg("codealong/codealong", 306, "bbbbbbb", ""));
-        let r_other_repo = enqueue(&mut h, review_msg("other/repo", 305, "ccccccc", ""));
-        let nudge_same_pr = enqueue(&mut h, crate::send::by_codealong("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented."));
+        let r1 = enqueue(&mut h, review_msg("codealong/codealong", 305, "aaaaaaa", ""), Some(QueueAuthor::Codealong));
+        let r_other_pr = enqueue(&mut h, review_msg("codealong/codealong", 306, "bbbbbbb", ""), Some(QueueAuthor::Codealong));
+        let r_other_repo = enqueue(&mut h, review_msg("other/repo", 305, "ccccccc", ""), Some(QueueAuthor::Codealong));
+        let nudge_same_pr = enqueue(&mut h, crate::send::by_codealong("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented."), Some(QueueAuthor::Codealong));
+
+        // A PR nudge whose comment quotes a real `autoreview::back_message` must NOT supersede r1.
+        let quoted_back = crate::autoreview::back_message(&sample_pr("codealong/codealong", 305), "9999999", "Codex, gpt-6.2-astra", "gwen", "[r.md](files/ab/r.md)", 1);
+        let nudge_quoting_review = enqueue(
+            &mut h,
+            crate::send::by_codealong(&format!("On your PR #305 “Fix #305” (https://github.com/codealong/codealong/pull/305):\n- ken commented: “{quoted_back}”")),
+            Some(QueueAuthor::Codealong),
+        );
+        assert_eq!(h.queue.len(), 5);
+        assert_eq!(h.queue[0].id, r1.id);
+        assert_eq!(h.queue[4].id, nudge_quoting_review.id);
 
         // Newer triaged review for codealong/codealong#305 replaces r1 in place.
-        let r1_v2 = enqueue(&mut h, review_msg("codealong/codealong", 305, "ddddddd", "Triaged findings:\n- Check lock order"));
-        assert_eq!(h.queue.len(), 4);
+        let r1_v2 = enqueue(&mut h, review_msg("codealong/codealong", 305, "ddddddd", "Triaged findings:\n- Check lock order"), Some(QueueAuthor::Codealong));
+        assert_eq!(h.queue.len(), 5);
         assert_eq!(h.queue[0].id, r1_v2.id);
         assert!(h.queue[0].text.contains("ddddddd"));
         assert_ne!(h.queue[0].id, r1.id);
         assert_eq!(h.queue[1].id, r_other_pr.id);
         assert_eq!(h.queue[2].id, r_other_repo.id);
         assert_eq!(h.queue[3].id, nudge_same_pr.id);
+        assert_eq!(h.queue[4].id, nudge_quoting_review.id);
 
         // User prompt quoting review text must never supersede a queued review.
-        let quoted = enqueue(&mut h, "Codex, gpt-6.2-astra reviewed your pull request #305 “Fix #305” (https://github.com/codealong/codealong/pull/305) at eeeeeee, as gwen has another agent review the pull requests their sessions open. Its review is in [r.md](files/ab/r.md).".into());
-        assert_eq!(h.queue.len(), 5);
+        let quoted = enqueue(&mut h, quoted_back, Some(QueueAuthor::User));
+        assert_eq!(h.queue.len(), 6);
         assert_eq!(h.queue[0].id, quoted.id);
         assert_eq!(h.queue[1].id, r1_v2.id);
+    }
+
+    #[test]
+    fn url_less_legacy_reviews_for_same_number_are_not_deduplicated() {
+        let legacy_a = crate::send::by_codealong("Codex reviewed your pull request #7 “Repo A fix” at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [r-a.md](files/a/r-a.md).");
+        let legacy_b = crate::send::by_codealong("Codex reviewed your pull request #7 “Repo B fix” at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [r-b.md](files/b/r-b.md).");
+        let mut q = vec![make(legacy_a), make(legacy_b)];
+        normalize(&mut q);
+        assert_eq!(q.len(), 2);
+        assert!(q[0].text.contains("Repo A fix") && q[1].text.contains("Repo B fix"));
     }
 
     #[test]
     fn take_next_keeps_single_message_unchanged_and_stops_batch_at_agent_boundary() {
         let mut h = Hosted::default();
         let only = review_msg("codealong/codealong", 305, "1111111", "");
-        enqueue(&mut h, only.clone());
+        enqueue(&mut h, only.clone(), Some(QueueAuthor::Codealong));
         assert_eq!(take_next(&mut h), Some(only));
         assert!(h.queue.is_empty());
 
@@ -536,10 +822,10 @@ mod tests {
         let m2 = crate::send::by_codealong("PR #2 merged.");
         let ag = agent_msg("Helper finished.");
         let m3 = crate::send::by_codealong("PR #3 merged.");
-        enqueue(&mut h, m1);
-        enqueue(&mut h, m2);
-        enqueue(&mut h, ag.clone());
-        enqueue(&mut h, m3.clone());
+        enqueue(&mut h, m1, Some(QueueAuthor::Codealong));
+        enqueue(&mut h, m2, Some(QueueAuthor::Codealong));
+        enqueue(&mut h, ag.clone(), Some(QueueAuthor::Agent));
+        enqueue(&mut h, m3.clone(), Some(QueueAuthor::Codealong));
 
         let batch = take_next(&mut h).unwrap();
         assert!(batch.contains("PR #1 merged.") && batch.contains("PR #2 merged.") && !batch.contains("Helper finished."));
@@ -552,7 +838,7 @@ mod tests {
     fn take_next_respects_item_and_byte_caps() {
         let mut h = Hosted::default();
         for i in 1..=(MAX_BATCH_ITEMS + 3) {
-            enqueue(&mut h, crate::send::by_codealong(&format!("Update #{i}")));
+            enqueue(&mut h, crate::send::by_codealong(&format!("Update #{i}")), Some(QueueAuthor::Codealong));
         }
         let first = take_next(&mut h).unwrap();
         assert!(first.contains(&format!("### Message {MAX_BATCH_ITEMS} of {MAX_BATCH_ITEMS}")));
@@ -566,9 +852,9 @@ mod tests {
         let huge = crate::send::by_codealong(&"x".repeat(MAX_BATCH_BYTES + 10));
         let small1 = crate::send::by_codealong("small 1");
         let small2 = crate::send::by_codealong("small 2");
-        enqueue(&mut h, huge.clone());
-        enqueue(&mut h, small1);
-        enqueue(&mut h, small2);
+        enqueue(&mut h, huge.clone(), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, small1, Some(QueueAuthor::Codealong));
+        enqueue(&mut h, small2, Some(QueueAuthor::Codealong));
         assert_eq!(take_next(&mut h), Some(huge));
         let rest = take_next(&mut h).unwrap();
         assert!(rest.contains("small 1") && rest.contains("small 2"));
@@ -591,25 +877,43 @@ mod tests {
     }
 
     #[test]
-    fn glance_summarizes_batched_reviews_and_mixed_updates_including_schedules() {
+    fn glance_summarizes_batched_reviews_mixed_updates_quoted_headers_helpers_and_bad_counts() {
         let mut h = Hosted::default();
-        enqueue(&mut h, review_msg("codealong/codealong", 305, "1111111", "Details:\n\n---\n\nKeep this."));
-        enqueue(&mut h, review_msg("codealong/codealong", 306, "2222222", ""));
-        enqueue(&mut h, review_msg("codealong/codealong", 307, "3333333", ""));
+        enqueue(&mut h, review_msg("codealong/codealong", 305, "1111111", "Details:\n\n### Message 2 of 3\n\nQuoted heading."), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, review_msg("codealong/codealong", 306, "2222222", ""), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, review_msg("codealong/codealong", 307, "3333333", ""), Some(QueueAuthor::Codealong));
         let batch = take_next(&mut h).unwrap();
         let body = crate::send::from_codealong(&batch).unwrap();
         let g = crate::glance::of(body);
         assert_eq!(g.about, crate::glance::About::Review);
         assert_eq!(g.words(), "3 reviews: #305, #306, #307");
 
-        // A schedule at the end of a mixed batch must not hijack the whole batch's glance card.
-        enqueue(&mut h, review_msg("codealong/codealong", 309, "4444444", ""));
-        enqueue(&mut h, crate::send::by_codealong("Check queue.\n\nThis comes from the schedule “Morning”: daily."));
+        // Same PR number across two different repositories is disambiguated by repo slug.
+        enqueue(&mut h, review_msg("acme/api", 7, "1111111", ""), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, review_msg("acme/web", 7, "2222222", ""), Some(QueueAuthor::Codealong));
+        let cross = take_next(&mut h).unwrap();
+        let cg = crate::glance::of(crate::send::from_codealong(&cross).unwrap());
+        assert_eq!(cg.about, crate::glance::About::Review);
+        assert_eq!(cg.words(), "2 reviews: acme/api#7, acme/web#7");
+
+        // A schedule at the end of a mixed batch must not hijack the whole batch's glance card,
+        // and helper session links in a batch remain structured `Part::session` references.
+        enqueue(&mut h, review_msg("codealong/codealong", 309, "4444444", ""), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, crate::send::by_codealong("Your helper “Review diff” (codex:codex:h1) ended its turn. Run `codealong session wait codex:codex:h1` to read it."), Some(QueueAuthor::Codealong));
+        enqueue(&mut h, crate::send::by_codealong("Check queue.\n\nThis comes from the schedule “Morning”: daily."), Some(QueueAuthor::Codealong));
         let mixed = take_next(&mut h).unwrap();
-        let mixed_body = crate::send::from_codealong(&mixed).unwrap();
-        let mg = crate::glance::of(mixed_body);
+        let mg = crate::glance::of(crate::send::from_codealong(&mixed).unwrap());
         assert_eq!(mg.about, crate::glance::About::Other);
-        assert!(mg.words().starts_with("2 updates: #309 "), "got: {}", mg.words());
-        assert!(mg.words().contains("“Morning”: daily"), "got: {}", mg.words());
+        assert_eq!(mg.parts.len(), 3);
+        assert!(mg.parts[0].line.starts_with("#309 "), "got: {:?}", mg.parts[0]);
+        assert_eq!(mg.parts[1].session.as_ref().map(|s| s.key.as_str()), Some("codex:codex:h1"));
+        assert!(mg.parts[2].line.contains("“Morning”: daily"), "got: {:?}", mg.parts[2]);
+
+        // Out-of-range counts (including usize::MAX) must reject before allocating and fall back.
+        for bad in [1usize, MAX_BATCH_ITEMS + 1, usize::MAX] {
+            let malformed = format!("{bad}{BATCH_LEAD_SUFFIX}\n\n### Message 1 of {bad}\n\n  Hello");
+            assert!(glance(&malformed).is_none(), "expected None for count {bad}");
+            assert_eq!(crate::glance::of(&malformed).about, crate::glance::About::Other);
+        }
     }
 }

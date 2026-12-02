@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{client_capabilities, flush_queued, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, Hosted, Permission, ReconcileState, State, TurnMark, HANDING_OVER};
+use super::{client_capabilities, flush_queued, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, ReconcileState, State, TurnMark, HANDING_OVER};
 use crate::model::{Harness, QueuedMessage};
 use crate::os::procs::Fd;
 use crate::rpc;
@@ -54,12 +54,13 @@ struct HandedSession {
     note_seq: i64,
     permissions: Vec<Permission>,
     /// Kept as bare prompt texts so rolling back to an older server build still deserializes the
-    /// entire handover cleanly; structured IDs and timestamps travel alongside in `queued_items`.
+    /// entire handover cleanly; structured IDs, timestamps, and authorship travel alongside in
+    /// `queued_items`.
     queue: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    queued_items: Vec<QueuedMessage>,
+    queued_items: Vec<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    starting_prompt: Option<QueuedMessage>,
+    starting_prompt: Option<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     returned: Vec<QueuedMessage>,
     pending_model: Option<String>,
@@ -614,7 +615,7 @@ cat >/dev/null
             let mut st = state();
             let mut h = Hosted { account: account.into(), id: "s-handover".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() };
             let turn = super::super::begin(&mut h);
-            queue::enqueue(&mut h, "follow up".into());
+            queue::enqueue(&mut h, "follow up".into(), None);
             st.sessions.insert(key.clone(), h);
             turn
         };
@@ -1111,7 +1112,7 @@ done
             let mut st = state();
             let mut h = Hosted { account: account.into(), id: "s-once".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() };
             let turn = super::super::begin(&mut h);
-            h.queue.push(QueuedMessage { id: "q1".into(), text: "Follow-up after cancel".into(), at: 1 });
+            h.queue.push(HeldPrompt { id: "q1".into(), text: "Follow-up after cancel".into(), at: 1, author: None });
             st.sessions.insert(key.clone(), h);
             turn
         };
@@ -1217,7 +1218,7 @@ done
             remembered_file: Some(hosted_path.clone()),
             ..Default::default()
         };
-        let q = queue::enqueue(&mut h, "keep after takeover".into());
+        let q = queue::enqueue(&mut h, "keep after takeover".into(), Some(queue::QueueAuthor::User));
         state().sessions.insert(key.clone(), h);
 
         let handed = hand_over_matching(|a| a == account);

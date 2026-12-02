@@ -920,7 +920,7 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
         }
         // Codealong runs it: the prompt goes in over its adapter, after the running turn if
         // there is one, and a question it waits on is answered from its panel.
-        return crate::acp::send(&account, session_key, &attachments::expand(&msg.text, Style::Path), Some(Path::new(&lane.path)));
+        return crate::acp::send_as(&account, session_key, &attachments::expand(&msg.text, Style::Path), Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender));
     }
     // One that isn't running goes on when it's sent something, whichever way it goes (a resume,
     // OpenCode's service, the Codex app), which nothing does on an account turned off; one at
