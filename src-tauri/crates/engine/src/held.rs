@@ -25,6 +25,12 @@ pub struct Held<T> {
     shared: Arc<Shared<T>>,
 }
 
+impl<T> Clone for Held<T> {
+    fn clone(&self) -> Self {
+        Held { what: self.what, read: self.read.clone(), landed: self.landed.clone(), shared: self.shared.clone() }
+    }
+}
+
 struct Shared<T> {
     state: Mutex<State<T>>,
     back: Condvar,

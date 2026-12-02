@@ -247,8 +247,7 @@ impl Engine {
     /// notice, and the next starts with the next search's answer.
     pub(super) fn on_cloned(&mut self, c: crate::clones::ToClone, went: Option<crate::clones::Cloned>) {
         if self.clones.on_cloned(&c, went) {
-            self.rescan_repos();
-            self.github.on_changed(&self.seeds, Now::real());
+            self.rescan_repos_with(AfterScan { github_changed: true, ..AfterScan::default() });
         } else {
             self.mark_dirty("clones");
         }

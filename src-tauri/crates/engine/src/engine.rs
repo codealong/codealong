@@ -295,6 +295,9 @@ pub enum Msg {
     Listenings,
     /// A read of a folder's files came back after the scan that asked for it went on (held.rs).
     Landed,
+    /// A background repo scan finished (`engine/reposcan.rs`), or none when it fell over or its
+    /// thread couldn't start.
+    Repos(u64, Option<Box<RepoScan>>),
     /// The servers listening in worktrees changed (previews.rs).
     Servers(Vec<previews::Server>),
     /// A worktree's preview URL was set or cleared; the reply is the time of the board that
@@ -426,6 +429,7 @@ pub use open::*;
 pub use pass::*;
 use records::*;
 pub(crate) use reposcan::*;
+pub use reposcan::RepoScan;
 pub use trouble::*;
 // What only tests outside its part name.
 #[cfg(test)]
@@ -487,6 +491,8 @@ struct Engine {
     readers: Vec<Box<dyn harness::Reader>>,
     /// The repo scan's reads of files in folders it doesn't own, which macOS can hold.
     reads: RepoReads,
+    /// Coordinates off-thread repo rescans (`engine/reposcan.rs`).
+    reposcan: RepoScanner,
     /// When a held read last landed: the repos are read again once they stop landing.
     landed_at: Option<Instant>,
     /// Worktrees whose files the last scan couldn't read. Git would wait on them too, so it
@@ -689,6 +695,7 @@ impl Engine {
             ignores: HashMap::new(),
             readers: harness::readers(&wake),
             reads,
+            reposcan: RepoScanner::default(),
             landed_at: None,
             held_worktrees: HashSet::new(),
             last_hash: 0,
@@ -800,7 +807,7 @@ impl Engine {
         // minutes on a busy Mac: an edit made meanwhile is read now, as the watcher would have,
         // rather than when the file next changes.
         if config::read_text().ok().flatten() != self.config_text {
-            self.reload();
+            self.reload_with(true);
         }
         self.reload_todos();
         self.refresh_visitors(false);
@@ -817,6 +824,10 @@ impl Engine {
     /// shortcuts or the accounts' order changed, a new board is enough: reading everything again
     /// also asks for Claude usage, and the usage endpoint turns away calls that come often.
     fn reload(&mut self) {
+        self.reload_with(false);
+    }
+
+    fn reload_with(&mut self, sync: bool) {
         let before = self.cfg.clone();
         self.load_config();
         let migrated = self.migrate_queue_merges();
@@ -849,26 +860,33 @@ impl Engine {
             self.config_settled = true;
             return;
         }
-        self.read_all_again();
+        self.read_all_again(sync, false);
     }
 
     /// Everything that hangs off the settings, read again: the sessions and their records, the
     /// repos, git, GitHub, usage, and what's watched.
-    fn read_all_again(&mut self) {
+    fn read_all_again(&mut self, sync: bool, visitors_again: bool) {
         self.scan_sessions();
         // The readers read their records' ends again, the lines before passed over: every record
         // is read whole again, off the engine's thread, an account's added since among them.
         self.scan_pr_marks(false);
-        self.load_repos();
-        self.queue_git_all();
-        self.github.poll(&self.seeds, true, Now::real());
         self.usage.retain(|name, _| self.cfg.accounts.iter().any(|a| &a.name == name));
         self.usage_inflight = false;
         self.training.keep_only(&self.cfg.accounts);
         self.resets.keep_only(&self.cfg.accounts);
         self.mcp.keep_only(&self.cfg.accounts);
         self.fetch_usage();
-        self.watch();
+        if sync {
+            self.load_repos();
+            self.queue_git_all();
+            self.github.poll(&self.seeds, true, Now::real());
+            self.watch();
+        } else {
+            // Watch the updated account folders right away; the new repos are watched once the
+            // off-thread repo scan lands (`on_repos`).
+            self.watch();
+            self.rescan_repos_with(AfterScan { git_all: true, github_poll: true, visitors_again, discard_inflight: true, ..AfterScan::default() });
+        }
         self.mark_dirty("config");
         self.config_settled = true;
     }
@@ -897,19 +915,17 @@ impl Engine {
             if self.remember_accounts() {
                 self.save_state();
             }
-            self.read_all_again();
+            self.read_all_again(false, true);
         } else {
             if !scanned {
                 self.scan_sessions();
                 self.scan_pr_marks(false);
             }
-            // As `rescan_repos` reads them, without its own search for visitors: the one below
-            // is over the repos as they are now, and a second would only take its place.
-            self.load_repos();
-            self.watch();
-            self.queue_git_all();
+            // Off-thread like any runtime rescan so a scan already in flight when the thread fell
+            // over never races on `self.reads`; git for all worktrees, re-watching and the fresh
+            // visitors search run when it lands.
+            self.rescan_repos_with(AfterScan { git_all: true, visitors_again: true, ..AfterScan::default() });
         }
-        self.search_visitors(false, true);
         self.mark_dirty("fell over");
     }
 
@@ -1129,6 +1145,7 @@ impl Engine {
                 Ok(Msg::DismissTodoHint(id)) => self.dismiss_todo_hint(id),
                 // A prompt answered lands many reads at once; they're used together.
                 Ok(Msg::Landed) => self.landed_at = Some(Instant::now()),
+                Ok(Msg::Repos(id, scan)) => self.on_repos(id, scan),
                 Ok(Msg::Servers(servers)) => {
                     let changed = previews::visible_servers_changed(&self.previews.servers, &servers, &self.previews.set);
                     self.previews.servers = servers;
