@@ -458,24 +458,30 @@
       check('hosted ACP queued message says until this turn ends', u.says === 'Queued until this turn ends', u.says);
       check('hosted ACP queued message offers Edit and Remove, without Send now', !sendNow('How much work remains?') && !!edit('How much work remains?') && !!remove('How much work remains?'));
       check('hosted ACP tooltips omit Claude terminal caveat', remove('How much work remains?').title === 'Remove, so it’s never sent', remove('How much work remains?').title);
-      // Show a distinct Writing row first, then emit the exact raw Markdown of the last recorded
-      // agent message and wait for that Writing row to disappear.
-      var writingRow = function () {
-        return all('.ca-sessinsp .ca-thread-said.is-agent').find(function (el) {
-          var who = q(':scope > .ca-thread-meta > .ca-thread-who', el);
-          return who && who.textContent === 'Writing';
-        });
-      };
-      window.__emit('hosted-stream', { key: picked.key, text: 'Working on the next check…', tool: null });
-      return until(function () { var w = writingRow(); return w && w.textContent.indexOf('Working on the next check…') >= 0; }, 5000, 'distinct Writing row shown')
-        .then(function () {
-          window.__emit('hosted-stream', { key: picked.key, text: RECORDED_MD, tool: null });
-          return until(function () { return !writingRow(); }, 5000, 'duplicate Writing row hidden');
-        })
-        .then(function () {
-          check('live stream matching the last recorded Markdown agent message hides the Writing row', !writingRow());
-          window.__emit('hosted-stream', { key: picked.key, text: '', tool: null });
-        });
+      // When the hosted ACP adapter supports steering (Claude, Codex), Send now shows with hosted copy.
+      push({ hosted: true, steerable: true, status: 'working', queuedAt: Date.now(), queued: [{ id: 'q:How much work remains?', at: Date.now(), text: 'How much work remains?' }] });
+      return until(function () { return !!sendNow('How much work remains?'); }, 5000, 'hosted steerable Send now').then(function () {
+        check('steerable hosted ACP queued message offers Send now with hosted tooltip', sendNow('How much work remains?').title === 'Send now: into the turn it’s taking, rather than once this turn ends', sendNow('How much work remains?').title);
+        push({ hosted: true, steerable: false, status: 'working', queuedAt: Date.now(), queued: [{ id: 'q:How much work remains?', at: Date.now(), text: 'How much work remains?' }] });
+        // Show a distinct Writing row first, then emit the exact raw Markdown of the last recorded
+        // agent message and wait for that Writing row to disappear.
+        var writingRow = function () {
+          return all('.ca-sessinsp .ca-thread-said.is-agent').find(function (el) {
+            var who = q(':scope > .ca-thread-meta > .ca-thread-who', el);
+            return who && who.textContent === 'Writing';
+          });
+        };
+        window.__emit('hosted-stream', { key: picked.key, text: 'Working on the next check…', tool: null });
+        return until(function () { var w = writingRow(); return w && w.textContent.indexOf('Working on the next check…') >= 0; }, 5000, 'distinct Writing row shown')
+          .then(function () {
+            window.__emit('hosted-stream', { key: picked.key, text: RECORDED_MD, tool: null });
+            return until(function () { return !writingRow(); }, 5000, 'duplicate Writing row hidden');
+          })
+          .then(function () {
+            check('live stream matching the last recorded Markdown agent message hides the Writing row', !writingRow());
+            window.__emit('hosted-stream', { key: picked.key, text: '', tool: null });
+          });
+      });
     })
     .then(function () {
       // Stop / error moves the queued prompt into returnedQueued: it drops from the thread,

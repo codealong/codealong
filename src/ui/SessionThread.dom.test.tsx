@@ -210,4 +210,45 @@ describe('SessionThread hosted ACP queued prompts and Writing deduplication', ()
     act(() => root.unmount());
     host.remove();
   });
+
+  it('offers Send now with hosted tooltip on a steerable hosted Claude queued message and invokes session_steer', async () => {
+    engine.answer('session_page', () => ({ items: [item(0, 'you', 'Start work.')], before: null, after: 10 }));
+    engine.answer('session_newer', () => ({ items: [], before: null, after: 10 }));
+    engine.answer('session_stream', () => ({ key: 'claude:claude:h1', text: '', tool: null }));
+    const steered: unknown[] = [];
+    engine.answer('session_steer', (args: unknown) => {
+      steered.push(args);
+      return 'Sent into the turn it’s taking.';
+    });
+
+    const working = session({
+      key: 'claude:claude:h1',
+      harness: 'claude',
+      account: 'claude',
+      status: 'working',
+      hosted: true,
+      steerable: true,
+      queuedAt: 1_700_000_400_000,
+      queued: [{ id: 'acp-q-9', at: 1_700_000_400_000, text: 'Use the dropdown instead.' }],
+    });
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => {
+      root.render(createElement(SessionThread, { session: working, now: 1_700_000_500_000, onOpen: () => {}, fallback: null, answeredBelow: true }));
+    });
+    for (let i = 0; i < 6; i++) await settle();
+
+    const queued = host.querySelector('.ca-thread-said.is-ahead[data-prompt="queued:acp-q-9"]');
+    expect(queued).not.toBeNull();
+    const btn = queued?.querySelector('.ca-thread-sendnow') as HTMLButtonElement | null;
+    expect(btn).not.toBeNull();
+    expect(btn?.title).toBe('Send now: into the turn it’s taking, rather than once this turn ends');
+
+    act(() => btn?.click());
+    await settle();
+    expect(steered).toEqual([{ key: 'claude:claude:h1', id: 'acp-q-9' }]);
+
+    act(() => root.unmount());
+    host.remove();
+  });
 });

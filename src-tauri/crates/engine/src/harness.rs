@@ -1606,12 +1606,17 @@ pub fn stoppable(s: &Session, account: Option<&AccountCfg>) -> bool {
 }
 
 /// Whether what you send to a session can reach the agent in the turn it's taking at once
-/// (`Adapter::steers`). The Agent Client Protocol has no way to, so a session Codealong runs
-/// itself takes a message after its turn; one stuck mid-turn takes nothing typed.
-/// One whose turn is over with something left running in the background takes a prompt as a new
-/// turn at once, so there's no turn to send into.
+/// (`Adapter::steers` or, for a session Codealong runs itself, `acp::can_steer` when its ACP
+/// adapter advertises `_meta.steering.supported`). A hosted session whose ACP turn stays open
+/// while waiting on background subagents (`claude-agent-acp`) can still be steered; one stuck
+/// mid-turn takes nothing typed. An unhosted session whose turn is over with something left
+/// running in the background takes a prompt as a new turn at once, so there's no turn to send
+/// into.
 pub fn steerable(s: &Session, account: Option<&AccountCfg>) -> bool {
-    s.live && s.status == crate::model::Status::Working && !s.left_running() && !s.hosted && account.is_some_and(|account| adapter(s.harness).steers(&Ctx { account }, s))
+    if s.hosted {
+        return s.live && s.status == crate::model::Status::Working && crate::acp::can_steer(&s.key);
+    }
+    s.live && s.status == crate::model::Status::Working && !s.left_running() && account.is_some_and(|account| adapter(s.harness).steers(&Ctx { account }, s))
 }
 
 /// `program`, a harness's command line, when `command` (an account's, as config.toml gives it)

@@ -1014,12 +1014,13 @@ export function SessionThread({ session: s, now, onOpen, fallback, machine, onLo
                     text={m.text}
                     state={queuedState(queueHarness)}
                     // While the turn would take it sooner (`steerable`), each held message offers
-                    // Send now, Edit and Remove; hosted ACP sessions hold the queue in Codealong,
-                    // so they offer Edit and Remove even without mid-turn steering.
+                    // Send now, Edit and Remove; hosted ACP sessions hold the queue in Codealong
+                    // so they offer Edit and Remove even when their adapter can't steer mid-turn,
+                    // and use hosted copy rather than terminal Claude's multi-message caveats.
                     action={
                       (s.steerable || s.hosted) && (
                         <span className="ca-thread-heldacts">
-                          {s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={sendsHeldNow(s.harness)} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />}
+                          {s.steerable && <Button variant="ghost" size="sm" icon="bolt" className="ca-thread-sendnow" title={sendsHeldNow(queueHarness)} aria-label="Send now" disabled={removing} onClick={() => steer(m)} />}
                           {answeredBelow && <Button variant="ghost" size="sm" icon="pencil" className="ca-thread-editheld" title={noEdit ?? editsHeld(queueHarness)} aria-label="Edit" disabled={removing || noEdit != null} onClick={() => words != null && edit(m, words)} />}
                           <Button variant="ghost" size="sm" icon="trash" className="ca-thread-unqueue" title={removesHeld(queueHarness)} aria-label="Remove" disabled={removing} onClick={() => unqueue(m)} />
                         </span>

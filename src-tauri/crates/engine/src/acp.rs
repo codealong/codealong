@@ -63,7 +63,7 @@ pub(crate) use release::with_held_running_for_test;
 use remember::{load_remembered_in, note_turn_in, remember_in, remembered_path};
 use remember::{hosted_file_of, load_remembered, note_cwd, note_queue, note_turn, remember, remember_for, sync_turn, try_note_queue, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
-pub use steer::steer;
+pub use steer::{can_steer, steer, steer_queued};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -4084,7 +4084,7 @@ done"#
         assert_eq!(steer(&key, "Red").unwrap(), None);
         *ag.caps.lock().unwrap() = json!({ STEERS: true });
         assert_eq!(steer(&key, "Red").unwrap().as_deref(), Some("Sent into the turn it's taking."));
-        assert_eq!(heard(&dir), [r#"{"id":1,"jsonrpc":"2.0","method":"_session/steering","params":{"prompt":[{"text":"Red","type":"text"}],"sessionId":"t1"}}"#]);
+        assert_eq!(heard(&dir), [r#"{"id":1,"jsonrpc":"2.0","method":"_session/steering","params":{"_meta":{"steering":{"idleBehavior":"promptRequired"}},"prompt":[{"text":"Red","type":"text"}],"sessionId":"t1"}}"#]);
         set(&key, |h| h.running = false);
         assert_eq!(steer(&key, "Blue").unwrap(), None);
         assert_eq!(heard(&dir).len(), 1);
