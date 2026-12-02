@@ -588,10 +588,15 @@ impl crate::harness::Adapter for ClaudeCode {
         let new_id = crate::start::new_session_id();
         let adopt_cwd = transcript_cwd(&src).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| cwd.to_path_buf());
         let dest = start::copy_transcript_for_account(&src, &to.home_path(), &new_id, move_name(s))?;
-        match crate::acp::adopt(to, &new_id, &adopt_cwd, prompt, model, effort) {
+        match crate::acp::adopt_status(to, &new_id, &adopt_cwd, prompt, model, effort) {
             Ok(key) => Ok(key),
-            Err(e) => {
-                let _ = std::fs::remove_file(&dest);
+            Err((e, adopted)) => {
+                // Only remove the copied transcript when pickup never succeeded; once `adopt`
+                // resumed and persisted `new_id` (e.g. plain Stop or option-tuning error), the
+                // target `.jsonl` must stay on disk so later sends and restarts can resume it.
+                if !adopted {
+                    let _ = std::fs::remove_file(&dest);
+                }
                 Err(e)
             }
         }
@@ -2127,5 +2132,118 @@ mod tests {
         writeln!(std::fs::OpenOptions::new().append(true).open(&log).unwrap(), "}}").unwrap();
         let reset = reader.apply(&account, std::slice::from_ref(&log), &look);
         assert_eq!(reset.lines.iter().map(|l| (l.from, l.to)).collect::<Vec<_>>(), [(0, std::fs::metadata(&log).unwrap().len())]);
+    }
+
+    /// Cross-account `Claude::move_to_codealong` removes the copied target transcript if `adopt`
+    /// fails before pickup, but preserves it once `session/resume` succeeded and persisted the new
+    /// session ID (for example when plain Stop cancels the initial prompt during pickup).
+    #[test]
+    fn move_to_codealong_preserves_target_transcript_after_pickup_and_removes_on_pre_pickup_error() {
+        use crate::harness::Adapter as _;
+
+        crate::acp::init(|_| {});
+        let dir = crate::fixtures::scratch("claude-move-to-codealong");
+        let work_dir = dir.join("work");
+        let from_home = dir.join("from-home");
+        let to_home = dir.join("to-home");
+        std::fs::create_dir_all(&work_dir).unwrap();
+        let slug = "-work";
+        let src_project = from_home.join("projects").join(slug);
+        std::fs::create_dir_all(&src_project).unwrap();
+        std::fs::create_dir_all(to_home.join("projects")).unwrap();
+        let src_tr = src_project.join("src-1.jsonl");
+        std::fs::write(
+            &src_tr,
+            format!("{{\"type\":\"user\",\"sessionId\":\"src-1\",\"cwd\":\"{}\",\"timestamp\":\"2026-11-30T12:00:00.000Z\",\"message\":{{\"role\":\"user\",\"content\":\"Hello\"}}}}\n", work_dir.display()),
+        )
+        .unwrap();
+
+        let from = AccountCfg { name: "claude-move-from".into(), harness: "claude".into(), home: from_home.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let mut s = crate::fixtures::session("claude:claude-move-from:src-1");
+        s.id = "src-1".into();
+        s.cwd = work_dir.to_string_lossy().into_owned();
+        let ctx = crate::harness::Ctx { account: &from };
+        let list_dests = || -> Vec<PathBuf> {
+            let p = to_home.join("projects").join(slug);
+            std::fs::read_dir(&p).ok().into_iter().flatten().filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "jsonl")).collect()
+        };
+
+        // Case A: pre-pickup `session/resume` error -> copied transcript must be cleaned up.
+        let fail_script = dir.join("fail-adapter.sh");
+        std::fs::write(
+            &fail_script,
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}\n' "$id" ;;
+    *'"method":"session/resume"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"resume rejected"}}\n' "$id" ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        let to_fail = AccountCfg { name: "claude-move-to-fail".into(), harness: "claude".into(), home: to_home.to_string_lossy().into_owned(), command: None, start: None, acp: Some(format!("sh '{}'", fail_script.display())), monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let err = ClaudeCode.move_to_codealong(&ctx, &s, &to_fail, &work_dir, "Carry on", None, None).unwrap_err().to_string();
+        assert!(err.contains("resume rejected"), "{err}");
+        assert!(list_dests().is_empty(), "pre-pickup failure must delete copied transcript: {:?}", list_dests());
+
+        // Case B: Stop arrives during `session/resume`; resume succeeds and persists the session,
+        // so `move_to_codealong` must preserve the copied `.jsonl` transcript on disk.
+        let gate = dir.join("release");
+        let heard = dir.join("heard");
+        let stop_script = dir.join("stop-adapter.sh");
+        std::fs::write(
+            &stop_script,
+            format!(
+                r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{}'
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1,"agentCapabilities":{{"sessionCapabilities":{{"resume":{{}},"close":{{}}}}}}}}}}\n' "$id" ;;
+    *'"method":"session/resume"'*)
+      while [ ! -f '{}' ]; do sleep 0.05; done
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id" ;;
+    *'"method":"session/close"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id" ;;
+  esac
+done
+"#,
+                heard.display(),
+                gate.display()
+            ),
+        )
+        .unwrap();
+        let to_stop = AccountCfg { name: "claude-move-to-stop".into(), harness: "claude".into(), home: to_home.to_string_lossy().into_owned(), command: None, start: None, acp: Some(format!("sh '{}'", stop_script.display())), monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+        let from_bg = from.clone();
+        let s_bg = s.clone();
+        let to_bg = to_stop.clone();
+        let work_bg = work_dir.clone();
+        let mover = std::thread::spawn(move || {
+            let ctx = crate::harness::Ctx { account: &from_bg };
+            ClaudeCode.move_to_codealong(&ctx, &s_bg, &to_bg, &work_bg, "Initial prompt", None, None)
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let new_id = loop {
+            if let Ok(text) = std::fs::read_to_string(&heard) {
+                if let Some(line) = text.lines().find(|l| l.contains(r#""method":"session/resume""#)) {
+                    let v: serde_json::Value = serde_json::from_str(line).unwrap();
+                    break v.pointer("/params/sessionId").and_then(serde_json::Value::as_str).unwrap().to_string();
+                }
+            }
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for move_to_codealong session/resume");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let new_key = Session::key_for(Harness::Claude, &to_stop.name, &new_id);
+        crate::acp::cancel_and_wait(&new_key).unwrap();
+        std::fs::write(&gate, "go").unwrap();
+        let stop_err = mover.join().unwrap().unwrap_err().to_string();
+        assert!(stop_err.contains("Stopped before it was sent"), "{stop_err}");
+        assert!(crate::acp::hosts(&new_key), "post-pickup Stop must keep session hosted");
+        let dests = list_dests();
+        assert_eq!(dests.len(), 1, "post-pickup Stop must preserve target transcript: {dests:?}");
+        assert!(dests[0].file_name().unwrap().to_string_lossy().starts_with(&new_id));
+
+        let _ = crate::acp::release(&new_key, Harness::Claude);
     }
 }

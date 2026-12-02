@@ -50,8 +50,8 @@ pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle,
 #[cfg(test)]
 pub(crate) use release::with_held_running_for_test;
 #[cfg(test)]
-use remember::{load_remembered_in, note_turn_in, remember_in};
-use remember::{load_remembered, note_cwd, note_turn, remember, remember_for, remembered_path, sync_turn, Remembered, TurnMark, WHAT};
+use remember::{load_remembered_in, note_turn_in, remember_in, remembered_path};
+use remember::{hosted_file_of, load_remembered, note_cwd, note_turn, remember, remember_for, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
 pub use steer::steer;
 
@@ -166,6 +166,8 @@ struct Hosted {
     close_after_turn: bool,
     /// In-flight `session/resume` / `session/load` pickup (`Loading` guard; defers `close_when_idle`).
     loading: usize,
+    /// Provisional new `adopt` entry not yet picked up by its adapter (`load` promotes it).
+    adopting: bool,
     /// In-flight `cancel()` writing permission cancellations and `session/cancel` (`handover.rs`).
     cancelling: usize,
     running: bool,
@@ -852,89 +854,87 @@ pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effo
 /// harness's record of it, on `model` and `effort` where the agent offers them, and on `prompt`
 /// when there's one. Returns its key, the session's own: the ACP session is the harness's.
 pub fn adopt(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> Result<String> {
-    adopt_inner(
-        a,
-        id,
-        cwd,
-        prompt,
-        model,
-        effort,
-        #[cfg(test)]
-        None,
-    )
+    adopt_status(a, id, cwd, prompt, model, effort).map_err(|(e, _)| e)
+}
+
+/// Like `adopt`, but on error also reports whether the session was already picked up or claimed by
+/// another send (`true`) so callers like `Claude::move_to_codealong` keep the target transcript.
+pub(crate) fn adopt_status(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> std::result::Result<String, (anyhow::Error, bool)> {
+    adopt_inner(a, id, cwd, prompt, model, effort, #[cfg(test)] None)
 }
 
 fn adopt_inner(
-    a: &AccountCfg,
-    id: &str,
-    cwd: &Path,
-    prompt: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
+    a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>,
     #[cfg(test)] remembered_file: Option<PathBuf>,
-) -> Result<String> {
-    in_app()?;
+) -> std::result::Result<String, (anyhow::Error, bool)> {
+    if let Err(e) = in_app() { return Err((e, false)); }
     let harness = Harness::from_config(&a.harness);
     let key = key_of(harness, &a.name, id);
     let cwd_s = cwd.to_string_lossy().into_owned();
-    let mut hosted = Hosted {
-        account: a.name.clone(),
-        id: id.to_string(),
-        cwd: cwd_s.clone(),
-        loaded: false,
-        loading: 1,
-        remembered: true,
-        #[cfg(test)]
-        remembered_file,
-        ..Default::default()
+    let prompted = !prompt.trim().is_empty();
+    let (had_prior, was, turn) = {
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(&key) {
+            if h.deleting { return Err((anyhow!("It's being archived."), true)); }
+            if h.running || h.loading > 0 { return Err((anyhow!("It's already starting in Codealong."), true)); }
+            let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
+            h.loading += 1;
+            (true, was, prompted.then(|| begin(h)))
+        } else {
+            let mut hosted = Hosted {
+                account: a.name.clone(), id: id.to_string(), cwd: cwd_s.clone(), loading: 1, adopting: true,
+                #[cfg(test)] remembered_file,
+                ..Default::default()
+            };
+            let was = (hosted.since, hosted.error.clone(), hosted.cut_off, hosted.not_cut_off);
+            let turn = prompted.then(|| begin(&mut hosted));
+            st.sessions.insert(key.clone(), hosted);
+            (false, was, turn)
+        }
     };
-    let was = (hosted.since, hosted.error.clone(), hosted.cut_off, hosted.not_cut_off);
-    // Register the claim before `agent(a)` so Done/Stop during adapter startup or `initialize`
-    // sees the claim and cancels adoption before any prompt goes out.
-    let turn = (!prompt.trim().is_empty()).then(|| begin(&mut hosted));
-    state().sessions.insert(key.clone(), hosted);
     let _loading = Loading(&key);
     let ag = match agent(a) {
         Ok(ag) => ag,
-        Err(e) => {
-            state().sessions.remove(&key);
-            return Err(e);
-        }
+        Err(e) => { let kept = rollback_adopt(&key, had_prior, turn.as_ref(), was, &e); return Err((e, kept)); }
     };
     if turn.as_ref().is_some_and(Claim::stopped) {
-        state().sessions.remove(&key);
-        bail!("Stopped before it was sent.");
+        let e = anyhow!("Stopped before it was sent.");
+        let kept = rollback_adopt(&key, had_prior, turn.as_ref(), was, &e);
+        return Err((e, kept));
     }
     let loaded = match load(&ag, &key, id, &cwd_s) {
         Ok(r) => r,
-        Err(e) => {
-            state().sessions.remove(&key);
-            return Err(e);
-        }
+        Err(e) => { let kept = rollback_adopt(&key, had_prior, turn.as_ref(), was, &e); return Err((e, kept)); }
     };
-    // The adapter now holds the session: persist it before checking `turn.stopped()` so plain Stop
-    // keeps `hosts(key)` and `hosted.json` consistent across future sends and restarts.
-    remember_for(&key, Remembered::new(harness, a.name.clone(), id.to_string(), cwd_s));
-    if turn.as_ref().is_some_and(Claim::stopped) {
-        bail!("Stopped before it was sent.");
-    }
+    if turn.as_ref().is_some_and(Claim::stopped) { return Err((anyhow!("Stopped before it was sent."), true)); }
     let options = match tune(&ag, id, &loaded, model, effort) {
         Ok(o) => o,
         Err(e) => {
-            if let Some(turn) = &turn {
-                abandon(&key, turn, was, &e);
-            }
-            return Err(e);
+            if let Some(turn) = &turn { abandon(&key, turn, was, &e); }
+            return Err((e, true));
         }
     };
     let no_model = no_model(&options, model);
     set(&key, |h| (h.options, h.no_model) = (options, no_model));
     drop(_loading);
-    if let Some(turn) = turn {
-        run_turn(ag, key.clone(), prompt.to_string(), turn);
-    }
+    if let Some(turn) = turn { run_turn(ag, key.clone(), prompt.to_string(), turn); }
     notify(Change::Board);
     Ok(key)
+}
+
+/// Rolls back an unpicked-up `adopt_inner` only when this adoption still exclusively owns its
+/// provisional entry; otherwise abandons this turn (preserving prior state, post-pickup ownership,
+/// and any queued-prompt error). Returns whether the entry remains owned/tracked.
+fn rollback_adopt(key: &str, had_prior: bool, turn: Option<&Claim>, was: (i64, Option<String>, Option<i64>, Option<i64>), e: &anyhow::Error) -> bool {
+    let keep = {
+        let mut st = state();
+        let Some(h) = st.sessions.get(key) else { return false };
+        let mine_only = !had_prior && !h.held && h.adopting && h.loading == 1 && h.permissions.is_empty() && h.queue.is_empty()
+            && match (h.turn.as_ref(), turn) { (None, _) => !h.running, (Some(c), Some(m)) => c.is(m), (Some(_), None) => false };
+        if mine_only { st.sessions.remove(key); false } else { true }
+    };
+    if keep { if let Some(turn) = turn { abandon(key, turn, was, e); } } else { notify(Change::Board); }
+    keep
 }
 
 /// Asks for `model` and `effort` of session `id`, where the agent's answer about the session
@@ -1114,20 +1114,18 @@ pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path
 fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(Arc<Agent>, String, Value)> {
     in_app()?;
     let (id, cwd, loaded) = {
-        let st = state();
-        let h = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-        if h.deleting {
-            bail!("It's being archived.");
-        }
-        (h.id.clone(), h.cwd.clone(), h.loaded && alive(&st, &a.name))
+        let mut guard = state();
+        let st = &mut *guard;
+        let is_alive = alive(st, &a.name);
+        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+        if h.deleting { bail!("It's being archived."); }
+        let loaded = h.loaded && is_alive;
+        if !loaded { a.ensure_on()?; h.loading += 1; }
+        (h.id.clone(), h.cwd.clone(), loaded)
     };
-    if !loaded {
-        a.ensure_on()?;
-    }
+    let _loading = (!loaded).then(|| Loading(key));
     let ag = agent(a)?;
-    if !loaded {
-        load(&ag, key, &id, &resume_cwd(&cwd, fallback)?)?;
-    }
+    if !loaded { load(&ag, key, &id, &resume_cwd(&cwd, fallback)?)?; }
     let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or_default();
     Ok((ag, id, options))
 }
@@ -1287,6 +1285,9 @@ pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> R
             a.ensure_on()?;
         }
         if h.running {
+            if h.adopting {
+                bail!("It's still being picked up in Codealong: send again in a moment.");
+            }
             h.close_after_turn = false;
             h.queue.push(text.to_string());
             None
@@ -1389,22 +1390,21 @@ fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
     } else {
         bail!("{}'s agent can't pick a session up again.", ag.account);
     };
+    let options = answer.get("configOptions").cloned().unwrap_or_default();
+    let (mut moved, mut persist) = (false, None);
+    set(key, |h| {
+        if h.cwd != cwd { h.cwd = cwd.to_string(); moved = true; }
+        (h.loaded, h.held) = (true, true);
+        if h.adopting {
+            (h.adopting, h.remembered) = (false, true);
+            persist = release::harness_of(key).map(|harness| Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone()));
+        }
+        (h.no_model, h.options) = (h.no_model.take().or_else(|| no_model(&options, None)), options);
+    });
+    if let Some(r) = persist { remember_for(key, r); } else if moved { note_cwd(key); }
     let answer = start_mode(ag, id, answer)?;
     let options = answer.get("configOptions").cloned().unwrap_or_default();
-    let mut moved = false;
-    set(key, |h| {
-        if h.cwd != cwd {
-            h.cwd = cwd.to_string();
-            moved = true;
-        }
-        h.loaded = true;
-        h.held = true;
-        h.no_model = h.no_model.take().or_else(|| no_model(&options, None));
-        h.options = options;
-    });
-    if moved {
-        note_cwd(key);
-    }
+    set(key, |h| (h.no_model, h.options) = (h.no_model.take().or_else(|| no_model(&options, None)), options));
     Ok(answer)
 }
 
@@ -1449,18 +1449,20 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>, Opti
     if !turn.stop() {
         return;
     }
-    set(key, |h| {
-        h.running = false;
-        h.turn = None;
-        h.prompt_id = None;
-        h.pending_model = None;
-        h.pending_effort = None;
-        (h.since, h.error, h.cut_off, h.not_cut_off) = was;
-        if !h.queue.is_empty() {
-            h.queue.clear();
-            h.error = Some(format!("{e:#} What was sent while it was being picked up wasn't sent either."));
+    let mut st = state();
+    if let Some(h) = st.sessions.get_mut(key) {
+        if h.adopting && !h.held && h.loading <= 1 && h.queue.is_empty() && h.permissions.is_empty() {
+            st.sessions.remove(key);
+        } else {
+            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort) = (false, None, None, None, None);
+            (h.since, h.error, h.cut_off, h.not_cut_off) = was;
+            if !h.queue.is_empty() {
+                h.queue.clear();
+                h.error = Some(format!("{e:#} What was sent while it was being picked up wasn't sent either."));
+            }
         }
-    });
+    }
+    drop(st);
     notify(Change::Board);
 }
 
@@ -2655,6 +2657,308 @@ done
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Stop during cold-start `adopt`'s `initialize` followed immediately by a second `send`
+    /// before `initialize` completes: the stopped adoption must NOT erase the follow-up's claim
+    /// when rolling back, and the second prompt must reach the session exactly once and persist.
+    #[test]
+    fn blocked_adoption_during_initialize_stop_then_second_send_reaches_session_once() {
+        init(|_| {});
+        let account = "test-adopt-init-stop-send";
+        let dir = store::test_dir("acp-adopt-init-stop-send");
+        let hosted_path = dir.join("hosted.json");
+        let gate = dir.join("release");
+        let heard_path = dir.join("heard");
+        let script_path = dir.join("adapter.sh");
+        let script = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{}'
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=${{line#*\"id\":}}; id=${{id%%,*}}
+      while [ ! -f '{}' ]; do sleep 0.05; done
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1,"agentCapabilities":{{"sessionCapabilities":{{"resume":{{}},"close":{{}}}}}}}}}}\n' "$id" ;;
+    *'"method":"session/resume"'*)
+      id=${{line#*\"id\":}}; id=${{id%%,*}}
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":[]}}}}\n' "$id" ;;
+    *'"method":"session/prompt"'*)
+      id=${{line#*\"id\":}}; id=${{id%%,*}}
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id" ;;
+  esac
+done
+"#,
+            heard_path.display(),
+            gate.display()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let key = key_of(Harness::Claude, account, "s-stop-send");
+        let a: AccountCfg = serde_json::from_value(json!({
+            "name": account,
+            "harness": "claude",
+            "home": dir.to_string_lossy(),
+            "acp": format!("sh '{}'", script_path.display()),
+        }))
+        .unwrap();
+        let a1 = a.clone();
+        let path1 = hosted_path.clone();
+        let adopter = std::thread::spawn(move || adopt_inner(&a1, "s-stop-send", Path::new("/w"), "First prompt", None, None, Some(path1)));
+        wait_until("initialize written", 10, || heard(&dir).iter().any(|l| l.contains("initialize")));
+
+        // Issue Stop and a follow-up `send` BEFORE opening the `initialize` gate.
+        cancel_and_wait(&key).unwrap();
+        let a2 = a.clone();
+        let k2 = key.clone();
+        let sender = std::thread::spawn(move || send(&a2, &k2, "Second prompt", None));
+        wait_until("follow-up send claimed entry", 10, || state().sessions.get(&key).is_some_and(|h| h.running && h.loading >= 2));
+
+        std::fs::write(&gate, "go").unwrap();
+        let adopt_err = adopter.join().unwrap().unwrap_err().0.to_string();
+        assert!(adopt_err.contains("Stopped before it was sent"), "{adopt_err}");
+        assert_eq!(sender.join().unwrap().unwrap(), "Sent.");
+        wait_until("second prompt completes", 10, || state().sessions.get(&key).is_some_and(|h| !h.running && h.loaded && h.held));
+
+        let prompts: Vec<String> = heard(&dir).into_iter().filter(|l| l.contains(r#""method":"session/prompt""#)).collect();
+        assert_eq!(prompts.len(), 1, "second prompt must reach the session exactly once: {prompts:?}");
+        assert!(prompts[0].contains("Second prompt") && !prompts[0].contains("First prompt"), "{prompts:?}");
+        let reloaded = load_remembered_in(&hosted_path, now_ms());
+        assert!(reloaded.iter().any(|r| r.account == account && r.id == "s-stop-send"), "promoted session must be persisted in hosted.json");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Startup (`initialize`) failure during `adopt` preserves any previously remembered `Hosted`
+    /// entry and surfaces queued-prompt failure in `h.error`, while a brand-new provisional
+    /// adoption refuses concurrent queueing so prompts are never silently accepted and discarded.
+    #[test]
+    fn adopt_initialize_failure_preserves_prior_hosted_state_and_surfaces_queued_prompt_error() {
+        init(|_| {});
+        let account = "test-adopt-init-reject";
+        let dir = store::test_dir("acp-adopt-init-reject");
+        let gate = dir.join("release");
+        let heard_path = dir.join("heard");
+        let script_path = dir.join("adapter.sh");
+        let script = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{}'
+  case "$line" in
+    *'"method":"initialize"'*)
+      id=${{line#*\"id\":}}; id=${{id%%,*}}
+      while [ ! -f '{}' ]; do sleep 0.05; done
+      printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"auth failed"}}}}\n' "$id"
+      exit 0 ;;
+  esac
+done
+"#,
+            heard_path.display(),
+            gate.display()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let a: AccountCfg = serde_json::from_value(json!({
+            "name": account,
+            "harness": "claude",
+            "home": dir.to_string_lossy(),
+            "acp": format!("sh '{}'", script_path.display()),
+        }))
+        .unwrap();
+
+        // Part A: previously remembered unloaded session resumed via `adopt` with a queued send.
+        let key_prior = key_of(Harness::Claude, account, "s-prior-fail");
+        state().sessions.insert(
+            key_prior.clone(),
+            Hosted { account: account.into(), id: "s-prior-fail".into(), cwd: "/w".into(), loaded: false, since: 900, cut_off: Some(1_000), remembered: true, ..Default::default() },
+        );
+        let a1 = a.clone();
+        let adopter = std::thread::spawn(move || adopt(&a1, "s-prior-fail", Path::new("/w"), "Carry on", None, None));
+        wait_until("initialize written (prior)", 10, || heard(&dir).iter().any(|l| l.contains("initialize")));
+        assert_eq!(send(&a, &key_prior, "Queued follow-up", None).unwrap(), "Queued: it goes after the current turn.");
+        std::fs::write(&gate, "go").unwrap();
+        assert!(adopter.join().unwrap().is_err());
+        {
+            let st = state();
+            let h = st.sessions.get(&key_prior).expect("previously remembered session must survive startup failure");
+            assert_eq!((h.running, h.loading, h.since, h.cut_off, h.remembered), (false, 0, 900, Some(1_000), true));
+            assert!(h.queue.is_empty());
+            assert!(h.error.as_deref().is_some_and(|e| e.contains("What was sent while it was being picked up wasn't sent either.")), "{:?}", h.error);
+        }
+        state().sessions.remove(&key_prior);
+
+        // Part B: brand-new provisional adoption refuses queueing while `initialize` is pending
+        // and rolls back cleanly on rejection.
+        let _ = std::fs::remove_file(&gate);
+        let _ = std::fs::remove_file(&heard_path);
+        let key_new = key_of(Harness::Claude, account, "s-new-fail");
+        let a2 = a.clone();
+        let adopter2 = std::thread::spawn(move || adopt(&a2, "s-new-fail", Path::new("/w"), "Initial", None, None));
+        wait_until("initialize written (new)", 10, || heard(&dir).iter().any(|l| l.contains("initialize")));
+        let q_err = send(&a, &key_new, "Concurrent send", None).unwrap_err().to_string();
+        assert!(q_err.contains("still being picked up"), "{q_err}");
+        std::fs::write(&gate, "go").unwrap();
+        assert!(adopter2.join().unwrap().is_err());
+        assert!(!hosts(&key_new), "failed provisional adoption must roll back");
+
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// If `load` fails inside `start_mode` (Antigravity `session/set_config_option`) after
+    /// `session/resume` already succeeded and Archive deferred `close_when_idle`, ownership
+    /// (`h.held`) is already recorded and `Loading::drop` still closes the resumed worker.
+    #[test]
+    fn adopt_start_mode_error_after_archive_still_closes_worker() {
+        init(|_| {});
+        let account = "test-adopt-start-mode-err";
+        let dir = store::test_dir("acp-adopt-start-mode-err");
+        let app_home = dir.join("antigravity");
+        let cli_home = dir.join("antigravity-cli");
+        std::fs::create_dir_all(&app_home).unwrap();
+        std::fs::create_dir_all(&cli_home).unwrap();
+        std::fs::write(cli_home.join("settings.json"), r#"{"agentMode":"auto"}"#).unwrap();
+        let opts = json!([{ "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }, { "value": "auto" }] }]);
+        let opts_path = dir.join("opts");
+        std::fs::write(&opts_path, serde_json::to_string(&opts).unwrap()).unwrap();
+        let gate = dir.join("release");
+        let script = format!(
+            r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+case "$line" in
+  *'"method":"session/resume"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":%s}}}}\n' "$id" "$(cat '{}')" ;;
+  *'"method":"session/set_config_option"'*)
+    while [ ! -f '{}' ]; do sleep 0.05; done
+    printf '{{"jsonrpc":"2.0","id":%s,"error":{{"code":-32000,"message":"mode rejected"}}}}\n' "$id" ;;
+  *'"method":"session/close"'*) printf '{{"jsonrpc":"2.0","id":%s,"result":{{}}}}\n' "$id" ;;
+esac
+done"#,
+            opts_path.display(),
+            gate.display()
+        );
+        let key = key_of(Harness::Antigravity, account, "s-sm-err");
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", &script, "sh"]).arg(dir.join("heard"));
+        let ag = connect_as(account, Some((Harness::Antigravity, app_home.clone())), None, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        state().agents.insert(account.into(), ag);
+
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": app_home.to_string_lossy() })).unwrap();
+        let adopter = std::thread::spawn(move || adopt_status(&a, "s-sm-err", Path::new("/w"), "Run", None, None));
+        wait_until("start_mode set_config_option written", 10, || heard(&dir).iter().any(|l| l.contains("session/set_config_option")));
+        assert!(state().sessions[&key].held, "load must record held immediately after session/resume");
+
+        close_when_idle(&key);
+        std::fs::write(&gate, "go").unwrap();
+        let (err, adopted) = adopter.join().unwrap().unwrap_err();
+        assert!(err.to_string().contains("mode rejected"), "{err}");
+        assert!(adopted, "start_mode failure happens after pickup succeeded");
+        wait_until("session/close sent after start_mode failure", 10, || heard(&dir).iter().any(|l| l.contains("session/close")));
+        assert!(!state().sessions[&key].held, "deferred close must tear down the worker after start_mode error");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `ready_options` takes the `Loading` guard under the `state()` lock that observes an
+    /// unloaded session, so `release` / `can_release` refuse it while `switch` is blocked in
+    /// cold-start `initialize`.
+    #[test]
+    fn release_is_refused_while_switch_is_blocked_in_initialize() {
+        init(|_| {});
+        let account = "test-switch-init-release";
+        let dir = store::test_dir("acp-switch-init-release");
+        let gate = dir.join("release");
+        let heard_path = dir.join("heard");
+        let opts = json!([{ "id": "model", "category": "model", "currentValue": "sonnet", "options": [{ "value": "sonnet" }, { "value": "opus" }] }]);
+        let opts_after = json!([{ "id": "model", "category": "model", "currentValue": "opus", "options": [{ "value": "sonnet" }, { "value": "opus" }] }]);
+        let opts_path = dir.join("opts");
+        let opts_after_path = dir.join("opts_after");
+        std::fs::write(&opts_path, serde_json::to_string(&opts).unwrap()).unwrap();
+        std::fs::write(&opts_after_path, serde_json::to_string(&opts_after).unwrap()).unwrap();
+        let script_path = dir.join("adapter.sh");
+        let script = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{}'
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      while [ ! -f '{}' ]; do sleep 0.05; done
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":1,"agentCapabilities":{{"sessionCapabilities":{{"resume":{{}},"close":{{}}}}}}}}}}\n' "$id" ;;
+    *'"method":"session/resume"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":%s}}}}\n' "$id" "$(cat '{}')" ;;
+    *'"method":"session/set_config_option"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"configOptions":%s}}}}\n' "$id" "$(cat '{}')" ;;
+  esac
+done
+"#,
+            heard_path.display(),
+            gate.display(),
+            opts_path.display(),
+            opts_after_path.display()
+        );
+        std::fs::write(&script_path, script).unwrap();
+        let key = key_of(Harness::Claude, account, "s-switch-init");
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-switch-init".into(), cwd: "/w".into(), loaded: false, remembered: true, ..Default::default() },
+        );
+        let a: AccountCfg = serde_json::from_value(json!({
+            "name": account,
+            "harness": "claude",
+            "home": dir.to_string_lossy(),
+            "acp": format!("sh '{}'", script_path.display()),
+        }))
+        .unwrap();
+        let k_bg = key.clone();
+        let switcher = std::thread::spawn(move || switch(&a, &k_bg, Switch::Model("opus"), None));
+        wait_until("switch initialize written", 10, || heard(&dir).iter().any(|l| l.contains("initialize")));
+
+        assert!(can_release(&key, Harness::Claude).unwrap_err().to_string().contains("being picked up"));
+        assert!(release(&key, Harness::Claude).unwrap_err().to_string().contains("being picked up"));
+        assert!(hosts(&key));
+
+        std::fs::write(&gate, "go").unwrap();
+        assert_eq!(switcher.join().unwrap().unwrap(), Switched::Now);
+        assert_eq!(state().sessions[&key].loading, 0);
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Adopting and then releasing a fixture-backed session adds it to and removes it from the
+    /// fixture `hosted.json` (never touching this Mac's real `hosted.json`).
+    #[test]
+    fn adopt_and_release_round_trip_uses_fixture_hosted_file() {
+        init(|_| {});
+        let account = "test-adopt-release-fixture";
+        let dir = store::test_dir("acp-adopt-release-fixture");
+        let hosted_path = dir.join("hosted.json");
+        let script = r#"while IFS= read -r line; do
+printf '%s\n' "$line" >> "$1"
+id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
+case "$line" in
+  *'"method":"session/resume"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[]}}\n' "$id" ;;
+  *'"method":"session/close"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id" ;;
+esac
+done"#;
+        stand_in(account, script, &dir);
+        *state().agents[account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        let key = adopt_inner(&a, "s-rt", Path::new("/w"), "", None, None, Some(hosted_path.clone())).unwrap();
+        assert!(load_remembered_in(&hosted_path, now_ms()).iter().any(|r| r.account == account && r.id == "s-rt"));
+
+        assert!(release(&key, Harness::Claude).unwrap());
+        assert!(!hosts(&key));
+        assert!(heard(&dir).iter().any(|l| l.contains(r#""method":"session/close""#)));
+        assert!(load_remembered_in(&hosted_path, now_ms()).is_empty(), "release must unremember from the session's fixture file");
+
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Plain Stop (without archiving) during `adopt`'s `session/resume` cancels only the initial
     /// prompt while keeping `hosts(key)` and `hosted.json` consistent for later sends and restarts.
     #[test]
@@ -2691,7 +2995,7 @@ done"#,
         // Plain Stop (no `close_when_idle`).
         cancel_and_wait(&key).unwrap();
         std::fs::write(&gate, "go").unwrap();
-        let err = adopter.join().unwrap().unwrap_err().to_string();
+        let err = adopter.join().unwrap().unwrap_err().0.to_string();
         assert!(err.contains("Stopped before it was sent"), "{err}");
         assert!(!heard(&dir).iter().any(|l| l.contains("session/prompt")));
         {
@@ -3278,6 +3582,42 @@ done"#
         assert_eq!(fork_point("msg_1"), json!({ "jetbrains": { "air": { "fork": { "version": 1, "messageId": "msg_1" } } } }));
     }
 
+    /// Seeds `state().sessions` with the single entry matching `key` from `source`, writing a
+    /// temporary copy to `temp_hosted` so opt-in resume tests never mutate the real `hosted.json`.
+    fn seed_remembered_from(source: &Path, key: &str, temp_hosted: PathBuf) -> String {
+        let all: Vec<Remembered> = store::read_or_default(source);
+        let entry = all.into_iter().find(|r| key_of(r.harness, &r.account, &r.id) == key).expect("a remembered session");
+        remember_in(&temp_hosted, entry.clone()).unwrap();
+        let account = entry.account.clone();
+        let mut h = entry.into_hosted(now_ms());
+        h.remembered_file = Some(temp_hosted);
+        state().sessions.insert(key.to_string(), h);
+        account
+    }
+
+    #[test]
+    fn seed_remembered_from_copies_selected_entry_to_temp_file() {
+        let dir = store::test_dir("acp-seed-remembered");
+        let source = dir.join("real-hosted.json");
+        let temp = dir.join("temp-hosted.json");
+        let a = Remembered::new(Harness::Claude, "test-seed-acct".into(), "s1".into(), "/w".into());
+        let b = Remembered::new(Harness::Codex, "test-seed-acct".into(), "s2".into(), "/w".into());
+        remember_in(&source, a).unwrap();
+        remember_in(&source, b).unwrap();
+        let key = key_of(Harness::Claude, "test-seed-acct", "s1");
+
+        let account = seed_remembered_from(&source, &key, temp.clone());
+        assert_eq!(account, "test-seed-acct");
+        assert_eq!(state().sessions[&key].remembered_file.as_ref(), Some(&temp));
+        let copied = load_remembered_in(&temp, now_ms());
+        assert_eq!(copied.len(), 1);
+        assert_eq!(copied[0].id, "s1");
+        assert_eq!(load_remembered_in(&source, now_ms()).len(), 2, "source hosted.json must stay untouched");
+
+        state().sessions.remove(&key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Against a real adapter: `CODEALONG_TEST_ACP_RESUME=<key of a session in hosted.json>
     /// cargo test acp_resumes -- --ignored --nocapture`. Sends to a session this process never
     /// started, as after a restart: it's resumed in a new adapter process first.
@@ -3287,11 +3627,13 @@ done"#
         let Ok(key) = std::env::var("CODEALONG_TEST_ACP_RESUME") else { return };
         let cfg = config::current().unwrap();
         init(|_| {});
-        let account = state().sessions.get(&key).expect("a remembered session").account.clone();
+        let dir = store::test_dir("acp-resume-opt-in");
+        let account = seed_remembered_from(&remembered_path(), &key, dir.join("hosted.json"));
         let a = cfg.accounts.iter().find(|x| x.name == account).unwrap().clone();
         println!("{}", send(&a, &key, "What was the last thing I asked you? Answer in one short sentence.", None).unwrap());
         wait_until("the turn to end", 180, || !state().sessions[&key].running);
         assert!(state().sessions[&key].error.is_none(), "{:?}", state().sessions[&key].error);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Against a real adapter: `CODEALONG_TEST_ACP_FORK=<key of a thread of your own>

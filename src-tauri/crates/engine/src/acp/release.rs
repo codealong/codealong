@@ -18,7 +18,7 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use serde_json::json;
 
-use super::{alive, check_not_handing_over, key_of, notify, remembered_path, set, state, Agent, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
+use super::{alive, check_not_handing_over, hosted_file_of, key_of, notify, set, state, Agent, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
 use crate::model::Harness;
 use crate::store;
 
@@ -35,7 +35,7 @@ fn send_close(ag: &Agent, id: &str) -> Result<()> {
 }
 
 /// The harness named at the front of a session key (`<harness>:<account>:<id>`).
-fn harness_of(key: &str) -> Option<Harness> {
+pub(super) fn harness_of(key: &str) -> Option<Harness> {
     key.split(':').next().and_then(crate::harness::named).map(|a| a.harness())
 }
 
@@ -274,14 +274,14 @@ pub fn can_release(key: &str, harness: Harness) -> Result<()> {
 /// hosted map, and removes it from `hosted.json`. Returns whether the session was hosted here.
 pub fn release(key: &str, harness: Harness) -> Result<bool> {
     check_not_handing_over()?;
-    let (ag, account, id, remembered) = {
+    let (ag, account, id, hosted_file) = {
         let mut guard = state();
         let st = &mut *guard;
         let Some(h) = st.sessions.get(key) else { return Ok(false) };
         check_releasable(st, h, harness)?;
         let account = h.account.clone();
         let id = h.id.clone();
-        let remembered = h.remembered;
+        let hosted_file = h.remembered.then(|| hosted_file_of(h)).flatten();
         // Gate on `h.held` (as `delete_held` does), not `h.loaded`: a failed `session/close` or
         // `delete_held` clears `loaded` while keeping `held = true`, so a retry still closes the
         // session in the adapter instead of dropping it locally while the adapter holds it.
@@ -296,7 +296,7 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         } else {
             st.sessions.remove(key);
         }
-        (close, account, id, remembered)
+        (close, account, id, hosted_file)
     };
 
     if let Some(ag) = ag {
@@ -308,16 +308,11 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         state().sessions.remove(key);
     }
 
-    if remembered {
-        unremember(harness, &account, &id);
+    if let Some(path) = hosted_file {
+        let _ = store::noted(&path, unremember_in(&path, harness, &account, &id));
     }
     notify(Change::Board);
     Ok(true)
-}
-
-fn unremember(harness: Harness, account: &str, id: &str) {
-    let path = remembered_path();
-    let _ = store::noted(&path, unremember_in(&path, harness, account, id));
 }
 
 /// Removes a session from `hosted.json`, under the file's lock, leaving every other entry intact.

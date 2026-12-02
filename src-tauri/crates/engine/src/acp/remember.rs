@@ -148,7 +148,7 @@ pub(super) fn remember_in(path: &Path, r: Remembered) -> Result<()> {
 /// Lock order is always `TURN_SYNC` -> `state()`, never the reverse.
 static TURN_SYNC: Mutex<()> = Mutex::new(());
 
-fn hosted_file_of(h: &Hosted) -> Option<PathBuf> {
+pub(super) fn hosted_file_of(h: &Hosted) -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(p) = &h.remembered_file {
         return Some(p.clone());
