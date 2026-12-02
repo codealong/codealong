@@ -298,7 +298,7 @@ impl Conversation {
             || self.prompted_at.is_some()
             || self.latest_step_at.is_some()
             || self.asked.is_some()
-            || self.preview.is_some()
+            || (self.preview.is_some() && self.preview != self.title)
             || self.tail.turn_open
             || self.tail.last_text.is_some()
             || self.tail.last_tool.is_some()
@@ -986,9 +986,25 @@ impl crate::harness::Reader for Reader {
                 let key = Session::key_for(Harness::Antigravity, &account.name, &c.id);
                 let process = self.processes.iter().find(|p| p.conversation.as_deref() == Some(c.id.as_str()));
                 let left = self.background_of(c, look).map(|b| Conversation { background: Some(b), ..c.clone() });
-                let mut s = session::antigravity_session(account, left.as_ref().unwrap_or(c), process, self.app_running, look.seen.seen_at(&key), look.now)?;
+                let mut s = session::antigravity_session_for(account, left.as_ref().unwrap_or(c), process, self.app_running, look.seen.seen_at(&key), look.now, crate::acp::has_turn(&key))?;
                 s.archived = look.archived_here(&key, s.last_activity);
                 Some(s)
+            })
+            .collect()
+    }
+
+    fn live_unlisted(&self, account: &AccountCfg, look: &Look) -> Vec<(String, Option<u32>)> {
+        let rows = self.conversations.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
+        rows.iter()
+            .filter_map(|c| {
+                let process = self.processes.iter().find(|p| p.conversation.as_deref() == Some(c.id.as_str()))?;
+                let key = Session::key_for(Harness::Antigravity, &account.name, &c.id);
+                let left = self.background_of(c, look).map(|b| Conversation { background: Some(b), ..c.clone() });
+                if session::antigravity_session_for(account, left.as_ref().unwrap_or(c), Some(process), self.app_running, look.seen.seen_at(&key), look.now, crate::acp::has_turn(&key)).is_some() {
+                    return None;
+                }
+                let cwd = c.cwd.as_deref().filter(|s| !s.is_empty())?;
+                Some((cwd.to_string(), Some(process.pid)))
             })
             .collect()
     }

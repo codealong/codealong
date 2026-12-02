@@ -1356,7 +1356,7 @@ impl crate::harness::Reader for Reader {
                 let name = index.and_then(|i| i.get(&th.id)).map(|(n, _)| n.as_str());
                 let asked = asks::waiting(th, &self.notes).map(|n| (n.what(), n.at));
                 let held = self.held(path, th);
-                let mut s = session::codex_session(account, th, name, terminals.get(&th.id).copied(), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked)?;
+                let mut s = session::codex_session_for(account, th, name, terminals.get(&th.id).copied(), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked, crate::acp::has_turn(&key))?;
                 s.tasks = session::codex_tasks(th, held, self.terminals_since(path), look.now);
                 s.archived = path.starts_with(&archived_dir) || look.archived_only_here(&key, s.last_activity);
                 // What its terminal UI's `/permissions` lists, which Codealong picks from there
@@ -1370,6 +1370,26 @@ impl crate::harness::Reader for Reader {
                     s.queued = queued.clone();
                 }
                 Some(s)
+            })
+            .collect()
+    }
+
+    fn live_unlisted(&self, account: &AccountCfg, look: &Look) -> Vec<(String, Option<u32>)> {
+        let index = self.index.get(&account.name);
+        let mine = || self.rollouts.iter().filter_map(|(path, (acct, info))| info.as_ref().filter(|_| acct == &account.name).map(|(th, _)| (path, th)));
+        let threads: Vec<(&str, &str, i64, i64, bool)> = mine().map(|(_, th)| (th.id.as_str(), th.cwd.as_str(), th.started_at.unwrap_or(0), th.last_ts, th.cli)).collect();
+        let terminals = pair_terminals(&self.terminals, &threads);
+        mine()
+            .filter_map(|(path, th)| {
+                let &pid = terminals.get(&th.id)?;
+                let key = Session::key_for(Harness::Codex, &account.name, &th.id);
+                let name = index.and_then(|i| i.get(&th.id)).map(|(n, _)| n.as_str());
+                let asked = asks::waiting(th, &self.notes).map(|n| (n.what(), n.at));
+                let held = self.held(path, th);
+                if session::codex_session_for(account, th, name, Some(pid), held, self.stopped_by_quit.contains(path), look.seen.seen_at(&key), look.now, asked, crate::acp::has_turn(&key)).is_some() {
+                    return None;
+                }
+                (!th.cwd.is_empty()).then(|| (th.cwd.clone(), Some(pid)))
             })
             .collect()
     }

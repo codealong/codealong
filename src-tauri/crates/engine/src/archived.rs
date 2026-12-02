@@ -156,6 +156,9 @@ pub struct ArchivedIndex {
     entries: Vec<Entry>,
     by_key: HashMap<String, usize>,
     counts: BTreeMap<String, usize>,
+    /// Live zero-turn sessions kept off the board and out of archived entries, counted per lane id
+    /// so worktree cleanup refuses to delete checkouts occupied by an unprompted terminal.
+    unlisted_running: BTreeMap<String, usize>,
     hash: u64,
 }
 
@@ -234,7 +237,21 @@ impl ArchivedIndex {
             by_key.insert(e.session.key.clone(), i);
         }
         let hash = compute_hash(&lanes, &entries);
-        Self { lanes, entries, by_key, counts, hash }
+        Self { lanes, entries, by_key, counts, unlisted_running: BTreeMap::new(), hash }
+    }
+
+    /// Attaches per-lane counts of live zero-turn sessions kept off the board so worktree cleanup
+    /// guards still refuse to remove occupied worktrees.
+    pub fn set_unlisted_running(&mut self, counts: BTreeMap<String, usize>) {
+        self.unlisted_running = counts;
+    }
+
+    pub fn unlisted_running(&self) -> &BTreeMap<String, usize> {
+        &self.unlisted_running
+    }
+
+    pub fn unlisted_running_in(&self, lane_id: &str) -> usize {
+        self.unlisted_running.get(lane_id).copied().unwrap_or(0)
     }
 
     pub fn hash(&self) -> u64 {
@@ -272,13 +289,15 @@ impl ArchivedIndex {
         self.entries.iter().filter_map(|e| self.lanes.get(&e.lane_id).map(|l| (l, &e.session)))
     }
 
-    /// Number of live archived own sessions in `lane_id` (excluding `except`), used by worktree
-    /// cleanup guards so a worktree holding a running archived session is never removed.
+    /// Number of live archived own sessions and live unlisted zero-turn sessions in `lane_id`
+    /// (excluding `except`), used by worktree cleanup guards so an occupied worktree is never
+    /// removed.
     pub fn running_in(&self, lane_id: &str, except: Option<&str>) -> usize {
         self.entries
             .iter()
             .filter(|e| e.lane_id == lane_id && e.session.visitor.is_none() && e.session.live && except != Some(e.session.key.as_str()))
             .count()
+            + self.unlisted_running_in(lane_id)
     }
 
     fn materialize(&self, e: &Entry) -> Option<ArchivedEntry> {

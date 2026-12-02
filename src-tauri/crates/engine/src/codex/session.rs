@@ -59,7 +59,12 @@ fn codex_origin(account: &AccountCfg, th: &ThreadInfo) -> Option<SessionOrigin> 
 /// (`codex/applog.rs`) rather than by you. `asked` is the approval Codex's hook handed over that
 /// its turn waits on (codex/asks.rs `waiting`): what it would do, and when it asked.
 pub fn codex_session(account: &AccountCfg, th: &ThreadInfo, name: Option<&str>, terminal: Option<u32>, held: Option<bool>, quit: bool, seen_at: i64, now: i64, asked: Option<(String, i64)>) -> Option<Session> {
-    if !th.has_turns() && asked.is_none() {
+    codex_session_for(account, th, name, terminal, held, quit, seen_at, now, asked, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Option<&str>, terminal: Option<u32>, held: Option<bool>, quit: bool, seen_at: i64, now: i64, asked: Option<(String, i64)>, hosted_turn: bool) -> Option<Session> {
+    if !th.has_turns() && asked.is_none() && !hosted_turn {
         return None;
     }
     let fresh = now - th.last_ts < CODEX_STALE_MS;

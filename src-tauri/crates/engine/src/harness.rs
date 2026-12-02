@@ -1329,6 +1329,12 @@ pub trait Reader: Send {
     /// An account's sessions for the board, as of `look.now`.
     fn sessions(&self, account: &AccountCfg, look: &Look) -> Vec<Session>;
 
+    /// Live processes of zero-turn sessions kept off the board (`(cwd, pid)`),
+    /// so worktree cleanup and lock checks still treat their checkout as occupied.
+    fn live_unlisted(&self, _account: &AccountCfg, _look: &Look) -> Vec<(String, Option<u32>)> {
+        Vec::new()
+    }
+
     /// The folders sessions ran in, for the lanes that show them.
     fn cwds(&self) -> Vec<String>;
 

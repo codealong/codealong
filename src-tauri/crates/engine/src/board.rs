@@ -552,7 +552,27 @@ pub fn signed_out_notices(board: &Board) -> Vec<Notice> {
         .collect()
 }
 
+/// Maps live zero-turn sessions kept off the board (`(cwd, pid)`) to per-lane occupancy counts
+/// using the same `SeedIndex` matching as `compose_with`, so worktree cleanup refuses to remove
+/// checkouts still occupied by an unprompted terminal.
+pub fn unlisted_running_by_lane(seeds: &[LaneSeed], unlisted_live: &[(String, Option<u32>)]) -> BTreeMap<String, usize> {
+    let index = SeedIndex::new(seeds);
+    let mut out = BTreeMap::new();
+    for (cwd, _) in unlisted_live {
+        if !cwd.is_empty() {
+            if let Some(i) = index.best(Path::new(cwd)) {
+                *out.entry(seeds[i].path.to_string_lossy().into_owned()).or_insert(0) += 1;
+            }
+        }
+    }
+    out
+}
+
 pub fn compose_with(inp: Inputs, hooks: &HarnessHooks) -> Board {
+    compose_with_occupancy(inp, hooks, &[])
+}
+
+pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: &[(String, Option<u32>)]) -> Board {
     let Inputs { now, apps, seeds, mut sessions, visitors, git, prs, requested, made, project_order, notices, loading, github_at, pinned, github_login, pr_links, previews, reusable: marks, review_snoozes, auto_reviews, session_settings, machines, at_merged, working_elsewhere, repo_names } = inp;
     for s in &mut sessions {
         let (h, d) = session_headline(s);
@@ -568,8 +588,20 @@ pub fn compose_with(inp: Inputs, hooks: &HarnessHooks) -> Board {
     let review_fallback = ReviewFallback::new(auto_reviews.0);
     let mut rescued: HashSet<String> = HashSet::new();
     let mut active_reviews: HashSet<String> = HashSet::new();
-    // The processes of the sessions running now, whose locks on their worktrees hold.
-    let live_pids: HashSet<u32> = sessions.iter().filter(|s| s.live).filter_map(|s| s.pid).collect();
+    // The processes of the sessions running now, whose locks on their worktrees hold, including
+    // live zero-turn processes kept off the board.
+    let mut live_pids: HashSet<u32> = sessions.iter().filter(|s| s.live).filter_map(|s| s.pid).collect();
+    let mut unlisted_running: Vec<usize> = vec![0; seeds.len()];
+    for (cwd, pid) in unlisted_live {
+        if let Some(pid) = pid {
+            live_pids.insert(*pid);
+        }
+        if !cwd.is_empty() {
+            if let Some(i) = index.best(Path::new(cwd)) {
+                unlisted_running[i] += 1;
+            }
+        }
+    }
     for mut s in sessions {
         let active = review_fallback.active_repo(&s).is_some();
         let target = match session_seed(seeds, &index, &s) {
@@ -616,11 +648,12 @@ pub fn compose_with(inp: Inputs, hooks: &HarnessHooks) -> Board {
         })
         .collect();
     let mut lanes = Vec::with_capacity(seeds.len());
-    for ((seed, sessions), guests) in seeds.iter().zip(by_lane).zip(guests) {
+    for (lane_idx, ((seed, sessions), guests)) in seeds.iter().zip(by_lane).zip(guests).enumerate() {
         let g = git.get(&seed.path).cloned();
         let reuse_on = reusable(seed, marks);
-        // Counted before the list is cut, archived ones too: archiving doesn't end a session.
-        let running = sessions.iter().filter(|s| s.live).count();
+        // Counted before the list is cut, archived and unlisted live zero-turn ones too:
+        // archiving or hiding a zero-turn terminal doesn't vacate its worktree.
+        let running = sessions.iter().filter(|s| s.live).count() + unlisted_running[lane_idx];
         // Archived sessions stay in the lane's list, last, and out of its status. In a reusable
         // worktree so do the ones from before its latest work, ahead of the archived ones; and
         // helpers and headless runs that don't need you, ahead of those (`Session::unattended`).

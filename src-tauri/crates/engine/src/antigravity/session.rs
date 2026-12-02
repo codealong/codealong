@@ -17,8 +17,13 @@ const ANTIGRAVITY_STALE_MS: i64 = 30 * 60 * 1000;
 /// you. A turn that ended on an error says why, by the note it ended with: a lost connection
 /// (which the engine may carry on, `engine::with_connections`), the account's quota, or anything
 /// else, which shows as an error until it's seen.
+#[cfg(test)]
 pub fn antigravity_session(account: &AccountCfg, c: &Conversation, process: Option<&Process>, app_running: bool, seen_at: i64, now: i64) -> Option<Session> {
-    if !c.has_turns() {
+    antigravity_session_for(account, c, process, app_running, seen_at, now, false)
+}
+
+pub(crate) fn antigravity_session_for(account: &AccountCfg, c: &Conversation, process: Option<&Process>, app_running: bool, seen_at: i64, now: i64, hosted_turn: bool) -> Option<Session> {
+    if !c.has_turns() && !hosted_turn {
         return None;
     }
     // Its latest step can be later than its summary says: another `agy` writes back older copies
@@ -299,6 +304,10 @@ mod tests {
         let c = Conversation { id: "c5".into(), cli: true, title: Some("Meadow scratch".into()), status: "cascade_run_status_idle".into(), ..Default::default() };
         let ui = Process { pid: 41, conversation: Some("c5".into()), terminal: true, logs: Vec::new(), started: Some(NOW - 16 * HOUR) };
         assert!(antigravity_session(&a, &c, Some(&ui), false, 0, NOW).is_none());
+        // `/rename` writes the new title into both `title` and `preview`; with zero steps that
+        // still has no turn evidence.
+        let renamed = Conversation { preview: Some("Meadow scratch".into()), ..c.clone() };
+        assert!(antigravity_session(&a, &renamed, Some(&ui), false, 0, NOW).is_none());
         // A prompt goes in, as its log says, before a step or the row has a time: it appears and
         // works from then.
         let mut told = c.clone();

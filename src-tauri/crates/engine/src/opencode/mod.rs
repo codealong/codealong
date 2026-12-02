@@ -1208,10 +1208,31 @@ impl crate::harness::Reader for Reader {
                 let key = Session::key_for(Harness::Opencode, &account.name, &r.id);
                 let latest_here = latest.get(r.directory.as_str()) == Some(&r.id.as_str());
                 let terminal = terminal_for(&self.terminals, r, latest_here).map(|t| t.pid);
-                let mut s = session::opencode_session(account, r, live, terminal, look.seen.seen_at(&key), look.now)?;
+                let mut s = session::opencode_session_for(account, r, live, terminal, look.seen.seen_at(&key), look.now, crate::acp::has_turn(&key))?;
                 // Archived in OpenCode, or here until it's active again.
                 s.archived |= look.archived_here(&key, s.last_activity);
                 Some(s)
+            })
+            .collect()
+    }
+
+    fn live_unlisted(&self, account: &AccountCfg, look: &Look) -> Vec<(String, Option<u32>)> {
+        let polled = self.polled.lock().unwrap_or_else(|e| e.into_inner());
+        let live = polled.live.get(&account.name);
+        let rows = self.sessions.get(&account.name).map(|v| v.as_slice()).unwrap_or(&[]);
+        let mut latest: HashMap<&str, &str> = HashMap::new();
+        for r in rows {
+            latest.entry(r.directory.as_str()).or_insert(r.id.as_str());
+        }
+        rows.iter()
+            .filter_map(|r| {
+                let latest_here = latest.get(r.directory.as_str()) == Some(&r.id.as_str());
+                let pid = terminal_for(&self.terminals, r, latest_here)?.pid;
+                let key = Session::key_for(Harness::Opencode, &account.name, &r.id);
+                if session::opencode_session_for(account, r, live, Some(pid), look.seen.seen_at(&key), look.now, crate::acp::has_turn(&key)).is_some() {
+                    return None;
+                }
+                (!r.directory.is_empty()).then(|| (r.directory.clone(), Some(pid)))
             })
             .collect()
     }

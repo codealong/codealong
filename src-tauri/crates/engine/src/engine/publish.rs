@@ -132,7 +132,8 @@ impl Engine {
         let listenings = crate::listen::glances();
         let merged = self.github.merged_heads();
         let at_merged: HashSet<PathBuf> = self.heads_now().into_iter().filter(|(_, head)| merged.contains(head)).map(|(path, _)| path).collect();
-        let mut board = board::compose_with(board::Inputs {
+        let unlisted_live = self.live_unlisted(now);
+        let mut board = board::compose_with_occupancy(board::Inputs {
             now,
             apps: &apps,
             seeds: &self.seeds,
@@ -158,7 +159,7 @@ impl Engine {
             at_merged: &at_merged,
             working_elsewhere: &self.working_elsewhere,
             repo_names: self.github.repo_names(),
-        }, &crate::harness::board_hooks());
+        }, &crate::harness::board_hooks(), &unlisted_live);
         // Starts whose sessions aren't here yet: a line under the session that asked for each, and
         // a notice for one in a terminal that never made its session, with what its tab shows.
         let word_of = |account: &str| self.harness_word(account);
@@ -324,20 +325,28 @@ impl Engine {
         // Keep archived sessions off the live Board and serve them on demand via `archived_sessions`.
         // Compute the new archive index without installing it yet so `board` and `archived` swap
         // atomically under one write lock below.
-        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        let mut archived = crate::archived::ArchivedIndex::extract(&mut board);
+        let unlisted_running = board::unlisted_running_by_lane(&self.seeds, &self.live_unlisted(board.generated_at));
+        archived.set_unlisted_running(unlisted_running);
         let archived_hash = archived.hash();
-        let next_archived = if archived_hash != self.last_archived_hash {
+        let archived_changed = archived_hash != self.last_archived_hash;
+        if archived_changed {
             self.last_archived_hash = archived_hash;
             self.archived_rev += 1;
-            Some(Arc::new(archived))
-        } else {
-            None
-        };
+        }
+        let unlisted_changed = self.published.read().map(|p| p.archived.unlisted_running() != archived.unlisted_running()).unwrap_or(true);
+        let next_archived = (archived_changed || unlisted_changed).then(|| Arc::new(archived));
         board.archived_rev = self.archived_rev;
         let hash = board_hash(&mut board);
         let hashed = t.elapsed() - composed;
         let asked_by = std::mem::take(&mut self.asked_by);
         if hash == self.last_hash {
+            if let Some(next_archived) = next_archived {
+                match self.published.write() {
+                    Ok(mut slot) => slot.archived = next_archived,
+                    Err(poisoned) => poisoned.into_inner().archived = next_archived,
+                }
+            }
             if perf::enabled() {
                 let by = if asked_by.is_empty() { "something unnamed".to_string() } else { asked_by.into_iter().collect::<Vec<_>>().join(", ") };
                 perf::log(&format!("publish skipped, nothing changed: compose {} ms, hash {} ms; asked for by {by}", composed.as_millis(), hashed.as_millis()));

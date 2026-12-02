@@ -159,6 +159,7 @@ mod tests {
             title: Some("Quick REPL".into()),
             status: "idle".into(),
             cwd: "/Users/me/.aside/u/0".into(),
+            context: Some((0, 200_000)),
             created_at: NOW - 5_000,
             updated_at: NOW - 3_000,
             ..Default::default()

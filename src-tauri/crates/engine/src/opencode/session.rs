@@ -13,13 +13,18 @@ const OPENCODE_STALE_MS: i64 = 15 * 60 * 1000;
 /// An OpenCode session. `live` is what its background service says, when the service is
 /// running; without it, a prompt after the last run ended means a run in progress, until the
 /// session goes quiet. `terminal` is the interactive OpenCode showing it, if one is.
+#[cfg(test)]
 pub fn opencode_session(account: &AccountCfg, row: &SessionRow, live: Option<&Live>, terminal: Option<u32>, seen_at: i64, now: i64) -> Option<Session> {
+    opencode_session_for(account, row, live, terminal, seen_at, now, false)
+}
+
+pub(crate) fn opencode_session_for(account: &AccountCfg, row: &SessionRow, live: Option<&Live>, terminal: Option<u32>, seen_at: i64, now: i64, hosted_turn: bool) -> Option<Session> {
     let running = match live {
         Some(l) => l.active.contains(&row.id),
         None => row.turn_open() && now - row.last_ts < OPENCODE_STALE_MS,
     };
     let pending = live.and_then(|l| l.pending.get(&row.id)).cloned();
-    if !running && pending.is_none() && !row.has_turns() {
+    if !running && pending.is_none() && !row.has_turns() && !hosted_turn {
         return None;
     }
     let asked_since = pending.as_ref().map(|p| p.since);

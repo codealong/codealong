@@ -436,6 +436,20 @@ impl Engine {
         out
     }
 
+    /// Live processes of zero-turn sessions kept off the board (`(cwd, pid)`), for worktree
+    /// cleanup occupancy and lock checks.
+    pub(super) fn live_unlisted(&self, now: i64) -> Vec<(String, Option<u32>)> {
+        let look = harness::Look { now, ..Self::look(&self.seen, &self.processes) };
+        let mut out = Vec::new();
+        for a in &harness::all_accounts(&self.cfg) {
+            let Some(h) = harness::of(a).map(|x| x.harness()) else { continue };
+            if let Some(r) = self.readers.iter().find(|r| r.harness() == h) {
+                out.extend(r.live_unlisted(a, &look));
+            }
+        }
+        out
+    }
+
     /// The board's sessions: what the harnesses' records say (`build_sessions`), with all the
     /// engine knows besides laid over it (`laid_over`).
     pub(super) fn sessions(&self, now: i64, usage: &[Usage], sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>) -> Vec<Session> {
