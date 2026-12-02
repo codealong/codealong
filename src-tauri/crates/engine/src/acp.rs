@@ -499,8 +499,11 @@ fn adapter_path() -> String {
     std::env::join_paths(dirs).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| crate::procs::user_path().to_string())
 }
 
+/// An account's adapter log. Tests start agents for made-up accounts, and each left an empty
+/// `acp-<account>.log` in your logs folder (2026-12-01): theirs go in a folder of their own.
 fn log_path(account: &str) -> PathBuf {
-    crate::config::logs_dir().join(format!("acp-{account}.log"))
+    let dir = if crate::os::in_tests() { std::env::temp_dir().join(format!("codealong-acp-logs-{}", std::process::id())) } else { crate::config::logs_dir() };
+    dir.join(format!("acp-{account}.log"))
 }
 
 fn log_file(account: &str) -> std::fs::File {
@@ -1987,6 +1990,15 @@ mod tests {
             assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// A test's made-up account logs outside your logs folder.
+    #[test]
+    fn tests_keep_their_adapter_logs_out_of_your_logs_folder() {
+        let path = log_path("test-log-apart");
+        assert!(!path.starts_with(crate::config::logs_dir()), "{}", path.display());
+        drop(log_file("test-log-apart"));
+        assert!(path.exists(), "{}", path.display());
     }
 
     /// A session waits on you from when its agent asked the call, so each call of a turn has a
