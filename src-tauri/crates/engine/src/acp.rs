@@ -159,8 +159,8 @@ struct Hosted {
     prompt_id: Option<u64>,
     /// When the running turn started, or the last one ended.
     since: i64,
-    /// Supersession channel `(prev_prompt_id, tx)` while a prompt-based steer is in flight.
-    superseded: Option<(u64, std::sync::mpsc::Sender<steer::SteerSignal>)>,
+    /// Supersession state while a prompt-based steer (`acp/steer.rs`) is unresolved.
+    superseded: Option<steer::SupersededWait>,
     /// Monotonic `hosted.json` turn-note id (`note_turn`), strictly increasing across `begin`,
     /// queued prompt starts, and `cancel_begin` even within the same millisecond.
     note_seq: i64,
@@ -1322,8 +1322,8 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             let (id, turn, began, req_id_opt, r) = match step {
                 TurnStart::Resumed(turn, req_id, rx, began, handoff) => {
                     let id = state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default();
-                    let r = ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e));
-                    let Some(r) = (match handoff { Some(h) => h.on_settled(r), None => Some(r) }) else { return };
+                    let raw = ag.client.finish_request(req_id, rx, None);
+                    let Some(r) = (match handoff { Some(h) => h.on_settled(&ag, raw), None => Some(raw.map_err(|e| ag.failure("session/prompt", e))) }) else { return };
                     (id, turn, Some(began), Some(req_id), r)
                 }
                 TurnStart::Settled(turn, began, result) => {
@@ -1379,7 +1379,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     Some(h) if h.turn.as_ref().is_some_and(|t| t.is(&turn)) => {
                         h.prompt_id = None;
                     }
-                    Some(h) => { steer::notify_superseded(h, req_id_opt, r); return; }
+                    Some(h) => { steer::notify_superseded(h, &turn, req_id_opt, r); return; }
                     None => return,
                 }
             }
