@@ -61,10 +61,11 @@ fn fetch_hygiene_board_with(
         Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) => {}
         _ => return None,
     }
-    // Older server without `hygiene_board`: fetch `Board` (or use the already-read one) and follow
-    // every `archived_sessions` page until `next_cursor` is None so a server ignoring `activePid`
-    // can never truncate the active archived PID list.
-    let board = match fallback_board {
+    // Older server without `HygieneBoard`: fetch `Board` (or use the already-read one) and page
+    // through every local `archived_sessions` row without `activePid` so even a server that honors
+    // `activePid` still yields stopped archived rows whose `last_activity` protects a linked
+    // worktree; fold each page into `board` as it arrives so stopped entries aren't retained.
+    let mut board = match fallback_board {
         Some(b) if !b.loading => b.clone(),
         Some(_) => return None,
         None => match ask(&Request::Board) {
@@ -75,12 +76,10 @@ fn fetch_hygiene_board_with(
     if board.archived_counts.values().copied().sum::<usize>() == 0 {
         return Some(board);
     }
-    let mut entries = Vec::new();
     let mut cursor: Option<String> = None;
     let mut seen_cursors: HashSet<String> = HashSet::new();
     loop {
         let query = crate::archived::ArchivedQuery {
-            active_pid: Some(true),
             devices: Some(vec!["local".into()]),
             cursor: cursor.clone(),
             limit: Some(crate::archived::MAX_LIMIT),
@@ -91,14 +90,14 @@ fn fetch_hygiene_board_with(
             return None;
         };
         let page: crate::archived::ArchivedPage = serde_json::from_value(v).ok()?;
-        entries.extend(page.items);
+        board = crate::hygiene::with_active_archived(board, page.items);
         match page.next_cursor {
             Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
             Some(_) => return None,
             None => break,
         }
     }
-    Some(crate::hygiene::with_active_archived(board, entries))
+    Some(board)
 }
 
 fn fetch_hygiene_board(fallback_board: Option<&Board>) -> Option<Board> {
@@ -266,9 +265,10 @@ mod tests {
         assert_eq!(got.lanes[0].last_activity, 9_000);
         assert!(got.session("claude:claude:arch-live").is_some());
 
-        // 2. Older server returning UNKNOWN_REQUEST for `HygieneBoard` and paginating
-        //    `archived_sessions` (ignoring `activePid`): follows `next_cursor` to page 2 so
-        //    the protected live archived session on page 2 is not dropped.
+        // 2. Older server returning UNKNOWN_REQUEST for `HygieneBoard` and honoring `activePid` via
+        //    the real `ArchivedIndex::query`: fallback pages all local archived rows without
+        //    `activePid` so stopped rows' `last_activity` is folded into the lane while only live
+        //    or PID-bearing archived sessions are retained on the hygiene board.
         let mut page_calls = 0;
         let fallback = fetch_hygiene_board_with(
             |req| match req {
@@ -277,21 +277,8 @@ mod tests {
                 Request::Call { name, args, .. } if name == "archived_sessions" => {
                     page_calls += 1;
                     let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
-                    if q.cursor.is_none() {
-                        Some(Ok(serde_json::to_value(crate::archived::ArchivedPage {
-                            items: vec![crate::archived::ArchivedEntry { lane: crate::model::clone_lane_header(&lane), session: stopped_arch.clone() }],
-                            total: 2,
-                            next_cursor: Some("9000:claude:claude:arch-stopped".into()),
-                        })
-                        .unwrap()))
-                    } else {
-                        Some(Ok(serde_json::to_value(crate::archived::ArchivedPage {
-                            items: vec![crate::archived::ArchivedEntry { lane: crate::model::clone_lane_header(&lane), session: live_arch.clone() }],
-                            total: 2,
-                            next_cursor: None,
-                        })
-                        .unwrap()))
-                    }
+                    let page = snap_a.query(&crate::archived::ArchivedQuery { limit: Some(1), ..q });
+                    Some(Ok(serde_json::to_value(page).unwrap()))
                 }
                 _ => None,
             },
@@ -301,5 +288,6 @@ mod tests {
         assert_eq!(page_calls, 2);
         assert_eq!(fallback.lanes[0].last_activity, 9_000);
         assert!(fallback.session("claude:claude:arch-live").is_some());
+        assert!(fallback.session("claude:claude:arch-stopped").is_none());
     }
 }

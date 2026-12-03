@@ -245,6 +245,25 @@ impl Handle {
             .unwrap_or_default()
     }
 
+    /// Like `snapshot`, but returns `Err` when the published board lock is poisoned instead of
+    /// fabricating an empty default board (`loading: false`).
+    pub fn try_snapshot(&self) -> Result<(Arc<Board>, Arc<crate::archived::ArchivedIndex>)> {
+        self.published
+            .read()
+            .map(|p| (Arc::clone(&p.board), Arc::clone(&p.archived)))
+            .map_err(|_| anyhow!("Codealong's published board lock is poisoned."))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poison_published_for_tests(&self) {
+        let published = Arc::clone(&self.published);
+        let _ = std::thread::spawn(move || {
+            let _guard = published.write().unwrap();
+            panic!("poison published lock");
+        })
+        .join();
+    }
+
     pub fn board(&self) -> Arc<Board> {
         self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default()
     }
@@ -790,10 +809,16 @@ impl Handle {
         config::take_suggestions(slug, &offers)
     }
 
-    /// Opens a lane's target where it lives (`open_here_with`), marking its session seen.
+    /// Opens a lane's target where it lives (`open_here_with_restore`), unarchiving resumed
+    /// archived sessions through the server-owned `Handle::archive` operation and marking the
+    /// session seen.
     pub fn open(&self, lane_id: &str, target_id: &str) -> Result<()> {
         let (board, archived) = self.snapshot();
-        if let Some(key) = open_here_with(&board, Some(&archived), lane_id, target_id)? {
+        if let Some(key) = open_here_with_restore(&board, Some(&archived), lane_id, target_id, |_, s| {
+            self.archive(&s.key, false)?;
+            crate::dismissed::undone(&s.key);
+            Ok(())
+        })? {
             self.mark_seen(vec![key]);
         }
         Ok(())

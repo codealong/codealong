@@ -1386,10 +1386,10 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             })
         }
         Request::Board => Reply::ok(engine.board()),
-        Request::HygieneBoard => {
-            let (board, archived) = engine.snapshot();
-            Reply::ok(crate::hygiene::with_archived_snapshot(&board, &archived))
-        }
+        Request::HygieneBoard => match engine.try_snapshot() {
+            Ok((board, archived)) => Reply::ok(crate::hygiene::with_archived_snapshot(&board, &archived)),
+            Err(e) => Reply::err(crate::util::words(e)),
+        },
         Request::Quit => {
             // After the reply is on its way. The apps go first: one left without its server would
             // start another.
@@ -2968,5 +2968,20 @@ mod tests {
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ran.take().unwrap()));
         assert!(res.is_ok(), "broken log writer in handoff_with_log must not unwind");
         assert!(handoff_writes.load(Ordering::SeqCst) >= 1, "handoff panic must exercise broken log sink");
+    }
+
+    #[test]
+    fn hygiene_board_returns_error_when_published_lock_is_poisoned() {
+        let engine = crate::engine::Handle::over(crate::model::Board::default());
+        engine.poison_published_for_tests();
+        assert!(engine.try_snapshot().is_err());
+        let ctx = crate::calls::Ctx {
+            engine,
+            peers: crate::peers::Peers::for_tests(),
+            reviews: std::sync::Arc::new(std::sync::Mutex::new(crate::autoreview::Reviewer::default())),
+        };
+        let reply = handle_request_for_tests(&ctx, Request::HygieneBoard);
+        assert!(!reply.ok, "poisoned published lock must not return an empty ready HygieneBoard");
+        assert!(reply.error.as_deref().unwrap_or("").contains("poisoned"), "{reply:?}");
     }
 }

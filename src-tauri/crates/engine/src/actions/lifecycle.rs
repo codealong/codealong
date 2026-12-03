@@ -527,7 +527,7 @@ pub(super) fn stopping<T, E: std::fmt::Display>(s: &crate::model::Session, who: 
 pub fn end_after_turn(engine: &Handle, key: &str, archive: bool) -> Result<String, String> {
     let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
-    let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
     let ends = crate::idle::ending_in(&board, &archived_idx, s, false)?;
     let can_end = !matches!(ends, crate::idle::Ending::Nothing(_));
     // Its own agent asked, and a turn that has ended has nothing to stop.
