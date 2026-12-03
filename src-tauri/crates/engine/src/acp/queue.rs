@@ -564,7 +564,8 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
         } else {
             false
         };
-        let must = marked || !h.priority_next.is_empty() || !h.queue.is_empty();
+        let recovering = h.recovering_cut.is_some();
+        let must = marked || recovering || !h.priority_next.is_empty() || !h.queue.is_empty();
         (queue_write_for(key, h, None, None), must)
     };
     if let Some(w) = write.as_ref() {
@@ -575,10 +576,15 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
                     if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
                         let account = h.account.clone();
                         h.error = Some(format!("Couldn't save queue state before sending: {e:#}"));
+                        let recovered_cut = h.recovering_cut.take();
+                        if let Some(cut) = recovered_cut {
+                            h.cut_off = Some(cut);
+                            h.claimed_cut = None;
+                        }
                         // For a direct send (`send_inner` -> `run_turn`) aborted because items
                         // queued behind it during `load`/`ready_model`, seed `starting_prompt`
                         // from the direct prompt so `return_on_error` recovers A ahead of B.
-                        if h.starting_prompt.is_none() {
+                        if h.starting_prompt.is_none() && recovered_cut.is_none() {
                             if let Some((text, author)) = direct {
                                 h.starting_prompt = Some(StartingPrompt::new(make_as(text.to_string(), author), Some(turn.clone())));
                             }
@@ -620,6 +626,7 @@ pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64) {
         st.sessions.get_mut(key).map_or((false, false), |h| {
             if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
                 h.prompt_id = Some(req_id);
+                h.recovering_cut = None;
             }
             if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
                 let mut deferred = h.starting_prompt.take().map(|sp| sp.deferred_returned).unwrap_or_default();
@@ -649,6 +656,9 @@ pub(super) fn resolve_starting_failed(key: &str, turn: &Claim) {
     let changed = {
         let mut st = state();
         st.sessions.get_mut(key).is_some_and(|h| {
+            if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+                h.recovering_cut = None;
+            }
             if !h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
                 return false;
             }

@@ -1317,9 +1317,9 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
         }
         Place::Codealong => crate::acp::start_as(account, folder, &hosted_prompt(&ask), ask.model, ask.effort, author).map(|key| Started { key: Some(key), message: None }),
     };
-    if launched.is_err() {
-        if let Some(made) = &created {
-            crate::worktree::rollback(made);
+    if let Err(e) = &launched {
+        if !e.chain().any(|c| c.is::<crate::acp::KeepWorktree>()) {
+            if let Some(made) = &created { crate::worktree::rollback(made); }
         }
     }
     launched
