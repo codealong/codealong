@@ -515,12 +515,7 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
         let Some(h) = st.sessions.get(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
             return Ok(false);
         };
-        let new_sp = (track_prompt && h.starting_prompt.is_none()).then(|| StartingPrompt {
-            msg: make_as(text.to_string(), author),
-            claim: Some(turn.clone()),
-            in_flight: false,
-            deferred_returned: Vec::new(),
-        });
+        let new_sp = (track_prompt && h.starting_prompt.is_none()).then(|| StartingPrompt::new(make_as(text.to_string(), author), Some(turn.clone())));
         let write = queue_write_with_starting(key, h, new_sp.as_ref().map(|s| &s.msg));
         (new_sp, write)
     };
