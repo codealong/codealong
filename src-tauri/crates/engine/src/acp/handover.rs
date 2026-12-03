@@ -4669,12 +4669,18 @@ done
                 crate::os::procs::own_group(&mut cmd);
                 cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).args([
                     "-c",
-                    &format!("set -m; sleep 30 </dev/null >/dev/null 2>&1 & echo $! > '{}'; cat >/dev/null", wfile.display()),
+                    &format!(
+                        "if command -v setsid >/dev/null 2>&1; then setsid sleep 30 </dev/null >/dev/null 2>&1 & else set -m; sleep 30 </dev/null >/dev/null 2>&1 & fi; echo $! > '{}'; cat >/dev/null",
+                        wfile.display()
+                    ),
                 ]);
                 let child = cmd.spawn().unwrap();
                 let pid = child.id();
                 assert!(wait_until(Duration::from_secs(5), || {
-                    std::fs::read_to_string(&wfile).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
+                    std::fs::read_to_string(&wfile)
+                        .ok()
+                        .and_then(|s| s.trim().parse::<u32>().ok())
+                        .is_some_and(|wp| crate::procs::pid_alive(wp) && crate::os::procs::group_of(wp).is_some_and(|g| g != pid))
                 }));
                 let wpid: u32 = std::fs::read_to_string(&wfile).unwrap().trim().parse().unwrap();
                 assert_ne!(crate::os::procs::group_of(wpid), Some(pid), "worker must run in a different process group than leader");
