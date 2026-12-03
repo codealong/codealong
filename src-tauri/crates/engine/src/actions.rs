@@ -776,6 +776,39 @@ pub(super) fn boundary_reader_for(
     }
 }
 
+/// Checks whether `from` may read text belonging to session `key` against one consistent
+/// `(board, archived)` snapshot and `cfg`. Falls back to parsing the account out of `key` when
+/// the session is absent from both `board` and `archived` (e.g. `SIDE_PAST` reading `sides.json`),
+/// and fails closed if a boundary group exists and the account cannot be established.
+pub(crate) fn boundary_may_read_in(
+    cfg: &config::Config,
+    board: &crate::model::Board,
+    archived: &crate::archived::ArchivedIndex,
+    from: &From,
+    key: &str,
+) -> Result<(), String> {
+    if !is_restricted(from) {
+        return Ok(());
+    }
+    if !cfg.routing.groups.iter().any(|g| g.boundary) {
+        return Ok(());
+    }
+    let Some((account, title)) = board
+        .session(key)
+        .or_else(|| archived.get(key))
+        .map(|(_, s)| (s.account.clone(), s.title.clone()))
+        .or_else(|| crate::boundary::account_of_key(key).map(|a| (a.to_string(), key.to_string())))
+    else {
+        return Err(format!("Couldn't verify the account of “{key}” against this machine's boundary groups. {}", crate::boundary::REFUSED));
+    };
+    let Some(group) = crate::boundary::group_of(cfg, &account) else { return Ok(()) };
+    let reader = boundary_reader_for(cfg, board, archived, from);
+    if crate::boundary::may_read(cfg, reader.as_ref(), &account) {
+        return Ok(());
+    }
+    Err(format!("“{title}” is in the boundary group {}. {}", group.name.trim(), crate::boundary::REFUSED))
+}
+
 fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(), String> {
     if !is_restricted(from) {
         return Ok(());
@@ -787,15 +820,7 @@ fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(
     // Look up both target and caller against one consistent `(board, archived)` snapshot so an
     // archived session keeps its account-group restriction for transcript and side-conversation reads.
     let (board, archived) = engine.snapshot();
-    let Some((account, title)) = board.session(key).or_else(|| archived.get(key)).map(|(_, s)| (s.account.clone(), s.title.clone())) else {
-        return Ok(());
-    };
-    let Some(group) = crate::boundary::group_of(&cfg, &account) else { return Ok(()) };
-    let reader = boundary_reader_for(&cfg, &board, &archived, from);
-    if crate::boundary::may_read(&cfg, reader.as_ref(), &account) {
-        return Ok(());
-    }
-    Err(format!("“{title}” is in the boundary group {}. {}", group.name.trim(), crate::boundary::REFUSED))
+    boundary_may_read_in(&cfg, &board, &archived, from, key)
 }
 
 /// Turns down what an orchestrator's session may not ask for (schedules/orchestrate.rs
@@ -1779,17 +1804,29 @@ mod tests {
         });
         config::write(&cfg).unwrap();
 
-        let s = crate::model::Session {
+        let mut s = crate::model::Session {
             harness: crate::model::Harness::Claude,
             account: "work".into(),
             title: "Secret work".into(),
             archived: true,
             ..crate::fixtures::session("claude:work:secret-1")
         };
+        s.running = Some(crate::model::RunningIn { terminal: "Ghostty".into(), command: "secret-cmd".into(), yours: false });
+        s.chrome = Some(crate::model::ChromeTabs { tabs: vec![1], url: "https://secret.example/?k=1".into(), title: "Secret tab".into(), profile: None, profile_dir: None, at: 10 });
+        s.artifacts.push(crate::model::Artifact { url: "https://secret.example/doc".into(), title: "Doc".into(), note: Some("Note".into()), at: 11 });
         let engine = Handle::for_tests_extracted(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], ..Default::default() });
 
         let mac_err = answer(&engine, api::SESSION_PAGE, serde_json::json!({ "key": "claude:work:secret-1" }), false).unwrap_err();
         assert!(mac_err.contains("boundary group Work"), "{mac_err}");
+
+        // Wire archived_sessions response veils chrome, artifacts, and running.command for a linked Mac.
+        let arch_val = answer(&engine, api::ARCHIVED_SESSIONS, serde_json::json!({}), false).unwrap();
+        let arch_page: crate::archived::ArchivedPage = typed(arch_val).unwrap();
+        assert_eq!(arch_page.items.len(), 1);
+        let veiled = &arch_page.items[0].session;
+        assert!(veiled.chrome.is_none());
+        assert!(veiled.artifacts.is_empty());
+        assert_eq!(veiled.running.as_ref().map(|r| r.command.as_str()), Some(""));
 
         // Trusted phone (`watching = true`) is NOT refused by boundary_may.
         let phone_res = answer(&engine, api::SESSION_PAGE, serde_json::json!({ "key": "claude:work:secret-1" }), true);
@@ -1797,10 +1834,36 @@ mod tests {
             assert!(!e.contains("boundary group"), "trusted phone must not hit boundary refusal: {e}");
         }
 
-        // `api::SEARCH` through `actions::answer` for a linked Mac runs the boundary filter cleanly.
-        let search_res = answer(&engine, api::SEARCH, serde_json::json!({ "words": ["secret"] }), false).unwrap();
+        // `SIDE_PAST` for a protected session absent from both board and archive (kept in sides.json)
+        // must still be refused for a linked Mac via key account fallback, unparseable keys fail
+        // closed, and a trusted phone still reads the kept side conversation.
+        let sides_path = config::support_dir().join("sides.json");
+        std::fs::create_dir_all(sides_path.parent().unwrap()).unwrap();
+        let kept = vec![serde_json::json!({
+            "id": "side-1",
+            "key": "claude:work:gone-1",
+            "title": "Secret side",
+            "startedAt": 100,
+            "lastAt": 200,
+            "turns": [{ "question": "secret q", "answer": "secret a", "at": 200, "done": true }]
+        })];
+        std::fs::write(&sides_path, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let past_mac = answer(&engine, api::SIDE_PAST, serde_json::json!({ "key": "claude:work:gone-1" }), false).unwrap_err();
+        assert!(past_mac.contains("boundary group Work"), "{past_mac}");
+        let past_bad = answer(&engine, api::SIDE_PAST, serde_json::json!({ "key": "unparseable-key" }), false).unwrap_err();
+        assert!(past_bad.contains("Couldn't verify"), "{past_bad}");
+        let past_phone: Vec<serde_json::Value> = typed(answer(&engine, api::SIDE_PAST, serde_json::json!({ "key": "claude:work:gone-1" }), true).unwrap()).unwrap();
+        assert_eq!(past_phone.len(), 1);
+
+        // `api::SEARCH` with `limit = 1` must filter boundary-protected hits BEFORE truncating so
+        // a higher-ranked protected hit never hides a permitted hit.
+        crate::search::seed_for_tests(vec![
+            ("claude:work:secret-1".into(), 9_000, "quarterly secret".into()),
+            ("claude:personal:ok-1".into(), 5_000, "quarterly secret".into()),
+        ]);
+        let search_res = answer(&engine, api::SEARCH, serde_json::json!({ "words": ["secret"], "limit": 1 }), false).unwrap();
         let found: crate::search::Found = typed(search_res).unwrap();
-        assert!(found.hits.iter().all(|h| h.key != "claude:work:secret-1"));
+        assert_eq!(found.hits.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(), vec!["claude:personal:ok-1"]);
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
