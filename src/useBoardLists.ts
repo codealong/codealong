@@ -211,6 +211,12 @@ export function useBoardLists(input: ListsInput) {
   const { sessionIndex, archivedByKey } = useMemo(() => {
     const m = sessionIndexOf(rawLanes);
     const byKey = new Map<string, { lane: Lane; session: Session }>();
+    for (const lane of rawLanes) {
+      for (const session of lane.sessions) {
+        if (!session.archived || session.visitor) continue;
+        if (!byKey.has(session.key)) byKey.set(session.key, { lane, session });
+      }
+    }
     for (const r of [...(archived?.hydrated ?? []), ...(archived?.items ?? [])]) {
       if (!matchesDeviceFilter(r.session.key, deviceFilter)) continue;
       const k = `${r.lane.id}::${r.session.key}`;

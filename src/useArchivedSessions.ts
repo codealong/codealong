@@ -98,7 +98,26 @@ function remoteArchivedSignature(devices?: DevicesView | null, deviceFilter?: De
         list = [];
         legacyByShort.set(short, list);
       }
-      list.push(`${s.key}@${s.lastActivity}`);
+      const labels = (s.labels ?? []).map((l) => l.name).sort().join(',');
+      list.push(
+        JSON.stringify([
+          s.key,
+          s.lastActivity,
+          s.lastPromptAt,
+          s.title,
+          s.name ?? '',
+          s.account,
+          s.excerpt ?? '',
+          s.branch ?? '',
+          labels,
+          lane.project,
+          lane.repo,
+          lane.callsign,
+          lane.branch ?? '',
+          lane.pr?.number ?? null,
+          lane.pr?.title ?? '',
+        ]),
+      );
     }
   }
   const parts: string[] = [];
@@ -370,7 +389,7 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
   const serverHas = hasServerArchived(board, devices, deviceFilter);
   const anyServerHas = hasServerArchived(board, devices);
   const archivedRev = board?.archivedRev ?? 0;
-  const remoteSig = remoteArchivedSignature(devices, deviceFilter);
+  const remoteSig = useMemo(() => remoteArchivedSignature(devices, deviceFilter), [devices, deviceFilter]);
   const refreshSig = `${archivedRev}|${remoteSig}`;
 
   const saidKeys = query ? [...said.keys()].sort() : [];
@@ -666,7 +685,7 @@ export function useQuickArchived(
   const localProjectHas = countInMap(board?.archivedCounts, project) > 0;
   const serverHas = inSendTo ? localHasAny : hasServerArchived(board, devices);
   const archivedRev = board?.archivedRev ?? 0;
-  const remoteSig = inSendTo ? '' : remoteArchivedSignature(devices);
+  const remoteSig = useMemo(() => (inSendTo ? '' : remoteArchivedSignature(devices)), [inSendTo, devices]);
   const trimmedQuery = query.trim();
   const saidEntries = trimmedQuery ? [...said.entries()].sort(([a], [b]) => a.localeCompare(b)) : [];
   const saidKeys = saidEntries.map(([k]) => k);

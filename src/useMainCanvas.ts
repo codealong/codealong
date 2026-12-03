@@ -13,7 +13,7 @@ import type { Filter } from './lanes';
 import type { useMainPrefs } from './mainPrefs';
 import { errorText } from './report';
 import type { useTodoStore } from './todos';
-import type { Board } from './types';
+import type { Board, Lane, Session } from './types';
 import type { BoardBarLayout } from './ui/BoardBar';
 import { canvasPicked } from './ui/MainPanel';
 import { ALL_PROJECTS } from './ui/ProjectSwitcher';
@@ -80,9 +80,17 @@ export function useMainCanvas(d: MainCanvasDeps) {
   const selCtrl = useRef<SelectionControl | null>(null);
   // Picking a status, or pressing Return in the filter, brings what matches into view.
   const [fit, setFit] = useState(0);
-  const lane = view === 'canvas' && sel ? (homeLane(entities, sel.ref, sel.key) ?? (sel.ref === 'session' ? (archivedByKey.get(sel.key)?.lane.id ?? null) : null)) : null;
+  const canvasArchivedByKey = useMemo(() => {
+    if (boardProject === ALL_PROJECTS) return archivedByKey;
+    const scoped = new Map<string, { lane: Lane; session: Session }>();
+    for (const [k, v] of archivedByKey) {
+      if (v.lane.project === boardProject) scoped.set(k, v);
+    }
+    return scoped;
+  }, [archivedByKey, boardProject]);
+  const lane = view === 'canvas' && sel ? (homeLane(entities, sel.ref, sel.key) ?? (sel.ref === 'session' ? (canvasArchivedByKey.get(sel.key)?.lane.id ?? null) : null)) : null;
   // The canvas/map's selected card, schedule or multi-selection batch, which the right panel and batch keys use.
-  const pick = view === 'canvas' ? canvasPicked(selection, entities, todoItems, prRowOf, board?.schedules ?? [], archivedByKey) : null;
+  const pick = view === 'canvas' ? canvasPicked(selection, entities, todoItems, prRowOf, board?.schedules ?? [], canvasArchivedByKey) : null;
 
   /** Puts a thing on the board's canvas if it isn't there, and shows it there. */
   const showOnCanvas = (ref: RefKind, key: string) => {
@@ -128,6 +136,7 @@ export function useMainCanvas(d: MainCanvasDeps) {
   return {
     boardProject,
     entities,
+    canvasArchivedByKey,
     holds,
     canvas,
     applyBoard,

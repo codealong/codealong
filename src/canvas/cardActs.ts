@@ -17,6 +17,8 @@ import type { SelectionMultiBatch } from './selection';
 export interface CardsHas {
   /** What the canvas can show, and every todo of the board's project as the Todo view rows them. */
   canvasEntities: Entities;
+  /** Archived sessions in the board's scope (hydrated or legacy inline) for saved Canvas cards. */
+  archivedByKey?: ReadonlyMap<string, { lane: Lane; session: Session }>;
   todoItems: readonly TodoItem[];
   /** Opens one of a worktree's targets where it lives; and a row, as a double-click on it does. */
   open: (lane: Lane | null, targetId: string | null | undefined) => void;
@@ -42,6 +44,8 @@ export function cardActsOf(has: CardsHas): {
   cardMenu: (it: RefItem) => MenuSpec;
   multiCardMenu: (batch: SelectionMultiBatch) => MenuSpec;
 } {
+  const sessionOf = (key: string) => has.canvasEntities.sessions.get(key) ?? has.archivedByKey?.get(key);
+
   /** Opens a card on the canvas where it lives, as a double-click on its row would. */
   const openCard = (it: RefItem) => {
     const e = has.canvasEntities;
@@ -49,7 +53,7 @@ export function cardActsOf(has: CardsHas): {
       const lane = e.lanes.get(it.key);
       if (lane) has.open(lane, lane.defaultTarget);
     } else if (it.ref === 'session') {
-      const p = e.sessions.get(it.key);
+      const p = sessionOf(it.key);
       if (p) has.open(p.lane, p.session.openTarget);
     } else if (it.ref === 'todo') {
       has.openRow(has.todoItems.find((r) => r.todo.id === it.key) ?? null);
@@ -67,7 +71,7 @@ export function cardActsOf(has: CardsHas): {
       return lane ? has.laneMenuSpec(lane) : [];
     }
     if (it.ref === 'session') {
-      const p = e.sessions.get(it.key);
+      const p = sessionOf(it.key);
       return p ? has.sessionMenuSpec(p.lane, p.session, 'session') : [];
     }
     if (it.ref === 'todo') {
@@ -84,7 +88,7 @@ export function cardActsOf(has: CardsHas): {
     switch (batch.kind) {
       case 'sessions': {
         const rows = batch.keys.flatMap((k) => {
-          const p = e.sessions.get(k);
+          const p = sessionOf(k);
           return p ? [sessionItemOf(p)] : [];
         });
         return rows.length > 1 && has.sessionsMenuSpec ? has.sessionsMenuSpec(rows) : [];

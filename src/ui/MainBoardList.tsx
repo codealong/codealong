@@ -306,6 +306,7 @@ export function MainBoardList(p: MainBoardListProps) {
   // its row would, and its right-click menu, the one its row has in the other views.
   const { openCard, cardMenu, multiCardMenu } = cardActsOf({
     canvasEntities,
+    archivedByKey: mainCanvas.canvasArchivedByKey,
     todoItems,
     open,
     openRow,
