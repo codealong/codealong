@@ -514,6 +514,12 @@ pub fn dup_pipe(_pipe: &std::fs::File) -> Option<super::Fd> {
     None
 }
 
+/// Windows does not pass live pipe descriptors across `exec`, so `Client::hand_over` can skip
+/// pausing idle stdout readers.
+pub fn supports_pipe_handover() -> bool {
+    false
+}
+
 /// Nothing is handed over on Windows.
 ///
 /// # Safety

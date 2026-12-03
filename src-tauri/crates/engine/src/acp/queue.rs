@@ -154,7 +154,7 @@ fn is_codealong(entry: &HeldPrompt) -> bool {
 /// via `glance::of_single`, respecting schedule/nudge/helper precedence). Returns `None` when the
 /// entry is not from Codealong, is another kind of Codealong message quoting review text, or has
 /// no PR URL (so URL-less legacy reviews from different repositories never collide).
-fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
+pub(super) fn review_pr_key(entry: &HeldPrompt) -> Option<String> {
     if !is_codealong(entry) {
         return None;
     }
@@ -246,7 +246,9 @@ fn mark_steering_superseded(h: &mut Hosted, new_pr_key: Option<&str>) {
     }
     if let Some((_, rec)) = &h.steer_recovery {
         super::steer::visit_recovery_chain(rec, |r| {
-            if r.queued.as_ref().is_some_and(|(msg, _, _)| review_pr_key(msg).as_deref() == Some(pr_key)) {
+            if r.queued.as_ref().is_some_and(|(msg, _, _)| review_pr_key(msg).as_deref() == Some(pr_key))
+                || r.direct.as_ref().is_some_and(|msg| review_pr_key(msg).as_deref() == Some(pr_key))
+            {
                 r.superseded = true;
             }
         });
