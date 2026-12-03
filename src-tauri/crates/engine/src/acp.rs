@@ -235,6 +235,8 @@ struct Hosted {
     /// Set when an acknowledged `carry_on` aborts pre-dispatch (e.g. `commit_turn_start` failure
     /// or adapter exit in `ready_model`), so `reconnect::Continuer` re-schedules a retry.
     carry_on_aborted: bool,
+    #[cfg(test)]
+    switch_loop_idle_checks: u64,
 }
 
 /// A turn's claim on its prompt, from when the turn begins (`begin`), or takes the next prompt
@@ -250,6 +252,7 @@ impl Claim {
     const SENT: u8 = 1;
     const STOPPED: u8 = 2;
     const CANCELLED: u8 = 3;
+    const SETTLED: u8 = 4;
 
     /// A claim whose prompt was already sent before a server hand-over.
     fn already_sent() -> Self {
@@ -280,8 +283,9 @@ impl Claim {
     fn mark_cancelled(&self) {
         let _ = self.0.compare_exchange(Self::SENT, Self::CANCELLED, Ordering::SeqCst, Ordering::SeqCst);
     }
-
+    fn mark_settled(&self) { let _ = self.0.compare_exchange(Self::SENT, Self::SETTLED, Ordering::SeqCst, Ordering::SeqCst); }
     fn is_sent(&self) -> bool { self.0.load(Ordering::SeqCst) == Self::SENT }
+    fn is_settled(&self) -> bool { self.0.load(Ordering::SeqCst) == Self::SETTLED }
     fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst) == Self::CANCELLED
     }
@@ -491,7 +495,7 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
         };
         if let Some(dead) = to_abort { dead.client.abort(); continue; }
         if let Some(lease) = lease { if stale_fallback { try_background_upgrade(); } return Ok(Some(lease)); }
-        if !changed.is_empty() { for key in changed { remember::persist_queue_or_mark_unflushed(&key); } notify(Change::Board); }
+        if !changed.is_empty() { remember::persist_let_go(changed); notify(Change::Board); }
         return Ok(None);
     }
 }
@@ -520,7 +524,7 @@ fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
                 (Ok(lease), ended, changed)
             }
         };
-        for key in changed { remember::persist_queue_or_mark_unflushed(&key); }
+        remember::persist_let_go(changed);
         if ended { notify(Change::Board); }
         return kept;
     }
@@ -596,7 +600,7 @@ fn stopped(account: &str, link: &rpc::Link) {
         }
         let_go(&mut st, account)
     };
-    for key in changed { remember::persist_queue_or_mark_unflushed(&key); }
+    remember::persist_let_go(changed);
     notify(Change::Board);
 }
 
@@ -608,7 +612,7 @@ fn mark_autonomous(h: &mut Hosted) {
 
 /// Forgets the account's process, which has ended, and stops what its sessions were doing in it.
 /// Returns the keys whose queued/returned prompts changed so callers can persist them off-lock.
-fn let_go(st: &mut State, account: &str) -> Vec<String> {
+fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<i64>)> {
     st.agents.remove(account);
     let mut changed = Vec::new();
     for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
@@ -619,7 +623,8 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
         h.autonomous_at = 0;
         let waiting = !h.permissions.is_empty();
         let mut stopped_before_send = false;
-        let mut queue_changed = h.unflushed_queue | steer::flush_steer_recovery(h);
+        let mut settled_began = None;
+        let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(key) | steer::flush_steer_recovery(h);
         let timed_out_steer_id = if h.running {
             let now = now_ms();
             if let Some(turn) = h.turn.take() {
@@ -632,10 +637,11 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
                         h.claimed_cut_turn = None;
                         h.carry_on_aborted = true;
                     }
-                } else if !waiting && !turn.is_cancelled() && !remember::has_pending_clear_turn(key, h.since) {
+                } else if !waiting && !turn.is_cancelled() && !turn.is_settled() {
                     h.recovering_cut = None;
                     (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (Some(h.since), None, None, None, None);
                 } else {
+                    if turn.is_settled() { settled_began = Some(h.since); }
                     h.recovering_cut = None;
                     h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now)));
                 }
@@ -663,8 +669,8 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
         if let Some(steer_id) = timed_out_steer_id {
             queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None);
         }
-        if queue_changed {
-            changed.push(key.clone());
+        if queue_changed || settled_began.is_some() {
+            changed.push((key.clone(), settled_began));
         }
         h.pending_model = None;
         h.pending_effort = None;
@@ -1606,6 +1612,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 match st.sessions.get_mut(&key) {
                     Some(h) if h.turn.as_ref().is_some_and(|t| t.is(&turn)) => {
                         h.prompt_id = None;
+                        if !cut { turn.mark_settled(); }
                     }
                     Some(h) => {
                         let persist = steer::notify_superseded(h, &turn, req_id_opt, r);
@@ -1630,12 +1637,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     (h.running, h.turn, h.since) = (false, None, now);
                     (cut_mid_work, paused_cut, now, queue_changed)
                 };
-                let end_turn_mark = (!cut_mid_work).then_some(began).flatten().map(|b| (b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done }));
-                if queue_changed {
-                    remember::persist_queue_and_turn_or_mark_unflushed(&sync, &key, end_turn_mark);
-                } else if let Some((b, mark)) = end_turn_mark {
-                    note_turn_locked(&sync, &key, b, mark);
-                }
+                remember::persist_turn_end(&sync, &key, queue_changed, cut_mid_work, paused_cut, began, ended_at);
                 return;
             }
             // Apply any model/effort switches queued during the turn while `h.running` is still
@@ -1665,6 +1667,10 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                         switch_err = Some(e);
                     }
                     continue;
+                }
+                #[cfg(test)]
+                if let Some(h) = state().sessions.get_mut(&key) {
+                    h.switch_loop_idle_checks += 1;
                 }
                 let sync = lock_turn_sync();
                 let mut st = state();
@@ -1702,27 +1708,18 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 };
                 break (sync, next, deferred_close, cut_mid_work, paused_cut, now, queue_changed);
             };
-            let end_turn_mark = (!cut_mid_work).then_some(began).flatten().map(|b| (b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done }));
-            if let Some((_, _, _, next_since)) = &next {
-                if !cut_mid_work && !paused_cut {
-                    // Commit the next queued/priority turn as active right away so a crash before
-                    // `mark_starting_in_flight` never observes `turn: None` on disk and drops an
-                    // automated priority prompt.
-                    let w = state().sessions.get(&key).and_then(|h| remember::queue_write_for(&key, h, None, None));
-                    if let Some(w) = w {
-                        let _ = remember::commit_turn_start(&sync, &key, &w, Some(*next_since));
-                    } else {
-                        note_turn_locked(&sync, &key, *next_since, TurnMark::Active);
-                    }
-                } else if queue_changed {
-                    remember::persist_queue_and_turn_or_mark_unflushed(&sync, &key, end_turn_mark);
-                } else if let Some((b, mark)) = end_turn_mark {
-                    note_turn_locked(&sync, &key, b, mark);
+            if let Some((_, _, _, next_since)) = next.as_ref().filter(|_| !cut_mid_work && !paused_cut) {
+                // Commit the next queued/priority turn as active right away so a crash before
+                // `mark_starting_in_flight` never observes `turn: None` on disk and drops an
+                // automated priority prompt.
+                let w = state().sessions.get(&key).and_then(|h| remember::queue_write_for(&key, h, None, None));
+                if let Some(w) = w {
+                    let _ = remember::commit_turn_start(&sync, &key, &w, Some(*next_since));
+                } else {
+                    note_turn_locked(&sync, &key, *next_since, TurnMark::Active);
                 }
-            } else if queue_changed {
-                remember::persist_queue_and_turn_or_mark_unflushed(&sync, &key, end_turn_mark);
-            } else if let Some((b, mark)) = end_turn_mark {
-                note_turn_locked(&sync, &key, b, mark);
+            } else {
+                remember::persist_turn_end(&sync, &key, queue_changed, cut_mid_work, paused_cut, began, ended_at);
             }
             drop(sync);
             notify(Change::Stream(Stream { key: key.clone(), text: String::new(), tool: None }));
@@ -5678,7 +5675,7 @@ done
                     let mut st = state();
                     let_go(&mut st, &account)
                 };
-                for k in changed { note_queue(&k); }
+                remember::persist_let_go(changed);
             }
 
             if !write_ok {

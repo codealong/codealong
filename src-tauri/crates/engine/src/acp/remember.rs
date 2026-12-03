@@ -295,10 +295,6 @@ pub(super) fn mark_idle_priority_dispatch(key: &str) {
     }
 }
 
-pub(super) fn has_pending_clear_turn(key: &str, began: i64) -> bool {
-    matches!(pending_turn_mark(key), Some((b, TurnMark::Done)) if b == began)
-}
-
 pub(super) struct SyncGuard {
     _guard: std::sync::MutexGuard<'static, ()>,
 }
@@ -601,6 +597,9 @@ pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Resul
     let res = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, pending_mark, w.recovering_cut));
     if res.is_ok() {
         clear_unflushed_queue(key);
+        if let Some(h) = state().sessions.get_mut(key) {
+            h.unflushed_queue = false;
+        }
     }
     res
 }
@@ -646,9 +645,17 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
         None => store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, effective_turn_mark, recovering_cut)),
     };
     match &res {
-        Ok(()) => clear_unflushed_queue(key),
+        Ok(()) => {
+            clear_unflushed_queue(key);
+            if let Some(h) = state().sessions.get_mut(key) {
+                h.unflushed_queue = false;
+            }
+        }
         Err(_) => {
             record_unflushed_queue(super::handover::HandedRecoveredQueue::from_queue_write(key, account, id, cwd, &w, effective_turn_mark));
+            if let Some(h) = state().sessions.get_mut(key) {
+                h.unflushed_queue = true;
+            }
         }
     }
     res
@@ -676,24 +683,37 @@ pub(super) fn failed_turn_mark(h: &Hosted, turn: &super::Claim, r: &Result<serde
     }
 }
 
-/// Persists `key`'s queue and optional turn mark under `sync`; if saving to `hosted.json` fails,
-/// sets `h.unflushed_queue = true` so later turn-end or adapter-exit paths retry persisting until
-/// a checked atomic save succeeds.
+/// Persists `key`'s queue and optional turn mark under `sync`; `try_note_queue_and_turn_locked`
+/// keeps both `UNFLUSHED_QUEUES` and `h.unflushed_queue` updated until a checked atomic save succeeds.
 pub(super) fn persist_queue_and_turn_or_mark_unflushed(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) {
-    if try_note_queue_and_turn_locked(sync, key, turn_mark).is_err() {
-        if let Some(h) = state().sessions.get_mut(key) {
-            h.unflushed_queue = true;
-        }
-    } else if let Some(h) = state().sessions.get_mut(key) {
-        h.unflushed_queue = false;
-    }
+    let _ = try_note_queue_and_turn_locked(sync, key, turn_mark);
 }
 
 /// Acquires `TURN_SYNC` and runs `persist_queue_and_turn_or_mark_unflushed` with no explicit turn
-/// mark (retrying any pending `TurnMark::Done` recorded in `UNFLUSHED_QUEUES`).
+/// mark (retrying any pending `TurnMark` recorded in `UNFLUSHED_QUEUES`).
+#[cfg(test)]
 pub(super) fn persist_queue_or_mark_unflushed(key: &str) {
     let sync = lock_turn_sync();
     persist_queue_and_turn_or_mark_unflushed(&sync, key, None);
+}
+
+/// Flushes queue/returned changes and any already-settled turn markers produced by `let_go`.
+pub(super) fn persist_let_go(changed: Vec<(String, Option<i64>)>) {
+    for (key, settled_began) in changed {
+        let sync = lock_turn_sync();
+        persist_queue_and_turn_or_mark_unflushed(&sync, &key, settled_began.map(|b| (b, TurnMark::Done)));
+    }
+}
+
+/// Persists turn-end queue changes (including any previously recorded `UNFLUSHED_QUEUES` failure)
+/// and the turn's final `TurnMark` atomically under `sync`.
+pub(super) fn persist_turn_end(sync: &SyncGuard, key: &str, queue_changed: bool, cut_mid_work: bool, paused_cut: bool, began: Option<i64>, ended_at: i64) {
+    let end_turn_mark = (!cut_mid_work).then_some(began).flatten().map(|b| (b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done }));
+    if queue_changed || has_unflushed_queue(key) {
+        persist_queue_and_turn_or_mark_unflushed(sync, key, end_turn_mark);
+    } else if let Some((b, mark)) = end_turn_mark {
+        note_turn_locked(sync, key, b, mark);
+    }
 }
 
 /// Drains waiting drafts and persists `TurnMark::Done` right before `apply_queued_switch` when a
