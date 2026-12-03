@@ -178,18 +178,28 @@ pub fn try_reap(pid: u32) -> bool {
 }
 
 /// Writes all of `bytes` to a child's input, set not to wait (`nonblocking`), as it takes them,
-/// asking every `tick` it waits whether to give up.
-pub fn write_within(pipe: &mut (impl Write + AsRawFd), bytes: &[u8], tick: Duration, give_up: &(dyn Fn() -> bool + Sync)) -> std::io::Result<super::Wrote> {
+/// asking before each write and every `tick` it waits whether to give up. On hard I/O error,
+/// returns `(error, wrote_any)` so callers know whether any bytes reached the pipe before failure.
+pub fn write_within(
+    pipe: &mut (impl Write + AsRawFd),
+    bytes: &[u8],
+    tick: Duration,
+    give_up: &(dyn Fn() -> bool + Sync),
+) -> std::result::Result<super::Wrote, (std::io::Error, bool)> {
     let mut rest = bytes;
     while !rest.is_empty() {
+        if give_up() {
+            return Ok(if rest.len() < bytes.len() { super::Wrote::Part } else { super::Wrote::Nothing });
+        }
         match pipe.write(rest) {
+            Ok(0) => return Err((std::io::Error::new(ErrorKind::WriteZero, "failed to write whole buffer"), rest.len() < bytes.len())),
             Ok(n) => {
                 rest = &rest[n..];
                 continue;
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == ErrorKind::WouldBlock => {}
-            Err(e) => return Err(e),
+            Err(e) => return Err((e, rest.len() < bytes.len())),
         }
         if give_up() {
             return Ok(if rest.len() < bytes.len() { super::Wrote::Part } else { super::Wrote::Nothing });

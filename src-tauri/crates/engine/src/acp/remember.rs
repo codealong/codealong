@@ -499,7 +499,22 @@ pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Resul
 /// transient `returned`) AND `TurnMark::Active` in a single checked `store::change` before
 /// `session/prompt` is written to the adapter pipe.
 pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, active_turn: Option<i64>) -> Result<()> {
-    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, active_turn))
+    store::noted(
+        &w.path,
+        note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, active_turn.map(|b| (b, TurnMark::Active))),
+    )
+}
+
+/// Atomically persists the session's current queue/returned state together with a `TurnMark` in
+/// one `hosted.json` update under `TURN_SYNC` (used e.g. when Stop cancels a turn before dispatch).
+pub(super) fn note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) {
+    let Some(w) = state().sessions.get(key).and_then(|h| queue_write_for(key, h, None, None)) else {
+        if let Some((began, mark)) = turn_mark {
+            note_turn_locked(sync, key, began, mark);
+        }
+        return;
+    };
+    let _ = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, turn_mark));
 }
 
 pub(super) fn try_note_queue_locked(sync: &SyncGuard, key: &str) -> Result<()> {
@@ -535,7 +550,7 @@ fn note_queue_in(
     priority_next_ids: &[String],
     in_flight: Option<&HeldPrompt>,
     returned: &[QueuedMessage],
-    active_turn: Option<i64>,
+    turn_mark: Option<(i64, TurnMark)>,
 ) -> Result<()> {
     let mut missing = false;
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
@@ -549,13 +564,13 @@ fn note_queue_in(
                 r.returned = returned.to_vec();
                 changed = true;
             }
-            if let Some(began) = active_turn {
-                changed |= apply_turn_mark(r, began, TurnMark::Active);
+            if let Some((began, mark)) = turn_mark {
+                changed |= apply_turn_mark(r, began, mark);
             }
             return changed;
         }
         let seed_has_turn = seed.is_some_and(|s| s.turn.is_some() || s.paused_turn.is_some());
-        if queue.is_empty() && priority_next_ids.is_empty() && in_flight.is_none() && returned.is_empty() && active_turn.is_none() && !seed_has_turn {
+        if queue.is_empty() && priority_next_ids.is_empty() && in_flight.is_none() && returned.is_empty() && turn_mark.is_none() && !seed_has_turn {
             return false;
         }
         if let Some(base) = seed {
@@ -565,8 +580,8 @@ fn note_queue_in(
             r.priority_next_ids = priority_next_ids.to_vec();
             r.in_flight = in_flight.cloned();
             r.returned = returned.to_vec();
-            if let Some(began) = active_turn {
-                apply_turn_mark(&mut r, began, TurnMark::Active);
+            if let Some((began, mark)) = turn_mark {
+                apply_turn_mark(&mut r, began, mark);
             }
             all.push(r);
             true

@@ -161,6 +161,9 @@ struct Hosted {
     since: i64,
     /// Supersession state while a prompt-based steer (`acp/steer.rs`) is unresolved.
     superseded: Option<steer::SupersededWait>,
+    /// Post-handoff recovery record for an active prompt-steered turn, carried across server
+    /// handover (`acp/handover.rs`) while the replacement `session/prompt` RPC is still open.
+    steer_recovery: Option<(Claim, Arc<Mutex<steer::HandoffRecovery>>)>,
     /// Monotonic `hosted.json` turn-note id (`note_turn`), strictly increasing across `begin`,
     /// queued prompt starts, and `cancel_begin` even within the same millisecond.
     note_seq: i64,
@@ -629,7 +632,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
         h.autonomous_at = 0;
         let waiting = !h.permissions.is_empty();
         let mut stopped_before_send = false;
-        if h.running {
+        let timed_out_steer_id = if h.running {
             let now = now_ms();
             if let Some(turn) = h.turn.take() {
                 if turn.stop() {
@@ -640,12 +643,17 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
                     h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now)));
                 }
             }
-            (h.prompt_id, h.superseded, h.running) = (None, None, false);
+            let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
+            (h.prompt_id, h.steer_recovery, h.running) = (None, None, false);
             h.since = now;
             h.error = Some("Its agent stopped.".into());
-        }
+            timed_out
+        } else {
+            h.steer_recovery = None;
+            h.superseded.take().and_then(|s| s.timed_out_steer_id())
+        };
         h.permissions.clear();
-        let queue_changed = if stopped_before_send {
+        let mut queue_changed = if stopped_before_send {
             queue::return_all(h).0
         } else {
             // `turn.stop()` failed so `run_turn_loop` already passed `Claim::send()`: leave a
@@ -656,6 +664,9 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
             }
             queue::return_waiting(h).0
         };
+        if let Some(steer_id) = timed_out_steer_id {
+            queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None);
+        }
         if queue_changed {
             changed.push(key.clone());
         }
@@ -1426,8 +1437,8 @@ fn run_turn_as(ag: Arc<Agent>, key: String, text: String, author: Option<QueueAu
 }
 /// Resumes waiting on an in-flight `session/prompt` handed over from the previous server build
 /// (`acp/handover.rs`), then runs any queued switches and prompts as `run_turn` does.
-fn resume_turn(ag: Arc<Agent>, key: String, turn: Claim, req_id: u64, rx: Receiver<rpc::Answer>, began: i64) {
-    run_turn_loop(ag, key, Some(TurnStart::Resumed(turn, req_id, rx, began, None)));
+fn resume_turn(ag: Arc<Agent>, key: String, turn: Claim, req_id: u64, rx: Receiver<rpc::Answer>, began: i64, handoff: Option<steer::SteerHandoff>) {
+    run_turn_loop(ag, key, Some(TurnStart::Resumed(turn, req_id, rx, began, handoff)));
 }
 
 /// Clears per-turn fields on `h` once its `session/prompt` finishes, returning `(cut_mid_work,
@@ -1436,7 +1447,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let (cut_mid_work, paused_cut) = (cut && h.permissions.is_empty() && !turn.is_cancelled(), cut && !(h.permissions.is_empty() && !turn.is_cancelled()));
     if cut_mid_work { (h.cut_off, h.not_cut_off) = (began, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
     if cut { (h.pending_model, h.pending_effort) = (None, None); }
-    (h.prompt_id, h.tool, h.recovering_cut) = (None, None, None);
+    (h.prompt_id, h.tool, h.recovering_cut, h.steer_recovery) = (None, None, None, None);
     h.permissions.clear();
     h.text.clear();
     h.error = match r {
@@ -1663,9 +1674,12 @@ struct CancelAsked { ag: Arc<Agent>, id: String, permissions: Vec<Permission>, c
 pub fn cancel(key: &str) -> Result<()> {
     let asked = {
         let sync = lock_turn_sync();
-        let (asked, queue_changed, stopped_pause) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
-        if let Some((cancel_id, at)) = stopped_pause { note_turn_locked(&sync, key, cancel_id, TurnMark::Paused(at)); }
-        if queue_changed { note_queue_locked(&sync, key); }
+        let (asked, queue_changed, stopped_turn) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
+        if let Some(mark) = stopped_turn {
+            remember::note_queue_and_turn_locked(&sync, key, Some(mark));
+        } else if queue_changed {
+            note_queue_locked(&sync, key);
+        }
         asked
     };
     cancel_finish(key, asked)
@@ -1697,23 +1711,20 @@ fn cancel_finish(key: &str, asked: Option<CancelAsked>) -> Result<()> {
 /// Checks `handing_over` and live-adapter ownership under `state()` before mutating session state,
 /// reserving a monotonic `hosted.json` note id independent of any in-flight `session/prompt` or
 /// same-tick `begin`.
-fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option<CancelAsked>, bool, Option<(i64, i64)>)> {
+fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option<CancelAsked>, bool, Option<(i64, TurnMark)>)> {
     if handing_over { bail!("Codealong is updating its server."); }
     let account = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?.account.clone();
     let live_agent = st.agents.get(&account).filter(|ag| !ag.client.is_closed()).cloned();
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     if h.turn.as_ref().is_some_and(Claim::stop) {
         let stopped_cut = h.recovering_cut.take();
+        let at = now_ms();
+        let cancel_id = next_note_id(h, stopped_cut.map_or(at, |old_cut| at.max(old_cut.saturating_add(1))));
         h.cancel_gen = h.cancel_gen.wrapping_add(1);
         let queue_changed = queue::return_all(h).0;
-        let at = now_ms();
-        let stopped_pause = stopped_cut.map(|old_cut| {
-            let cancel_id = next_note_id(h, at.max(old_cut.saturating_add(1)));
-            h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
-            (cancel_id, at)
-        });
+        h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
         (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, at);
-        return Ok((None, queue_changed, stopped_pause));
+        return Ok((None, queue_changed, Some((cancel_id, TurnMark::Paused(at)))));
     }
     let Some(ag) = live_agent.filter(|_| h.running || !h.permissions.is_empty() || h.loaded) else {
         bail!("That session isn't running.");
