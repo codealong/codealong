@@ -27,10 +27,21 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{apply_queued_switch, begin, notify, run_turn, state, try_note_queue, Agent, Change, Hosted, State, HANDING_OVER};
+use super::remember::{lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, write_queue, QueueWrite, SyncGuard, TurnMark};
+use super::{apply_queued_switch, begin, notify, run_turn, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
+
+/// Queued prompt claimed for the next turn while `ready_model` / `start_request_if` runs.
+/// Stays owned by `claim` so `cancel_begin` / `let_go` only drain it before `Claim::send()` wins;
+/// once `Claim::send()` runs, `run_turn_loop` resolves it directly from the pipe write result.
+#[derive(Clone, Debug)]
+pub(super) struct StartingPrompt {
+    pub(super) msg: HeldPrompt,
+    pub(super) claim: Option<Claim>,
+    pub(super) in_flight: bool,
+}
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -144,49 +155,111 @@ pub(super) fn make_as(text: String, author: Option<QueueAuthor>) -> HeldPrompt {
     HeldPrompt { id: format!("acp-q-{at}-{seq}"), at, text, author }
 }
 
-/// Enqueues `text` into `h.queue` with optional known `author`, returning `(msg, replaced)` where
-/// `replaced` holds any older same-PR review(s) superseded in place so callers can roll back if
-/// persisting `hosted.json` fails:
+/// Inserts `text` into `queue` with optional known `author` according to priority and dedupe rules:
 /// - User prompts insert ahead of non-user messages (FIFO among user prompts).
 /// - Own-PR reviews for a PR that already has a queued review replace the older review in place.
 /// - Other messages append at the back.
-pub(super) fn enqueue_with_replaced(h: &mut Hosted, text: String, author: Option<QueueAuthor>) -> (QueuedMessage, Vec<HeldPrompt>) {
+pub(super) fn enqueue_into(queue: &mut Vec<HeldPrompt>, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
     let entry = make_as(text, author);
     let wire = entry.to_wire();
-    let mut replaced = Vec::new();
     if is_user(&entry) {
-        if let Some(pos) = h.queue.iter().position(|m| !is_user(m)) {
-            h.queue.insert(pos, entry);
+        if let Some(pos) = queue.iter().position(|m| !is_user(m)) {
+            queue.insert(pos, entry);
         } else {
-            h.queue.push(entry);
+            queue.push(entry);
         }
     } else if let Some(pr_key) = review_pr_key(&entry) {
-        if let Some(pos) = h.queue.iter().position(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
-            replaced.push(std::mem::replace(&mut h.queue[pos], entry));
+        if let Some(pos) = queue.iter().position(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
+            queue[pos] = entry;
             let mut idx = 0;
-            let mut kept = Vec::with_capacity(h.queue.len());
-            for item in std::mem::take(&mut h.queue) {
-                if idx <= pos || review_pr_key(&item).as_deref() != Some(pr_key.as_str()) {
-                    kept.push(item);
-                } else {
-                    replaced.push(item);
-                }
+            queue.retain(|item| {
+                let keep = idx <= pos || review_pr_key(item).as_deref() != Some(pr_key.as_str());
                 idx += 1;
-            }
-            h.queue = kept;
+                keep
+            });
         } else {
-            h.queue.push(entry);
+            queue.push(entry);
         }
     } else {
-        h.queue.push(entry);
+        queue.push(entry);
     }
-    (wire, replaced)
+    wire
+}
+
+/// Validates and prepares an enqueue against a running session under `st`, refusing while a
+/// server hand-over is under way and returning the tentative `next_queue` without mutating
+/// `h.queue` until `hosted.json` persistence succeeds.
+pub(super) fn prepare_enqueue(
+    st: &State,
+    key: &str,
+    text: String,
+    author: Option<QueueAuthor>,
+    handing_over: bool,
+) -> Result<(i64, QueuedMessage, Vec<HeldPrompt>, Option<QueueWrite>)> {
+    if handing_over {
+        bail!("Codealong is updating its server.");
+    }
+    let h = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+    if h.deleting {
+        bail!("It's being archived.");
+    }
+    if h.adopting {
+        bail!("It's still being picked up in Codealong: send again in a moment.");
+    }
+    let mut next_queue = h.queue.clone();
+    let msg = enqueue_into(&mut next_queue, text, author);
+    let write = queue_write_for(key, h, Some(&next_queue), None);
+    Ok((h.since, msg, next_queue, write))
+}
+
+/// Persists `text` to `hosted.json` under `sync` before committing it to `Hosted::queue`, so the
+/// turn loop cannot pop or send an unpersisted item and a write error leaves live state untouched.
+/// Returns `Ok(None)` if the session is no longer running (caller should start a new turn).
+pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>) -> Result<Option<String>> {
+    let (turn_id, msg, next_queue, write) = {
+        let st = state();
+        let Some(h) = st.sessions.get(key) else {
+            bail!("Codealong doesn't run that session.");
+        };
+        if !h.running {
+            return Ok(None);
+        }
+        prepare_enqueue(&st, key, text, author, HANDING_OVER.load(Ordering::SeqCst))?
+    };
+    if let Some(w) = write.as_ref() {
+        write_queue(sync, key, w)?;
+    }
+    let committed = {
+        let mut st = state();
+        if HANDING_OVER.load(Ordering::SeqCst) {
+            drop(st);
+            note_queue_locked(sync, key);
+            bail!("Codealong is updating its server.");
+        }
+        let Some(h) = st.sessions.get_mut(key) else {
+            drop(st);
+            note_queue_locked(sync, key);
+            bail!("Codealong doesn't run that session.");
+        };
+        if h.running && h.since == turn_id && !h.deleting && !h.adopting {
+            h.close_after_turn = false;
+            h.queue = next_queue;
+            true
+        } else {
+            false
+        }
+    };
+    if !committed {
+        note_queue_locked(sync, key);
+        return Ok(None);
+    }
+    Ok(Some(msg.id))
 }
 
 /// Enqueues `text` into `h.queue` with optional known `author` and returns the queued wire message.
 #[cfg(test)]
 pub(super) fn enqueue(h: &mut Hosted, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
-    enqueue_with_replaced(h, text, author).0
+    enqueue_into(&mut h.queue, text, author)
 }
 
 /// Normalizes a restored or handed-over queue: deduplicates same-PR own reviews (keeping the
@@ -283,32 +356,33 @@ fn parse_batch_items(text: &str) -> Option<Vec<String>> {
     Some(items)
 }
 
-/// Claims the next prompt to run from `h.queue` into `h.starting_prompt` (so it stays persisted
-/// in `hosted.json` and recoverable on Stop until `session/prompt` is actually written):
+/// Claims the next prompt to run from `h.queue` into `h.starting_prompt` (tagged with `claim`,
+/// so it stays persisted in `hosted.json` and recoverable on Stop/write-failure until
+/// `session/prompt` is written to the adapter pipe):
 /// - Any queued user prompt runs first (one per turn, unchanged).
 /// - Otherwise, if the head is a Codealong message, consecutive Codealong messages up to
 ///   `MAX_BATCH_ITEMS` / `MAX_BATCH_BYTES` are coalesced into one turn.
 /// - Otherwise, pops the head message unchanged.
-pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
+pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<String> {
     if h.queue.is_empty() {
         return None;
     }
     if let Some(pos) = h.queue.iter().position(is_user) {
         let entry = h.queue.remove(pos);
         let text = entry.text.clone();
-        h.starting_prompt = Some(entry);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false });
         return Some(text);
     }
     if !is_codealong(&h.queue[0]) {
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
-        h.starting_prompt = Some(entry);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false });
         return Some(text);
     }
     let Some(first_body) = crate::send::from_codealong(&h.queue[0].text) else {
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
-        h.starting_prompt = Some(entry);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false });
         return Some(text);
     };
     let mut count = 1usize;
@@ -327,14 +401,99 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
     if count == 1 {
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
-        h.starting_prompt = Some(entry);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false });
         return Some(text);
     }
     let drained: Vec<HeldPrompt> = h.queue.drain(..count).collect();
     let bodies: Vec<&str> = drained.iter().map(|m| crate::send::from_codealong(&m.text).unwrap_or(&m.text)).collect();
     let text = format_batch(&bodies);
-    h.starting_prompt = Some(HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text: text.clone(), author: Some(QueueAuthor::Codealong) });
+    let msg = HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text: text.clone(), author: Some(QueueAuthor::Codealong) };
+    h.starting_prompt = Some(StartingPrompt { msg, claim, in_flight: false });
     Some(text)
+}
+
+#[cfg(test)]
+pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
+    take_next_for(h, None)
+}
+
+/// Records `starting_prompt` as `in_flight` in `hosted.json` (removing it from the persisted FIFO
+/// `queue`) and notes `TurnMark::Active` right before `start_request_if("session/prompt")` writes
+/// to the pipe, so a cold restart after the write cannot re-execute the same prompt twice.
+pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64>) {
+    let sync = lock_turn_sync();
+    let (still_active, marked_in_flight) = {
+        let mut st = state();
+        let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
+            return;
+        };
+        let marked = if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
+            sp.in_flight = true;
+            true
+        } else {
+            false
+        };
+        (true, marked)
+    };
+    if marked_in_flight {
+        note_queue_locked(&sync, key);
+    }
+    if still_active {
+        if let Some(b) = began {
+            note_turn_locked(&sync, key, b, TurnMark::Active);
+        }
+    }
+}
+
+/// Commits the successful `session/prompt` pipe write: records `prompt_id`/`prompt_sent_at` when
+/// `turn` is still current, clears `starting_prompt` owned by `turn`, and removes `in_flight`
+/// from `hosted.json` even if `cancel_begin` or `let_go` ran between `Claim::send()` and write completion.
+pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64, sent_at: i64) {
+    let sync = lock_turn_sync();
+    let cleared = {
+        let mut st = state();
+        st.sessions.get_mut(key).is_some_and(|h| {
+            if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+                h.prompt_id = Some(req_id);
+                h.prompt_sent_at = Some(sent_at);
+                h.last_update_at = h.last_update_at.max(sent_at);
+            }
+            if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
+                h.starting_prompt = None;
+                true
+            } else {
+                false
+            }
+        })
+    };
+    if cleared {
+        note_queue_locked(&sync, key);
+    }
+}
+
+/// Recovers a `starting_prompt` owned by `turn` when writing `session/prompt` to the pipe failed,
+/// inserting user-authored text back into `Hosted::returned` in chronological order even if
+/// `cancel_begin` or `let_go` already detached `h.turn` and drained later items from `h.queue`.
+pub(super) fn resolve_starting_failed(key: &str, turn: &Claim) {
+    let sync = lock_turn_sync();
+    let changed = {
+        let mut st = state();
+        st.sessions.get_mut(key).is_some_and(|h| {
+            if !h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
+                return false;
+            }
+            let Some(sp) = h.starting_prompt.take() else { return false };
+            if is_user(&sp.msg) {
+                let at = h.returned.iter().position(|m| m.at > sp.msg.at).unwrap_or(h.returned.len());
+                h.returned.insert(at, sp.msg.into_wire());
+            }
+            true
+        })
+    };
+    if changed {
+        note_queue_locked(&sync, key);
+        notify(Change::Board);
+    }
 }
 
 /// Extracts `owner/repo` from a GitHub-style PR URL (`https://host/owner/repo/pull/123`).
@@ -427,9 +586,16 @@ pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<HeldProm
 pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
     let mut drained = Vec::with_capacity(h.queue.len() + usize::from(h.starting_prompt.is_some()));
     if let Some(starting) = h.starting_prompt.take() {
-        drained.push(starting);
+        drained.push(starting.msg);
     }
     drained.append(&mut h.queue);
+    return_from(&mut h.returned, drained)
+}
+
+/// Drains only `h.queue` into `h.returned`, leaving any `h.starting_prompt` whose `Claim::send()`
+/// already ran for `run_turn_loop` to resolve from the pipe write result.
+pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
+    let drained = std::mem::take(&mut h.queue);
     return_from(&mut h.returned, drained)
 }
 
@@ -466,75 +632,105 @@ pub(super) fn overlay(h: &Hosted, s: &mut Session) {
     s.returned_queued = shown(&h.returned);
 }
 
-/// Removes `id` from `h.queue` under `st`, refusing while a server hand-over is under way so a
-/// removal can never race past `hand_over`'s snapshot and still be sent by the successor.
-pub(super) fn unqueue_begin(st: &mut State, key: &str, id: &str, handing_over: bool) -> Result<(usize, HeldPrompt)> {
+/// Validates and prepares removal of `id` from `h.queue` under `st`, refusing while a server
+/// hand-over is under way and returning the tentative `next_queue` without mutating `h.queue`
+/// until `hosted.json` persistence succeeds.
+pub(super) fn unqueue_begin(st: &State, key: &str, id: &str, handing_over: bool) -> Result<Option<QueueWrite>> {
     if handing_over {
         bail!("Codealong is updating its server.");
     }
-    let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+    let h = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     let Some(pos) = h.queue.iter().position(|m| m.id == id) else {
         bail!("Codealong doesn't hold that message any more: its turn has already started.");
     };
-    Ok((pos, h.queue.remove(pos)))
+    let mut next_queue = h.queue.clone();
+    next_queue.remove(pos);
+    Ok(queue_write_for(key, h, Some(&next_queue), None))
 }
 
-/// Takes a queued prompt out of `Hosted::queue` by `id` so it never runs. Propagates persistence
-/// errors and rolls back the in-memory removal if `hosted.json` couldn't be written.
+/// Takes a queued prompt out of `Hosted::queue` by `id` so it never runs. Serializes with turn
+/// completion under `TURN_SYNC` and writes `hosted.json` before mutating `h.queue`, so a write
+/// failure never lets the turn finish against a temporarily empty queue.
 pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
-    let (pos, removed) = {
-        let mut st = state();
-        unqueue_begin(&mut st, key, id, HANDING_OVER.load(Ordering::SeqCst))?
+    let sync = lock_turn_sync();
+    let write = {
+        let st = state();
+        unqueue_begin(&st, key, id, HANDING_OVER.load(Ordering::SeqCst))?
     };
-    if let Err(e) = try_note_queue(key) {
-        let mut st = state();
-        if let Some(h) = st.sessions.get_mut(key) {
-            let at = pos.min(h.queue.len());
-            h.queue.insert(at, removed);
-        }
-        return Err(e);
+    if let Some(w) = write.as_ref() {
+        write_queue(&sync, key, w)?;
     }
+    let removed = {
+        let mut st = state();
+        if HANDING_OVER.load(Ordering::SeqCst) {
+            drop(st);
+            note_queue_locked(&sync, key);
+            bail!("Codealong is updating its server.");
+        }
+        let Some(h) = st.sessions.get_mut(key) else {
+            drop(st);
+            note_queue_locked(&sync, key);
+            bail!("Codealong doesn't run that session.");
+        };
+        if let Some(pos) = h.queue.iter().position(|m| m.id == id) {
+            h.queue.remove(pos);
+            true
+        } else {
+            false
+        }
+    };
+    if !removed {
+        note_queue_locked(&sync, key);
+        bail!("Codealong doesn't hold that message any more: its turn has already started.");
+    }
+    drop(sync);
     notify(Change::Board);
     Ok(Unqueued { message: "Took it out of what Codealong holds: it won't be sent.".into(), requeued: Vec::new() })
 }
 
 /// Drops returned queued prompt `ids` that a window has durably saved to its reply box draft.
-/// Rolls back if persisting `hosted.json` fails so no returned prompt is lost.
+/// Persists to `hosted.json` under `TURN_SYNC` before mutating `h.returned` so a write failure
+/// leaves live state intact.
 pub fn ack_returned(key: &str, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
     }
-    let removed: Vec<(usize, QueuedMessage)> = {
-        let mut st = state();
+    let sync = lock_turn_sync();
+    let (next_returned, write) = {
+        let st = state();
         if HANDING_OVER.load(Ordering::SeqCst) {
             bail!("Codealong is updating its server.");
         }
-        let Some(h) = st.sessions.get_mut(key) else { return Ok(()) };
-        let mut out = Vec::new();
-        let mut kept = Vec::with_capacity(h.returned.len());
-        for (i, msg) in std::mem::take(&mut h.returned).into_iter().enumerate() {
-            if ids.iter().any(|id| id == &msg.id) {
-                out.push((i, msg));
-            } else {
-                kept.push(msg);
-            }
+        let Some(h) = st.sessions.get(key) else { return Ok(()) };
+        let next: Vec<QueuedMessage> = h.returned.iter().filter(|m| !ids.iter().any(|id| id == &m.id)).cloned().collect();
+        if next.len() == h.returned.len() {
+            return Ok(());
         }
-        h.returned = kept;
-        out
+        let w = queue_write_for(key, h, None, Some(&next));
+        (next, w)
     };
-    if removed.is_empty() {
-        return Ok(());
+    if let Some(w) = write.as_ref() {
+        write_queue(&sync, key, w)?;
     }
-    if let Err(e) = try_note_queue(key) {
+    let needs_resync = {
         let mut st = state();
-        if let Some(h) = st.sessions.get_mut(key) {
-            for (i, msg) in removed {
-                let at = i.min(h.returned.len());
-                h.returned.insert(at, msg);
-            }
+        if HANDING_OVER.load(Ordering::SeqCst) {
+            drop(st);
+            note_queue_locked(&sync, key);
+            bail!("Codealong is updating its server.");
         }
-        return Err(e);
+        let Some(h) = st.sessions.get_mut(key) else {
+            drop(st);
+            note_queue_locked(&sync, key);
+            return Ok(());
+        };
+        h.returned.retain(|m| !ids.iter().any(|id| id == &m.id));
+        h.returned != next_returned
+    };
+    if needs_resync {
+        note_queue_locked(&sync, key);
     }
+    drop(sync);
     notify(Change::Board);
     Ok(())
 }
@@ -553,6 +749,7 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
         };
         let switch_err = pending.and_then(|(id, model, effort, options)| apply_queued_switch(&ag, &key, &id, model, effort, options));
         let next = {
+            let _sync = lock_turn_sync();
             let mut st = state();
             let Some(h) = st.sessions.get_mut(&key) else { return };
             if let Some(se) = switch_err {
@@ -565,8 +762,11 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
                 }
             }
             if !h.running {
-                if let Some(text) = take_next(h) {
+                if let Some(text) = take_next_for(h, None) {
                     let turn = begin(h);
+                    if let Some(sp) = h.starting_prompt.as_mut() {
+                        sp.claim = Some(turn.clone());
+                    }
                     Some((text, turn))
                 } else {
                     None
@@ -591,7 +791,7 @@ mod tests {
     fn return_all_keeps_starting_and_user_prompts_and_skips_bylines() {
         let mut h = Hosted::default();
         let starting = make_as("Claimed during model setup".into(), Some(QueueAuthor::User));
-        h.starting_prompt = Some(starting.clone());
+        h.starting_prompt = Some(StartingPrompt { msg: starting.clone(), claim: None, in_flight: false });
         let user = enqueue(&mut h, "How much work remains?".into(), Some(QueueAuthor::User));
         enqueue(&mut h, crate::send::by_codealong("PR merged."), Some(QueueAuthor::Codealong));
         enqueue(&mut h, "This message is from another agent, “Helper” (claude on claude, session claude:claude:h), sent with `codealong session send`; it isn't from your user.\n\nDone.".into(), Some(QueueAuthor::Agent));
@@ -619,14 +819,16 @@ mod tests {
     }
 
     #[test]
-    fn unqueue_begin_rejects_under_state_lock_when_handover_is_active() {
+    fn unqueue_begin_and_prepare_enqueue_reject_under_state_lock_when_handover_is_active() {
         let key = "antigravity:test-unqueue-handover:s1".to_string();
         let mut st = State::default();
-        let mut h = Hosted::default();
+        let mut h = Hosted { running: true, ..Default::default() };
         let q = enqueue(&mut h, "Keep me".into(), Some(QueueAuthor::User));
         st.sessions.insert(key.clone(), h);
 
-        let err = unqueue_begin(&mut st, &key, &q.id, true).unwrap_err();
+        let err = unqueue_begin(&st, &key, &q.id, true).unwrap_err();
+        assert!(err.to_string().contains("updating its server"), "{err}");
+        let err = prepare_enqueue(&st, &key, "Don't append during handover".into(), Some(QueueAuthor::User), true).unwrap_err();
         assert!(err.to_string().contains("updating its server"), "{err}");
         assert_eq!(st.sessions[&key].queue.iter().map(HeldPrompt::to_wire).collect::<Vec<_>>(), vec![q]);
     }
@@ -752,7 +954,7 @@ mod tests {
         // Dequeue runs the user's edited prompt first on its own (never coalesced into a batch),
         // keeping its user authorship in `starting_prompt` until `session/prompt` is written.
         assert_eq!(take_next(&mut h), Some(edited_text.clone()));
-        assert_eq!(h.starting_prompt.as_ref().map(|m| m.author), Some(Some(QueueAuthor::User)));
+        assert_eq!(h.starting_prompt.as_ref().map(|m| m.msg.author), Some(Some(QueueAuthor::User)));
         assert_eq!(h.queue.len(), 2);
 
         // Stop/error returns user-authored prompts (both claimed `starting_prompt` and queued)

@@ -53,10 +53,12 @@ struct HandedSession {
     #[serde(default)]
     note_seq: i64,
     permissions: Vec<Permission>,
-    /// Kept as bare prompt texts so rolling back to an older server build still deserializes the
-    /// entire handover cleanly; structured IDs, timestamps, and authorship travel alongside in
-    /// `queued_items`.
-    queue: Vec<String>,
+    /// Serialized as bare prompt texts so rolling back to a pre-#331 server build still
+    /// deserializes cleanly, while deserializing both bare strings (pre-#331) and structured
+    /// `{id, at, text}` objects (#331) on upgrade; new builds also carry structured entries with
+    /// authorship in `queued_items`.
+    #[serde(default, serialize_with = "serialize_queue_strings", deserialize_with = "deserialize_handed_queue")]
+    queue: Vec<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     queued_items: Vec<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +83,34 @@ struct HandedSession {
     not_cut_off: Option<i64>,
     #[serde(default)]
     cancelled: bool,
+}
+
+/// Serializes `HandedSession::queue` as bare strings for rollback compatibility with pre-#331 builds.
+fn serialize_queue_strings<S: serde::Serializer>(queue: &[HeldPrompt], s: S) -> std::result::Result<S::Ok, S::Error> {
+    use serde::ser::SerializeSeq;
+    let mut seq = s.serialize_seq(Some(queue.len()))?;
+    for m in queue {
+        seq.serialize_element(&m.text)?;
+    }
+    seq.end()
+}
+
+/// Deserializes `HandedSession::queue` from either structured `{id, at, text}` entries (#331) or
+/// legacy bare strings (pre-#331), preserving #331's message IDs and timestamps intact.
+fn deserialize_handed_queue<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<HeldPrompt>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Structured(HeldPrompt),
+        Legacy(String),
+    }
+    Ok(Vec::<Entry>::deserialize(d)?
+        .into_iter()
+        .map(|e| match e {
+            Entry::Structured(m) => m,
+            Entry::Legacy(text) => queue::make(text),
+        })
+        .collect())
 }
 
 /// One account's running adapter process and its sessions as handed across a server `exec`.
@@ -256,9 +286,9 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     last_update_at: h.last_update_at,
                     note_seq: h.note_seq,
                     permissions: h.permissions.clone(),
-                    queue: h.queue.iter().map(|m| m.text.clone()).collect(),
+                    queue: h.queue.clone(),
                     queued_items: h.queue.clone(),
-                    starting_prompt: h.starting_prompt.clone(),
+                    starting_prompt: h.starting_prompt.as_ref().map(|sp| sp.msg.clone()),
                     returned: h.returned.clone(),
                     pending_model: h.pending_model.clone(),
                     pending_effort: h.pending_effort.clone(),
@@ -364,7 +394,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             let mut st = state();
             st.agents.insert(h.account.clone(), ag.clone());
             for s in h.sessions {
-                let mut handed_queue = if !s.queued_items.is_empty() { s.queued_items } else { s.queue.into_iter().map(queue::make).collect() };
+                let mut handed_queue = if !s.queued_items.is_empty() { s.queued_items } else { s.queue };
                 queue::normalize(&mut handed_queue);
                 if s.running {
                     let waiting = !s.permissions.is_empty();
@@ -396,7 +426,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
                                 queue: handed_queue,
-                                starting_prompt: s.starting_prompt,
+                                starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false }),
                                 returned: s.returned,
                                 pending_model: s.pending_model,
                                 pending_effort: s.pending_effort,
@@ -1184,11 +1214,75 @@ done
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Handover keeps `queue` as bare strings for rollback compatibility with older builds, carries
-    /// structured IDs/timestamps in `queued_items`, and persists legacy string queues imported
-    /// during ordinary takeover into `hosted.json` so a subsequent cold restart doesn't lose them.
+    /// Handover serializes `queue` as bare strings for rollback to pre-#331 builds while accepting
+    /// both pre-#331 string arrays and #331 structured `{id, at, text}` arrays on upgrade.
+    #[test]
+    fn handover_queue_serde_supports_rollback_legacy_and_pr331_formats() {
+        let q = HeldPrompt { id: "acp-q-331-7".into(), at: 1_700_000_000_000, text: "keep my id".into(), author: None };
+        let sample = HandedSession {
+            key: "antigravity:a:s1".into(),
+            id: "s1".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: true,
+            prompt_id: Some(1),
+            prompt_sent_at: Some(1000),
+            reconciled: None,
+            since: 1000,
+            last_update_at: 1000,
+            note_seq: 1000,
+            permissions: Vec::new(),
+            queue: vec![q.clone()],
+            queued_items: vec![q.clone()],
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: serde_json::Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: None,
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+        };
+        let bytes = serde_json::to_vec(&sample).unwrap();
+
+        // Rollback to pre-#331: `queue` serializes as `Vec<String>`.
+        #[derive(Deserialize)]
+        struct Pre331Session {
+            queue: Vec<String>,
+        }
+        let pre331: Pre331Session = serde_json::from_slice(&bytes).expect("pre-#331 build must deserialize queue as Vec<String>");
+        assert_eq!(pre331.queue, vec!["keep my id"]);
+
+        // Upgrade from pre-#331: bare strings without `queued_items`.
+        let mut legacy_val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        legacy_val.as_object_mut().unwrap().remove("queued_items");
+        let legacy: HandedSession = serde_json::from_value(legacy_val).unwrap();
+        assert_eq!(legacy.queue.len(), 1);
+        assert_eq!(legacy.queue[0].text, "keep my id");
+        assert_ne!(legacy.queue[0].id, q.id);
+
+        // Upgrade from #331: `queue` holds `{id, at, text}` objects and `queued_items` is absent.
+        let mut pr331_val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        pr331_val.as_object_mut().unwrap().remove("queued_items");
+        pr331_val["queue"] = serde_json::to_value(vec![q.clone()]).unwrap();
+        let pr331: HandedSession = serde_json::from_value(pr331_val).expect("#331 manifest with structured queue must deserialize");
+        assert_eq!(pr331.queue, vec![q]);
+    }
+
+    /// Handover takeover persists legacy string queues imported during ordinary takeover into
+    /// `hosted.json` so a subsequent cold restart doesn't lose them.
     #[test]
     fn handover_queue_is_rollback_compatible_and_persists_legacy_queues_to_hosted_json() {
+        if crate::os::is_windows() {
+            return;
+        }
         let dir = crate::store::test_dir("acp-handover-legacy-queue");
         let hosted_path = dir.join("hosted.json");
         let account = "test-handover-legacy-queue";

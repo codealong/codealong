@@ -18,6 +18,7 @@ use std::sync::Arc;
 use anyhow::{bail, Result};
 use serde_json::json;
 
+use super::remember::lock_turn_sync;
 use super::{alive, check_not_handing_over, hosted_file_of, key_of, notify, set, state, Agent, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
 use crate::model::Harness;
 use crate::store;
@@ -255,6 +256,12 @@ fn check_releasable(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
     if h.running || !h.permissions.is_empty() {
         bail!("It's taking a turn in Codealong: stop it first.");
     }
+    if h.starting_prompt.is_some() || !h.queue.is_empty() {
+        bail!("Codealong still holds queued messages for this session: open it to review or remove them first.");
+    }
+    if !h.returned.is_empty() {
+        bail!("Codealong still holds unsent prompts to put back in this session's reply box: open the session first so they aren't lost.");
+    }
     if h.held && alive(st, &h.account) && crate::harness::adapter(harness).acp_holds_lock_after_close() {
         bail!("{}'s Codealong agent holds this session's lock while it runs, so another terminal or its app can't write to it.", harness.word());
     }
@@ -309,6 +316,7 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
     }
 
     if let Some(path) = hosted_file {
+        let _sync = lock_turn_sync();
         let _ = store::noted(&path, unremember_in(&path, harness, &account, &id));
     }
     notify(Change::Board);
@@ -657,5 +665,89 @@ mod tests {
         assert!(err.contains("being picked up"), "{err}");
         assert!(state().sessions.contains_key(&key), "loading session must remain in hosted map");
         state().sessions.remove(&key);
+    }
+
+    #[test]
+    fn release_and_switch_place_refuse_while_queued_or_returned_prompts_remain() {
+        let dir = store::test_dir("acp-release-queued-returned");
+        let home = dir.join("home");
+        let work = dir.join("work");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-release-prompts";
+        let work_s = work.to_string_lossy().to_string();
+        let cfg = crate::config::Config {
+            accounts: vec![serde_json::from_value(json!({
+                "name": account,
+                "harness": "claude",
+                "home": home.to_string_lossy().to_string(),
+                "command": "northwind-claude"
+            })).unwrap()],
+            ..Default::default()
+        };
+
+        // Case 1: cold restart leaves an idle hosted session with a cut-off turn + queued prompt.
+        let q_key = key_of(Harness::Claude, account, "s-queued");
+        let mut r_queued = Remembered::new(Harness::Claude, account.into(), "s-queued".into(), work_s.clone());
+        r_queued.turn = Some(1000);
+        r_queued.queue.push(super::super::HeldPrompt { id: "acp-q-1".into(), at: 1001, text: "Run after restart".into(), author: Some(super::super::QueueAuthor::User) });
+        super::super::remember_in(&hosted_path, r_queued.clone()).unwrap();
+        let mut h_queued = r_queued.into_hosted(2000);
+        h_queued.remembered_file = Some(hosted_path.clone());
+        state().sessions.insert(q_key.clone(), h_queued);
+
+        let mut sess_q = crate::fixtures::session("s-queued");
+        sess_q.key = q_key.clone();
+        sess_q.account = account.into();
+        sess_q.cwd = work_s.clone();
+        sess_q.hosted = true;
+        sess_q.live = false;
+        sess_q.status = crate::model::Status::Idle;
+        let board_q = crate::model::Board { lanes: vec![crate::fixtures::lane(&work_s, vec![sess_q])], ..Default::default() };
+        let err = crate::start::switch_place(&board_q, &cfg, &q_key, crate::start::Place::Terminal, &crate::send::Sender::You).unwrap_err().to_string();
+        assert!(err.contains("queued messages"), "{err}");
+        assert!(state().sessions.contains_key(&q_key), "queued session must remain hosted");
+        let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(disk.len(), 1);
+        assert_eq!(disk[0].queue.len(), 1);
+
+        // Case 2: stopped session holds unacknowledged returned prompts before any composer opens.
+        let r_key = key_of(Harness::Claude, account, "s-returned");
+        let mut r_ret = Remembered::new(Harness::Claude, account.into(), "s-returned".into(), work_s.clone());
+        let ret_msg = crate::model::QueuedMessage { id: "acp-q-2".into(), at: 1002, text: "Save before moving".into() };
+        r_ret.returned.push(ret_msg.clone());
+        super::super::remember_in(&hosted_path, r_ret).unwrap();
+        state().sessions.insert(
+            r_key.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s-returned".into(),
+                cwd: work_s.clone(),
+                returned: vec![ret_msg.clone()],
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let mut sess_r = crate::fixtures::session("s-returned");
+        sess_r.key = r_key.clone();
+        sess_r.account = account.into();
+        sess_r.cwd = work_s.clone();
+        sess_r.hosted = true;
+        sess_r.live = true;
+        sess_r.status = crate::model::Status::Idle;
+        let board_r = crate::model::Board { lanes: vec![crate::fixtures::lane(&work_s, vec![sess_r])], ..Default::default() };
+        let err = crate::start::switch_place(&board_r, &cfg, &r_key, crate::start::Place::Terminal, &crate::send::Sender::You).unwrap_err().to_string();
+        assert!(err.contains("unsent prompts"), "{err}");
+        assert!(state().sessions.contains_key(&r_key), "session with unacknowledged returned prompts must remain hosted");
+
+        // Once the window acknowledges the returned prompt, release is permitted again.
+        super::super::ack_returned(&r_key, &[ret_msg.id]).unwrap();
+        can_release(&r_key, Harness::Claude).unwrap();
+
+        state().sessions.remove(&q_key);
+        state().sessions.remove(&r_key);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

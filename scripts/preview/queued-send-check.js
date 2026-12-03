@@ -44,7 +44,7 @@
   var unqueued = null;
   // Known Markdown transcript reply appended to `session_page` so the Writing deduplication check
   // exercises raw Markdown syntax unconditionally.
-  var RECORDED_MD = 'PR #321 **merge-queue** run (`46930982277`) is [active](https://github.com/codealong/codealong/pull/321).';
+  var RECORDED_MD = 'Check **fixture** run (`check-42`) is [active](https://example.test/runs/42).';
   window.__TAURI_INTERNALS__.invoke = function (cmd, args, options) {
     if (cmd === 'session_ack_returned') {
       window.__calls.push([cmd, args, options]);
