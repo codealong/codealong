@@ -4149,6 +4149,7 @@ done
         *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
         let blocker = dir.join("not-a-dir");
         std::fs::write(&blocker, b"x").unwrap();
+        let hosted_path = dir.join("hosted.json");
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -4157,7 +4158,7 @@ done
                 cwd: dir.to_string_lossy().into_owned(),
                 loaded: true,
                 remembered: true,
-                remembered_file: Some(blocker.join("hosted.json")),
+                remembered_file: Some(hosted_path),
                 ..Default::default()
             },
         );
@@ -4175,6 +4176,7 @@ done
             let msg = h.queue.remove(1);
             assert_eq!(msg.id, r1.id);
             h.steering = Some(SteerClaim::new(msg.clone(), Vec::new()));
+            h.remembered_file = Some(blocker.join("hosted.json"));
             (prep, msg)
         };
 
