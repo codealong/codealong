@@ -1,6 +1,7 @@
 // App windows: project/session windows, bar, notch, desktop pins, peek, kept, quick, and waiting.
 
 import { emitTo } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { PrTab } from '../agentReview';
 import type { AgentTask } from '../agentTasks';
 import type { NewSession } from '../newSession';
@@ -14,6 +15,17 @@ import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent, windowLabel
 export async function openProjectWindow(project: string, another = false): Promise<void> {
   if (!inTauri) return;
   await appCall('open_project_window', { project, another });
+}
+
+/** Whether this window is in full screen now. */
+export async function isFullScreen(): Promise<boolean> {
+  if (!inTauri) return false;
+  return getCurrentWindow().isFullscreen();
+}
+
+/** Calls `cb` as a board window goes into full screen or comes out (glass.rs `on_window_event`). */
+export function onFullScreen(cb: (full: boolean) => void): () => void {
+  return onWindowEvent('full-screen', cb);
 }
 
 /** Calls `cb` when File › New window asks this window for another one like it. */
