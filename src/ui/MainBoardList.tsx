@@ -442,7 +442,7 @@ export function MainBoardList(p: MainBoardListProps) {
         )}
         {loadError && <div className="ca-board-empty">{loadError}</div>}
         {/* One reading from launch until the PRs view has its PRs, so its tip carries on through. */}
-        {reading && <Reading what={loading ? READING[view] : 'Reading PRs from GitHub…'} place={view === 'prs' ? 'pr' : 'board'} className="ca-board-loading" />}
+        {reading && <Reading what={loading ? READING[view] : 'Reading PRs from GitHub…'} place={view === 'prs' ? 'pr' : 'board'} className="ca-board-loading" server={loading} />}
         {board && !board.loading && view === 'sessions' && !hasSessions && (
           <div className="ca-board-empty">
             {query

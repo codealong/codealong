@@ -611,7 +611,13 @@ A session Codealong runs itself is its agent's, and its agent is a process of Co
 (*Codealong's server*), so quitting the app leaves it working, and so does an update: when an app of
 a newer build at the same place opens, the server becomes that build in place and hands each agent
 across, with the turn it's taking, what it waits on you to allow, its queued messages and a model
-switch waiting for the turn to end (not on Windows). The server stopping any other way (`codealong
+switch waiting for the turn to end (not on Windows). That switch usually takes seconds, and has
+taken minutes on a machine short of memory; meanwhile the main window and the waiting window say
+so where they'd say they're reading sessions: that the server is switching to this build, that your
+agents and terminals carry on through it, how long it has taken once it's slow, and whether the
+machine is short on memory, strained or busy. Nothing can cut a switch short without ending what it
+carries over, so it's waited out. Starting a server, or replacing one of another build, says so
+the same way. The server stopping any other way (`codealong
 server stop`, Restart server, a Codealong of another build or place replacing it) ends the turns it
 was taking, and so does an agent that couldn't be handed across. An agent whose adapter package or
 capabilities updated since it started is kept while any of its sessions is mid-turn or waiting on

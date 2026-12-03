@@ -16,9 +16,13 @@ import { quickShortcut } from '../api';
 import { useLatest } from '../latest';
 import { chordKeys } from '../menus';
 import { readStored, strings, writeStored } from '../stored';
+import { waitWords } from '../serverWait';
 import { nextTip, shortcutCaps, shownNow, tipShows, TIPS, type Tip as TipData, type TipPlace, type TipShortcuts } from '../tips';
+import type { ServerWait } from '../types';
 import { MarkLive } from './MarkLive';
 import { cx, Icon, Kbd } from './primitives';
+import { useNow } from './useNow';
+import { useServerWait } from './useServerWait';
 
 /** The tips that have shown, the latest last (tips.ts `shownNow`). */
 const SHOWN_KEY = 'codealong.tips.shown';
@@ -152,16 +156,40 @@ export function Tip({ place, className }: { place: ReadingPlace; className?: str
  * sets the tip larger there, its Next tip under it). The main window's board, which takes the
  * panel's room too while it reads, and its PRs view while GitHub's PRs come (App.tsx), the
  * waiting window before the board comes, and a conversation that takes a moment, which `late`
- * keeps from flashing in for a read that doesn't.
+ * keeps from flashing in for a read that doesn't. A `server` reading, a board before the server's
+ * first, says instead what the app's start waits on while it waits on one (serverWait.ts): a
+ * server switching to a new build has taken minutes.
  */
-export function Reading({ what, place, late = false, className }: { what: string; place: ReadingPlace; late?: boolean; className?: string }) {
+export function Reading({ what, place, late = false, className, server = false }: { what: string; place: ReadingPlace; late?: boolean; className?: string; server?: boolean }) {
+  const wait = useServerWait(server);
   return (
     <div className={cx('ca-reading', late && 'is-late', className)}>
       <MarkLive size={36} status="working" moment={null} />
+      {wait ? (
+        <WaitLines wait={wait} place={place} />
+      ) : (
+        <>
+          <p className="ca-reading-what" role="status">
+            {what}
+          </p>
+          <Tip place={place} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What the app's start waits on, where a `server` reading would say what it reads (serverWait.ts),
+ *  said again each second for how long it has gone on; its detail in place of the tip. */
+function WaitLines({ wait, place }: { wait: ServerWait; place: ReadingPlace }) {
+  const now = useNow(1000);
+  const { what, detail } = waitWords(wait, now);
+  return (
+    <>
       <p className="ca-reading-what" role="status">
         {what}
       </p>
-      <Tip place={place} />
-    </div>
+      {detail ? <p className="ca-reading-detail">{detail}</p> : <Tip place={place} />}
+    </>
   );
 }

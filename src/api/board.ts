@@ -3,9 +3,9 @@
 import { listen } from '@tauri-apps/api/event';
 import { Pushes, type BoardPush } from '../boardPush';
 import type { BoardDoc, BoardOp } from '../boards/model';
-import type { Board, EditorIcon, TextFound } from '../types';
+import type { Board, EditorIcon, ServerWait, TextFound } from '../types';
 import type { JsonValue } from '../wire/types';
-import { appCall, serverCall, inTauri, onWindowEvent } from './core';
+import { appCall, serverCall, inTauri, onServerEvent, onWindowEvent } from './core';
 
 /** Who in this window hears of each board, and the pushes put together into boards for them
  *  (boardPush.ts): one listener for every `onBoard` here, so each push is put together once. */
@@ -25,6 +25,19 @@ export async function getBoard(): Promise<Board> {
   const res = await fetch('./board.json');
   if (!res.ok) throw new Error('No board.json next to the page. Run the app with `npm run tauri dev`.');
   return (await res.json()) as Board;
+}
+
+/** What the app's start waits on while the windows have no board yet (view.rs `ServerWait`), with
+ *  this machine's load read now: null once the server's board is in, and outside the app. */
+export async function serverWait(): Promise<ServerWait | null> {
+  if (!inTauri) return null;
+  return appCall('server_wait');
+}
+
+/** Calls `cb` as what the start waits on changes, null once the board is in; `listening` once
+ *  it's heard, so a read made then misses no change. */
+export function onServerWait(cb: (wait: ServerWait | null) => void, listening?: () => void): () => void {
+  return onServerEvent('server-wait', cb, listening);
 }
 
 /** A board this window was handed whole (the quick panel's open): what the next push changes. */

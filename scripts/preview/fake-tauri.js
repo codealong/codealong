@@ -1137,6 +1137,11 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'canvas_load') return optionalJson('./canvas-fixture.json');
     if (cmd === 'boards_list') return boardsFor((args || {}).project);
     if (cmd === 'board_op') return boardOp((args || {}).op);
+    // What the app's start waits on while the windows have no board (view.rs `server_wait`):
+    // nothing, or `window.__serverWait`, which a script shows as the engine would, by setting it
+    // and pushing it: `window.__emit('server-wait', window.__serverWait = {kind, since, load})`
+    // (server-switch-init.js).
+    if (cmd === 'server_wait') return Promise.resolve(window.__serverWait || null);
     // Updates: a release build that checked two hours ago, or `window.__update`. A check script
     // shows another state by setting that and pushing it, as the engine would:
     // `window.__emit('update-status', window.__update = {current, state, …})`.

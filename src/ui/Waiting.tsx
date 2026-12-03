@@ -520,7 +520,7 @@ export function Waiting() {
           hotkeys={{ onBack: back, titleBar: true }}
         />
       ) : !board || board.loading ? (
-        <Reading what="Reading sessions…" place="waiting" />
+        <Reading what="Reading sessions…" place="waiting" server />
       ) : (
         <QueueEnd said={way.ended} working={working} className="ca-waiting-empty" />
       )}

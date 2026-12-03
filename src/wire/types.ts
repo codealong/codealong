@@ -4720,6 +4720,18 @@ caption?: string | null, };
 
 export type SentState = "here" | "asksFirst" | "gone";
 
+export type ServerWait = { kind: ServerWaitKind, 
+/**
+ * When it began, in ms.
+ */
+since: number, 
+/**
+ * This machine's load as it was read when this was sent or asked for (`server_wait`).
+ */
+load?: Load, };
+
+export type ServerWaitKind = "starting" | "switching" | "replacing";
+
 export type Session = { 
 /**
  * `claude:claude2:<id>`, `codex:codex:<id>`, `opencode:opencode:<id>`,

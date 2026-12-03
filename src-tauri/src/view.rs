@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::Value;
 
@@ -166,7 +166,7 @@ pub fn follow(mirror: Mirror, me: views::Info, hooks: Hooks) {
                 (hooks.quit)();
                 return;
             }
-            let found = serve::ensure_held(true, Some(me.since));
+            let found = serve::ensure_held(true, Some(me.since), &mut |w| say_wait(&hooks, Some(w)));
             // An app opened after this one, of another build, replaced the server: this one, the
             // older, gives way rather than replacing it back.
             if found.as_ref().is_err_and(|e| e == serve::GIVE_WAY) {
@@ -214,6 +214,67 @@ pub fn follow(mirror: Mirror, me: views::Info, hooks: Hooks) {
             std::thread::sleep(Duration::from_millis(300));
         }
     });
+}
+
+/// What the app's start waits on while its windows have no board yet (serve.rs `Waiting`), for
+/// their loading screens to say (src/serverWait.ts) rather than only reading sessions: a switch to
+/// a new build has taken minutes. Gone once the server's first board is in.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ServerWait {
+    pub kind: WaitKind,
+    /// When it began, in ms.
+    pub since: i64,
+    /// This machine's load as it was read when this was sent or asked for (`server_wait`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub load: Option<crate::model::Load>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ServerWaitKind"))]
+#[serde(rename_all = "camelCase")]
+pub enum WaitKind {
+    Starting,
+    Switching,
+    Replacing,
+}
+
+impl ServerWait {
+    fn of(w: serve::Waiting) -> ServerWait {
+        let (kind, since) = match w {
+            serve::Waiting::Starting { since } => (WaitKind::Starting, since),
+            serve::Waiting::Switching { since } => (WaitKind::Switching, since),
+            serve::Waiting::Replacing { since } => (WaitKind::Replacing, since),
+        };
+        ServerWait { kind, since, load: None }
+    }
+}
+
+/// What the start waits on now, without the load.
+static WAIT: Mutex<Option<ServerWait>> = Mutex::new(None);
+
+/// What the start waits on now, with this machine's load read now: for a window that opens
+/// after it was sent, and for the loading screen to read again as a wait goes on.
+pub fn server_wait() -> Option<ServerWait> {
+    let held = WAIT.lock().ok()?.clone()?;
+    Some(ServerWait { load: crate::load::now(), ..held })
+}
+
+/// Keeps what the start waits on (None: nothing, the server's board is in) and tells the windows
+/// when it changed.
+fn say_wait(hooks: &Hooks, w: Option<serve::Waiting>) {
+    let next = w.map(ServerWait::of);
+    let Ok(mut held) = WAIT.lock() else { return };
+    if *held == next {
+        return;
+    }
+    *held = next;
+    drop(held);
+    let payload = server_wait();
+    (hooks.event)("server-wait", serde_json::to_value(payload).unwrap_or(Value::Null));
 }
 
 /// Whether the app is connected to its own server, which a window's command waits for (`call`).
@@ -276,6 +337,7 @@ fn listen(mirror: &Mirror, me: &views::Info, hooks: &Hooks, taken: &mut Taken, o
                     (hooks.connected)(true);
                 }
                 one.take();
+                say_wait(hooks, None);
             }
             _ => {}
         }
