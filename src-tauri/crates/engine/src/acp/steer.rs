@@ -7249,11 +7249,14 @@ done
         let texts: Vec<&str> = reloaded.returned.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, vec!["Uncertain Draft A", "Direct Steer B"], "cold reload must retain A then rejected direct B in order");
 
-        // Also verify the `!still_ours` branch: when a newer steer C has already superseded B2
-        // (chain C -> B2 -> A), timing out B2 must NOT sever B2's `prev_recovery` link to A so
-        // `snapshot_recovery_chain_returned` walking from C still preserves A on disk.
+        // Also verify the `!still_ours` branch: when a newer QUEUED steer C (holding `h.steering`)
+        // has already superseded direct steer B2 (chain C -> B2 -> A), timing out B2 must:
+        // 1. NOT steal C's `h.steering` claim (B2 has `steer_id == None`),
+        // 2. keep B2's `prev_recovery` link to A intact, and
+        // 3. defer rejected B2 behind unresolved A (not into `h.returned`) so cold reload keeps
+        //    exact FIFO order `[Uncertain Draft A, Direct Steer B2, Queued Steer C]`.
         rec_a.lock().unwrap().deferred_returned.clear();
-        let direct_c = queue::make_as("Direct Steer C".into(), Some(QueueAuthor::User));
+        let queued_c = queue::make_as("Queued Steer C".into(), Some(QueueAuthor::User));
         let prep_b2 = {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -7264,7 +7267,9 @@ done
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
             h.prompt_id = Some(88);
-            prep_prompt_steer_direct(h, ag.lease(), direct_c).unwrap()
+            let prep = prep_prompt_steer(h, ag.lease()).unwrap();
+            h.steering = Some(SteerClaim::written(queued_c.clone(), Vec::new(), Vec::new()));
+            prep
         };
         let guard_b2 = RollbackGuard::new(acct, &key, None, Some(turn_a), 0);
         guard_b2.attach_recovery(prep_b2.new_turn, prep_b2.recovery);
@@ -7273,10 +7278,19 @@ done
         persist_timed_out_rollbacks(&sync, |n| n == acct);
         drop(sync);
         drop(guard_b2);
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert_eq!(h.steering.as_ref().map(|sc| sc.msg.id.as_str()), Some(queued_c.id.as_str()), "superseded direct B2 must not steal newer queued steer C's h.steering claim");
+            assert!(h.returned.is_empty(), "rejected B2 must stay deferred behind unresolved A rather than surfacing ahead of A: {:?}", h.returned);
+        }
         let reloaded_chain = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
         let chain_texts: Vec<&str> = reloaded_chain.returned.iter().map(|m| m.text.as_str()).collect();
-        assert!(chain_texts.contains(&"Uncertain Draft A"), "superseded fallback must keep prev_recovery chain linked for disk snapshot: {chain_texts:?}");
-        assert!(chain_texts.contains(&"Direct Steer B2"), "superseded fallback must also keep rejected B2 on disk: {chain_texts:?}");
+        assert_eq!(
+            chain_texts,
+            vec!["Uncertain Draft A", "Direct Steer B2", "Queued Steer C"],
+            "superseded fallback must preserve exact [A, B2, C] order on disk without dropping B2 or reversing A/B2",
+        );
         cleanup(acct, &key, &dir);
     }
 
@@ -9118,16 +9132,8 @@ done
         cleanup(acct, &key, &dir);
     }
 
-    #[test]
-    fn late_queued_switch_after_failed_turn_still_checkpoints_before_model_rpc() {
-        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
-        let acct = "test-agy-late-switch-checkpoints-failed-turn";
-        let dir = store::test_dir(acct);
-        let hosted_path = dir.join("hosted.json");
-        let refusal_gate = dir.join("refusal_gate");
-        let saw_switch = dir.join("saw_switch");
-        let release_switch = dir.join("release_switch");
-        let script = format!(
+    fn agy_gated_prompt_switch_script(prompt_gate: &Path, stop_reason: &str, saw_switch: &Path, release_switch: &Path) -> String {
+        format!(
             r#"
 parent=$$
 while IFS= read -r line; do
@@ -9141,19 +9147,32 @@ while IFS= read -r line; do
             ;;
         *'"method":"session/prompt"'*)
             (
-                while [ ! -f '{refusal_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
-                if [ -f '{refusal_gate}' ]; then
-                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"refusal\"}}}}"
+                while [ ! -f '{prompt_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                if [ -f '{prompt_gate}' ]; then
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"{stop_reason}\"}}}}"
                 fi
             ) &
             ;;
     esac
 done
 "#,
-            refusal_gate = refusal_gate.display(),
+            prompt_gate = prompt_gate.display(),
+            stop_reason = stop_reason,
             saw_switch = saw_switch.display(),
             release_switch = release_switch.display(),
-        );
+        )
+    }
+
+    #[test]
+    fn late_queued_switch_after_failed_turn_still_checkpoints_before_model_rpc() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-agy-late-switch-checkpoints-failed-turn";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let refusal_gate = dir.join("refusal_gate");
+        let saw_switch = dir.join("saw_switch");
+        let release_switch = dir.join("release_switch");
+        let script = agy_gated_prompt_switch_script(&refusal_gate, "refusal", &saw_switch, &release_switch);
         let key = key_of(Harness::Antigravity, acct, "s1");
         let ag = stand_in(acct, &script, &dir);
         *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
@@ -9176,14 +9195,14 @@ done
         wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
         let _qa = send(&a, &key, "Queued A", None).unwrap().queued.unwrap();
 
-        // Hold `TURN_SYNC` with `pending_model == None`, then release Turn 1's refusal so
-        // `run_turn_loop` enters the switch loop with no switch pending and blocks at
-        // `lock_turn_sync()`. Queue `pending_model` while `sync` is held, then drop `sync`:
-        // the loop re-checks, selects the switch, and MUST checkpoint the failed turn BEFORE
-        // sending the model RPC.
+        // Hold `TURN_SYNC` with `pending_model == None`, then release Turn 1's refusal and wait
+        // until the worker has ACTUALLY observed no pending switch on its first pass
+        // (`switch_loop_idle_checks > 0`) and parked at `lock_turn_sync()`. Only THEN queue
+        // `pending_model` and release `sync`: the loop re-checks, selects the switch, and MUST
+        // checkpoint the failed turn BEFORE sending the model RPC.
         let sync = lock_turn_sync();
         std::fs::write(&refusal_gate, "go").unwrap();
-        wait_until("turn 1 settled and cleared prompt_id", 10, || state().sessions[&key].prompt_id.is_none());
+        wait_until("worker observed no pending switch on first pass", 10, || state().sessions[&key].switch_loop_idle_checks > 0);
         state().sessions.get_mut(&key).unwrap().pending_model = Some("m2".into());
         drop(sync);
 
@@ -9206,14 +9225,15 @@ done
     fn second_write_failure_and_adapter_exit_during_switch_retain_and_retry_unflushed_queue() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
 
-        // Exercises both paths after a failed pre-switch checkpoint write:
-        // - `exit_during_switch == false`: a second write failure at turn end retains
-        //   `unflushed_queue` and `UNFLUSHED_QUEUES` until a subsequent checked atomic write succeeds.
-        // - `exit_during_switch == true`: adapter exit during the blocked model switch routes
-        //   through `stopped()` -> `let_go()`, retries the flush atomically, and keeps `cut_off == None`.
-        for exit_during_switch in [false, true] {
-            let suffix = if exit_during_switch { "exit" } else { "second-fail" };
-            let acct = format!("test-agy-unflushed-retry-{suffix}");
+        // Exercises three paths when a refused turn enters a blocked post-turn model switch:
+        // - `"second-fail"`: pre-switch and turn-end writes both fail -> retains `unflushed_queue`
+        //   and `UNFLUSHED_QUEUES` until a subsequent checked atomic write succeeds.
+        // - `"exit-after-fail"`: pre-switch write fails, then adapter exits during switch ->
+        //   `stopped()` -> `let_go()` retries the flush atomically and keeps `cut_off == None`.
+        // - `"exit-after-ok"`: pre-switch write SUCCEEDS (`UNFLUSHED_QUEUES` empty), then `let_go`
+        //   runs while switch is still blocked -> live settled claim keeps `cut_off == None`!
+        for mode in ["second-fail", "exit-after-fail", "exit-after-ok"] {
+            let acct = format!("test-agy-unflushed-retry-{mode}");
             let dir = store::test_dir(&acct);
             let hosted_path = dir.join("hosted.json");
             let unwritable_path = dir.join("missing-parent").join("hosted.json");
@@ -9222,33 +9242,7 @@ done
             let refusal_gate = dir.join("refusal_gate");
             let saw_switch = dir.join("saw_switch");
             let release_switch = dir.join("release_switch");
-            let script = format!(
-                r#"
-parent=$$
-while IFS= read -r line; do
-    printf '%s\n' "$line" >> "$1"
-    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
-    case "$line" in
-        *'"method":"session/set_config_option"'*)
-            : > '{saw_switch}'
-            while [ ! -f '{release_switch}' ]; do sleep 0.02; done
-            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
-            ;;
-        *'"method":"session/prompt"'*)
-            (
-                while [ ! -f '{refusal_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
-                if [ -f '{refusal_gate}' ]; then
-                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"refusal\"}}}}"
-                fi
-            ) &
-            ;;
-    esac
-done
-"#,
-                refusal_gate = refusal_gate.display(),
-                saw_switch = saw_switch.display(),
-                release_switch = release_switch.display(),
-            );
+            let script = agy_gated_prompt_switch_script(&refusal_gate, "refusal", &saw_switch, &release_switch);
             let key = key_of(Harness::Antigravity, &acct, "s1");
             let ag = stand_in(&acct, &script, &dir);
             *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
@@ -9272,24 +9266,43 @@ done
             let _qa = send(&a, &key, "Queued A", None).unwrap().queued.unwrap();
             let _qb = send(&a, &key, "Queued B", None).unwrap().queued.unwrap();
 
-            // Queue a model switch and make the pre-switch checkpoint write fail, then release
-            // Turn 1's refusal so the real `run_turn_loop` fails its pre-switch save and enters
-            // `apply_queued_switch` with `h.unflushed_queue == true` and live `h.queue` empty.
             {
                 let mut st = state();
                 let h = st.sessions.get_mut(&key).unwrap();
                 h.pending_model = Some("m2".into());
-                h.remembered_file = Some(unwritable_path);
+                if mode != "exit-after-ok" {
+                    h.remembered_file = Some(unwritable_path);
+                }
             }
             std::fs::write(&refusal_gate, "go").unwrap();
             wait_until("pending model switch entered", 10, || saw_switch.exists());
-            assert!(state().sessions[&key].unflushed_queue);
             assert!(state().sessions[&key].queue.is_empty());
 
-            if exit_during_switch {
-                // Restore disk, then kill the adapter while blocked in `apply_queued_switch`:
-                // `stopped()` -> `let_go()` must retry flushing the pending queue + `TurnMark::Done`
-                // and NOT mark the already-failed turn as `cut_off`.
+            if mode == "exit-after-ok" {
+                // Pre-switch checkpoint succeeded, so `UNFLUSHED_QUEUES` is empty. Force `let_go`
+                // directly while the switch RPC is still blocked so `let_go` deterministically
+                // runs BEFORE the switch waiter finishes.
+                assert!(!state().sessions[&key].unflushed_queue);
+                assert!(!super::super::remember::has_unflushed_queue(&key));
+                let changed = {
+                    let mut st = state();
+                    super::super::let_go(&mut st, &acct)
+                };
+                super::super::remember::persist_let_go(changed);
+                let st = state();
+                let h = &st.sessions[&key];
+                assert_eq!(h.cut_off, None, "settled turn exiting via let_go after successful checkpoint must not set cut_off");
+                assert!(h.not_cut_off.is_some(), "settled turn exiting via let_go must record not_cut_off");
+                drop(st);
+                let rows = load_remembered_in(&hosted_path, 5000);
+                let row = rows.into_iter().find(|r| r.account == acct && r.id == "s1").expect("remembered row");
+                assert_eq!(row.turn, None);
+                assert!(row.queue.is_empty());
+                let disk_returned: Vec<&str> = row.returned.iter().map(|m| m.text.as_str()).collect();
+                assert_eq!(disk_returned, vec!["Queued A", "Queued B"]);
+                std::fs::write(&release_switch, "go").unwrap();
+            } else if mode == "exit-after-fail" {
+                assert!(state().sessions[&key].unflushed_queue);
                 state().sessions.get_mut(&key).unwrap().remembered_file = Some(hosted_path.clone());
                 ag.client.abort();
                 wait_until("adapter exit finishes session and flushes queue", 10, || {
@@ -9310,8 +9323,7 @@ done
                 assert_eq!(disk_returned, vec!["Queued A", "Queued B"]);
                 drop(_sync);
             } else {
-                // Keep disk unwritable through turn end: the second failure must retain
-                // `unflushed_queue == true` and `UNFLUSHED_QUEUES` until a later save succeeds!
+                assert!(state().sessions[&key].unflushed_queue);
                 std::fs::write(&release_switch, "go").unwrap();
                 wait_until("turn finishes with second write failure", 10, || !state().sessions[&key].running);
                 {
@@ -9321,7 +9333,6 @@ done
                     assert_eq!(carried.len(), 1, "second write failure must keep UNFLUSHED_QUEUES entry");
                     assert!(carried[0].clear_turn_began.is_some(), "UNFLUSHED_QUEUES must keep pending TurnMark::Done");
                 }
-                // Now repair disk and run the checked flush: clears both flags and updates disk atomically.
                 state().sessions.get_mut(&key).unwrap().remembered_file = Some(hosted_path.clone());
                 super::super::remember::persist_queue_or_mark_unflushed(&key);
                 assert!(!state().sessions[&key].unflushed_queue, "successful save must clear unflushed_queue");
@@ -9333,6 +9344,93 @@ done
                 let disk_returned: Vec<&str> = row.returned.iter().map(|m| m.text.as_str()).collect();
                 assert_eq!(disk_returned, vec!["Queued A", "Queued B"]);
             }
+            cleanup(&acct, &key, &dir);
+        }
+    }
+
+    #[test]
+    fn transient_post_dispatch_write_failure_retries_on_clean_turn_end_and_let_go() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        for mode in ["clean-end", "let-go"] {
+            let acct = format!("test-agy-post-dispatch-retry-{mode}");
+            let dir = store::test_dir(&acct);
+            let hosted_path = dir.join("hosted.json");
+            let prompt_gate = dir.join("prompt_gate");
+            let saw_switch = dir.join("saw_switch");
+            let release_switch = dir.join("release_switch");
+            let script = agy_gated_prompt_switch_script(&prompt_gate, "end_turn", &saw_switch, &release_switch);
+            let key = key_of(Harness::Antigravity, &acct, "s1");
+            let ag = stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                },
+            );
+            let a = account(&acct, "antigravity");
+
+            // Let pre-dispatch writes (`prompt_id == None`) succeed, then fail the first
+            // post-dispatch write (`resolve_starting_sent`'s `note_queue_locked`, where
+            // `prompt_id.is_some()`) so disk `returned` still holds the already-delivered prompt
+            // while live `h.queue` and `h.returned` are empty.
+            fn arm_post_dispatch_fail(path: std::path::PathBuf, key: String) {
+                let p2 = path.clone();
+                let k2 = key.clone();
+                super::super::remember::set_write_queue_hook(
+                    path,
+                    Some(Box::new(move || {
+                        if state().sessions.get(&k2).is_some_and(|h| h.prompt_id.is_some()) {
+                            Some(Err(anyhow!("transient post-dispatch write failure")))
+                        } else {
+                            arm_post_dispatch_fail(p2.clone(), k2.clone());
+                            None
+                        }
+                    })),
+                );
+            }
+            arm_post_dispatch_fail(hosted_path.clone(), key.clone());
+
+            send(&a, &key, "Delivered prompt", None).unwrap();
+            wait_until("post-dispatch write failure recorded", 10, || {
+                state().sessions[&key].prompt_id.is_some() && super::super::remember::has_unflushed_queue(&key)
+            });
+            {
+                let _sync = lock_turn_sync();
+                let before = load_remembered_in(&hosted_path, 5000);
+                assert_eq!(
+                    before[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+                    vec!["Delivered prompt"],
+                    "transient post-dispatch failure must leave delivered prompt on disk before retry",
+                );
+            }
+
+            if mode == "clean-end" {
+                std::fs::write(&prompt_gate, "go").unwrap();
+                wait_until("clean turn finishes and retries flush", 10, || !state().sessions[&key].running);
+                let _sync = lock_turn_sync();
+                assert!(!super::super::remember::has_unflushed_queue(&key), "clean turn end must retry and clear UNFLUSHED_QUEUES");
+                let after = load_remembered_in(&hosted_path, 5000);
+                assert_eq!(after[0].turn, None);
+                assert!(after[0].returned.is_empty(), "clean turn end retry must clear delivered prompt from disk returned: {:?}", after[0].returned);
+            } else {
+                ag.client.abort();
+                wait_until("let_go finishes session and retries flush", 10, || {
+                    let st = state();
+                    !st.agents.contains_key(&acct) && !st.sessions[&key].running && !super::super::remember::has_unflushed_queue(&key)
+                });
+                let _sync = lock_turn_sync();
+                let after = load_remembered_in(&hosted_path, 5000);
+                assert!(after[0].returned.is_empty(), "let_go retry must clear delivered prompt from disk returned: {:?}", after[0].returned);
+            }
+            super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
             cleanup(&acct, &key, &dir);
         }
     }

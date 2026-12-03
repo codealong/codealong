@@ -752,17 +752,23 @@ fn review_superseded_in_flight(h: &Hosted, msg: &HeldPrompt, ignore_rec: Option<
     false
 }
 
-/// Merges returned drafts into `h.steer_recovery.deferred_returned` when an earlier steer's
-/// recovery was reinstated and is still unresolved (so an open `SessionReply` cannot acknowledge
-/// later drafts ahead of that earlier steer), otherwise into live `h.returned`.
-fn merge_into_returned_or_reinstated(
-    h: &mut Hosted,
-    msg: Option<&HeldPrompt>,
-    before_ids: &[String],
-    after_ids: &[String],
-    deferred: &[QueuedMessage],
-) {
-    if let Some((_, rec)) = &h.steer_recovery {
+/// Nearest older recovery in `rec`'s `prev_recovery` chain whose steer is still unresolved.
+fn nearest_unresolved_predecessor(rec: &Arc<Mutex<HandoffRecovery>>) -> Option<Arc<Mutex<HandoffRecovery>>> {
+    let mut cur = rec.lock().unwrap_or_else(|e| e.into_inner()).prev_recovery.as_ref().map(|(_, p)| p.clone());
+    while let Some(node) = cur {
+        let (unresolved, next) = {
+            let r = node.lock().unwrap_or_else(|e| e.into_inner());
+            (!matches!(r.state, HandoffState::NewFailed | HandoffState::FallbackSettled) && (r.queued.is_some() || r.direct.as_ref().is_some_and(queue::is_user)), r.prev_recovery.as_ref().map(|(_, p)| p.clone()))
+        };
+        if unresolved { return Some(node); }
+        cur = next;
+    }
+    None
+}
+
+/// Merges drafts into `target.deferred_returned` while `target` holds an unresolved steer, else `h.returned`.
+fn merge_into_returned_or_target(h: &mut Hosted, target: Option<&Arc<Mutex<HandoffRecovery>>>, msg: Option<&HeldPrompt>, before_ids: &[String], after_ids: &[String], deferred: &[QueuedMessage]) {
+    if let Some(rec) = target {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
         if r.queued.is_some() || r.direct.as_ref().is_some_and(queue::is_user) {
             merge_steering_returned(&mut r.deferred_returned, msg, before_ids, after_ids, deferred);
@@ -770,6 +776,11 @@ fn merge_into_returned_or_reinstated(
         }
     }
     merge_steering_returned(&mut h.returned, msg, before_ids, after_ids, deferred);
+}
+
+fn merge_into_returned_or_reinstated(h: &mut Hosted, msg: Option<&HeldPrompt>, before_ids: &[String], after_ids: &[String], deferred: &[QueuedMessage]) {
+    let target = h.steer_recovery.as_ref().map(|(_, r)| r.clone());
+    merge_into_returned_or_target(h, target.as_ref(), msg, before_ids, after_ids, deferred);
 }
 
 /// Clears `h.steering` (when `steer_id` is `None` or matches) and merges its `deferred_returned`,
@@ -922,27 +933,28 @@ fn recover_superseded_delayed_steer(
 ) {
     flush_matching_steering(h, steer_id, None);
     let session_stopped = !h.running || h.turn.as_ref().is_some_and(Claim::is_cancelled) || h.cancel_gen != prev_cancel_gen;
+    let pred = nearest_unresolved_predecessor(self_rec);
     if can_restore {
         if let Some((msg, before_ids, after_ids)) = queued {
             if !review_superseded_in_flight(h, &msg, Some(self_rec)) {
                 h.queue_gen = h.queue_gen.wrapping_add(1);
                 if prev_clean && !session_stopped {
-                    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                    merge_into_returned_or_target(h, pred.as_ref(), None, &[], &[], &rec_deferred);
                     queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
                 } else {
-                    merge_steering_returned(&mut h.returned, Some(&msg), &before_ids, &after_ids, &rec_deferred);
+                    merge_into_returned_or_target(h, pred.as_ref(), Some(&msg), &before_ids, &after_ids, &rec_deferred);
                 }
                 return;
             }
         } else if let Some(msg) = direct {
             if !review_superseded_in_flight(h, &msg, Some(self_rec)) {
                 h.queue_gen = h.queue_gen.wrapping_add(1);
-                merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &rec_deferred);
+                merge_into_returned_or_target(h, pred.as_ref(), Some(&msg), direct_before_ids, &[], &rec_deferred);
                 return;
             }
         }
     }
-    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+    merge_into_returned_or_target(h, pred.as_ref(), None, &[], &[], &rec_deferred);
 }
 
 pub(in crate::acp) fn live_anchors(h: &Hosted, fallback_before: &[String], fallback_after: &[String]) -> (Vec<String>, Vec<String>) {
