@@ -6,10 +6,12 @@
 //! `session/set_config_option`, `session/delete`, permission answers) to finish, then freeze each
 //! clean adapter's pipes (`rpc::Client::hand_over`) and serialize its sessions (including in-flight
 //! `session/prompt` request IDs, pending permission requests, queued prompts, and queued
-//! model/effort switches). Any account that can't be handed over cleanly (still mid-control-RPC,
-//! upgraded npm adapter packages on the receiving side, or an adapter told in `initialize` what
-//! another build of Codealong takes, which it goes by for good) is skipped and falls back to the
-//! existing `hosted.json` `cut_off` + `Carry on` path.
+//! model/effort switches). Any account that can't be handed over cleanly (still mid-control-RPC)
+//! is skipped and falls back to the existing `hosted.json` `cut_off` + `Carry on` path. An
+//! adapter whose managed npm package stamp or `initialize` client capabilities differ from this
+//! build restarts at once when it has no active work, or is kept until none of its hosted sessions
+//! has an open turn, pending permission/form, or queued work and then retired cleanly without
+//! cutting any turn.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -20,7 +22,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{client_capabilities, flush_queued, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, ReconcileState, State, TurnMark, HANDING_OVER};
+use super::{client_capabilities, flush_queued, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
 use crate::model::{Harness, QueuedMessage};
 use crate::os::procs::Fd;
 use crate::rpc;
@@ -43,13 +45,7 @@ struct HandedSession {
     held: bool,
     running: bool,
     prompt_id: Option<u64>,
-    #[serde(default)]
-    prompt_sent_at: Option<i64>,
-    #[serde(default)]
-    reconciled: Option<(u64, i64)>,
     since: i64,
-    #[serde(default)]
-    last_update_at: i64,
     #[serde(default)]
     note_seq: i64,
     permissions: Vec<Permission>,
@@ -234,9 +230,9 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
             account: account.clone(),
             who: ag.who.clone(),
             packages: ag.packages.clone(),
-            // Every adapter this server runs was told what it says now: it started one, or took
-            // one over only when it had been told the same (`take_over`).
-            told: Some(client_capabilities()),
+            // Preserve what this adapter was originally told in `initialize` so an adapter kept
+            // across a deferred restart stays marked stale across another server hand-over too.
+            told: ag.told.clone(),
             pid: client.pid,
             caps: ag.caps.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             next_id: client.next_id,
@@ -280,10 +276,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     held: h.held,
                     running: h.running,
                     prompt_id: h.prompt_id,
-                    prompt_sent_at: h.prompt_sent_at,
-                    reconciled: h.reconciling.filter(|r| r.sent).map(|r| (r.prompt_id, r.ended_at)),
                     since: h.since,
-                    last_update_at: h.last_update_at,
                     note_seq: h.note_seq,
                     permissions: h.permissions.clone(),
                     queue: h.queue.clone(),
@@ -330,6 +323,21 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
     out
 }
 
+/// Whether a handed adapter has any session with an active turn, pending permission/form, or
+/// queued prompt/switch that would be interrupted or lost if the adapter restarted right now.
+fn has_active_work(h: &Handed) -> bool {
+    let pending: HashSet<u64> = h.pending_ids.iter().copied().collect();
+    h.sessions.iter().any(|s| {
+        (s.running && s.prompt_id.is_some_and(|id| pending.contains(&id)))
+            || !s.permissions.is_empty()
+            || !s.queue.is_empty()
+            || !s.queued_items.is_empty()
+            || s.starting_prompt.is_some()
+            || s.pending_model.is_some()
+            || s.pending_effort.is_some()
+    })
+}
+
 /// Takes over ACP adapter processes and their sessions handed across an `exec` (`serve.rs`).
 /// Must run before the engine's first board scan so handed-over active turns clear the `cut_off`
 /// mark `load_remembered` reads from `hosted.json`. Returns how many adapters were taken over.
@@ -344,19 +352,22 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             std::thread::spawn(move || crate::os::pty::reap(pid));
             continue;
         }
-        if h.told.as_ref() != Some(&told) {
-            eprintln!("ACP adapter for {} was told another build of Codealong's capabilities; letting it restart.", h.account);
-            h.close_fds();
-            let pid = h.pid;
-            std::thread::spawn(move || crate::os::pty::reap(pid));
-            continue;
-        }
-        if h.packages.as_deref().is_some_and(|was| was != expected_packages) {
-            eprintln!("ACP adapter for {} was built for different package versions; letting it restart.", h.account);
-            h.close_fds();
-            let pid = h.pid;
-            std::thread::spawn(move || crate::os::pty::reap(pid));
-            continue;
+        let stale_told = h.told.as_ref() != Some(&told);
+        let stale_packages = h.packages.as_deref().is_some_and(|was| was != expected_packages);
+        if stale_told || stale_packages {
+            let reason = if stale_told {
+                "was told another build of Codealong's capabilities"
+            } else {
+                "was built for different package versions"
+            };
+            if !has_active_work(&h) {
+                eprintln!("ACP adapter for {} {reason} and is idle; letting it restart.", h.account);
+                h.close_fds();
+                let pid = h.pid;
+                std::thread::spawn(move || crate::os::pty::reap(pid));
+                continue;
+            }
+            eprintln!("ACP adapter for {} {reason} but has active sessions; keeping it until idle.", h.account);
         }
         let of = h.account.clone();
         // Gate the reader thread's callbacks until `ag` and its sessions are installed in `state()`
@@ -390,7 +401,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 continue;
             }
         };
-        let ag = Arc::new(Agent { account: h.account.clone(), who: h.who, packages: h.packages, client, caps: Mutex::new(h.caps) });
+        let ag = Arc::new(Agent { account: h.account.clone(), who: h.who, packages: h.packages, told: h.told, client, caps: Mutex::new(h.caps) });
         let mut to_resume = Vec::new();
         let mut to_flush = Vec::new();
         let mut to_sync_turn = Vec::new();
@@ -407,7 +418,6 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                     let suppressed = waiting || s.cancelled;
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
                         let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
-                        let takeover_now = crate::util::now_ms();
                         let persist_queue = !handed_queue.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some();
                         st.sessions.insert(
                             s.key.clone(),
@@ -422,13 +432,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 running: true,
                                 turn: Some(turn.clone()),
                                 prompt_id: Some(req_id),
-                                // When a legacy handover omitted `prompt_sent_at`, require fresh
-                                // idle evidence after takeover rather than trusting `s.since`
-                                // (which predates session pickup and prompt writes).
-                                prompt_sent_at: Some(s.prompt_sent_at.unwrap_or(takeover_now)),
                                 since: s.since,
-                                last_update_at: s.last_update_at.max(s.since),
-                                reconciling: s.reconciled.filter(|(id, _)| *id == req_id).map(|(prompt_id, ended_at)| ReconcileState { prompt_id, ended_at, sent: true }),
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
                                 queue: handed_queue,
@@ -491,7 +495,6 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 turn: None,
                                 prompt_id: None,
                                 since: s.since,
-                                last_update_at: s.since,
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: Vec::new(),
                                 queue,
@@ -531,7 +534,6 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             turn: None,
                             prompt_id: None,
                             since: s.since,
-                            last_update_at: s.last_update_at.max(s.since),
                             note_seq: s.note_seq.max(s.since),
                             permissions: s.permissions,
                             queue: handed_queue,
@@ -713,17 +715,24 @@ cat >/dev/null
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)), "adapter should exit when dropped");
     }
 
-    /// An adapter handed over with a stale npm package stamp is rejected on `take_over` so the new
-    /// server restarts it with the upgraded packages instead of keeping the old version.
+    /// An adapter handed over with a stale npm package stamp and no active sessions (no sessions,
+    /// or only idle sessions) is rejected on `take_over` so the new server restarts it at once.
     #[cfg(unix)]
     #[test]
     fn take_over_skips_adapter_when_package_stamp_changed() {
         let account = "test-acp-pkg-mismatch";
+        let key = format!("claude:{account}:s-idle");
         let ag = fake_adapter(account, "cat >/dev/null");
         let pid = ag.client.pid();
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-idle".into(), cwd: "/w".into(), loaded: true, held: true, running: false, ..Default::default() },
+        );
         let mut handed = hand_over_matching(|a| a == account);
         assert_eq!(handed.len(), 1);
+        assert_eq!(handed[0].sessions.len(), 1);
         handed[0].packages = Some("old-package@0.0.1".into());
+        state().sessions.remove(&key);
         drop(ag);
 
         assert_eq!(take_over(handed), 0);
@@ -917,307 +926,172 @@ cat >/dev/null
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
     }
 
-    /// An orphaned `session/prompt` carried across a server hand-over (including from an older
-    /// server build that omitted `last_update_at` and `prompt_sent_at`) closes once the new server
-    /// observes the adapter-owned Claude process reporting `idle` past the grace window, clearing
-    /// `hosted.json`'s open turn.
+    /// A stale package stamp with an open turn keeps using the old adapter (sending prompts on
+    /// that account to it meanwhile), preserves staleness across another server hand-over, and
+    /// retires the old adapter cleanly without cutting any turn as soon as every session is idle.
     #[test]
-    fn orphaned_prompt_closes_after_handover_once_harness_is_idle() {
+    fn stale_package_stamp_defers_restart_until_account_is_idle() {
         if crate::os::is_windows() {
             return;
         }
         super::super::init(|_| {});
-        let dir = crate::store::test_dir("acp-handover-reconcile");
-        let home_dir = dir.join("claude-home");
-        let hosted_path = dir.join("hosted.json");
-        let account = "test-acp-handover-reconcile";
-        let key = format!("claude:{account}:s-stuck");
-        super::super::remember_in(&hosted_path, super::super::Remembered::new(Harness::Claude, account.into(), "s-stuck".into(), "/w".into())).unwrap();
-        let script = r#"
-stuck_id=""
-while IFS= read -r line; do
-  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p')
-  case "$line" in
-    *'"method":"session/prompt"'*) stuck_id="$id" ;;
-    *'"method":"session/cancel"'*)
-      if [ -n "$stuck_id" ]; then
-        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}\n' "$stuck_id"
-        stuck_id=""
-      fi
-      ;;
-  esac
-done
-"#;
-        let ag = fake_adapter(account, script);
-        let pid = ag.client.pid();
-        let turn = {
-            let mut st = state();
-            let mut h = Hosted { account: account.into(), id: "s-stuck".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() };
-            let turn = super::super::begin(&mut h);
-            h.since -= 30_000;
-            h.last_update_at = h.since;
-            st.sessions.insert(key.clone(), h);
-            turn
-        };
-        super::super::run_turn(ag.clone(), key.clone(), "nudge during autonomous turn".into(), turn);
-        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some())));
-        let began = state().sessions[&key].since;
-
-        let mut handed = hand_over_matching(|a| a == account);
-        assert_eq!(handed.len(), 1);
-        // First verify the old wire shape without `_codealongFoldedPromptRecovery` in `caps`:
-        // recovery stays disabled until the adapter restarts because `agentInfo` was not verified.
-        handed[0].who = Some((Harness::Claude, home_dir.clone()));
-        handed[0].packages = Some(package_stamp());
-        handed[0].sessions[0].last_update_at = 0;
-        handed[0].sessions[0].prompt_sent_at = None;
-        let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
-        let json = serde_json::to_vec(&handed).unwrap();
-        let mut restored: Vec<Handed> = serde_json::from_slice(&json).unwrap();
-        restored[0].stdin_fd = stdin_fd;
-        restored[0].stdout_fd = stdout_fd;
-        restored[0].sessions[0].remembered_file = Some(hosted_path.clone());
-        state().sessions.remove(&key);
-        drop(ag);
-
-        let before_takeover = crate::util::now_ms();
-        assert_eq!(take_over(restored), 1);
-        assert!(!state().agents[account].needs_folded_prompt_recovery(), "inherited adapter without verified agentInfo cap must keep recovery disabled");
-        let restored_sent_at = state().sessions[&key].prompt_sent_at.unwrap();
-        assert!(restored_sent_at >= before_takeover, "legacy handover without prompt_sent_at must require fresh idle after takeover");
-
-        // Even with fresh idle evidence, unverified legacy caps must not trigger recovery.
-        let sessions_dir = home_dir.join("sessions");
-        std::fs::create_dir_all(&sessions_dir).unwrap();
-        let ended_at = restored_sent_at + 10_000;
-        std::fs::write(
-            sessions_dir.join(format!("{pid}.json")),
-            format!(r#"{{"pid":{pid},"sessionId":"s-stuck","cwd":"/w","status":"idle","entrypoint":"sdk-ts","statusUpdatedAt":{ended_at}}}"#),
-        )
-        .unwrap();
-        let now = ended_at + super::super::HARNESS_IDLE_GRACE_MS + 1_000;
-        let mut unverified = crate::model::Session {
-            harness: Harness::Claude,
-            account: account.into(),
-            id: "s-stuck".into(),
-            live: true,
-            status: crate::model::Status::Unread,
-            turn_open: false,
-            status_since: Some(ended_at),
-            last_activity: ended_at,
-            ..crate::fixtures::session(&key)
-        };
-        super::super::overlay_with(&mut unverified, 0, now, super::super::HARNESS_IDLE_GRACE_MS);
-        assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
-
-        // Now verify the timestamp fallback with verified 0.81.2 caps: an idle between `begin()`
-        // and takeover is rejected, while fresh idle strictly after takeover closes the turn.
-        *state().agents[account].caps.lock().unwrap() = super::super::init_caps(
-            &serde_json::json!({ "agentInfo": { "name": "@agentclientprotocol/claude-agent-acp", "version": "0.81.2" } }),
-            true,
-        );
-        let stale_idle = began + 10_000;
-        std::fs::write(
-            sessions_dir.join(format!("{pid}.json")),
-            format!(r#"{{"pid":{pid},"sessionId":"s-stuck","cwd":"/w","status":"idle","entrypoint":"sdk-ts","statusUpdatedAt":{stale_idle}}}"#),
-        )
-        .unwrap();
-        let mut stale_sess = crate::model::Session {
-            harness: Harness::Claude,
-            account: account.into(),
-            id: "s-stuck".into(),
-            live: true,
-            status: crate::model::Status::Unread,
-            turn_open: false,
-            status_since: Some(stale_idle),
-            last_activity: stale_idle,
-            ..crate::fixtures::session(&key)
-        };
-        super::super::overlay_with(&mut stale_sess, 0, restored_sent_at + super::super::HARNESS_IDLE_GRACE_MS + 1_000, super::super::HARNESS_IDLE_GRACE_MS);
-        assert!(state().sessions[&key].running && state().sessions[&key].reconciling.is_none());
-
-        // Fresh idle strictly after takeover closes the orphaned prompt and clears `hosted.json`.
-        std::fs::write(
-            sessions_dir.join(format!("{pid}.json")),
-            format!(r#"{{"pid":{pid},"sessionId":"s-stuck","cwd":"/w","status":"idle","entrypoint":"sdk-ts","statusUpdatedAt":{ended_at}}}"#),
-        )
-        .unwrap();
-        let mut idle = crate::model::Session {
-            harness: Harness::Claude,
-            account: account.into(),
-            id: "s-stuck".into(),
-            live: true,
-            status: crate::model::Status::Unread,
-            turn_open: false,
-            status_since: Some(ended_at),
-            last_activity: ended_at,
-            ..crate::fixtures::session(&key)
-        };
-        super::super::overlay_with(&mut idle, 0, now, super::super::HARNESS_IDLE_GRACE_MS);
-        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| !h.running)), "handed-over orphaned prompt did not close");
-        {
-            let st = state();
-            let h = &st.sessions[&key];
-            assert_eq!((h.since, h.error.as_deref(), h.cut_off), (ended_at, None, None));
-        }
-        assert!(
-            wait_until(Duration::from_secs(5), || {
-                crate::store::read_or_default::<Vec<super::super::Remembered>>(&hosted_path).first().is_some_and(|r| r.turn.is_none())
-            }),
-            "hosted.json open turn must be cleared after handover reconciliation"
-        );
-
-        state().sessions.remove(&key);
-        let ag = state().agents.remove(account);
-        drop(ag);
-        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A handover between `session/cancel` being written and the adapter settling the orphaned
-    /// prompt must preserve the sent-cancel claim so the new server does not send a second
-    /// `session/cancel` that could discard a queued follow-up prompt.
-    #[test]
-    fn handover_after_reconcile_cancel_sends_only_one_cancel_and_completes_followup() {
-        if crate::os::is_windows() {
-            return;
-        }
-        super::super::init(|_| {});
-        let dir = crate::store::test_dir("acp-handover-reconcile-once");
-        let home_dir = dir.join("claude-home");
-        let hosted_path = dir.join("hosted.json");
-        let cancel_seen = dir.join("cancel-seen");
-        let release_cancel = dir.join("release-cancel");
+        let dir = crate::store::test_dir("acp-stale-deferred");
+        let gate1 = dir.join("finish-s1");
+        let gate2 = dir.join("finish-s2");
         let heard_path = dir.join("heard");
-        let results_path = dir.join("results");
         struct TouchOnDrop(PathBuf);
         impl Drop for TouchOnDrop { fn drop(&mut self) { let _ = std::fs::write(&self.0, b"unwind"); } }
-        let _release_on_unwind = TouchOnDrop(release_cancel.clone());
-        let account = "test-acp-handover-reconcile-once";
-        let key = format!("claude:{account}:s-once");
-        super::super::remember_in(&hosted_path, super::super::Remembered::new(Harness::Claude, account.into(), "s-once".into(), "/w".into())).unwrap();
+        let _gates = (TouchOnDrop(gate1.clone()), TouchOnDrop(gate2.clone()));
+        let account = "test-acp-stale-deferred";
+        let key1 = format!("claude:{account}:s1");
+        let key2 = format!("claude:{account}:s2");
         let script = format!(
             r#"
-cancel_seen="{cancel_seen}"
-release_cancel="{release_cancel}"
+gate1="{gate1}"
+gate2="{gate2}"
 heard="{heard}"
-results="{results}"
-stuck_id=""
-first=1
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$heard"
   id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
   case "$line" in
-    *'"method":"session/prompt"'*)
-      if [ "$first" = "1" ]; then
-        first=0
-        stuck_id="$id"
-      else
-        printf '%s:end_turn\n' "$id" >> "$results"
-        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$id"
-      fi
+    *'"method":"session/prompt"'*'"s1"'*)
+      p1="$id"
+      (
+        while [ ! -f "$gate1" ]; do sleep 0.02; done
+        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$p1"
+      ) &
       ;;
-    *'"method":"session/cancel"'*)
-      : > "$cancel_seen"
-      if [ -n "$stuck_id" ]; then
-        sid="$stuck_id"
-        stuck_id=""
-        (
-          while [ ! -f "$release_cancel" ]; do sleep 0.02; done
-          printf '%s:cancelled\n' "$sid" >> "$results"
-          printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"cancelled"}}}}\n' "$sid"
-        ) &
-      fi
+    *'"method":"session/prompt"'*'"s2"'*)
+      p2="$id"
+      (
+        while [ ! -f "$gate2" ]; do sleep 0.02; done
+        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$p2"
+      ) &
       ;;
   esac
 done
 "#,
-            cancel_seen = cancel_seen.display(),
-            release_cancel = release_cancel.display(),
-            heard = heard_path.display(),
-            results = results_path.display()
+            gate1 = gate1.display(),
+            gate2 = gate2.display(),
+            heard = heard_path.display()
         );
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", &script]);
-        let log = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
-        let ag = super::super::connect_as(account, Some((Harness::Claude, home_dir.clone())), Some(package_stamp()), cmd, log).unwrap();
+        let ag = fake_adapter(account, &script);
         let pid = ag.client.pid();
-        *ag.caps.lock().unwrap() = super::super::init_caps(&json!({ "agentInfo": { "name": "@agentclientprotocol/claude-agent-acp", "version": "0.81.2" } }), true);
-        state().agents.insert(account.to_string(), ag.clone());
-        let turn = {
+        let turn1 = {
             let mut st = state();
-            let mut h = Hosted { account: account.into(), id: "s-once".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() };
-            let turn = super::super::begin(&mut h);
-            h.queue.push(HeldPrompt { id: "q1".into(), text: "Follow-up after cancel".into(), at: 1, author: None });
-            st.sessions.insert(key.clone(), h);
-            turn
+            let mut h1 = Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() };
+            let t = super::super::begin(&mut h1);
+            st.sessions.insert(key1.clone(), h1);
+            st.sessions.insert(key2.clone(), Hosted { account: account.into(), id: "s2".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() });
+            t
         };
-        super::super::run_turn(ag.clone(), key.clone(), "Stuck prompt".into(), turn);
-        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| h.running && h.prompt_id.is_some() && h.prompt_sent_at.is_some())));
-        let sent_at = state().sessions[&key].prompt_sent_at.unwrap();
-        let ended_at = sent_at + 10_000;
-        let sessions_dir = home_dir.join("sessions");
-        std::fs::create_dir_all(&sessions_dir).unwrap();
-        std::fs::write(
-            sessions_dir.join(format!("{pid}.json")),
-            format!(r#"{{"pid":{pid},"sessionId":"s-once","cwd":"/w","status":"idle","entrypoint":"sdk-ts","statusUpdatedAt":{ended_at}}}"#),
-        )
-        .unwrap();
-        let idle_sess = || crate::model::Session {
-            harness: Harness::Claude,
-            account: account.into(),
-            id: "s-once".into(),
-            live: true,
-            status: crate::model::Status::Unread,
-            turn_open: false,
-            status_since: Some(ended_at),
-            last_activity: ended_at,
-            ..crate::fixtures::session(&key)
-        };
-        let now = ended_at + super::super::HARNESS_IDLE_GRACE_MS + 1_000;
-        // First server sends `session/cancel`, then hands over before the adapter settles prompt #1.
-        let mut s1 = idle_sess();
-        super::super::overlay_with(&mut s1, 0, now, super::super::HARNESS_IDLE_GRACE_MS);
-        assert!(wait_until(Duration::from_secs(5), || cancel_seen.exists()), "first server did not send cancel");
-        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| h.cancelling == 0 && h.reconciling.is_some_and(|r| r.sent))));
+        super::super::run_turn(ag.clone(), key1.clone(), "turn on s1".into(), turn1);
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key1).is_some_and(|h| h.running && h.prompt_id.is_some())));
 
-        let handed = hand_over_matching(|a| a == account);
-        assert_eq!(handed.len(), 1);
-        assert!(handed[0].sessions[0].reconciled.is_some(), "handover must serialize sent reconcile claim");
-        let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
-        let json_bytes = serde_json::to_vec(&handed).unwrap();
-        let mut restored: Vec<Handed> = serde_json::from_slice(&json_bytes).unwrap();
-        restored[0].stdin_fd = stdin_fd;
-        restored[0].stdout_fd = stdout_fd;
-        restored[0].sessions[0].remembered_file = Some(hosted_path.clone());
-        state().sessions.remove(&key);
+        // Handover #1 with a stale package stamp while s1 is mid-turn: must be taken over, not cut.
+        let mut handed1 = hand_over_matching(|a| a == account);
+        assert_eq!(handed1.len(), 1);
+        handed1[0].packages = Some("old-package@0.81.2".into());
+        state().sessions.remove(&key1);
+        state().sessions.remove(&key2);
         drop(ag);
 
-        assert_eq!(take_over(restored), 1);
-        assert!(state().sessions[&key].reconciling.is_some_and(|r| r.sent), "take_over must restore sent reconcile claim");
+        assert_eq!(take_over(handed1), 1);
+        assert!(crate::procs::pid_alive(pid), "stale adapter with active turn must stay alive");
+        assert_eq!(state().agents[account].packages.as_deref(), Some("old-package@0.81.2"));
+        assert!(state().sessions[&key1].running && state().sessions[&key1].cut_off.is_none());
 
-        // Another scan past the grace window on the new server must NOT send a second `session/cancel`.
-        let mut s2 = idle_sess();
-        super::super::overlay_with(&mut s2, 0, now + 60_000, super::super::HARNESS_IDLE_GRACE_MS);
-        assert_eq!(state().sessions[&key].cancelling, 0);
+        // A second handover while still waiting preserves the stale stamp too.
+        let handed2 = hand_over_matching(|a| a == account);
+        assert_eq!(handed2.len(), 1);
+        assert_eq!(handed2[0].packages.as_deref(), Some("old-package@0.81.2"));
+        state().sessions.remove(&key1);
+        state().sessions.remove(&key2);
+        assert_eq!(take_over(handed2), 1);
+        assert_eq!(state().agents[account].packages.as_deref(), Some("old-package@0.81.2"));
 
-        // Release prompt #1's cancel response -> queued follow-up runs and finishes with `end_turn`.
-        std::fs::write(&release_cancel, b"go").unwrap();
-        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| !h.running && h.queue.is_empty())));
-        assert_eq!(state().sessions[&key].error, None);
-        let heard_lines: Vec<String> = std::fs::read_to_string(&heard_path).unwrap_or_default().lines().map(String::from).collect();
-        let cancels: Vec<_> = heard_lines.iter().filter(|l| l.contains(r#""method":"session/cancel""#)).collect();
-        assert_eq!(cancels.len(), 1, "must send exactly one session/cancel across handover: {cancels:?}");
-        let results: Vec<String> = std::fs::read_to_string(&results_path).unwrap_or_default().lines().map(String::from).collect();
-        assert_eq!(results.len(), 2, "expected cancelled + end_turn results: {results:?}");
-        assert!(results[0].ends_with(":cancelled"), "{results:?}");
-        assert!(results[1].ends_with(":end_turn"), "{results:?}");
+        // A prompt sent to s2 meanwhile goes to the old adapter without cutting s1.
+        let a: crate::config::AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        assert_eq!(super::super::send(&a, &key2, "turn on s2", None).unwrap().message, "Sent.");
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key2).is_some_and(|h| h.running && h.prompt_id.is_some())));
 
-        state().sessions.remove(&key);
-        let ag = state().agents.remove(account);
-        drop(ag);
-        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        // Finish s1: s2 is still mid-turn, so the old adapter must stay alive.
+        std::fs::write(&gate1, b"go").unwrap();
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key1).is_some_and(|h| !h.running)));
+        assert!(state().agents.contains_key(account), "old adapter must stay while s2 is mid-turn");
+        assert!(crate::procs::pid_alive(pid));
+
+        // Finish s2: every session on the account is now idle -> stale adapter is retired and reaped,
+        // sessions are marked unloaded so the next prompt picks them up in the new package, and nothing is cut.
+        std::fs::write(&gate2, b"go").unwrap();
+        assert!(wait_until(Duration::from_secs(5), || !state().agents.contains_key(account)), "stale adapter must retire once all sessions are idle");
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)), "retired stale adapter must exit");
+        {
+            let st = state();
+            for k in [&key1, &key2] {
+                let h = &st.sessions[k];
+                assert!(!h.running && !h.loaded && !h.held);
+                assert_eq!((h.cut_off, h.error.as_deref()), (None, None));
+            }
+        }
+        let sent = std::fs::read_to_string(&heard_path).unwrap_or_default();
+        assert_eq!(sent.lines().filter(|l| l.contains(r#""method":"session/prompt""#)).count(), 2, "{sent}");
+
+        state().sessions.remove(&key1);
+        state().sessions.remove(&key2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stale adapter with an out-of-turn pending permission request or form stays alive until
+    /// that request is answered (or withdrawn), and retires cleanly once answered.
+    #[test]
+    fn stale_package_stamp_waits_for_pending_permission_before_retiring() {
+        if crate::os::is_windows() {
+            return;
+        }
+        super::super::init(|_| {});
+        let account = "test-acp-stale-perm";
+        let key = format!("claude:{account}:s-perm");
+        let ag = fake_adapter(account, "cat >/dev/null");
+        let pid = ag.client.pid();
+        let perm = Permission {
+            rpc: json!(55),
+            tool_call: "call-55".into(),
+            label: "Run ls".into(),
+            input: None,
+            options: vec![super::super::Offered { id: "allow".into(), kind: "allow_once".into(), name: "Allow".into() }],
+            plan: false,
+            answering: false,
+            asked_at: 1_000,
+            form: None,
+        };
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-perm".into(), cwd: "/w".into(), loaded: true, held: true, running: false, permissions: vec![perm], ..Default::default() },
+        );
+
+        let mut handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        handed[0].packages = Some("old-package@0.81.2".into());
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(handed), 1);
+        assert!(state().agents.contains_key(account), "stale adapter must wait for pending permission");
+        assert!(crate::procs::pid_alive(pid));
+
+        // Answer the permission -> account is now idle -> stale adapter retires cleanly.
+        super::super::answer(&key, "call-55", crate::harness::Answer::Allow).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || !state().agents.contains_key(account)));
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(!h.loaded && !h.held && h.permissions.is_empty());
+            assert_eq!((h.cut_off, h.error.as_deref()), (None, None));
+        }
+
+        state().sessions.remove(&key);
     }
 
     /// Handover serializes `queue` as bare strings for rollback to pre-#331 builds while accepting
@@ -1233,10 +1107,7 @@ done
             held: true,
             running: true,
             prompt_id: Some(1),
-            prompt_sent_at: Some(1000),
-            reconciled: None,
             since: 1000,
-            last_update_at: 1000,
             note_seq: 1000,
             permissions: Vec::new(),
             queue: vec![q.clone()],

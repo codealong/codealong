@@ -427,7 +427,7 @@ impl Engine {
         // sessions in terminals to (cycle.rs), the permission requests Claude Code's hook holds
         // here, and the commands agents ask to run in your terminal (terminal.rs).
         for s in &mut out {
-            crate::acp::overlay_at(s, self.seen.seen_at(&s.key), now);
+            crate::acp::overlay(s, self.seen.seen_at(&s.key));
             crate::cycle::overlay(s);
             crate::claude::asks::overlay(s);
             crate::terminal::overlay(s);

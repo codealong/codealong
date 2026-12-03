@@ -8,8 +8,8 @@ paths:
 # Agent Client Protocol
 
 What the Agent Client Protocol (schema v1) and its adapters take and do, for the sessions
-Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; the adapters were checked
-on 2026-09-27. Paths are under `src-tauri/src/`.
+Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially checked on
+2026-09-27, with `claude-agent-acp` 0.114.0 re-checked on 2026-12-02. Paths are under `src-tauri/src/`.
 
 - The protocol as Codealong speaks it: `initialize` (no `fs` or `terminal` offered),
   `session/new`, `session/prompt` and its `stopReason`, `session/cancel`, `session/resume` or
@@ -19,35 +19,43 @@ on 2026-09-27. Paths are under `src-tauri/src/`.
   `start`, `adopt`, `fork`, `load`, `run_turn`, `cancel`, `on_update`, `on_permission`, `answer`). Other
   updates it passes over include `usage_update` and `session_info_update`. ACP has no word for
   where a fork ends; both adapters take JetBrains AIR's `_meta` for it (`acp.rs` `fork_point`).
-- `@agentclientprotocol/claude-agent-acp` 0.81.2 (the Claude Agent SDK and its own `claude`),
-  run with the account's folder as `CLAUDE_CONFIG_DIR`, but none for `~/.claude`, whose sign-in
-  a named folder's keychain item doesn't hold (`claude/mod.rs` `usual_folder`, `acp_launch`;
-  named, every turn ended "Not logged in"): sign-in, settings (its mode
-  starts at the account's `defaultMode`, e.g. bypassPermissions) and skills are the account's.
-  The ACP session id is the Claude session id, and the transcript is the usual
-  `projects/<cwd>/<id>.jsonl`. Its `entrypoint` was `sdk-cli` in early runs; on 2026-10-13 a
-  0.81.2 session's transcript and its claude's (2.1.280) `sessions/<pid>.json` both said
-  `sdk-ts`, `kind: interactive`. acp.rs (`overlay`) marks it hosted, and never headless. Modes `default` (asks),
-  `acceptEdits`, `plan`, `auto`, `bypassPermissions`; its `model` option takes `opus`,
-  `sonnet`, `haiku`, `opus[1m]`… A denied call doesn't end the turn: the agent carries on and
-  says so. A session its command line started (an `sdk-cli` one from `claude -p` among them)
-  is taken on by its ID with `session/resume`, its conversation and all, and its model set after
-  (`acp.rs` `adopt`, `acp_takes_on_a_session`; checked 2026-10-06): the transcript gets a
-  `/model` line for the settings' model as it's resumed and another for the one asked for.
+- `@agentclientprotocol/claude-agent-acp` 0.114.0 (`@anthropic-ai/claude-agent-sdk` 0.3.333,
+  bundling native `claude` 2.1.333 via its platform optional dependency; `dist/serve.js` routes
+  `protocolVersion: 1` to `dist/v1/acp-agent.js`), run with the account's folder as
+  `CLAUDE_CONFIG_DIR`, but none for `~/.claude`, whose sign-in a named folder's keychain item
+  doesn't hold (`claude/mod.rs` `usual_folder`, `acp_launch`; named, every turn ended "Not logged
+  in"): sign-in, settings and skills are the account's. The ACP session id is the Claude session
+  id, and the transcript is the usual `projects/<cwd>/<id>.jsonl`. Its `entrypoint` was `sdk-cli`
+  in early runs; from 0.81.2 (`claude` 2.1.280, 2026-10-13) through 0.114.0 (`claude` 2.1.333,
+  2026-12-02) the SDK sets `CLAUDE_CODE_ENTRYPOINT=sdk-ts`, `kind: interactive`. acp.rs (`overlay`)
+  marks it hosted, and never headless. Modes `default` (asks), `acceptEdits`, `plan`, `auto` (when
+  not disabled by settings), `bypassPermissions`; its `model` option takes `opus`, `sonnet`,
+  `haiku`, `opus[1m]`… A denied call doesn't end the turn: the agent carries on and says so. A
+  session its command line started (an `sdk-cli` one from `claude -p` among them) is taken on by
+  its ID with `session/resume`, its conversation and all, and its model set after (`acp.rs`
+  `adopt`, `acp_takes_on_a_session`; checked 2026-10-06): the transcript gets a `/model` line for
+  the settings' model as it's resumed and another for the one asked for. In 0.114.0
+  `session/resume` and `session/load` also read the transcript tail (`dist/resumed-session.js`
+  `readResumedTail`) to restore the last user record's permission mode as well as the model.
 - Form elicitation (`elicitation/create`, `mode: "form"`, answered `{action: "accept", content}`,
   `decline` or `cancel`) is how the adapters ask their harness's own questions, and only of a
   client that says in `initialize` it takes them (`clientCapabilities.elicitation.form: {}`),
-  which Codealong does: claude-agent-acp 0.81.2 otherwise puts `AskUserQuestion` in
-  `disallowedTools` (`dist/acp-agent.js` `handleAskUserQuestion`; the 0.112.0 of 2026-11-24 still
-  does), codex-acp 1.13.1 answers Codex's `request_user_input` with no answers
-  (`handleUserInput`), and `agy acp` completes `ask_question` without asking. Each also passes on
+  which Codealong does: claude-agent-acp 0.114.0 still puts `AskUserQuestion` in `disallowedTools`
+  otherwise (`dist/v1/acp-agent.js` `handleAskUserQuestion`, `dist/elicitation.js`; checked
+  2026-12-02), codex-acp 1.13.1 answers Codex's `request_user_input` with no answers
+  (`handleUserInput`), and `agy acp` completes `ask_question` without asking. In 0.114.0
+  `askUserQuestionsToCreateRequest` omits `_meta._askUserQuestionCustomAnswer` for non-AIR
+  clients while keeping the `question_<n>` / `question_<n>_custom` field keys (`acp/forms.rs`
+  recognizes both); `applyAskElicitationResponse` also marks skipped/dismissed answers in
+  `annotations[q].unanswered` when the CLI advertises `ask_user_question_unanswered_v1`, and
+  `isConfirmQuestion` bridges Claude Code's `confirm_<uuid>` confirmations. Each also passes on
   an MCP server's form (codex-acp keeps a form with no fields, an MCP tool's approval, as a
   `session/request_permission`), and claude-agent-acp the consent to retry a refused prompt on its
-  fallback model. Decline lets every one's agent go on, told you skipped (claude-agent-acp answers
-  `AskUserQuestion` with no answers; cancel aborts the call). What each writes in a form, and how
-  Codealong shows one as questions and answers it: `acp/forms.rs`. A form waits as a permission
-  request does (`Permission::form`), so a Stop or `$/cancel_request` cancels it. `url` mode (a link
-  to open) isn't offered, and one that comes anyway is cancelled.
+  fallback model (`answerUserDialog`). Decline lets every one's agent go on, told you skipped
+  (claude-agent-acp answers `AskUserQuestion` with no answers; cancel aborts the call). What each
+  writes in a form, and how Codealong shows one as questions and answers it: `acp/forms.rs`. A
+  form waits as a permission request does (`Permission::form`), so a Stop or `$/cancel_request`
+  cancels it. `url` mode (a link to open) isn't offered, and one that comes anyway is cancelled.
 - claude-agent-acp's `claude` is the adapter's child, started with `--permission-mode <mode>`
   and `--setting-sources=user,project,local`, so it runs the account's hooks, the Codealong
   plugin's `PermissionRequest` hook among them; its `sessions/<pid>.json` (2.1.280) lets that
@@ -65,9 +73,10 @@ on 2026-09-27. Paths are under `src-tauri/src/`.
   `$/cancel_request {requestId}` notification and still waits for its answer (`on_withdrawn`).
 - A turn the agent takes by itself once a prompt's turn has ended (a background command's or
   `Monitor`'s `<task-notification>`, another session's message: the origins in claude-agent-acp
-  0.81.2's `AUTONOMOUS_RESULT_ORIGINS`) comes with no `session/prompt` to answer, but the adapter
-  goes on streaming it as out-of-turn `session/update`s, and asks its permissions out of turn
-  too. Its `claude`'s (2.1.280) `sessions/<pid>.json` says `busy` from the turn's start
+  0.114.0's `dist/result-end.js` `AUTONOMOUS_RESULT_ORIGINS`: `task-notification`, `peer`,
+  `coordinator`, `observer`, `observer-activity`) comes with no `session/prompt` to answer, but
+  the adapter goes on streaming it as out-of-turn `session/update`s, and asks its permissions out
+  of turn too. Its `claude`'s `sessions/<pid>.json` says `busy` from the turn's start
   (`statusUpdatedAt` then) to `idle` at its end, so the board takes the records' word for a turn
   that began, or wrote something, after Codealong's last ended (`acp.rs` `overlay`: a
   notification that comes as a prompt's turn ends may follow it without an `idle` between, by the
@@ -80,44 +89,44 @@ on 2026-09-27. Paths are under `src-tauri/src/`.
   leaves a session waiting on one waiting. The adapter publishes background tasks
   (`dist/async-tasks.js`) only to a client that says it takes AIR's async tasks, which Codealong
   doesn't yet.
-  In claude-agent-acp 0.81.2, a `session/prompt` sent while such an autonomous turn is already
-  running is folded by `claude` into that turn as a `queued_command` attachment; when the turn
-  ends, its `result` still carries the autonomous origin (`AUTONOMOUS_RESULT_ORIGINS`), so the
-  adapter skips settling the pending prompt and increments `owedTrailingIdles`, absorbing the
-  trailing `idle` as well and leaving `session/prompt` unanswered indefinitely (fixed upstream in
-  later adapter releases such as 0.114.0 via `answersPendingPrompt`). Scoped to that managed
-  package (`FOLDED_PROMPT_PACKAGE`), Codealong recovers an orphaned `session/prompt` once the
-  adapter-owned Claude process reports an explicit `"idle"` transition after the prompt was
-  written and stays quiet past `HARNESS_IDLE_GRACE_MS` (`Adapter::acp_turn_ended`, `acp.rs`
-  `settle_ended_turn`, serialized via `rpc::Link::notify_if` and waiting for adapter settlement),
-  through a server hand-over too.
+  In claude-agent-acp 0.114.0 (checked 2026-12-02), a `session/prompt` sent while an autonomous
+  turn is running and folded by `claude` into that turn is matched by `answersPendingPrompt`
+  (`dist/v1/acp-agent.js`, checking `user_message_uuids` / `user_message_uuid`), so the turn's
+  result takes the user lane and settles the pending `session/prompt` instead of hanging as 0.81.2
+  did. On `session/cancel`, `cancelTurns` tracks `cancelledThrough` so prompts sent after a cancel
+  aren't cancelled by it, and arms a 30 s `forceCancelTimer` (`DEFAULT_FORCE_CANCEL_GRACE_MS`)
+  that forces `stopReason: "cancelled"` if a wedged SDK query doesn't yield to `interrupt()`.
 - claude-agent-acp's modes are its config option `mode` (category `mode`), each `{value, name,
   description}` (`dist/session-mode.js` `buildAvailableModes`: default "Manual", acceptEdits,
-  plan, auto, and bypassPermissions when bypass is allowed, as Codealong's launch allows it). A
-  session starts at `permissions.defaultMode` from the account's settings, else `default`, so
-  without that setting it asks, even where Claude Code's terminal starts in auto
-  (`hasSeenAutoDefaultNotice` in `~/.claude.json`, 2026-10-14). `session/set_config_option`
-  with `configId: "mode"` switches it at once, mid-turn too (`query.setPermissionMode`), and the
-  agent says of switches it makes itself (a plan approved "and use auto mode", a model that
-  doesn't take auto) with `current_mode_update {currentModeId}` and `config_option_update
+  plan, auto when `allowAuto` is true, and bypassPermissions when bypass is allowed, as
+  Codealong's launch allows it). In 0.114.0 (2026-12-02), a new session starts at
+  `permissions.defaultMode` from the account's settings, else `auto` when offered and `default`
+  otherwise (`resolveInitialPermissionMode`, matching interactive Claude Code, silently falling
+  back to `default` if the model doesn't take auto), and a resumed/loaded session continues in
+  the mode of the transcript's last user record (`readResumedTail`). `session/set_config_option`
+  with `configId: "mode"` switches it at once, mid-turn too (`query.setPermissionMode`, whose
+  answer on 2.1.332+ reports the mode in effect), and the agent says of switches it makes itself
+  (a plan approved "and use auto mode", a model that doesn't take auto, or a `status`/`init`
+  frame via `modeReported`) with `current_mode_update {currentModeId}` and `config_option_update
   {configOptions}`, which also comes before its answer to a `set_config_option`: `acp/options.rs`
   (`switch_mode`, `modes_offered`) and `acp.rs` (`on_update`).
 - A plan to approve is a `session/request_permission` whose `toolCall.kind` is `switch_mode`,
-  the plan in `rawInput.plan` (`acp.rs` `is_plan`). claude-agent-acp 0.81.2 asks so for
-  `ExitPlanMode` (`toolCall.name` too, title "Approve Plan", `_meta.permission.title` "Ready to
-  code?"), with these options (`dist/permissions/options/tools.js`
-  `buildExitPlanModePermissionOptions`, sorted allow_once, allow_always, reject):
-  `exit-plan-default` "Yes, manually approve edits" (allow_once, the mode then `default`); with
-  a plan, `exit-plan-clear-auto` / `-bypass` / `-accept-edits` "Yes, clear context (12% used)
-  and use auto mode" (allow_always: the call is denied with `interrupt`, and the same ACP turn
-  goes on in a fresh query on "Implement the following plan:" and the plan, the conversation
-  gone); `exit-plan-auto` "Yes, and use auto mode" and `exit-plan-bypass` "Yes, and bypass
-  permissions" for the modes the session offers, bypass first when it bypassed before it
-  planned (`prePlanMode`), else `exit-plan-accept-edits` "Yes, auto-accept edits"; `reject` "No,
-  keep planning" (reject_once: a deny with `interrupt`, the turn ending as cancelled).
-  `dist/permissions/effects.js` says what each does. codex-acp 1.13.1 asks "Implement this
-  plan?" with `implement_plan` (allow_once) and `revise_plan` (reject_once). Which option each
-  of Codealong's answers gives: `acp.rs` (`pick`, `clears_context`).
+  the plan in `rawInput.plan` (`acp.rs` `is_plan`). claude-agent-acp 0.114.0 (2026-12-02) asks so
+  for `ExitPlanMode` (`toolCall.name` too, title "Approve Plan"; `_meta.jetbrains.air.permission`
+  is AIR-only), with these options (`dist/permissions/options/tools.js`
+  `buildExitPlanModePermissionOptions`):
+  `exit-plan-clear-auto` / `-bypass` / `-accept-edits` "Yes, clear context (12% used) and use
+  auto mode" (allow_always: only offered when `showClearContextOnPlanAccept` is true in settings;
+  the call is denied with `interrupt`, and the same ACP turn goes on in a fresh query on
+  "Implement the following plan:" and the plan, the conversation gone); `exit-plan-auto` "Yes,
+  and use auto mode" and `exit-plan-bypass` "Yes, and bypass permissions" for the modes the
+  session offers, bypass first when it bypassed before it planned (`prePlanMode`), else
+  `exit-plan-accept-edits` "Yes, auto-accept edits"; `exit-plan-default` "Yes, manually approve
+  edits" (allow_once, the mode then `default`); `reject` "No, keep planning" (reject_once: a deny
+  with `interrupt`, the turn ending as cancelled). `dist/permissions/effects.js` says what each
+  does. codex-acp 1.13.1 asks "Implement this plan?" with `implement_plan` (allow_once) and
+  `revise_plan` (reject_once). Which option each of Codealong's answers gives: `acp.rs` (`pick`,
+  `clears_context`).
 - `@agentclientprotocol/codex-acp` 1.13.1 runs `codex app-server` from the `@openai/codex` it
   depends on, with `CODEX_HOME` (`codex/mod.rs`, `acp_command`). It asks for 0.156.1, which
   OpenAI's server doesn't offer GPT-6.2-Astra or -Sol to ("not supported when using Codex with a
@@ -162,8 +171,12 @@ on 2026-09-27. Paths are under `src-tauri/src/`.
   `.claude/rules/antigravity.md`.
 - The adapter processes, one per account and children of Codealong's server (serve.rs), their stderr logs and
   `hosted.json`: `acp.rs` (header, `agent`, `log_path`, `remembered_path`). An adapter goes by
-  what `initialize` told it Codealong takes for as long as it runs, so a server hand-over lets
-  one told otherwise go, and it restarts (`acp/handover.rs` `take_over`, `client_capabilities`).
+  what `initialize` told it Codealong takes and the managed package version it was launched on
+  for as long as it runs. On a server hand-over whose package stamp or `client_capabilities`
+  differ, an idle adapter restarts at once; one with any open turn, pending permission/form, or
+  queued work is kept until every hosted session on that account is idle, preserving its original
+  stamp/capabilities across further hand-overs too, and then retired cleanly so the next use
+  starts the updated package (`acp/handover.rs` `take_over`, `acp.rs` `retire_if_stale`).
 - When the app quits, each adapter's input closes and codex-acp 1.13.1 interrupts the turns it
   runs: the rollout ends the turn with `turn_aborted`, `reason: "interrupted"`, as a Stop does, and
   its log has `write_stdin failed: Unknown process id …` for the commands it was running and

@@ -452,16 +452,18 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
     if let Some(w) = write.as_ref() {
         if let Err(e) = commit_turn_start(&sync, key, w, began) {
             if must_succeed {
-                let deferred_close = {
+                let (deferred_close, account) = {
                     let mut st = state();
                     if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+                        let account = h.account.clone();
                         h.error = Some(format!("Couldn't save queue state before sending: {e:#}"));
                         let _ = return_on_error(h);
-                        (h.running, h.turn, h.prompt_id, h.prompt_sent_at, h.reconciling, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, None, None, now_ms());
+                        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, now_ms());
                         let should_close = std::mem::take(&mut h.close_after_turn);
-                        if should_close { release::claim_close(&mut st, key) } else { None }
+                        let close = if should_close { release::claim_close(&mut st, key) } else { None };
+                        (close, Some(account))
                     } else {
-                        None
+                        (None, None)
                     }
                 };
                 drop(sync);
@@ -470,6 +472,8 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
                     if let Err(ce) = release::finish_close(&ag, key, &id) {
                         eprintln!("codealong: couldn't close {key} after failed queue commit: {ce:#}");
                     }
+                } else if let Some(account) = account {
+                    super::retire_if_stale(&account);
                 }
                 return Err(e);
             }
@@ -480,18 +484,16 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
     Ok(())
 }
 
-/// Commits the successful `session/prompt` pipe write: records `prompt_id`/`prompt_sent_at` when
-/// `turn` is still current, clears `starting_prompt` owned by `turn`, releases any
-/// `deferred_returned` prompts into `Hosted::returned`, and removes `in_flight` from `hosted.json`.
-pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64, sent_at: i64) {
+/// Commits the successful `session/prompt` pipe write: records `prompt_id` when `turn` is still
+/// current, clears `starting_prompt` owned by `turn`, releases any `deferred_returned` prompts
+/// into `Hosted::returned`, and removes `in_flight` from `hosted.json`.
+pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64) {
     let sync = lock_turn_sync();
     let (cleared, released_deferred) = {
         let mut st = state();
         st.sessions.get_mut(key).map_or((false, false), |h| {
             if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
                 h.prompt_id = Some(req_id);
-                h.prompt_sent_at = Some(sent_at);
-                h.last_update_at = h.last_update_at.max(sent_at);
             }
             if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
                 let mut deferred = h.starting_prompt.take().map(|sp| sp.deferred_returned).unwrap_or_default();
@@ -843,6 +845,10 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
         notify(Change::Board);
         if let Some((text, turn)) = next {
             run_turn(ag, key, text, turn);
+        } else {
+            let account = ag.account.clone();
+            drop(ag);
+            super::retire_if_stale(&account);
         }
     });
 }

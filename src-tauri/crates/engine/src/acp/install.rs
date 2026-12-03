@@ -16,7 +16,7 @@ use crate::util::sh_quote;
 
 /// The adapter packages `codealong install` puts in `<support dir>/acp`, at versions checked
 /// against Codealong.
-pub const PACKAGES: [(&str, &str); 2] = [("@agentclientprotocol/claude-agent-acp", "0.81.2"), ("@agentclientprotocol/codex-acp", "1.13.1")];
+pub const PACKAGES: [(&str, &str); 2] = [("@agentclientprotocol/claude-agent-acp", "0.114.0"), ("@agentclientprotocol/codex-acp", "1.13.1")];
 
 /// Packages the adapters run, at versions Codealong picks over the ones the adapters ask for:
 /// npm's `overrides` in the folder's package.json, so the folder holds one copy of each. codex-acp
@@ -70,19 +70,31 @@ pub(crate) fn package_program(bin: &str, h: Harness) -> std::result::Result<Stri
 
 /// Whether the adapter packages in `dir`, and the ones they run that Codealong overrides, are
 /// the versions Codealong expects.
-fn packages_current(dir: &Path) -> bool {
-    PACKAGES.iter().chain(&OVERRIDES).all(|(name, version)| {
-        std::fs::read(dir.join("node_modules").join(name).join("package.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|v| v.get("version").and_then(Value::as_str).map(|v| v == *version))
-            .unwrap_or(false)
-    })
+pub(super) fn packages_current(dir: &Path) -> bool {
+    PACKAGES.iter().chain(&OVERRIDES).all(|(name, version)| installed_version(dir, name).as_deref() == Some(*version))
+}
+
+fn installed_version(dir: &Path, name: &str) -> Option<String> {
+    std::fs::read(dir.join("node_modules").join(name).join("package.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("version").and_then(Value::as_str).map(String::from))
 }
 
 /// Version stamp of the managed npm adapter packages and overrides expected by this build.
 pub(super) fn package_stamp() -> String {
     PACKAGES.iter().chain(&OVERRIDES).map(|(n, v)| format!("{n}@{v}")).collect::<Vec<_>>().join(",")
+}
+
+/// Version stamp of the managed npm adapter packages and overrides actually installed in `dir`, so
+/// an adapter started when an upgrade couldn't install yet stays marked stale against `package_stamp`.
+pub(super) fn installed_package_stamp(dir: &Path) -> String {
+    PACKAGES
+        .iter()
+        .chain(&OVERRIDES)
+        .map(|(n, _)| format!("{n}@{}", installed_version(dir, n).unwrap_or_else(|| "missing".into())))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Whether `a`'s sessions in Codealong would run on one of the adapter packages, installed or
@@ -223,8 +235,11 @@ mod tests {
         // The adapters at their versions, running the Codex codex-acp asks for.
         put("@openai/codex", "0.156.1");
         assert!(!packages_current(&dir));
+        assert_ne!(installed_package_stamp(&dir), package_stamp());
+        assert!(installed_package_stamp(&dir).contains("@openai/codex@0.156.1"));
         put("@openai/codex", OVERRIDES[0].1);
         assert!(packages_current(&dir));
+        assert_eq!(installed_package_stamp(&dir), package_stamp());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

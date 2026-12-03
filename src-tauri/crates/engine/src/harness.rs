@@ -833,16 +833,6 @@ pub trait Adapter: Sync {
         None
     }
 
-    /// When the hosted adapter's own harness process (under `adapter_pid` in `home`) positively
-    /// reports an idle transition after `prompt_sent_at`, even though its ACP adapter has not
-    /// answered `session/prompt`: returns the process's raw turn-end timestamp (`> prompt_sent_at`).
-    /// Used only by scoped adapter compatibility recovery (e.g. `claude-agent-acp` 0.81.2 folding a
-    /// prompt sent during an autonomous `<task-notification>` turn into that cycle and never
-    /// settling the prompt RPC).
-    fn acp_turn_ended(&self, _session: &Session, _home: &Path, _adapter_pid: u32, _prompt_sent_at: i64) -> Option<i64> {
-        None
-    }
-
     /// Where an account can start a session, the usual place first, or why it can't (start.rs).
     /// `home` is yours: an app runs the account in the harness's default folder.
     fn places(&self, account: &AccountCfg, _home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {

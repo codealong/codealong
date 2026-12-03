@@ -585,21 +585,9 @@ impl Link {
         got.and_then(|a| a)
     }
 
-    /// Whether request `id` is still waiting for an answer from the child.
-    pub fn is_pending(&self, id: u64) -> bool {
-        lock(&self.waiting).as_ref().is_some_and(|w| w.contains_key(&id))
-    }
-
     /// Tells the child something that takes no answer.
     pub fn notify(&self, method: &str, params: Value) -> io::Result<()> {
         self.send(&self.marked(note_line(method, params)))
-    }
-
-    /// Tells the child something that takes no answer, if `wanted()` still says so once no other
-    /// line can go before it (`write_if`). Uses `WRITE_TIMEOUT` so a blocked stdin pipe cannot
-    /// hold the writer mutex indefinitely. Returns whether the notification was written.
-    pub fn notify_if(&self, method: &str, params: Value, wanted: impl FnOnce() -> bool) -> io::Result<bool> {
-        self.write_if(&self.marked(note_line(method, params)), Some(Instant::now() + WRITE_TIMEOUT), wanted)
     }
 
     /// Answers request `id` of the child's.
@@ -936,20 +924,5 @@ mod tests {
         // Dropping the resumed client kills and reaps the child.
         drop(resumed);
         assert!(gone(pid), "resumed client drop must kill and reap the child");
-    }
-
-    #[test]
-    fn is_pending_and_notify_if_serialize_against_in_flight_requests() {
-        let (client, _rx) = child("read one; read two; answer \"$one\"; read three; answer \"$three\"; cat >/dev/null", Wire::JsonRpc2);
-        let (id, answer_rx) = client.start_request_if("session/prompt", json!({}), None, || true).unwrap().unwrap();
-        assert!(client.is_pending(id));
-        // Still pending: notify_if writes once wanted() returns true under the writer lock.
-        assert!(client.notify_if("poke", json!({}), || client.is_pending(id)).unwrap());
-        assert_eq!(client.finish_request(id, answer_rx, Some(Instant::now() + Duration::from_secs(5))).unwrap(), json!({ "method": "session/prompt" }));
-        assert!(!client.is_pending(id));
-        // Once settled, notify_if does not write when wanted() checks is_pending(id).
-        assert!(!client.notify_if("session/cancel", json!({}), || client.is_pending(id)).unwrap());
-        // Next request is unaffected because the stale cancel was never written.
-        assert_eq!(client.request("after", json!({}), SOON).unwrap(), json!({ "method": "after" }));
     }
 }
