@@ -1042,21 +1042,18 @@ pub(in crate::acp) fn recover_timed_out_handoff(
     };
     let (prev_outcome, mut queued, direct, direct_before_ids, steer_id, rec_superseded, prev_cancel_gen, mut rec_deferred, prev_prompt, prev_steer_recovery) = taken;
     let mut claim_superseded = false;
-    if queued.is_none() {
-        let matches_live = match (steer_id.as_deref(), h.steering.as_ref()) {
-            (Some(id), Some(sc)) => sc.msg.id == id,
-            (None, Some(_)) => true,
-            _ => false,
-        };
-        if matches_live {
-            if let Some(sc) = h.steering.take() {
-                claim_superseded = sc.superseded;
-                for d in sc.deferred_returned {
-                    if !rec_deferred.iter().any(|e| e.id == d.id) {
-                        rec_deferred.push(d);
+    if queued.is_none() && direct.is_none() {
+        if let Some(id) = steer_id.as_deref() {
+            if h.steering.as_ref().is_some_and(|sc| sc.msg.id == id) {
+                if let Some(sc) = h.steering.take() {
+                    claim_superseded = sc.superseded;
+                    for d in sc.deferred_returned {
+                        if !rec_deferred.iter().any(|e| e.id == d.id) {
+                            rec_deferred.push(d);
+                        }
                     }
+                    queued = Some((sc.msg, sc.before_ids, sc.after_ids));
                 }
-                queued = Some((sc.msg, sc.before_ids, sc.after_ids));
             }
         }
     }
@@ -1079,16 +1076,19 @@ pub(in crate::acp) fn recover_timed_out_handoff(
     } else if still_ours {
         h.superseded = None;
         recover_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, new_turn, prev_cancel_gen, prev_clean, None);
-        if !prev_clean {
+        if let Some(outcome) = prev_outcome {
             let began = h.since;
             let now = crate::util::now_ms();
-            let prev_res = prev_outcome.unwrap().into_result();
+            let prev_res = outcome.into_result();
             let _ = super::super::finish_turn_fields(h, new_turn, &prev_res, false, Some(began), None, now);
             (h.running, h.turn, h.since) = (false, None, now);
             return Some(began);
         }
     } else {
         recover_superseded_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, prev_cancel_gen, prev_clean, rec);
+        if let (Some(outcome), Some(prev_id)) = (prev_outcome, h.superseded.as_ref().filter(|s| s.prev_turn.is(new_turn)).map(|s| s.prev_prompt_id)) {
+            let _ = notify_superseded(h, new_turn, Some(prev_id), outcome.into_result());
+        }
     }
     None
 }
@@ -1096,9 +1096,9 @@ pub(in crate::acp) fn recover_timed_out_handoff(
 /// Fallback finalization run under `TURN_SYNC` -> `state()` when a prompt-steer replacement
 /// succeeded (`Ok(v)`) on the wire and its waiter stalled past `ROLLBACK_DRAIN_WAIT`: clears the
 /// delivered recovery/claim so a cold restart does not re-offer the delivered draft, marks
-/// `HandoffState::FallbackSettled` so a late waiter is a clean no-op, and when `new_turn` still
-/// owns the running turn, runs `finish_turn_fields` with `Ok(v)` (handling `stopReason` like
-/// `"max_tokens"` / `"refusal"` / `"cancelled"` and returning `Some(began)` for `TurnMark::Done`).
+/// `HandoffState::FallbackSettled` so a late waiter is a clean no-op, runs `finish_turn_fields`
+/// (returning `Some(began)` for `TurnMark::Done`) when `new_turn` still owns the turn, or
+/// forwards `Ok(v)` via `notify_superseded` when a newer steer already superseded `new_turn`.
 pub(in crate::acp) fn settle_timed_out_delivered_handoff(
     h: &mut Hosted,
     new_turn: &Claim,
@@ -1130,6 +1130,9 @@ pub(in crate::acp) fn settle_timed_out_delivered_handoff(
             let _ = super::super::finish_turn_fields(h, new_turn, &Ok(v.clone()), false, Some(began), None, now);
             (h.running, h.turn, h.superseded, h.since) = (false, None, None, now);
             return Some(began);
+        }
+        if let Some(prev_id) = h.superseded.as_ref().filter(|s| s.prev_turn.is(new_turn)).map(|s| s.prev_prompt_id) {
+            let _ = notify_superseded(h, new_turn, Some(prev_id), Ok(v.clone()));
         }
     }
     None
@@ -1590,22 +1593,18 @@ pub(in crate::acp) fn finish_prompt_steer_after_write(
         }
     }
 
-    let (fallback_settled, steer_id, prev_rec) = {
-        let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
-        if rec.state == HandoffState::FallbackSettled {
-            (true, None, None)
-        } else {
-            (false, rec.steer_id.clone(), rec.prev_recovery.take())
-        }
-    };
-    if fallback_settled {
-        drop(_settled_guard);
-        return Ok(PromptSteerResult::Uncertain("Couldn't confirm Send now (server restarted during handoff).".into()));
-    }
     let mut need_persist = had_queued;
     let fallback_under_lock = {
         let mut st = state();
-        if prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).state == HandoffState::FallbackSettled {
+        let (fallback, steer_id, prev_rec) = {
+            let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
+            if rec.state == HandoffState::FallbackSettled {
+                (true, None, None)
+            } else {
+                (false, rec.steer_id.clone(), rec.prev_recovery.take())
+            }
+        };
+        if fallback {
             true
         } else {
             if let Some(h) = st.sessions.get_mut(key) {

@@ -328,6 +328,8 @@ struct HandOverSlot {
     cv: Condvar,
     #[cfg(test)]
     before_accept_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    after_remove_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl HandOverSlot {
@@ -337,6 +339,8 @@ impl HandOverSlot {
             cv: Condvar::new(),
             #[cfg(test)]
             before_accept_hook: Mutex::new(None),
+            #[cfg(test)]
+            after_remove_hook: Mutex::new(None),
         }
     }
 }
@@ -412,36 +416,43 @@ fn spawn_reader(
             }
             enum Accepted {
                 Stopped,
-                Answer(Waiter),
+                Answer(Option<Waiter>, Answer),
                 Event,
             }
-            // Synchronize reply acceptance (`asker`) with `stop_reader`'s `StopRequested` under
-            // `hand_over_slot.state` so an in-progress line that passed the outer loop check
-            // before stalling cannot accept a reply after `StopRequested` is armed.
+            // Synchronize reply acceptance with `stop_reader`'s `StopRequested` under
+            // `hand_over_slot.state`, and publish `on_answer` BEFORE removing `id` from `waiting`
+            // (without holding `waiting` across the callback) so rollback draining can never see a
+            // removed request whose accepted disposition is still `Uncertain`.
             let accepted = {
                 let mut slot = lock(&reader.hand_over_slot.state);
                 if matches!(*slot, HandOverState::StopRequested) {
                     *slot = HandOverState::Committed;
                     reader.hand_over_slot.cv.notify_all();
                     Accepted::Stopped
-                } else {
-                    match reader.asker(&msg) {
-                        Some(waiter) => Accepted::Answer(waiter),
-                        None => Accepted::Event,
-                    }
-                }
-            };
-            match accepted {
-                Accepted::Stopped => return true,
-                Accepted::Answer(waiter) => {
+                } else if let Some((id, on_answer)) = reader.take_answer_hook(&msg) {
                     let ans = match msg.get("error") {
                         Some(e) => Err(Failure::Refused(e.clone())),
                         None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
                     };
-                    if let Some(cb) = waiter.on_answer {
+                    if let Some(cb) = on_answer {
                         cb(&ans);
                     }
-                    let _ = waiter.tx.send(ans);
+                    let waiter = lock(&reader.waiting).as_mut().and_then(|w| w.remove(&id));
+                    Accepted::Answer(waiter, ans)
+                } else {
+                    Accepted::Event
+                }
+            };
+            match accepted {
+                Accepted::Stopped => return true,
+                Accepted::Answer(waiter, ans) => {
+                    #[cfg(test)]
+                    if let Some(hook) = lock(&reader.hand_over_slot.after_remove_hook).take() {
+                        hook();
+                    }
+                    if let Some(waiter) = waiter {
+                        let _ = waiter.tx.send(ans);
+                    }
                 }
                 Accepted::Event => on(&reader, Heard::Line(&msg)),
             }
@@ -1135,14 +1146,16 @@ impl Link {
         line
     }
 
-    /// Who waits for `msg`, when it's the answer to a request made here: it has no method, and
-    /// its id is one that's waiting.
-    fn asker(&self, msg: &Value) -> Option<Waiter> {
+    /// Matches `msg` as the answer to a waiting request (no `method`, matching `id`) and takes
+    /// its `on_answer` callback while keeping `id` in `waiting` until the callback has published
+    /// the answer's disposition.
+    fn take_answer_hook(&self, msg: &Value) -> Option<(u64, Option<AnswerHook>)> {
         if msg.get("method").and_then(Value::as_str).is_some() {
             return None;
         }
         let id = msg.get("id").and_then(Value::as_u64)?;
-        lock(&self.waiting).as_mut()?.remove(&id)
+        let hook = lock(&self.waiting).as_mut()?.get_mut(&id)?.on_answer.take();
+        Some((id, hook))
     }
 
     fn forget(&self, id: u64) {
@@ -1886,6 +1899,53 @@ mod tests {
         assert!(client.stop_reader(Duration::from_secs(5)), "reader must commit stop immediately upon resuming");
         assert!(!hook_fired.load(Ordering::SeqCst), "in-progress reply must never be accepted after StopRequested was armed");
         assert!(rx.try_recv().is_err(), "stopped reader must not deliver stalled reply to waiter");
+        client.end_gracefully(Duration::from_millis(200));
+    }
+
+    #[test]
+    fn accepted_answer_publishes_hook_before_request_leaves_pending_ids() {
+        let (parked_tx, parked_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let script = r#"read req; id=${req#*\"id\":}; id=${id%%,*}; printf '{"id":%s,"error":{"code":-32603,"message":"refused"}}\n' "$id"; cat >/dev/null"#;
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", script]);
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::Bare, |_, _| {}).unwrap();
+
+        // Park the reader IMMEDIATELY after `id` is removed from `waiting` and before `tx.send`.
+        *lock(&client.hand_over_slot.after_remove_hook) = Some(Box::new(move || {
+            let _ = parked_tx.send(());
+            let _ = release_rx.recv();
+        }));
+
+        let observed_refused = Arc::new(AtomicBool::new(false));
+        let observed_refused_c = observed_refused.clone();
+        let (req_id, rx) = client
+            .try_start_request_if_watched(
+                "_session/steering",
+                json!({}),
+                Some(Instant::now() + Duration::from_secs(5)),
+                Box::new(move |ans| {
+                    if matches!(ans, Err(Failure::Refused(_))) {
+                        observed_refused_c.store(true, Ordering::SeqCst);
+                    }
+                }),
+                || true,
+            )
+            .unwrap()
+            .unwrap();
+
+        parked_rx.recv_timeout(Duration::from_secs(5)).expect("reader parked right after waiting.remove");
+        // Even while the reader is parked after removing `req_id` from `waiting` (so `stop_reader`
+        // times out and `pending_ids()` no longer contains `req_id`), the refusal disposition MUST
+        // already be published via `on_answer` so rollback fallback never sees `Uncertain`.
+        assert!(!client.pending_ids().contains(&req_id));
+        assert!(!client.stop_reader(Duration::from_millis(30)));
+        assert!(observed_refused.load(Ordering::SeqCst), "on_answer must have published Refused before req_id left pending_ids");
+        assert!(rx.try_recv().is_err(), "waiter hasn't been woken yet while reader is parked");
+
+        let _ = release_tx.send(());
+        assert!(client.stop_reader(Duration::from_secs(5)));
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Err(Failure::Refused(_)))));
         client.end_gracefully(Duration::from_millis(200));
     }
 }
