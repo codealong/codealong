@@ -390,7 +390,7 @@ pub fn end_due(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 }
 
 pub(crate) fn end_due_on(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
-    let (snap_board, snap_archived) = engine.snapshot();
+    let (snap_board, snap_archived) = engine.try_snapshot().map_err(|e| e.to_string())?;
     // Always evaluate against one consistent `(board, archived)` revision pair: if `engine` has
     // published `board`'s revision or a newer one, use that atomic snapshot rather than pairing
     // an older `board` with a newer `snap_archived` (which would drop a session that unarchived
@@ -437,9 +437,13 @@ pub fn spawn(engine: Handle) {
             Ok(w) if w.asked.is_empty() => continue,
             Ok(w) => {
                 drop(w);
-                let (board, archived) = engine.snapshot();
-                if let Err(why) = end_due_with(waiting(), &engine, &board, &archived, now_ms()) {
-                    engine.automation_fault("agentdone", Some(why));
+                match engine.try_snapshot() {
+                    Ok((board, archived)) => {
+                        if let Err(why) = end_due_with(waiting(), &engine, &board, &archived, now_ms()) {
+                            engine.automation_fault("agentdone", Some(why));
+                        }
+                    }
+                    Err(e) => engine.automation_fault("agentdone", Some(e.to_string())),
                 }
             }
             Err(_) => engine.automation_fault("agentdone", Some(POISONED_MSG.to_string())),
@@ -930,5 +934,23 @@ mod tests {
         // archive (which would see the session in neither and drop it).
         end_due_on(&w, &engine, &stale_board, 1_600).unwrap();
         assert!(w.lock().unwrap().asked.contains_key("claude:claude:unarch-race"));
+    }
+
+    #[test]
+    fn end_due_on_retains_waiting_requests_when_published_snapshot_lock_is_poisoned() {
+        let mut s = session("claude:claude:poison-keep", Status::Working);
+        s.live = true;
+        s.status_since = Some(1_000);
+        s.last_activity = 1_000;
+        let b = board(vec![s]);
+        let engine = Handle::for_tests_extracted(b.clone());
+        engine.poison_published_for_tests();
+        assert!(engine.try_snapshot().is_err());
+
+        let w = Mutex::new(Waiting::default());
+        w.lock().unwrap().ask("claude:claude:poison-keep", 1_500, false);
+        let err = end_due_on(&w, &engine, &b, 1_600).unwrap_err();
+        assert!(err.contains("poisoned"), "{err}");
+        assert!(w.lock().unwrap().asked.contains_key("claude:claude:poison-keep"), "poisoned snapshot must not drop waiting entry");
     }
 }

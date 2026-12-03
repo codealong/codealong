@@ -1126,8 +1126,35 @@ fn merge_box(_: &Args, rest: &[String]) -> Done {
 
 fn open(_: &Args, rest: &[String]) -> Done {
     let [lane, target, ..] = rest else { return Err(Stop::Usage) };
-    engine::open_on(&engine::snapshot(false, false), lane, target).map_err(failed)?;
+    let board = engine::snapshot(false, false);
+    open_with_server(&board, lane, target, |req| crate::server::ask(req)).map_err(failed)?;
     Ok(String::new())
+}
+
+fn open_with_server(
+    board: &crate::model::Board,
+    lane: &str,
+    target: &str,
+    mut ask: impl FnMut(&crate::server::Request) -> Option<std::result::Result<serde_json::Value, String>>,
+) -> anyhow::Result<Option<String>> {
+    engine::open_here_with_restore(board, None, lane, target, |account, s| {
+        // Mirror the desktop click (`app_commands.rs:open_and_bring`): unarchive through the
+        // running server when reachable so Codealong-only archives clear on the live board too,
+        // falling back to harness restore + state.json clear when no server answers.
+        let req = crate::server::Request::call("archive_session", serde_json::json!({ "key": s.key, "archived": false }));
+        match ask(&req) {
+            Some(Ok(_)) => Ok(()),
+            Some(Err(e)) => anyhow::bail!("{e}"),
+            None => {
+                crate::harness::adapter(s.harness).archive(account, &s.id, false)?;
+                let mut seen = crate::state::SeenState::load()?;
+                seen.set_archived(&s.key, false, crate::util::now_ms(), false);
+                seen.save()?;
+                crate::dismissed::undone(&s.key);
+                Ok(())
+            }
+        }
+    })
 }
 
 /// Where a click on a web link opens it, said without opening it.
@@ -1385,5 +1412,96 @@ mod tests {
         assert!(wt.exists(), "worktree must remain on disk");
 
         std::fs::write(root.join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn snapshot_open_unarchives_codealong_only_archive_through_server_or_local_state() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-snap-open-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["snapshot::tests::snapshot_open_unarchives_codealong_only_archive_through_server_or_local_state", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        let dir = crate::util::home();
+        assert_eq!(dir, std::path::PathBuf::from(own));
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let work_s = work.to_string_lossy().into_owned();
+
+        let mut cfg = config::Config::default();
+        cfg.accounts.push(config::AccountCfg {
+            name: "claude".into(),
+            harness: "claude".into(),
+            home: dir.join("claude").to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+        crate::os::as_if(crate::os::Os::MacOs, || config::write(&cfg)).unwrap();
+
+        let arch = crate::model::Session {
+            harness: crate::model::Harness::Claude,
+            account: "claude".into(),
+            id: "snap-c1".into(),
+            archived: true,
+            cwd: work_s.clone(),
+            resume_command: Some("claude --resume snap-c1".into()),
+            ..crate::fixtures::session("claude:claude:snap-c1")
+        };
+        let mut board = crate::model::Board { lanes: vec![crate::fixtures::lane(&work_s, vec![arch])], ..crate::model::Board::default() };
+        board.apps.terminal_id = "ghostty".into();
+        board.apps.terminal = "Ghostty".into();
+
+        // 1. When the server is reachable, `--snapshot --open` asks `archive_session { archived: false }`.
+        let mut sent_reqs = Vec::new();
+        let played = crate::launch::stage::play(
+            Default::default(),
+            |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
+            || {
+                crate::os::as_if(crate::os::Os::MacOs, || {
+                    open_with_server(&board, &work_s, "s|claude:claude:snap-c1|resume", |req| {
+                        sent_reqs.push(format!("{req:?}"));
+                        Some(Ok(serde_json::json!({ "at": 1 })))
+                    })
+                })
+            },
+        );
+        assert!(played.got.is_ok(), "{:?}", played.got);
+        assert!(sent_reqs.iter().any(|r| r.contains("archive_session") && r.contains("claude:claude:snap-c1")), "{sent_reqs:?}");
+
+        // 2. When no server answers, it clears Codealong's own `state.json` archive entry locally.
+        crate::os::as_if(crate::os::Os::MacOs, || {
+            let mut seen = crate::state::SeenState::load().unwrap();
+            seen.set_archived("claude:claude:snap-c1", true, 1_000, true);
+            seen.save().unwrap();
+        });
+        let played_offline = crate::launch::stage::play(
+            Default::default(),
+            |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
+            || crate::os::as_if(crate::os::Os::MacOs, || open_with_server(&board, &work_s, "s|claude:claude:snap-c1|resume", |_| None)),
+        );
+        assert!(played_offline.got.is_ok(), "{:?}", played_offline.got);
+        let still_archived = crate::os::as_if(crate::os::Os::MacOs, || {
+            crate::state::SeenState::load().unwrap().archived_at("claude:claude:snap-c1").is_some()
+        });
+        assert!(!still_archived, "offline --snapshot --open must clear Codealong-only archive");
+
+        std::fs::write(dir.join("ran"), "").unwrap();
     }
 }

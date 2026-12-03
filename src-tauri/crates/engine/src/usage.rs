@@ -117,6 +117,7 @@ pub(crate) fn describe_in(a: &AccountCfg, home: &Path) -> AccountInfo {
         home: a.home.clone(),
         command: a.command.clone(),
         start: a.canonical_start(),
+        start_places: harness.and_then(|h| h.places(a, home).ok()),
         acp: a.acp.clone(),
         monthly: a.monthly,
         per_token: a.per_token,
@@ -214,5 +215,22 @@ mod tests {
         assert_eq!(describe_in(&padded, &home).start.as_deref(), Some("terminal"));
         let bogus = AccountCfg { start: Some("nowhere".into()), ..base };
         assert_eq!(describe_in(&bogus, &home).start.as_deref(), Some("nowhere"));
+
+        // Non-macOS default home (e.g. `/home/me/.codex`) still receives `codex-app` in `start_places`.
+        let linux_home = Path::new("/home/me");
+        let linux_codex = AccountCfg {
+            name: "codex".into(),
+            harness: "codex".into(),
+            home: "/home/me/.codex".into(),
+            start: Some("codex-app".into()),
+            ..account("codex")
+        };
+        let info = describe_in(&linux_codex, linux_home);
+        assert_eq!(info.start.as_deref(), Some("codex-app"));
+        assert!(
+            info.start_places.as_deref().is_some_and(|p| p.contains(&codealong_peer::api::Place::CodexApp)),
+            "linux default codex home must include CodexApp: {:?}",
+            info.start_places
+        );
     }
 }

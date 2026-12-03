@@ -86,6 +86,11 @@ pub struct AccountInfo {
     /// Where its sessions start unless you pick another (config.toml's `start`).
     #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub start: Option<String>,
+    /// Where this account can start a session on this machine (`Adapter::places`), in default-first
+    /// order, computed against the real home directory so Settings matches the engine on every OS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub start_places: Option<Vec<codealong_peer::api::Place>>,
     /// config.toml's `acp`, `monthly`, `per_token` and `usage_cap`, named as there: Settings saves the
     /// accounts whole, so it hands back what it was given.
     #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]

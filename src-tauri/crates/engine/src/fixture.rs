@@ -724,6 +724,7 @@ pub fn accounts() -> Vec<AccountInfo> {
             home: a.home.clone(),
             command: a.command.clone(),
             start: a.start.clone(),
+            start_places: None,
             acp: a.acp.clone(),
             monthly: a.monthly,
             per_token: a.per_token,

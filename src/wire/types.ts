@@ -60,6 +60,11 @@ export type AccountInfo = { name: string, harness: Harness, home: string, comman
  */
 start?: string | null, 
 /**
+ * Where this account can start a session on this machine (`Adapter::places`), in default-first
+ * order, computed against the real home directory so Settings matches the engine on every OS.
+ */
+startPlaces?: Array<Place>, 
+/**
  * config.toml's `acp`, `monthly`, `per_token` and `usage_cap`, named as there: Settings saves the
  * accounts whole, so it hands back what it was given.
  */

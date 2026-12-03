@@ -187,7 +187,7 @@ impl crate::harness::Adapter for Codex {
     /// In Codealong by default; the Codex app also runs the account in `~/.codex`.
     fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
         use crate::start::Place;
-        Ok(if account.home_path() == home.join(".codex") { vec![Place::Codealong, Place::CodexApp, Place::Terminal, Place::Background] } else { vec![Place::Codealong, Place::Terminal, Place::Background] })
+        Ok(if crate::util::expand_in(&account.home, home) == home.join(".codex") { vec![Place::Codealong, Place::CodexApp, Place::Terminal, Place::Background] } else { vec![Place::Codealong, Place::Terminal, Place::Background] })
     }
 
     fn session_cwds(&self, home: &Path, since: i64) -> Vec<String> {
