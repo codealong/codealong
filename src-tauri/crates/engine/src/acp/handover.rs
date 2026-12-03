@@ -43,8 +43,10 @@ const ROLLBACK_DRAIN_WAIT: Duration = Duration::from_secs(5);
 /// steering rollbacks, ensuring no reply can be accepted after the drain check returns.
 const READER_QUIESCE_WAIT: Duration = Duration::from_secs(1);
 
-/// Queue recovery snapshot carried across `exec` in `serve.rs::Handover` when a timed-out steering
-/// rollback couldn't persist to `hosted.json` before handover finished.
+/// Queue recovery snapshot carried across `exec` in `serve.rs::Handover` when a steering rollback
+/// or queue persistence write couldn't flush to `hosted.json` before handover finished. Built from
+/// `queue_write_for` so `starting_prompt`, live `h.steering`, and parked `h.steer_recovery` drafts
+/// are preserved identically to what `hosted.json` would have held.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct HandedRecoveredQueue {
     pub(super) key: String,
@@ -53,8 +55,10 @@ pub struct HandedRecoveredQueue {
     pub(super) cwd: String,
     #[serde(default)]
     pub(super) queue: Vec<HeldPrompt>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) priority_next: Vec<HeldPrompt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) priority_next_ids: Vec<String>,
     #[serde(default)]
     pub(super) returned: Vec<QueuedMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,15 +66,23 @@ pub struct HandedRecoveredQueue {
 }
 
 impl HandedRecoveredQueue {
-    pub(super) fn from_hosted(key: &str, h: &Hosted, clear_turn_began: Option<i64>) -> Self {
+    pub(super) fn from_queue_write(
+        key: &str,
+        account: String,
+        id: String,
+        cwd: String,
+        w: &super::remember::QueueWrite,
+        clear_turn_began: Option<i64>,
+    ) -> Self {
         Self {
             key: key.to_string(),
-            account: h.account.clone(),
-            id: h.id.clone(),
-            cwd: h.cwd.clone(),
-            queue: h.queue.clone(),
-            priority_next: h.priority_next.clone(),
-            returned: h.returned.clone(),
+            account,
+            id,
+            cwd,
+            queue: w.queue.clone(),
+            priority_next: Vec::new(),
+            priority_next_ids: w.priority_next_ids.clone(),
+            returned: w.returned.clone(),
             clear_turn_began,
         }
     }
@@ -233,10 +245,13 @@ pub struct HandedPause {
 }
 
 /// Whether any ACP adapter process is currently running and alive, or any session holds an
-/// unflushed pre-dispatch Stop pause that must survive a server `exec` (`server.rs` `Request::HandOver`).
+/// unflushed pre-dispatch Stop pause or unflushed recovered queue that must survive a server
+/// `exec` (`server.rs` `Request::HandOver`).
 pub fn any_running() -> bool {
     let st = state();
-    st.agents.values().any(|a| !a.client.is_closed()) || st.sessions.values().any(|h| h.unflushed_pause.is_some())
+    st.agents.values().any(|a| !a.client.is_closed())
+        || st.sessions.values().any(|h| h.unflushed_pause.is_some())
+        || super::remember::has_unflushed_queues()
 }
 
 /// Captures every session with an unflushed Stop pause (`Hosted::unflushed_pause`), independently
@@ -305,26 +320,32 @@ pub fn hand_over() -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
 
 pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
     let handed = hand_over_matching(&pick);
+    let drain_deadline = Instant::now() + ROLLBACK_DRAIN_WAIT;
     let skipped: Vec<Arc<Agent>> = {
         let st = state();
         st.agents.iter().filter(|(name, _)| pick(name)).map(|(_, ag)| ag.clone()).collect()
     };
     for ag in skipped {
-        let _ = ag.client.stop_reader(READER_QUIESCE_WAIT);
+        let left = drain_deadline.saturating_duration_since(Instant::now());
+        if !ag.client.stop_reader(left.max(READER_QUIESCE_WAIT)) {
+            eprintln!("ACP adapter for {} didn't confirm reader stop before rollback drain; armed StopRequested.", ag.account);
+        }
     }
-    let drained = super::steer::wait_pending_rollbacks(ROLLBACK_DRAIN_WAIT, &pick);
+    let left = drain_deadline.saturating_duration_since(Instant::now());
+    let drained = super::steer::wait_pending_rollbacks(left, &pick);
     let sync = super::remember::lock_turn_sync();
-    let recovered = if !drained || super::steer::has_pending_drain(&pick) {
-        super::steer::persist_timed_out_rollbacks(&sync, &pick)
-    } else {
-        Vec::new()
-    };
+    if !drained || super::steer::has_pending_drain(&pick) {
+        super::steer::persist_timed_out_rollbacks(&sync, &pick);
+    }
+    let handed_live: HashSet<String> = handed.iter().flat_map(|h| h.sessions.iter().filter(|s| s.running).map(|s| s.key.clone())).collect();
+    let recovered: Vec<HandedRecoveredQueue> = super::remember::snapshot_unflushed_queues(&pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
     (handed, recovered)
 }
 
-/// Applies `HandedRecoveredQueue` snapshots carried across `exec` when a timed-out steering
-/// rollback couldn't persist `hosted.json` in the previous build, restoring them into `state()`
-/// and re-persisting `hosted.json` on the new build.
+/// Applies `HandedRecoveredQueue` snapshots carried across `exec` when a steering rollback or
+/// queue persistence write couldn't flush `hosted.json` in the previous build, restoring them into
+/// `state()` and retrying a checked write to `hosted.json`. If `hosted.json` is still unwritable,
+/// the carried snapshot stays in `UNFLUSHED_QUEUES` so a subsequent handover carries it again.
 pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize {
     if recovered.is_empty() {
         return 0;
@@ -334,19 +355,25 @@ pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize
     for r in recovered {
         let mut applied = false;
         let mut clear_began = None;
+        let key = r.key.clone();
+        let account = r.account.clone();
+        let id = r.id.clone();
+        let cwd = r.cwd.clone();
+        let mut queue = r.queue.clone();
+        let priority_next = queue::split_priority_next(r.priority_next.clone(), &r.priority_next_ids, &mut queue);
         {
             let mut st = state();
-            let entry = st.sessions.entry(r.key.clone()).or_insert_with(|| Hosted {
-                account: r.account.clone(),
-                id: r.id.clone(),
-                cwd: r.cwd.clone(),
+            let entry = st.sessions.entry(key.clone()).or_insert_with(|| Hosted {
+                account: account.clone(),
+                id: id.clone(),
+                cwd: cwd.clone(),
                 remembered: true,
                 ..Default::default()
             });
             if !entry.running {
-                entry.queue = r.queue;
-                entry.priority_next = r.priority_next;
-                entry.returned = r.returned;
+                entry.queue = queue;
+                entry.priority_next = priority_next;
+                entry.returned = r.returned.clone();
                 if let Some(began) = r.clear_turn_began {
                     clear_began = Some(began);
                     entry.cut_off = None;
@@ -357,10 +384,16 @@ pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize
         }
         if applied {
             restored += 1;
-            if let Some(began) = clear_began {
-                super::remember::note_queue_and_turn_locked(&sync, &r.key, Some((began, TurnMark::Done)));
-            } else {
-                super::remember::note_queue_locked(&sync, &r.key);
+            let persisted = match clear_began {
+                Some(began) => super::remember::try_note_queue_and_turn_locked(&sync, &key, Some((began, TurnMark::Done))),
+                None => super::remember::try_note_queue_locked(&sync, &key),
+            };
+            if persisted.is_err() {
+                // `try_note_queue_*` already records the latest `QueueWrite` when `remembered`;
+                // ensure `r` is still retained even if the session wasn't marked remembered yet.
+                if !super::remember::snapshot_unflushed_queues(|a| a == account).iter().any(|q| q.key == key) {
+                    super::remember::record_unflushed_queue(r);
+                }
             }
         }
     }
@@ -1122,7 +1155,17 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 let msg_id = snap.queued.as_ref().map(|(m, _, _)| m.id.clone());
                 let guard = super::steer::RollbackGuard::new(&h.account, &s.key, msg_id, None, 0);
                 let handle = guard.handle();
-                answer_hooks.insert(req_id, Box::new(move |ans| handle.on_reader_answer(matches!(ans, Err(rpc::Failure::Refused(_))))));
+                answer_hooks.insert(
+                    req_id,
+                    Box::new(move |ans| {
+                        let outcome = match ans {
+                            Ok(_) => super::steer::FlightOutcome::Delivered,
+                            Err(rpc::Failure::Refused(_)) => super::steer::FlightOutcome::NotDelivered,
+                            Err(_) => super::steer::FlightOutcome::Uncertain,
+                        };
+                        handle.on_reader_answer(outcome);
+                    }),
+                );
                 recovery_guards.insert(req_id, guard);
             }
         }

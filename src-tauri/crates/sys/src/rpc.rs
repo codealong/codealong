@@ -302,6 +302,10 @@ impl StdinGate {
 enum HandOverState {
     Idle,
     Requested,
+    /// Permanent stop requested for a skipped adapter ahead of `exec` (`stop_reader`): once set,
+    /// the reader exits immediately before dispatching any further buffered or new lines and never
+    /// resets back to `Idle`.
+    StopRequested,
     Paused(File, Vec<u8>),
     Committing,
     Committed,
@@ -397,13 +401,36 @@ fn spawn_reader(
                 None => on(&reader, Heard::Line(&msg)),
             }
         };
-        let handed = loop {
+        let stop_now = || {
+            if !reader.handing_over.load(Ordering::SeqCst) {
+                return false;
+            }
+            let mut slot = lock(&reader.hand_over_slot.state);
+            if matches!(*slot, HandOverState::StopRequested) {
+                *slot = HandOverState::Committed;
+                reader.hand_over_slot.cv.notify_all();
+                return true;
+            }
+            false
+        };
+        let handed = 'read: loop {
             while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
+                if stop_now() {
+                    break 'read true;
+                }
                 let line: Vec<u8> = buf.drain(..=nl).collect();
                 dispatch(&line[..line.len() - 1]);
             }
+            if stop_now() {
+                break 'read true;
+            }
             if reader.handing_over.load(Ordering::SeqCst) {
                 let mut slot = lock(&reader.hand_over_slot.state);
+                if matches!(*slot, HandOverState::StopRequested) {
+                    *slot = HandOverState::Committed;
+                    reader.hand_over_slot.cv.notify_all();
+                    break 'read true;
+                }
                 if matches!(*slot, HandOverState::Requested) {
                     *slot = HandOverState::Paused(stdout, std::mem::take(&mut buf));
                     reader.hand_over_slot.cv.notify_all();
@@ -431,7 +458,7 @@ fn spawn_reader(
                             buf = b;
                             continue;
                         }
-                        None => break true,
+                        None => break 'read true,
                     }
                 }
             }
@@ -440,15 +467,18 @@ fn spawn_reader(
             }
             match stdout.read(&mut chunk) {
                 Ok(0) => {
+                    if stop_now() {
+                        break 'read true;
+                    }
                     if !buf.is_empty() {
                         dispatch(&buf);
                         buf.clear();
                     }
-                    break false;
+                    break 'read false;
                 }
                 Ok(n) => buf.extend_from_slice(&chunk[..n]),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted || e.kind() == io::ErrorKind::WouldBlock => continue,
-                Err(_) => break false,
+                Err(_) => break 'read false,
             }
         };
         if handed {
@@ -730,47 +760,51 @@ impl Client {
 
     /// Stops this client's stdout reader permanently ahead of `exec` for a skipped adapter that is
     /// NOT being handed over, ensuring no new replies can be accepted after this call returns while
-    /// preserving any already-dispatched replies for rollback draining. Returns `true` once the
-    /// reader has stopped (or had already stopped / been handed over).
+    /// preserving any already-dispatched replies for rollback draining. Once armed (`StopRequested`),
+    /// the reader never resumes even if a slow callback outlasts `wait`: as soon as the callback
+    /// returns, the reader exits before dispatching any further buffered or new lines. Returns
+    /// `true` once the reader has stopped (or had already stopped / been handed over).
     pub fn stop_reader(&self, wait: Duration) -> bool {
         let deadline = Instant::now() + wait;
         let mut slot = lock(&self.hand_over_slot.state);
-        match *slot {
-            HandOverState::Committed | HandOverState::Closed => return true,
-            HandOverState::Idle => {
-                *slot = HandOverState::Requested;
-                self.handing_over.store(true, Ordering::SeqCst);
+        match std::mem::replace(&mut *slot, HandOverState::Idle) {
+            HandOverState::Committed => {
+                *slot = HandOverState::Committed;
+                return true;
             }
-            _ => return false,
+            HandOverState::Closed => {
+                *slot = HandOverState::Closed;
+                return true;
+            }
+            HandOverState::Paused(stdout, _unread) => {
+                *slot = HandOverState::Committed;
+                self.ending.store(true, Ordering::SeqCst);
+                self.hand_over_slot.cv.notify_all();
+                drop(slot);
+                drop(stdout);
+                return true;
+            }
+            HandOverState::Idle | HandOverState::StopRequested => {
+                *slot = HandOverState::StopRequested;
+                self.handing_over.store(true, Ordering::SeqCst);
+                self.ending.store(true, Ordering::SeqCst);
+            }
+            other => {
+                *slot = other;
+                return false;
+            }
         }
         loop {
-            match std::mem::replace(&mut *slot, HandOverState::Idle) {
-                HandOverState::Paused(stdout, _unread) => {
-                    *slot = HandOverState::Committed;
-                    self.ending.store(true, Ordering::SeqCst);
-                    self.hand_over_slot.cv.notify_all();
-                    drop(slot);
-                    drop(stdout);
-                    return true;
-                }
-                HandOverState::Committed | HandOverState::Closed => {
-                    *slot = HandOverState::Committed;
-                    return true;
-                }
-                HandOverState::Requested => {
+            match &*slot {
+                HandOverState::Committed | HandOverState::Closed => return true,
+                HandOverState::StopRequested => {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
-                        self.handing_over.store(false, Ordering::SeqCst);
                         return false;
                     }
-                    *slot = HandOverState::Requested;
                     slot = self.hand_over_slot.cv.wait_timeout(slot, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
                 }
-                other => {
-                    *slot = other;
-                    self.handing_over.store(false, Ordering::SeqCst);
-                    return false;
-                }
+                _ => return false,
             }
         }
     }
@@ -1615,5 +1649,55 @@ mod tests {
             client.end_gracefully(Duration::from_millis(200));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_reader_stays_armed_across_slow_callback_and_never_dispatches_queued_refusal() {
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+        // Child reads one request, then emits a slow notification followed IMMEDIATELY by a
+        // `-32603` refusal for that request in the same stdout burst.
+        let script = r#"read req; id=${req#*\"id\":}; id=${id%%,*}; printf '{"method":"slow"}\n{"id":%s,"error":{"code":-32603,"message":"refused"}}\n' "$id"; cat >/dev/null"#;
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", script]);
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::Bare, move |_link, heard| {
+            if let Heard::Line(v) = heard {
+                if v["method"] == "slow" {
+                    let _ = entered_tx.send(());
+                    if let Some(rx) = release_rx.lock().unwrap().take() {
+                        let _ = rx.recv();
+                    }
+                }
+            }
+        })
+        .unwrap();
+
+        let hook_fired = Arc::new(AtomicBool::new(false));
+        let hook_fired_c = hook_fired.clone();
+        let (_req_id, rx) = client
+            .try_start_request_if_watched(
+                "_session/steering",
+                json!({}),
+                Some(Instant::now() + Duration::from_secs(5)),
+                Box::new(move |_| {
+                    hook_fired_c.store(true, Ordering::SeqCst);
+                }),
+                || true,
+            )
+            .unwrap()
+            .unwrap();
+
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("entered slow reader callback");
+        // Timeout shorter than callback duration: `stop_reader` returns false but keeps
+        // `StopRequested` permanently armed (never resetting to `Idle`).
+        assert!(!client.stop_reader(Duration::from_millis(30)));
+        // Release the blocked callback: the reader must exit immediately BEFORE dispatching the
+        // already-buffered `-32603` refusal line right behind `slow`.
+        let _ = release_tx.send(());
+        assert!(client.stop_reader(Duration::from_secs(5)), "stop_reader must confirm reader stopped once callback returns");
+        assert!(!hook_fired.load(Ordering::SeqCst), "armed stop_reader must never dispatch queued refusal after slow callback");
+        assert!(rx.try_recv().is_err(), "stopped reader must not deliver refusal to waiter");
+        client.end_gracefully(Duration::from_millis(200));
     }
 }
