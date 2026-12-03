@@ -1021,6 +1021,13 @@ fn codex_error_code(err: &Value) -> Option<&str> {
     (obj.len() == 1).then(|| obj.keys().next().map(String::as_str)).flatten()
 }
 
+/// Optional `http_status_code` carried inside an externally-tagged `codex_error_info` variant
+/// (e.g. `{"response_stream_connection_failed":{"http_status_code":401}}`).
+fn codex_error_http_status(err: &Value) -> Option<u64> {
+    let obj = err.get("codex_error_info")?.as_object()?;
+    (obj.len() == 1).then(|| obj.values().next()?.get("http_status_code")?.as_u64()).flatten()
+}
+
 /// Local operation errors (such as `thread_rollback_failed` on an idle thread, or
 /// `active_turn_not_steerable` during compaction) stay visible in the transcript without
 /// altering the turn's error state.
@@ -1103,7 +1110,8 @@ fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
     if matches!(
         code,
         Some("usage_limit_exceeded" | "unauthorized" | "bad_request" | "context_window_exceeded" | "sandbox_error" | "invalid_request")
-    ) {
+    ) || matches!(codex_error_http_status(err), Some(400..=404 | 422))
+    {
         return None;
     }
     let mut positive = matches!(
@@ -1121,12 +1129,12 @@ fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
     if let Some(raw) = err.as_str().or_else(|| err.get("message").and_then(Value::as_str)).map(str::trim) {
         if raw.starts_with('{') {
             if let Ok(nested) = serde_json::from_str::<Value>(raw) {
-                let status = nested.get("status").and_then(Value::as_u64);
+                let status = nested.get("status").or_else(|| nested.get("status_code")).and_then(Value::as_u64);
                 let kind = nested.pointer("/error/type").and_then(Value::as_str);
                 let nested_code = nested.pointer("/error/code").and_then(Value::as_str);
                 let is_quota_or_usage = [kind, nested_code].into_iter().flatten().any(|s| {
                     let l = s.to_lowercase();
-                    l.contains("usage_limit") || l.contains("quota")
+                    l.contains("usage_limit") || l.contains("quota") || l == "usage_not_included"
                 });
                 if is_quota_or_usage
                     || matches!(status, Some(400..=404 | 422))
@@ -2207,16 +2215,21 @@ mod tests {
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":"thread_rollback_failed","message":"Rollback failed"}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":{"active_turn_not_steerable":{"turn_kind":"compact"}},"message":"Cannot steer during compaction"}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"other","message":"{\"status\":429,\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"The usage limit has been reached\"}}"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"other","message":"{\"status\":429,\"error\":{\"type\":\"usage_not_included\",\"message\":\"Not included in plan\"}}"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"other","message":"{\"status\":429,\"error\":{\"code\":\"usage_not_included\",\"message\":\"Not included in plan\"}}"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":{"response_stream_connection_failed":{"http_status_code":401}},"message":"Unauthorized"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"type\":\"error\",\"status_code\":401,\"error\":{\"code\":\"unauthorized\",\"message\":\"Unauthorized\"}}"}}}),
         ] {
             assert!(api_error_of(&non_retryable, Some(1)).is_none(), "{non_retryable}");
         }
-        // Externally-tagged transport variants, 5xx JSON, transient rate-limit 429, and status-prefixed 503 qualify.
+        // Externally-tagged transport variants, 5xx JSON (`status` and `status_code`), transient rate-limit 429, and status-prefixed 503 qualify.
         for retryable in [
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":{"http_connection_failed":{"http_status_code":null}},"message":"Failed to connect"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":{"response_stream_connection_failed":{"http_status_code":502}},"message":"Stream failed"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"type\":\"error\",\"status\":502,\"error\":{\"type\":\"server_error\",\"message\":\"Bad gateway\"}}"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"type\":\"error\",\"status_code\":503,\"error\":{\"code\":\"upstream_unavailable\"}}"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"other","message":"{\"status\":429,\"error\":{\"type\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached, retry shortly\"}}"}}}),
-            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","message":"unexpected status 503 Service Unavailable, request id: req_999"}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","message":"unexpected status 503, request id: req_999"}}),
         ] {
             assert!(api_error_of(&retryable, Some(1)).is_some(), "{retryable}");
         }
