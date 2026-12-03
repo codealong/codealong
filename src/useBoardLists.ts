@@ -422,6 +422,7 @@ export function useBoardLists(input: ListsInput) {
     rawLanes,
     boardLanes: part.lanes,
     boardArchived,
+    archivedByKey,
     kanbanCols,
     kanbanVisible,
     openCardCount,

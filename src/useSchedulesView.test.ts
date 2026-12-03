@@ -115,9 +115,14 @@ describe('what the Schedules view lists and selects', () => {
     expect([w.current.scheduleSessionShown?.session.key, w.current.scheduleRow]).toEqual([before.key, null]);
   });
 
-  it('says a session’s title where the views list it', async () => {
-    const w = await mount({ homes: sessionHomes([site]) });
-    expect([w.current.sessionTitle(today.key), (await mount()).current.sessionTitle(today.key)]).toEqual([null, 'Triage, today']);
+  it('says a session’s title where the views list it, including hydrated archived targets in allHomes', async () => {
+    const wNone = await mount({ homes: sessionHomes([site]), allHomes: sessionHomes([site]) });
+    const wArchived = await mount({ homes: sessionHomes([site]), allHomes: sessionHomes([app, site]) });
+    expect([
+      wNone.current.sessionTitle(today.key),
+      wArchived.current.sessionTitle(today.key),
+      (await mount()).current.sessionTitle(today.key),
+    ]).toEqual([null, 'Triage, today', 'Triage, today']);
   });
 });
 

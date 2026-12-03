@@ -95,8 +95,11 @@ async function previewOpen(): Promise<PeekOpen | null> {
  *  conversation in a window of its own. */
 export function Peek({ kept = false, side = false }: { kept?: boolean; side?: boolean }) {
   const [open, setOpen] = useState<PeekOpen | null>(null);
-  // A kept session the board no longer has: there's only its window to close.
-  const [gone, setGone] = useState(false);
+  // A kept session's lookup state when not on the live board: distinguished from an offline
+  // on-demand peer or transient lookup error so the window retries automatically when the peer
+  // reconnects or `archivedRev` advances instead of sticking on "gone".
+  const [keptStatus, setKeptStatus] = useState<'loading' | 'offline' | 'error' | 'gone'>('loading');
+  const [keptRetry, setKeptRetry] = useState(0);
   // You dragged an edge, or the header: the card fills the window, which keeps the size you gave
   // it, or the one it had.
   const [sized, setSized] = useState(false);
@@ -168,7 +171,7 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
         setKeptKey(key);
         return;
       }
-      setGone(true);
+      setKeptStatus('gone');
       void keptReady();
     });
     return () => {
@@ -181,41 +184,53 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   // back is made up for by the next push.
   useEffect(() => (kept && keptKey !== null && !found ? followBoard(setKeptBoard).off : undefined), [kept, keptKey, found]);
   const keptBoardNow = useLatest(keptBoard);
+  const keptPeerShort = keptKey ? shortOf(keptKey) : null;
+  const keptPeer = keptPeerShort && keptDevices?.enabled ? (keptDevices.devices.find((d) => d.short === keptPeerShort) ?? null) : null;
+  const keptPeerOffline = !!(keptElsewhere && keptPeer && keptPeer.archivedOnDemand && !keptPeer.online);
+  const keptCheckSig = keptElsewhere
+    ? `${keptPeer?.online ? 1 : 0}:${keptPeer?.archivedRev ?? 0}:${keptDevices?.lanes.length ?? 0}`
+    : `${keptBoard?.archivedRev ?? 0}`;
   const keptHome = keptKey && keptBoard && !found ? (keptElsewhere ? keptDevices && homeOf(keptDevices.lanes, keptKey) : homeOf(keptBoard.lanes, keptKey)) : null;
   const keptReadyToCheck = !!keptKey && !!keptBoard && !found && !keptHome && !keptBoard.loading && (!keptElsewhere || !!keptDevices);
   useEffect(() => {
     if (!keptHome || !keptBoard || found) return;
     const b = keptBoard;
-    setGone(false);
+    setKeptStatus('loading');
     setShown(true);
     setOpen((o) => o ?? { id: 1, lane: keptHome.lane, session: keptHome.session, terminal: b.apps.terminal, apps: b.apps, theme: b.theme, zoom: b.zoom, room: 0, below: true, focus: false, rename: false });
   }, [keptHome, keptBoard, found]);
   useEffect(() => {
     if (!keptReadyToCheck || !keptKey) return;
+    if (keptPeerOffline) {
+      setKeptStatus('offline');
+      void keptReady();
+      return;
+    }
     let cancelled = false;
+    setKeptStatus('loading');
     void archivedSessions({ keys: [keptKey] })
       .then((page) => {
         if (cancelled) return;
         const b = keptBoardNow.current;
         const hit = page.items.find((e) => e.session.key === keptKey) ?? page.items[0];
         if (hit && b) {
-          setGone(false);
+          setKeptStatus('loading');
           setShown(true);
           setOpen((o) => o ?? { id: 1, lane: hit.lane, session: hit.session, terminal: b.apps.terminal, apps: b.apps, theme: b.theme, zoom: b.zoom, room: 0, below: true, focus: false, rename: false });
           return;
         }
-        setGone(true);
+        setKeptStatus('gone');
         void keptReady();
       })
       .catch(() => {
         if (cancelled) return;
-        setGone(true);
+        setKeptStatus('error');
         void keptReady();
       });
     return () => {
       cancelled = true;
     };
-  }, [keptReadyToCheck, keptKey, keptBoardNow]);
+  }, [keptReadyToCheck, keptKey, keptPeerOffline, keptCheckSig, keptRetry, keptBoardNow]);
 
   // The session as the board has it now, while the peek is up, and the board's PRs, worktrees and
   // todos for what its header says around it (cardHost.ts). Each open tells of the session
@@ -235,7 +250,7 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
     const home = lanes && homeOf(lanes, pendingKept);
     if (!home) return;
     setPendingKept(null);
-    setGone(false);
+    setKeptStatus('loading');
     setShown(true);
     setOpen((o) =>
       o
@@ -407,13 +422,28 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   // under it. Until the board has read the session it says so, and so it does when the board has
   // lost it (aged out, its transcript deleted); either way it can be closed.
   if (kept && !open) {
+    const keptMessage =
+      keptStatus === 'gone'
+        ? 'This session isn’t on the board any more.'
+        : keptStatus === 'offline'
+          ? `Waiting for ${keptPeer?.name || 'that Mac'} to reconnect…`
+          : keptStatus === 'error'
+            ? 'Couldn’t load this archived session right now.'
+            : 'Reading sessions…';
     return (
       <div className="ca-peek-root is-kept" style={{ padding: `${NEAR}px ${MARGIN}px ${FAR}px` }}>
         <div className="ca-peek ca-peek-gone" onPointerDown={() => void keptFocus()}>
-          <p>{gone ? 'This session isn’t on the board any more.' : 'Reading sessions…'}</p>
-          <Button size="sm" onClick={() => void keptClose()}>
-            Close
-          </Button>
+          <p>{keptMessage}</p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {keptStatus === 'error' && (
+              <Button size="sm" onClick={() => setKeptRetry((n) => n + 1)}>
+                Retry
+              </Button>
+            )}
+            <Button size="sm" onClick={() => void keptClose()}>
+              Close
+            </Button>
+          </div>
         </div>
       </div>
     );

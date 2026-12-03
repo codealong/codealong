@@ -87,6 +87,7 @@ export function canvasPicked(
   todoItems: readonly TodoItem[],
   prRowOf: (pr: PrItem) => PrRowItem,
   schedules: readonly ScheduleItem[] = [],
+  archivedByKey?: ReadonlyMap<string, { lane: Lane; session: Session }>,
 ): CanvasPicked {
   if (!batch) return null;
   if (batch.kind === 'schedule') {
@@ -101,7 +102,7 @@ export function canvasPicked(
         return lane ? { kind: 'lane', lane } : null;
       }
       case 'session': {
-        const p = entities.sessions.get(selected.key);
+        const p = entities.sessions.get(selected.key) ?? archivedByKey?.get(selected.key);
         return p ? { kind: 'session', lane: p.lane, session: p.session } : null;
       }
       case 'todo': {
@@ -116,7 +117,7 @@ export function canvasPicked(
   }
   switch (batch.kind) {
     case 'sessions': {
-      const items = batch.keys.flatMap((k) => { const p = entities.sessions.get(k); return p ? [sessionItemOf(p)] : []; });
+      const items = batch.keys.flatMap((k) => { const p = entities.sessions.get(k) ?? archivedByKey?.get(k); return p ? [sessionItemOf(p)] : []; });
       return items.length > 1 ? { kind: 'sessions', items } : items.length === 1 ? { kind: 'session', lane: items[0].lane, session: items[0].session } : null;
     }
     case 'todos': {

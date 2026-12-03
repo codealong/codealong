@@ -65,4 +65,109 @@ describe('Peek kept window archived session lookup', () => {
     expect(document.body.textContent).toContain('isn’t on the board any more');
     expect(engine.sent('kept_ready').length).toBeGreaterThanOrEqual(1);
   });
+
+  it('waits while an on-demand peer is offline and recovers automatically when it reconnects', async () => {
+    const remoteLane = makeLane({ id: '@mini:/p/northwind', project: 'Northwind', sessions: [] });
+    const remoteArch = makeSession({ key: '@mini:claude:claude:arch-remote', title: 'Remote kept task', archived: true });
+    const mkDevices = (online: boolean, archivedRev: number) => ({
+      enabled: true,
+      me: { key: 'me', short: 'here', name: 'Here', color: 'blue', online: true, lastSeen: null },
+      devices: [
+        {
+          key: 'mini-key',
+          short: 'mini',
+          name: 'Mini',
+          color: 'green',
+          online,
+          via: online ? 'tailnet' : null,
+          since: null,
+          lastSeen: null,
+          remoteControl: true,
+          app: '0.40.0',
+          linkedBack: true,
+          loading: false,
+          usage: [],
+          kind: 'mac',
+          archivedCounts: { Northwind: 1 },
+          archivedOnDemand: true,
+          archivedRev,
+        },
+      ],
+      phones: [],
+      found: [],
+      asks: [],
+      lanes: [],
+      prSessions: {},
+    });
+
+    let devs = mkDevices(false, 1);
+    engine.answer('kept_session', () => '@mini:claude:claude:arch-remote');
+    engine.answer('get_board', () => makeBoard({ lanes: [], archivedCounts: {}, archivedRev: 1 }));
+    engine.answer('devices', () => devs);
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }) => {
+      expect(args.query?.keys).toEqual(['@mini:claude:claude:arch-remote']);
+      return { items: [{ lane: remoteLane, session: remoteArch }], total: 1 } satisfies ArchivedPage;
+    });
+    engine.answer('session_page', () => ({ items: [], before: null, after: 0, key: '@mini:claude:claude:arch-remote' }));
+    engine.answer('session_pending', () => null);
+    engine.answer('side_get', () => null);
+    engine.answer('side_past', () => []);
+    engine.answer('desktop_pins', () => []);
+    engine.answer('kept_ready', () => null);
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Peek kept />));
+    await settle();
+    await settle();
+
+    // While Mini is offline, the kept window must NOT permanently mark the session gone.
+    expect(document.body.textContent).toContain('Waiting for Mini to reconnect');
+    expect(document.body.textContent).not.toContain('isn’t on the board any more');
+    expect(engine.sent('archived_sessions')).toHaveLength(0);
+
+    // When Mini comes back online, Peek retries automatically and opens the archived session.
+    devs = mkDevices(true, 2);
+    act(() => engine.emit('devices', devs));
+    await settle();
+    await settle();
+
+    expect(document.body.textContent).toContain('Remote kept task');
+    expect(engine.sent('archived_sessions')).toHaveLength(1);
+  });
+
+  it('keeps transient archived_sessions errors retryable instead of marking the kept session gone', async () => {
+    const lane = makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] });
+    const archSession = makeSession({ key: 'claude:claude:arch-flaky', title: 'Recovered kept task', archived: true });
+    let fail = true;
+
+    engine.answer('kept_session', () => 'claude:claude:arch-flaky');
+    engine.answer('get_board', () => makeBoard({ lanes: [lane], archivedCounts: { Northwind: 1 }, archivedRev: 1 }));
+    engine.answer('archived_sessions', () => {
+      if (fail) throw new Error('temporary rpc failure');
+      return { items: [{ lane, session: archSession }], total: 1 } satisfies ArchivedPage;
+    });
+    engine.answer('session_page', () => ({ items: [], before: null, after: 0, key: 'claude:claude:arch-flaky' }));
+    engine.answer('session_pending', () => null);
+    engine.answer('side_get', () => null);
+    engine.answer('side_past', () => []);
+    engine.answer('desktop_pins', () => []);
+    engine.answer('kept_ready', () => null);
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Peek kept />));
+    await settle();
+    await settle();
+
+    expect(document.body.textContent).toContain('Couldn’t load this archived session right now.');
+    expect(document.body.textContent).not.toContain('isn’t on the board any more');
+
+    fail = false;
+    const retryBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Retry');
+    expect(retryBtn).toBeDefined();
+    act(() => retryBtn?.click());
+    await settle();
+    await settle();
+
+    expect(document.body.textContent).toContain('Recovered kept task');
+  });
 });
