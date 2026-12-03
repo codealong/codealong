@@ -11,6 +11,7 @@ import type { SelectionBatch, SelectionControl } from './canvas/selection';
 import { useCanvas } from './canvas/useCanvas';
 import type { Filter } from './lanes';
 import type { useMainPrefs } from './mainPrefs';
+import { inProject } from './quick';
 import { errorText } from './report';
 import type { useTodoStore } from './todos';
 import type { Board, Lane, Session } from './types';
@@ -37,6 +38,19 @@ export interface MainCanvasDeps {
   setToast: (msg: string) => void;
   selection: SelectionBatch;
   setSelection: (next: SelectionBatch) => void;
+}
+
+/** Narrows archived sessions to a board's project scope via `inProject` (including General chat lanes). */
+export function archivedInBoardProject(
+  archivedByKey: ReadonlyMap<string, { lane: Lane; session: Session }>,
+  boardProject: string,
+): ReadonlyMap<string, { lane: Lane; session: Session }> {
+  if (boardProject === ALL_PROJECTS) return archivedByKey;
+  const scoped = new Map<string, { lane: Lane; session: Session }>();
+  for (const [k, v] of archivedByKey) {
+    if (inProject(v.lane, boardProject)) scoped.set(k, v);
+  }
+  return scoped;
 }
 
 export function useMainCanvas(d: MainCanvasDeps) {
@@ -80,14 +94,7 @@ export function useMainCanvas(d: MainCanvasDeps) {
   const selCtrl = useRef<SelectionControl | null>(null);
   // Picking a status, or pressing Return in the filter, brings what matches into view.
   const [fit, setFit] = useState(0);
-  const canvasArchivedByKey = useMemo(() => {
-    if (boardProject === ALL_PROJECTS) return archivedByKey;
-    const scoped = new Map<string, { lane: Lane; session: Session }>();
-    for (const [k, v] of archivedByKey) {
-      if (v.lane.project === boardProject) scoped.set(k, v);
-    }
-    return scoped;
-  }, [archivedByKey, boardProject]);
+  const canvasArchivedByKey = useMemo(() => archivedInBoardProject(archivedByKey, boardProject), [archivedByKey, boardProject]);
   const lane = view === 'canvas' && sel ? (homeLane(entities, sel.ref, sel.key) ?? (sel.ref === 'session' ? (canvasArchivedByKey.get(sel.key)?.lane.id ?? null) : null)) : null;
   // The canvas/map's selected card, schedule or multi-selection batch, which the right panel and batch keys use.
   const pick = view === 'canvas' ? canvasPicked(selection, entities, todoItems, prRowOf, board?.schedules ?? [], canvasArchivedByKey) : null;

@@ -186,8 +186,14 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   const keptBoardNow = useLatest(keptBoard);
   const keptPeer = keptKey && keptDevices?.enabled ? deviceOf(keptDevices, keptKey) : null;
   const keptPeerOffline = !!(keptElsewhere && keptPeer && keptPeer.archivedOnDemand && !keptPeer.online);
+  const keptPeerCounts = keptPeer?.archivedCounts
+    ? Object.entries(keptPeer.archivedCounts)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}=${v}`)
+        .join(',')
+    : '';
   const keptCheckSig = keptElsewhere
-    ? `${keptPeer?.online ? 1 : 0}:${keptPeer?.archivedRev ?? 0}`
+    ? `${keptPeer?.online ? 1 : 0}:${keptPeer?.loading ? 1 : 0}:${keptPeer?.archivedRev ?? 0}:${keptPeerCounts}`
     : `${keptBoard?.archivedRev ?? 0}`;
   const keptHome = keptKey && keptBoard && !found ? (keptElsewhere ? keptDevices && homeOf(keptDevices.lanes, keptKey) : homeOf(keptBoard.lanes, keptKey)) : null;
   const keptReadyToCheck = !!keptKey && !!keptBoard && !found && !keptHome && !keptBoard.loading && (!keptElsewhere || !!keptDevices);

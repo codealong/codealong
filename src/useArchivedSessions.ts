@@ -98,7 +98,7 @@ function remoteArchivedSignature(devices?: DevicesView | null, deviceFilter?: De
         list = [];
         legacyByShort.set(short, list);
       }
-      const labels = (s.labels ?? []).map((l) => l.name).sort().join(',');
+      const labels = (s.labels ?? []).map((l) => l.name).sort();
       list.push(
         JSON.stringify([
           s.key,
@@ -110,7 +110,9 @@ function remoteArchivedSignature(devices?: DevicesView | null, deviceFilter?: De
           s.excerpt ?? '',
           s.branch ?? '',
           labels,
+          s.orchestrator ? [true, s.orchestrator.project ?? null] : null,
           lane.project,
+          !!lane.chats,
           lane.repo,
           lane.callsign,
           lane.branch ?? '',

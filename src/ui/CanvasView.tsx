@@ -101,9 +101,9 @@ export interface CanvasViewProps {
    *  PRs. */
   onShowPr: (pr: Pr) => void;
   /** The item's own right-click menu, as the other views show it. */
-  menuFor: (it: RefItem) => MenuSpec;
+  menuFor: (it: RefItem) => MenuSpec | Promise<MenuSpec>;
   /** Batch right-click menu when several items of the same kind are selected. */
-  multiMenuFor?: (batch: SelectionMultiBatch) => MenuSpec;
+  multiMenuFor?: (batch: SelectionMultiBatch) => MenuSpec | Promise<MenuSpec>;
   onToast: (message: string) => void;
   /** A toast with Undo. */
   onUndo: (message: string, undo: () => void, icon?: string) => void;
@@ -763,6 +763,7 @@ export function CanvasView(props: CanvasViewProps) {
     else if (hit?.kind === 'note') setEditing(hit.id);
   };
 
+  const menuSeq = useRef(0);
   const onContextMenu = (e: ReactMouseEvent) => {
     e.preventDefault();
     const target = e.target as HTMLElement;
@@ -770,6 +771,7 @@ export function CanvasView(props: CanvasViewProps) {
     const p = toWorld(e.clientX, e.clientY);
     const frameTitle = target.closest<HTMLElement>('[data-frame]');
     const hit = frameTitle ? (byId.get(frameTitle.dataset.frame ?? '') ?? null) : pick(p.x, p.y);
+    const seq = ++menuSeq.current;
     const show = (spec: MenuSpec) => void showContextMenu(spec).catch((err: unknown) => onToast(String(err)));
     setPopover(null);
     if (hit) {
@@ -780,7 +782,13 @@ export function CanvasView(props: CanvasViewProps) {
       if (hit.kind === 'ref') {
         const batch = many ? resolveSelectionBatch(selection, (cid) => { const x = byId.get(cid); return x?.kind === 'ref' ? x : null; }) : null;
         const spec = many ? (batch && batch.kind !== 'one' && batch.kind !== 'schedule' && multiMenuFor ? multiMenuFor(batch) : []) : menuFor(hit);
-        show([...(spec.length > 0 ? [...spec, 'separator' as const] : []), remove]);
+        if (Array.isArray(spec)) {
+          show([...(spec.length > 0 ? [...spec, 'separator' as const] : []), remove]);
+        } else {
+          void spec.then((items) => {
+            if (menuSeq.current === seq) show([...(items.length > 0 ? [...items, 'separator' as const] : []), remove]);
+          });
+        }
       } else if (hit.kind === 'note') show([{ label: 'Edit', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
       else show([{ label: 'Rename…', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
       return;
@@ -1074,7 +1082,11 @@ export function CanvasView(props: CanvasViewProps) {
               if (!item || !showItem(refId('pr', item.key))) onShowPr(pr);
             }}
             onOpenPr={(pr) => openUrl(pr.url).catch((err: unknown) => onToast(String(err)))}
-            onSessionMenu={(_lane, s) => void showContextMenu(menuFor({ kind: 'ref', ref: 'session', key: s.key, x: 0, y: 0 })).catch((err: unknown) => onToast(String(err)))}
+            onSessionMenu={(_lane, s) =>
+              void Promise.resolve(menuFor({ kind: 'ref', ref: 'session', key: s.key, x: 0, y: 0 }))
+                .then((spec) => showContextMenu(spec))
+                .catch((err: unknown) => onToast(String(err)))
+            }
             // A session on the canvas is selected there; one that isn't opens where it lives.
             onSession={(_lane, s) => {
               setPopover(null);

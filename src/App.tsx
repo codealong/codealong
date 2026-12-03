@@ -974,6 +974,7 @@ export function App() {
           loadError={loadError}
           board={board}
           devices={devices}
+          deviceFilter={deviceFilter}
           now={now}
           theme={theme}
           cutoff={cutoff}

@@ -3,7 +3,7 @@
 // `PrsView`, or `SessionsView`).
 
 import { useMemo, type Dispatch, type MutableRefObject, type ReactNode, type RefObject, type SetStateAction } from 'react';
-import { answerLink, openUrl, type Reveal } from '../api';
+import { answerLink, archivedSessions, openUrl, type Reveal } from '../api';
 import type { KanbanColumn } from '../boardKanban';
 import { facetsOn, labelPick, onlyPick, scheduleSessions, type Facets } from '../boardLists';
 import { columnsOf, takesAll } from '../boards/model';
@@ -12,6 +12,7 @@ import type { useBoardEdits } from '../boards/useBoardEdits';
 import type { useBoards } from '../boards/useBoards';
 import { cardActsOf } from '../canvas/cardActs';
 import { showContextMenu } from '../contextMenu';
+import type { DeviceFilter } from '../devices';
 import { applyKanbanDrop, kanbanCardId } from '../kanban';
 import { runsShownKey, sidesShownKey, type BoardRow, type Filter } from '../lanes';
 import type { useMainPrefs } from '../mainPrefs';
@@ -19,11 +20,12 @@ import { AGES, FIND_IN, READING, VIEWS } from '../mainViews';
 import { compassTitle, freeScopes } from '../orchestrators';
 import type { SelectHow } from '../picks';
 import type { usePins } from '../pins';
+import { inProject } from '../quick';
 import { scheduleOf } from '../schedules';
 import type { useSectionFolds } from '../sectionFolds';
 import type { TodoItem, useTodoStore } from '../todos';
-import type { Board, DevicesView, Lane, Theme } from '../types';
-import type { useArchivedSessions } from '../useArchivedSessions';
+import type { Board, DevicesView, Lane, Session, Theme } from '../types';
+import { matchesDeviceFilter, type useArchivedSessions } from '../useArchivedSessions';
 import type { useBoardLists } from '../useBoardLists';
 import type { useListPicks } from '../useListPicks';
 import type { useMainActions } from '../useMainActions';
@@ -77,6 +79,7 @@ export interface MainBoardListProps {
   loadError: string | null;
   board: Board | null;
   devices: DevicesView | null;
+  deviceFilter: DeviceFilter;
   now: number;
   theme: Theme;
   cutoff: number;
@@ -142,6 +145,7 @@ export function MainBoardList(p: MainBoardListProps) {
     loadError,
     board,
     devices,
+    deviceFilter,
     now,
     theme,
     cutoff,
@@ -304,9 +308,19 @@ export function MainBoardList(p: MainBoardListProps) {
 
   // What a card on the canvas does (canvas/cardActs.ts): opened where it lives, as a double-click on
   // its row would, and its right-click menu, the one its row has in the other views.
-  const { openCard, cardMenu, multiCardMenu } = cardActsOf({
+  const { openCard, cardMenu, multiCardMenu, resolveCardMenu, resolveMultiCardMenu } = cardActsOf({
     canvasEntities,
     archivedByKey: mainCanvas.canvasArchivedByKey,
+    resolveArchived: async (keys) => {
+      const page = await archivedSessions({ keys });
+      const m = new Map<string, { lane: Lane; session: Session }>();
+      for (const e of page.items) {
+        if (!matchesDeviceFilter(e.session.key, deviceFilter)) continue;
+        if (!inProject(e.lane, mainCanvas.boardProject)) continue;
+        if (!m.has(e.session.key)) m.set(e.session.key, { lane: e.lane, session: e.session });
+      }
+      return m;
+    },
     todoItems,
     open,
     openRow,
@@ -467,6 +481,8 @@ export function MainBoardList(p: MainBoardListProps) {
             onShowSchedule={(id) => reveal.current({ kind: 'schedule', id })}
             menuFor={cardMenu}
             multiMenuFor={multiCardMenu}
+            resolveMenuFor={resolveCardMenu}
+            resolveMultiMenuFor={resolveMultiCardMenu}
             onToast={setToast}
             onUndo={(message, undo, icon) => setTodoUndo({ message, undo, icon })}
             keys={canvasKeys}
