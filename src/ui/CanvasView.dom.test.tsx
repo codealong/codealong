@@ -133,6 +133,22 @@ describe('CanvasView deferred context menu', () => {
     expect(showContextMenuMock).not.toHaveBeenCalled();
     act(() => first.root.unmount());
 
+    // Right-click elsewhere (e.g. sidebar or toolbar) while lookup is pending also cancels the stale menu.
+    let resolveRight!: (spec: MenuSpec) => void;
+    const right = mountCanvas(() => new Promise<MenuSpec>((r) => { resolveRight = r; }));
+    act(() => {
+      right.canvasRoot.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 150, clientY: 110 }));
+    });
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 2 }));
+    });
+    await act(async () => {
+      resolveRight([{ label: 'Stale right-click', run: vi.fn() }]);
+      await Promise.resolve();
+    });
+    expect(showContextMenuMock).not.toHaveBeenCalled();
+    act(() => right.root.unmount());
+
     // Unmounting CanvasView while lookup is pending also cancels the stale menu.
     let resolveSecond!: (spec: MenuSpec) => void;
     const second = mountCanvas(() => new Promise<MenuSpec>((r) => { resolveSecond = r; }));
