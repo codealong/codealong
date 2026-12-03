@@ -184,18 +184,24 @@ its facts go in. Paths are under `src-tauri/src/`.
   server's socket close at the exec, for the new build to take. A server's children it didn't hand over (ACP adapters) lose their pipes as it changes and
   exit; the new build reaps them by pid. Checked with a server of this build in a home of its own
   (2026-11-04).
-- That exec takes 0.3 to 7 s, but at loads of 200 to 650 (agents building Rust) a few in seventy
-  took from 75 s to past 160 s (2026-12-01 to 03), in the kernel. Meanwhile `ps -M` lists no
-  threads, or one at 0.02 s of system time and none of its own, or waits too; `sample` waits until
-  the exec is over (two got through at the moment one ended); a Terminate waits and ends the new
-  build as its exec gets through (launchd: "exited due to SIGTERM | sent by" the app that gave
-  up); and the run lock and the socket stay held, so every server started meanwhile fails with
-  "Another of Codealong's servers is running for these files". What the exec waits on wasn't
-  found (spindump needs root). It isn't the new binary's first run being assessed: a fresh copy's
-  first `--version` took 0.9 s and the next 0.03 s at a load of 400, and the app, started from
-  that binary, has had its first run seconds before it asks. So an app waits for a server whose
-  list of what it hands over is there (serve.rs `EXEC_WAIT`, `in_exec`) rather than replacing it,
-  which lost every ACP agent mid-turn five times on 2026-12-02 and 03.
+- That exec takes 0.3 to 7 s, but at loads of 150 to 650 (agents building Rust) a few in seventy
+  took from 75 s to past 160 s (2026-12-01 to 03), and one over 8 minutes, in the kernel.
+  Meanwhile `ps -M` lists no threads, or one at 0.02 s of system time and none of its own, or
+  doesn't come back within 120 s; `sample` waits until the exec is over (two got through at the
+  moment one ended); a Terminate waits and ends the new build as its exec gets through (launchd:
+  "exited due to SIGTERM | sent by" the app that gave up); a bootout's SIGKILL doesn't end it
+  either (launchd: "Service did not exit 9 seconds after SIGKILL", then "Abandoning service
+  instance"); and the run lock and the socket stay held, so every server started meanwhile fails
+  with "Another of Codealong's servers is running for these files" (eleven over three minutes,
+  until the exec ended). What the exec waits on wasn't found: spindump needs root, and
+  syspolicyd, which assessed the new app's own launch in 0.6 s just before it asked, logged
+  nothing about the server's binary during those 8 minutes. It isn't the new binary's first run
+  being assessed: a fresh copy's first `--version` took 0.9 s and the next 0.03 s at a load of
+  400, and the app, started from that binary, has had its first run seconds before it asks. So an
+  app waits for a server in its exec, its list of what it hands over written since the ask and
+  the run lock held (serve.rs `exec_waits`, `still_in_exec`), however long that lasts, rather
+  than replacing it, which lost every ACP agent mid-turn five times on 2026-12-02 and 03, and
+  once more when the wait gave up at five minutes.
 - A terminal's side is non-blocking (os/pty `Master::nonblocking`, for every copy): its reader and
   writer wait in poll, so a hand-over can stop the writer while the program isn't reading and carry what
   it hadn't written to the next build (`Handed::pending`). A program reading lines throws away

@@ -40,24 +40,15 @@ const QUIT_WAIT: Duration = Duration::from_secs(10);
 const LOG_MAX: u64 = 20 * 1024 * 1024;
 
 /// How long an app waits for a server it asked to hand over to come back as its build, unless
-/// it's in its exec then (`EXEC_WAIT`).
+/// it's in its exec then, when it waits as long as that lasts (`exec_waits`).
 const HAND_OVER_WAIT: Duration = Duration::from_secs(60);
 
-/// How long an app waits for a server it asked to hand over that has got as far as its exec
-/// (`in_exec`), and for the new build that comes out of it to answer. An exec in place takes 0.3
-/// to 7 s; at loads of hundreds a few in seventy took from 75 s to past 160 s (2026-12-01 to
-/// 03), in the kernel: what the process waited on wasn't found (`ps -M` lists no threads, or
-/// one with no time of its own, and `sample` waits until the exec is over). Nor was it the
-/// new binary's first run being assessed, which costs a second at most and which the app,
-/// started from that binary, has already had. Meanwhile the process can't answer, a signal
-/// waits for the exec to end, and the run lock and the socket stay its own until the exec
-/// closes them, so a server started in its place can't start ("Another of Codealong's servers
-/// is running for these files"). Giving up on it after `HAND_OVER_WAIT` gained nothing and lost
-/// everything: the Terminate sent to replace it waited, and ended the new build the moment
-/// its exec was through, with every terminal and ACP agent handed to it. Agents' `codealong`
-/// commands wait on the start lock as long as this does, and a start after the app that asked
-/// has gone waits for the server too (`wait_out_exec`).
-const EXEC_WAIT: Duration = Duration::from_secs(5 * 60);
+/// How long after a server wrote its list of what it hands over a start that didn't ask for the
+/// hand-over still takes it for one in its exec (`wait_out_exec`): over three times the longest
+/// exec seen. It can't tell the list from one a hand-over that failed left beside a server of a
+/// build from before servers cleared those (`clear_left_list`) that has stopped answering, which
+/// is replaced, as it would be with no list, once the list is older than this.
+const UNASKED_EXEC_WAIT: Duration = Duration::from_secs(30 * 60);
 
 /// What a server becoming a new build in place (`hand_over`) hands over, listed in a file
 /// in this folder written last before its exec, and taken away by the new build as it starts
@@ -189,6 +180,7 @@ pub fn start() -> Result<Ctx, String> {
     let run = run_lock(&config::support_dir())?;
     let bound = server::bind()?;
     keep_run_lock(run);
+    clear_left_list(&config::support_dir());
     // Take over any ACP adapters handed across exec before the engine's first scan runs, so
     // active turns clear the `cut_off` mark `hosted.json` otherwise lays over them.
     let handed = HANDED.lock().ok().and_then(|mut h| h.take());
@@ -499,10 +491,11 @@ fn hand_over_from(s: &Status) -> Option<Status> {
     eprintln!("Codealong's server (pid {}) becomes this build, handing its terminals over.", s.pid);
     // Its apps quit first, then each terminal is handed over once what it read and what it was
     // writing are in (terminals.rs `hand_over`): seconds at most on a busy Mac.
-    let list = handover_dir().join(HANDOVER_LIST);
+    let support = config::support_dir();
     let asked = Instant::now();
     let mut marks = 0;
     let mut exec = Exec::Unseen;
+    let mut looked = Duration::ZERO;
     let mut said = false;
     loop {
         if let Some(now) = running_within(Duration::from_secs(2)).filter(|n| n.pid == s.pid && n.engine.as_deref() == Some(ENGINE)) {
@@ -520,7 +513,7 @@ fn hand_over_from(s: &Status) -> Option<Status> {
             marks = passed;
             perf::sample_handover(s.pid, format!("Codealong's server (pid {}) hadn't become this build {} s after it was asked", s.pid, waited.as_secs()));
         }
-        exec = exec.look(waited, in_exec(&list, asked_at));
+        exec = exec.look(waited, still_in_exec(&support, asked_at, exec, waited, &mut looked));
         if !hand_over_waits(waited, exec) {
             return None;
         }
@@ -559,15 +552,31 @@ impl Exec {
 }
 
 /// Whether a start goes on waiting for a server becoming a new build that hasn't answered,
-/// `waited` into the wait, past `HAND_OVER_WAIT`: up to `EXEC_WAIT`, while it's in its exec, or
-/// left it lately enough for the new build to be starting (one has `START_WAIT` to answer).
+/// `waited` into the wait, past `HAND_OVER_WAIT`: for as long as it's in its exec, and once it has
+/// left it, for as long as the new build has to answer (`START_WAIT`), as one just started has.
+///
+/// An exec in place takes 0.3 to 7 s; at loads of hundreds some took from 75 s to past 160 s
+/// (2026-12-01 to 03), and one over 8 minutes, in the kernel: what the process waited on wasn't
+/// found (`ps -M` lists no threads, or one with no time of its own, or doesn't come back, and
+/// `sample` waits until the exec is over). Nor was it the new binary's first run being assessed,
+/// which costs a second at most and which the app, started from that binary, has already had.
+/// Meanwhile the process can't answer, a signal waits for the exec to end (launchd's SIGKILL
+/// didn't end it within 9 s either, and launchd abandoned it), and the run lock and the socket
+/// stay its own until the exec closes them, so no server can start in its place ("Another of
+/// Codealong's servers is running for these files", eleven times over three minutes). Giving up
+/// on it, after `HAND_OVER_WAIT` and later after five minutes, gained nothing and lost
+/// everything: the Terminate sent to replace it waited, and ended the new build the moment its
+/// exec was through, with every terminal and ACP agent handed to it. So nothing gives up on an
+/// exec under way: the run lock it holds says so (`still_in_exec`), and a server whose exec
+/// fails, or that's ended in it, lets go of it as it goes. Agents' `codealong` commands wait on
+/// the start lock as long as this does, and a start after the app that asked has gone waits for
+/// the server too (`wait_out_exec`).
 fn exec_waits(waited: Duration, exec: Exec) -> bool {
-    waited < EXEC_WAIT
-        && match exec {
-            Exec::Unseen => false,
-            Exec::In => true,
-            Exec::LeftAt(at) => waited.saturating_sub(at) < START_WAIT,
-        }
+    match exec {
+        Exec::Unseen => false,
+        Exec::In => true,
+        Exec::LeftAt(at) => waited.saturating_sub(at) < START_WAIT,
+    }
 }
 
 /// Whether an app goes on waiting for a server it asked to become this build that is still there
@@ -582,15 +591,11 @@ fn hand_over_waits(waited: Duration, exec: Exec) -> bool {
 /// with it the start lock) answers nobody, and the next start, an app's or a command's, would
 /// launch one in its place, taking its job out of launchd: that ends it, and all it hands over,
 /// as surely as giving up on it did. So a start that finds no server answering and a list of what
-/// one hands over in `support`, written within `EXEC_WAIT`, waits as the app that asked would
-/// have (`exec_waits`, from the list's writing), and the server once it answers, through
-/// `answer`, `since` saying how long it has waited. With the run lock held the server is in its
-/// exec; with it free, either the exec just ended and the new build is starting, or it failed
-/// and left its list, so the wait is only what a new build has to answer. The lock is looked at
-/// again every `LOCK_LOOKS` while the list stays, as a server whose exec fails, or that's killed
-/// in it, lets go of the lock as it goes and leaves its list. A look takes the lock for a moment
-/// when it's free, and only just after the list was seen there: until the new build takes the
-/// list (`take_handover`, before anything else it does), it hasn't tried for the lock.
+/// one hands over in `support`, written within `UNASKED_EXEC_WAIT`, waits as the app that asked
+/// would have (`exec_waits`, from the list's writing, up to `UNASKED_EXEC_WAIT`), and the server
+/// once it answers, through `answer`, `since` saying how long it has waited. With the run lock
+/// held the server is in its exec; with it free, either the exec just ended and the new build is
+/// starting, or it failed and left its list, so the wait is only what a new build has to answer.
 fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<Status>, mut since: impl FnMut() -> Duration) -> Option<Status> {
     let list = support.join("handover").join(HANDOVER_LIST);
     let written = std::fs::metadata(&list).and_then(|m| m.modified()).ok()?;
@@ -603,26 +608,46 @@ fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<S
             return Some(s);
         }
         let waited = age + since();
-        let mut there = in_exec(&list, written);
-        if there && exec == Exec::In && waited.saturating_sub(looked) >= LOCK_LOOKS {
-            looked = waited;
-            there = run_lock(support).is_err();
-        }
-        exec = exec.look(waited, there);
-        if !exec_waits(waited, exec) {
+        exec = exec.look(waited, still_in_exec(support, written, exec, waited, &mut looked));
+        if waited >= UNASKED_EXEC_WAIT || !exec_waits(waited, exec) {
             return None;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
 
-/// How often a start waiting out another's exec (`wait_out_exec`) looks at the run lock again.
+/// Whether a look `waited` into a wait for a server becoming a new build finds it in its exec: its
+/// list of what it hands over, in `support`, is there, written since `since` (`in_exec`), and
+/// while the last look found it in it (`exec`), the run lock is still held, looked at again every
+/// `LOCK_LOOKS` (`looked`, when it last was), as a server whose exec fails, or that's ended in it,
+/// lets go of the lock as it goes and leaves its list. A look takes the lock for a moment when
+/// it's free, and only just after the list was seen there: until the new build takes the list
+/// (`take_handover`, before anything else it does), it hasn't tried for the lock.
+fn still_in_exec(support: &std::path::Path, since: std::time::SystemTime, exec: Exec, waited: Duration, looked: &mut Duration) -> bool {
+    let there = in_exec(&support.join("handover").join(HANDOVER_LIST), since);
+    if !there || exec != Exec::In || waited.saturating_sub(*looked) < LOCK_LOOKS {
+        return there;
+    }
+    *looked = waited;
+    run_lock(support).is_err()
+}
+
+/// How often a wait for a server in its exec looks at the run lock again (`still_in_exec`).
 const LOCK_LOOKS: Duration = Duration::from_secs(2);
 
 /// What a start finding no server answering takes a list of what one hands over, written `age`
 /// ago, with the run lock `held` or not, to say of its exec: None when it's past waiting for.
 fn exec_found(age: Duration, held: bool) -> Option<Exec> {
-    (age < EXEC_WAIT).then_some(if held { Exec::In } else { Exec::LeftAt(age) })
+    (age < UNASKED_EXEC_WAIT).then_some(if held { Exec::In } else { Exec::LeftAt(age) })
+}
+
+/// A list of what a server hands over that's still there once a server has the run lock is one
+/// a hand-over that failed left: the build it was handed to took it before trying for the lock
+/// (`take_handover`), and a server in its exec would hold the lock. Cleared, so that a start
+/// finding this server slow to answer, or stopped, doesn't take it for one in its exec and wait
+/// for it (`wait_out_exec`).
+fn clear_left_list(support: &std::path::Path) {
+    let _ = std::fs::remove_file(support.join("handover").join(HANDOVER_LIST));
 }
 
 /// Whether a server asked at `asked_at` to become this build is in its exec: the list of what it
@@ -1135,9 +1160,11 @@ mod tests {
         // Out of its exec and not answering: the new build has what a server just started has.
         assert!(hand_over_waits(s(75) + START_WAIT - s(1), Exec::LeftAt(s(75))));
         assert!(!hand_over_waits(s(75) + START_WAIT, Exec::LeftAt(s(75))));
-        // In its exec all along: waited on past the longest seen (some 170 s), up to `EXEC_WAIT`.
+        // In its exec all along: waited on however long it takes, as nothing can start in its
+        // place meanwhile (2026-12-03: one took over 8 minutes, and giving up at five ended it).
         assert!(hand_over_waits(s(170), Exec::In));
-        assert!(!hand_over_waits(EXEC_WAIT, Exec::In));
+        assert!(hand_over_waits(s(9 * 60), Exec::In));
+        assert!(hand_over_waits(s(60 * 60), Exec::In));
     }
 
     /// The new build's time to answer counts from the first look that finds the exec over, not
@@ -1170,8 +1197,10 @@ mod tests {
         let after = exec_found(s(70), false).unwrap();
         assert!(exec_waits(s(70) + START_WAIT - s(1), after));
         assert!(!exec_waits(s(70) + START_WAIT, after));
-        // A list from longer ago is no sign of a hand-over going on.
-        assert_eq!(exec_found(EXEC_WAIT, true), None);
+        // One written 9 minutes ago is still an exec under way; one from longer ago than any
+        // exec takes is no sign of a hand-over going on.
+        assert_eq!(exec_found(s(9 * 60), true), Some(Exec::In));
+        assert_eq!(exec_found(UNASKED_EXEC_WAIT, true), None);
 
         // With a list just written and the run lock held, the start waits for the server's
         // answer; with no list it goes on to start one, at once.
@@ -1193,8 +1222,8 @@ mod tests {
 
     /// A server whose exec fails, or that's killed in it, while a later start waits for it lets
     /// go of the run lock and leaves its list: the start waits only what a new build would have
-    /// to answer, then starts one, as with no hand-over, rather than for all of `EXEC_WAIT` with
-    /// every other start waiting behind it.
+    /// to answer, then starts one, as with no hand-over, rather than for all of
+    /// `UNASKED_EXEC_WAIT` with every other start waiting behind it.
     #[test]
     fn a_later_start_stops_waiting_once_the_server_in_its_exec_is_gone() {
         let support = crate::fixtures::scratch("exec-gone");
@@ -1211,7 +1240,7 @@ mod tests {
         let since = || Duration::from_secs(5) * looks.get();
         assert!(wait_out_exec(&support, answer, since).is_none());
         let waited = since();
-        assert!(waited >= START_WAIT && waited <= START_WAIT + LOCK_LOOKS + Duration::from_secs(10), "gave up {waited:?} in, past what a new build has to answer and well before EXEC_WAIT");
+        assert!(waited >= START_WAIT && waited <= START_WAIT + LOCK_LOOKS + Duration::from_secs(10), "gave up {waited:?} in, past what a new build has to answer and well before UNASKED_EXEC_WAIT");
         assert!(support.join("handover").join(HANDOVER_LIST).exists(), "the list left as it was");
     }
 
@@ -1238,6 +1267,71 @@ mod tests {
         let waited = since();
         let gone = Duration::from_secs(60);
         assert!(waited >= gone + START_WAIT && waited <= gone + START_WAIT + LOCK_LOOKS + Duration::from_secs(5), "gave up {waited:?} in");
+    }
+
+    /// The app that asked goes by the same looks: a list written since its ask with the run lock
+    /// held is an exec under way however long it lasts, and the lock let go of with the list still
+    /// there (the exec over and the new build not yet started, or a server ended in its exec)
+    /// is a new build that has what one just started has to answer.
+    #[test]
+    fn the_app_that_asked_waits_while_the_run_lock_is_held_and_no_longer() {
+        let s = Duration::from_secs;
+        let support = crate::fixtures::scratch("asked-exec");
+        let held = run_lock(&support).unwrap();
+        let asked = std::time::SystemTime::now();
+        let mut looked = Duration::ZERO;
+        assert!(!still_in_exec(&support, asked, Exec::Unseen, s(1), &mut looked), "no list yet");
+        std::fs::create_dir_all(support.join("handover")).unwrap();
+        std::fs::write(support.join("handover").join(HANDOVER_LIST), b"{}").unwrap();
+        let mut exec = Exec::Unseen;
+        for at in (2..9 * 60).step_by(7).map(s) {
+            exec = exec.look(at, still_in_exec(&support, asked, exec, at, &mut looked));
+            assert_eq!(exec, Exec::In, "{at:?} after the ask");
+            assert!(hand_over_waits(at, exec));
+        }
+        drop(held);
+        let at = s(9 * 60);
+        exec = exec.look(at, still_in_exec(&support, asked, exec, at, &mut looked));
+        assert_eq!(exec, Exec::LeftAt(at), "the lock let go of");
+        assert!(hand_over_waits(at + START_WAIT - s(1), exec));
+        assert!(!hand_over_waits(at + START_WAIT, exec));
+    }
+
+    /// A start that didn't ask waits for a list with the run lock held only as long after its
+    /// writing as an exec could be going on: past that it's one a failed hand-over left beside a
+    /// server that holds the lock and has stopped answering, which is replaced as without a list.
+    #[test]
+    fn a_later_start_gives_up_on_a_list_older_than_any_exec() {
+        let support = crate::fixtures::scratch("exec-left");
+        let held = run_lock(&support).unwrap();
+        std::fs::create_dir_all(support.join("handover")).unwrap();
+        std::fs::write(support.join("handover").join(HANDOVER_LIST), b"{}").unwrap();
+        let looks = std::cell::Cell::new(0u32);
+        let step = Duration::from_secs(5 * 60);
+        let since = || step * looks.get();
+        let answer = || {
+            looks.set(looks.get() + 1);
+            None
+        };
+        assert!(wait_out_exec(&support, answer, since).is_none());
+        let waited = since();
+        assert!(waited >= UNASKED_EXEC_WAIT && waited <= UNASKED_EXEC_WAIT + step, "gave up {waited:?} in");
+        drop(held);
+    }
+
+    /// A server that has the run lock clears a list a failed hand-over left, and nothing else
+    /// in the hand-over's folder.
+    #[test]
+    fn a_server_starting_clears_a_list_a_failed_hand_over_left() {
+        let support = crate::fixtures::scratch("left-list");
+        let dir = support.join("handover");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(HANDOVER_LIST), b"{}").unwrap();
+        std::fs::write(dir.join("term-1-1.snap"), b"").unwrap();
+        clear_left_list(&support);
+        assert!(!dir.join(HANDOVER_LIST).exists());
+        assert!(dir.join("term-1-1.snap").exists());
+        clear_left_list(&support);
     }
 
     /// The list of what a server hands over says it's in its exec only while it's there and was

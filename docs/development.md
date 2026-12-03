@@ -510,11 +510,13 @@ continue_after_restart`), and so is everything on Windows, which hands nothing o
 server of another binary, which is replaced. A hand-over takes 0.3 to 7 s; one that hasn't come
 back after 15 s, and again after 45, has what the server's threads are doing written to
 `stalls/handover-<time>.txt` beside the logs, named in `server.log` (perf.rs `sample_handover`).
-On 2026-12-01 one sat in its exec for some 150 s, launchd unable to end it, and holding the lock
-below kept out the servers the app started meanwhile. Codealong beside Codealong Dev, or a
-debug build in a worktree, is another binary, so what the server installs and starts always
-comes from the app you opened; on a Mac only an installed app's command starts a server by
-itself. One server runs for a folder of files, holding a lock beside them for its life
+On 2026-12-01 one sat in its exec for some 150 s, and on 12-03 one for over 8 minutes, launchd
+unable to end it, and holding the lock below kept out the servers the app started meanwhile; so
+the app waits out an exec however long it lasts (serve.rs `exec_waits`), as giving up on one
+only ends the new build, and all it was handed, as its exec gets through. Codealong beside
+Codealong Dev, or a debug build in a worktree, is another binary, so what the server installs
+and starts always comes from the app you opened; on a Mac only an installed app's command
+starts a server by itself. One server runs for a folder of files, holding a lock beside them for its life
 (`server.run.lock`), however it was started. Of two apps, the one opened last stays: one opening
 asks those opened before it to quit, the server tells an older one that connects after a newer to
 quit, and an older one finding a newer one's server of another build gives way rather than
