@@ -310,6 +310,29 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                 let mut compat_queue = Vec::with_capacity(h.priority_next.len() + h.queue.len());
                 compat_queue.extend(h.priority_next.iter().cloned());
                 compat_queue.extend(h.queue.iter().cloned());
+                let steer_recovery = h
+                    .steer_recovery
+                    .as_ref()
+                    .and_then(|(claim, rec)| h.turn.as_ref().is_some_and(|t| t.is(claim)).then(|| super::steer::snapshot_recovery(rec)).flatten());
+                let mut returned = h.returned.clone();
+                if let Some(sp) = &h.starting_prompt {
+                    for d in &sp.deferred_returned {
+                        if !returned.iter().any(|m| m.id == d.id) {
+                            returned.push(d.clone());
+                        }
+                    }
+                }
+                // Rollback compatibility: include post-handoff deferred drafts in `returned` too so
+                // an older server build that ignores `SteerRecoverySnapshot.deferred_returned` still
+                // preserves them in the reply box and `hosted.json`; current `take_over` strips them
+                // back out of live `h.returned` while `steer_recovery` keeps holding them deferred.
+                if let Some(rec) = &steer_recovery {
+                    for d in &rec.deferred_returned {
+                        if !returned.iter().any(|m| m.id == d.id) {
+                            returned.push(d.clone());
+                        }
+                    }
+                }
                 list.push(HandedSession {
                     key: key.clone(),
                     id: h.id.clone(),
@@ -327,13 +350,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     priority_next: Vec::new(),
                     priority_next_ids: h.priority_next.iter().map(|m| m.id.clone()).collect(),
                     starting_prompt: h.starting_prompt.as_ref().map(|sp| sp.msg.clone()),
-                    returned: {
-                        let mut r = h.returned.clone();
-                        if let Some(sp) = &h.starting_prompt {
-                            r.extend(sp.deferred_returned.iter().cloned());
-                        }
-                        r
-                    },
+                    returned,
                     pending_model: h.pending_model.clone(),
                     pending_effort: h.pending_effort.clone(),
                     text: h.text.clone(),
@@ -347,10 +364,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     cut_off: h.cut_off,
                     not_cut_off: h.not_cut_off,
                     cancelled: h.turn.as_ref().is_some_and(Claim::is_cancelled),
-                    steer_recovery: h
-                        .steer_recovery
-                        .as_ref()
-                        .and_then(|(claim, rec)| h.turn.as_ref().is_some_and(|t| t.is(claim)).then(|| super::steer::snapshot_recovery(rec)).flatten()),
+                    steer_recovery,
                     unflushed_pause: h.unflushed_pause,
                 });
             }
@@ -755,14 +769,18 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                     let suppressed = waiting || s.cancelled;
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
                         let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
+                        let mut live_returned = s.returned;
                         let (handoff, steer_recovery) = match s.steer_recovery {
                             Some(snap) => {
+                                if !snap.deferred_returned.is_empty() {
+                                    live_returned.retain(|m| !snap.deferred_returned.iter().any(|d| d.id == m.id));
+                                }
                                 let (hnd, rec) = super::steer::SteerHandoff::from_handed(&s.key, &turn, snap, ag.clone(), req_id);
                                 (Some(hnd), Some((turn.clone(), rec)))
                             }
                             None => (None, None),
                         };
-                        let persist_queue = !handed_queue.is_empty() || !priority_next.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some() || steer_recovery.is_some();
+                        let persist_queue = !handed_queue.is_empty() || !priority_next.is_empty() || !live_returned.is_empty() || s.starting_prompt.is_some() || steer_recovery.is_some();
                         st.sessions.insert(
                             s.key.clone(),
                             Hosted {
@@ -783,7 +801,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 queue: handed_queue,
                                 priority_next,
                                 starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt::new(msg, Some(turn.clone()))),
-                                returned: s.returned,
+                                returned: live_returned,
                                 pending_model: s.pending_model,
                                 pending_effort: s.pending_effort,
                                 replaying: false,

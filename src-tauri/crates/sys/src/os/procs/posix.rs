@@ -143,6 +143,11 @@ pub fn pipe_out_from_child(pipe: ChildStdout) -> std::fs::File {
     std::os::fd::OwnedFd::from(pipe).into()
 }
 
+/// Whether this platform supports passing live pipe descriptors across `exec` (`dup_pipe`).
+pub fn supports_pipe_handover() -> bool {
+    true
+}
+
 /// A close-on-exec copy of a pipe `File` for a server hand-over (serve.rs `hand_over`).
 pub fn dup_pipe(pipe: &std::fs::File) -> Option<super::Fd> {
     dup_cloexec(pipe.as_raw_fd())

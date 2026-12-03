@@ -207,9 +207,47 @@ impl Drop for StdinGuard<'_> {
     }
 }
 
+enum TryAcquire {
+    Busy,
+    Closed,
+}
+
 impl StdinGate {
     fn new(pipe: File) -> Self {
         Self { state: Mutex::new(StdinState { pipe: Some(pipe), busy: false, closed: false }), free: Condvar::new() }
+    }
+
+    fn try_acquire(&self, ending: &AtomicBool) -> std::result::Result<StdinGuard<'_>, TryAcquire> {
+        if ending.load(Ordering::SeqCst) {
+            return Err(TryAcquire::Closed);
+        }
+        let mut s = lock(&self.state);
+        if s.closed || ending.load(Ordering::SeqCst) {
+            return Err(TryAcquire::Closed);
+        }
+        if s.busy {
+            return Err(TryAcquire::Busy);
+        }
+        let Some(pipe) = s.pipe.take() else { return Err(TryAcquire::Closed) };
+        s.busy = true;
+        Ok(StdinGuard { gate: self, pipe: Some(pipe) })
+    }
+
+    /// Waits without taking ownership until stdin is idle and open, returning `false` on close or
+    /// deadline expiry. Used by `hand_over_within` while the stdout reader is resumed.
+    fn wait_idle(&self, deadline: Instant, ending: &AtomicBool) -> bool {
+        let mut s = lock(&self.state);
+        while s.busy {
+            if s.closed || ending.load(Ordering::SeqCst) {
+                return false;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            s = self.free.wait_timeout(s, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        !s.closed && !ending.load(Ordering::SeqCst) && s.pipe.is_some()
     }
 
     fn acquire(&self, deadline: Option<Instant>, ending: &AtomicBool) -> io::Result<StdinGuard<'_>> {
@@ -543,60 +581,80 @@ impl Client {
     }
 
     fn hand_over_within(&self, wait: Duration, abort_after_pause: bool) -> Option<Handed> {
-        if self.is_closed() || self.ending.load(Ordering::SeqCst) {
+        if !procs::supports_pipe_handover() || self.is_closed() || self.ending.load(Ordering::SeqCst) {
             return None;
         }
         let deadline = Instant::now() + wait;
-        let (stdout, unread) = {
-            let mut slot = lock(&self.hand_over_slot.state);
-            if !matches!(*slot, HandOverState::Idle) {
-                return None;
-            }
-            *slot = HandOverState::Requested;
-            self.handing_over.store(true, Ordering::SeqCst);
-            loop {
-                match std::mem::replace(&mut *slot, HandOverState::Idle) {
-                    HandOverState::Paused(stdout, unread) => {
-                        if abort_after_pause {
-                            *slot = HandOverState::Resume(stdout, unread);
-                            self.hand_over_slot.cv.notify_all();
-                            return None;
-                        }
-                        *slot = HandOverState::Committing;
-                        break (stdout, unread);
-                    }
-                    HandOverState::Closed => {
-                        *slot = HandOverState::Closed;
-                        self.handing_over.store(false, Ordering::SeqCst);
-                        return None;
-                    }
-                    HandOverState::Requested => {
-                        let left = deadline.saturating_duration_since(Instant::now());
-                        if left.is_zero() {
-                            // `*slot` is now `HandOverState::Idle`: mutually exclusive with the
-                            // reader transitioning `Requested -> Paused`.
-                            self.handing_over.store(false, Ordering::SeqCst);
-                            return None;
-                        }
-                        *slot = HandOverState::Requested;
-                        slot = self.hand_over_slot.cv.wait_timeout(slot, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
-                    }
-                    other => {
-                        *slot = other;
-                        self.handing_over.store(false, Ordering::SeqCst);
-                        return None;
-                    }
-                }
-            }
-        };
         let resume_reader = |stdout: File, unread: Vec<u8>| {
             let mut slot = lock(&self.hand_over_slot.state);
             *slot = HandOverState::Resume(stdout, unread);
             self.hand_over_slot.cv.notify_all();
         };
-        let Ok(mut stdin_guard) = self.stdin.acquire(Some(Instant::now() + wait), &self.ending) else {
-            resume_reader(stdout, unread);
-            return None;
+        let (stdout, unread, mut stdin_guard) = loop {
+            let (stdout, unread) = {
+                let mut slot = lock(&self.hand_over_slot.state);
+                while matches!(*slot, HandOverState::Resume(_, _)) {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() || self.ending.load(Ordering::SeqCst) {
+                        return None;
+                    }
+                    slot = self.hand_over_slot.cv.wait_timeout(slot, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                if !matches!(*slot, HandOverState::Idle) {
+                    return None;
+                }
+                *slot = HandOverState::Requested;
+                self.handing_over.store(true, Ordering::SeqCst);
+                loop {
+                    match std::mem::replace(&mut *slot, HandOverState::Idle) {
+                        HandOverState::Paused(stdout, unread) => {
+                            if abort_after_pause {
+                                *slot = HandOverState::Resume(stdout, unread);
+                                self.hand_over_slot.cv.notify_all();
+                                return None;
+                            }
+                            *slot = HandOverState::Committing;
+                            break (stdout, unread);
+                        }
+                        HandOverState::Closed => {
+                            *slot = HandOverState::Closed;
+                            self.handing_over.store(false, Ordering::SeqCst);
+                            return None;
+                        }
+                        HandOverState::Requested => {
+                            let left = deadline.saturating_duration_since(Instant::now());
+                            if left.is_zero() {
+                                // `*slot` is now `HandOverState::Idle`: mutually exclusive with the
+                                // reader transitioning `Requested -> Paused`.
+                                self.handing_over.store(false, Ordering::SeqCst);
+                                return None;
+                            }
+                            *slot = HandOverState::Requested;
+                            slot = self.hand_over_slot.cv.wait_timeout(slot, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
+                        }
+                        other => {
+                            *slot = other;
+                            self.handing_over.store(false, Ordering::SeqCst);
+                            return None;
+                        }
+                    }
+                }
+            };
+            match self.stdin.try_acquire(&self.ending) {
+                Ok(guard) => break (stdout, unread, guard),
+                Err(TryAcquire::Closed) => {
+                    resume_reader(stdout, unread);
+                    return None;
+                }
+                Err(TryAcquire::Busy) => {
+                    // Resume the stdout reader immediately before waiting for stdin to become idle
+                    // so pending replies keep arriving and a child blocked on stdout can drain stdin.
+                    resume_reader(stdout, unread);
+                    if !self.stdin.wait_idle(deadline, &self.ending) {
+                        return None;
+                    }
+                }
+            }
         };
         let stdin_fd = procs::dup_pipe(stdin_guard.pipe_mut());
         let stdout_fd = procs::dup_pipe(&stdout);
@@ -1349,6 +1407,7 @@ mod tests {
         });
         let handed = client.hand_over();
         releaser.join().unwrap();
+        assert_eq!(procs::supports_pipe_handover(), !crate::os::is_windows());
         if crate::os::is_windows() {
             assert!(handed.is_none());
             client.end(Duration::from_millis(200));
@@ -1365,5 +1424,68 @@ mod tests {
             let _ = crate::os::pty::reap(handed.pid);
             let _ = got_rx.try_recv();
         }
+    }
+
+    #[test]
+    fn hand_over_resumes_reader_during_stdin_contention_so_pending_reply_arrives() {
+        let dir = crate::store::test_dir("rpc-handover-stdin-contention");
+        let reply_gate = dir.join("reply_gate");
+        let script = format!(
+            r#"read one; while [ ! -f '{}' ]; do sleep 0.02; done; answer "$one"; exec sleep 60"#,
+            reply_gate.display(),
+        );
+        let (client, _rx) = child(&script, Wire::Bare);
+        let (first_id, first_rx) = client.start_request_if("first", json!({}), None, || true).unwrap().unwrap();
+        assert_eq!(first_id, 1);
+
+        // Hold the stdin gate busy inside `wanted()` without writing to the pipe.
+        let link = client.link.clone();
+        let (holding_tx, holding_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let holder = std::thread::spawn(move || {
+            link.start_request_if("hold", json!({}), None, || {
+                let _ = holding_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(10));
+                false
+            })
+        });
+        holding_rx.recv_timeout(Duration::from_secs(5)).expect("holder acquired stdin");
+
+        // Start a long-timeout handover while stdin is contended: it must resume the stdout reader
+        // instead of parking it behind the busy stdin writer.
+        let client = Arc::new(client);
+        let client_ho = client.clone();
+        let ho = std::thread::spawn(move || client_ho.hand_over_within(Duration::from_secs(10), false));
+        // Give handover a moment to pause the reader, observe busy stdin, and resume the reader.
+        std::thread::sleep(Duration::from_millis(80));
+
+        // Release the child's reply to `first` while stdin is STILL held busy and handover is waiting.
+        std::fs::write(&reply_gate, "go").unwrap();
+        let answer = first_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("pending reply must arrive while stdin is contended")
+            .expect("reply succeeded");
+        assert_eq!(answer, json!({ "method": "first" }));
+
+        // Release stdin contention: handover retries and succeeds cleanly on Unix.
+        let _ = release_tx.send(());
+        holder.join().unwrap();
+        let handed = ho.join().unwrap();
+        if procs::supports_pipe_handover() {
+            let mut handed = handed.expect("hand_over must succeed once stdin contention clears");
+            // SAFETY: closing dup'd fds owned by this test.
+            unsafe {
+                crate::os::pty::close(handed.stdin_fd);
+                crate::os::pty::close(handed.stdout_fd);
+            }
+            handed.stdin_fd = -1;
+            handed.stdout_fd = -1;
+            let _ = crate::os::procs::signal(handed.pid, crate::os::procs::Signal::Kill);
+            let _ = crate::os::pty::reap(handed.pid);
+        } else {
+            assert!(handed.is_none());
+            client.end_gracefully(Duration::from_millis(200));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

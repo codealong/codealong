@@ -498,7 +498,7 @@ impl SteerHandoff {
                                     TimedOutAction::SettlePrev(outcome.into_result(), done_turn_began)
                                 } else if is_refused && prev_outcome.is_some() {
                                     let outcome = prev_outcome.unwrap();
-                                    recover_superseded_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, prev_cancel_gen, outcome.is_clean());
+                                    recover_superseded_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, prev_cancel_gen, outcome.is_clean(), &self.recovery);
                                     TimedOutAction::SettlePrev(outcome.into_result(), None)
                                 } else {
                                     let flushed = flush_matching_steering(h, steer_id.as_deref(), None)
@@ -583,7 +583,7 @@ impl SteerHandoff {
                                     recover_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &self.new_turn, prev_cancel_gen, prev_clean);
                                     (Some(prev_outcome.into_result()), done_turn_began, false)
                                 } else {
-                                    recover_superseded_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, prev_cancel_gen, prev_clean);
+                                    recover_superseded_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, prev_cancel_gen, prev_clean, &self.recovery);
                                     (Some(prev_outcome.into_result()), None, false)
                                 }
                             } else {
@@ -646,6 +646,42 @@ impl SteerHandoff {
     }
 }
 
+/// Whether `msg` is an automated own-PR review that has already been superseded by a newer review
+/// for the same PR currently sitting in `h.steering`, a newer `h.steer_recovery`, `h.priority_next`,
+/// or `h.queue`.
+fn review_superseded_in_flight(h: &Hosted, msg: &HeldPrompt, self_rec: Option<&Arc<Mutex<HandoffRecovery>>>) -> bool {
+    let Some(pr_key) = queue::review_pr_key(msg) else { return false };
+    let same_pr = |other: &HeldPrompt| other.id != msg.id && queue::review_pr_key(other).as_deref() == Some(pr_key.as_str());
+    if h.steering.as_ref().is_some_and(|sc| same_pr(&sc.msg)) {
+        return true;
+    }
+    if h.priority_next.iter().any(&same_pr) || h.queue.iter().any(&same_pr) {
+        return true;
+    }
+    if let Some((_, rec)) = &h.steer_recovery {
+        if self_rec.is_none_or(|me| !Arc::ptr_eq(rec, me)) {
+            let r = rec.lock().unwrap_or_else(|e| e.into_inner());
+            if r.queued.as_ref().is_some_and(|(m, _, _)| same_pr(m)) || r.direct.as_ref().is_some_and(&same_pr) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Marks `prev_rec` (and any parked recovery chain behind it) superseded if `new_msg` is an
+/// automated own-PR review for the same PR URL.
+pub(in crate::acp) fn mark_recovery_superseded_by(prev_rec: Option<&(Claim, Arc<Mutex<HandoffRecovery>>)>, new_msg: &HeldPrompt) {
+    let Some(pr_key) = queue::review_pr_key(new_msg) else { return };
+    let Some((_, rec)) = prev_rec else { return };
+    let matches = |m: &HeldPrompt| m.id != new_msg.id && queue::review_pr_key(m).as_deref() == Some(pr_key.as_str());
+    visit_recovery_chain(rec, |r| {
+        if r.queued.as_ref().is_some_and(|(m, _, _)| matches(m)) || r.direct.as_ref().is_some_and(matches) {
+            r.superseded = true;
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn recover_delayed_steer(
     h: &mut Hosted,
@@ -666,32 +702,41 @@ fn recover_delayed_steer(
         // `h.returned` so a restart during any pending model switch never runs failed-turn drafts.
         if can_restore {
             if let Some((msg, before_ids, after_ids)) = queued {
-                let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
-                h.queue_gen = h.queue_gen.wrapping_add(1);
-                if stopped {
-                    append_deferred_to_steering(h, steer_id, &rec_deferred);
-                    if !flush_matching_steering(h, steer_id, Some(&msg)) {
-                        merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
+                if !review_superseded_in_flight(h, &msg, None) {
+                    let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
+                    h.queue_gen = h.queue_gen.wrapping_add(1);
+                    if stopped {
+                        append_deferred_to_steering(h, steer_id, &rec_deferred);
+                        if !flush_matching_steering(h, steer_id, Some(&msg)) {
+                            merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
+                        }
+                    } else {
+                        flush_matching_steering(h, steer_id, None);
+                        queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
+                        let mut drained = std::mem::take(&mut h.priority_next);
+                        drained.append(&mut h.queue);
+                        queue::return_from(&mut h.returned, drained);
+                        merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                     }
-                } else {
-                    flush_matching_steering(h, steer_id, None);
-                    queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
-                    let mut drained = std::mem::take(&mut h.priority_next);
-                    drained.append(&mut h.queue);
-                    queue::return_from(&mut h.returned, drained);
-                    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                    return;
                 }
-                return;
-            }
-            if let Some(msg) = direct {
+            } else if let Some(msg) = direct {
                 h.queue_gen = h.queue_gen.wrapping_add(1);
                 flush_matching_steering(h, steer_id, None);
+                let mut combined = Vec::new();
                 if !stopped {
                     let mut drained = std::mem::take(&mut h.priority_next);
                     drained.append(&mut h.queue);
-                    queue::return_from(&mut h.returned, drained);
+                    queue::return_from(&mut combined, drained);
                 }
-                merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &rec_deferred);
+                for d in rec_deferred {
+                    if !combined.iter().any(|m| m.id == d.id) {
+                        combined.push(d);
+                    }
+                }
+                // Merge `msg` around `combined` using `direct_before_ids` so drafts queued after
+                // `msg` stay behind `msg` even when the queue was empty when `msg` was sent.
+                merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &combined);
                 return;
             }
         }
@@ -706,21 +751,22 @@ fn recover_delayed_steer(
     }
     if can_restore {
         if let Some((msg, before_ids, after_ids)) = queued {
-            let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
-            h.queue_gen = h.queue_gen.wrapping_add(1);
-            if stopped {
-                append_deferred_to_steering(h, steer_id, &rec_deferred);
-                if !flush_matching_steering(h, steer_id, Some(&msg)) {
-                    merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
+            if !review_superseded_in_flight(h, &msg, None) {
+                let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
+                h.queue_gen = h.queue_gen.wrapping_add(1);
+                if stopped {
+                    append_deferred_to_steering(h, steer_id, &rec_deferred);
+                    if !flush_matching_steering(h, steer_id, Some(&msg)) {
+                        merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
+                    }
+                } else {
+                    flush_matching_steering(h, steer_id, None);
+                    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                    queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
                 }
-            } else {
-                flush_matching_steering(h, steer_id, None);
-                merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
-                queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
+                return;
             }
-            return;
-        }
-        if let Some(msg) = direct {
+        } else if let Some(msg) = direct {
             h.queue_gen = h.queue_gen.wrapping_add(1);
             flush_matching_steering(h, steer_id, None);
             merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &rec_deferred);
@@ -744,24 +790,28 @@ fn recover_superseded_delayed_steer(
     rec_deferred: Vec<QueuedMessage>,
     prev_cancel_gen: u64,
     prev_clean: bool,
+    self_rec: &Arc<Mutex<HandoffRecovery>>,
 ) {
     flush_matching_steering(h, steer_id, None);
     let session_stopped = !h.running || h.turn.as_ref().is_some_and(Claim::is_cancelled) || h.cancel_gen != prev_cancel_gen;
     if can_restore {
         if let Some((msg, before_ids, after_ids)) = queued {
-            h.queue_gen = h.queue_gen.wrapping_add(1);
-            if prev_clean && !session_stopped {
-                merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
-                queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
-            } else {
-                merge_steering_returned(&mut h.returned, Some(&msg), &before_ids, &after_ids, &rec_deferred);
+            if !review_superseded_in_flight(h, &msg, Some(self_rec)) {
+                h.queue_gen = h.queue_gen.wrapping_add(1);
+                if prev_clean && !session_stopped {
+                    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                    queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
+                } else {
+                    merge_steering_returned(&mut h.returned, Some(&msg), &before_ids, &after_ids, &rec_deferred);
+                }
+                return;
             }
-            return;
-        }
-        if let Some(msg) = direct {
-            h.queue_gen = h.queue_gen.wrapping_add(1);
-            merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &rec_deferred);
-            return;
+        } else if let Some(msg) = direct {
+            if !review_superseded_in_flight(h, &msg, Some(self_rec)) {
+                h.queue_gen = h.queue_gen.wrapping_add(1);
+                merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &rec_deferred);
+                return;
+            }
         }
     }
     merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
@@ -852,14 +902,29 @@ pub(in crate::acp) struct PromptSteerPrep {
 /// for `(prev_turn, prev_prompt_id)` so the old `run_turn_loop` hands off quietly when `agy acp`
 /// supersedes it.
 pub(in crate::acp) fn prep_prompt_steer(h: &mut Hosted, ag: AgentLease) -> Option<PromptSteerPrep> {
+    prep_prompt_steer_with(h, ag, None)
+}
+
+/// Like `prep_prompt_steer`, recording a direct steer's prompt and current queue anchor IDs under
+/// `state()` at claim time so later enqueues or a Stop before `run_turn_loop` starts cannot distort
+/// FIFO order or expose later drafts prematurely.
+pub(in crate::acp) fn prep_prompt_steer_direct(h: &mut Hosted, ag: AgentLease, direct: HeldPrompt) -> Option<PromptSteerPrep> {
+    prep_prompt_steer_with(h, ag, Some(direct))
+}
+
+fn prep_prompt_steer_with(h: &mut Hosted, ag: AgentLease, direct: Option<HeldPrompt>) -> Option<PromptSteerPrep> {
     let prev_prompt_id = h.prompt_id?;
     let prev_turn = h.turn.clone()?;
     let prev_since = h.since;
     let prev_cancel_gen = h.cancel_gen;
     let prev_steer_recovery = h.steer_recovery.take();
+    if let Some(ref msg) = direct {
+        mark_recovery_superseded_by(prev_steer_recovery.as_ref(), msg);
+    }
     let prev_recovery = prev_steer_recovery.as_ref().map(|(_, r)| r.clone());
+    let direct_before_ids = if direct.is_some() { h.queue.iter().map(|m| m.id.clone()).collect() } else { Vec::new() };
     let new_turn = Claim::already_sent();
-    let recovery = Arc::new(Mutex::new(HandoffRecovery { prev_cancel_gen, prev_recovery, ..Default::default() }));
+    let recovery = Arc::new(Mutex::new(HandoffRecovery { prev_cancel_gen, direct, direct_before_ids, prev_recovery, ..Default::default() }));
     let (signal_tx, signal_rx) = mpsc::channel();
     h.close_after_turn = false;
     h.superseded = Some(SupersededWait {
@@ -906,10 +971,12 @@ fn rollback_prompt_steer_locked(
     uncertain: bool,
 ) -> Result<PromptSteerResult> {
     let mut settle_prev: Option<(Arc<Agent>, Claim, i64, Result<Value>)> = None;
+    let mut done_turn_began: Option<i64> = None;
     {
         let mut st = state();
         if let Some(h) = st.sessions.get_mut(key) {
             clear_matching_recovery(h, &prep.new_turn);
+            let rec_deferred = std::mem::take(&mut prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).deferred_returned);
             let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn));
             let prev_still_pending = h.superseded.as_ref().is_some_and(|s| s.matches(&prep.prev_turn, prep.prev_prompt_id));
             if prev_still_pending {
@@ -927,37 +994,89 @@ fn rollback_prompt_steer_locked(
                     h.steer_recovery = prep.prev_steer_recovery.clone();
                     if uncertain || superseded_review {
                         flush_steering_returned(h, None);
+                        merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                     } else if let Some((msg, before_ids, after_ids)) = queued {
                         let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
                         if stopped {
-                            flush_steering_returned(h, Some(&msg));
+                            append_deferred_to_steering(h, Some(&msg.id), &rec_deferred);
+                            if !flush_matching_steering(h, Some(&msg.id), Some(&msg)) {
+                                merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
+                            }
                         } else {
                             flush_steering_returned(h, None);
+                            merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                             queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
                         }
                     } else {
                         flush_steering_returned(h, None);
+                        merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                     }
                 } else {
                     let prev_res = prev_settled.or_else(|| prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).prev_settled.take());
-                    if uncertain || superseded_review {
+                    let prev_failed = prev_res.as_ref().is_some_and(|r| !is_clean_stop(r));
+                    if prev_failed {
+                        // Previous turn already failed (`refusal`, `max_tokens`, `cancelled`, or
+                        // `Err`): keep rejected drafts OUT of runnable `h.queue` and persist
+                        // returned drafts atomically with `TurnMark::Done` so a restart during any
+                        // pending model switch never replays failed-turn drafts.
+                        done_turn_began = Some(prep.prev_since);
+                        if uncertain || superseded_review {
+                            flush_steering_returned(h, None);
+                            if !stopped {
+                                let mut drained = std::mem::take(&mut h.priority_next);
+                                drained.append(&mut h.queue);
+                                queue::return_from(&mut h.returned, drained);
+                            }
+                            merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                        } else if let Some((msg, before_ids, after_ids)) = queued {
+                            let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
+                            h.queue_gen = h.queue_gen.wrapping_add(1);
+                            if stopped {
+                                append_deferred_to_steering(h, Some(&msg.id), &rec_deferred);
+                                if !flush_matching_steering(h, Some(&msg.id), Some(&msg)) {
+                                    merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
+                                }
+                            } else {
+                                flush_steering_returned(h, None);
+                                queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
+                                let mut drained = std::mem::take(&mut h.priority_next);
+                                drained.append(&mut h.queue);
+                                queue::return_from(&mut h.returned, drained);
+                                merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                            }
+                        } else {
+                            flush_steering_returned(h, None);
+                            if !stopped {
+                                let mut drained = std::mem::take(&mut h.priority_next);
+                                drained.append(&mut h.queue);
+                                queue::return_from(&mut h.returned, drained);
+                            }
+                            merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                        }
+                    } else if uncertain || superseded_review {
                         flush_steering_returned(h, None);
+                        merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                     } else if let Some((msg, before_ids, after_ids)) = queued {
                         let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
                         if stopped {
-                            flush_steering_returned(h, Some(&msg));
+                            append_deferred_to_steering(h, Some(&msg.id), &rec_deferred);
+                            if !flush_matching_steering(h, Some(&msg.id), Some(&msg)) {
+                                merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
+                            }
                         } else {
                             // Restore the selected prompt's ID, author, and relative queue
                             // position (whether user or automated) before normal turn-end
                             // settlement runs so clean turn ends never drop automated messages
                             // and failed turns return drafts in FIFO order.
                             flush_steering_returned(h, None);
+                            merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                             queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
                         }
                     } else {
                         flush_steering_returned(h, None);
+                        merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                     }
                     h.turn = Some(prep.prev_turn.clone());
                     h.prompt_id = None;
@@ -974,15 +1093,24 @@ fn rollback_prompt_steer_locked(
                 }
                 if uncertain || superseded_review {
                     flush_steering_returned(h, None);
-                } else if let Some((msg, _, _)) = queued {
-                    flush_steering_returned(h, Some(&msg));
+                    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                } else if let Some((msg, before_ids, after_ids)) = queued {
+                    append_deferred_to_steering(h, Some(&msg.id), &rec_deferred);
+                    if !flush_matching_steering(h, Some(&msg.id), Some(&msg)) {
+                        merge_steering_returned(&mut h.returned, Some(&msg), &before_ids, &after_ids, &rec_deferred);
+                    }
                 } else {
                     flush_steering_returned(h, None);
+                    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
                 }
             }
         }
     }
-    note_queue_locked(&sync, key);
+    if let Some(began) = done_turn_began {
+        note_queue_and_turn_locked(&sync, key, Some((began, TurnMark::Done)));
+    } else {
+        note_queue_locked(&sync, key);
+    }
     drop(sync);
     notify(Change::Board);
     if let Some((ag, turn, began, r)) = settle_prev {
@@ -1403,6 +1531,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
                                     if still_ours && !superseded && !turn_stopped_or_failed(&Some(prep.prev_turn.clone()), prep.prev_cancel_gen, h) {
                                         clear_matching_recovery(h, &prep.new_turn);
                                         flush_steering_returned(h, None);
+                                        flush_recovery_deferred(h, &prep.recovery);
                                         h.queue_gen = h.queue_gen.wrapping_add(1);
                                         h.priority_next.push(msg.clone());
                                         h.turn = Some(prep.prev_turn.clone());
@@ -1437,23 +1566,27 @@ pub(in crate::acp) fn finish_prompt_steer_as(
                     let mut settle_prev = None;
                     let fell_back = {
                         let sync = lock_turn_sync();
-                        let ok = {
+                        let (ok, flushed) = {
                             let mut st = state();
                             if let Some(h) = st.sessions.get_mut(key) {
                                 let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn));
                                 if still_ours && !turn_stopped_or_failed(&Some(prep.prev_turn.clone()), prep.prev_cancel_gen, h) {
                                     clear_matching_recovery(h, &prep.new_turn);
+                                    let flushed = flush_recovery_deferred(h, &prep.recovery);
                                     h.turn = Some(prep.prev_turn.clone());
                                     h.prompt_id = None;
                                     settle_prev = prev_res.take().map(|res| (prep.ag.0.clone(), prep.prev_turn.clone(), prep.prev_since, res));
-                                    true
+                                    (true, flushed)
                                 } else {
-                                    false
+                                    (false, false)
                                 }
                             } else {
-                                false
+                                (false, false)
                             }
                         };
+                        if flushed {
+                            note_queue_locked(&sync, key);
+                        }
                         drop(sync);
                         ok
                     };
@@ -1494,26 +1627,24 @@ pub(in crate::acp) fn finish_prompt_steer_as(
     };
     let had_queued = queued.is_some();
     let steer_id = queued.as_ref().map(|(msg, _, _)| msg.id.clone());
-    let direct = queued.is_none().then(|| queue::make_as(text.to_string(), direct_author));
     let queued = queued.map(|(msg, before_ids, after_ids)| {
         let (live_before, live_after) = state().sessions.get(key).map_or((before_ids.clone(), after_ids.clone()), |h| live_anchors(h, &before_ids, &after_ids));
         (msg, live_before, live_after)
     });
     {
         let mut st = state();
-        let direct_before_ids = if direct.is_some() {
-            st.sessions.get(key).map(|h| h.queue.iter().map(|m| m.id.clone()).collect()).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
         if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn))) {
             h.prompt_id = Some(req_id);
         }
         let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
         rec.steer_id = steer_id;
         rec.queued = queued;
-        rec.direct = direct;
-        rec.direct_before_ids = direct_before_ids;
+        // Direct steers record `rec.direct` and `rec.direct_before_ids` under `state()` at claim
+        // time (`prep_prompt_steer_direct`); populate only as a fallback for direct callers in tests.
+        if !had_queued && rec.direct.is_none() {
+            rec.direct = Some(queue::make_as(text.to_string(), direct_author));
+            rec.direct_before_ids = st.sessions.get(key).map(|h| h.queue.iter().map(|m| m.id.clone()).collect()).unwrap_or_default();
+        }
     }
     run_turn_loop(
         prep.ag.0.clone(),
