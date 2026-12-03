@@ -719,12 +719,23 @@ export function sessionIndexOf(lanes: Lane[]): Map<string, { lane: Lane; session
  *  Devices narrow them to this one) isn't listed. Its primary session is this Mac's, else the
  *  first listed that another machine says is its primary there: nudges are each machine's own, so
  *  that one is told by that machine. */
-export function prRowOf(pr: PrItem, laneById: Map<string, Lane>, sessionIndex: Map<string, { lane: Lane; session: Session }>, elsewhere: PrSessionsElsewhere = NO_PR_SESSIONS): PrRowItem {
+export function prRowOf(
+  pr: PrItem,
+  laneById: Map<string, Lane>,
+  sessionIndex: Map<string, { lane: Lane; session: Session }>,
+  elsewhere: PrSessionsElsewhere = NO_PR_SESSIONS,
+  archivedByKey?: ReadonlyMap<string, { lane: Lane; session: Session }>,
+): PrRowItem {
   const holding = pr.lanes.flatMap((id) => laneById.get(id) ?? []);
   const listed = [...pr.sessions, ...(elsewhere[pr.key.toLowerCase()] ?? [])];
   const found = listed.flatMap((x) => {
     const at = sessionIndex.get(`${x.lane}::${x.key}`);
-    return at ? [{ ...at, x }] : [];
+    if (at) return [{ ...at, x }];
+    // Hydrated archived sessions come back under their home lane, even when the PR link records a
+    // visited worktree; pair them with the visited lane from `laneById` (when present) so
+    // `prPlaces` preserves the visited worktree association.
+    const arch = archivedByKey?.get(x.key);
+    return arch ? [{ lane: laneById.get(x.lane) ?? arch.lane, session: arch.session, x }] : [];
   });
   const sessions = found.map(({ lane, session }) => ({ lane, session }));
   const there = found.find(({ x }) => x.primary);
@@ -743,10 +754,21 @@ export function prCardItem(pr: PrItem, lanes: Lane[]): PrRowItem {
 }
 
 /** The PRs the PRs view shows: updated since the cutoff or pinned, matching the search and the filters. */
-export function prRowsOf(prs: PrItem[], cutoff: number, pinned: Set<string>, query: string, filter: readonly Filter[], laneById: Map<string, Lane>, sessionIndex: Map<string, { lane: Lane; session: Session }>, said: Said = NO_HITS, elsewhere: PrSessionsElsewhere = NO_PR_SESSIONS): PrRowItem[] {
+export function prRowsOf(
+  prs: PrItem[],
+  cutoff: number,
+  pinned: Set<string>,
+  query: string,
+  filter: readonly Filter[],
+  laneById: Map<string, Lane>,
+  sessionIndex: Map<string, { lane: Lane; session: Session }>,
+  said: Said = NO_HITS,
+  elsewhere: PrSessionsElsewhere = NO_PR_SESSIONS,
+  archivedByKey?: ReadonlyMap<string, { lane: Lane; session: Session }>,
+): PrRowItem[] {
   return prs
     .filter((p) => p.updatedAt >= cutoff || pinned.has(p.key))
-    .map((p) => prRowOf(p, laneById, sessionIndex, elsewhere))
+    .map((p) => prRowOf(p, laneById, sessionIndex, elsewhere, archivedByKey))
     .filter((r) => prInQuery(r, query, said) && prInFilter(r, filter));
 }
 

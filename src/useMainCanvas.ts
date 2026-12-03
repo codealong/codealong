@@ -35,10 +35,12 @@ export interface MainCanvasDeps {
   since: string;
   facets: Facets;
   setToast: (msg: string) => void;
+  selection: SelectionBatch;
+  setSelection: (next: SelectionBatch) => void;
 }
 
 export function useMainCanvas(d: MainCanvasDeps) {
-  const { board, loading, now, prefs, lists, boards, todoStore, query, said, bayFilter, since, facets, setToast } = d;
+  const { board, loading, now, prefs, lists, boards, todoStore, query, said, bayFilter, since, facets, setToast, selection, setSelection } = d;
   const { view, setView, boardsOn, canvasMode, setCanvasMode } = prefs;
   const { current, boardLanes, boardArchived, member, canvasShows, todoItems, prRowOf, subjects, facetOptions } = lists;
   const shownBoard = boards.board;
@@ -74,7 +76,6 @@ export function useMainCanvas(d: MainCanvasDeps) {
   }, [shown]);
 
   // The card(s) selected on the canvas or map: panel shows on the right, and ⌘N starts in its worktree.
-  const [selection, setSelection] = useState<SelectionBatch>(null);
   const sel = selection?.kind === 'one' ? selection.item : null;
   const selCtrl = useRef<SelectionControl | null>(null);
   // Picking a status, or pressing Return in the filter, brings what matches into view.

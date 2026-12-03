@@ -118,7 +118,7 @@ import { useViewKeys } from '../mainKeys';
 import { useStartChoice, useStartPicks } from '../useStartChoice';
 import { findFor } from '../threadFind';
 import { useTextSearch } from '../useTextSearch';
-import { useQuickArchived } from '../useArchivedSessions';
+import { useQuickArchived, withArchivedSendCount } from '../useArchivedSessions';
 import { cardHeight, HEIGHT, LISTEN_HEIGHT, useQuickSize } from './useQuickSize';
 import { useKeysShown } from '../keysShown';
 import { onQuickBoxKey, useQuickKeys, type PickerKind } from '../quickKeys';
@@ -513,6 +513,7 @@ export function Quick() {
   const quickArchived = useQuickArchived(board, current, inSendTo ? sendTo : query, said, withArchived, shown && (searching || inSendTo), devicesOn, deviceLanes, onQuickArchivedError, {
     inSendTo,
     wantSendableCount: shown && !inSendTo && withArchived && worthRouting(query),
+    rankDevice: deviceNow ?? 'local',
   });
   const machines = useMemo((): Machines => ({ lanes: quickArchived.deviceLanes, on: deviceNow }), [quickArchived.deviceLanes, deviceNow]);
   const searchBoard = quickArchived.board;
@@ -642,7 +643,11 @@ export function Quick() {
   const sendToRow: SendToRow[] = sendable > 0 ? [{ kind: 'sendto', key: 'sendto', group: routeFor && !asSearch ? 'suggested' : 'found', count: sendable }] : [];
   const sendToIn = sendToRow[0]?.group ?? null;
   const jevPicks = (route ?? lastRoute)?.sessions;
-  const sendList = useMemo(() => (searchBoard && inSendTo ? sendTargets(searchBoard, current, sendTo, jevPicks ?? [], now, said, archivedMode) : null), [searchBoard, current, inSendTo, sendTo, jevPicks, said, archivedMode, now]);
+  const sendList = useMemo(() => {
+    if (!searchBoard || !inSendTo) return null;
+    const base = sendTargets(searchBoard, current, sendTo, jevPicks ?? [], now, said, archivedMode);
+    return withArchivedSendCount(base, withArchived && quickArchived.extraCount > 0 ? sendTargets(searchBoard, current, sendTo, jevPicks ?? [], now, said, 'without', 0).count : 0, quickArchived.extraCount, withArchived);
+  }, [searchBoard, current, inSendTo, sendTo, jevPicks, said, archivedMode, now, withArchived, quickArchived.extraCount]);
   const rows: Row[] = inSendTo
     ? (sendList?.rows ?? [])
     : slash

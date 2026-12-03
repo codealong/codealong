@@ -14,7 +14,8 @@ import { archivedSessions } from './api';
 import { sessionItemOf, type Facets, type Said } from './boardLists';
 import { shortOf, type DeviceFilter } from './devices';
 import { useLatest } from './latest';
-import { ALL_PROJECTS } from './quick';
+import { ALL_PROJECTS, CHATS } from './quick';
+import type { SelectionBatch } from './canvas/selection';
 import { errorText } from './report';
 import type { ArchivedEntry, ArchivedPage, ArchivedQuery, Board, DevicesView, Lane } from './types';
 import type { SessionItem } from './ui/SessionsView';
@@ -43,6 +44,7 @@ function countInMap(counts: Record<string, number> | undefined, project: string)
     for (const n of Object.values(counts)) total += n;
     return total;
   }
+  if (project === 'Elsewhere') return (counts.Elsewhere ?? 0) + (counts[CHATS] ?? 0);
   return counts[project] ?? 0;
 }
 
@@ -90,7 +92,7 @@ function remoteArchivedSignature(devices?: DevicesView | null, deviceFilter?: De
     if (!d.archivedOnDemand) continue;
     if (deviceFilter && deviceFilter.length > 0 && !deviceFilter.includes(d.short)) continue;
     const entries = Object.entries(d.archivedCounts ?? {}).sort(([a], [b]) => a.localeCompare(b));
-    parts.push(`${d.short}:${d.online ? 1 : 0}:${entries.map(([k, v]) => `${k}=${v}`).join(',')}`);
+    parts.push(`${d.short}:${d.online ? 1 : 0}:${d.archivedRev ?? 0}:${entries.map(([k, v]) => `${k}=${v}`).join(',')}`);
   }
   return parts.join('|');
 }
@@ -103,13 +105,45 @@ export interface NeededArchived {
 export interface NeededArchivedContext {
   drill?: { kind: string; key: string } | null;
   devices?: DevicesView | null;
+  deviceFilter?: DeviceFilter;
   view?: string;
+  /** Additional PR keys displayed in the right panel (e.g. default first PR on view switch, or Canvas PR selection). */
+  prKeys?: readonly string[];
+  /** Additional schedule IDs displayed in the right panel (e.g. Canvas schedule selection). */
+  scheduleIds?: readonly string[];
+  /** Additional session keys selected on Canvas that may be archived. */
+  sessionKeys?: readonly string[];
+}
+
+/** Extracts active PR keys, schedule IDs, and session keys from the displayed PR and Canvas selection. */
+export function panelArchivedTargets(
+  view: string,
+  canvasSelection: SelectionBatch,
+  displayedPrKey: string | null,
+): Pick<NeededArchivedContext, 'prKeys' | 'scheduleIds' | 'sessionKeys'> {
+  const prKeys: string[] = [];
+  const scheduleIds: string[] = [];
+  const sessionKeys: string[] = [];
+  if (view === 'prs' && displayedPrKey) prKeys.push(displayedPrKey);
+  if (view === 'canvas' && canvasSelection) {
+    if (canvasSelection.kind === 'one') {
+      if (canvasSelection.item.ref === 'pr') prKeys.push(canvasSelection.item.key);
+      else if (canvasSelection.item.ref === 'session') sessionKeys.push(canvasSelection.item.key);
+    } else if (canvasSelection.kind === 'prs') {
+      prKeys.push(...canvasSelection.keys);
+    } else if (canvasSelection.kind === 'schedule') {
+      scheduleIds.push(canvasSelection.id);
+    } else if (canvasSelection.kind === 'sessions') {
+      sessionKeys.push(...canvasSelection.keys);
+    }
+  }
+  return { prKeys, scheduleIds, sessionKeys };
 }
 
 /** Archived session keys (and schedule run-family origins) needed even while the Archived fold is
  *  closed: hand-added Canvas/Kanban cards, the selected archived session, archived sessions linked
- *  to the selected or drilled PR (including linked devices' PR sessions), and schedule run heads +
- *  their started child families when viewing Schedules. */
+ *  to the selected, default-displayed, Canvas-selected, or drilled PR (respecting `deviceFilter`),
+ *  and schedule direct refs (`createdBy`, `thread`, target `run.session`) + run families. */
 export function neededArchivedKeysOf(
   board: Board | null,
   shownBoard: { added: readonly string[] } | null | undefined,
@@ -137,9 +171,22 @@ export function neededArchivedKeysOf(
     const prKey = rawPrKey.startsWith('pr:') ? rawPrKey.slice(3) : rawPrKey;
     const pr = board.prs.find((p) => p.key === prKey);
     if (pr) {
-      for (const x of pr.sessions) want(x.key);
+      for (const x of pr.sessions) if (matchesDeviceFilter(x.key, ctx?.deviceFilter)) want(x.key);
       const remotePr = ctx?.devices?.enabled ? ctx.devices.prSessions[pr.key.toLowerCase()] : undefined;
-      if (remotePr) for (const x of remotePr) want(x.key);
+      if (remotePr) for (const x of remotePr) if (matchesDeviceFilter(x.key, ctx?.deviceFilter)) want(x.key);
+    }
+  };
+  const wantSchedule = (sched: NonNullable<Board['schedules']>[number]) => {
+    want(sched.createdBy);
+    want(sched.thread);
+    if (sched.run.to === 'session') want(sched.run.session);
+    for (const run of sched.runs) {
+      if (!run.session) continue;
+      want(run.session);
+      if (!seenOrigin.has(run.session)) {
+        seenOrigin.add(run.session);
+        originKeys.push(run.session);
+      }
     }
   };
 
@@ -154,16 +201,14 @@ export function neededArchivedKeysOf(
   if (ctx?.drill?.kind === 'pr') {
     wantPr(ctx.drill.key);
   }
-  if (ctx?.view === 'schedules' && board.schedules) {
-    for (const sched of board.schedules) {
-      for (const run of sched.runs) {
-        if (!run.session) continue;
-        want(run.session);
-        if (!seenOrigin.has(run.session)) {
-          seenOrigin.add(run.session);
-          originKeys.push(run.session);
-        }
-      }
+  for (const prKey of ctx?.prKeys ?? []) wantPr(prKey);
+  for (const sKey of ctx?.sessionKeys ?? []) want(sKey);
+  if (board.schedules) {
+    if (ctx?.view === 'schedules') {
+      for (const sched of board.schedules) wantSchedule(sched);
+    } else if (ctx?.scheduleIds && ctx.scheduleIds.length > 0) {
+      const wantIds = new Set(ctx.scheduleIds);
+      for (const sched of board.schedules) if (wantIds.has(sched.id)) wantSchedule(sched);
     }
   }
   return { keys, originKeys };
@@ -221,6 +266,9 @@ export function archivedSectionCount(
   const remoteKeys = new Set(remoteItems.map((r) => r.session.key));
   let extraLocal = 0;
   for (const r of localArchived) {
+    // When `remoteTotal !== null`, `archived_sessions` already counted all matching legacy/cached
+    // peer rows on the server, so skip remote-keyed inline rows here to avoid double-counting.
+    if (remoteTotal !== null && shortOf(r.session.key) !== null) continue;
     if (!remoteKeys.has(r.session.key)) extraLocal += 1;
   }
   return serverBase + extraLocal;
@@ -333,7 +381,8 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
     total: number | null;
     nextCursor: string | null;
     error: string | null;
-  }>({ sig: '', items: [], total: null, nextCursor: null, error: null });
+    failedOp: 'range' | 'more' | null;
+  }>({ sig: '', items: [], total: null, nextCursor: null, error: null, failedOp: null });
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -354,7 +403,7 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
     if (!wantsRows && !wantsFoldedCount) {
       reqId.current += 1;
       loadedCountRef.current = ARCHIVED_PAGE_SIZE;
-      setResult({ sig: filterSig, items: [], total: null, nextCursor: null, error: null });
+      setResult({ sig: filterSig, items: [], total: null, nextCursor: null, error: null, failedOp: null });
       setLoading(false);
       setLoadingMore(false);
       return;
@@ -366,8 +415,8 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
     // background revision refreshes of the same query so the list doesn't flash empty.
     setResult((prev) =>
       prev.sig === filterSig
-        ? { ...prev, error: null }
-        : { sig: filterSig, items: [], total: null, nextCursor: null, error: null },
+        ? { ...prev, error: null, failedOp: null }
+        : { sig: filterSig, items: [], total: null, nextCursor: null, error: null, failedOp: null },
     );
     setLoading(true);
     setLoadingMore(false);
@@ -381,6 +430,7 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
           total: page.total,
           nextCursor: wantsRows ? (page.nextCursor ?? null) : null,
           error: null,
+          failedOp: null,
         });
         setLoading(false);
         setLoadingMore(false);
@@ -389,8 +439,8 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
         if (reqId.current !== id) return;
         setResult((prev) =>
           prev.sig === filterSig
-            ? { ...prev, error: errorText(e) }
-            : { sig: filterSig, items: [], total: null, nextCursor: null, error: errorText(e) },
+            ? { ...prev, error: errorText(e), failedOp: 'range' }
+            : { sig: filterSig, items: [], total: null, nextCursor: null, error: errorText(e), failedOp: 'range' },
         );
         setLoading(false);
         setLoadingMore(false);
@@ -399,7 +449,7 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
 
   // Only expose results produced for the current `filterSig` so stale rows/cursor never leak across
   // project or query switches before effects settle.
-  const currentResult = result.sig === filterSig ? result : { sig: filterSig, items: [], total: null, nextCursor: null, error: null };
+  const currentResult = result.sig === filterSig ? result : { sig: filterSig, items: [], total: null, nextCursor: null, error: null, failedOp: null };
 
   const loadMore = useCallback(() => {
     if (!open || !serverHas || !currentResult.nextCursor || loading || loadingMore) return;
@@ -407,7 +457,7 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
     const expectedSig = filterSig;
     const cursor = currentResult.nextCursor;
     setLoadingMore(true);
-    setResult((prev) => (prev.sig === expectedSig ? { ...prev, error: null } : prev));
+    setResult((prev) => (prev.sig === expectedSig ? { ...prev, error: null, failedOp: null } : prev));
     archivedSessions({
       ...queryParams,
       cursor,
@@ -427,24 +477,25 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
             total: page.total,
             nextCursor: page.nextCursor ?? null,
             error: null,
+            failedOp: null,
           };
         });
         setLoadingMore(false);
       })
       .catch((e: unknown) => {
         if (reqId.current !== id) return;
-        setResult((prev) => (prev.sig === expectedSig ? { ...prev, error: errorText(e) } : prev));
+        setResult((prev) => (prev.sig === expectedSig ? { ...prev, error: errorText(e), failedOp: 'more' } : prev));
         setLoadingMore(false);
       });
   }, [open, serverHas, currentResult.nextCursor, loading, loadingMore, filterSig, queryParams]);
 
   const retry = useCallback(() => {
-    if (currentResult.items.length > 0 && currentResult.nextCursor) {
+    if (currentResult.failedOp === 'more' && currentResult.nextCursor) {
       loadMore();
     } else {
       setAttempt((n) => n + 1);
     }
-  }, [currentResult.items.length, currentResult.nextCursor, loadMore]);
+  }, [currentResult.failedOp, currentResult.nextCursor, loadMore]);
 
   // Explicit key & schedule-origin hydration (Canvas hand-added cards, open detail panel, PR
   // linked sessions, schedule run families). Tracks freshly seeded entries at the current revision
@@ -469,6 +520,7 @@ export function useArchivedSessions(input: ArchivedSessionsInput): ArchivedSessi
     const seededMap = seededRef.current.items;
     const missingKeys = keys.filter((k) => !seededMap.has(k));
     if (missingKeys.length === 0 && originKeys.length === 0) {
+      hydrateId.current += 1;
       const fromSeed = keys.map((k) => seededMap.get(k)!).filter(Boolean);
       setHydrated(fromSeed);
       return;
@@ -586,10 +638,11 @@ export function useQuickArchived(
   devices?: DevicesView | null,
   deviceLanes: readonly Lane[] = [],
   onError?: (e: unknown) => void,
-  opts?: { inSendTo?: boolean; wantSendableCount?: boolean },
+  opts?: { inSendTo?: boolean; wantSendableCount?: boolean; rankDevice?: string },
 ): { board: Board | null; deviceLanes: Lane[]; extraCount: number; sendableExtra: number; error: string | null } {
   const inSendTo = !!opts?.inSendTo;
   const wantSendableCount = !!opts?.wantSendableCount;
+  const rankDevice = opts?.rankDevice ?? 'local';
   const onErrorNow = useLatest(onError);
   const localHasAny = hasAnyInMap(board?.archivedCounts);
   const localProjectHas = countInMap(board?.archivedCounts, project) > 0;
@@ -599,9 +652,9 @@ export function useQuickArchived(
   const saidEntries = query ? [...said.entries()].sort(([a], [b]) => a.localeCompare(b)) : [];
   const saidKeys = saidEntries.map(([k]) => k);
   const saidScoresSig = saidEntries.map(([k, h]) => `${k}=${h.score ?? 0}`).join(',');
-  const filterSig = JSON.stringify([project, query, saidKeys, saidScoresSig, withArchived, inSendTo]);
+  const filterSig = JSON.stringify([project, query, saidKeys, saidScoresSig, withArchived, inSendTo, inSendTo ? '' : rankDevice]);
   const params = useMemo(() => {
-    const [p, q, sk, scoresStr, wa, sendToMode] = JSON.parse(filterSig) as [string, string, string[], string, boolean, boolean];
+    const [p, q, sk, scoresStr, wa, sendToMode, rd] = JSON.parse(filterSig) as [string, string, string[], string, boolean, boolean, string];
     const saidScores: Record<string, number> = {};
     if (scoresStr) {
       for (const pair of scoresStr.split(',')) {
@@ -616,6 +669,7 @@ export function useQuickArchived(
       saidScores: Object.keys(saidScores).length > 0 ? saidScores : undefined,
       limit: wa ? 100 : 0,
       sendToMode,
+      rankDevice: rd || undefined,
       hasQueryOrArchived: !!q || wa || sendToMode,
     };
   }, [filterSig]);
@@ -642,6 +696,7 @@ export function useQuickArchived(
           // Cross-project Quick ranking: omit hard `project` filter so exact matches in other
           // projects reach `findSessions` ahead of 100 recent weaker matches.
           rankProject: params.project,
+          rankDevice: params.sendToMode ? undefined : params.rankDevice,
           query: params.query,
           saidKeys: params.saidKeys,
           saidScores: params.saidScores,
@@ -651,6 +706,7 @@ export function useQuickArchived(
         }
       : {
           project: params.project,
+          sortBy: params.sendToMode ? 'lastPromptAt' : undefined,
           limit: params.limit,
           ...sendToFilter,
         };
@@ -697,4 +753,17 @@ export function useQuickArchived(
   const merged = useMemo(() => boardWithArchivedEntries(board, withArchived ? current.entries : []), [board, withArchived, current.entries]);
   const mergedDeviceLanes = useMemo(() => deviceLanesWithArchivedEntries(deviceLanes, withArchived ? current.entries : []), [deviceLanes, withArchived, current.entries]);
   return { board: merged, deviceLanes: mergedDeviceLanes, extraCount: current.count, sendableExtra, error: current.error };
+}
+
+/** Ensures Send to's total count reflects server-side archived `page.total` even when more than
+ *  100 archived recipients exist, so the group heading and "… more" note match `Send to a session…`. */
+export function withArchivedSendCount<T extends { count: number }>(
+  base: T,
+  liveCount: number,
+  archivedTotal: number,
+  withArchived: boolean,
+): T {
+  if (!withArchived || archivedTotal <= 0) return base;
+  const total = Math.max(base.count, liveCount + archivedTotal);
+  return total === base.count ? base : { ...base, count: total };
 }

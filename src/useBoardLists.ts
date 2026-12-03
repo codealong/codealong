@@ -42,7 +42,7 @@ import {
   type ListRow,
   type Said,
 } from './boardLists';
-import { archivedSectionCount, mergeArchivedItems } from './useArchivedSessions';
+import { archivedSectionCount, matchesDeviceFilter, mergeArchivedItems } from './useArchivedSessions';
 import { canvasCards, DONE_SPAN, kanbanColumns, kanbanSessionCards, type KanbanColumn } from './boardKanban';
 import type { BoardDoc } from './boards/model';
 import { memberTest, ownLabels, subjectsOf } from './boards/rules';
@@ -56,7 +56,7 @@ import type { Pins } from './pins';
 import { ALL_PROJECTS, inProject } from './quick';
 import { hasSessionSections, visibleSessionRows, type SessionSectionParts } from './sectionFolds';
 import { isOpen, itemSection, todoIndex, todoInFilter, todoItem, todoSections, type TodoSectionId, type TodoSort } from './todos';
-import type { Board, DevicesView, Label, Lane, PrItem, Todo } from './types';
+import type { Board, DevicesView, Label, Lane, PrItem, Session, Todo } from './types';
 import { inPrTab, prIsOpen, prMove, prPlace, prSections, prTabCounts, waitsOnReview, type PrGroupBy, type PrRowItem, type PrSort, type PrTab } from './ui/PrsView';
 import { groupSessions, sessionSections, waitingQueue, type SessionItem, type SessionSort, type StartedPlace } from './ui/SessionsView';
 import { todoPlace } from './ui/TodoView';
@@ -206,24 +206,24 @@ export function useBoardLists(input: ListsInput) {
   const waitingRows = useMemo(() => waitingQueue([...orchestratorRows, ...shownSessions]), [orchestratorRows, shownSessions]);
 
   // The PRs view: the project's PRs with the worktrees that hold them and the sessions that
-  // worked on them, archived ones too (including hydrated on-demand archived entries).
-  const sessionIndex = useMemo(() => {
+  // worked on them, archived ones too (including hydrated on-demand archived entries, filtered by
+  // `deviceFilter` and also indexed by key for archived sessions that worked in a visited worktree).
+  const { sessionIndex, archivedByKey } = useMemo(() => {
     const m = sessionIndexOf(rawLanes);
-    for (const r of archived?.hydrated ?? []) {
+    const byKey = new Map<string, { lane: Lane; session: Session }>();
+    for (const r of [...(archived?.hydrated ?? []), ...(archived?.items ?? [])]) {
+      if (!matchesDeviceFilter(r.session.key, deviceFilter)) continue;
       const k = `${r.lane.id}::${r.session.key}`;
       if (!m.has(k)) m.set(k, { lane: r.lane, session: r.session });
+      if (!byKey.has(r.session.key)) byKey.set(r.session.key, { lane: r.lane, session: r.session });
     }
-    for (const r of archived?.items ?? []) {
-      const k = `${r.lane.id}::${r.session.key}`;
-      if (!m.has(k)) m.set(k, { lane: r.lane, session: r.session });
-    }
-    return m;
-  }, [rawLanes, archived?.hydrated, archived?.items]);
+    return { sessionIndex: m, archivedByKey: byKey };
+  }, [rawLanes, archived?.hydrated, archived?.items, deviceFilter]);
   const laneById = useMemo(() => new Map(lanes.map((l) => [l.id, l])), [lanes]);
   const elsewhere = devices?.enabled ? devices.prSessions : NO_PR_SESSIONS;
-  const prRow = useCallback((pr: PrItem): PrRowItem => prRowOf(pr, laneById, sessionIndex, elsewhere), [laneById, sessionIndex, elsewhere]);
+  const prRow = useCallback((pr: PrItem): PrRowItem => prRowOf(pr, laneById, sessionIndex, elsewhere, archivedByKey), [laneById, sessionIndex, elsewhere, archivedByKey]);
   const projectPrs = useMemo(() => (board?.prs ?? []).filter((p) => current === ALL_PROJECTS || p.project === current), [board?.prs, current]);
-  const listedPrs = useMemo(() => prRowsOf(projectPrs, cutoff, prPins.set, query, filter, laneById, sessionIndex, said, elsewhere), [projectPrs, cutoff, query, filter, laneById, sessionIndex, prPins.set, said, elsewhere]);
+  const listedPrs = useMemo(() => prRowsOf(projectPrs, cutoff, prPins.set, query, filter, laneById, sessionIndex, said, elsewhere, archivedByKey), [projectPrs, cutoff, query, filter, laneById, sessionIndex, prPins.set, said, elsewhere, archivedByKey]);
   const prRows = useMemo(() => listedPrs.filter((r) => prInFacets(r, facets)), [listedPrs, facets]);
   // The pinned PRs show in every tab.
   const prFacets = useMemo(() => prFacetOptions(listedPrs, facets, (r) => inPrTab(r.pr, prTab) || prPins.set.has(r.pr.key)), [listedPrs, facets, prTab, prPins.set]);

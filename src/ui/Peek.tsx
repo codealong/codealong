@@ -28,7 +28,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { getBoard, getDevices, inPreview, keepSession, keptClose, keptFocus, keptReady, keptResize, keptSession, onKeptKeys, onKeptSession, onPeekHidden, onPeekOpen, onPeekShown, peekDrag, peekFit, peekFocus, peekHide, peekOpen, peekReady, peekResize, sessionPutBack, sideClose } from '../api';
+import { archivedSessions, getBoard, getDevices, inPreview, keepSession, keptClose, keptFocus, keptReady, keptResize, keptSession, onKeptKeys, onKeptSession, onPeekHidden, onPeekOpen, onPeekShown, peekDrag, peekFit, peekFocus, peekHide, peekOpen, peekReady, peekResize, sessionPutBack, sideClose } from '../api';
 import { renameAhead, sentWorthSaying } from '../ahead';
 import { BAR_PROJECT_KEY } from '../bar';
 import { shortOf } from '../devices';
@@ -180,19 +180,42 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   // Read once, then taken push by push until it's found (followBoard.ts): a read that didn't come
   // back is made up for by the next push.
   useEffect(() => (kept && keptKey !== null && !found ? followBoard(setKeptBoard).off : undefined), [kept, keptKey, found]);
+  const keptBoardNow = useLatest(keptBoard);
+  const keptHome = keptKey && keptBoard && !found ? (keptElsewhere ? keptDevices && homeOf(keptDevices.lanes, keptKey) : homeOf(keptBoard.lanes, keptKey)) : null;
+  const keptReadyToCheck = !!keptKey && !!keptBoard && !found && !keptHome && !keptBoard.loading && (!keptElsewhere || !!keptDevices);
   useEffect(() => {
-    if (!keptKey || !keptBoard || found) return;
-    const home = keptElsewhere ? keptDevices && homeOf(keptDevices.lanes, keptKey) : homeOf(keptBoard.lanes, keptKey);
-    if (home) {
-      const b = keptBoard;
-      setGone(false);
-      setShown(true);
-      setOpen((o) => o ?? { id: 1, lane: home.lane, session: home.session, terminal: b.apps.terminal, apps: b.apps, theme: b.theme, zoom: b.zoom, room: 0, below: true, focus: false, rename: false });
-    } else if (!keptBoard.loading && (!keptElsewhere || keptDevices)) {
-      setGone(true);
-      void keptReady();
-    }
-  }, [keptKey, keptBoard, keptElsewhere, keptDevices, found]);
+    if (!keptHome || !keptBoard || found) return;
+    const b = keptBoard;
+    setGone(false);
+    setShown(true);
+    setOpen((o) => o ?? { id: 1, lane: keptHome.lane, session: keptHome.session, terminal: b.apps.terminal, apps: b.apps, theme: b.theme, zoom: b.zoom, room: 0, below: true, focus: false, rename: false });
+  }, [keptHome, keptBoard, found]);
+  useEffect(() => {
+    if (!keptReadyToCheck || !keptKey) return;
+    let cancelled = false;
+    void archivedSessions({ keys: [keptKey] })
+      .then((page) => {
+        if (cancelled) return;
+        const b = keptBoardNow.current;
+        const hit = page.items.find((e) => e.session.key === keptKey) ?? page.items[0];
+        if (hit && b) {
+          setGone(false);
+          setShown(true);
+          setOpen((o) => o ?? { id: 1, lane: hit.lane, session: hit.session, terminal: b.apps.terminal, apps: b.apps, theme: b.theme, zoom: b.zoom, room: 0, below: true, focus: false, rename: false });
+          return;
+        }
+        setGone(true);
+        void keptReady();
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setGone(true);
+        void keptReady();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [keptReadyToCheck, keptKey, keptBoardNow]);
 
   // The session as the board has it now, while the peek is up, and the board's PRs, worktrees and
   // todos for what its header says around it (cardHost.ts). Each open tells of the session
