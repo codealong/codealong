@@ -1607,8 +1607,8 @@ pub fn stoppable(s: &Session, account: Option<&AccountCfg>) -> bool {
 
 /// Whether what you send to a session can reach the agent in the turn it's taking at once
 /// (`Adapter::steers` or, for a session Codealong runs itself, `acp::can_steer` when its ACP
-/// adapter advertises `_meta.steering.supported`). A hosted session whose ACP turn stays open
-/// while waiting on background subagents (`claude-agent-acp`) can still be steered; one stuck
+/// adapter supports mid-turn steering via `_session/steering` or `agy acp`'s concurrent
+/// `session/prompt`). A hosted session whose ACP turn stays open while waiting on background subagents (`claude-agent-acp`) can still be steered; one stuck
 /// mid-turn takes nothing typed. An unhosted session whose turn is over with something left
 /// running in the background takes a prompt as a new turn at once, so there's no turn to send
 /// into.

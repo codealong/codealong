@@ -352,7 +352,10 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   `ask_question`). Shell commands it runs receive `ANTIGRAVITY_CONVERSATION_ID=<id>`
   (`Antigravity::session_var`, `cli/whoami.rs` `hosted_above`). `session/resume` reopens a CLI
   conversation without replaying history and resets `configOptions` to the default model until
-  tuned. `cli_args` ignores `acp` (both front and `--worker` processes) so `agy acp` isn't
+  tuned. Sending a concurrent `session/prompt` while a turn is running steers that turn (since
+  1.5.0, checked on 1.5.22, 2026-12-02): the prior `session/prompt` returns `end_turn` as
+  superseded and the new `session/prompt` stays open until the turn ends (or returns `-32603`
+  without superseding on failure): `acp/steer.rs`. `cli_args` ignores `acp` (both front and `--worker` processes) so `agy acp` isn't
   mistaken for an interactive terminal UI process. Google says running the binary as a child
   process on the user's sign-in is supported and counts against the same limits.
 - A worker that can't reach Google as a session begins (`loadCodeAssist` on

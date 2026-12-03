@@ -204,6 +204,8 @@ struct Hosted {
     prompt_id: Option<u64>,
     /// When the running turn started, or the last one ended.
     since: i64,
+    /// Supersession channel `(prev_prompt_id, tx)` while a prompt-based steer is in flight.
+    superseded: Option<(u64, std::sync::mpsc::Sender<steer::SteerSignal>)>,
     /// Monotonic `hosted.json` turn-note id (`note_turn`), strictly increasing across `begin`,
     /// queued prompt starts, and `cancel_begin` even within the same millisecond.
     note_seq: i64,
@@ -301,6 +303,7 @@ impl Claim {
         let _ = self.0.compare_exchange(Self::SENT, Self::CANCELLED, Ordering::SeqCst, Ordering::SeqCst);
     }
 
+    fn is_sent(&self) -> bool { self.0.load(Ordering::SeqCst) == Self::SENT }
     fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst) == Self::CANCELLED
     }
@@ -431,13 +434,14 @@ impl Agent {
             "image" => caps.pointer("/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false),
             "steer" => caps.get(STEERS).and_then(Value::as_bool).unwrap_or(false),
             "steer_prompt_required" => caps.get(STEERS_PROMPT_REQUIRED).and_then(Value::as_bool).unwrap_or(false),
+            "steer_prompt" => steer::can_steer_prompt(&caps),
             other => caps.pointer(&format!("/sessionCapabilities/{other}")).is_some(),
         }
     }
 }
 
 /// Extracts `agentCapabilities` from an `initialize` answer and records synthetic flags carried
-/// with them across server hand-overs (`STEERS`).
+/// with them across server hand-overs (`STEERS`, `STEER_PROMPT`).
 fn init_caps(init: &Value) -> Value {
     let mut caps = init.get("agentCapabilities").cloned().unwrap_or(Value::Null);
     let steers = init.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true);
@@ -461,6 +465,7 @@ fn init_caps(init: &Value) -> Value {
             }
         }
     }
+    steer::apply_init_caps(init, &mut caps);
     caps
 }
 
@@ -682,8 +687,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
                     h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now)));
                 }
             }
-            h.prompt_id = None;
-            h.running = false;
+            (h.prompt_id, h.superseded, h.running) = (None, None, false);
             h.since = now;
             h.error = Some("Its agent stopped.".into());
         }
@@ -1472,14 +1476,18 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>, Opti
 /// without it (its process stopped) may have been followed by another, so neither is touched
 /// here. Each is noted in hosted.json while it runs (`note_turn`), and one whose process ends
 /// under it is cut off, left noted.
-fn run_turn(ag: Arc<Agent>, key: String, text: String, turn: Claim) {
-    run_turn_loop(ag, key, Some((text, turn)), None);
+enum TurnStart {
+    Prompt(String, Claim),
+    Resumed(Claim, u64, Receiver<rpc::Answer>, i64, Option<steer::SteerHandoff>),
+    Settled(Claim, i64, Result<Value>),
 }
-
+fn run_turn(ag: Arc<Agent>, key: String, text: String, turn: Claim) {
+    run_turn_loop(ag, key, Some(TurnStart::Prompt(text, turn)));
+}
 /// Resumes waiting on an in-flight `session/prompt` handed over from the previous server build
 /// (`acp/handover.rs`), then runs any queued switches and prompts as `run_turn` does.
 fn resume_turn(ag: Arc<Agent>, key: String, turn: Claim, req_id: u64, rx: Receiver<rpc::Answer>, began: i64) {
-    run_turn_loop(ag, key, None, Some((turn, req_id, rx, began)));
+    run_turn_loop(ag, key, Some(TurnStart::Resumed(turn, req_id, rx, began, None)));
 }
 
 /// Clears per-turn fields on `h` once its `session/prompt` finishes, returning `(cut_mid_work,
@@ -1510,63 +1518,77 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let queue_changed = failed_outcome && queue::return_on_error(h);
     (cut_mid_work, paused_cut, queue_changed)
 }
-fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>, mut resumed: Option<(Claim, u64, Receiver<rpc::Answer>, i64)>) {
+fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
     std::thread::spawn(move || {
         let account = ag.account.clone();
         loop {
-            let (id, turn, began, r) = if let Some((turn, req_id, rx, began)) = resumed.take() {
-                let id = state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default();
-                let r = ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e));
-                (id, turn, Some(began), r)
-            } else {
-                let Some((text, turn)) = first.take() else {
-                    drop(ag);
-                    retire_if_stale(&account);
-                    return;
-                };
-                let (id, began) = {
-                    let st = state();
-                    let h = st.sessions.get(&key);
-                    (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
-                };
-                ready_model(&ag, &key, &id);
-                // Commit `in_flight` (moving any claimed prompt out of persisted FIFO `queue`)
-                // and `TurnMark::Active` before writing `session/prompt` to the pipe. If saving
-                // `in_flight` to `hosted.json` fails, abort before writing to the adapter so the
-                // prompt cannot run now and also re-run from disk after a restart.
-                if queue::mark_starting_in_flight(&key, &turn, began).is_err() {
-                    return;
+            let Some(step) = entry.take() else {
+                drop(ag);
+                retire_if_stale(&account);
+                return;
+            };
+            let (id, turn, began, req_id_opt, r) = match step {
+                TurnStart::Resumed(turn, req_id, rx, began, handoff) => {
+                    let id = state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default();
+                    let r = ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e));
+                    let Some(r) = (match handoff { Some(h) => h.on_settled(r), None => Some(r) }) else { return };
+                    (id, turn, Some(began), Some(req_id), r)
                 }
-                let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
-                let started = ag.client.start_request_if("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, || turn.send());
-                let Some(started) = started else {
-                    if let Some(b) = began {
-                        note_turn(&key, b, TurnMark::Done);
+                TurnStart::Settled(turn, began, result) => {
+                    (state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default(), turn, Some(began), None, result)
+                }
+                TurnStart::Prompt(text, turn) => {
+                    let (id, began) = {
+                        let st = state();
+                        let h = st.sessions.get(&key);
+                        (h.map(|h| h.id.clone()).unwrap_or_default(), h.filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).map(|h| h.since))
+                    };
+                    ready_model(&ag, &key, &id);
+                    // Commit `in_flight` (moving any claimed prompt out of persisted FIFO `queue`)
+                    // and `TurnMark::Active` before writing `session/prompt` to the pipe. If saving
+                    // `in_flight` to `hosted.json` fails, abort before writing to the adapter so the
+                    // prompt cannot run now and also re-run from disk after a restart.
+                    if queue::mark_starting_in_flight(&key, &turn, began).is_err() {
+                        drop(ag);
+                        retire_if_stale(&account);
+                        return;
                     }
-                    drop(ag);
-                    retire_if_stale(&account);
-                    return;
-                };
-                let r = match started {
-                    Ok((req_id, rx)) => {
-                        queue::resolve_starting_sent(&key, &turn, req_id);
-                        ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e))
-                    }
-                    Err(e) => {
-                        queue::resolve_starting_failed(&key, &turn);
-                        Err(ag.failure("session/prompt", e))
-                    }
-                };
-                (id, turn, began, r)
+                    let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
+                    let started = ag.client.start_request_if("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, || turn.send());
+                    let Some(started) = started else {
+                        if let Some(b) = began {
+                            note_turn(&key, b, TurnMark::Done);
+                        }
+                        drop(ag);
+                        retire_if_stale(&account);
+                        return;
+                    };
+                    let (req_id_opt, r) = match started {
+                        Ok((req_id, rx)) => {
+                            queue::resolve_starting_sent(&key, &turn, req_id);
+                            (Some(req_id), ag.client.finish_request(req_id, rx, None).map_err(|e| ag.failure("session/prompt", e)))
+                        }
+                        Err(e) => {
+                            queue::resolve_starting_failed(&key, &turn);
+                            (None, Err(ag.failure("session/prompt", e)))
+                        }
+                    };
+                    (id, turn, began, req_id_opt, r)
+                }
             };
             // Its process ended under it, as it does when the app ends: cut off partway.
             let cut = r.is_err() && ag.client.is_closed();
             // Clear `prompt_id` as soon as `session/prompt` settles, before any post-turn
-            // model/effort switch, so hand-over knows the prompt RPC is done.
+            // model/effort switch, so hand-over knows the prompt RPC is done. If a prompt-based
+            // steer superseded this request, notify the steer caller and exit.
             {
                 let mut st = state();
-                if let Some(h) = st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) {
-                    h.prompt_id = None;
+                match st.sessions.get_mut(&key) {
+                    Some(h) if h.turn.as_ref().is_some_and(|t| t.is(&turn)) => {
+                        h.prompt_id = None;
+                    }
+                    Some(h) => { steer::notify_superseded(h, req_id_opt, r); return; }
+                    None => return,
                 }
             }
             // If the server is handing adapters over right as this turn's response arrived, finish
@@ -1648,8 +1670,8 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
             notify(Change::Stream(Stream { key: key.clone(), text: String::new(), tool: None }));
             notify(Change::Board);
             match next {
-                Some(n) => {
-                    first = Some(n);
+                Some((text, next_claim)) => {
+                    entry = Some(TurnStart::Prompt(text, next_claim));
                 }
                 None => {
                     drop(ag);

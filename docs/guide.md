@@ -1029,10 +1029,10 @@ and agent messages while staying in order among themselves (one per turn); a new
 replaces an older queued review for the same PR, and consecutive Codealong messages coalesce into
 one turn when drained. They show at the end of the thread after the running turn
 saying Queued until this turn ends, with Edit and Remove, plus Send now (the bolt) where the
-session's ACP adapter supports safe mid-turn steering (Claude Code In Codealong, which steers just
-that message into the running turn while leaving any others queued; adapters without
-`idleBehavior: "promptRequired"` steering, such as Codex and Antigravity In Codealong, hold queued
-messages until the turn ends). If the running turn is stopped or ends in an error (including a refusal
+session's ACP adapter supports safe mid-turn steering (Claude Code and Antigravity In Codealong,
+which steer just that message into the running turn while leaving any others queued; adapters
+without safe mid-turn steering, such as Codex In Codealong, hold queued messages until the turn
+ends). If the running turn is stopped or ends in an error (including a refusal
 or hitting the token limit), Codealong doesn't auto-send what waited behind it; instead it returns
 unsent user prompts to the session's reply box once you open it, and keeps them in `hosted.json`
 even if an automatic follow-up (such as Carry on after a restart) runs before then. The Codex app's queue (when Codex is set to queue follow-ups) shows whole at the end of the
@@ -1322,7 +1322,7 @@ into the turn, or queued to start once it ends when Codex is set to queue follow
 after the turn), and Send now (the bolt beside Send, or ⌃⏎ as in Claude Code) sends it
 into the turn at once where the session can take it so: Claude Code's send now in its terminal or
 background job, which moves a running command to the background so the agent reads it straight away,
-hosted Codealong sessions whose ACP adapter supports safe mid-turn steering (Claude Code In Codealong, where Send now on a queued message steers just that message into the running turn while leaving any others queued),
+hosted Codealong sessions whose ACP adapter supports safe mid-turn steering (Claude Code and Antigravity In Codealong, where Send now on a queued message steers just that message into the running turn while leaving any others queued),
 and Codex's, OpenCode's, and Aside's steer (`aside session steer`; regular ⏎ queues via `aside session queue` after the current step, or resumes an idle session via `aside session resume`). A message the Codex app or Codealong already holds in its queue has a Send now
 of its own in the conversation (above). A stuck session takes a message too, as its own terminal would:
 one stuck mid-turn once the step it's stuck on ends, as its placeholder says (no Send now there),

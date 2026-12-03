@@ -163,7 +163,7 @@ fn has_control_in_flight(st: &State, account: &str, ag: &Agent) -> bool {
     }
     let mut prompt_ids: HashSet<u64> = HashSet::new();
     for h in st.sessions.values().filter(|h| h.account == account) {
-        if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.permissions.iter().any(|p| p.answering) {
+        if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.superseded.is_some() || h.permissions.iter().any(|p| p.answering) {
             return true;
         }
         if h.running {
@@ -260,7 +260,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
             let mut ok = true;
             let mut list = Vec::new();
             for (key, h) in st.sessions.iter().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
-                if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.permissions.iter().any(|p| p.answering) {
+                if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.superseded.is_some() || h.permissions.iter().any(|p| p.answering) {
                     ok = false;
                     break;
                 }
