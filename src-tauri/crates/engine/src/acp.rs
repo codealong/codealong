@@ -43,7 +43,7 @@ mod start_mode;
 mod steer;
 pub use forms::answer_saying;
 pub use handover::{any_running, hand_over, hand_over_pauses, take_over, take_over_pauses, take_over_recovered_queues, Handed, HandedPause, HandedRecoveredQueue};
-use handover::{abort_unusable, retire_all_stale, retire_if_stale, AgentLease};
+use handover::{retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
 #[cfg(test)]
 pub(crate) use install::TEST_INSTALLED;
@@ -474,59 +474,52 @@ fn agent(a: &AccountCfg) -> Result<AgentLease> {
 /// The account's process, if running and writable, leased atomically under `state()`.
 fn running(account: &str) -> Result<Option<AgentLease>> {
     retire_if_stale(account);
-    abort_unusable(account);
-    let (lease, stale_fallback, changed) = {
-        let mut st = state();
-        if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
-        match st.agents.get(account) {
-            Some(ag) if ag.client.is_writable() => (Some(ag.lease()), ag.packages_stale(), Vec::new()),
-            Some(_) => (None, false, let_go(&mut st, account)),
-            None => (None, false, Vec::new()),
-        }
-    };
-    if let Some(lease) = lease {
-        if stale_fallback { try_background_upgrade(); }
-        return Ok(Some(lease));
+    loop {
+        let (lease, stale_fallback, to_abort, changed) = {
+            let mut st = state();
+            if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
+            match st.agents.get(account) {
+                Some(ag) if ag.client.is_writable() => (Some(ag.lease()), ag.packages_stale(), None, Vec::new()),
+                Some(ag) if !ag.client.is_closed() => (None, false, Some(ag.clone()), Vec::new()),
+                Some(_) => (None, false, None, let_go(&mut st, account)),
+                None => (None, false, None, Vec::new()),
+            }
+        };
+        if let Some(dead) = to_abort { dead.client.abort(); continue; }
+        if let Some(lease) = lease { if stale_fallback { try_background_upgrade(); } return Ok(Some(lease)); }
+        if !changed.is_empty() { for key in changed { note_queue(&key); } notify(Change::Board); }
+        return Ok(None);
     }
-    if !changed.is_empty() { for key in changed { note_queue(&key); } notify(Change::Board); }
-    Ok(None)
 }
 
 /// Whether the account has a process that's running and accepting requests.
-fn alive(st: &State, account: &str) -> bool {
-    st.agents.get(account).is_some_and(|a| a.client.is_writable())
-}
+fn alive(st: &State, account: &str) -> bool { st.agents.get(account).is_some_and(|a| a.client.is_writable()) }
 
-/// Makes `ag` the account's process, and returns it leased atomically under `state()`: another
-/// start may have beaten this one to it, and the first one in stays while it runs. One that
-/// stopped as it started isn't kept, or the account's sessions would be sent to a process that's
-/// gone until the app restarts. Whichever way, its end is heard as the account's (`stopped`) only
-/// once it's kept: it's checked under the lock that end takes.
+/// Makes `ag` the account's process, leased atomically under `state()`; any unwritable existing
+/// adapter is aborted off-lock and rechecked before detaching so no old process keeps working.
 fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
-    abort_unusable(account);
-    let (kept, ended, changed) = {
-        let mut st = state();
-        if HANDING_OVER.load(Ordering::SeqCst) {
-            bail!("Codealong is updating its server.");
-        }
-        let (ended, changed) = match st.agents.get(account) {
-            Some(existing) if existing.client.is_writable() => return Ok(existing.lease()),
-            Some(_) => (true, let_go(&mut st, account)),
-            None => (false, Vec::new()),
+    loop {
+        let (kept, ended, changed) = {
+            let mut st = state();
+            if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
+            let (ended, changed) = match st.agents.get(account) {
+                Some(existing) if existing.client.is_writable() => return Ok(existing.lease()),
+                Some(existing) if !existing.client.is_closed() => { let dead = existing.clone(); drop(st); dead.client.abort(); continue; }
+                Some(_) => (true, let_go(&mut st, account)),
+                None => (false, Vec::new()),
+            };
+            if !ag.client.is_writable() {
+                (Err(anyhow!("{account}'s agent stopped as it started.")), ended, changed)
+            } else {
+                let lease = ag.lease();
+                st.agents.insert(account.to_string(), ag);
+                (Ok(lease), ended, changed)
+            }
         };
-        if !ag.client.is_writable() {
-            (Err(anyhow!("{account}'s agent stopped as it started.")), ended, changed)
-        } else {
-            let lease = ag.lease();
-            st.agents.insert(account.to_string(), ag);
-            (Ok(lease), ended, changed)
-        }
-    };
-    for key in changed { note_queue(&key); }
-    if ended {
-        notify(Change::Board);
+        for key in changed { note_queue(&key); }
+        if ended { notify(Change::Board); }
+        return kept;
     }
-    kept
 }
 
 /// Starts an account's adapter process, with its stderr in `log`. What it writes that isn't an
@@ -1231,7 +1224,7 @@ fn send_begin_under_lock(
     }
     let already_loaded = h.loaded && alive;
     if !already_loaded {
-        (h.loaded, h.held) = (false, false);
+        if !alive { (h.loaded, h.held) = (false, false); }
         h.loading += 1;
     }
     Ok(Begin::Start(h.id.clone(), h.cwd.clone(), already_loaded, was, was_claimed, was_shown, turn))
@@ -7932,6 +7925,43 @@ done"#,
         drop(ag);
         state().sessions.remove(&key_a);
         state().sessions.remove(&key_b);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `send_begin_under_lock` must preserve `held: true` while the adapter is alive (e.g. after
+    /// `session/resume` succeeded and `start_mode` failed) so Archive/Release still closes the
+    /// worker on a failed retry, and clear `(loaded, held)` only when `!alive`.
+    #[test]
+    fn send_begin_preserves_held_while_adapter_is_alive_and_clears_when_dead() {
+        let dir = store::test_dir("acp-begin-held-alive");
+        let account = "test-begin-held-alive";
+        let key = key_of(Harness::Antigravity, account, "s1");
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+        let ag = stand_in(account, "sleep 30", &dir);
+
+        // Live adapter, `loaded: false, held: true`: retry pickup must preserve `held: true`.
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: false, held: true, ..Default::default() },
+        );
+        let mut none_held = None;
+        let begun = send_begin_under_lock(&mut state(), &a, &key, false, &mut none_held, None).unwrap();
+        assert!(matches!(begun, Begin::Start(_, _, false, ..)));
+        assert!(state().sessions[&key].held && !state().sessions[&key].loaded, "must keep held: true while adapter is alive");
+
+        // Dead/unwritable adapter (`!alive`): retry pickup must clear `(loaded, held)`.
+        ag.client.abort();
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() },
+        );
+        let begun2 = send_begin_under_lock(&mut state(), &a, &key, false, &mut none_held, None).unwrap();
+        assert!(matches!(begun2, Begin::Start(_, _, false, ..)));
+        assert!(!state().sessions[&key].held && !state().sessions[&key].loaded, "must clear held and loaded when adapter is dead");
+
+        drop(ag);
+        state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
     }
