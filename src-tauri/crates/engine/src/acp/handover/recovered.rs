@@ -327,14 +327,19 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     }
                     None => {}
                 }
-                if entry.cut_off.is_none() && (entry.not_cut_off.is_some() || entry.unflushed_pause.is_some()) && matches!(turn_mark, Some((_, TurnMark::Active | TurnMark::RestoreActive { .. }))) {
-                    // Newer pause/recovery-block won over an older Active/RestoreActive record:
-                    // merge any drafts/queued prompts into `returned` instead of replacing the
-                    // blocked session's state with runnable queue items.
+                let blocked = entry.cut_off.is_none() && (entry.not_cut_off.is_some() || entry.unflushed_pause.is_some());
+                if blocked {
+                    // A winning pause/recovery-block stays in force regardless of whether the
+                    // incoming recovered-queue snapshot carries Active, RestoreActive, an older
+                    // Done, Paused, or no turn mark at all: preserve existing drafts, move any
+                    // carryover prompts into `returned`, keep runnable queues empty, and never
+                    // arm `dispatch_idle_priority`.
                     merge_returned(&mut entry.returned, r.returned.clone());
                     let mut all_q = priority_next;
                     all_q.extend(queue);
                     queue::return_from(&mut entry.returned, all_q);
+                    entry.queue.clear();
+                    entry.priority_next.clear();
                     if let Some((cid, at)) = entry.unflushed_pause {
                         disk_turn_mark = Some((cid, TurnMark::Paused(at)));
                         flush_unflushed_pause = Some((cid, at));
@@ -346,7 +351,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     entry.returned = r.returned.clone();
                 }
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
-                if r.dispatch_idle_priority && entry.cut_off.is_none() && entry.unflushed_pause.is_none() && has_idle_work(entry) {
+                if r.dispatch_idle_priority && !blocked && entry.cut_off.is_none() && has_idle_work(entry) {
                     entry.dispatch_idle = true;
                     dispatch_gens = Some((entry.cancel_gen, entry.queue_gen));
                 } else {

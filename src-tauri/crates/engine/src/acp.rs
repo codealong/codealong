@@ -504,7 +504,7 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
                 None => (None, false, None, Vec::new()),
             }
         };
-        if let Some(dead) = to_abort { if !dead.client.abort() { bail!("{account}'s previous agent is still running; couldn't stop it yet."); } continue; }
+        if let Some(dead) = to_abort { if !dead.client.abort() { watch_stopped(account, &dead); bail!("{account}'s previous agent is still running; couldn't stop it yet."); } continue; }
         if let Some(lease) = lease { if stale_fallback { try_background_upgrade(); } return Ok(Some(lease)); }
         if !changed.is_empty() { remember::persist_let_go(changed); notify(Change::Board); }
         return Ok(None);
@@ -523,7 +523,7 @@ fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
             if handover::is_handing_over_account(account) { bail!("Codealong is updating its server."); }
             let (ended, changed) = match st.agents.get(account) {
                 Some(existing) if existing.client.is_writable() => return Ok(existing.lease()),
-                Some(existing) if !existing.client.is_terminated() => { let dead = existing.clone(); drop(st); if !dead.client.abort() { bail!("{account}'s previous agent is still running; couldn't stop it yet."); } continue; }
+                Some(existing) if !existing.client.is_terminated() => { let dead = existing.clone(); drop(st); if !dead.client.abort() { watch_stopped(account, &dead); bail!("{account}'s previous agent is still running; couldn't stop it yet."); } continue; }
                 Some(_) => (true, let_go(&mut st, account)),
                 None => (false, Vec::new()),
             };
@@ -601,83 +601,72 @@ fn current(st: &State, account: &str, link: &rpc::Link) -> bool {
     st.agents.get(account).is_some_and(|a| std::ptr::eq::<rpc::Link>(&*a.client, link))
 }
 
-/// An account's process ended. Its requests have failed (the client fails them first), and its
-/// sessions stop until they're sent to again.
-fn stopped(account: &str, link: &rpc::Link) {
-    if !current(&state(), account, link) { return; }
-    if !link.is_terminated() && !link.abort() { return; }
-    let changed = { let mut st = state(); if !current(&st, account, link) { return; } let_go(&mut st, account) };
-    remember::persist_let_go(changed);
+/// Hands off completing termination after an `abort()` timeout to one background reaper, then runs
+/// the identity-checked `complete_stopped` path once the process and its tree exit.
+fn watch_stopped(account: &str, ag: &Arc<Agent>) {
+    let (acct, done) = (account.to_string(), ag.clone());
+    ag.client.ensure_reaper(ag.client.link(), move || complete_stopped(&acct, &done.client));
+}
+fn complete_stopped(account: &str, link: &rpc::Link) {
+    let detached = { let mut st = state(); if !current(&st, account, link) { return; } let_go(&mut st, account) };
+    remember::persist_let_go(detached);
     notify(Change::Board);
 }
-
-/// Marks `h` as actively running an autonomous / out-of-turn harness turn at `now_ms()`.
-fn mark_autonomous(h: &mut Hosted) {
-    h.autonomous_busy = true;
-    h.autonomous_at = now_ms();
+/// An account's process ended. Its requests fail first, and its sessions stop until sent to again.
+fn stopped(account: &str, link: &rpc::Link) {
+    let Some(ag) = state().agents.get(account).filter(|a| std::ptr::eq::<rpc::Link>(&*a.client, link)).cloned() else { return };
+    if !ag.client.is_terminated() && !ag.client.abort() { watch_stopped(account, &ag); return; }
+    complete_stopped(account, link);
 }
-
-/// Forgets the account's process, which has ended, and stops what its sessions were doing in it.
-/// Returns every detached session `(key, settled_began, queue_changed)` so `persist_let_go` can
-/// recheck any in-flight `TURN_SYNC` write failure and flush settled turns off-lock.
-fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<i64>, bool)> {
-    st.agents.remove(account);
+/// Marks `h` as actively running an autonomous / out-of-turn harness turn at `now_ms()`.
+fn mark_autonomous(h: &mut Hosted) { (h.autonomous_busy, h.autonomous_at) = (true, now_ms()); }
+/// Forgets the account's process and stops its sessions, returning `(key, turn_mark, queue_changed)`.
+fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
+    let verified = st.agents.remove(account).is_none_or(|a| a.client.workers_verified());
     let mut detached = Vec::new();
     for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
-        h.loaded = false;
-        h.held = false;
-        h.close_after_turn = false;
-        h.autonomous_busy = false;
-        h.autonomous_at = 0;
+        let was_autonomous = h.autonomous_busy;
+        (h.loaded, h.held, h.close_after_turn, h.autonomous_busy, h.autonomous_at) = (false, false, false, false, 0);
         let waiting = !h.permissions.is_empty();
-        let mut stopped_before_send = false;
-        let mut settled_began = None;
+        let (mut stopped_before_send, mut mark) = (false, None);
         let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(key) | steer::flush_steer_recovery(h);
         let timed_out_steer_id = if h.running {
-            let now = now_ms();
+            let (now, mut blocked) = (now_ms(), false);
             if let Some(turn) = h.turn.take() {
                 if turn.stop() {
                     stopped_before_send = true;
-                    if let Some(cut) = h.recovering_cut.take() {
-                        h.cut_off = Some(cut);
-                        h.cut_off_shown = None;
-                        h.claimed_cut = None;
-                        h.claimed_cut_turn = None;
-                        h.carry_on_aborted = true;
-                    }
+                    if let Some(cut) = h.recovering_cut.take() { (h.cut_off, h.cut_off_shown, h.claimed_cut, h.claimed_cut_turn, h.carry_on_aborted) = (Some(cut), None, None, None, true); }
                 } else if !waiting && !turn.is_cancelled() && !turn.is_settled() {
-                    h.recovering_cut = None;
-                    (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (Some(h.since), None, None, None, None);
+                    if verified {
+                        h.recovering_cut = None;
+                        (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (Some(h.since), None, None, None, None);
+                    } else {
+                        let (bid, bat) = handover::apply_recovery_block(h, now);
+                        (mark, blocked) = (Some((bid, TurnMark::Paused(bat))), true);
+                    }
                 } else {
-                    if turn.is_settled() { settled_began = Some(h.since); }
+                    if turn.is_settled() { mark = Some((h.since, TurnMark::Done)); }
                     h.recovering_cut = None;
                     h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now)));
                 }
             }
             let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
-            (h.prompt_id, h.running) = (None, false);
-            h.since = now;
-            h.error = Some("Its agent stopped.".into());
+            (h.prompt_id, h.running, h.since) = (None, false, now);
+            if !blocked { h.error = Some("Its agent stopped.".into()); }
             timed_out
         } else {
+            if !verified && (h.cut_off.is_some() || was_autonomous) { let (bid, bat) = handover::apply_recovery_block(h, now_ms()); mark = Some((bid, TurnMark::Paused(bat))); }
             h.superseded.take().and_then(|s| s.timed_out_steer_id())
         };
         h.permissions.clear();
         queue_changed |= if stopped_before_send {
             queue::return_all(h).0
         } else {
-            // `turn.stop()` failed so `run_turn_loop` already passed `Claim::send()`: leave a
-            // claim-owned `starting_prompt` for `resolve_starting_sent` / `resolve_starting_failed`
-            // so write failure still recovers it and write success clears `in_flight` on disk.
-            if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) {
-                h.starting_prompt = None;
-            }
+            if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) { h.starting_prompt = None; }
             queue::return_waiting(h).0
         };
-        if let Some(steer_id) = timed_out_steer_id {
-            queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None);
-        }
-        detached.push((key.clone(), settled_began, queue_changed));
+        if let Some(steer_id) = timed_out_steer_id { queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None); }
+        detached.push((key.clone(), mark, queue_changed));
         (h.pending_model, h.pending_effort, h.inherited_switch, h.inherited_applying, h.turn_switch_err) = (None, None, (None, None), false, None);
     }
     detached
@@ -1629,21 +1618,23 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             // recording this turn's result and leave any queued switches/prompts for the new server.
             if HANDING_OVER.load(Ordering::SeqCst) {
                 let sync = lock_turn_sync();
-                let (cut_mid_work, paused_cut, ended_at, queue_changed) = {
+                let (cut_mid_work, paused_cut, mark_began, ended_at, queue_changed) = {
                     let mut st = state();
                     let Some(h) = st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else { return };
                     let now = now_ms();
-                    let (cut_mid_work, paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
+                    let (mut cut_mid_work, mut paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
+                    let (mut mark_began, mut ended_at) = (began, now);
+                    if cut_mid_work && !ag.client.workers_verified() { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
                     (h.running, h.turn, h.since) = (false, None, now);
-                    (cut_mid_work, paused_cut, now, queue_changed)
+                    (cut_mid_work, paused_cut, mark_began, ended_at, queue_changed)
                 };
-                remember::persist_turn_end(&sync, &key, queue_changed, cut_mid_work, paused_cut, began, ended_at);
+                remember::persist_turn_end(&sync, &key, queue_changed, cut_mid_work, paused_cut, mark_began, ended_at);
                 return;
             }
             // Apply any model/effort switches queued during the turn while `h.running` is still
             // true, before either starting the next queued prompt or returning to idle.
             let mut pre_switch_queue_note: Option<&'static str> = None;
-            let (sync, next, deferred_close, cut_mid_work, paused_cut, ended_at, queue_changed) = loop {
+            let (sync, next, deferred_close, cut_mid_work, paused_cut, mark_began, ended_at, queue_changed) = loop {
                 let pending = if cut {
                     None
                 } else {
@@ -1686,11 +1677,11 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     continue;
                 }
                 let now = now_ms();
-                let (cut_mid_work, paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
+                let (mut cut_mid_work, mut paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
+                let (mut mark_began, mut ended_at) = (began, now);
+                if cut_mid_work && !ag.client.workers_verified() { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
                 if let (Some(note), Some(e)) = (pre_switch_queue_note.take(), h.error.as_mut()) {
-                    if !e.ends_with(note) {
-                        e.push_str(note);
-                    }
+                    if !e.ends_with(note) { e.push_str(note); }
                 }
                 let next_claim = Claim::default();
                 let (next, deferred_close) = if let Some(text) = queue::take_next_for(h, Some(next_claim.clone())) {
@@ -1705,7 +1696,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     let close = if should_close { release::claim_close(&mut st, &key) } else { None };
                     (None, close)
                 };
-                break (sync, next, deferred_close, cut_mid_work, paused_cut, now, queue_changed);
+                break (sync, next, deferred_close, cut_mid_work, paused_cut, mark_began, ended_at, queue_changed);
             };
             if let Some((_, _, _, next_since)) = next.as_ref().filter(|_| !cut_mid_work && !paused_cut) {
                 // Commit the next queued/priority turn as active right away so a crash before
@@ -1718,7 +1709,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     note_turn_locked(&sync, &key, *next_since, TurnMark::Active);
                 }
             } else {
-                remember::persist_turn_end(&sync, &key, queue_changed, cut_mid_work, paused_cut, began, ended_at);
+                remember::persist_turn_end(&sync, &key, queue_changed, cut_mid_work, paused_cut, mark_began, ended_at);
             }
             drop(sync);
             notify(Change::Stream(Stream { key: key.clone(), text: String::new(), tool: None }));
@@ -8153,5 +8144,44 @@ done"#,
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    /// When `Heard::Closed` fires and `stopped()`'s `abort()` times out (already setting `ending`),
+    /// the single background completion reaper must finish killing/reaping the adapter and run the
+    /// identity-checked `let_go` + persistence path automatically without any further request.
+    #[test]
+    fn stopped_after_abort_timeout_completes_cleanup_without_another_request() {
+        let dir = store::test_dir("acp-stopped-timeout-reaper");
+        let account = "test-stopped-timeout-reaper";
+        let key = key_of(Harness::Antigravity, account, "s-reap");
+        let gate = dir.join("close-stdout");
+        let script = format!("while [ ! -f '{}' ]; do sleep 0.02; done; exec >&-; sleep 30", gate.display());
+        let ag = stand_in(account, &script, &dir);
+        let pid = ag.client.pid();
+        {
+            let mut st = state();
+            let mut h = Hosted { account: account.into(), id: "s-reap".into(), cwd: "/w".into(), loaded: true, held: true, since: 1000, ..Default::default() };
+            let claim = begin(&mut h);
+            assert!(claim.send());
+            st.sessions.insert(key.clone(), h);
+        }
+
+        // Force the initial `abort()` inside `stopped()` to time out (with `ending = true` and the
+        // child still alive), then close stdout so `Heard::Closed` fires once.
+        ag.client.fail_next_abort();
+        std::fs::write(&gate, "go").unwrap();
+
+        // Without making any other request to `acp`, the background reaper must finish termination
+        // and run `complete_stopped` -> `let_go`, detaching the agent and marking the session cut off.
+        wait_until("background reaper detaches agent and stops session", 10, || {
+            let st = state();
+            !st.agents.contains_key(account) && st.sessions.get(&key).is_some_and(|h| !h.running && h.cut_off.is_some())
+        });
+        assert!(ag.client.is_terminated());
+        assert!(!crate::procs::pid_alive(pid), "reaper must kill and reap the lingering adapter");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

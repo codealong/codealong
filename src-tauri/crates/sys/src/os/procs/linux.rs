@@ -16,6 +16,7 @@ struct Stat {
     name: String,
     zombie: bool,
     ppid: u32,
+    pgrp: u32,
     /// The terminal's device number as the kernel encodes it, 0 for none.
     tty_nr: u32,
     tpgid: i32,
@@ -32,7 +33,7 @@ fn parse_stat(line: &str) -> Option<Stat> {
     let name = line.get(open + 1..close)?.to_string();
     // The fields from the third (state) on.
     let f: Vec<&str> = line.get(close + 1..)?.split_whitespace().collect();
-    Some(Stat { name, zombie: *f.first()? == "Z", ppid: f.get(1)?.parse().ok()?, tty_nr: f.get(4)?.parse::<i64>().ok()? as u32, tpgid: f.get(5)?.parse().ok()?, start_ticks: f.get(19)?.parse().ok()? })
+    Some(Stat { name, zombie: *f.first()? == "Z", ppid: f.get(1)?.parse().ok()?, pgrp: f.get(2)?.parse().ok()?, tty_nr: f.get(4)?.parse::<i64>().ok()? as u32, tpgid: f.get(5)?.parse().ok()?, start_ticks: f.get(19)?.parse().ok()? })
 }
 
 fn stat(pid: u32) -> Option<Stat> {
@@ -55,6 +56,79 @@ fn boot() -> Option<(i64, i64)> {
 pub fn proc_start_ms(pid: u32) -> Option<i64> {
     let (btime, hz) = boot()?;
     Some(btime * 1000 + stat(pid)?.start_ticks as i64 * 1000 / hz)
+}
+
+/// Process start identity key (`starttime` in kernel clock ticks since boot) for PID-reuse verification.
+pub fn proc_start_key(pid: u32) -> Option<u64> {
+    stat(pid).map(|s| s.start_ticks)
+}
+
+/// Whether any process other than `exclude` currently belongs to process group `pgid`.
+/// Returns `None` if `/proc` cannot be enumerated completely.
+pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
+    if pgid <= 1 {
+        return Some(false);
+    }
+    let entries = std::fs::read_dir("/proc").ok()?;
+    for entry in entries {
+        let entry = entry.ok()?;
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if pid == exclude {
+            continue;
+        }
+        if stat(pid).is_some_and(|s| s.pgrp == pgid) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Captures verified live descendants of `root_pid` (including any that moved into a different
+/// process group or session via `setpgid`/`setsid`), checking parent-child links against monotonic
+/// kernel start ticks. Returns `Some(vec![])` when `root_pid` is already a zombie, and `None` if
+/// `/proc` enumeration fails, truncates, or `root_pid` vanished mid-scan.
+pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
+    if root_pid <= 1 || is_zombie(root_pid) {
+        return Some(Vec::new());
+    }
+    let Some(root_start) = proc_start_key(root_pid) else {
+        return is_zombie(root_pid).then(Vec::new);
+    };
+    let entries = std::fs::read_dir("/proc").ok()?;
+    let mut by_ppid: HashMap<u32, Vec<(u32, u64, bool)>> = HashMap::new();
+    for entry in entries {
+        let entry = entry.ok()?;
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if let Some(s) = stat(pid) {
+            by_ppid.entry(s.ppid).or_default().push((pid, s.start_ticks, s.zombie));
+        }
+    }
+    if proc_start_key(root_pid) != Some(root_start) || is_zombie(root_pid) {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::from([root_pid]);
+    let mut queue = vec![(root_pid, root_start)];
+    let mut out = Vec::new();
+    let mut idx = 0;
+    while idx < queue.len() {
+        let (parent_pid, parent_start) = queue[idx];
+        idx += 1;
+        if let Some(children) = by_ppid.get(&parent_pid) {
+            for &(kid, kid_start, zombie) in children {
+                if kid_start < parent_start || !seen.insert(kid) {
+                    continue;
+                }
+                if out.len() >= 1024 {
+                    return None;
+                }
+                if !zombie {
+                    out.push(super::VerifiedProc { pid: kid, start_key: kid_start });
+                }
+                queue.push((kid, kid_start));
+            }
+        }
+    }
+    Some(out)
 }
 
 pub fn parent_pid(pid: u32) -> Option<u32> {
@@ -284,7 +358,7 @@ mod tests {
     #[test]
     fn reads_a_stat_line_whatever_the_name_holds() {
         let line = "4102 (tmux: server) S 1 4102 4102 0 -1 4194624 2310 0 0 0 31 18 0 0 20 0 1 0 8817 9416704 891 18446744073709551615 1 1 0 0 0 0 0 4096 1 0 0 0 17 3 0 0 0 0 0";
-        assert_eq!(parse_stat(line), Some(Stat { name: "tmux: server".into(), zombie: false, ppid: 1, tty_nr: 0, tpgid: -1, start_ticks: 8817 }));
+        assert_eq!(parse_stat(line), Some(Stat { name: "tmux: server".into(), zombie: false, ppid: 1, pgrp: 4102, tty_nr: 0, tpgid: -1, start_ticks: 8817 }));
         let shell = "4110 (we (ird) name) S 4102 4110 4110 34819 4290 4194304 917 0 0 0 1 0 0 0 20 0 1 0 8840 8650752 1280 18446744073709551615";
         let s = parse_stat(shell).unwrap();
         assert_eq!((s.name.as_str(), s.ppid, s.tty_nr, s.tpgid, s.start_ticks), ("we (ird) name", 4102, 34819, 4290, 8840));

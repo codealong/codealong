@@ -768,15 +768,22 @@ pub(super) fn failed_turn_mark(h: &Hosted, turn: &super::Claim, r: &Result<serde
     }
 }
 
-/// Flushes queue/returned changes and settled turn markers for sessions detached by `let_go`,
-/// rechecking `UNFLUSHED_QUEUES` under `TURN_SYNC` so an exit during an in-flight post-dispatch
-/// write still retries once that write finishes and records any failure.
-pub(super) fn persist_let_go(detached: Vec<(String, Option<i64>, bool)>) {
-    for (key, settled_began, queue_changed) in detached {
+/// Flushes queue/returned changes and turn markers (settled `Done` or unverified-worker recovery
+/// block `Paused`) for sessions detached by `let_go`, rechecking `UNFLUSHED_QUEUES` under
+/// `TURN_SYNC` so an exit during an in-flight post-dispatch write still retries once that write
+/// finishes and records any failure.
+pub(super) fn persist_let_go(detached: Vec<(String, Option<(i64, TurnMark)>, bool)>) {
+    for (key, mark, queue_changed) in detached {
         let sync = lock_turn_sync();
-        let needs_flush = queue_changed || settled_began.is_some() || has_unflushed_queue(&key) || state().sessions.get(&key).is_some_and(|h| h.unflushed_queue);
-        if needs_flush {
-            note_queue_and_turn_locked(&sync, &key, settled_began.map(|b| (b, TurnMark::Done)));
+        let needs_flush = queue_changed || mark.is_some() || has_unflushed_queue(&key) || state().sessions.get(&key).is_some_and(|h| h.unflushed_queue);
+        if needs_flush && try_note_queue_and_turn_locked(&sync, &key, mark).is_ok() {
+            if let Some((cid, TurnMark::Paused(at))) = mark {
+                super::set(&key, |h| {
+                    if h.unflushed_pause == Some((cid, at)) {
+                        h.unflushed_pause = None;
+                    }
+                });
+            }
         }
     }
 }
@@ -785,10 +792,22 @@ pub(super) fn persist_let_go(detached: Vec<(String, Option<i64>, bool)>) {
 /// and the turn's final `TurnMark` atomically under `sync`.
 pub(super) fn persist_turn_end(sync: &SyncGuard, key: &str, queue_changed: bool, cut_mid_work: bool, paused_cut: bool, began: Option<i64>, ended_at: i64) {
     let end_turn_mark = (!cut_mid_work).then_some(began).flatten().map(|b| (b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done }));
-    if queue_changed || has_unflushed_queue(key) {
-        note_queue_and_turn_locked(sync, key, end_turn_mark);
+    let ok = if queue_changed || has_unflushed_queue(key) {
+        try_note_queue_and_turn_locked(sync, key, end_turn_mark).is_ok()
     } else if let Some((b, mark)) = end_turn_mark {
         note_turn_locked(sync, key, b, mark);
+        true
+    } else {
+        true
+    };
+    if ok {
+        if let Some((cid, TurnMark::Paused(at))) = end_turn_mark {
+            super::set(key, |h| {
+                if h.unflushed_pause == Some((cid, at)) {
+                    h.unflushed_pause = None;
+                }
+            });
+        }
     }
 }
 

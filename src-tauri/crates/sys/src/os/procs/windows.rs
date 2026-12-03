@@ -130,6 +130,33 @@ pub fn proc_start_ms(pid: u32) -> Option<i64> {
     Some((ticks(created).checked_sub(EPOCH_TICKS)? / 10_000) as i64)
 }
 
+/// Process start identity key (100 ns FILETIME creation ticks) for PID-reuse verification.
+pub fn proc_start_key(pid: u32) -> Option<u64> {
+    let (created, _) = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?.times()?;
+    Some(ticks(created))
+}
+
+/// Non-reaping child state on Windows (no zombie concept; alive => Running, gone => Exited).
+pub fn peek_child(pid: u32) -> super::ChildState {
+    if pid == 0 {
+        super::ChildState::NotChild
+    } else if alive(pid) {
+        super::ChildState::Running
+    } else {
+        super::ChildState::Exited
+    }
+}
+
+/// Windows uses Job Objects (`Group`) rather than POSIX process groups.
+pub fn other_group_members(_pgid: u32, _exclude: u32) -> Option<bool> {
+    Some(false)
+}
+
+/// Windows uses Job Objects (`Group`) rather than POSIX descendant walks across `exec`.
+pub fn snapshot_descendants(_root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
+    Some(Vec::new())
+}
+
 /// Its parent, when that's still the process that started it: Windows keeps the parent's pid
 /// after the parent exits, and gives the pid to the next process, which started after its
 /// "child".
@@ -626,8 +653,22 @@ impl Group {
     /// only once job assignment succeeds. On failure, terminates and reaps the suspended child so
     /// nothing escapes unassigned.
     pub fn attach(child: &mut std::process::Child) -> std::io::Result<Self> {
+        Self::attach_with(child, false)
+    }
+
+    /// As `attach`, additionally setting `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so closing the job
+    /// handle (including when the server exits via `process::exit`, skipping `Drop`) terminates
+    /// every process in the job.
+    pub fn attach_kill_on_close(child: &mut std::process::Child) -> std::io::Result<Self> {
+        Self::attach_with(child, true)
+    }
+
+    fn attach_with(child: &mut std::process::Child, kill_on_close: bool) -> std::io::Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
         // SAFETY: null security attributes and null name create an unnamed job object owned by
         // this process; null return means creation failed.
         let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -639,6 +680,25 @@ impl Group {
         }
         // SAFETY: `raw` is a non-null, newly created kernel handle we own exclusively.
         let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        if kill_on_close {
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            // SAFETY: `job` is a valid job handle and `limits` matches `JobObjectExtendedLimitInformation`.
+            if unsafe {
+                SetInformationJobObject(
+                    job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                )
+            } == 0
+            {
+                let err = std::io::Error::last_os_error();
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+        }
         // SAFETY: both `job` and `child`'s process handle are valid open handles; `child` is still
         // suspended from `own_group`.
         if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
@@ -657,10 +717,32 @@ impl Group {
         Ok(Group { job })
     }
 
+    /// No-op on Windows: the Job Object kernel handle already contains every descendant.
+    pub fn capture_descendants(&mut self) {}
+
+    /// Job Object membership is kernel-enforced and complete on Windows.
+    pub fn workers_verified(&self) -> bool {
+        true
+    }
+
     /// Terminates every process in the job object.
     pub fn kill(&mut self, child: &mut std::process::Child) {
         self.kill_group();
         let _ = child.kill();
+    }
+
+    /// Reaps `child` once it exits; if any other process remains in the Job Object (or its query
+    /// fails), returns `GroupOnly` so the kernel Job Object handle stays owned until confirmed empty.
+    pub fn try_reap_child(&mut self, child: &mut std::process::Child) -> super::GroupReap {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            if self.any_alive() {
+                super::GroupReap::GroupOnly
+            } else {
+                super::GroupReap::Reaped
+            }
+        } else {
+            super::GroupReap::Pending
+        }
     }
 
     /// Terminates every remaining process in the job object (used after the leader is reaped).
@@ -671,7 +753,8 @@ impl Group {
         unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
     }
 
-    /// Whether any process in the job object is still active.
+    /// Whether any process in the job object is still active (or cannot be verified gone because
+    /// `QueryInformationJobObject` failed: keep ownership on query failure).
     pub fn any_alive(&self) -> bool {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::{JobObjectBasicAccountingInformation, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION};
@@ -686,7 +769,7 @@ impl Group {
                 std::ptr::null_mut(),
             )
         };
-        ok != 0 && info.ActiveProcesses > 0
+        ok == 0 || info.ActiveProcesses > 0
     }
 }
 

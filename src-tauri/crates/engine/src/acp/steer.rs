@@ -11140,7 +11140,7 @@ done
         // Now disk recovers and a delayed `persist_let_go` from older Turn 1 (`1000`) runs:
         // reconciliation must keep newer `Done(2000)` over stale `Done(1000)` so Turn 2 is cleared!
         super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
-        super::super::remember::persist_let_go(vec![(key.clone(), Some(1000), false)]);
+        super::super::remember::persist_let_go(vec![(key.clone(), Some((1000, TurnMark::Done)), false)]);
         assert!(!super::super::remember::has_unflushed_queue(&key));
         assert_eq!(load_remembered_in(&hosted_path, 5000)[0].turn, None, "delayed older Done(1000) must not clobber newer pending Done(2000)");
         cleanup(acct, &key, &dir);

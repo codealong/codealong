@@ -175,6 +175,30 @@ pub unsafe fn pipe_from_handed(fd: super::Fd) -> std::io::Result<std::fs::File> 
     Ok(unsafe { std::fs::File::from_raw_fd(fd) })
 }
 
+/// Checks whether direct child `pid` has exited WITHOUT reaping it (`WNOWAIT`), so on POSIX its
+/// PID and PGID remain kernel-pinned until we explicitly reap it after all group members exit.
+pub fn peek_child(pid: u32) -> super::ChildState {
+    if pid == 0 {
+        return super::ChildState::NotChild;
+    }
+    // SAFETY: zeroed `siginfo_t` passed to `waitid` with `WEXITED | WNOHANG | WNOWAIT`.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let r = libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT);
+        if r == 0 {
+            if info.si_signo != 0 {
+                super::ChildState::Exited
+            } else {
+                super::ChildState::Running
+            }
+        } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD) {
+            super::ChildState::NotChild
+        } else {
+            super::ChildState::Running
+        }
+    }
+}
+
 /// Checks without blocking whether a child `pid` handed across an exec has exited, reaping it if so.
 pub fn try_reap(pid: u32) -> bool {
     let mut status: libc::c_int = 0;
@@ -240,32 +264,112 @@ pub fn own_group(cmd: &mut std::process::Command) {
     cmd.process_group(0);
 }
 
-/// Tracks a child started with `own_group` so a timeout or abort kills every process in its group.
+/// Tracks a child started with `own_group` so a timeout or abort kills every process in its group
+/// AND any verified descendants that moved into another process group/session. Keeps the leader
+/// un-reaped until every other member of PGID `pid` has exited so the kernel never recycles PGID
+/// `pid` across retries.
 pub struct Group {
     pid: u32,
+    captured: bool,
+    escaped: Vec<super::VerifiedProc>,
+    escaped_incomplete: bool,
 }
 
 impl Group {
     pub fn attach(child: &mut Child) -> std::io::Result<Self> {
-        Ok(Group { pid: child.id() })
+        Ok(Group { pid: child.id(), captured: false, escaped: Vec::new(), escaped_incomplete: false })
     }
 
-    /// Kills `child` and every process in its process group.
-    pub fn kill(&mut self, child: &mut Child) {
-        self.kill_group();
-        let _ = child.kill();
+    /// POSIX keeps adapters across `exec` hand-over, so `attach_kill_on_close` matches `attach`
+    /// here (Windows configures `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` on its Job Object).
+    pub fn attach_kill_on_close(child: &mut Child) -> std::io::Result<Self> {
+        Self::attach(child)
     }
 
-    /// Kills every remaining process in the group (used after the leader is reaped).
-    pub fn kill_group(&self) {
-        if self.pid > 1 && group_of(std::process::id()) != Some(self.pid) {
-            let _ = signal_group(self.pid, Signal::Kill);
+    /// Captures verified live descendants once before stdin EOF or killing so workers that moved to
+    /// a different process group/session (`setpgid`/`setsid`) are tracked and killed without
+    /// re-scanning a tree that is already disintegrating under `SIGKILL`.
+    pub fn capture_descendants(&mut self) {
+        if self.captured {
+            return;
+        }
+        self.captured = true;
+        if self.pid <= 1 || super::is_zombie(self.pid) {
+            return;
+        }
+        match super::snapshot_descendants(self.pid) {
+            Some(list) => {
+                for proc in list {
+                    if !self.escaped.contains(&proc) {
+                        self.escaped.push(proc);
+                    }
+                }
+            }
+            None => self.escaped_incomplete = true,
         }
     }
 
-    /// Whether any process in the owned group still exists.
+    /// Whether descendant verification stayed complete (false if kernel enumeration failed/truncated).
+    pub fn workers_verified(&self) -> bool {
+        !self.escaped_incomplete
+    }
+
+    /// Kills `child`, every process in its pinned process group, and every verified descendant.
+    pub fn kill(&mut self, child: &mut Child) {
+        self.capture_descendants();
+        if self.pid > 1 && group_of(std::process::id()) != Some(self.pid) && peek_child(self.pid) != super::ChildState::NotChild {
+            let _ = signal_group(self.pid, Signal::Kill);
+        }
+        for &proc in &self.escaped {
+            super::signal_verified(proc, Signal::Kill);
+        }
+        let _ = child.kill();
+    }
+
+    /// Checks whether `child`, every other member of its process group, and every verified
+    /// descendant have exited; only reaps `child` once the group is verified empty so PGID `pid`
+    /// stays kernel-pinned across retries.
+    pub fn try_reap_child(&mut self, child: &mut Child) -> super::GroupReap {
+        self.escaped.retain(|&p| super::verified_alive(p));
+        match peek_child(self.pid) {
+            super::ChildState::Running => super::GroupReap::Pending,
+            super::ChildState::Exited => {
+                if !self.escaped.is_empty() {
+                    return super::GroupReap::Pending;
+                }
+                if self.pid > 1 && group_of(std::process::id()) != Some(self.pid) && super::other_group_members(self.pid, self.pid) != Some(false) {
+                    return super::GroupReap::Pending;
+                }
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    super::GroupReap::Reaped
+                } else {
+                    super::GroupReap::Pending
+                }
+            }
+            super::ChildState::NotChild => {
+                if !self.escaped.is_empty() {
+                    return super::GroupReap::Pending;
+                }
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    super::GroupReap::Reaped
+                } else {
+                    super::GroupReap::Pending
+                }
+            }
+        }
+    }
+
+    /// Kills remaining verified descendants only (POSIX never transitions to an unpinned numeric
+    /// PGID `GroupOnly`; `kill_group` is a safe fallback on verified identities only).
+    pub fn kill_group(&self) {
+        for &proc in &self.escaped {
+            super::signal_verified(proc, Signal::Kill);
+        }
+    }
+
+    /// Whether any tracked verified descendant is still alive.
     pub fn any_alive(&self) -> bool {
-        self.pid > 1 && group_of(std::process::id()) != Some(self.pid) && group_alive(self.pid)
+        self.escaped.iter().any(|&p| super::verified_alive(p))
     }
 }
 
