@@ -84,12 +84,27 @@ pub(super) fn find_me(c: &mut Client) -> Result<(Option<String>, Option<&'static
 pub(super) fn find_me_for(c: &mut Client, pid: u32, args: &[String], var: Option<&str>, now: i64) -> Result<(Option<String>, Option<&'static str>)> {
     let cfg = c.cfg()?.clone();
     let active: Vec<Session> = c.active_archived_sessions()?.iter().map(|e| e.session.clone()).collect();
-    let known_in_archive = var
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-        .is_some_and(|k| active.iter().any(|s| s.key == k) || c.raw_has_archived_key(k));
-    let board = c.raw_board()?;
-    Ok(session_running_with(board, active.iter(), |_| known_in_archive, &cfg, pid, args, var, now))
+    let found = {
+        let board = c.raw_board()?;
+        if let Some(key) = by_process_with(board, active.iter(), &chain_of(pid)) {
+            Some((key, "process"))
+        } else {
+            running_in_with(board, active.iter(), &cfg, args, now).map(|key| (key, "record"))
+        }
+    };
+    if let Some((key, how)) = found {
+        return Ok((Some(key), Some(how)));
+    }
+    let Some(key) = var.filter(|k| !k.trim().is_empty()) else {
+        return Ok((None, None));
+    };
+    if all_sessions(c.raw_board()?).iter().any(|(s, _)| s.key == key) || active.iter().any(|s| s.key == key) {
+        return Ok((None, None));
+    }
+    if c.raw_has_archived_key(key)? {
+        return Ok((None, None));
+    }
+    Ok((Some(key.to_string()), Some("environment")))
 }
 
 /// `find_me`'s rules for the command `pid`, run with `args`, given its `CODEALONG_SESSION`
@@ -106,10 +121,11 @@ pub(crate) fn session_running_with<'a>(
     var: Option<&str>,
     now: i64,
 ) -> (Option<String>, Option<&'static str>) {
-    if let Some(key) = by_process_with(board, extra, &chain_of(pid)) {
+    let extra: Vec<&'a Session> = extra.into_iter().collect();
+    if let Some(key) = by_process_with(board, extra.iter().copied(), &chain_of(pid)) {
         return (Some(key), Some("process"));
     }
-    if let Some(key) = running_in(board, cfg, args, now) {
+    if let Some(key) = running_in_with(board, extra.iter().copied(), cfg, args, now) {
         return (Some(key), Some("record"));
     }
     match var {
@@ -176,10 +192,13 @@ const RUNNING_MS: i64 = 5 * 60 * 1000;
 /// service; each writes a call to its record before running it. A live session whose commands
 /// are its own process's children isn't asked: that process isn't above this one. Otherwise an
 /// agent that hands another the command in a prompt would match as well.
-fn running_in(board: &Board, cfg: &Config, args: &[String], now: i64) -> Option<String> {
+fn running_in_with<'a>(board: &'a Board, extra: impl IntoIterator<Item = &'a Session>, cfg: &Config, args: &[String], now: i64) -> Option<String> {
+    let mut seen = std::collections::HashSet::new();
     let hits: Vec<String> = all_sessions(board)
         .into_iter()
         .map(|(s, _)| s)
+        .chain(extra)
+        .filter(|s| seen.insert(s.key.as_str()))
         .filter(|s| may_run_this(s, now))
         .filter(|s| {
             let Some(account) = cfg.accounts.iter().find(|a| a.name == s.account) else { return false };
@@ -195,10 +214,12 @@ fn running_in(board: &Board, cfg: &Config, args: &[String], now: i64) -> Option<
 
 /// Whether a session could be running this command although no process above it is the
 /// session's: it's in a turn, or was active a moment ago, and its commands don't run under a
-/// process of its own that the board knows.
+/// process of its own that the board knows. Dead archived sessions are excluded; a live archived
+/// session (e.g. a Codex app thread or OpenCode session still executing a tool call) stays
+/// eligible so caller identity and boundary veiling cannot be bypassed by archiving.
 fn may_run_this(s: &Session, now: i64) -> bool {
     let turn = matches!(s.status, Status::Working | Status::Needs) || now - s.last_activity < RUNNING_MS;
-    !s.archived && turn && !(s.live && s.pid.is_some() && crate::harness::adapter(s.harness).runs_its_commands())
+    (!s.archived || s.live) && turn && !(s.live && s.pid.is_some() && crate::harness::adapter(s.harness).runs_its_commands())
 }
 
 /// Whether a recorded tool call runs this command, given its arguments: `codealong` as a
@@ -218,28 +239,38 @@ fn runs_command(call: &str, args: &[String]) -> bool {
     invoked && words.iter().all(|w| call.contains(w))
 }
 
-pub(super) fn whoami(c: &mut Client, context: bool, json: bool) -> Result<()> {
-    let (key, how) = find_me(c)?;
-    let cwd = std::env::current_dir().ok();
-    let archived_self = match key.as_deref() {
-        Some(k) if c.board()?.session(k).is_none() => c.archived_by_key(k)?,
+fn build_whoami(c: &mut Client, key: Option<&str>, how: Option<&'static str>, cwd: Option<&Path>) -> Result<(Whoami, bool)> {
+    let archived_self = match key {
+        Some(k) if c.board()?.session(k).is_none() && c.from_app => c.archived_by_key(k)?,
         _ => None,
     };
     let board = c.board()?;
     let session = key
-        .as_deref()
         .and_then(|k| all_sessions(board).into_iter().find(|(s, _)| s.key == k))
-        .or_else(|| archived_self.as_ref().map(|(s, l)| (s, l)));
-    let lane = session.map(|(_, l)| l).or_else(|| cwd.as_deref().and_then(|d| lane_for_path(board, d)));
+        .or_else(|| {
+            archived_self.as_ref().map(|(s, l)| {
+                let live_lane = board.lanes.iter().find(|bl| bl.id == l.id).unwrap_or(l);
+                (s, live_lane)
+            })
+        });
+    let lane = session.map(|(_, l)| l).or_else(|| cwd.and_then(|d| lane_for_path(board, d)));
+    let chats = lane.is_some_and(|l| l.chats);
     let out = Whoami {
         found: session.is_some(),
         how: session.and(how).map(str::to_string),
         session: session.map(|(s, l)| session_row(s, l, &board.todos)),
         worktree: lane.map(|l| lane_row(l, board)),
-        others: lane.map(|l| others_in(l, key.as_deref()).map(|s| session_row(s, l, &board.todos)).collect()).unwrap_or_default(),
-        todos: my_todos(board, key.as_deref(), lane).into_iter().map(|t| todo_row(t, &store_of(board), &board.lanes, false)).collect(),
+        others: lane.map(|l| others_in(l, key).map(|s| session_row(s, l, &board.todos)).collect()).unwrap_or_default(),
+        todos: my_todos(board, key, lane).into_iter().map(|t| todo_row(t, &store_of(board), &board.lanes, false)).collect(),
         project_folders: lane.map(|l| project_folders(board, l).into_iter().map(folder_row).collect()).unwrap_or_default(),
     };
+    Ok((out, chats))
+}
+
+pub(super) fn whoami(c: &mut Client, context: bool, json: bool) -> Result<()> {
+    let (key, how) = find_me(c)?;
+    let cwd = std::env::current_dir().ok();
+    let (out, chats) = build_whoami(c, key.as_deref(), how, cwd.as_deref())?;
     // Before JSON: a hook reads the command's output through a pipe.
     if context {
         print!("{}", context_text(&out, key.as_deref()));
@@ -262,7 +293,7 @@ pub(super) fn whoami(c: &mut Client, context: bool, json: bool) -> Result<()> {
     if let Some(w) = &out.worktree {
         println!("Worktree {} ({}{}){}", tilde(Path::new(&w.id)), w.callsign, w.branch.as_deref().map(|b| format!(", {b}")).unwrap_or_default(), w.pr.map(|n| format!(", PR #{n}")).unwrap_or_default());
         // The chats that ended in an app's chats folder were never this one's neighbours.
-        let ended = if lane.is_some_and(|l| l.chats) { 0 } else { w.sessions.saturating_sub(w.agents) };
+        let ended = if chats { 0 } else { w.sessions.saturating_sub(w.agents) };
         println!("{}", others_text(&out.others, ended));
         if let Some(line) = folders_text(&w.project, &out.project_folders, usize::MAX) {
             println!("{line}");
@@ -601,10 +632,12 @@ mod tests {
         // process check already looked for.
         assert!(!may_run_this(&with("claude", "working", true, Some(42), now), now));
         assert!(!may_run_this(&with("codex", "working", true, Some(42), now), now));
-        // Out of its turn and quiet for a while, or archived, it's running nothing.
+        // Out of its turn and quiet for a while, or stopped & archived, it's running nothing.
+        // A live archived Codex app / OpenCode session can still execute tool calls and must stay eligible.
         assert!(!may_run_this(&with("codex", "idle", false, None, now - RUNNING_MS - 1), now));
         assert!(may_run_this(&with("codex", "idle", false, None, now - 1000), now));
-        assert!(!may_run_this(&Session { archived: true, ..with("codex", "working", true, None, now) }, now));
+        assert!(!may_run_this(&Session { archived: true, ..with("codex", "working", false, None, now) }, now));
+        assert!(may_run_this(&Session { archived: true, ..with("codex", "working", true, None, now) }, now));
     }
 
     #[test]
@@ -630,5 +663,143 @@ mod tests {
         assert!(!runs_command("codealong todo start t-abc", &done));
         assert!(!runs_command("codealong whoamix", &args("whoami")));
         assert!(!runs_command("anything", &[]));
+    }
+
+    #[test]
+    fn whoami_resolves_archived_self_against_live_lane_and_skips_rpc_on_file_backed_board() {
+        let mut live_neighbor = crate::fixtures::session("claude:claude:neighbor");
+        live_neighbor.title = "Live neighbor".into();
+        live_neighbor.live = true;
+        let mut arch_self = crate::fixtures::session("claude:claude:self-arch");
+        arch_self.title = "Archived self".into();
+        arch_self.archived = true;
+        arch_self.live = true;
+
+        let worktree_todo: crate::todos::Todo = serde_json::from_value(serde_json::json!({
+            "id": "t-wt",
+            "title": "Worktree todo for neighbor",
+            "project": "Northwind",
+            "worktrees": ["/p/north"],
+            "status": "in_progress"
+        }))
+        .unwrap();
+        let linked_todo: crate::todos::Todo = serde_json::from_value(serde_json::json!({
+            "id": "t-self",
+            "title": "Self linked todo",
+            "project": "Northwind",
+            "sessions": ["claude:claude:self-arch"],
+            "status": "in_progress"
+        }))
+        .unwrap();
+        let mut lane = crate::fixtures::lane("/p/north", vec![live_neighbor, arch_self]);
+        lane.project = "Northwind".into();
+        let board = Board { lanes: vec![lane], todos: vec![worktree_todo, linked_todo], ..Board::default() };
+
+        // 1. Server-backed board: archived caller resolves its lane against `board.lanes` so
+        //    `others` includes the live neighbor and `my_todos` excludes the neighbor's worktree todo.
+        let engine = crate::engine::Handle::for_tests_extracted(board.clone());
+        let mut c = Client::over_server_with(engine, Some(Config::default()), false);
+        let (out, _) = build_whoami(&mut c, Some("claude:claude:self-arch"), Some("process"), None).unwrap();
+        assert!(out.found);
+        assert_eq!(out.others.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(), vec!["claude:claude:neighbor"]);
+        assert_eq!(out.todos.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["t-self"]);
+
+        // 2. File-backed light board (`app: None`, `from_app: false`): never attempts `archived_by_key`
+        //    RPC when `key` is absent from the light board, and preserves linked todos.
+        let light = Board { lanes: vec![crate::fixtures::lane("/p/north", vec![])], todos: board.todos.clone(), ..Board::default() };
+        let mut c_light = Client {
+            app: None,
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: Some(light),
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: None,
+            veiled: Some(std::collections::HashSet::new()),
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(|_| panic!("file-backed light board must never make server RPCs"))),
+        };
+        let (out_light, _) = build_whoami(&mut c_light, Some("claude:claude:self-arch"), Some("environment"), None).unwrap();
+        assert!(!out_light.found);
+        assert_eq!(out_light.todos.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["t-self"]);
+    }
+
+    #[test]
+    fn archived_orchestrator_is_denied_by_orchestrator_guard() {
+        let mut orch = crate::fixtures::session("claude:claude:orch-arch");
+        orch.archived = true;
+        orch.live = true;
+        orch.pid = Some(std::process::id());
+        orch.orchestrator = Some(crate::model::Orchestrator {
+            schedule: "sched-1".into(),
+            project: Some("Northwind".into()),
+            paused: false,
+            looked_at: None,
+        });
+        let board = Board { lanes: vec![crate::fixtures::lane("/p/north", vec![orch])], ..Board::default() };
+        let engine = crate::engine::Handle::for_tests_extracted(board);
+        let mut c = Client::over_server_with(engine, Some(Config::default()), false);
+        c.me = Some((Some("claude:claude:orch-arch".into()), Some("process")));
+        let err = super::super::schedule::orchestrator_guard(&mut c, codealong_peer::api::WORKTREE_REMOVE).unwrap_err();
+        assert!(err.to_string().contains("never removes a worktree"), "{err}");
+    }
+
+    #[test]
+    fn live_archived_codex_app_session_is_identified_by_open_tool_call() {
+        let dir = crate::fixtures::scratch("whoami-arch-toolcall");
+        let archived_dir = dir.join("archived_sessions");
+        std::fs::create_dir_all(&archived_dir).unwrap();
+        let rollout = archived_dir.join("rollout-2026-01-01-arch-call.jsonl");
+        std::fs::write(
+            &rollout,
+            "{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"arguments\":\"{\\\"cmd\\\":\\\"codealong whoami\\\"}\"}}\n",
+        )
+        .unwrap();
+
+        let cfg = Config {
+            accounts: vec![crate::config::AccountCfg {
+                name: "codex".into(),
+                harness: "codex".into(),
+                home: dir.to_string_lossy().into_owned(),
+                command: None,
+                start: None,
+                acp: None,
+                monthly: None,
+                per_token: false,
+                usage_cap: None,
+                disabled: false,
+                chrome_profile: None,
+            }],
+            ..Config::default()
+        };
+        let s = Session {
+            harness: Harness::Codex,
+            account: "codex".into(),
+            id: "arch-call".into(),
+            archived: true,
+            live: true,
+            pid: None,
+            status: Status::Working,
+            last_activity: now_ms(),
+            ..crate::fixtures::session("codex:codex:arch-call")
+        };
+        let board = Board { lanes: vec![crate::fixtures::lane("/p/north", vec![s])], ..Board::default() };
+        let engine = crate::engine::Handle::for_tests_extracted(board);
+        assert!(engine.board().session("codex:codex:arch-call").is_none());
+
+        let args = vec!["whoami".to_string()];
+        // 1. Server-side `account_check_on_with` identifies the live archived caller via its open tool call.
+        let check = super::super::account::account_check_on_with(&engine, &cfg, u32::MAX, &args, None, None).unwrap();
+        assert!(check.found);
+        assert_eq!(check.how.as_deref(), Some("record"));
+        assert_eq!(check.account.as_deref(), Some("codex"));
+
+        // 2. Client-side `find_me_for` also identifies it via `running_in_with`.
+        let mut c = Client::over_server_with(engine, Some(cfg), false);
+        let me = find_me_for(&mut c, u32::MAX, &args, None, now_ms()).unwrap();
+        assert_eq!(me, (Some("codex:codex:arch-call".into()), Some("record")));
     }
 }

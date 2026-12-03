@@ -49,19 +49,60 @@ struct HygieneOut {
     log: Option<String>,
 }
 
-fn hydrate_board_for_hygiene(board: &Board) -> Option<Board> {
-    if board.archived_counts.values().copied().sum::<usize>() == 0 {
-        return Some(board.clone());
-    }
-    let query = crate::archived::ArchivedQuery { active_pid: Some(true), ..Default::default() };
-    let args = serde_json::to_value(serde_json::json!({ "query": query })).ok()?;
-    match server::ask(&Request::call("archived_sessions", args)) {
+fn fetch_hygiene_board_with(
+    mut ask: impl FnMut(&Request) -> Option<Result<Value, String>>,
+    fallback_board: Option<&Board>,
+) -> Option<Board> {
+    match ask(&Request::call("hygiene_board", serde_json::json!({}))) {
         Some(Ok(v)) => {
-            let page: crate::archived::ArchivedPage = serde_json::from_value(v).ok()?;
-            Some(crate::hygiene::with_active_archived(board.clone(), page.items))
+            let board: Board = serde_json::from_value(v).ok()?;
+            return (!board.loading).then_some(board);
         }
-        _ => None,
+        Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) => {}
+        _ => return None,
     }
+    // Older server without `hygiene_board`: fetch `Board` (or use the already-read one) and follow
+    // every `archived_sessions` page until `next_cursor` is None so a server ignoring `activePid`
+    // can never truncate the active archived PID list.
+    let board = match fallback_board {
+        Some(b) if !b.loading => b.clone(),
+        Some(_) => return None,
+        None => match ask(&Request::Board) {
+            Some(Ok(v)) => serde_json::from_value::<Board>(v).ok().filter(|b| !b.loading)?,
+            _ => return None,
+        },
+    };
+    if board.archived_counts.values().copied().sum::<usize>() == 0 {
+        return Some(board);
+    }
+    let mut entries = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut seen_cursors: HashSet<String> = HashSet::new();
+    loop {
+        let query = crate::archived::ArchivedQuery {
+            active_pid: Some(true),
+            devices: Some(vec!["local".into()]),
+            cursor: cursor.clone(),
+            limit: Some(crate::archived::MAX_LIMIT),
+            ..Default::default()
+        };
+        let args = serde_json::to_value(serde_json::json!({ "query": query })).ok()?;
+        let Some(Ok(v)) = ask(&Request::call("archived_sessions", args)) else {
+            return None;
+        };
+        let page: crate::archived::ArchivedPage = serde_json::from_value(v).ok()?;
+        entries.extend(page.items);
+        match page.next_cursor {
+            Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
+            Some(_) => return None,
+            None => break,
+        }
+    }
+    Some(crate::hygiene::with_active_archived(board, entries))
+}
+
+fn fetch_hygiene_board(fallback_board: Option<&Board>) -> Option<Board> {
+    fetch_hygiene_board_with(|req| server::ask(req), fallback_board)
 }
 
 pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()> {
@@ -99,7 +140,7 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
             let account = cfg.accounts.iter().find(|a| a.name == s.account)?;
             crate::harness::adapter(s.harness).wakes_at(&crate::harness::Ctx { account }, s, since, now)
         };
-        let Some(board) = hydrate_board_for_hygiene(c.board()?) else {
+        let Some(board) = fetch_hygiene_board(Some(c.board()?)) else {
             out.notes.push("Codealong didn't answer with archived sessions' processes, so nothing was judged or ended.".into());
             if json {
                 return print_json(&out);
@@ -120,16 +161,12 @@ pub(super) fn hygiene(c: &mut Client, a: &HygieneArgs, json: bool) -> Result<()>
             // just before anything is ended: `ps` takes a while on a busy Mac, and a session that
             // took a turn meanwhile stays.
             let table = hygiene::processes();
-            c.fresh_board()?;
-            let board_again = if c.from_app && !c.board()?.loading { hydrate_board_for_hygiene(c.board()?) } else { None };
+            let board_again = fetch_hygiene_board(None);
             match (table, board_again) {
                 (Ok(table), Some(board)) => {
                     let again = hygiene::judge(&hygiene::Scene { board: &board, procs: &table, now: now_ms(), after_ms, protected: &protected, cwd: &cwd, listening: &listening, linked: &linked, wakes: &wakes });
                     let due: Vec<hygiene::Found> = again.found.into_iter().filter(|g| found.iter().any(|f| g.pid == f.pid && g.kind == f.kind)).map(|g| hygiene::Found { memory: found.iter().find(|f| f.pid == g.pid).map_or(0, |f| f.memory), ..g }).collect();
-                    let fresh = || match server::ask(&Request::Board) {
-                        Some(Ok(v)) => serde_json::from_value::<Board>(v).ok().filter(|b| !b.loading).and_then(|b| hydrate_board_for_hygiene(&b)),
-                        _ => None,
-                    };
+                    let fresh = || fetch_hygiene_board(None);
                     let ended = hygiene::end(&due, &table, &protected, &board, &cfg, &fresh);
                     let path = a.log.as_deref().map(expand).unwrap_or_else(|| crate::config::logs_dir().join("kills.log"));
                     if let Err(e) = hygiene::log(&path, &ended, &due) {
@@ -186,5 +223,83 @@ fn print_hygiene(out: &HygieneOut) {
         println!("\nKept, each waiting on a check it scheduled itself:");
         let rows = out.kept.iter().map(|k| vec![k.pid.to_string(), crate::schedules::clock_text(k.wakes_at, &crate::schedules::rule::Local), truncate(&k.why, 90)]).collect();
         print!("{}", table_text(&["PID", "WAKES", "WHY"], rows));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fetch_hygiene_board_reads_atomic_snapshot_and_paginates_older_servers() {
+        let mut live_arch = crate::fixtures::session("claude:claude:arch-live");
+        live_arch.archived = true;
+        live_arch.live = true;
+        live_arch.pid = Some(9001);
+        live_arch.last_activity = 5_000;
+        let mut stopped_arch = crate::fixtures::session("claude:claude:arch-stopped");
+        stopped_arch.archived = true;
+        stopped_arch.live = false;
+        stopped_arch.pid = None;
+        stopped_arch.last_activity = 9_000;
+        let mut lane = crate::fixtures::lane("/work/wt", vec![live_arch.clone(), stopped_arch.clone()]);
+        lane.last_activity = 1_000;
+        let engine = crate::engine::Handle::for_tests_extracted(Board { lanes: vec![lane.clone()], ..Board::default() });
+        let (snap_b, snap_a) = engine.snapshot();
+        let atomic_board = crate::hygiene::with_archived_snapshot(&snap_b, &snap_a);
+
+        // 1. Atomic `hygiene_board` path: gets live archived PID + stopped archived `last_activity`
+        //    in one single RPC without calling `Request::Board` or `archived_sessions`.
+        let mut calls = Vec::new();
+        let got = fetch_hygiene_board_with(
+            |req| match req {
+                Request::Call { name, .. } if name == "hygiene_board" => {
+                    calls.push(name.clone());
+                    Some(Ok(serde_json::to_value(&atomic_board).unwrap()))
+                }
+                other => panic!("unexpected fallback request: {other:?}"),
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(calls, vec!["hygiene_board"]);
+        assert_eq!(got.lanes[0].last_activity, 9_000);
+        assert!(got.session("claude:claude:arch-live").is_some());
+
+        // 2. Older server returning UNKNOWN_REQUEST for `hygiene_board` and paginating
+        //    `archived_sessions` (ignoring `activePid`): follows `next_cursor` to page 2 so
+        //    the protected live archived session on page 2 is not dropped.
+        let mut page_calls = 0;
+        let fallback = fetch_hygiene_board_with(
+            |req| match req {
+                Request::Call { name, .. } if name == "hygiene_board" => Some(Err(format!("{} hygiene_board", server::UNKNOWN_REQUEST))),
+                Request::Board => Some(Ok(serde_json::to_value(&*snap_b).unwrap())),
+                Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    page_calls += 1;
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    if q.cursor.is_none() {
+                        Some(Ok(serde_json::to_value(crate::archived::ArchivedPage {
+                            items: vec![crate::archived::ArchivedEntry { lane: crate::model::clone_lane_header(&lane), session: stopped_arch.clone() }],
+                            total: 2,
+                            next_cursor: Some("9000:claude:claude:arch-stopped".into()),
+                        })
+                        .unwrap()))
+                    } else {
+                        Some(Ok(serde_json::to_value(crate::archived::ArchivedPage {
+                            items: vec![crate::archived::ArchivedEntry { lane: crate::model::clone_lane_header(&lane), session: live_arch.clone() }],
+                            total: 2,
+                            next_cursor: None,
+                        })
+                        .unwrap()))
+                    }
+                }
+                _ => None,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(page_calls, 2);
+        assert_eq!(fallback.lanes[0].last_activity, 9_000);
+        assert!(fallback.session("claude:claude:arch-live").is_some());
     }
 }

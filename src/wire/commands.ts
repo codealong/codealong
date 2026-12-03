@@ -36,6 +36,7 @@ export interface ServerCommands {
   get_config: { args: Record<string, never>; result: ConfigView };
   harness_schedules: { args: Record<string, never>; result: Array<HarnessSchedule> };
   hearing: { args: Record<string, never>; result: HearingStatus };
+  hygiene_board: { args: Record<string, never>; result: Board };
   idle_sessions: { args: { afterMs: number; archive: boolean }; result: IdlePlan };
   image_from: { args: { device: string; path: string }; result: void };
   improve_tab: { args: { key: string }; result: ImproveTab | null };

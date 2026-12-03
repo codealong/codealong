@@ -110,11 +110,18 @@ async fn open_target(app: tauri::AppHandle, mirror: State<'_, view::Mirror>, lan
 }
 
 /// Fetches a single archived session entry on demand from the server when a key is not present
-/// in the app's live `Mirror` (must run off the main thread, e.g. inside `blocking`).
-fn archived_entry(key: &str) -> Option<codealong_engine::archived::ArchivedEntry> {
+/// in the app's live `Mirror` (must run off the main thread, e.g. inside `blocking`). Propagates
+/// server/decode errors so callers do not misreport RPC failures as missing sessions.
+fn archived_entry(key: &str) -> Result<Option<codealong_engine::archived::ArchivedEntry>, String> {
+    archived_entry_with(key, |query| view::call_as("archived_sessions", serde_json::json!({ "query": query })))
+}
+
+fn archived_entry_with(
+    key: &str,
+    call: impl FnOnce(codealong_engine::archived::ArchivedQuery) -> Result<codealong_engine::archived::ArchivedPage, String>,
+) -> Result<Option<codealong_engine::archived::ArchivedEntry>, String> {
     let query = codealong_engine::archived::ArchivedQuery { keys: Some(vec![key.to_string()]), ..Default::default() };
-    let page: codealong_engine::archived::ArchivedPage = view::call_as("archived_sessions", serde_json::json!({ "query": query })).ok()?;
-    page.items.into_iter().next()
+    Ok(call(query)?.items.into_iter().next())
 }
 
 /// Opens a target where it lives (`engine::open_here_with`) and has the server mark the session
@@ -126,13 +133,15 @@ fn open_and_bring(app: &tauri::AppHandle, board: &model::Board, lane_id: &str, t
     if peerfeed::split_remote(lane_id).is_some() {
         return Err("That's on another device: it opens there, and its sessions show in their panel here.".into());
     }
-    let archived = target_id
+    let archived = match target_id
         .strip_prefix("s|")
         .and_then(|t| t.rsplit_once('|'))
         .map(|(key, _)| key)
         .filter(|key| board.lanes.iter().find(|l| l.id == lane_id).and_then(|l| l.sessions.iter().find(|s| s.key == *key)).is_none())
-        .and_then(archived_entry)
-        .map(codealong_engine::archived::ArchivedIndex::from_entry);
+    {
+        Some(key) => archived_entry(key)?.map(codealong_engine::archived::ArchivedIndex::from_entry),
+        None => None,
+    };
     let from = flash::pointer();
     if let Some(key) = engine::open_here_with(board, archived.as_ref(), lane_id, target_id).map_err(words)? {
         if let Err(e) = view::call("mark_seen", serde_json::json!({ "keys": [key] })) {
@@ -319,7 +328,7 @@ async fn peek_open(app: tauri::AppHandle, window: tauri::WebviewWindow, mirror: 
     let mut target = mirror.read(|b| floating.read(b, |shown| peek::target(shown, &key)));
     if target.is_none() {
         let lookup_key = key.clone();
-        if let Some(entry) = blocking(move || archived_entry(&lookup_key)).await? {
+        if let Some(entry) = blocking(move || archived_entry(&lookup_key)).await?? {
             target = Some(mirror.read(|b| peek::target_entry(b, entry.lane, entry.session)));
         }
     }
@@ -390,7 +399,7 @@ async fn session_at(mirror: State<'_, view::Mirror>, floating: State<'_, Floatin
     if found.is_some() {
         return Ok(found);
     }
-    let Some(entry) = blocking(move || archived_entry(&key)).await? else {
+    let Some(entry) = blocking(move || archived_entry(&key)).await?? else {
         return Ok(None);
     };
     Ok(Some(SessionAt { lane: entry.lane, session: entry.session, apps: mirror.read(|b| b.apps.clone()) }))
@@ -1711,5 +1720,14 @@ mod tests {
             "rid: tauri::ResourceId, at: tauri::Position",
         );
         assert!(err.contains("popup_menu") && err.contains("at"), "{err}");
+    }
+
+    #[test]
+    fn archived_entry_with_propagates_rpc_errors_instead_of_returning_none() {
+        let missing = archived_entry_with("claude:a:1", |_| Ok(codealong_engine::archived::ArchivedPage::default())).unwrap();
+        assert!(missing.is_none());
+
+        let err = archived_entry_with("claude:a:1", |_| Err("server disconnected".into())).unwrap_err();
+        assert_eq!(err, "server disconnected");
     }
 }

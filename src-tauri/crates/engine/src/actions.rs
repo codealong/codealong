@@ -1703,6 +1703,12 @@ mod tests {
         assert!(done.done, "session is still archived while leaving the shared terminal open");
         assert!(done.message.contains("Its terminal stays open: it shows “Archived sibling” too."), "{done:?}");
 
+        // Targeting an extracted archived session directly via `SESSION_DONE` must also resolve
+        // it through `harness::find_with` instead of failing with "isn't on the board any more."
+        let out_arch = local(&engine, &From::Here, api::SESSION_DONE, "opencode:opencode:arch-2", api::params::Done::default()).unwrap();
+        let done_arch: api::Done = typed(out_arch).unwrap();
+        assert!(!done_arch.done && done_arch.message.contains("still working"), "extracted archived target must resolve: {done_arch:?}");
+
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 }

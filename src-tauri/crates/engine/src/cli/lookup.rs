@@ -58,25 +58,20 @@ pub(super) fn resolve_worktree(c: &mut Client, w: &str) -> Result<String> {
     }
 }
 
-/// Looks up a local archived session on the server by exact key first, falling back to full
-/// archive prefix/id matching when the board reports archived sessions exist.
-fn resolve_archived_local(c: &mut Client, k: &str) -> Result<Option<String>> {
-    if !c.from_app {
-        return Ok(None);
+/// Resolves `named_k` across all local sessions (live board + matching local archived sessions)
+/// using one unified `named()` pass so exact archived IDs beat live prefixes, shared prefixes
+/// across live and archived sessions error as ambiguous, and remote keys stay out of local lookup.
+fn resolve_local_session(c: &mut Client, named_k: &str) -> Result<Option<String>> {
+    let live: Vec<Session> = all_sessions(c.loaded_board()?).into_iter().map(|(s, _)| s.clone()).collect();
+    if let Some(exact) = live.iter().find(|s| s.key == named_k || s.id == named_k) {
+        return Ok(Some(exact.key.clone()));
     }
-    if let Some((s, _)) = c.archived_by_key(k)? {
-        return Ok(Some(s.key));
-    }
-    let has_archived = c.board()?.archived_counts.values().copied().sum::<usize>() > 0;
-    if !has_archived {
-        return Ok(None);
-    }
-    let archived = c.all_archived_entries(crate::archived::ArchivedQuery::default())?;
-    let hits = named(archived.iter().map(|(s, _)| s), k);
+    let archived: Vec<Session> = c.archived_matching_local(named_k)?.into_iter().map(|(s, _)| s).collect();
+    let hits = named(live.iter().chain(archived.iter()), named_k);
     match hits.len() {
         0 => Ok(None),
         1 => Ok(Some(hits[0].key.clone())),
-        n => bail!("{n} sessions start with {k}; give more of the id."),
+        n => bail!("{n} sessions start with {named_k}; give more of the id."),
     }
 }
 
@@ -92,14 +87,9 @@ pub(super) fn resolve_session(c: &mut Client, k: &str) -> Result<String> {
         bail!("Give a session key.");
     }
     let named_k = session_in(k)?;
-    let live_hits: Vec<String> = named(all_sessions(c.loaded_board()?).into_iter().map(|(s, _)| s), named_k).into_iter().map(|s| s.key.clone()).collect();
-    match live_hits.len() {
-        1 => Ok(live_hits.into_iter().next().unwrap()),
-        0 => match resolve_archived_local(c, named_k)? {
-            Some(key) => Ok(key),
-            None => Err(no_session(c.board()?, named_k)),
-        },
-        n => bail!("{n} sessions start with {named_k}; give more of the id."),
+    match resolve_local_session(c, named_k)? {
+        Some(key) => Ok(key),
+        None => Err(no_session(c.board()?, named_k)),
     }
 }
 
@@ -110,16 +100,8 @@ pub(super) fn resolve_any_session(c: &mut Client, k: &str) -> Result<String> {
         return resolve_session(c, k);
     }
     let named_k = session_in(k)?;
-    let live_hits: Vec<String> = named(all_sessions(c.loaded_board()?).into_iter().map(|(s, _)| s), named_k).into_iter().map(|s| s.key.clone()).collect();
-    match live_hits.len() {
-        1 => return Ok(live_hits.into_iter().next().unwrap()),
-        n if n > 1 => bail!("{n} sessions start with {named_k}; give more of the id."),
-        _ => {}
-    }
-    if crate::peerfeed::split_remote(named_k).is_none() {
-        if let Some(key) = resolve_archived_local(c, named_k)? {
-            return Ok(key);
-        }
+    if let Some(key) = resolve_local_session(c, named_k)? {
+        return Ok(key);
     }
     let elsewhere = c.elsewhere().to_vec();
     let there = named(all_in(&elsewhere).into_iter().map(|(s, _)| s), named_k);
@@ -260,5 +242,71 @@ mod tests {
         let mut c = Client { cfg: Some(std::sync::Arc::new(Config::default())), me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), ..client(Board { loading: true, ..Board::default() }) };
         let said = session_show(&mut c, "me", true).unwrap_err().to_string();
         assert!(said.starts_with("Codealong is still reading its sessions") && said.contains("claude:claude:kestrel"), "{said}");
+    }
+
+    #[test]
+    fn local_resolution_unifies_live_and_archived_precedence_and_excludes_remote_archived() {
+        let with_id = |key: &str, id: &str, archived: bool| Session {
+            id: id.into(),
+            short_id: id[..4].into(),
+            archived,
+            ..crate::fixtures::session(key)
+        };
+        let board = Board {
+            lanes: vec![lane("/work/atlas", vec![
+                with_id("claude:claude:abc12345", "abc12345", false),
+                with_id("claude:claude:abc1", "abc1", true),
+                with_id("claude:claude:xyz999", "xyz999", true),
+            ])],
+            ..Board::default()
+        };
+        let engine = crate::engine::Handle::for_tests_extracted(board);
+
+        // 1. Exact archived ID `abc1` beats live prefix `abc12345` across both resolve_session and resolve_any_session.
+        let mut c = Client::over_server_with(engine.clone(), Some(Config::default()), false);
+        assert_eq!(resolve_session(&mut c, "abc1").unwrap(), "claude:claude:abc1");
+        assert_eq!(resolve_any_session(&mut c, "abc1").unwrap(), "claude:claude:abc1");
+
+        // 2. Shared prefix `abc` across 1 live + 1 archived errors as ambiguous instead of picking live blindly.
+        let ambig = resolve_session(&mut c, "abc").unwrap_err().to_string();
+        assert!(ambig.contains("2 sessions start with abc"), "{ambig}");
+        let ambig_any = resolve_any_session(&mut c, "abc").unwrap_err().to_string();
+        assert!(ambig_any.contains("2 sessions start with abc"), "{ambig_any}");
+
+        // 3. Local-only resolve_session refuses remote archived keys and sends `devices: ["local"]` + `match_key`.
+        let mut seen_queries: Vec<crate::archived::ArchivedQuery> = Vec::new();
+        let (snap_b, snap_a) = engine.snapshot();
+        let b_val = serde_json::to_value(&*snap_b).unwrap();
+        let seen_ref = std::sync::Arc::new(std::sync::Mutex::new(Vec::<crate::archived::ArchivedQuery>::new()));
+        let seen_cb = std::sync::Arc::clone(&seen_ref);
+        let mut c_spy = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: None,
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: Some((None, None)),
+            veiled: Some(HashSet::new()),
+            elsewhere: Some(Vec::new()),
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                server::Request::Board => Some(Ok(b_val.clone())),
+                server::Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    seen_cb.lock().unwrap().push(q.clone());
+                    Some(Ok(serde_json::to_value(snap_a.query(&q)).unwrap()))
+                }
+                _ => None,
+            })),
+        };
+        assert_eq!(resolve_session(&mut c_spy, "xyz9").unwrap(), "claude:claude:xyz999");
+        assert!(resolve_session(&mut c_spy, "@mini:claude:claude:rem1").is_err());
+        seen_queries.extend(seen_ref.lock().unwrap().drain(..));
+        assert_eq!(seen_queries.len(), 1, "remote key in resolve_session must not query archive: {seen_queries:?}");
+        assert_eq!(seen_queries[0].match_key.as_deref(), Some("xyz9"));
+        assert_eq!(seen_queries[0].devices.as_deref(), Some(&["local".to_string()][..]));
     }
 }

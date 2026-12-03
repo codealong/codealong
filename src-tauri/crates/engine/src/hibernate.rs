@@ -125,7 +125,7 @@ fn keeps(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config,
     let mut prompted = 0;
     for key in std::iter::once(&c.key).chain(&c.with) {
         let Some((_, s)) = board.session(key).or_else(|| archived.get(key)) else { return Some("it just changed".into()) };
-        if let Some(why) = keeps_session(board, cfg, s) {
+        if let Some(why) = keeps_session(board, archived, cfg, s) {
             return Some(why);
         }
         prompted = prompted.max(s.last_prompt_at);
@@ -138,7 +138,7 @@ fn keeps(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config,
 /// be one that may close.
 fn keeps_job(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, c: &Idle, looks: &Looks) -> Option<String> {
     let Some((_, s)) = board.session(&c.key).or_else(|| archived.get(&c.key)) else { return Some("it just changed".into()) };
-    if let Some(why) = keeps_session(board, cfg, s) {
+    if let Some(why) = keeps_session(board, archived, cfg, s) {
         return Some(why);
     }
     match (looks.attached)(s.attach_command.as_deref().unwrap_or_default()) {
@@ -167,12 +167,12 @@ fn typed_since(looks: &Looks, pid: Option<u32>, prompted: i64) -> Option<String>
 /// typed drafts (drafts live in Codealong's panel) and resumes through ACP rather than a terminal.
 fn keeps_hosted(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, c: &Idle) -> Option<String> {
     let Some((_, s)) = board.session(&c.key).or_else(|| archived.get(&c.key)) else { return Some("it just changed".into()) };
-    keeps_common(board, cfg, s).err()
+    keeps_common(board, archived, cfg, s).err()
 }
 
 /// Why `s` itself stays awake, whatever its terminal says.
-fn keeps_session(board: &Board, cfg: &Config, s: &Session) -> Option<String> {
-    let account = match keeps_common(board, cfg, s) {
+fn keeps_session(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Config, s: &Session) -> Option<String> {
+    let account = match keeps_common(board, archived, cfg, s) {
         Ok(a) => a,
         Err(why) => return Some(why),
     };
@@ -184,11 +184,16 @@ fn keeps_session(board: &Board, cfg: &Config, s: &Session) -> Option<String> {
 
 /// What keeps any session awake (terminal, job or hosted), returning its enabled account when
 /// nothing does.
-fn keeps_common<'a>(board: &Board, cfg: &'a Config, s: &Session) -> Result<&'a AccountCfg, String> {
+fn keeps_common<'a>(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &'a Config, s: &Session) -> Result<&'a AccountCfg, String> {
     if s.helper.as_ref().is_some_and(|h| h.pr.is_some()) {
         return Err("an automatic review's session".into());
     }
-    let helping = board.lanes.iter().flat_map(|l| &l.sessions).find(|o| o.live && o.key != s.key && matches!(o.status, Status::Working | Status::Needs) && started_by(o, &s.key));
+    let helping = board
+        .lanes
+        .iter()
+        .flat_map(|l| &l.sessions)
+        .chain(archived.iter().map(|(_, o)| o))
+        .find(|o| o.live && o.key != s.key && matches!(o.status, Status::Working | Status::Needs) && started_by(o, &s.key));
     if let Some(o) = helping {
         return Err(format!("“{}”, a session it started, is still at it", o.title));
     }
@@ -677,6 +682,48 @@ mod tests {
         assert!(kept.iter().any(|k| k.key == "closable" && k.why == "its account is turned off"), "{kept:?}");
         // `still` re-checks a hosted session with `pid: None` without needing terminal info.
         assert!(still(&b, &c, NOW, "closable", None, &looks));
+    }
+
+    #[test]
+    fn extracted_live_archived_working_child_keeps_idle_parent_awake_for_terminal_job_and_hosted() {
+        let c = cfg(60);
+        let child = |key: &str, parent: &str, pid: u32| Session {
+            archived: true,
+            status: Status::Working,
+            title: "Busy archived child".into(),
+            helper: Some(Helper { parent: Some(parent.into()), ..Default::default() }),
+            ..session(key, pid, 100)
+        };
+        let parent_term = session("p-term", 10, 3 * HOUR);
+        let parent_job = Session { attach_command: Some("codealong job".into()), ..session("p-job", 20, 3 * HOUR) };
+        let parent_hosted = Session { hosted: true, pid: None, resume_command: None, ..session("p-hosted", 0, 3 * HOUR) };
+
+        let mut b = board(vec![
+            parent_term,
+            parent_job,
+            parent_hosted,
+            child("c-term", "p-term", 11),
+            child("c-job", "p-job", 21),
+            child("c-hosted", "p-hosted", 31),
+        ]);
+        let archived = crate::archived::ArchivedIndex::extract(&mut b);
+        assert!(b.session("c-term").is_none() && archived.contains("c-term"));
+
+        let looks = Looks {
+            closable: &|_| true,
+            hosted_closable: &|_, _| true,
+            typed: Some(&|_| Some(NOW - 4 * HOUR)),
+            attached: &|_| Some(vec![]),
+        };
+        let p = plan_in(&b, &archived, &c, NOW, after_ms(&c), &looks);
+        assert!(p.hibernate.is_empty(), "idle parents with active archived children must stay awake: {:?}", p.hibernate);
+        for parent in ["p-term", "p-job", "p-hosted"] {
+            assert!(
+                p.kept.iter().any(|k| k.key == parent && k.why.contains("Busy archived child")),
+                "expected {parent} to be kept by archived child, got: {:?}",
+                p.kept
+            );
+        }
     }
 
     /// What would hibernate on this Mac now after two hours, doing nothing:

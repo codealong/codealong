@@ -149,32 +149,42 @@ fn open_with(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, c
 }
 
 fn open_with_home(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, cfg: &config::Config, lane_id: &str, target_id: &str, home: &Path) -> Result<Option<String>> {
+    open_with_home_and_restore(board, archived, cfg, lane_id, target_id, home, |account, s| {
+        harness::adapter(s.harness).archive(account, &s.id, false).map(|_| ())
+    })
+}
+
+fn open_with_home_and_restore(
+    board: &Board,
+    archived: Option<&crate::archived::ArchivedIndex>,
+    cfg: &config::Config,
+    lane_id: &str,
+    target_id: &str,
+    home: &Path,
+    restore: impl FnOnce(&config::AccountCfg, &crate::model::Session) -> Result<()>,
+) -> Result<Option<String>> {
     let parts: Vec<&str> = target_id.splitn(3, '|').collect();
-    let lane = board
-        .lanes
-        .iter()
-        .find(|l| l.id == lane_id)
-        .cloned()
-        .or_else(|| {
-            if let ["s", key, _] = parts.as_slice() {
-                archived.and_then(|a| a.get(key)).map(|(l, _)| l.clone())
-            } else {
-                None
-            }
-        })
-        .ok_or_else(|| anyhow!("That lane just changed. Try again."))?;
     let apps = board.apps.clone();
-    let path = PathBuf::from(&lane.path);
-    let near = board::terminal_neighbours(&board.lanes, &path);
-    let place = launch::Placement { new_terminal: apps.new_terminal, near: &near, behind: false, label: None };
     match parts.as_slice() {
         ["s", key, action] => {
-            let s = lane
-                .sessions
+            // Keep the resolved lane and session together: check `lane_id` on the live board first,
+            // and when falling back to `archived`, resolve the session's own lane (preferring the
+            // matching live lane if present) before computing `path`, `near`, `place`, `cwd`, and `label`.
+            let (lane, s) = board
+                .lanes
                 .iter()
-                .find(|s| s.key == *key)
-                .or_else(|| archived.and_then(|a| a.get(key)).map(|(_, s)| s))
+                .find(|l| l.id == lane_id)
+                .and_then(|l| l.sessions.iter().find(|s| s.key == *key).map(|s| (l, s)))
+                .or_else(|| {
+                    archived.and_then(|a| a.get(key)).map(|(arch_lane, s)| {
+                        let resolved = board.lanes.iter().find(|l| l.id == arch_lane.id).unwrap_or(arch_lane);
+                        (resolved, s)
+                    })
+                })
                 .ok_or_else(|| anyhow!("That session is gone."))?;
+            let path = PathBuf::from(&lane.path);
+            let near = board::terminal_neighbours(&board.lanes, &path);
+            let place = launch::Placement { new_terminal: apps.new_terminal, near: &near, behind: false, label: None };
             let cwd = if Path::new(&s.cwd).is_dir() { PathBuf::from(&s.cwd) } else { path.clone() };
             // The session's own tab says which worktree it's in; a plain terminal keeps its shell's titles.
             let label = board::tab_label(&board.lanes, &path, &s.title);
@@ -207,6 +217,11 @@ fn open_with_home(board: &Board, archived: Option<&crate::archived::ArchivedInde
                     if let Some(why) = harness::adapter(s.harness).cli_unavailable(&account, home) {
                         bail!("{why}");
                     }
+                    // Restore a harness-archived session (e.g. Codex rollout under archived_sessions/)
+                    // before launching its terminal resume command so resume succeeds cleanly.
+                    if s.archived {
+                        restore(&account, s)?;
+                    }
                     // A click opens it in front, so the one thing to say is a tab that didn't open.
                     if let ran @ launch::Ran::InTmux(launch::Shown::Not(_)) = launch::session_run(&apps.terminal_id, cfg.apps.tmux, named, &cwd, &format!("{cmd}\n"), &[])? {
                         bail!(ran.note(&apps.terminal).unwrap_or_default());
@@ -227,6 +242,13 @@ fn open_with_home(board: &Board, archived: Option<&crate::archived::ArchivedInde
             }
             return Ok(Some(s.key.clone()));
         }
+        _ => {}
+    }
+    let lane = board.lanes.iter().find(|l| l.id == lane_id).cloned().ok_or_else(|| anyhow!("That lane just changed. Try again."))?;
+    let path = PathBuf::from(&lane.path);
+    let near = board::terminal_neighbours(&board.lanes, &path);
+    let place = launch::Placement { new_terminal: apps.new_terminal, near: &near, behind: false, label: None };
+    match parts.as_slice() {
         // A start whose session isn't here yet: the tab its harness waits in, found by its
         // process as its screen was read (starting.rs), to answer what it shows there.
         ["start", at, "focus"] => {
@@ -470,5 +492,95 @@ mod tests {
         assert!(played.log.is_empty(), "must not open a terminal when CLI is switched: {:?}", played.log);
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn open_with_uses_archived_sessions_own_lane_and_restores_before_resuming() {
+        use super::*;
+        use crate::fixtures::{lane, session};
+        use std::sync::{Arc, Mutex};
+
+        let dir = std::env::temp_dir().join(format!("codealong-open-arch-{}", std::process::id()));
+        let lane_a = dir.join("lane-a");
+        let lane_b = dir.join("lane-b");
+        std::fs::create_dir_all(&lane_a).unwrap();
+        std::fs::create_dir_all(&lane_b).unwrap();
+        let lane_a_s = lane_a.to_string_lossy().into_owned();
+        let lane_b_s = lane_b.to_string_lossy().into_owned();
+
+        let arch_sess = Session {
+            harness: crate::model::Harness::Codex,
+            account: "codex".into(),
+            id: "sess-1".into(),
+            archived: true,
+            cwd: String::new(),
+            resume_command: Some("codex resume sess-1".into()),
+            ..session("codex:codex:sess-1")
+        };
+        let mut board = Board {
+            lanes: vec![lane(&lane_a_s, vec![]), lane(&lane_b_s, vec![arch_sess])],
+            ..Board::default()
+        };
+        board.apps.terminal_id = "ghostty".into();
+        board.apps.terminal = "Ghostty".into();
+        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        assert!(board.lanes[1].sessions.is_empty());
+
+        let mut cfg = config::Config::default();
+        cfg.accounts.push(config::AccountCfg {
+            name: "codex".into(),
+            harness: "codex".into(),
+            home: dir.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+
+        // 1. Passing stale `lane_a` for an archived session owned by `lane_b` opens in `lane_b`
+        //    and invokes restore before launching the terminal resume command.
+        let events: Arc<Mutex<Vec<String>>> = Arc::default();
+        let ev_restore = Arc::clone(&events);
+        let ev_launch = Arc::clone(&events);
+        let played = crate::launch::stage::play(
+            Default::default(),
+            move |sent: &crate::launch::stage::Sent| {
+                ev_launch.lock().unwrap().push(format!("launch:{}", sent.args.join(" ")));
+                Ok("ok\n".into())
+            },
+            || {
+                crate::os::as_if(crate::os::Os::MacOs, || {
+                    open_with_home_and_restore(&board, Some(&archived), &cfg, &lane_a_s, "s|codex:codex:sess-1|resume", &dir, |_acct, s| {
+                        ev_restore.lock().unwrap().push(format!("restore:{}", s.id));
+                        Ok(())
+                    })
+                })
+            },
+        );
+        assert_eq!(played.got.unwrap().as_deref(), Some("codex:codex:sess-1"));
+        let log = events.lock().unwrap().clone();
+        assert_eq!(log.first().map(String::as_str), Some("restore:sess-1"), "restore must run before launch: {log:?}");
+        assert!(played.log.iter().any(|l| l.contains(&lane_b_s)) && !played.log.iter().any(|l| l.contains(&lane_a_s)), "must open archived session's own lane_b, not lane_a: {:?}", played.log);
+
+        // 2. If harness restore fails, resume aborts without launching any terminal command.
+        let played_fail = crate::launch::stage::play(
+            Default::default(),
+            |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
+            || {
+                crate::os::as_if(crate::os::Os::MacOs, || {
+                    open_with_home_and_restore(&board, Some(&archived), &cfg, &lane_a_s, "s|codex:codex:sess-1|resume", &dir, |_acct, _s| {
+                        anyhow::bail!("rollout missing")
+                    })
+                })
+            },
+        );
+        assert!(played_fail.got.unwrap_err().to_string().contains("rollout missing"));
+        assert!(played_fail.log.is_empty(), "launch must not run when restore fails: {:?}", played_fail.log);
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
