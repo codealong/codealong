@@ -488,7 +488,7 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
             if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
             match st.agents.get(account) {
                 Some(ag) if ag.client.is_writable() => (Some(ag.lease()), ag.packages_stale(), None, Vec::new()),
-                Some(ag) if !ag.client.is_closed() => (None, false, Some(ag.clone()), Vec::new()),
+                Some(ag) if !ag.client.is_terminated() => (None, false, Some(ag.clone()), Vec::new()),
                 Some(_) => (None, false, None, let_go(&mut st, account)),
                 None => (None, false, None, Vec::new()),
             }
@@ -512,7 +512,7 @@ fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
             if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
             let (ended, changed) = match st.agents.get(account) {
                 Some(existing) if existing.client.is_writable() => return Ok(existing.lease()),
-                Some(existing) if !existing.client.is_closed() => { let dead = existing.clone(); drop(st); dead.client.abort(); continue; }
+                Some(existing) if !existing.client.is_terminated() => { let dead = existing.clone(); drop(st); dead.client.abort(); continue; }
                 Some(_) => (true, let_go(&mut st, account)),
                 None => (false, Vec::new()),
             };
@@ -537,7 +537,8 @@ fn connect(account: &str, cmd: Command, log: std::fs::File) -> std::io::Result<A
     connect_as(account, None, None, cmd, log)
 }
 
-fn connect_as(account: &str, who: Option<(Harness, PathBuf)>, packages: Option<String>, cmd: Command, log: std::fs::File) -> std::io::Result<Arc<Agent>> {
+fn connect_as(account: &str, who: Option<(Harness, PathBuf)>, packages: Option<String>, mut cmd: Command, log: std::fs::File) -> std::io::Result<Arc<Agent>> {
+    crate::os::procs::own_group(&mut cmd);
     let of = account.to_string();
     let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, move |link, heard| match heard {
         rpc::Heard::Line(msg) => hear(&of, link, msg),
@@ -593,6 +594,12 @@ fn current(st: &State, account: &str, link: &rpc::Link) -> bool {
 /// An account's process ended. Its requests have failed (the client fails them first), and its
 /// sessions stop until they're sent to again.
 fn stopped(account: &str, link: &rpc::Link) {
+    if !current(&state(), account, link) {
+        return;
+    }
+    if !link.is_terminated() {
+        link.abort();
+    }
     let changed = {
         let mut st = state();
         if !current(&st, account, link) {
@@ -8015,7 +8022,56 @@ done"#,
         let ag2 = connect(account, cmd2, std::fs::File::create(dir2.join("log")).unwrap()).unwrap();
         let _lease = keep_agent(account, ag2.clone()).unwrap();
         assert!(ag1.client.is_closed(), "old adapter must be closed before replacement returns");
-        wait_until("old adapter killed while first aborter is still paused", 10, || !crate::procs::pid_alive(old_pid));
+        assert!(ag1.client.is_terminated(), "old adapter must be confirmed terminated before replacement returns");
+        assert!(!crate::procs::pid_alive(old_pid), "old adapter must be killed and reaped while first aborter is still paused");
+
+        let _ = release_tx.send(());
+        first_aborter.join().unwrap();
+
+        drop(_lease);
+        drop(ag1);
+        drop(ag2);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    /// Even if an adapter closes stdout (transport EOF) while staying alive and while a first
+    /// aborter is paused after claiming `ending`, neither `stopped` nor `keep_agent` may detach
+    /// the adapter or install a replacement until the old process is actually killed and reaped.
+    #[test]
+    fn stdout_eof_while_abort_paused_still_kills_old_adapter_before_replacement() {
+        let dir = store::test_dir("acp-eof-abort-race");
+        let account = "test-eof-abort-race";
+        let gate = dir.join("close-stdout");
+        let script = format!("while [ ! -f '{}' ]; do sleep 0.02; done; exec >&-; sleep 30", gate.display());
+        let ag1 = stand_in(account, &script, &dir);
+        let old_pid = ag1.client.pid();
+        assert!(!ag1.client.is_closed());
+        assert!(!ag1.client.is_terminated());
+
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let ag1_bg = ag1.clone();
+        let first_aborter = std::thread::spawn(move || {
+            ag1_bg.client.abort_paused_after_claim(|| {
+                let _ = paused_tx.send(());
+                let _ = release_rx.recv();
+            });
+        });
+        paused_rx.recv_timeout(Duration::from_secs(5)).expect("first aborter claimed ending and paused");
+
+        // Trigger stdout EOF while the old process keeps sleeping and `first_aborter` stays paused.
+        std::fs::write(&gate, "go").unwrap();
+        wait_until("stdout EOF marks transport closed", 10, || ag1.client.is_closed());
+
+        let dir2 = store::test_dir("acp-eof-abort-race-rep");
+        let mut cmd2 = Command::new(crate::procs::posix_tool("sh"));
+        cmd2.args(["-c", "sleep 30"]);
+        let ag2 = connect(account, cmd2, std::fs::File::create(dir2.join("log")).unwrap()).unwrap();
+        let _lease = keep_agent(account, ag2.clone()).unwrap();
+        assert!(ag1.client.is_terminated(), "old adapter must be confirmed terminated before replacement installs");
+        assert!(!crate::procs::pid_alive(old_pid), "old adapter must be dead and reaped while first aborter is still paused");
 
         let _ = release_tx.send(());
         first_aborter.join().unwrap();

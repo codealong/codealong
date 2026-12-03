@@ -168,9 +168,6 @@ struct Run {
     done: bool,
     /// A job for it is under way.
     sending: bool,
-    /// When the in-flight job was dispatched (ms), used for `AGAIN_MS` if an obsolete completion
-    /// reports after a newer interruption was already observed.
-    sending_since: Option<i64>,
     /// Consecutive send failures and next retry time (ms).
     retry: RetryBackoff,
     /// When it was last answered.
@@ -344,16 +341,22 @@ impl Continuer {
                 // interruption lower bound so neither a long productive turn nor stale transcript
                 // activity after a later turn start falsely counts as an immediate repeat.
                 let interrupted_at = cut_turn.map_or(at, |ct| at.max(ct));
-                let immediate = run.sent_at.is_some_and(|t| interrupted_at - t <= AGAIN_MS);
-                run.again = if immediate { run.again + 1 } else { 0 };
+                let (again, counted_again) = if run.sending {
+                    // Previous job is still in flight; defer repeat accounting until `told_at`
+                    // reports whether that attempt actually sent and when it started.
+                    (run.again, false)
+                } else if run.sent_at.take().is_some_and(|t| interrupted_at - t <= AGAIN_MS) {
+                    (run.again + 1, true)
+                } else {
+                    (0, false)
+                };
                 *run = Run {
                     at,
                     cut_turn,
                     sending: run.sending,
-                    sending_since: run.sending_since,
-                    sent_at: run.sent_at,
-                    again: run.again,
-                    counted_again: immediate,
+                    sent_at: None,
+                    again,
+                    counted_again,
                     ..Run::default()
                 };
                 if run.again >= AGAIN_MAX {
@@ -384,7 +387,6 @@ impl Continuer {
                 continue;
             }
             run.sending = true;
-            run.sending_since = Some(now);
             due.jobs.push(Job { session: s.key.clone(), at, cut_turn, why, address });
         }
         self.wake.schedule(next_wake);
@@ -406,20 +408,25 @@ impl Continuer {
 
     /// How a job went, at `now` (ms): sent, it's answered; the API out of reach, it's tried
     /// again shortly; a send that failed, later, unless it's failed too often. Whether it will be.
+    #[cfg(test)]
     pub fn told(&mut self, job: &Job, went: Went, now: i64) -> bool {
+        self.told_at(job, went, now, now)
+    }
+
+    /// As `told`, using `started_at` (when the worker began this session's send attempt) for
+    /// `AGAIN_MS` repeat accounting in both matching and obsolete completion paths and `now` (when
+    /// the attempt finished) for retry scheduling.
+    pub fn told_at(&mut self, job: &Job, went: Went, started_at: i64, now: i64) -> bool {
         let Some(run) = self.runs.get_mut(&job.session) else { return false };
         run.sending = false;
-        let dispatched_at = run.sending_since.take();
         if run.at != job.at || run.cut_turn != job.cut_turn {
-            if went == Went::Sent {
-                let sent_at = dispatched_at.unwrap_or(now);
-                run.sent_at = Some(sent_at);
-                if !run.counted_again {
-                    let interrupted_at = run.cut_turn.map_or(run.at, |ct| run.at.max(ct));
-                    if interrupted_at - sent_at <= AGAIN_MS {
-                        run.again += 1;
-                        run.counted_again = true;
-                    }
+            if !run.counted_again {
+                let interrupted_at = run.cut_turn.map_or(run.at, |ct| run.at.max(ct));
+                if went == Went::Sent && interrupted_at - started_at <= AGAIN_MS {
+                    run.again += 1;
+                    run.counted_again = true;
+                } else {
+                    run.again = 0;
                 }
             }
             if !run.done {
@@ -429,7 +436,6 @@ impl Continuer {
         }
         match went {
             Went::Sent => {
-                run.sent_at = Some(now);
                 if job.why == Why::CutOff && (self.carry_on_aborted)(&job.session) {
                     if !run.retry.fail(now, RETRY_MS, None, TRIES) {
                         run.done = true;
@@ -439,10 +445,20 @@ impl Continuer {
                     self.wake.schedule_at(next_at);
                     return true;
                 }
+                run.sent_at = Some(started_at);
                 run.done = true;
                 false
             }
             Went::AlreadyGoing => {
+                if job.why == Why::CutOff && (self.carry_on_aborted)(&job.session) {
+                    if !run.retry.fail(now, RETRY_MS, None, TRIES) {
+                        run.done = true;
+                        return false;
+                    }
+                    let next_at = run.retry.next_at;
+                    self.wake.schedule_at(next_at);
+                    return true;
+                }
                 run.done = true;
                 false
             }
@@ -481,6 +497,7 @@ pub fn send_now(engine: &Handle, continuer: &Mutex<Continuer>, due: Due) {
     let mut said: Vec<String> = due.left.iter().map(|(t, why)| format!("“{t}” {} again each time it was told to carry on, so it's left for you.", why.stopped())).collect();
     let mut reached: HashMap<&str, bool> = HashMap::new();
     for job in due.jobs {
+        let started_at = crate::util::now_ms();
         let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if job.address.is_some_and(|a| !*reached.entry(a).or_insert_with(|| reachable(a))) {
                 return Ok(Went::Offline);
@@ -493,7 +510,8 @@ pub fn send_now(engine: &Handle, continuer: &Mutex<Continuer>, due: Due) {
             }
         }))
         .unwrap_or_else(|_| Err("telling it stopped partway".to_string()));
-        let again = continuer.lock().unwrap_or_else(|e| e.into_inner()).told(&job, *went.as_ref().unwrap_or(&Went::Failed), crate::util::now_ms());
+        let finished_at = crate::util::now_ms();
+        let again = continuer.lock().unwrap_or_else(|e| e.into_inner()).told_at(&job, *went.as_ref().unwrap_or(&Went::Failed), started_at, finished_at);
         if let Err(e) = went {
             let title = engine.read(|b| b.session(&job.session).map(|(_, s)| s.title.clone())).unwrap_or_else(|| job.session.clone());
             let then = if again { " Codealong tries again in a minute or two." } else { "" };
@@ -948,19 +966,22 @@ mod tests {
             job = d.jobs[0].clone();
         }
 
-        // One more immediate cut while the AGAIN_MAX-th answer is still sending must exhaust
-        // `AGAIN_MAX` and leave it for the user instead of looping forever.
+        // One more immediate cut while the AGAIN_MAX-th answer is still sending waits until that
+        // in-flight attempt actually reports `Sent` (not `AlreadyGoing`), then exhausts `AGAIN_MAX`
+        // and leaves it for the user on wake without dispatching another job.
         at += 1_000;
         now += 1_000;
         rev += 1;
         let mut final_b = board(vec![cut(A, at)]);
         final_b.rev = rev;
-        let final_due = c.due(&final_b, now, true);
-        assert!(final_due.jobs.is_empty());
-        assert_eq!(final_due.left, vec![("a".to_string(), Why::CutOff)]);
+        assert!(c.due(&final_b, now, true).is_empty(), "waits for in-flight AGAIN_MAX-th attempt to report");
         now += 500;
         assert!(!c.told(&job, Went::Sent, now));
-        assert_eq!(c.wake(), None, "exhausted run must not arm another wake");
+        let w = c.wake().expect("obsolete completion exhausting AGAIN_MAX wakes to emit left notice");
+        let (final_due, next_w) = c.woke(w, &final_b, w, true);
+        assert!(final_due.jobs.is_empty());
+        assert_eq!(final_due.left, vec![("a".to_string(), Why::CutOff)]);
+        assert_eq!(next_w, None, "exhausted run must not arm another wake");
     }
 
     #[test]
@@ -1078,7 +1099,7 @@ mod tests {
             let mut next_b = board(vec![cut(A, next_cut_at)]);
             next_b.rev = rev;
             assert!(c.due(&next_b, observed_at, true).is_empty(), "previous job still sending");
-            assert!(!c.told(&job, Went::Sent, callback_at));
+            assert!(!c.told_at(&job, Went::Sent, dispatch_at, callback_at));
             let w = c.wake().expect("delayed obsolete Sent must wake pending cut");
             assert_eq!(w, callback_at);
             let (d, _) = c.woke(w, &next_b, w, true);
@@ -1086,5 +1107,123 @@ mod tests {
             job = d.jobs[0].clone();
             dispatch_at = w;
         }
+    }
+
+    #[test]
+    fn told_already_going_after_manual_abort_schedules_bounded_retry() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ABORTED: AtomicBool = AtomicBool::new(false);
+        fn take_aborted(_: &str) -> bool {
+            ABORTED.swap(false, Ordering::SeqCst)
+        }
+        ABORTED.store(false, Ordering::SeqCst);
+        let mut c = Continuer { carry_on_aborted: take_aborted, ..Continuer::default() };
+        let mut b = board(vec![cut(A, NOW - 1_000)]);
+        b.rev = 1;
+        let d1 = c.due(&b, NOW, true);
+        assert_eq!(keys(&d1), vec![A]);
+
+        // Manual Carry on won the claim and then aborted pre-dispatch; its abort board arrived
+        // while this automatic job was still `sending` (`due` leaves the flag pending).
+        ABORTED.store(true, Ordering::SeqCst);
+        b.rev = 2;
+        assert!(c.due(&b, NOW + 50, true).is_empty());
+        assert!(ABORTED.load(Ordering::SeqCst));
+
+        assert!(c.told(&d1.jobs[0], Went::AlreadyGoing, NOW + 100), "AlreadyGoing must consume pending abort and schedule retry");
+        assert!(!ABORTED.load(Ordering::SeqCst));
+        let wake = c.wake().expect("AlreadyGoing with pending abort must schedule wake");
+        assert_eq!(wake, NOW + 100 + RETRY_MS);
+        let (d2, _) = c.woke(wake, &b, wake, true);
+        assert_eq!(keys(&d2), vec![A], "retry must run on wake without another board");
+    }
+
+    #[test]
+    fn one_sent_followed_by_multiple_already_going_does_not_exhaust_again_max() {
+        let mut c = Continuer::default();
+        let mut at = NOW - 5_000;
+        let mut now = NOW;
+        let d0 = c.due(&board(vec![cut(A, at)]), now, true);
+        assert_eq!(keys(&d0), vec![A]);
+        assert!(!c.told(&d0.jobs[0], Went::Sent, now));
+
+        // One successful automatic `Sent` may count at most once; subsequent manually claimed cuts
+        // (`AlreadyGoing`) within `AGAIN_MS` must not reuse that same `sent_at` to exhaust `AGAIN_MAX`.
+        for i in 0..AGAIN_MAX + 2 {
+            at += 5_000;
+            now += 5_000;
+            let d = c.due(&board(vec![cut(A, at)]), now, true);
+            assert_eq!((keys(&d), d.left.len()), (vec![A], 0), "AlreadyGoing cycle {i} must not exhaust AGAIN_MAX");
+            assert!(!c.told(&d.jobs[0], Went::AlreadyGoing, now + 100));
+        }
+    }
+
+    #[test]
+    fn attempt_start_time_counts_repeats_consistently_across_queue_wait_and_board_order() {
+        // 1. A job queued behind slow earlier loads waits > AGAIN_MS before its own send attempt
+        // starts, then crashes right after `started_at`: measuring from `started_at` (not batch
+        // queue time) must still count immediate repeats and hit AGAIN_MAX.
+        let mut c = Continuer::default();
+        let mut now = NOW;
+        let mut at = NOW - 1_000;
+        for _ in 0..AGAIN_MAX {
+            let d = c.due(&board(vec![cut(A, at)]), now, true);
+            assert_eq!(keys(&d), vec![A]);
+            let started_at = now + AGAIN_MS + 60_000;
+            let finished_at = started_at + 1_000;
+            assert!(!c.told_at(&d.jobs[0], Went::Sent, started_at, finished_at));
+            at = started_at + 5_000;
+            now = at + 1_000;
+        }
+        let exhausted = c.due(&board(vec![cut(A, at)]), now, true);
+        assert!(exhausted.jobs.is_empty() && exhausted.left.len() == 1, "queue wait must not defeat AGAIN_MAX");
+
+        // 2. Identical `(started_at, finished_at, next_cut_at)` must yield the same repeat decision
+        // whether `next_cut_at`'s board arrives just before `told_at` (obsolete path) or just after
+        // `told_at` (matching path), even when `finished_at` is delayed past `AGAIN_MS`.
+        let run_case = |board_before_told: bool| -> usize {
+            let mut c = Continuer::default();
+            let mut rev = 1;
+            let mut now = NOW;
+            let mut at = NOW - 1_000;
+            for _ in 0..AGAIN_MAX + 1 {
+                let mut b = board(vec![cut(A, at)]);
+                b.rev = rev;
+                let d = c.due(&b, now, true);
+                if !d.left.is_empty() {
+                    return d.left.len();
+                }
+                let job = d.jobs[0].clone();
+                let started_at = now + 500;
+                // Productive turn exceeds `AGAIN_MS` past `started_at`, while `finished_at` arrives
+                // even later (so `next_cut_at - finished_at < AGAIN_MS` would falsely count if callback
+                // time were used!).
+                let next_cut_at = started_at + AGAIN_MS + 30_000;
+                let finished_at = next_cut_at + 2_000;
+                rev += 1;
+                let mut next_b = board(vec![cut(A, next_cut_at)]);
+                next_b.rev = rev;
+                if board_before_told {
+                    assert!(c.due(&next_b, next_cut_at + 500, true).is_empty());
+                    assert!(!c.told_at(&job, Went::Sent, started_at, finished_at));
+                    let w = c.wake().unwrap();
+                    let (dw, _) = c.woke(w, &next_b, w, true);
+                    if !dw.left.is_empty() {
+                        return dw.left.len();
+                    }
+                    // Complete the woken job normally on the next loop by resetting to a fresh cut.
+                    assert!(!c.told_at(&dw.jobs[0], Went::AlreadyGoing, w, w + 10));
+                    at = w + 1_000;
+                    now = w + 2_000;
+                } else {
+                    assert!(!c.told_at(&job, Went::Sent, started_at, finished_at));
+                    at = next_cut_at;
+                    now = finished_at + 500;
+                }
+            }
+            0
+        };
+        assert_eq!(run_case(true), 0, "productive turn with delayed callback must not exhaust AGAIN_MAX (board before told)");
+        assert_eq!(run_case(false), 0, "productive turn with delayed callback must not exhaust AGAIN_MAX (board after told)");
     }
 }

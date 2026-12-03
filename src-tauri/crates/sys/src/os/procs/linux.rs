@@ -14,6 +14,7 @@ use super::{Listed, Listener};
 #[derive(Debug, PartialEq)]
 struct Stat {
     name: String,
+    zombie: bool,
     ppid: u32,
     /// The terminal's device number as the kernel encodes it, 0 for none.
     tty_nr: u32,
@@ -31,7 +32,7 @@ fn parse_stat(line: &str) -> Option<Stat> {
     let name = line.get(open + 1..close)?.to_string();
     // The fields from the third (state) on.
     let f: Vec<&str> = line.get(close + 1..)?.split_whitespace().collect();
-    Some(Stat { name, ppid: f.get(1)?.parse().ok()?, tty_nr: f.get(4)?.parse::<i64>().ok()? as u32, tpgid: f.get(5)?.parse().ok()?, start_ticks: f.get(19)?.parse().ok()? })
+    Some(Stat { name, zombie: *f.first()? == "Z", ppid: f.get(1)?.parse().ok()?, tty_nr: f.get(4)?.parse::<i64>().ok()? as u32, tpgid: f.get(5)?.parse().ok()?, start_ticks: f.get(19)?.parse().ok()? })
 }
 
 fn stat(pid: u32) -> Option<Stat> {
@@ -58,6 +59,11 @@ pub fn proc_start_ms(pid: u32) -> Option<i64> {
 
 pub fn parent_pid(pid: u32) -> Option<u32> {
     stat(pid).map(|s| s.ppid).filter(|&p| p > 0)
+}
+
+/// Whether `pid` has exited and is waiting to be reaped (zombie, state `Z` in `/proc/<pid>/stat`).
+pub fn is_zombie(pid: u32) -> bool {
+    stat(pid).is_some_and(|s| s.zombie)
 }
 
 /// As macOS's process table has it, a process without a terminal on NODEV (all ones).
@@ -278,7 +284,7 @@ mod tests {
     #[test]
     fn reads_a_stat_line_whatever_the_name_holds() {
         let line = "4102 (tmux: server) S 1 4102 4102 0 -1 4194624 2310 0 0 0 31 18 0 0 20 0 1 0 8817 9416704 891 18446744073709551615 1 1 0 0 0 0 0 4096 1 0 0 0 17 3 0 0 0 0 0";
-        assert_eq!(parse_stat(line), Some(Stat { name: "tmux: server".into(), ppid: 1, tty_nr: 0, tpgid: -1, start_ticks: 8817 }));
+        assert_eq!(parse_stat(line), Some(Stat { name: "tmux: server".into(), zombie: false, ppid: 1, tty_nr: 0, tpgid: -1, start_ticks: 8817 }));
         let shell = "4110 (we (ird) name) S 4102 4110 4110 34819 4290 4194304 917 0 0 0 1 0 0 0 20 0 1 0 8840 8650752 1280 18446744073709551615";
         let s = parse_stat(shell).unwrap();
         assert_eq!((s.name.as_str(), s.ppid, s.tty_nr, s.tpgid, s.start_ticks), ("we (ird) name", 4102, 34819, 4290, 8840));

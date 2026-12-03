@@ -114,18 +114,37 @@ pub type Answer = std::result::Result<Value, Failure>;
 /// How the child process is owned: spawned here, taken over from the server's previous build by
 /// pid, or handed out to the next build so dropping `Client` leaves it running.
 enum Owner {
-    Child(Child),
-    Handed(u32),
+    Child { child: Child, own_group: bool },
+    Handed { pid: u32, own_group: bool },
     HandedOut,
+}
+
+fn owns_group(pid: u32) -> bool {
+    pid > 1 && procs::group_of(pid) == Some(pid) && procs::group_of(std::process::id()) != Some(pid)
+}
+
+fn wait_group_gone(pid: u32) {
+    let until = Instant::now() + Duration::from_secs(2);
+    while procs::group_alive(pid) && Instant::now() < until {
+        let _ = procs::signal_group(pid, procs::Signal::Kill);
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 impl Owner {
     fn kill(&mut self) {
         match self {
-            Owner::Child(c) => {
-                let _ = c.kill();
+            Owner::Child { child, own_group } => {
+                let pid = child.id();
+                if *own_group {
+                    let _ = procs::signal_group(pid, procs::Signal::Kill);
+                }
+                let _ = child.kill();
             }
-            Owner::Handed(pid) => {
+            Owner::Handed { pid, own_group } => {
+                if *own_group {
+                    let _ = procs::signal_group(*pid, procs::Signal::Kill);
+                }
                 let _ = procs::signal(*pid, procs::Signal::Kill);
             }
             Owner::HandedOut => {}
@@ -134,9 +153,25 @@ impl Owner {
 
     fn try_reaped(&mut self) -> bool {
         match self {
-            Owner::Child(c) => matches!(c.try_wait(), Ok(Some(_))),
-            Owner::Handed(pid) => {
-                if procs::try_reap(*pid) {
+            Owner::Child { child, own_group } => {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    let pid = child.id();
+                    if *own_group && procs::group_alive(pid) {
+                        return false;
+                    }
+                    *self = Owner::HandedOut;
+                    true
+                } else {
+                    false
+                }
+            }
+            Owner::Handed { pid, own_group } => {
+                let pid = *pid;
+                let own_group = *own_group;
+                if procs::try_reap(pid) {
+                    if own_group && procs::group_alive(pid) {
+                        return false;
+                    }
                     *self = Owner::HandedOut;
                     true
                 } else {
@@ -149,11 +184,22 @@ impl Owner {
 
     fn wait(&mut self) {
         match self {
-            Owner::Child(c) => {
-                let _ = c.wait();
+            Owner::Child { child, own_group } => {
+                let pid = child.id();
+                let own_group = *own_group;
+                let _ = child.wait();
+                if own_group {
+                    wait_group_gone(pid);
+                }
+                *self = Owner::HandedOut;
             }
-            Owner::Handed(pid) => {
-                crate::os::pty::reap(*pid);
+            Owner::Handed { pid, own_group } => {
+                let pid = *pid;
+                let own_group = *own_group;
+                crate::os::pty::reap(pid);
+                if own_group {
+                    wait_group_gone(pid);
+                }
                 *self = Owner::HandedOut;
             }
             Owner::HandedOut => {}
@@ -367,6 +413,7 @@ pub struct Link {
     waiting: Mutex<Option<HashMap<u64, Waiter>>>,
     tail: Arc<Mutex<VecDeque<String>>>,
     ending: AtomicBool,
+    terminated: AtomicBool,
     handing_over: AtomicBool,
     hand_over_slot: HandOverSlot,
     #[cfg(test)]
@@ -596,16 +643,19 @@ impl Client {
         // so the reader can stop cleanly for server hand-over.
         crate::procs::nonblocking(&stdin);
         crate::procs::nonblocking(&stdout);
+        let pid = child.id();
+        let own_group = owns_group(pid);
         let tail = Arc::new(Mutex::new(VecDeque::new()));
         let link = Arc::new(Link {
-            pid: child.id(),
+            pid,
             wire,
             stdin: StdinGate::new(stdin),
-            child: Mutex::new(Owner::Child(child)),
+            child: Mutex::new(Owner::Child { child, own_group }),
             next: AtomicU64::new(1),
             waiting: Mutex::new(Some(HashMap::new())),
             tail: tail.clone(),
             ending: AtomicBool::new(false),
+            terminated: AtomicBool::new(false),
             handing_over: AtomicBool::new(false),
             hand_over_slot: HandOverSlot::new(),
             #[cfg(test)]
@@ -692,15 +742,17 @@ impl Client {
             waiting.insert(id, Waiter { tx, on_answer: hooks.remove(&id) });
             receivers.insert(id, rx);
         }
+        let own_group = owns_group(pid);
         let link = Arc::new(Link {
             pid,
             wire,
             stdin: StdinGate::new(stdin),
-            child: Mutex::new(Owner::Handed(pid)),
+            child: Mutex::new(Owner::Handed { pid, own_group }),
             next: AtomicU64::new(next_id.max(1)),
             waiting: Mutex::new(Some(waiting)),
             tail: Arc::new(Mutex::new(VecDeque::new())),
             ending: AtomicBool::new(false),
+            terminated: AtomicBool::new(false),
             handing_over: AtomicBool::new(false),
             hand_over_slot: HandOverSlot::new(),
             #[cfg(test)]
@@ -892,42 +944,6 @@ impl Client {
         finish(&self.link, grace);
     }
 
-    /// Immediately kills an unusable transport (e.g. broken stdin while stdout stays open) and
-    /// fails every pending `finish_request` waiter so callers settle instead of blocking on a
-    /// silent stdout pipe. Always acquires `child` and issues `kill()` before clearing `waiting`
-    /// so no concurrent caller can observe `is_closed()` or install a replacement before the old
-    /// process has been killed.
-    pub fn abort(&self) {
-        self.abort_with_pause(|| {});
-    }
-
-    #[doc(hidden)]
-    pub fn abort_paused_after_claim(&self, pause: impl FnOnce()) {
-        self.abort_with_pause(pause);
-    }
-
-    fn abort_with_pause(&self, pause_after_claim: impl FnOnce()) {
-        let claimed = !self.ending.swap(true, Ordering::SeqCst);
-        if claimed {
-            pause_after_claim();
-        }
-        self.stdin.close();
-        {
-            let mut child = lock(&self.child);
-            child.kill();
-            child.wait();
-        }
-        let last = self.last_words();
-        let waiting = lock(&self.waiting).take();
-        for waiter in waiting.into_iter().flat_map(HashMap::into_values) {
-            let ans = Err(Failure::Closed(last.clone()));
-            if let Some(cb) = waiter.on_answer {
-                cb(&ans);
-            }
-            let _ = waiter.tx.send(ans);
-        }
-    }
-
     /// The way to the child, for writing to it from a thread of its own: the process still ends
     /// with the client, and writes after that fail.
     pub fn link(&self) -> Arc<Link> {
@@ -952,6 +968,7 @@ fn finish(link: &Arc<Link>, grace: Duration) {
     std::thread::spawn(move || {
         while Instant::now() < until {
             if lock(&reaper.child).try_reaped() {
+                reaper.terminated.store(true, Ordering::SeqCst);
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -959,6 +976,7 @@ fn finish(link: &Arc<Link>, grace: Duration) {
         let mut child = lock(&reaper.child);
         child.kill();
         child.wait();
+        reaper.terminated.store(true, Ordering::SeqCst);
     });
     // A write the child isn't taking sees `ending` within a tick and drops the pipe on release.
     link.stdin.close();
@@ -967,6 +985,50 @@ fn finish(link: &Arc<Link>, grace: Duration) {
 impl Link {
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    /// Whether the child process (and its owned process group, if any) has been confirmed
+    /// terminated and reaped. Distinct from `is_closed()` (transport EOF), so callers can gate
+    /// detaching or replacing an adapter on actual process termination even when stdout closed early.
+    pub fn is_terminated(&self) -> bool {
+        self.terminated.load(Ordering::SeqCst)
+    }
+
+    /// Immediately kills an unusable transport (e.g. broken stdin or early stdout EOF while the
+    /// child stays alive), waits for the child and its owned process group to terminate and be
+    /// reaped, marks `is_terminated()`, and fails every pending `finish_request` waiter. Always
+    /// serializes on `child` so no concurrent caller can detach or install a replacement before
+    /// the old process is confirmed gone.
+    pub fn abort(&self) {
+        self.abort_with_pause(|| {});
+    }
+
+    #[doc(hidden)]
+    pub fn abort_paused_after_claim(&self, pause: impl FnOnce()) {
+        self.abort_with_pause(pause);
+    }
+
+    fn abort_with_pause(&self, pause_after_claim: impl FnOnce()) {
+        let claimed = !self.ending.swap(true, Ordering::SeqCst);
+        if claimed {
+            pause_after_claim();
+        }
+        self.stdin.close();
+        {
+            let mut child = lock(&self.child);
+            child.kill();
+            child.wait();
+        }
+        self.terminated.store(true, Ordering::SeqCst);
+        let last = self.last_words();
+        let waiting = lock(&self.waiting).take();
+        for waiter in waiting.into_iter().flat_map(HashMap::into_values) {
+            let ans = Err(Failure::Closed(last.clone()));
+            if let Some(cb) = waiter.on_answer {
+                cb(&ans);
+            }
+            let _ = waiter.tx.send(ans);
+        }
     }
 
     /// Whether the child's output has ended: it stopped, or is about to, and what's asked of it

@@ -65,6 +65,16 @@ pub fn group_of(pid: u32) -> Option<u32> {
     (g > 0).then_some(g as u32)
 }
 
+/// Whether any process in process group `group` still exists (`kill(-group, 0)`).
+pub fn group_alive(group: u32) -> bool {
+    if group == 0 {
+        return false;
+    }
+    // SAFETY: kill with signal 0 only checks for existence and permission.
+    let r = unsafe { libc::kill(-(group as libc::pid_t), 0) };
+    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
 /// The name `cmd`'s program sees itself run by (its `argv[0]`).
 pub fn set_arg0(cmd: &mut Command, name: &std::ffi::OsStr) {
     use std::os::unix::process::CommandExt;

@@ -453,6 +453,16 @@ pub fn group_of(pid: u32) -> Option<u32> {
     alive(pid).then_some(pid)
 }
 
+/// Whether the process representing `group` is still running.
+pub fn group_alive(group: u32) -> bool {
+    alive(group)
+}
+
+/// Windows has no POSIX zombie state.
+pub fn is_zombie(_pid: u32) -> bool {
+    false
+}
+
 /// A program on Windows is told its name in its command line, which `Command` writes from the
 /// program as given.
 pub fn set_arg0(_cmd: &mut std::process::Command, _name: &std::ffi::OsStr) {}
