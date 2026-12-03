@@ -68,6 +68,8 @@ struct Handover {
     agents: Vec<acp::Handed>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     paused_sessions: Vec<acp::HandedPause>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recovered_queues: Vec<acp::HandedRecoveredQueue>,
 }
 
 /// `codealong serve`: runs the server here until it's asked to quit.
@@ -172,6 +174,12 @@ pub fn start() -> Result<Ctx, String> {
             let n = acp::take_over_pauses(h.paused_sessions);
             if n > 0 {
                 eprintln!("Carried over {n} pending ACP stop(s) from the server's last build.");
+            }
+        }
+        if !h.recovered_queues.is_empty() {
+            let n = acp::take_over_recovered_queues(h.recovered_queues);
+            if n > 0 {
+                eprintln!("Restored {n} recovered ACP queue(s) from the server's last build.");
             }
         }
         h.terminals
@@ -336,7 +344,8 @@ pub fn start() -> Result<Ctx, String> {
 /// passed through the exec. Returns only when it couldn't: why.
 pub fn hand_over() -> String {
     let dir = config::support_dir().join("handover");
-    let mut handed = Handover { version: 1, terminals: terminals::hand_over(&dir), agents: acp::hand_over(), paused_sessions: acp::hand_over_pauses() };
+    let (agents, recovered_queues) = acp::hand_over();
+    let mut handed = Handover { version: 1, terminals: terminals::hand_over(&dir), agents, paused_sessions: acp::hand_over_pauses(), recovered_queues };
     // Room for every terminal's and ACP adapter's descriptors at once, as nothing reads them until
     // the new build does.
     let (keep, give) = match os::pty::HandOverSocket::pair(HAND_OVER_ROOM) {

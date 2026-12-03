@@ -42,7 +42,7 @@ mod remember;
 mod start_mode;
 mod steer;
 pub use forms::answer_saying;
-pub use handover::{any_running, hand_over, hand_over_pauses, take_over, take_over_pauses, Handed, HandedPause};
+pub use handover::{any_running, hand_over, hand_over_pauses, take_over, take_over_pauses, take_over_recovered_queues, Handed, HandedPause, HandedRecoveredQueue};
 use handover::{abort_unusable, retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
 #[cfg(test)]
