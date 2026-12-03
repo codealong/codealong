@@ -1038,4 +1038,113 @@ describe('useArchivedSessions', () => {
     );
     expect(picked).toEqual({ kind: 'session', lane: legacyLane, session: legacyArch });
   });
+
+  it('refreshes legacy peer counts on comma-label distinction, orchestrator project change, and lane.chats toggle', async () => {
+    const mkArch = (over: Partial<ReturnType<typeof makeSession>>) =>
+      makeSession({ key: '@old:claude:claude:meta-1', title: 'Legacy meta', archived: true, lastActivity: 8000, ...over });
+    const mkLane = (s: ReturnType<typeof makeSession>, chats = false) =>
+      makeLane({ id: '@old:/p/else', project: 'Elsewhere', chats, sessions: [s] });
+    const mkDevs = (lane: ReturnType<typeof makeLane>): DevicesView =>
+      devicesView({
+        devices: [deviceView({ key: 'old-key', short: 'old', name: 'OldMac', online: true, archivedOnDemand: false })],
+        lanes: [lane],
+      });
+
+    type Step = 'comma-one' | 'comma-two' | 'orch-atlas' | 'orch-northwind' | 'chats-on';
+    let stepNow: Step = 'comma-one';
+    const laneFor = (st: Step) => {
+      switch (st) {
+        case 'comma-one':
+          return mkLane(mkArch({ labels: [{ id: 'l1', name: 'a,b', color: 'red' }] }));
+        case 'comma-two':
+          return mkLane(
+            mkArch({
+              labels: [
+                { id: 'l1', name: 'a', color: 'red' },
+                { id: 'l2', name: 'b', color: 'blue' },
+              ],
+            }),
+          );
+        case 'orch-atlas':
+          return mkLane(mkArch({ orchestrator: { schedule: 's1', project: 'Atlas' } }));
+        case 'orch-northwind':
+          return mkLane(mkArch({ orchestrator: { schedule: 's1', project: 'Northwind' } }));
+        case 'chats-on':
+          return mkLane(mkArch({ orchestrator: { schedule: 's1', project: 'Northwind' } }), true);
+      }
+    };
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }) => {
+      const q = args.query;
+      if (q?.labels?.includes('a')) {
+        return stepNow === 'comma-two' ? ({ items: [{ lane: laneFor(stepNow), session: laneFor(stepNow).sessions[0] }], total: 1 } satisfies ArchivedPage) : ({ items: [], total: 0 } satisfies ArchivedPage);
+      }
+      if (q?.query === 'Northwind') {
+        return stepNow === 'orch-northwind' || stepNow === 'chats-on'
+          ? ({ items: [{ lane: laneFor(stepNow), session: laneFor(stepNow).sessions[0] }], total: 1 } satisfies ArchivedPage)
+          : ({ items: [], total: 0 } satisfies ArchivedPage);
+      }
+      if (q?.project === CHATS) {
+        return stepNow === 'chats-on' ? ({ items: [{ lane: laneFor(stepNow), session: laneFor(stepNow).sessions[0] }], total: 1 } satisfies ArchivedPage) : ({ items: [], total: 0 } satisfies ArchivedPage);
+      }
+      return { items: [], total: 0 } satisfies ArchivedPage;
+    });
+
+    const board = makeBoard({ lanes: [], archivedCounts: { Atlas: 1 }, archivedRev: 1 });
+    let setStep: (s: Step) => void = () => {};
+    let setQuery: (q: string) => void = () => {};
+    let setProject: (p: string) => void = () => {};
+    let setLabels: (l: string[]) => void = () => {};
+    let state: ReturnType<typeof useArchivedSessions> | null = null;
+    function Harness() {
+      const [st, setS] = useState<Step>('comma-one');
+      const [q, setQ] = useState('');
+      const [p, setP] = useState(ALL_PROJECTS);
+      const [lb, setL] = useState<string[]>(['a']);
+      setStep = setS;
+      setQuery = setQ;
+      setProject = setP;
+      setLabels = setL;
+      state = useArchivedSessions({ board, devices: mkDevs(laneFor(st)), project: p, open: true, query: q, said: new Map(), facets: lb.length ? { sessionLabels: lb } : {}, neededKeys: [] });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+    expect(state!.total).toBe(0);
+
+    // 1. Switching from single label 'a,b' to two labels ['a', 'b'] must NOT collide in signature.
+    stepNow = 'comma-two';
+    act(() => setStep('comma-two'));
+    await settle();
+    expect(state!.total).toBe(1);
+
+    // 2. Changing orchestrator.project while a query stays open refreshes count without changing lastActivity.
+    stepNow = 'orch-atlas';
+    act(() => {
+      setLabels([]);
+      setQuery('Northwind');
+      setStep('orch-atlas');
+    });
+    await settle();
+    expect(state!.total).toBe(0);
+
+    stepNow = 'orch-northwind';
+    act(() => setStep('orch-northwind'));
+    await settle();
+    expect(state!.total).toBe(1);
+
+    // 3. Toggling lane.chats on refreshes General chat (CHATS) membership without changing lastActivity.
+    act(() => {
+      setQuery('');
+      setProject(CHATS);
+    });
+    await settle();
+    expect(state!.total).toBe(0);
+
+    stepNow = 'chats-on';
+    act(() => setStep('chats-on'));
+    await settle();
+    expect(state!.total).toBe(1);
+  });
 });

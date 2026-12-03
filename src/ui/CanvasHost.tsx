@@ -38,6 +38,8 @@ export interface CanvasHostProps {
   onShowSchedule?: (id: string) => void;
   menuFor: (it: RefItem) => MenuSpec;
   multiMenuFor?: (batch: SelectionMultiBatch) => MenuSpec;
+  resolveMenuFor?: (it: RefItem) => MenuSpec | Promise<MenuSpec>;
+  resolveMultiMenuFor?: (batch: SelectionMultiBatch) => MenuSpec | Promise<MenuSpec>;
   onToast: (message: string) => void;
   onUndo: (message: string, undo: () => void, icon?: string) => void;
   keys: MutableRefObject<(e: KeyboardEvent) => boolean>;
@@ -106,8 +108,8 @@ export function CanvasHost(props: CanvasHostProps) {
       onFocused={props.onFocused}
       onOpen={props.onOpen}
       onShowPr={props.onShowPr}
-      menuFor={props.menuFor}
-      multiMenuFor={props.multiMenuFor}
+      menuFor={props.resolveMenuFor ?? props.menuFor}
+      multiMenuFor={props.resolveMultiMenuFor ?? props.multiMenuFor}
       onToast={props.onToast}
       onUndo={props.onUndo}
       keys={props.keys}

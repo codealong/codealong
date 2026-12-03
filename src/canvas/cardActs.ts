@@ -19,6 +19,8 @@ export interface CardsHas {
   canvasEntities: Entities;
   /** Archived sessions in the board's scope (hydrated or legacy inline) for saved Canvas cards. */
   archivedByKey?: ReadonlyMap<string, { lane: Lane; session: Session }>;
+  /** On-demand lookup for saved archived session cards not yet hydrated (e.g. first right-click or fast double-click while Archived is folded). */
+  resolveArchived?: (keys: string[]) => Promise<ReadonlyMap<string, { lane: Lane; session: Session }>>;
   todoItems: readonly TodoItem[];
   /** Opens one of a worktree's targets where it lives; and a row, as a double-click on it does. */
   open: (lane: Lane | null, targetId: string | null | undefined) => void;
@@ -43,6 +45,8 @@ export function cardActsOf(has: CardsHas): {
   openCard: (it: RefItem) => void;
   cardMenu: (it: RefItem) => MenuSpec;
   multiCardMenu: (batch: SelectionMultiBatch) => MenuSpec;
+  resolveCardMenu: (it: RefItem) => MenuSpec | Promise<MenuSpec>;
+  resolveMultiCardMenu: (batch: SelectionMultiBatch) => MenuSpec | Promise<MenuSpec>;
 } {
   const sessionOf = (key: string) => has.canvasEntities.sessions.get(key) ?? has.archivedByKey?.get(key);
 
@@ -54,7 +58,17 @@ export function cardActsOf(has: CardsHas): {
       if (lane) has.open(lane, lane.defaultTarget);
     } else if (it.ref === 'session') {
       const p = sessionOf(it.key);
-      if (p) has.open(p.lane, p.session.openTarget);
+      if (p) {
+        has.open(p.lane, p.session.openTarget);
+      } else if (has.resolveArchived) {
+        void has
+          .resolveArchived([it.key])
+          .then((resolved) => {
+            const found = resolved.get(it.key);
+            if (found) has.open(found.lane, found.session.openTarget);
+          })
+          .catch(() => {});
+      }
     } else if (it.ref === 'todo') {
       has.openRow(has.todoItems.find((r) => r.todo.id === it.key) ?? null);
     } else {
@@ -116,5 +130,39 @@ export function cardActsOf(has: CardsHas): {
       }
     }
   };
-  return { openCard, cardMenu, multiCardMenu };
+  /** Resolves an unhydrated saved archived session card on demand before building its context menu. */
+  const resolveCardMenu = (it: RefItem): MenuSpec | Promise<MenuSpec> => {
+    if (it.ref === 'session' && !sessionOf(it.key) && has.resolveArchived) {
+      return has
+        .resolveArchived([it.key])
+        .then((resolved) => {
+          const p = resolved.get(it.key);
+          return p ? has.sessionMenuSpec(p.lane, p.session, 'session') : [];
+        })
+        .catch(() => []);
+    }
+    return cardMenu(it);
+  };
+
+  /** Resolves any unhydrated saved archived sessions in a multi-card selection before building its batch menu. */
+  const resolveMultiCardMenu = (batch: SelectionMultiBatch): MenuSpec | Promise<MenuSpec> => {
+    if (batch.kind === 'sessions' && has.sessionsMenuSpec && has.resolveArchived) {
+      const missing = batch.keys.filter((k) => !sessionOf(k));
+      if (missing.length > 0) {
+        return has
+          .resolveArchived(missing)
+          .then((resolved) => {
+            const rows = batch.keys.flatMap((k) => {
+              const p = sessionOf(k) ?? resolved.get(k);
+              return p ? [sessionItemOf(p)] : [];
+            });
+            return rows.length > 1 && has.sessionsMenuSpec ? has.sessionsMenuSpec(rows) : [];
+          })
+          .catch(() => multiCardMenu(batch));
+      }
+    }
+    return multiCardMenu(batch);
+  };
+
+  return { openCard, cardMenu, multiCardMenu, resolveCardMenu, resolveMultiCardMenu };
 }

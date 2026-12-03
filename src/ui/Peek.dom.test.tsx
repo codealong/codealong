@@ -214,4 +214,54 @@ describe('Peek kept window archived session lookup', () => {
     await settle();
     expect(document.body.textContent).toContain('Slow remote kept task');
   });
+
+  it('retries automatically when an already-online feed v36/v37 peer publishes its first archive count after an empty lookup', async () => {
+    const remoteLane = makeLane({ id: '@mini:/p/northwind', project: 'Northwind', sessions: [] });
+    const remoteArch = makeSession({ key: '@mini:claude:claude:v36-arch', title: 'Feed v36 kept task', archived: true });
+    // Feed v36/v37 peer: `archivedOnDemand: true`, `archivedRev` stays 0 (not sent by peer).
+    const mkDevices = (archivedCounts: Record<string, number>) =>
+      devicesView({
+        devices: [
+          deviceView({
+            key: 'mini-key',
+            short: 'mini',
+            name: 'Mini',
+            online: true,
+            via: 'tailscale',
+            archivedOnDemand: true,
+            archivedRev: 0,
+            archivedCounts,
+          }),
+        ],
+      });
+
+    let populated = false;
+    engine.answer('kept_session', () => '@mini:claude:claude:v36-arch');
+    engine.answer('get_board', () => makeBoard({ lanes: [], archivedCounts: {}, archivedRev: 1 }));
+    engine.answer('devices', () => mkDevices({}));
+    engine.answer('archived_sessions', () =>
+      populated ? ({ items: [{ lane: remoteLane, session: remoteArch }], total: 1 } satisfies ArchivedPage) : ({ items: [], total: 0 } satisfies ArchivedPage),
+    );
+    engine.answer('session_page', () => ({ items: [], before: null, after: 0, key: '@mini:claude:claude:v36-arch' }));
+    engine.answer('session_pending', () => null);
+    engine.answer('side_get', () => null);
+    engine.answer('side_past', () => []);
+    engine.answer('desktop_pins', () => []);
+    engine.answer('kept_ready', () => null);
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Peek kept />));
+    await settle();
+    await settle();
+    expect(document.body.textContent).toContain('isn’t on the board any more');
+    expect(engine.sent('archived_sessions')).toHaveLength(1);
+
+    // Peer later publishes its first archive count while `archivedRev` stays 0: Peek retries and opens it.
+    populated = true;
+    act(() => engine.emit('devices', mkDevices({ Northwind: 1 })));
+    await settle();
+    await settle();
+    expect(document.body.textContent).toContain('Feed v36 kept task');
+    expect(engine.sent('archived_sessions')).toHaveLength(2);
+  });
 });
