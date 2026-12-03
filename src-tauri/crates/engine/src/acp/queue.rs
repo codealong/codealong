@@ -227,12 +227,13 @@ fn rename_steer_anchor(h: &mut Hosted, old_id: &str, new_id: &str) {
         rewrite(&mut sc.after_ids);
     }
     if let Some((_, rec)) = &h.steer_recovery {
-        let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, ref mut before_ids, ref mut after_ids)) = r.queued {
-            rewrite(before_ids);
-            rewrite(after_ids);
-        }
-        rewrite(&mut r.direct_before_ids);
+        super::steer::visit_recovery_chain(rec, |r| {
+            if let Some((_, ref mut before_ids, ref mut after_ids)) = r.queued {
+                rewrite(before_ids);
+                rewrite(after_ids);
+            }
+            rewrite(&mut r.direct_before_ids);
+        });
     }
 }
 
@@ -244,10 +245,11 @@ fn mark_steering_superseded(h: &mut Hosted, new_pr_key: Option<&str>) {
         }
     }
     if let Some((_, rec)) = &h.steer_recovery {
-        let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
-        if r.queued.as_ref().is_some_and(|(msg, _, _)| review_pr_key(msg).as_deref() == Some(pr_key)) {
-            r.superseded = true;
-        }
+        super::steer::visit_recovery_chain(rec, |r| {
+            if r.queued.as_ref().is_some_and(|(msg, _, _)| review_pr_key(msg).as_deref() == Some(pr_key)) {
+                r.superseded = true;
+            }
+        });
     }
 }
 

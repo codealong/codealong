@@ -428,9 +428,18 @@ fn queue_write_inner(
     }
     if let Some((_, rec)) = &h.steer_recovery {
         let r = rec.lock().unwrap_or_else(|e| e.into_inner());
-        for d in &r.deferred_returned {
-            if !returned.iter().any(|m| m.id == d.id) {
-                returned.push(d.clone());
+        let uncertain_queued = if !r.superseded && r.prev_outcome.as_ref().is_some_and(|p| !p.is_clean()) {
+            r.queued.as_ref()
+        } else {
+            None
+        };
+        if let Some((msg, before, after)) = uncertain_queued {
+            super::steer::merge_steering_returned(&mut returned, Some(msg), before, after, &r.deferred_returned);
+        } else {
+            for d in &r.deferred_returned {
+                if !returned.iter().any(|m| m.id == d.id) {
+                    returned.push(d.clone());
+                }
             }
         }
     }

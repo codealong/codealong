@@ -209,9 +209,12 @@ pub fn hand_over() -> Vec<Handed> {
 }
 
 pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
-    let handed = hand_over_matching(pick);
-    super::steer::wait_pending_rollbacks(ROLLBACK_DRAIN_WAIT);
-    let _ = super::remember::lock_turn_sync();
+    let handed = hand_over_matching(&pick);
+    let drained = super::steer::wait_pending_rollbacks(ROLLBACK_DRAIN_WAIT, &pick);
+    let sync = super::remember::lock_turn_sync();
+    if !drained {
+        super::steer::persist_timed_out_rollbacks(&sync, &pick);
+    }
     handed
 }
 
@@ -754,7 +757,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
                         let (handoff, steer_recovery) = match s.steer_recovery {
                             Some(snap) => {
-                                let (hnd, rec) = super::steer::SteerHandoff::from_handed(&s.key, &turn, snap);
+                                let (hnd, rec) = super::steer::SteerHandoff::from_handed(&s.key, &turn, snap, ag.clone(), req_id);
                                 (Some(hnd), Some((turn.clone(), rec)))
                             }
                             None => (None, None),
