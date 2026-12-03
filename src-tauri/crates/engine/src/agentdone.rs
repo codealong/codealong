@@ -301,10 +301,16 @@ impl Waiting {
     /// message, a turn started after the one it asked in), as `session seen` goes by
     /// (`board::agent_seen_spent`), is forgotten: the ask was about a turn that's over. The board
     /// can lag a turn that just started: a status from before the ask isn't the turn's end.
+    #[cfg(test)]
     pub fn due(&mut self, board: &Board, now: i64, jev: bool) -> Vec<Due> {
+        self.due_with(board, &crate::archived::ArchivedIndex::default(), now, jev)
+    }
+
+    /// Like `due`, also resolving archived sessions extracted off `board` into `archived`.
+    pub fn due_with(&mut self, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64, jev: bool) -> Vec<Due> {
         let mut out = Vec::new();
         self.asked.retain(|key, &mut Asked { at, archive }| {
-            let Some((_, s)) = board.session(key) else { return false };
+            let Some((_, s)) = board.session(key).or_else(|| archived.get(key)) else { return false };
             if (!s.live && !archive) || now - at > WAIT_MS || crate::board::agent_seen_spent(s, at) {
                 return false;
             }
@@ -363,15 +369,15 @@ pub fn wait_for_turn(key: &str, archive: bool) {
 
 const POISONED_MSG: &str = "The agentdone automation stopped after an internal error (its state was left inconsistent). Quitting Codealong and its server starts it afresh.";
 
-/// The sessions to end now, as `board` shows them at `now`.
-fn due_on(waiting: &Mutex<Waiting>, board: &Board, now: i64) -> Result<Vec<Due>, String> {
+/// The sessions to end now, as `board` + `archived` show them at `now`.
+fn due_on(waiting: &Mutex<Waiting>, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64) -> Result<Vec<Due>, String> {
     let mut w = waiting.lock().map_err(|_| POISONED_MSG.to_string())?;
     if w.asked.is_empty() {
         return Ok(Vec::new());
     }
     // Without settings that read, a reply is taken to ask something by its question mark alone.
     let jev = crate::config::current().is_ok_and(|c| c.decisions.sessions);
-    Ok(w.due(board, now, jev))
+    Ok(w.due_with(board, archived, now, jev))
 }
 
 /// Ends the sessions due now, as `board` shows them at `now`: from each board the engine
@@ -384,7 +390,13 @@ pub fn end_due(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 }
 
 pub(crate) fn end_due_on(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
-    for Due { key, archive } in due_on(waiting, board, now)? {
+    let (snap_board, snap_archived) = engine.snapshot();
+    let (use_board, use_archived) = if board.rev > 0 && board.rev == snap_board.rev {
+        (&*snap_board, &*snap_archived)
+    } else {
+        (board, &*snap_archived)
+    };
+    for Due { key, archive } in due_on(waiting, use_board, use_archived, now)? {
         let engine = engine.clone();
         let label = key.clone();
         crate::throttle::background(
@@ -417,7 +429,8 @@ pub fn spawn(engine: Handle) {
             Ok(w) if w.asked.is_empty() => continue,
             Ok(w) => {
                 drop(w);
-                if let Err(why) = end_due(&engine, &engine.board(), now_ms()) {
+                let (board, _archived) = engine.snapshot();
+                if let Err(why) = end_due(&engine, &board, now_ms()) {
                     engine.automation_fault("agentdone", Some(why));
                 }
             }
@@ -811,5 +824,41 @@ mod tests {
         assert_eq!(archive_toast_message(Some("Cleanup review"), true, &["a".into(), "b".into()]), "“Cleanup review” archived 2 sessions.");
         assert_eq!(archive_toast_message(None, true, &["Old cleanup 1".into()]), "Archived “Old cleanup 1”.");
         assert_eq!(archive_toast_message(None, false, &["a".into(), "b".into()]), "Unarchived 2 sessions.");
+    }
+
+    #[test]
+    fn archived_agent_done_request_stays_due_through_turn_end_and_resolves_in_end_after_turn() {
+        let mut s = session("claude:claude:arch-done", Status::Working);
+        s.archived = true;
+        s.live = true;
+        s.status_since = Some(1_000);
+        s.last_activity = 1_000;
+        let mut board_working = board(vec![s.clone()]);
+        let archived_working = crate::archived::ArchivedIndex::extract(&mut board_working);
+        assert!(board_working.session("claude:claude:arch-done").is_none());
+
+        let mut w = Waiting::default();
+        w.ask("claude:claude:arch-done", 1_500, false);
+        // While working, the extracted archived session must NOT be dropped from Waiting.
+        assert!(w.due_with(&board_working, &archived_working, 1_600, false).is_empty());
+        assert!(w.asked.contains_key("claude:claude:arch-done"));
+
+        // Once the turn ends (Idle at 2_000 > ask at 1_500), `due_with` emits it.
+        s.status = Status::Idle;
+        s.status_since = Some(2_000);
+        s.last_activity = 2_000;
+        let mut board_idle = board(vec![s.clone()]);
+        let archived_idle = crate::archived::ArchivedIndex::extract(&mut board_idle);
+        let due = w.due_with(&board_idle, &archived_idle, 2_100, false);
+        assert_eq!(due, vec![Due { key: "claude:claude:arch-done".into(), archive: false }]);
+
+        // `end_after_turn` must resolve the extracted archived session via `harness::find_with`
+        // rather than failing with "That session isn't on the board" (without a live terminal PID,
+        // `idle::ending_in` returns Nothing cleanly or reaches account lookup).
+        let engine = Handle::for_tests_extracted(board(vec![s]));
+        let err = crate::actions::end_after_turn(&engine, "claude:claude:arch-done", false);
+        if let Err(msg) = err {
+            assert!(!msg.contains("isn't on the board"), "end_after_turn missed archived session: {msg}");
+        }
     }
 }

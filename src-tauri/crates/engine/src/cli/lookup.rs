@@ -62,12 +62,12 @@ pub(super) fn resolve_worktree(c: &mut Client, w: &str) -> Result<String> {
 /// using one unified `named()` pass so exact archived IDs beat live prefixes, shared prefixes
 /// across live and archived sessions error as ambiguous, and remote keys stay out of local lookup.
 fn resolve_local_session(c: &mut Client, named_k: &str) -> Result<Option<String>> {
-    let live: Vec<Session> = all_sessions(c.loaded_board()?).into_iter().map(|(s, _)| s.clone()).collect();
-    if let Some(exact) = live.iter().find(|s| s.key == named_k || s.id == named_k) {
+    if let Some((exact, _)) = all_sessions(c.loaded_board()?).into_iter().find(|(s, _)| s.key == named_k || s.id == named_k) {
         return Ok(Some(exact.key.clone()));
     }
     let archived: Vec<Session> = c.archived_matching_local(named_k)?.into_iter().map(|(s, _)| s).collect();
-    let hits = named(live.iter().chain(archived.iter()), named_k);
+    let board = c.board()?;
+    let hits = named(all_sessions(board).into_iter().map(|(s, _)| s).chain(archived.iter()), named_k);
     match hits.len() {
         0 => Ok(None),
         1 => Ok(Some(hits[0].key.clone())),

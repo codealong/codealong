@@ -143,7 +143,13 @@ fn open_and_bring(app: &tauri::AppHandle, board: &model::Board, lane_id: &str, t
         None => None,
     };
     let from = flash::pointer();
-    if let Some(key) = engine::open_here_with(board, archived.as_ref(), lane_id, target_id).map_err(words)? {
+    if let Some(key) = engine::open_here_with_restore(board, archived.as_ref(), lane_id, target_id, |_, s| {
+        view::call("archive_session", serde_json::json!({ "key": s.key, "archived": false }))
+            .map(|_| ())
+            .map_err(anyhow::Error::msg)
+    })
+    .map_err(words)?
+    {
         if let Err(e) = view::call("mark_seen", serde_json::json!({ "keys": [key] })) {
             eprintln!("Couldn't mark {key} seen: {e}");
         }

@@ -291,16 +291,35 @@ impl Client {
 
     /// Live or PID-owning archived sessions fetched from the server (`active_pid: true`) for
     /// caller identification (`find_me`, `account_check_here`) before boundary veiling runs.
+    /// Follows `next_cursor` across every local page so an older server ignoring `activePid`
+    /// cannot drop a live archived orchestrator or caller past page 1.
     pub(super) fn active_archived_sessions(&mut self) -> Result<&[crate::archived::ArchivedEntry]> {
         self.raw_board()?;
         if self.active_archived.is_none() {
             let has_archived = self.from_app && self.board.as_ref().is_some_and(|b| !b.archived_counts.is_empty());
-            let entries = if has_archived {
-                let query = crate::archived::ArchivedQuery { active_pid: Some(true), ..Default::default() };
-                self.ask_archived_page(&query)?.map(|p| p.items).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
+            let mut entries = Vec::new();
+            if has_archived {
+                let mut cursor: Option<String> = None;
+                let mut seen_cursors: HashSet<String> = HashSet::new();
+                loop {
+                    let query = crate::archived::ArchivedQuery {
+                        active_pid: Some(true),
+                        devices: Some(vec!["local".into()]),
+                        cursor: cursor.clone(),
+                        limit: Some(crate::archived::MAX_LIMIT),
+                        ..Default::default()
+                    };
+                    let Some(page) = self.ask_archived_page(&query)? else {
+                        break;
+                    };
+                    entries.extend(page.items.into_iter().filter(|e| e.session.live || e.session.pid.is_some()));
+                    match page.next_cursor {
+                        Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
+                        Some(_) => bail!("Codealong returned a repeating archive pagination cursor."),
+                        None => break,
+                    }
+                }
+            }
             self.active_archived = Some(entries);
         }
         Ok(self.active_archived.as_deref().unwrap_or(&[]))
@@ -310,7 +329,7 @@ impl Client {
     /// stale `CODEALONG_SESSION` pointing at an archived session as an unshown new session.
     /// Propagates server/decode errors so transient failures cannot turn a stale env var into an
     /// accepted `environment` identity.
-    pub(super) fn raw_has_archived_key(&mut self, key: &str) -> Result<bool> {
+    pub(super) fn raw_has_archived_key(&self, key: &str) -> Result<bool> {
         if !self.from_app || self.board.as_ref().is_none_or(|b| b.archived_counts.is_empty() || b.session(key).is_some()) {
             return Ok(false);
         }

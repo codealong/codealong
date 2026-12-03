@@ -483,11 +483,16 @@ pub(crate) fn account_check_on_with(engine: &engine::Handle, cfg: &Config, pid: 
     let asked = std::time::Instant::now();
     // Read one consistent `(board, archived)` snapshot without holding any lock across provider I/O.
     let (board, archived) = engine.snapshot();
-    let chain = chain_of(pid);
-    let me = match by_process_with(&board, archived.iter().map(|(_, s)| s), &chain) {
-        Some(key) => (Some(key), Some("process")),
-        None => session_running_with(&board, archived.iter().map(|(_, s)| s), |k| archived.contains(k), cfg, pid, args, var, now_ms()),
-    };
+    let Ok(me) = session_running_with(
+        &board,
+        archived.iter().map(|(_, s)| s),
+        |k| Ok::<bool, std::convert::Infallible>(archived.contains(k)),
+        cfg,
+        pid,
+        args,
+        var,
+        now_ms(),
+    );
     let found = me.0.as_deref().and_then(|k| account_of_session_with(&board, archived.iter().map(|(_, s)| s), k));
     // What finding the session took comes off the provider's time.
     let left = CHECK_BUDGET.saturating_sub(asked.elapsed()).min(PROVIDER_WAIT);

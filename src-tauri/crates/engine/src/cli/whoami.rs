@@ -83,55 +83,43 @@ pub(super) fn find_me(c: &mut Client) -> Result<(Option<String>, Option<&'static
 
 pub(super) fn find_me_for(c: &mut Client, pid: u32, args: &[String], var: Option<&str>, now: i64) -> Result<(Option<String>, Option<&'static str>)> {
     let cfg = c.cfg()?.clone();
-    let active: Vec<Session> = c.active_archived_sessions()?.iter().map(|e| e.session.clone()).collect();
-    let found = {
-        let board = c.raw_board()?;
-        if let Some(key) = by_process_with(board, active.iter(), &chain_of(pid)) {
-            Some((key, "process"))
-        } else {
-            running_in_with(board, active.iter(), &cfg, args, now).map(|key| (key, "record"))
-        }
-    };
-    if let Some((key, how)) = found {
-        return Ok((Some(key), Some(how)));
-    }
-    let Some(key) = var.filter(|k| !k.trim().is_empty()) else {
-        return Ok((None, None));
-    };
-    if all_sessions(c.raw_board()?).iter().any(|(s, _)| s.key == key) || active.iter().any(|s| s.key == key) {
-        return Ok((None, None));
-    }
-    if c.raw_has_archived_key(key)? {
-        return Ok((None, None));
-    }
-    Ok((Some(key.to_string()), Some("environment")))
+    c.active_archived_sessions()?;
+    let board = c.board.as_ref().expect("active_archived_sessions loads raw_board");
+    let active = c.active_archived.as_deref().unwrap_or(&[]);
+    session_running_with(board, active.iter().map(|e| &e.session), |k| c.raw_has_archived_key(k), &cfg, pid, args, var, now)
 }
 
 /// `find_me`'s rules for the command `pid`, run with `args`, given its `CODEALONG_SESSION`
 /// (`var`), across both live `board` sessions and `extra` running archived sessions (with
-/// `has_archived` checking whether a `CODEALONG_SESSION` key already exists in the archive):
-/// the server's answer to `account check` too, by the process at its socket's other end.
-pub(crate) fn session_running_with<'a>(
+/// `has_archived` lazily and fallibly checking whether a `CODEALONG_SESSION` key already exists
+/// in the archive): shared by both the CLI (`find_me_for`) and server (`account check`).
+pub(crate) fn session_running_with<'a, E>(
     board: &'a Board,
     extra: impl IntoIterator<Item = &'a Session>,
-    has_archived: impl Fn(&str) -> bool,
+    mut has_archived: impl FnMut(&str) -> std::result::Result<bool, E>,
     cfg: &Config,
     pid: u32,
     args: &[String],
     var: Option<&str>,
     now: i64,
-) -> (Option<String>, Option<&'static str>) {
+) -> std::result::Result<(Option<String>, Option<&'static str>), E> {
     let extra: Vec<&'a Session> = extra.into_iter().collect();
     if let Some(key) = by_process_with(board, extra.iter().copied(), &chain_of(pid)) {
-        return (Some(key), Some("process"));
+        return Ok((Some(key), Some("process")));
     }
     if let Some(key) = running_in_with(board, extra.iter().copied(), cfg, args, now) {
-        return (Some(key), Some("record"));
+        return Ok((Some(key), Some("record")));
     }
-    match var {
-        Some(key) if !key.trim().is_empty() && !all_sessions(board).iter().any(|(s, _)| s.key == key) && !has_archived(key) => (Some(key.to_string()), Some("environment")),
-        _ => (None, None),
+    let Some(key) = var.filter(|k| !k.trim().is_empty()) else {
+        return Ok((None, None));
+    };
+    if all_sessions(board).iter().any(|(s, _)| s.key == key) || extra.iter().any(|s| s.key == key) {
+        return Ok((None, None));
     }
+    if has_archived(key)? {
+        return Ok((None, None));
+    }
+    Ok((Some(key.to_string()), Some("environment")))
 }
 
 /// The processes from `pid` up, each with its name.
@@ -801,5 +789,112 @@ mod tests {
         let mut c = Client::over_server_with(engine, Some(cfg), false);
         let me = find_me_for(&mut c, u32::MAX, &args, None, now_ms()).unwrap();
         assert_eq!(me, (Some("codex:codex:arch-call".into()), Some("record")));
+    }
+
+    #[test]
+    fn active_archived_sessions_follows_next_cursor_for_page_two_orchestrator_and_propagates_errors() {
+        let mut stopped = crate::fixtures::session("claude:claude:stopped-p1");
+        stopped.archived = true;
+        stopped.live = false;
+        stopped.pid = None;
+        let parent_pid = chain_of(std::process::id()).get(1).map(|(p, _)| *p).expect("test process has a parent");
+        let mut orch = crate::fixtures::session("claude:claude:orch-p2");
+        orch.archived = true;
+        orch.live = true;
+        orch.pid = Some(parent_pid);
+        orch.orchestrator = Some(crate::model::Orchestrator {
+            schedule: "sched-1".into(),
+            project: Some("Northwind".into()),
+            paused: false,
+            looked_at: None,
+        });
+        let lane = crate::fixtures::lane("/p/north", vec![]);
+        let mut board = Board { lanes: vec![lane.clone()], ..Board::default() };
+        board.archived_counts.insert("Northwind".into(), 2);
+        let board_val = serde_json::to_value(&board).unwrap();
+
+        // 1. Server ignores `activePid` and puts the live archived orchestrator on page 2.
+        let (lane1, lane2) = (lane.clone(), lane.clone());
+        let (stopped1, orch2) = (stopped.clone(), orch.clone());
+        let b1 = board_val.clone();
+        let mut c = Client {
+            app: Some(server::Status { version: crate::APP_VERSION.into(), pid: std::process::id(), generated_at: 0, loading: false, ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: None,
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: None,
+            active_archived: None,
+            elsewhere: None,
+            veiled: Some(std::collections::HashSet::new()),
+            mock_ask: Some(Box::new(move |req| match req {
+                server::Request::Board => Some(Ok(b1.clone())),
+                server::Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    assert_eq!(q.devices.as_deref(), Some(&["local".to_string()][..]));
+                    if q.cursor.is_none() {
+                        Some(Ok(serde_json::to_value(crate::archived::ArchivedPage {
+                            items: vec![crate::archived::ArchivedEntry { lane: lane1.clone(), session: stopped1.clone() }],
+                            total: 2,
+                            next_cursor: Some("500:claude:claude:stopped-p1".into()),
+                        }).unwrap()))
+                    } else {
+                        Some(Ok(serde_json::to_value(crate::archived::ArchivedPage {
+                            items: vec![crate::archived::ArchivedEntry { lane: lane2.clone(), session: orch2.clone() }],
+                            total: 2,
+                            next_cursor: None,
+                        }).unwrap()))
+                    }
+                }
+                _ => None,
+            })),
+        };
+        let me = find_me_for(&mut c, std::process::id(), &[], None, now_ms()).unwrap();
+        assert_eq!(me, (Some("claude:claude:orch-p2".into()), Some("process")));
+        // Stopped page-1 row must be filtered out; only the live page-2 orchestrator stays cached.
+        assert_eq!(c.active_archived.as_ref().unwrap().len(), 1);
+        c.me = Some(me);
+        let err = super::super::schedule::orchestrator_guard(&mut c, codealong_peer::api::WORKTREE_REMOVE).unwrap_err();
+        assert!(err.to_string().contains("never removes a worktree"), "{err}");
+
+        // 2. An RPC error on page 2 must propagate instead of returning (None, None).
+        let b2 = board_val;
+        let lane_err = lane;
+        let stopped_err = stopped;
+        let mut c_err = Client {
+            app: Some(server::Status { version: crate::APP_VERSION.into(), pid: std::process::id(), generated_at: 0, loading: false, ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: None,
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: None,
+            active_archived: None,
+            elsewhere: None,
+            veiled: Some(std::collections::HashSet::new()),
+            mock_ask: Some(Box::new(move |req| match req {
+                server::Request::Board => Some(Ok(b2.clone())),
+                server::Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    if q.cursor.is_none() {
+                        Some(Ok(serde_json::to_value(crate::archived::ArchivedPage {
+                            items: vec![crate::archived::ArchivedEntry { lane: lane_err.clone(), session: stopped_err.clone() }],
+                            total: 2,
+                            next_cursor: Some("500:claude:claude:stopped-p1".into()),
+                        }).unwrap()))
+                    } else {
+                        Some(Err("page 2 timeout".into()))
+                    }
+                }
+                _ => None,
+            })),
+        };
+        let err = find_me_for(&mut c_err, std::process::id(), &[], None, now_ms()).unwrap_err();
+        assert!(err.to_string().contains("page 2 timeout"), "{err}");
     }
 }

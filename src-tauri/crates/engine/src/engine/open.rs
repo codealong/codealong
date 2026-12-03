@@ -117,7 +117,22 @@ pub fn open_here(board: &Board, lane_id: &str, target_id: &str) -> Result<Option
 /// Like `open_here`, also resolving archived sessions from `archived` when a session target isn't
 /// in `board.lanes`.
 pub fn open_here_with(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, lane_id: &str, target_id: &str) -> Result<Option<String>> {
-    let opened = open_on_with(board, archived, lane_id, target_id)?;
+    open_here_with_restore(board, archived, lane_id, target_id, |account, s| {
+        harness::adapter(s.harness).archive(account, &s.id, false).map(|_| ())
+    })
+}
+
+/// Like `open_here_with`, using `restore` to unarchive a resumed archived session (so server and
+/// desktop callers run Codealong's full unarchive path — clearing the archive marker, refreshing
+/// readers, and canceling any pending ACP close — after account and CLI checks pass).
+pub fn open_here_with_restore(
+    board: &Board,
+    archived: Option<&crate::archived::ArchivedIndex>,
+    lane_id: &str,
+    target_id: &str,
+    restore: impl FnOnce(&config::AccountCfg, &crate::model::Session) -> Result<()>,
+) -> Result<Option<String>> {
+    let opened = open_with_home_and_restore(board, archived, &*config::current()?, lane_id, target_id, &crate::util::home(), restore)?;
     // Another editor picked from an Open in menu is the one Open in <editor> uses from then on, as
     // Codex's Open button remembers its last. The watcher publishes the change.
     if let Some(id) = target_id.strip_prefix("l|editor|").filter(|id| *id != board.apps.editor_id) {
@@ -580,6 +595,88 @@ mod tests {
         );
         assert!(played_fail.got.unwrap_err().to_string().contains("rollout missing"));
         assert!(played_fail.log.is_empty(), "launch must not run when restore fails: {:?}", played_fail.log);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn resuming_codealong_archived_session_unarchives_onto_live_board_after_account_checks() {
+        use super::*;
+        use crate::fixtures::{lane, session};
+
+        let dir = std::env::temp_dir().join(format!("codealong-open-unarch-{}", std::process::id()));
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let work_s = work.to_string_lossy().into_owned();
+
+        let claude_arch = Session {
+            harness: crate::model::Harness::Claude,
+            account: "claude".into(),
+            id: "sess-c1".into(),
+            archived: true,
+            cwd: work_s.clone(),
+            resume_command: Some("claude --resume sess-c1".into()),
+            ..session("claude:claude:sess-c1")
+        };
+        let mut board = Board { lanes: vec![lane(&work_s, vec![claude_arch])], ..Board::default() };
+        board.apps.terminal_id = "ghostty".into();
+        board.apps.terminal = "Ghostty".into();
+        let engine = crate::engine::Handle::for_tests_extracted(board);
+        assert!(engine.board().session("claude:claude:sess-c1").is_none());
+        assert!(engine.archived().contains("claude:claude:sess-c1"));
+
+        let mut disabled_cfg = config::Config::default();
+        disabled_cfg.accounts.push(config::AccountCfg {
+            name: "claude".into(),
+            harness: "claude".into(),
+            home: dir.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: true,
+            chrome_profile: None,
+        });
+
+        // 1. Disabled account must fail BEFORE unarchiving so the session stays archived.
+        let (snap_b, snap_a) = engine.snapshot();
+        let played_disabled = crate::launch::stage::play(
+            Default::default(),
+            |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
+            || {
+                crate::os::as_if(crate::os::Os::MacOs, || {
+                    open_with_home_and_restore(&snap_b, Some(&snap_a), &disabled_cfg, &work_s, "s|claude:claude:sess-c1|resume", &dir, |_, s| {
+                        engine.archive(&s.key, false)?;
+                        Ok(())
+                    })
+                })
+            },
+        );
+        assert!(played_disabled.got.is_err());
+        assert!(engine.board().session("claude:claude:sess-c1").is_none());
+        assert!(engine.archived().contains("claude:claude:sess-c1"));
+
+        // 2. Enabled account runs the server-owned unarchive before launching so the session is
+        //    immediately visible on the live board without waiting for another prompt.
+        let mut enabled_cfg = disabled_cfg;
+        enabled_cfg.accounts[0].disabled = false;
+        let played = crate::launch::stage::play(
+            Default::default(),
+            |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
+            || {
+                crate::os::as_if(crate::os::Os::MacOs, || {
+                    open_with_home_and_restore(&snap_b, Some(&snap_a), &enabled_cfg, &work_s, "s|claude:claude:sess-c1|resume", &dir, |_, s| {
+                        engine.archive(&s.key, false)?;
+                        Ok(())
+                    })
+                })
+            },
+        );
+        assert_eq!(played.got.unwrap().as_deref(), Some("claude:claude:sess-c1"));
+        assert!(engine.board().session("claude:claude:sess-c1").is_some(), "resumed session must move onto live board");
+        assert!(!engine.archived().contains("claude:claude:sess-c1"), "resumed session must leave archive index");
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

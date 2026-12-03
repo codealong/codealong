@@ -710,7 +710,22 @@ mod tests {
         let (tx, _rx) = channel();
         let slot: Arc<RwLock<Published>> = Arc::default();
         let handle = Handle { tx: tx.clone(), published: Arc::clone(&slot), terminal_use: None, in_memory: true };
-        let mut engine = Engine::new(Box::new(|_| {}), tx, slot);
+        let emit_handle = handle.clone();
+        let emitted_log: Arc<std::sync::Mutex<Vec<(u64, u64, bool, bool)>>> = Arc::default();
+        let log_ref = Arc::clone(&emitted_log);
+        let mut engine = Engine::new(
+            Box::new(move |emitted: &Arc<Board>| {
+                let (snap_b, snap_a) = emit_handle.snapshot();
+                assert_eq!(snap_b.rev, emitted.rev, "snapshot board rev must match emitted board inside emit");
+                assert_eq!(snap_b.archived_rev, emitted.archived_rev, "snapshot archived_rev must match emitted board inside emit");
+                let in_live = snap_b.session("claude:claude:1").is_some();
+                let in_arch = snap_a.contains("claude:claude:1");
+                assert_ne!(in_live, in_arch, "transitioning session must appear in exactly one of board and archive inside emit");
+                log_ref.lock().unwrap().push((emitted.rev, emitted.archived_rev, in_live, in_arch));
+            }),
+            tx,
+            slot,
+        );
         engine.cfg = cfg;
         engine.seeds = vec![board::LaneSeed {
             path: work.clone(),
@@ -752,6 +767,13 @@ mod tests {
         assert!(b3.session("claude:claude:1").is_some() && !a3.contains("claude:claude:1"));
         assert!(b3.archived_rev > b2.archived_rev);
         assert!(handle.find_session("claude:claude:1").is_some());
+
+        let emissions = emitted_log.lock().unwrap().clone();
+        assert_eq!(
+            emissions.iter().map(|&(_, _, l, a)| (l, a)).collect::<Vec<_>>(),
+            vec![(false, true), (false, true), (true, false)],
+            "emit callback must observe atomic board/archive transitions: {emissions:?}"
+        );
 
         std::fs::write(home().join("ran"), "").unwrap();
     }
