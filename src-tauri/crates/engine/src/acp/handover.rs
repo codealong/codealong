@@ -90,6 +90,10 @@ struct HandedSession {
     not_cut_off: Option<i64>,
     #[serde(default)]
     cancelled: bool,
+    /// Post-handoff prompt-steer recovery transferred with an open replacement `session/prompt`
+    /// so a delayed `-32603` rejection after server handover still recovers the prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    steer_recovery: Option<super::steer::SteerRecoverySnapshot>,
 }
 
 /// Serializes `HandedSession::queue` as bare strings for rollback compatibility with pre-#331 builds.
@@ -326,6 +330,10 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     cut_off: h.cut_off,
                     not_cut_off: h.not_cut_off,
                     cancelled: h.turn.as_ref().is_some_and(Claim::is_cancelled),
+                    steer_recovery: h
+                        .steer_recovery
+                        .as_ref()
+                        .and_then(|(claim, rec)| h.turn.as_ref().is_some_and(|t| t.is(claim)).then(|| super::steer::snapshot_recovery(rec)).flatten()),
                 });
             }
             if ok && handed.pending_ids.iter().any(|id| !prompt_ids.contains(id)) {
@@ -644,6 +652,13 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                     let suppressed = waiting || s.cancelled;
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
                         let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
+                        let (handoff, steer_recovery) = match s.steer_recovery {
+                            Some(snap) => {
+                                let (hnd, rec) = super::steer::SteerHandoff::from_handed(&s.key, &turn, snap);
+                                (Some(hnd), Some((turn.clone(), rec)))
+                            }
+                            None => (None, None),
+                        };
                         let persist_queue = !handed_queue.is_empty() || !priority_next.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some();
                         st.sessions.insert(
                             s.key.clone(),
@@ -658,6 +673,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 running: true,
                                 turn: Some(turn.clone()),
                                 prompt_id: Some(req_id),
+                                steer_recovery,
                                 since: s.since,
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
@@ -687,7 +703,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         if suppressed {
                             to_sync_turn.push((s.key.clone(), s.since));
                         }
-                        to_resume.push((s.key, turn, req_id, rx, s.since));
+                        to_resume.push((s.key, turn, req_id, rx, s.since, handoff));
                     } else {
                         let now = crate::util::now_ms();
                         if suppressed {
@@ -810,8 +826,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         for key in to_note_queue {
             note_queue(&key);
         }
-        for (key, turn, req_id, rx, began) in to_resume {
-            resume_turn(ag.clone(), key, turn, req_id, rx, began);
+        for (key, turn, req_id, rx, began, handoff) in to_resume {
+            resume_turn(ag.clone(), key, turn, req_id, rx, began, handoff);
         }
         for key in to_flush {
             flush_queued(ag.clone(), key);
@@ -1796,6 +1812,7 @@ done
             cut_off: None,
             not_cut_off: None,
             cancelled: false,
+            steer_recovery: None,
         };
         let bytes = serde_json::to_vec(&sample).unwrap();
 

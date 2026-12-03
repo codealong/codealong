@@ -531,15 +531,25 @@ pub fn try_reap(pid: u32) -> bool {
 /// Writes all of `bytes` to a child's input. A write there waits until the child takes it
 /// (`nonblocking`), so a thread of its own asks every `tick` whether to give up, and then cancels
 /// it (`CancelIoEx`, as `Pipes` does). Windows doesn't say how much of a cancelled write went, so
-/// it's taken for part of it.
-pub fn write_within(pipe: &mut (impl std::io::Write + std::os::windows::io::AsRawHandle), bytes: &[u8], tick: Duration, give_up: &(dyn Fn() -> bool + Sync)) -> std::io::Result<super::Wrote> {
+/// a cancelled write is taken for part of it; giving up before writing returns `Wrote::Nothing`,
+/// and hard I/O errors report `(error, wrote_any)`.
+pub fn write_within(
+    pipe: &mut (impl std::io::Write + std::os::windows::io::AsRawHandle),
+    bytes: &[u8],
+    tick: Duration,
+    give_up: &(dyn Fn() -> bool + Sync),
+) -> std::result::Result<super::Wrote, (std::io::Error, bool)> {
+    use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{channel, RecvTimeoutError};
     use windows_sys::Win32::System::IO::CancelIoEx;
+    if give_up() {
+        return Ok(super::Wrote::Nothing);
+    }
     let handle = pipe.as_raw_handle() as usize;
     let cancelled = &AtomicBool::new(false);
     let (done, waiting) = channel::<()>();
-    let wrote = std::thread::scope(|s| {
+    std::thread::scope(|s| {
         s.spawn(move || {
             while let Err(RecvTimeoutError::Timeout) = waiting.recv_timeout(tick) {
                 if give_up() {
@@ -551,15 +561,33 @@ pub fn write_within(pipe: &mut (impl std::io::Write + std::os::windows::io::AsRa
                 }
             }
         });
-        let wrote = pipe.write_all(bytes);
+        let mut rest = bytes;
+        let mut res: std::result::Result<super::Wrote, (std::io::Error, bool)> = Ok(super::Wrote::All);
+        while !rest.is_empty() {
+            if give_up() {
+                res = Ok(if rest.len() < bytes.len() { super::Wrote::Part } else { super::Wrote::Nothing });
+                break;
+            }
+            match pipe.write(rest) {
+                Ok(0) => {
+                    res = Err((std::io::Error::new(std::io::ErrorKind::WriteZero, "failed to write whole buffer"), rest.len() < bytes.len()));
+                    break;
+                }
+                Ok(n) => rest = &rest[n..],
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    res = if cancelled.load(Ordering::SeqCst) {
+                        Ok(super::Wrote::Part)
+                    } else {
+                        Err((e, rest.len() < bytes.len()))
+                    };
+                    break;
+                }
+            }
+        }
         drop(done);
-        wrote
-    });
-    match wrote {
-        Ok(()) => Ok(super::Wrote::All),
-        Err(_) if cancelled.load(Ordering::SeqCst) => Ok(super::Wrote::Part),
-        Err(e) => Err(e),
-    }
+        res
+    })
 }
 
 /// Starts a grouped child suspended on Windows so `Group::attach` assigns it to a Job Object
