@@ -250,18 +250,42 @@ pub(super) fn agent_seen(engine: &Handle, c: &Call) -> Result<Value, String> {
     Ok(shown_at(c, engine.agent_seen(key, note)))
 }
 
-/// What was said in this device's sessions.
-pub(super) fn search(_: &Handle, c: &Call) -> Result<Value, String> {
+/// What was said in this device's sessions. Filters out hits belonging to boundary-protected
+/// accounts for restricted readers (`From::Device`, `From::Command(Some(_))`) so transcript
+/// snippets never leave the host for an unauthorized Mac or outside agent.
+pub(super) fn search(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Search = c.read()?;
-    to_value(crate::search::typed(&p.words, p.limit.map(|n| n as usize)))
+    let mut found = crate::search::typed(&p.words, p.limit.map(|n| n as usize));
+    if super::is_restricted(c.from) {
+        let cfg = super::cfg()?;
+        if cfg.routing.groups.iter().any(|g| g.boundary) {
+            let (board, archived) = engine.snapshot();
+            let reader = super::boundary_reader_for(&cfg, &board, &archived, c.from);
+            found.hits.retain(|h| {
+                let account = board
+                    .session(&h.key)
+                    .or_else(|| archived.get(&h.key))
+                    .map(|(_, s)| s.account.as_str())
+                    .or_else(|| crate::boundary::account_of_key(&h.key));
+                account.is_some_and(|acct| crate::boundary::may_read(&cfg, reader.as_ref(), acct))
+            });
+        }
+    }
+    to_value(found)
 }
 
 /// On-demand archived sessions query answered for a linked device (`api::ARCHIVED_SESSIONS`).
+/// Fails closed if config cannot be read for a restricted reader.
 pub(super) fn archived_sessions(engine: &Handle, c: &Call) -> Result<Value, String> {
     let query: crate::archived::ArchivedQuery = c.read()?;
     let (board, archived) = engine.snapshot();
-    let cfg = crate::config::current().ok();
-    let reader = cfg.as_ref().and_then(|cfg| super::boundary_reader_for(cfg, &board, &archived, c.from));
+    let (cfg, reader) = if super::is_restricted(c.from) {
+        let cfg = super::cfg()?;
+        let reader = super::boundary_reader_for(&cfg, &board, &archived, c.from);
+        (Some(cfg), reader)
+    } else {
+        (None, None)
+    };
     let mut page = archived.query_for_reader(&query, cfg.as_deref().filter(|_| reader.is_some()), reader.as_ref());
     page.items = page.items.into_iter().map(|e| crate::peerfeed::shareable_entry(&e, &board.pinned)).collect();
     to_value(page)

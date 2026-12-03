@@ -147,6 +147,9 @@ pub fn veil(s: &mut Session) {
     s.detail = None;
     s.headline = s.title.clone();
     s.background = s.background.as_ref().map(|_| String::new());
+    if let Some(r) = s.running.as_mut() {
+        r.command.clear();
+    }
     s.agents = s.agents.iter().map(|_| String::new()).collect();
     s.tasks.clear();
     s.queued.clear();

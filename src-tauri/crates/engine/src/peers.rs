@@ -303,9 +303,16 @@ const ARCHIVED_RPC_TIMEOUT: Duration = Duration::from_secs(4);
 enum PendingTx {
     One(Sender<std::result::Result<Value, String>>),
     Tagged(usize, Sender<(usize, std::result::Result<Value, String>)>),
+    /// Archived RPC whose caller returned early (peer error/timeout); stays in `st.pending` so
+    /// per-peer `archived_peer_in_flight` capacity is held until `Msg::Res` or disconnect.
+    Abandoned,
 }
 
 impl PendingTx {
+    fn is_archived(&self) -> bool {
+        !matches!(self, PendingTx::One(_))
+    }
+
     fn send(self, res: std::result::Result<Value, String>) {
         match self {
             PendingTx::One(tx) => {
@@ -314,17 +321,17 @@ impl PendingTx {
             PendingTx::Tagged(idx, tx) => {
                 let _ = tx.send((idx, res));
             }
+            PendingTx::Abandoned => {}
         }
     }
 }
 
-struct ArchivedPermit<'a>(&'a Inner);
+struct ArchivedBatchGuard<'a>(&'a Inner);
 
-impl Drop for ArchivedPermit<'_> {
+impl Drop for ArchivedBatchGuard<'_> {
     fn drop(&mut self) {
-        let mut n = self.0.archived_in_flight.lock().unwrap_or_else(|e| e.into_inner());
-        *n = n.saturating_sub(1);
-        self.0.archived_slot.notify_one();
+        let mut st = self.0.lock();
+        st.archived_batches = st.archived_batches.saturating_sub(1);
     }
 }
 
@@ -376,6 +383,10 @@ struct State {
     /// connection it has. Kept across its connections, so an answer it asked for goes on reaching
     /// it after it comes back.
     sides_asked: HashMap<String, HashSet<String>>,
+    /// Active remote `archived_sessions` caller batches (bounded non-blockingly by `ARCHIVED_RPC_MAX`).
+    archived_batches: usize,
+    /// Outstanding `api::ARCHIVED_SESSIONS` RPCs per peer key (held until `Msg::Res` or disconnect).
+    archived_peer_in_flight: HashMap<String, usize>,
 }
 
 struct Inner {
@@ -390,8 +401,6 @@ struct Inner {
     gen: AtomicU64,
     ids: AtomicU64,
     iroh: Mutex<Option<Arc<Iroh>>>,
-    archived_in_flight: Mutex<usize>,
-    archived_slot: Condvar,
     /// Request threads started, for tests.
     #[cfg(test)]
     requests: AtomicU64,
@@ -415,8 +424,6 @@ impl Peers {
             gen: AtomicU64::new(0),
             ids: AtomicU64::new(1),
             iroh: Mutex::new(None),
-            archived_in_flight: Mutex::new(0),
-            archived_slot: Condvar::new(),
             #[cfg(test)]
             requests: AtomicU64::new(0),
         });
@@ -444,8 +451,6 @@ impl Peers {
             gen: AtomicU64::new(0),
             ids: AtomicU64::new(1),
             iroh: Mutex::new(None),
-            archived_in_flight: Mutex::new(0),
-            archived_slot: Condvar::new(),
             requests: AtomicU64::new(0),
         }))
     }
@@ -498,6 +503,7 @@ impl Peers {
         for (_, c) in st.conns.drain() {
             c.close.close("[devices] changed here, so every connection starts again");
         }
+        st.archived_peer_in_flight.clear();
         st.asks.clear();
         st.asking.clear();
         st.tailnet = None;
@@ -517,12 +523,18 @@ impl Peers {
                 match crate::devicekey::load_or_create() {
                     Ok(k) => inner.set_key(k),
                     Err(e) => {
-                        inner.lock().error = Some(format!("Couldn't read this device's key from the keychain: {e:#}"));
+                        let mut st = inner.lock();
+                        st.error = Some(format!("Couldn't read this device's key from the keychain: {e:#}"));
+                        st.view_dirty = true;
+                        drop(st);
                         inner.wake.notify_all();
                         return;
                     }
                 }
             }
+            // Mark view dirty after blocking computer_name()/keychain reads finish so a feeder
+            // tick that flushed while they ran never leaves `views::latest_devices` stale.
+            inner.lock().view_dirty = true;
             if cfg.tailscale {
                 let i = inner.clone();
                 std::thread::Builder::new().name("peers-tailnet".into()).spawn(move || tailnet_loop(i, gen)).ok();
@@ -817,9 +829,10 @@ impl Peers {
                     online: caught_up(conn.map(|cn| cn.since), c.fed_at),
                     last_seen: Some(c.last_seen).filter(|t| *t > 0),
                 };
-                if conn.is_some_and(|cn| cn.knows.iter().any(|k| k == peerproto::ARCHIVED)) {
-                    if let Some(rq) = peerfeed::remote_archived_query(query, &short, &c.replica, |lane| project_here(lane, &st.projects, &st.repos_here)) {
-                        remote_jobs.push(RemoteJob { key: l.key.clone(), short, name, tag, rq });
+                if let Some(cn) = conn.filter(|cn| cn.knows.iter().any(|k| k == peerproto::ARCHIVED)) {
+                    let knows_hints = cn.knows.iter().any(|k| k == peerproto::ARCHIVED_HINTS);
+                    for rq in peerfeed::remote_archived_queries(query, &short, &c.replica, knows_hints, |lane| project_here(lane, &st.projects, &st.repos_here)) {
+                        remote_jobs.push(RemoteJob { key: l.key.clone(), short: short.clone(), name: name.clone(), tag: tag.clone(), rq });
                     }
                 } else if let Some(cache) = c.archived_cache.as_ref().filter(|cache| cache.replica_gen == c.replica_gen && cache.projects_gen == st.projects_gen && cache.tag == tag) {
                     if let Some(idx) = &cache.index {
@@ -863,47 +876,76 @@ impl Peers {
             return Ok(pages);
         }
 
-        let _permit = self.0.acquire_archived_permit();
         let (reply_tx, reply_rx) = channel::<(usize, std::result::Result<Value, String>)>();
         let mut dispatched: Vec<(usize, u64)> = Vec::with_capacity(remote_jobs.len());
         let mut serialized: Vec<Value> = Vec::with_capacity(remote_jobs.len());
         for job in &remote_jobs {
             serialized.push(serde_json::to_value(&job.rq).map_err(|e| e.to_string())?);
         }
-        {
+        let _batch_guard = {
             let mut st = self.0.lock();
-            for (idx, (job, params)) in remote_jobs.iter().zip(serialized).enumerate() {
-                let Some(tx) = st.conns.get(&job.key).map(|c| c.tx.clone()) else {
-                    for (_, id) in dispatched {
-                        st.pending.remove(&id);
-                    }
+            if !st.cfg.enabled {
+                return Ok(pages);
+            }
+            if st.archived_batches >= ARCHIVED_RPC_MAX {
+                return Err("Too many archived searches are already running on linked devices; try again in a moment.".into());
+            }
+            let mut per_peer_need: HashMap<&str, usize> = HashMap::new();
+            for job in &remote_jobs {
+                // Re-verify link membership and archive capability under this lock immediately
+                // before sending so a peer unlinked while building indexes never receives a query.
+                let still_linked = st.linked.iter().any(|l| l.key == job.key && !l.watches());
+                if !still_linked {
+                    return Err(format!("{} isn't linked with this device any more.", job.name));
+                }
+                let Some(cn) = st.conns.get(&job.key) else {
                     let seen = st.replicas.get(&job.key).map(|c| c.last_seen).filter(|t| *t > 0);
                     return Err(match seen {
                         Some(t) => format!("{} isn't connected; it was last seen {}.", job.name, crate::util::ago_words(t, now_ms())),
                         None => format!("{} isn't connected.", job.name),
                     });
                 };
+                if !cn.knows.iter().any(|k| k == peerproto::ARCHIVED) {
+                    return Err(format!("{} doesn't support on-demand archive queries.", job.name));
+                }
+                *per_peer_need.entry(job.key.as_str()).or_insert(0) += 1;
+            }
+            for (peer_key, need) in per_peer_need {
+                let in_flight = st.archived_peer_in_flight.get(peer_key).copied().unwrap_or(0);
+                if in_flight + need > ARCHIVED_RPC_MAX {
+                    return Err("Too many archived searches are already running on linked devices; try again in a moment.".into());
+                }
+            }
+            for (idx, (job, params)) in remote_jobs.iter().zip(serialized).enumerate() {
+                let tx = st.conns.get(&job.key).expect("checked above").tx.clone();
                 let id = self.0.ids.fetch_add(1, Ordering::SeqCst);
                 st.pending.insert(id, (job.key.clone(), PendingTx::Tagged(idx, reply_tx.clone())));
                 if let Err(why) = tx.send(Msg::Req { id, method: codealong_peer::api::ARCHIVED_SESSIONS.to_string(), params }) {
                     st.pending.remove(&id);
                     for (_, prev) in dispatched {
-                        st.pending.remove(&prev);
+                        if let Some((_, ptx)) = st.pending.get_mut(&prev) {
+                            *ptx = PendingTx::Abandoned;
+                        }
                     }
                     return Err(format!("{}: {why}.", job.name));
                 }
+                *st.archived_peer_in_flight.entry(job.key.clone()).or_insert(0) += 1;
                 dispatched.push((idx, id));
             }
-        }
+            st.archived_batches += 1;
+            ArchivedBatchGuard(&self.0)
+        };
 
         let deadline = Instant::now() + ARCHIVED_RPC_TIMEOUT;
         let mut received: Vec<bool> = vec![false; remote_jobs.len()];
         let mut remaining = remote_jobs.len();
-        let cleanup_pending = |received: &[bool]| {
+        let abandon_pending = |received: &[bool]| {
             let mut st = self.0.lock();
             for &(idx, id) in &dispatched {
                 if !received[idx] {
-                    st.pending.remove(&id);
+                    if let Some((_, ptx)) = st.pending.get_mut(&id) {
+                        *ptx = PendingTx::Abandoned;
+                    }
                 }
             }
         };
@@ -921,13 +963,13 @@ impl Peers {
                             pages.push(peerfeed::map_remote_archived_page(&job.short, &job.tag, page, |lane| project_here(lane, &projects, &repos)));
                         }
                         Err(e) => {
-                            cleanup_pending(&received);
+                            abandon_pending(&received);
                             return Err(e);
                         }
                     }
                 }
                 Err(_) => {
-                    cleanup_pending(&received);
+                    abandon_pending(&received);
                     let missing = remote_jobs
                         .iter()
                         .enumerate()
@@ -1024,7 +1066,9 @@ impl Inner {
                 return Err(e);
             }
         }
+        let trusted = st.linked.iter().find(|l| l.key == key).is_some_and(Linked::watches);
         if let Some(c) = st.conns.get_mut(key) {
+            c.outbox.set_trusted(trusted);
             c.outbox.restart();
         }
         // The new device gets a whole feed at once.
@@ -1040,6 +1084,9 @@ impl Inner {
         self.change_linked(st, |linked| linked.retain(|l| l.key != key))?;
         st.replicas.remove(key);
         st.sides_asked.remove(key);
+        if let Some(c) = st.conns.get_mut(key) {
+            c.outbox.set_trusted(false);
+        }
         st.cache_dirty = true;
         st.view_dirty = true;
         Ok(())
@@ -1064,16 +1111,16 @@ impl Inner {
             return Err(format!("{REMOTE_CONTROL_OFF}{me}; turn it on there in Settings › Devices."));
         }
         let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
-        // Before it's answered, so the question it asks and the answer as it's written reach it.
-        if follows_sides(method) && !key.is_empty() {
-            let mut st = self.lock();
-            if st.conns.get(from).is_some_and(|c| c.knows.iter().any(|k| k == peerproto::SIDES)) {
-                st.sides_asked.entry(from.to_string()).or_default().insert(key.clone());
-            }
-        }
         let started = std::time::Instant::now();
         let mut got = (self.hooks.answer)(method, params, watching);
         if let Ok(v) = &mut got {
+            // Subscribe to side pushes only after authorization (`actions::answer` / `boundary_may`) succeeds.
+            if follows_sides(method) && !key.is_empty() {
+                let mut st = self.lock();
+                if st.conns.get(from).is_some_and(|c| c.knows.iter().any(|k| k == peerproto::SIDES)) {
+                    st.sides_asked.entry(from.to_string()).or_default().insert(key.clone());
+                }
+            }
             if !peerfeed::knows_every_harness(&knows) {
                 peerfeed::for_knows(v, &knows);
             }
@@ -1085,15 +1132,6 @@ impl Inner {
             audit(&them, short_of(from), method, &key, &got, started.elapsed());
         }
         got
-    }
-
-    fn acquire_archived_permit(&self) -> ArchivedPermit<'_> {
-        let mut n = self.archived_in_flight.lock().unwrap_or_else(|e| e.into_inner());
-        while *n >= ARCHIVED_RPC_MAX {
-            n = self.archived_slot.wait(n).unwrap_or_else(|e| e.into_inner());
-        }
-        *n += 1;
-        ArchivedPermit(self)
     }
 }
 
@@ -1109,14 +1147,25 @@ fn feed_loop(inner: Arc<Inner>) {
         let due: Vec<String> = if st.cfg.enabled { feeds_behind(&st).into_iter().filter(|(_, at)| at.is_none_or(|t| t <= now)).map(|(k, _)| k).collect() } else { Vec::new() };
         if !due.is_empty() {
             let boards = st.boards;
-            let needs_inline = due.iter().any(|k| st.conns.get(k).is_some_and(|c| !c.knows.iter().any(|w| w == peerproto::ARCHIVED)));
+            let mut needs_inline_trusted = false;
+            let mut needs_inline_veiled = false;
+            for k in &due {
+                if st.conns.get(k).is_some_and(|c| !c.knows.iter().any(|w| w == peerproto::ARCHIVED)) {
+                    if st.linked.iter().find(|l| l.key == *k).is_some_and(Linked::watches) {
+                        needs_inline_trusted = true;
+                    } else {
+                        needs_inline_veiled = true;
+                    }
+                }
+            }
             let my_name = inner.my_name(&st);
             let remote_control = st.cfg.remote_control;
             let automations = st.cfg.automations;
             drop(st);
             let (board, archived) = (inner.hooks.snapshot)();
             let info = DeviceInfo { name: my_name, app: APP.into(), remote_control, loading: board.loading, shares: Some(automations), load: board.load.clone() };
-            let snap = peerfeed::snapshot_with_archived_mode(&board, &archived, info, needs_inline);
+            let cfg = needs_inline_veiled.then(|| crate::config::current().ok()).flatten();
+            let snap = peerfeed::snapshot_with_archived_for(&board, &archived, info, needs_inline_trusted, needs_inline_veiled, cfg.as_deref());
             st = inner.lock();
             send_feeds(&mut st, &snap, &due, boards, now);
         }
@@ -1331,7 +1380,8 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
         }
         // A device that knows how gets only what changed since its copy of this one's last feed.
         let resume = (linked && knows.iter().any(|k| k == peerproto::HAVE)).then(|| st.replicas.get(&hex).map(|c| c.replica.have())).flatten().filter(|h| !h.is_empty());
-        st.conns.insert(hex.clone(), Conn { serial, dialed, via, peer_user, addr, tx: tx.clone(), close: closer.clone(), name: name.clone(), app, kind, watching: HashSet::new(), heard: false, linked_there: false, since: now_ms(), outbox: Outbox::for_device(&knows), knows, fed_board: 0, fed_at: None });
+        let trusted = st.linked.iter().find(|l| l.key == hex).is_some_and(Linked::watches);
+        st.conns.insert(hex.clone(), Conn { serial, dialed, via, peer_user, addr, tx: tx.clone(), close: closer.clone(), name: name.clone(), app, kind, watching: HashSet::new(), heard: false, linked_there: false, since: now_ms(), outbox: Outbox::for_device_trusted(&knows, trusted), knows, fed_board: 0, fed_at: None });
         st.view_dirty = true;
         if let Some(lanes) = resume {
             let _ = tx.send(Msg::Have { lanes });
@@ -1367,9 +1417,15 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
         let gone: Vec<u64> = st.pending.iter().filter(|(_, (k, _))| *k == hex).map(|(id, _)| *id).collect();
         for id in gone {
             if let Some((_, s)) = st.pending.remove(&id) {
+                if s.is_archived() {
+                    if let Some(n) = st.archived_peer_in_flight.get_mut(&hex) {
+                        *n = n.saturating_sub(1);
+                    }
+                }
                 s.send(Err(format!("{name} went away.")));
             }
         }
+        st.archived_peer_in_flight.remove(&hex);
         st.view_dirty = true;
     }
     drop(st);
@@ -1487,6 +1543,11 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
             let mut st = inner.lock();
             if st.pending.get(&id).is_some_and(|(k, _)| k == key) {
                 if let Some((_, s)) = st.pending.remove(&id) {
+                    if s.is_archived() {
+                        if let Some(n) = st.archived_peer_in_flight.get_mut(key) {
+                            *n = n.saturating_sub(1);
+                        }
+                    }
                     s.send(if ok { Ok(result.unwrap_or(Value::Null)) } else { Err(error.unwrap_or_else(|| "The other device said no.".into())) });
                 }
             }
@@ -3060,7 +3121,9 @@ mod tests {
         let err = a.peers.archived_sessions(&q).unwrap_err();
         assert!(err.contains("archive store unavailable"), "{err}");
 
-        // 2. Concurrent archive RPC fan-out is bounded by ARCHIVED_RPC_MAX (never spikes unboundedly).
+        // 2. Concurrent archive RPC fan-out is bounded non-blockingly by ARCHIVED_RPC_MAX:
+        //    at most ARCHIVED_RPC_MAX requests enter the peer while excess callers fail fast
+        //    instead of parking socket RPC pool workers.
         fail_mode.store(false, Ordering::SeqCst);
         let handles: Vec<_> = (0..(ARCHIVED_RPC_MAX + 4))
             .map(|_| {
@@ -3077,10 +3140,94 @@ mod tests {
             *lock.lock().unwrap() = true;
             cv.notify_all();
         }
+        let mut ok_count = 0;
+        let mut busy_count = 0;
         for h in handles {
-            assert!(h.join().unwrap().is_ok());
+            match h.join().unwrap() {
+                Ok(_) => ok_count += 1,
+                Err(e) => {
+                    assert!(e.contains("Too many archived searches"), "unexpected err: {e}");
+                    busy_count += 1;
+                }
+            }
         }
+        assert!(ok_count >= ARCHIVED_RPC_MAX && ok_count + busy_count == ARCHIVED_RPC_MAX + 4);
 
+        // 3. Two-peer early failure holds per-peer capacity on the slow peer until completion
+        //    so repeated failing batches cannot exceed ARCHIVED_RPC_MAX on the slow peer.
+        let c_fail = {
+            let board = Arc::new(Mutex::new(Board {
+                lanes: vec![lane("/fail/app", vec![Session { archived: true, title: "Fail archive".into(), last_activity: 1_000, ..session("claude:claude:f1", Status::Stopped) }])],
+                ..Board::default()
+            }));
+            let b_ref = board.clone();
+            let views = Arc::new(Mutex::new(Vec::new()));
+            let v = views.clone();
+            let dir_c = crate::fixtures::scratch("peers-arch-err-c");
+            let hooks = Hooks {
+                snapshot: Box::new(move || {
+                    let mut b = b_ref.lock().unwrap().clone();
+                    let idx = crate::archived::ArchivedIndex::extract(&mut b);
+                    (Arc::new(b), Arc::new(idx))
+                }),
+                answer: Box::new(|_, _, _| Err("fast peer error".into())),
+                emit: Box::new(move |view| v.lock().unwrap().push(view.clone())),
+                side: Box::new(|_| {}),
+            };
+            let peers = Peers::with_key(dir_c.to_path_buf(), SecretKey::generate(), hooks);
+            peers.configure(&DevicesCfg { enabled: true, name: "FailMac".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
+            peers.0.lock().my_user = Some("sam@example.com".into());
+            Device { dir: dir_c.to_path_buf(), peers, board, views, asked: Arc::default(), sides: Arc::default() }
+        };
+        join(&a, &c_fail);
+        link(&a, &c_fail);
+        until("c_fail feed", || a.peers.view().devices.len() == 2 && a.peers.view().devices.iter().all(|d| d.archived_on_demand));
+        {
+            let (lock, _) = &*gate;
+            *lock.lock().unwrap() = false;
+        }
+        in_flight.store(0, Ordering::SeqCst);
+        max_seen.store(0, Ordering::SeqCst);
+        let mut saw_fast_err = 0;
+        let mut saw_busy_err = 0;
+        for _ in 0..(ARCHIVED_RPC_MAX + 3) {
+            let err = a.peers.archived_sessions(&q).unwrap_err();
+            if err.contains("Too many archived searches") {
+                saw_busy_err += 1;
+            } else {
+                assert!(err.contains("fast peer error"), "{err}");
+                saw_fast_err += 1;
+            }
+        }
+        assert_eq!(saw_fast_err, ARCHIVED_RPC_MAX);
+        assert_eq!(saw_busy_err, 3);
+        assert!(max_seen.load(Ordering::SeqCst) <= ARCHIVED_RPC_MAX);
+        {
+            let (lock, cv) = &*gate;
+            *lock.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        until("slow peer replies drain abandoned slots", || {
+            let st = a.peers.0.lock();
+            st.archived_peer_in_flight.get(&key_of(&b)).copied().unwrap_or(0) == 0
+        });
+
+        // 4. Unlinking a peer while its connection remains open prevents sending archived RPCs to it.
+        let b_key = key_of(&b);
+        let before_reqs = b.peers.0.requests.load(Ordering::SeqCst);
+        a.peers.unlink(&b_key).unwrap();
+        assert!(a.peers.0.lock().conns.contains_key(&b_key), "unlink keeps connection open");
+        let only_b = crate::archived::ArchivedQuery { devices: Some(vec![short_of(&b_key).into()]), ..Default::default() };
+        assert!(a.peers.archived_sessions(&only_b).unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(b.peers.0.requests.load(Ordering::SeqCst), before_reqs, "unlinked peer must receive zero archived RPCs");
+
+        // 5. Peers::configure marks view_dirty again after setup completes so a pre-setup feeder
+        //    flush cannot leave `views::latest_devices` stale.
+        a.peers.configure(&DevicesCfg { enabled: true, name: "BookRenamed".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
+        until("post-configure view emitted", || a.views.lock().unwrap().last().is_some_and(|v| v.me.name == "BookRenamed"));
+
+        let _ = std::fs::remove_dir_all(&c_fail.dir);
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&a.dir);
         let _ = std::fs::remove_dir_all(&b.dir);

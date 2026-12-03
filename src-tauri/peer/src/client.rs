@@ -1132,7 +1132,7 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
 /// opts out of `proto::SCHEDULES` and `proto::ARCHIVED` and continues receiving archived rows
 /// inline on `FeedMsg::lanes`.
 fn watcher_knows() -> Vec<String> {
-    proto::KNOWS.into_iter().filter(|k| *k != proto::SCHEDULES && *k != proto::ARCHIVED).map(String::from).collect()
+    proto::KNOWS.into_iter().filter(|k| *k != proto::SCHEDULES && *k != proto::ARCHIVED && *k != proto::ARCHIVED_HINTS).map(String::from).collect()
 }
 
 #[cfg(test)]

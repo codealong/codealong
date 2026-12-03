@@ -154,7 +154,10 @@ pub const SESSIONS: &str = "sessions";
 pub const SCHEDULES_ONCE: &str = "schedules-once";
 pub const SCHEDULES_COMMAND: &str = "schedules-command";
 pub const ARCHIVED: &str = "archived";
-pub const KNOWS: [&str; 16] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED];
+/// Supports the extended `ArchivedQuery` ranking/project hints (`preferred_lane_ids`,
+/// `lane_projects`, and `sort_by`). Peers advertising only `ARCHIVED` silently ignore these fields.
+pub const ARCHIVED_HINTS: &str = "archived-hints";
+pub const KNOWS: [&str; 17] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED, ARCHIVED_HINTS];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {
