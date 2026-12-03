@@ -483,7 +483,7 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
             bail!("Codealong is updating its server.");
         }
         match st.agents.get(account) {
-            Some(ag) if !ag.client.is_closed() => (Some(ag.lease()), ag.packages_stale(), Vec::new()),
+            Some(ag) if ag.client.is_writable() => (Some(ag.lease()), ag.packages_stale(), Vec::new()),
             Some(_) => (None, false, let_go(&mut st, account)),
             None => (None, false, Vec::new()),
         }
@@ -501,9 +501,9 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
     Ok(None)
 }
 
-/// Whether the account has a process that's running.
+/// Whether the account has a process that's running and accepting requests.
 fn alive(st: &State, account: &str) -> bool {
-    st.agents.get(account).is_some_and(|a| !a.client.is_closed())
+    st.agents.get(account).is_some_and(|a| a.client.is_writable())
 }
 
 /// Makes `ag` the account's process, and returns it leased atomically under `state()`: another
@@ -518,11 +518,11 @@ fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
             bail!("Codealong is updating its server.");
         }
         let (ended, changed) = match st.agents.get(account) {
-            Some(existing) if !existing.client.is_closed() => return Ok(existing.lease()),
+            Some(existing) if existing.client.is_writable() => return Ok(existing.lease()),
             Some(_) => (true, let_go(&mut st, account)),
             None => (false, Vec::new()),
         };
-        if ag.client.is_closed() {
+        if !ag.client.is_writable() {
             (Err(anyhow!("{account}'s agent stopped as it started.")), ended, changed)
         } else {
             let lease = ag.lease();
@@ -795,18 +795,16 @@ pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, e
     start_inner(a, cwd, prompt, model, effort, author, #[cfg(test)] None)
 }
 
-/// Sends `session/new` and distinguishes proven non-creation (zero-byte write or explicit
-/// JSON-RPC refusal: `keep_worktree == false`) from uncertain creation (partial write, response
-/// timeout, stdout closing after the request reached the pipe, or a reply missing `sessionId`:
-/// `keep_worktree == true`).
-fn request_new_session_with(ag: &Agent, account: &str, cwd: &Path, write_timeout: Duration, reply_timeout: Duration) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
-    let write_deadline = std::time::Instant::now() + write_timeout;
-    let (req_id, rx) = match ag.client.try_start_request_if("session/new", session_params(ag, cwd, None), Some(write_deadline), || true).unwrap() {
+/// Sends `session/new` under a single deadline and distinguishes proven non-creation (zero-byte
+/// write or explicit JSON-RPC refusal: `keep_worktree == false`) from uncertain creation (partial
+/// write, timeout, stdout closing after the request reached the pipe, or missing `sessionId`).
+fn request_new_session_with(ag: &Agent, account: &str, cwd: &Path, timeout: Duration) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
+    let deadline = std::time::Instant::now() + timeout;
+    let (req_id, rx) = match ag.client.try_start_request_if("session/new", session_params(ag, cwd, None), Some(deadline), || true).unwrap() {
         Ok(v) => v,
         Err((f, wrote_any)) => return Err((ag.failure("session/new", f), wrote_any)),
     };
-    let reply_deadline = std::time::Instant::now() + reply_timeout;
-    let r = match ag.client.finish_request(req_id, rx, Some(reply_deadline)) {
+    let r = match ag.client.finish_request(req_id, rx, Some(deadline)) {
         Ok(v) => v,
         Err(f @ rpc::Failure::Refused(_)) => return Err((ag.failure("session/new", f), false)),
         Err(f) => return Err((ag.failure("session/new", f), true)),
@@ -831,7 +829,7 @@ fn start_inner_with_timeout(
     let harness = Harness::from_config(&a.harness);
     let ag = agent(a)?;
     let cwd_s = cwd.to_string_lossy().into_owned();
-    let (id, r) = match request_new_session_with(&ag, &a.name, cwd, REQUEST_TIMEOUT, reply_timeout) {
+    let (id, r) = match request_new_session_with(&ag, &a.name, cwd, reply_timeout) {
         Ok(v) => v,
         Err((e, keep)) => { drop(ag); retire_if_stale(&a.name); return Err(if keep { KeepWorktree::uncertain(e, &cwd_s) } else { e }); }
     };
@@ -875,11 +873,13 @@ fn start_inner_with_timeout(
         return Err(if torn { e } else { KeepWorktree::retained(e, &key, &cwd_s) });
     }
     let turn = turn_and_sp.map(|(t, sp)| { hosted.starting_prompt = Some(sp); t });
-    let committed = release::commit_fresh(&ag, &key, hosted);
+    let commit = release::commit_fresh(&ag, &key, hosted);
+    if matches!(commit, release::CommitFresh::AdapterDied) { note_queue_locked(&sync, &key); }
     drop(sync);
-    if !committed {
+    if !matches!(commit, release::CommitFresh::Committed) {
         drop(ag);
         retire_if_stale(&a.name);
+        if matches!(commit, release::CommitFresh::AdapterDied) { notify(Change::Board); }
         return Err(KeepWorktree::retained(anyhow!("Session {key} couldn't finish starting."), &key, &cwd_s));
     }
     if let Some(turn) = turn {
@@ -1106,11 +1106,10 @@ pub fn in_turn(key: &str) -> bool {
     state().sessions.get(key).is_some_and(|h| h.running || !h.permissions.is_empty())
 }
 
-/// Consumes and reports whether an acknowledged `carry_on` for `key` aborted before dispatching
-/// `session/prompt` (so `reconnect::Continuer` re-schedules a retry instead of staying done).
-pub fn take_carry_on_aborted(key: &str) -> bool {
-    state().sessions.get_mut(key).is_some_and(|h| std::mem::take(&mut h.carry_on_aborted))
-}
+/// Consumes whether an acknowledged `carry_on` aborted pre-dispatch (`reconnect::Continuer`).
+pub fn take_carry_on_aborted(key: &str) -> bool { state().sessions.get_mut(key).is_some_and(|h| std::mem::take(&mut h.carry_on_aborted)) }
+/// Interrupted turn start timestamp for an unrecovered hosted cut-off (`reconnect::Continuer`).
+pub fn cut_off_turn(key: &str) -> Option<i64> { state().sessions.get(key).and_then(|h| h.cut_off) }
 
 /// Whether Codealong's ACP host holds authoritative turn state for `key` (an active or finished
 /// turn, pending permission/form, queued/returned prompts, streamed output, error, or cut-off),
@@ -1422,8 +1421,8 @@ fn begin(h: &mut Hosted) -> Claim {
     h.close_after_turn = false;
     h.turn = Some(turn.clone());
     h.prompt_id = None;
-    // After the last turn's begin, cancel and end, within a millisecond too (`note_turn`).
-    h.since = next_note_id(h, now_ms());
+    // After the last turn's begin, cut-off, cancel and end, within a millisecond too (`note_turn`).
+    h.since = next_note_id(h, now_ms().max(h.cut_off.map_or(0, |c| c.saturating_add(1))));
     h.error = None;
     h.cut_off = None;
     h.cut_off_shown = None;
@@ -7081,16 +7080,16 @@ done
     #[test]
     fn fresh_start_session_new_timeout_keeps_worktree_while_refusal_and_closed_allow_rollback() {
         init(|_| {});
-        // Case 1: response timeout AFTER `session/new` is written (write uses full REQUEST_TIMEOUT,
-        // reply timeout starts only once written) -> KeepWorktree.
+        // Case 1: response timeout AFTER `session/new` is written under a single deadline -> KeepWorktree.
         let dir1 = store::test_dir("acp-new-timeout");
         let acct1 = "test-new-timeout";
         let saw_new = dir1.join("saw-new");
-        let script1 = format!(r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; : > '{}'; sleep 5; done"#, saw_new.display());
+        let script1 = format!(r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; : > '{}'; sleep 30; done"#, saw_new.display());
         stand_in(acct1, &script1, &dir1);
         let a1: AccountCfg = serde_json::from_value(json!({ "name": acct1, "harness": "antigravity", "home": "/h" })).unwrap();
         let err1 = start_inner_with_timeout(&a1, &dir1, "hi", None, None, None, Duration::from_millis(150), None).unwrap_err();
         assert!(err1.chain().any(|c| c.is::<KeepWorktree>()), "timeout after session/new write must KeepWorktree: {err1:#}");
+        wait_until("adapter reads session/new", 10, || saw_new.exists());
         assert!(heard(&dir1).iter().any(|l| l.contains(r#""method":"session/new""#)), "request must have reached adapter pipe");
         state().agents.remove(acct1);
         let _ = std::fs::remove_dir_all(&dir1);
@@ -7111,7 +7110,7 @@ done
         let acct3 = "test-new-closed";
         let ag3 = stand_in(acct3, "exit 0", &dir3);
         wait_until("closed adapter exits", 10, || ag3.client.is_closed());
-        let (_, keep3) = request_new_session_with(&ag3, acct3, &dir3, Duration::from_secs(5), Duration::from_secs(5)).unwrap_err();
+        let (_, keep3) = request_new_session_with(&ag3, acct3, &dir3, Duration::from_secs(5)).unwrap_err();
         assert!(!keep3, "zero-byte/closed failure must allow worktree rollback");
         drop(ag3);
         state().agents.remove(acct3);
@@ -7538,9 +7537,10 @@ done
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Two distinct cuts can share the same transcript `last_activity` if the first recovery turn
-    /// reaches the adapter and it crashes before writing any new transcript line. Tracking claims
-    /// against the interrupted turn's identity lets the second cut accept a fresh Carry on.
+    /// Two distinct cuts that display the same transcript `s.last_activity` (when the first
+    /// recovery turn reaches the adapter and crashes before updating the transcript) must each be
+    /// dispatched once by `reconnect::Continuer` and accepted by `carry_on`, while suppressing
+    /// repeated scans of either cut.
     #[test]
     fn two_distinct_cuts_sharing_last_activity_both_accept_carry_on() {
         init(|_| {});
@@ -7554,48 +7554,73 @@ done
         let script2 = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"configOptions\":[]}}";; *'"method":"session/prompt"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}";; esac; done"#;
         let account = "test-two-cuts-same-activity";
         let key = key_of(Harness::Antigravity, account, "s1");
+        let base = now_ms();
+        let cut1_turn = base - 10_000;
+        let shown = base - 5_000;
         let mut rec = Remembered::new(Harness::Antigravity, account.into(), "s1".into(), dir.to_string_lossy().into_owned());
-        rec.turn = Some(1000);
+        rec.turn = Some(cut1_turn);
         remember_in(&hosted_path, rec).unwrap();
         state().sessions.insert(
             key.clone(),
-            Hosted { account: account.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), cut_off: Some(1000), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+            Hosted { account: account.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), cut_off: Some(cut1_turn), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
         let ag1 = stand_in(account, &script1, &dir);
         *ag1.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
 
-        // Cut 1 (began = 1000, transcript last_activity = 5000).
-        let mut s = crate::fixtures::session(&key);
-        s.live = false;
-        s.harness = Harness::Antigravity;
-        s.account = account.into();
-        s.last_prompt_at = 1000;
-        s.last_activity = 5000;
-        overlay(&mut s, 0);
-        assert_eq!(s.cut_off, Some(5000));
-        assert!(matches!(carry_on(&a, &key, crate::start::CARRY_ON, None, 5000).unwrap(), CarriedOn::Sent(_)));
+        let make_board = |rev: u64, s: Session| crate::model::Board {
+            rev,
+            lanes: vec![crate::model::Lane { sessions: vec![s], ..crate::model::Lane::new("p", "r", "/w") }],
+            ..crate::model::Board::default()
+        };
+        let mut continuer = crate::reconnect::Continuer::default();
+
+        // Cut 1 (began = cut1_turn, transcript last_activity = shown).
+        let mut s1 = crate::fixtures::session(&key);
+        s1.live = false;
+        s1.harness = Harness::Antigravity;
+        s1.account = account.into();
+        s1.last_prompt_at = cut1_turn;
+        s1.last_activity = shown;
+        overlay(&mut s1, 0);
+        assert_eq!(s1.cut_off, Some(shown));
+        let b1 = make_board(1, s1);
+        let d1 = continuer.due(&b1, base, true);
+        assert_eq!(d1.jobs.len(), 1, "Continuer must dispatch Cut 1");
+        assert!(continuer.due(&b1, base, true).is_empty(), "repeated scan while Cut 1 is sending must be suppressed");
+        assert!(matches!(carry_on(&a, &key, crate::start::CARRY_ON, None, d1.jobs[0].at).unwrap(), CarriedOn::Sent(_)));
+        continuer.told(&d1.jobs[0], crate::reconnect::Went::Sent, base);
+        assert!(continuer.due(&b1, base + 1, true).is_empty(), "repeated scan of Cut 1 after Sent must be suppressed");
         wait_until("first recovery reached adapter", 10, || saw_prompt.exists());
 
-        // Adapter exits mid-turn without updating the transcript (`last_activity` stays 5000).
+        // Adapter exits mid-turn without updating the transcript (`last_activity` stays `shown`).
         let _ = crate::os::procs::signal(ag1.client.pid(), crate::os::procs::Signal::Kill);
         wait_until("let_go records second cut", 10, || !state().sessions[&key].running && state().sessions[&key].cut_off.is_some());
+        assert_ne!(cut_off_turn(&key), Some(cut1_turn), "Cut 2 must have a distinct interrupted turn identity");
         drop(ag1);
 
         let mut s2 = crate::fixtures::session(&key);
         s2.live = false;
         s2.harness = Harness::Antigravity;
         s2.account = account.into();
-        s2.last_prompt_at = 1000;
-        s2.last_activity = 5000;
+        s2.last_prompt_at = cut1_turn;
+        s2.last_activity = shown;
         overlay(&mut s2, 0);
-        assert_eq!(s2.cut_off, Some(5000));
+        assert_eq!(s2.cut_off, Some(shown), "displayed cut_off is unchanged");
 
-        // Fresh Carry on for Cut 2 (same `s.last_activity == 5000`) must succeed on a replacement adapter.
+        // Continuer must dispatch Cut 2 once despite identical `s2.cut_off == Some(shown)` and
+        // `carry_on_aborted == false`, while suppressing repeated scans of Cut 2.
+        let b2 = make_board(2, s2);
+        let t2 = now_ms();
+        let d2 = continuer.due(&b2, t2, true);
+        assert_eq!(d2.jobs.len(), 1, "Continuer must dispatch second distinct cut sharing last_activity");
+        assert!(continuer.due(&b2, t2, true).is_empty(), "repeated scan while Cut 2 is sending must be suppressed");
         let ag2 = stand_in(account, script2, &dir);
         *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
-        let second = carry_on(&a, &key, crate::start::CARRY_ON, None, 5000).unwrap();
+        let second = carry_on(&a, &key, crate::start::CARRY_ON, None, d2.jobs[0].at).unwrap();
         assert!(matches!(second, CarriedOn::Sent(_)), "second distinct cut sharing last_activity must not return AlreadyGoing");
+        continuer.told(&d2.jobs[0], crate::reconnect::Went::Sent, now_ms());
+        assert!(continuer.due(&b2, now_ms(), true).is_empty(), "repeated scan of Cut 2 after Sent must be suppressed");
         wait_until("second recovery finishes", 10, || !state().sessions[&key].running && Arc::strong_count(&state().agents[account]) == 2);
 
         drop(ag2);
@@ -7605,8 +7630,9 @@ done
     }
 
     /// If the creating adapter exits while `start_inner` is persisting `hosted.json`, `commit_fresh`
-    /// must NOT install `loaded: true, held: true` for the dead adapter (which would cause a later
-    /// send on a replacement adapter to skip `session/resume`).
+    /// must NOT install `loaded: true, held: true` for the dead adapter, AND must keep live memory
+    /// consistent with `hosted.json`: an unloaded, retryable entry with the unsent user prompt
+    /// moved to `returned` matching a cold reload.
     #[test]
     fn fresh_start_adapter_exit_during_persistence_does_not_commit_loaded_session() {
         init(|_| {});
@@ -7625,7 +7651,8 @@ done
             Some(Box::new(move || {
                 let _ = in_hook_tx.send(());
                 let _ = go_hook_rx.recv();
-                Some(Ok(()))
+                // Return `None` so `write_queue` actually persists the row and initial prompt to disk.
+                None
             })),
         );
 
@@ -7641,68 +7668,131 @@ done
         let _ = go_hook_tx.send(());
 
         let err = starter.join().unwrap().unwrap_err();
-        assert!(err.to_string().contains(&key), "{err:#}");
-        assert!(!hosts(&key), "dead creating adapter must not commit loaded: true into state().sessions");
+        assert!(err.chain().any(|c| c.is::<KeepWorktree>()), "{err:#}");
+        assert!(hosts(&key), "persisted session must remain visible and retryable in memory");
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(!h.loaded && !h.held && !h.running, "dead creating adapter must commit unloaded idle state");
+            assert_eq!(h.cut_off, None);
+            assert!(h.queue.is_empty());
+            assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt"]);
+        }
+        // Cold reload from `hosted.json` must match live memory.
+        let disk = remember::load_remembered_in(&hosted_path, now_ms());
+        assert_eq!(disk.len(), 1);
+        assert_eq!(disk[0].turn, None);
+        assert!(disk[0].queue.is_empty());
+        assert_eq!(disk[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt"]);
+        let reloaded = disk[0].clone().into_hosted(now_ms());
+        assert!(!reloaded.loaded && !reloaded.held && !reloaded.running);
+        assert_eq!(reloaded.cut_off, None);
+        assert!(reloaded.queue.is_empty());
+        assert_eq!(reloaded.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt"]);
 
+        // A follow-up send on a replacement adapter must send `session/resume` (not skip resume).
         drop(ag);
+        let dir2 = store::test_dir("acp-fresh-exit-retry");
+        let script2 = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"configOptions\":[]}}";; *'"method":"session/prompt"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}";; esac; done"#;
+        let ag2 = stand_in(account, script2, &dir2);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        send_as(&a, &key, "Retry prompt", None, Some(QueueAuthor::User)).unwrap();
+        wait_until("retry finishes", 10, || !state().sessions[&key].running && Arc::strong_count(&state().agents[account]) == 2);
+        assert!(heard(&dir2).iter().any(|l| l.contains(r#""method":"session/resume""#)), "replacement adapter must resume unloaded session");
+
+        drop(ag2);
+        state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
     }
 
     /// A proven zero-byte `session/prompt` write failure (`wrote_any == false`, e.g. adapter closed
-    /// stdin while stdout stays open) during `carry_on` must preserve the cut in memory and on
-    /// disk and signal `take_carry_on_aborted` instead of clearing the cut with `TurnMark::Done`.
+    /// stdin before replying to `session/resume` while keeping stdout open) during `carry_on` must:
+    /// 1) restore the original `orig_cut` identity (not `began`) in memory and on disk / cold reload;
+    /// 2) signal `take_carry_on_aborted`;
+    /// 3) mark the broken-stdin transport unusable so a retry resumes on a replacement adapter even
+    ///    while the old adapter's stdout is still open.
     #[test]
     fn carry_on_zero_byte_prompt_write_failure_restores_cut_and_signals_reconnect() {
         init(|_| {});
         let dir = store::test_dir("acp-carry-on-zero-byte-prompt");
         let hosted_path = dir.join("hosted.json");
-        let stdin_closed = dir.join("stdin-closed");
-        let gate_resume = dir.join("gate-resume");
-        // Resumes session, then closes stdin (`exec <&-`) while keeping stdout open via `sleep 10`.
-        let script = format!(
-            r#"read -r line; printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}"; exec <&-; : > '{}'; while [ ! -f '{}' ]; do sleep 0.05; done; sleep 10"#,
-            stdin_closed.display(),
-            gate_resume.display()
-        );
+        // Reads `session/resume`, closes stdin FIRST (`exec <&-`), and ONLY THEN writes the resume
+        // reply on stdout so `session/prompt` deterministically hits zero-byte BrokenPipe while
+        // stdout stays open (`sleep 30`), with no hook or sleep race.
+        let script1 = r#"read -r line; printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); exec <&-; echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"configOptions\":[]}}"; sleep 30"#;
+        // Replacement adapter spawned by `agent(&a)` on retry while `ag`'s stdout is still open.
+        let heard2 = dir.join("heard-replacement.log");
+        let replacement_script = dir.join("replacement.sh");
+        std::fs::write(
+            &replacement_script,
+            format!(
+                r#"while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{}'
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}" ;;
+    *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}" ;;
+    *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}" ;;
+  esac
+done"#,
+                heard2.to_string_lossy().replace('\\', "/")
+            ),
+        )
+        .unwrap();
         let account = "test-carry-on-zero-byte-prompt";
         let key = key_of(Harness::Antigravity, account, "s1");
+        let orig_cut = 1000;
         let mut rec = Remembered::new(Harness::Antigravity, account.into(), "s1".into(), dir.to_string_lossy().into_owned());
-        rec.turn = Some(1000);
+        rec.turn = Some(orig_cut);
         remember_in(&hosted_path, rec).unwrap();
         state().sessions.insert(
             key.clone(),
-            Hosted { account: account.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), cut_off: Some(1000), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+            Hosted { account: account.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), cut_off: Some(orig_cut), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
-        let ag = stand_in(account, &script, &dir);
+        let ag = stand_in(account, script1, &dir);
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
-        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
-
-        // Pause inside `seed_starting_prompt`'s `write_queue` hook until the adapter has closed stdin,
-        // so `try_start_request_if("session/prompt")` hits a proven zero-byte BrokenPipe while stdout
-        // is still open (`!ag.client.is_closed()`).
-        let sc = stdin_closed.clone();
-        remember::set_write_queue_hook(
-            hosted_path.clone(),
-            Some(Box::new(move || {
-                let end = std::time::Instant::now() + Duration::from_secs(5);
-                while !sc.exists() && std::time::Instant::now() < end {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                None
-            })),
-        );
+        let a: AccountCfg = serde_json::from_value(json!({
+            "name": account,
+            "harness": "antigravity",
+            "home": "/h",
+            "acp": format!("sh '{}'", replacement_script.to_string_lossy().replace('\\', "/")),
+        }))
+        .unwrap();
 
         assert!(matches!(carry_on(&a, &key, crate::start::CARRY_ON, None, 5000).unwrap(), CarriedOn::Sent(_)));
         wait_until("zero-byte prompt write fails and restores cut", 10, || !state().sessions[&key].running && state().sessions[&key].cut_off.is_some());
         assert!(!ag.client.is_closed(), "stdout must still be open to exercise the zero-byte non-exit path");
+        assert!(ag.client.is_stdin_closed() && !ag.client.is_writable(), "broken stdin must mark transport unusable");
 
-        let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
-        assert!(disk[0].turn.is_some(), "zero-byte prompt write failure must preserve active cut marker on disk");
+        // Both memory and cold reload must preserve `orig_cut` (1000), NOT advance to `began` (`now_ms()`).
+        assert_eq!(state().sessions[&key].cut_off, Some(orig_cut), "memory must retain orig_cut, not began");
+        let disk = remember::load_remembered_in(&hosted_path, now_ms());
+        assert_eq!(disk[0].turn, Some(orig_cut), "disk must retain orig_cut, not began");
+        let reloaded = disk[0].clone().into_hosted(now_ms());
+        assert_eq!(reloaded.cut_off, Some(orig_cut), "cold reload must retain orig_cut");
+        // An unrelated later transcript prompt well after `orig_cut + CUT_OFF_PROMPT_MS` must not look cut off.
+        let mut later = crate::fixtures::session(&key);
+        later.live = false;
+        later.last_prompt_at = orig_cut + CUT_OFF_PROMPT_MS + 10_000;
+        later.last_activity = later.last_prompt_at;
+        overlay(&mut later, 0);
+        assert_eq!(later.cut_off, None, "restoring orig_cut must not make a much later prompt eligible for Carry on");
+
         assert!(take_carry_on_aborted(&key), "zero-byte prompt write failure must signal reconnect retry");
         assert_eq!(state().sessions[&key].claimed_cut, None);
 
-        std::fs::write(&gate_resume, "go").unwrap();
+        // Retry while the old adapter's stdout is STILL open: must spawn the replacement adapter,
+        // send `session/resume` + `session/prompt`, and complete cleanly.
+        assert!(!ag.client.is_closed(), "old stdout must still be open before retry");
+        assert!(matches!(carry_on(&a, &key, crate::start::CARRY_ON, None, 5000).unwrap(), CarriedOn::Sent(_)));
+        wait_until("retry finishes on replacement adapter", 10, || !state().sessions[&key].running && state().sessions[&key].cut_off.is_none());
+        assert!(!ag.client.is_closed(), "old stdout stayed open across replacement retry");
+        let log2 = std::fs::read_to_string(&heard2).unwrap_or_default();
+        assert!(log2.contains(r#""method":"session/resume""#), "replacement adapter must resume session: {log2}");
+        assert!(log2.contains(r#""method":"session/prompt""#), "replacement adapter must receive prompt: {log2}");
+
         drop(ag);
         state().sessions.remove(&key);
         state().agents.remove(account);

@@ -124,6 +124,9 @@ impl Why {
 pub struct Job {
     pub session: String,
     pub at: i64,
+    /// Interrupted hosted turn identity (`acp::cut_off_turn`) when `why == Why::CutOff`, so two
+    /// distinct cuts sharing the same displayed `s.cut_off` (`s.last_activity`) don't deduplicate.
+    pub cut_turn: Option<i64>,
     pub why: Why,
     /// Where its API is (`Adapter::api_address`), tried first after a lost connection.
     pub address: Option<&'static str>,
@@ -155,8 +158,10 @@ pub enum Went {
 /// Where one session stands.
 #[derive(Debug, Default)]
 struct Run {
-    /// The stop last seen (its time).
+    /// The stop last seen (its displayed time).
     at: i64,
+    /// The interrupted hosted turn's start timestamp (`acp::cut_off_turn`) when known.
+    cut_turn: Option<i64>,
     /// It's been answered, or left for you.
     done: bool,
     /// A job for it is under way.
@@ -256,6 +261,9 @@ pub struct Continuer {
     /// Whether an acknowledged hosted `carry_on` aborted before dispatching `session/prompt`
     /// (`acp::take_carry_on_aborted`), so `Continuer` re-schedules a retry instead of staying done.
     carry_on_aborted: fn(&str) -> bool,
+    /// Exact interrupted turn identity for a hosted cut-off (`acp::cut_off_turn`), so two distinct
+    /// cuts sharing the same displayed `s.last_activity` are each dispatched once.
+    cut_turn: fn(&str) -> Option<i64>,
     /// Follow-up wake timer so retry deadlines fire even when no new board is published.
     wake: crate::automate::WakeTimer,
 }
@@ -267,6 +275,7 @@ impl Default for Continuer {
             ended: HashMap::new(),
             in_turn: crate::acp::in_turn,
             carry_on_aborted: crate::acp::take_carry_on_aborted,
+            cut_turn: crate::acp::cut_off_turn,
             wake: crate::automate::WakeTimer::default(),
         }
     }
@@ -297,16 +306,20 @@ impl Continuer {
         let mut next_wake: Option<i64> = None;
         let in_turn = self.in_turn;
         let carry_on_aborted = self.carry_on_aborted;
+        let cut_turn_of = self.cut_turn;
         for s in here {
             if s.archived || s.moved_to.is_some() || board.automation_blocked(&s.key) {
                 continue;
             }
             let Some((why, at, address)) = owed(s, &board.usage, now, cut_offs, self.ended.get(&s.key).copied()) else { continue };
+            let cut_turn = (why == Why::CutOff).then(|| cut_turn_of(&s.key)).flatten();
             let run = self.runs.entry(s.key.clone()).or_default();
-            if run.at != at {
+            let new_cut_turn = cut_turn.is_some() && run.cut_turn != cut_turn;
+            if run.at != at || new_cut_turn {
                 // A stop not seen before: stopped again straight after the last answer, or afresh.
-                run.again = if run.sent_at.is_some_and(|t| at - t <= AGAIN_MS) { run.again + 1 } else { 0 };
-                *run = Run { at, sending: run.sending, sent_at: run.sent_at, again: run.again, ..Run::default() };
+                let stop_at = cut_turn.unwrap_or(at);
+                run.again = if run.sent_at.is_some_and(|t| stop_at - t <= AGAIN_MS) { run.again + 1 } else { 0 };
+                *run = Run { at, cut_turn, sending: run.sending, sent_at: run.sent_at, again: run.again, ..Run::default() };
                 if run.again >= AGAIN_MAX {
                     run.done = true;
                     due.left.push((s.title.clone(), why));
@@ -331,7 +344,7 @@ impl Continuer {
                 continue;
             }
             run.sending = true;
-            due.jobs.push(Job { session: s.key.clone(), at, why, address });
+            due.jobs.push(Job { session: s.key.clone(), at, cut_turn, why, address });
         }
         self.wake.schedule(next_wake);
         due.jobs.sort_by(|a, b| a.session.cmp(&b.session));
@@ -355,7 +368,7 @@ impl Continuer {
     pub fn told(&mut self, job: &Job, went: Went, now: i64) -> bool {
         let Some(run) = self.runs.get_mut(&job.session) else { return false };
         run.sending = false;
-        if run.at != job.at {
+        if run.at != job.at || run.cut_turn != job.cut_turn {
             return false;
         }
         match went {
@@ -366,6 +379,8 @@ impl Continuer {
             }
             Went::Offline => {
                 run.retry.delay(now, OFFLINE_RETRY_MS);
+                let next_at = run.retry.next_at;
+                self.wake.schedule_at(next_at);
                 true
             }
             Went::Failed => {
@@ -373,6 +388,8 @@ impl Continuer {
                     run.done = true;
                     return false;
                 }
+                let next_at = run.retry.next_at;
+                self.wake.schedule_at(next_at);
                 true
             }
         }
@@ -490,7 +507,7 @@ mod tests {
         let mut c = Continuer::default();
         c.ended_with_server(vec![A.into()], NOW - 500);
         let due = c.due(&b, NOW, true);
-        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 1_000, why: Why::CutOff, address: None }]);
+        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 1_000, cut_turn: None, why: Why::CutOff, address: None }]);
         let mut off = Continuer::default();
         off.ended_with_server(vec![A.into()], NOW - 500);
         assert!(off.due(&b, NOW, false).jobs.is_empty(), "not with continue_after_restart off");
@@ -509,7 +526,7 @@ mod tests {
         let mut c = Continuer::default();
         let b = board(vec![lost(A, NOW - 60_000), Session { live: true, ..crate::fixtures::session(B) }]);
         let due = c.due(&b, NOW, true);
-        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 60_000, why: Why::Connection, address: Some("api.anthropic.com:443") }]);
+        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 60_000, cut_turn: None, why: Why::Connection, address: Some("api.anthropic.com:443") }]);
         assert!(c.due(&b, NOW, true).is_empty(), "under way");
         // Out of reach: nothing sent, tried again in half a minute.
         assert!(c.told(&due.jobs[0], Went::Offline, NOW));
@@ -569,7 +586,7 @@ mod tests {
         assert!(lifted(&b, lifts + 60_000).is_empty());
         assert_eq!(lifted(&b, lifts + LIFTED_GRACE_MS), [A]);
         let due = c.due(&b, lifts + LIFTED_GRACE_MS, true);
-        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 60_000, why: Why::Limit, address: None }]);
+        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 60_000, cut_turn: None, why: Why::Limit, address: None }]);
         assert!(!c.told(&due.jobs[0], Went::Sent, lifts + LIFTED_GRACE_MS));
         assert!(c.due(&b, lifts + 2 * LIFTED_GRACE_MS, true).is_empty(), "answered once");
         // One that went on by itself works, and its limit is behind it.
@@ -602,7 +619,7 @@ mod tests {
         assert!(c.due(&b, NOW, true).is_empty(), "another account's sign-in is no use to it");
         b.usage = vec![read(NOW - 30_000, true)];
         let due = c.due(&b, NOW, true);
-        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 60_000, why: Why::SignIn, address: None }]);
+        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 60_000, cut_turn: None, why: Why::SignIn, address: None }]);
         assert!(!c.told(&due.jobs[0], Went::Sent, NOW));
         assert!(c.due(&b, NOW + 60_000, true).is_empty(), "answered once");
         // Not with the setting off, nor one archived, one turned down long ago, or one that
@@ -644,7 +661,7 @@ mod tests {
         // It isn't running: the message picks it up again.
         let b = board(vec![cut(A, NOW - 5_000)]);
         let due = c.due(&b, NOW, true);
-        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 5_000, why: Why::CutOff, address: None }]);
+        assert_eq!(due.jobs, vec![Job { session: A.into(), at: NOW - 5_000, cut_turn: None, why: Why::CutOff, address: None }]);
         assert_eq!(due.jobs[0].why.message(), crate::start::CARRY_ON);
         assert!(!c.told(&due.jobs[0], Went::Sent, NOW));
         assert!(c.due(&b, NOW + 60_000, true).is_empty(), "answered once");
@@ -704,7 +721,7 @@ mod tests {
         assert!(open_where_it_stopped(&hosted));
         assert_eq!(lifted(&board(vec![hosted.clone()]), NOW), [A]);
         let due = c.due(&board(vec![hosted.clone()]), NOW, true);
-        assert_eq!(due.jobs, vec![Job { session: A.into(), at, why: Why::Limit, address: None }]);
+        assert_eq!(due.jobs, vec![Job { session: A.into(), at, cut_turn: None, why: Why::Limit, address: None }]);
         // Not one that stopped in a terminal and isn't running, nor one you archived, nor one that moved.
         let closed = Session { hosted: false, ..hosted.clone() };
         let archived = Session { archived: true, ..hosted.clone() };
@@ -793,5 +810,38 @@ mod tests {
         c.due(&board(vec![]), NOW + 5, true);
         assert!(!c.told(&due.jobs[0], Went::Sent, NOW + 6));
         assert!(c.runs.contains_key(B));
+    }
+
+    #[test]
+    fn offline_retry_arms_wake_without_board_change_including_after_timer_attempt() {
+        let mut c = Continuer::default();
+        let mut b = board(vec![lost(A, NOW)]);
+        b.rev = 1;
+
+        // First attempt marks the run sending, so `due` has nothing waiting to schedule a wake for yet.
+        let d1 = c.due(&b, NOW, true);
+        assert_eq!(keys(&d1), [A]);
+        assert_eq!(c.wake(), None);
+
+        // Worker records `Went::Offline` with no intervening board publication: wake must be armed.
+        assert!(c.told(&d1.jobs[0], Went::Offline, NOW + 100));
+        let w1 = c.wake().expect("offline result must arm wake timer");
+        assert_eq!(w1, NOW + 100 + OFFLINE_RETRY_MS);
+        assert_eq!(c.wake(), None, "duplicate take_wake must be suppressed");
+
+        // Timer fires on the same unchanged board (`rev = 1`): emits retry job and clears `next`
+        // while the job is sending.
+        let (d2, next1) = c.woke(w1, &b, w1, true);
+        assert_eq!(keys(&d2), [A]);
+        assert_eq!(next1, None);
+
+        // Timer-triggered attempt also gets `Went::Offline` with no board change: wake arms again.
+        assert!(c.told(&d2.jobs[0], Went::Offline, w1 + 50));
+        let w2 = c.wake().expect("offline result after timer attempt must re-arm wake timer");
+        assert_eq!(w2, w1 + 50 + OFFLINE_RETRY_MS);
+
+        // Second timer fires on the same unchanged board and dispatches again.
+        let (d3, _) = c.woke(w2, &b, w2, true);
+        assert_eq!(keys(&d3), [A]);
     }
 }

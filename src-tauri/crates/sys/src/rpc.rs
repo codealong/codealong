@@ -588,6 +588,18 @@ impl Link {
         lock(&self.waiting).is_none()
     }
 
+    /// Whether the child's stdin pipe has been closed or discarded (e.g. after `BrokenPipe` or a
+    /// partial write timeout), making this transport unusable for new requests even if stdout has
+    /// not reached EOF yet.
+    pub fn is_stdin_closed(&self) -> bool {
+        lock(&self.stdin.state).closed
+    }
+
+    /// Whether this transport can accept new requests: both stdout and stdin are still open.
+    pub fn is_writable(&self) -> bool {
+        !self.is_closed() && !self.is_stdin_closed()
+    }
+
     /// Writes one line as it is.
     pub fn send(&self, line: &Value) -> io::Result<()> {
         self.write(line, Some(Instant::now() + WRITE_TIMEOUT))
@@ -619,7 +631,7 @@ impl Link {
                 Err((if late() { io::Error::new(io::ErrorKind::TimedOut, "it isn't reading its input") } else { closed() }, true))
             }
             Err((e, wrote_any)) => {
-                if wrote_any {
+                if wrote_any || e.kind() == io::ErrorKind::BrokenPipe {
                     guard.discard();
                 }
                 Err((e, wrote_any))

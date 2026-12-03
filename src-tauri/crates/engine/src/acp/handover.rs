@@ -208,7 +208,7 @@ pub fn hand_over() -> Vec<Handed> {
 pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
     let candidates: Vec<(String, Arc<Agent>)> = {
         let st = state();
-        st.agents.iter().filter(|(name, ag)| pick(name) && !ag.client.is_closed()).map(|(name, ag)| (name.clone(), ag.clone())).collect()
+        st.agents.iter().filter(|(name, ag)| pick(name) && ag.client.is_writable()).map(|(name, ag)| (name.clone(), ag.clone())).collect()
     };
     if candidates.is_empty() {
         return Vec::new();
@@ -217,7 +217,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
     while Instant::now() < until {
         let busy = {
             let st = state();
-            candidates.iter().any(|(name, ag)| !ag.client.is_closed() && has_control_in_flight(&st, name, ag))
+            candidates.iter().any(|(name, ag)| ag.client.is_writable() && has_control_in_flight(&st, name, ag))
         };
         if !busy {
             break;
@@ -228,7 +228,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
     for (account, ag) in candidates {
         let ready = {
             let st = state();
-            !ag.client.is_closed() && !has_control_in_flight(&st, &account, &ag)
+            ag.client.is_writable() && !has_control_in_flight(&st, &account, &ag)
         };
         if !ready {
             eprintln!("ACP adapter for {account} had a control RPC in flight; skipping hand-over.");
@@ -469,7 +469,7 @@ fn check_retire_locked(st: &mut State, account: &str) -> RetireCheck {
     if ag.client.is_closed() || account_busy(st, account, ag) {
         return RetireCheck::None;
     }
-    if ag.caps_stale() {
+    if ag.client.is_stdin_closed() || ag.caps_stale() {
         return detach_retired_locked(st, account).map_or(RetireCheck::None, RetireCheck::Retired);
     }
     if !ag.packages_stale() || packages_unavailable_in_test(st, account) {
@@ -495,9 +495,16 @@ fn commit_package_retire(account: &str, candidate: &Arc<Agent>) -> Option<Arc<Ag
 /// and close its harness subprocesses, then notifies the board.
 fn drop_retired(account: &str, retired: Option<Arc<Agent>>) -> bool {
     let Some(ag) = retired else { return false };
-    eprintln!("ACP adapter for {account} is now idle; retiring stale adapter so the next use starts the updated package.");
+    let broken_stdin = ag.client.is_stdin_closed();
+    if broken_stdin {
+        eprintln!("ACP adapter for {account} closed its input pipe; detaching so the next use starts a replacement.");
+    } else {
+        eprintln!("ACP adapter for {account} is now idle; retiring stale adapter so the next use starts the updated package.");
+    }
     let _ = std::thread::Builder::new().name("acp-retire".into()).spawn(move || {
-        ag.client.end_gracefully(RETIRE_GRACE);
+        if !broken_stdin {
+            ag.client.end_gracefully(RETIRE_GRACE);
+        }
         drop(ag);
     });
     notify(Change::Board);
@@ -566,6 +573,79 @@ fn has_active_work(h: &Handed) -> bool {
     })
 }
 
+/// Restores pending `unflushed_pause` and `returned` prompts for sessions whose handed adapter is
+/// retired or could not be re-attached, so an outdated active marker still on disk in `hosted.json`
+/// cannot revive a turn the user already stopped. Attempts a checked flush immediately and retains
+/// `unflushed_pause` if `hosted.json` is still unwritable.
+fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>) -> bool {
+    let mut pending: Vec<(String, Option<(i64, i64)>, bool)> = Vec::new();
+    {
+        let mut st = state();
+        for s in sessions {
+            if s.unflushed_pause.is_none() && s.returned.is_empty() {
+                continue;
+            }
+            let pause = s.unflushed_pause;
+            let key = s.key.clone();
+            let not_cut_off = s.not_cut_off.or_else(|| pause.map(|(_, at)| at));
+            let note_seq = s.note_seq.max(s.since).max(pause.map_or(0, |(id, _)| id));
+            let cut_off = if pause.is_some() { None } else { s.cut_off };
+            let remembered = s.remembered;
+            st.sessions.insert(
+                s.key,
+                Hosted {
+                    account: account.to_string(),
+                    id: s.id,
+                    cwd: s.cwd,
+                    loaded: false,
+                    held: false,
+                    deleting: false,
+                    close_after_turn: false,
+                    running: false,
+                    turn: None,
+                    prompt_id: None,
+                    since: s.since,
+                    note_seq,
+                    returned: s.returned,
+                    error: s.error,
+                    options: s.options,
+                    no_model: s.no_model,
+                    remembered,
+                    #[cfg(test)]
+                    remembered_file: s.remembered_file,
+                    cut_off,
+                    not_cut_off,
+                    unflushed_pause: pause,
+                    ..Default::default()
+                },
+            );
+            pending.push((key, pause, remembered));
+        }
+    }
+    if pending.is_empty() {
+        return false;
+    }
+    let sync = super::remember::lock_turn_sync();
+    for (key, pause, remembered) in pending {
+        if !remembered {
+            continue;
+        }
+        if let Some((cancel_id, at)) = pause {
+            if super::remember::try_note_queue_and_turn_locked(&sync, &key, Some((cancel_id, TurnMark::Paused(at)))).is_ok() {
+                super::set(&key, |h| {
+                    if h.unflushed_pause == Some((cancel_id, at)) {
+                        h.unflushed_pause = None;
+                    }
+                });
+            }
+        } else {
+            super::remember::note_queue_locked(&sync, &key);
+        }
+    }
+    drop(sync);
+    true
+}
+
 /// Takes over ACP adapter processes and their sessions handed across an `exec` (`serve.rs`).
 /// Must run before the engine's first board scan so handed-over active turns clear the `cut_off`
 /// mark `load_remembered` reads from `hosted.json`. Returns how many adapters were taken over.
@@ -575,9 +655,11 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
     let any_pkg_stale = handed.iter().any(|h| h.packages.as_deref().is_some_and(|was| was != expected_packages));
     let global_pkgs_ready = !any_pkg_stale || super::install::packages_ready();
     let mut taken = 0;
+    let mut restored_unreused = false;
     for mut h in handed {
         if h.stdin_fd < 0 || h.stdout_fd < 0 {
             h.close_fds();
+            restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions));
             let pid = h.pid;
             std::thread::spawn(move || crate::os::pty::reap(pid));
             continue;
@@ -595,6 +677,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             if can_restart && !has_active_work(&h) {
                 eprintln!("ACP adapter for {} {reason} and is idle; letting it restart.", h.account);
                 h.close_fds();
+                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions));
                 let pid = h.pid;
                 std::thread::spawn(move || crate::os::pty::reap(pid));
                 continue;
@@ -632,6 +715,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             Ok(pair) => pair,
             Err(e) => {
                 eprintln!("Couldn't take ACP adapter for {} over: {e}", h.account);
+                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions));
                 let pid = h.pid;
                 std::thread::spawn(move || crate::os::pty::reap(pid));
                 continue;
@@ -644,6 +728,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         let mut to_flush = Vec::new();
         let mut to_sync_turn = Vec::new();
         let mut to_pause_turn = Vec::new();
+        let mut to_flush_pause = Vec::new();
         let mut to_note_queue = Vec::new();
         {
             let mut st = state();
@@ -768,6 +853,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 } else {
                     let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !priority_next.is_empty() || !handed_queue.is_empty();
                     let persist_queue = !priority_next.is_empty() || !handed_queue.is_empty() || !s.returned.is_empty();
+                    let pause = s.unflushed_pause;
+                    let remembered = s.remembered;
                     let key = s.key.clone();
                     st.sessions.insert(
                         s.key,
@@ -784,7 +871,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             turn: None,
                             prompt_id: None,
                             since: s.since,
-                            note_seq: s.note_seq.max(s.since),
+                            note_seq: s.note_seq.max(s.since).max(pause.map_or(0, |(id, _)| id)),
                             permissions: s.permissions,
                             queue: handed_queue,
                             priority_next,
@@ -797,16 +884,20 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             error: s.error,
                             options: s.options,
                             no_model: s.no_model,
-                            remembered: s.remembered,
+                            remembered,
                             #[cfg(test)]
                             remembered_file: s.remembered_file,
-                            cut_off: s.cut_off,
-                            not_cut_off: s.not_cut_off,
-                            unflushed_pause: s.unflushed_pause,
+                            cut_off: if pause.is_some() { None } else { s.cut_off },
+                            not_cut_off: s.not_cut_off.or_else(|| pause.map(|(_, at)| at)),
+                            unflushed_pause: pause,
                             ..Default::default()
                         },
                     );
-                    if persist_queue {
+                    if let Some((cancel_id, at)) = pause {
+                        if remembered {
+                            to_flush_pause.push((key.clone(), cancel_id, at));
+                        }
+                    } else if persist_queue {
                         to_note_queue.push(key.clone());
                     }
                     if has_queued {
@@ -829,6 +920,18 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         for (key, began, at) in to_pause_turn {
             note_turn(&key, began, TurnMark::Paused(at));
         }
+        if !to_flush_pause.is_empty() {
+            let sync = super::remember::lock_turn_sync();
+            for (key, cancel_id, at) in to_flush_pause {
+                if super::remember::try_note_queue_and_turn_locked(&sync, &key, Some((cancel_id, TurnMark::Paused(at)))).is_ok() {
+                    super::set(&key, |h| {
+                        if h.unflushed_pause == Some((cancel_id, at)) {
+                            h.unflushed_pause = None;
+                        }
+                    });
+                }
+            }
+        }
         for key in to_note_queue {
             note_queue(&key);
         }
@@ -840,7 +943,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         }
         taken += 1;
     }
-    if taken > 0 {
+    if taken > 0 || restored_unreused {
         notify(Change::Board);
     }
     taken
@@ -2110,10 +2213,57 @@ done
 
     #[test]
     fn handing_over_preserves_unflushed_pause_for_retry_after_repair() {
+        // Platform-independent JSON round-trip of `HandedSession::unflushed_pause` + `returned`.
+        let serialized = serde_json::to_vec(&HandedSession {
+            key: "antigravity:a:s-json".into(),
+            id: "s-json".into(),
+            cwd: "/w".into(),
+            loaded: false,
+            held: false,
+            running: false,
+            autonomous_busy: false,
+            prompt_id: None,
+            since: 2500,
+            note_seq: 2501,
+            permissions: Vec::new(),
+            queue: Vec::new(),
+            queued_items: Vec::new(),
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: vec![QueuedMessage { id: "q-1".into(), text: "Saved draft".into(), at: 2000 }],
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: None,
+            cut_off: None,
+            not_cut_off: Some(2500),
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: Some((2501, 2500)),
+        })
+        .unwrap();
+        let decoded: HandedSession = serde_json::from_slice(&serialized).unwrap();
+        assert_eq!(decoded.unflushed_pause, Some((2501, 2500)));
+        assert_eq!(decoded.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Saved draft"]);
+
+        // Live descriptor handover is Unix-only (`os::procs::dup_pipe` returns None on Windows).
+        if crate::os::is_windows() {
+            return;
+        }
         let dir = crate::store::test_dir("acp-handover-unflushed-pause");
         let script = r#"while IFS= read -r line; do case "$line" in *'"method":"test/exit"'*) exit 0;; esac; done"#;
+
+        // Case 1: Reused adapter with still-corrupt `hosted.json` keeps `unflushed_pause` until repair.
         let account = "test-acp-handover-unflushed-pause";
         let key = format!("antigravity:{account}:s-pause");
+        let hosted_path = dir.join("hosted-reused.json");
+        std::fs::write(&hosted_path, "{corrupt json").unwrap();
         let ag = fake_adapter(account, script);
         let pid = ag.client.pid();
         state().sessions.insert(
@@ -2124,8 +2274,11 @@ done
                 cwd: "/w".into(),
                 loaded: true,
                 held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
                 not_cut_off: Some(2500),
                 unflushed_pause: Some((2501, 2500)),
+                returned: vec![QueuedMessage { id: "q-reused".into(), text: "Reused draft".into(), at: 2000 }],
                 ..Default::default()
             },
         );
@@ -2136,6 +2289,8 @@ done
 
         assert_eq!(take_over(handed), 1);
         assert_eq!(state().sessions[&key].unflushed_pause, Some((2501, 2500)));
+        assert_eq!(state().sessions[&key].cut_off, None);
+        assert_eq!(state().sessions[&key].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Reused draft"]);
 
         state().sessions.remove(&key);
         if let Some(ag) = state().agents.remove(account) {
@@ -2143,6 +2298,112 @@ done
             drop(ag);
         }
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+
+        // Case 2: Stale adapter retired on takeover (`told` differs) while old active marker `turn: Some(1000)`
+        // is still on disk and pre-loaded into `state().sessions`. Takeover must NOT revive the stopped turn:
+        // (a) with corrupt disk, memory still clears `cut_off` and preserves `unflushed_pause` + `returned`;
+        // (b) once disk holds the old active marker again and is writable, retrying Stop flushes `paused_turn` + `returned`.
+        let account2 = "test-acp-handover-stale-unflushed-pause";
+        let key2 = format!("antigravity:{account2}:s-stale-pause");
+        let hosted_path2 = dir.join("hosted-stale.json");
+        let mut old_rec = super::super::Remembered::new(Harness::Antigravity, account2.into(), "s-stale-pause".into(), "/w".into());
+        old_rec.turn = Some(1000);
+        super::super::remember_in(&hosted_path2, old_rec.clone()).unwrap();
+        let ag2 = fake_adapter(account2, script);
+        let pid2 = ag2.client.pid();
+        state().sessions.insert(
+            key2.clone(),
+            Hosted {
+                account: account2.into(),
+                id: "s-stale-pause".into(),
+                cwd: "/w".into(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path2.clone()),
+                not_cut_off: Some(2500),
+                unflushed_pause: Some((2501, 2500)),
+                returned: vec![QueuedMessage { id: "q-stale".into(), text: "Stale draft".into(), at: 2000 }],
+                ..Default::default()
+            },
+        );
+        let mut handed2 = hand_over_matching(|a| a == account2);
+        assert_eq!(handed2.len(), 1);
+        handed2[0].told = Some(json!({ "old_build": true }));
+        drop(ag2);
+        // Simulate new server startup having loaded the old active marker from `hosted.json` before `take_over`,
+        // while `hosted.json` is still unwritable/corrupt during `take_over`.
+        let mut preloaded = super::super::remember::load_remembered_in(&hosted_path2, 2600).remove(0).into_hosted(2600);
+        preloaded.remembered_file = Some(hosted_path2.clone());
+        assert_eq!(preloaded.cut_off, Some(1000));
+        state().sessions.insert(key2.clone(), preloaded);
+        std::fs::write(&hosted_path2, "{corrupt json").unwrap();
+
+        assert_eq!(take_over(handed2), 0, "stale idle adapter must be retired");
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid2)));
+        {
+            let st = state();
+            let h = &st.sessions[&key2];
+            assert!(!h.loaded && !h.held);
+            assert_eq!(h.cut_off, None, "retired stale adapter must not leave old active cut_off");
+            assert_eq!(h.not_cut_off, Some(2500));
+            assert_eq!(h.unflushed_pause, Some((2501, 2500)));
+            assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Stale draft"]);
+        }
+        // Repair disk with the old active marker still on it, then retry Stop: clears `turn` and writes pause + returned.
+        let _ = std::fs::remove_file(&hosted_path2);
+        super::super::remember_in(&hosted_path2, old_rec).unwrap();
+        super::super::cancel(&key2).unwrap();
+        let disk = super::super::remember::load_remembered_in(&hosted_path2, 2700);
+        assert_eq!(disk[0].turn, None);
+        assert_eq!(disk[0].paused_turn, Some(2501));
+        assert_eq!(disk[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Stale draft"]);
+
+        // Case 3: Stale adapter retired on takeover when disk IS writable with old active marker `turn: Some(1000)`
+        // flushes the pause immediately so a cold reload cannot revive the stopped turn either.
+        let account3 = "test-acp-handover-stale-flush-now";
+        let key3 = format!("antigravity:{account3}:s-stale-flush");
+        let hosted_path3 = dir.join("hosted-stale-flush.json");
+        let mut old_rec3 = super::super::Remembered::new(Harness::Antigravity, account3.into(), "s-stale-flush".into(), "/w".into());
+        old_rec3.turn = Some(1000);
+        super::super::remember_in(&hosted_path3, old_rec3).unwrap();
+        let ag3 = fake_adapter(account3, script);
+        let pid3 = ag3.client.pid();
+        state().sessions.insert(
+            key3.clone(),
+            Hosted {
+                account: account3.into(),
+                id: "s-stale-flush".into(),
+                cwd: "/w".into(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path3.clone()),
+                not_cut_off: Some(2500),
+                unflushed_pause: Some((2501, 2500)),
+                returned: vec![QueuedMessage { id: "q-flush".into(), text: "Flush draft".into(), at: 2000 }],
+                ..Default::default()
+            },
+        );
+        let mut handed3 = hand_over_matching(|a| a == account3);
+        assert_eq!(handed3.len(), 1);
+        handed3[0].told = Some(json!({ "old_build": true }));
+        drop(ag3);
+        let mut preloaded3 = super::super::remember::load_remembered_in(&hosted_path3, 2600).remove(0).into_hosted(2600);
+        preloaded3.remembered_file = Some(hosted_path3.clone());
+        state().sessions.insert(key3.clone(), preloaded3);
+
+        assert_eq!(take_over(handed3), 0);
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid3)));
+        assert_eq!(state().sessions[&key3].cut_off, None);
+        assert_eq!(state().sessions[&key3].unflushed_pause, None);
+        let disk3 = super::super::remember::load_remembered_in(&hosted_path3, 2700);
+        assert_eq!(disk3[0].turn, None);
+        assert_eq!(disk3[0].paused_turn, Some(2501));
+        assert_eq!(disk3[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Flush draft"]);
+
+        state().sessions.remove(&key2);
+        state().sessions.remove(&key3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

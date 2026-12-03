@@ -89,6 +89,11 @@ impl WakeTimer {
         self.look_again = at;
     }
 
+    /// Ensures a follow-up look is scheduled no later than `at`, preserving any earlier deadline.
+    pub fn schedule_at(&mut self, at: i64) {
+        self.look_again = Some(self.look_again.map_or(at, |w| w.min(at)));
+    }
+
     /// Returns a timestamp to wake at if one is needed and no wake is already scheduled for that
     /// time or earlier.
     pub fn take_wake(&mut self) -> Option<i64> {

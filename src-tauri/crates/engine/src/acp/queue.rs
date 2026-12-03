@@ -649,19 +649,19 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
 }
 
 /// Handles a proven zero-byte `session/prompt` write failure (`wrote_any == false`) for a
-/// `carry_on` recovery turn: restores the active cut marker in memory and on disk, clears the
-/// claim, signals `carry_on_aborted` for reconnect retry, returns waiting user prompts, and runs
-/// any deferred `close_after_turn`. Returns `true` if handled (so `run_turn_loop` exits without
-/// clearing the cut via `TurnMark::Done`), or `false` for non-recovery turns.
+/// `carry_on` recovery turn: restores the original cut identity (`orig_cut`, never advancing to
+/// `began`) in memory and on disk, clears the claim, signals `carry_on_aborted` for reconnect
+/// retry, returns waiting user prompts, and runs any deferred `close_after_turn`. Returns `true`
+/// if handled (so `run_turn_loop` exits without clearing the cut via `TurnMark::Done`), or
+/// `false` for non-recovery turns.
 pub(super) fn resolve_starting_failed_zero_byte_recovery(key: &str, turn: &Claim, began: Option<i64>, err: &anyhow::Error) -> bool {
     let sync = lock_turn_sync();
     let handled = {
         let mut st = state();
         if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn)) && h.recovering_cut.is_some()) {
             let orig_cut = h.recovering_cut.take().unwrap();
-            let active_cut = began.unwrap_or(orig_cut);
             let account = h.account.clone();
-            h.cut_off = Some(active_cut);
+            h.cut_off = Some(orig_cut);
             h.cut_off_shown = None;
             h.claimed_cut = None;
             h.claimed_cut_turn = None;
@@ -671,15 +671,16 @@ pub(super) fn resolve_starting_failed_zero_byte_recovery(key: &str, turn: &Claim
             (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, now_ms());
             let should_close = std::mem::take(&mut h.close_after_turn);
             let close = if should_close { release::claim_close(&mut st, key) } else { None };
-            Some((active_cut, close, account))
+            Some((orig_cut, close, account))
         } else {
             None
         }
     };
-    let Some((active_cut, deferred_close, account)) = handled else {
+    let Some((orig_cut, deferred_close, account)) = handled else {
         return false;
     };
-    super::remember::note_queue_and_turn_locked(&sync, key, Some((active_cut, TurnMark::Active)));
+    let expected = began.unwrap_or(orig_cut);
+    super::remember::note_queue_and_turn_locked(&sync, key, Some((expected, TurnMark::RestoreActive { expected, restore: orig_cut })));
     drop(sync);
     notify(Change::Board);
     if let Some((ag, id)) = deferred_close {

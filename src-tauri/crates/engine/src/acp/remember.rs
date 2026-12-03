@@ -127,10 +127,12 @@ fn queue_seq(id: &str) -> u64 {
     id.rsplit('-').next().and_then(|s| s.parse().ok()).unwrap_or(u64::MAX)
 }
 
-/// How a hosted turn stands in `hosted.json`: actively working, paused/cancelled at `at`, or finished.
+/// How a hosted turn stands in `hosted.json`: actively working, restoring an earlier cut after a
+/// proven zero-byte recovery write, paused/cancelled at `at`, or finished.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TurnMark {
     Active,
+    RestoreActive { expected: i64, restore: i64 },
     Paused(i64),
     Done,
 }
@@ -264,6 +266,8 @@ fn apply_turn_mark(r: &mut Remembered, began: i64, mark: TurnMark) -> bool {
     let (to_turn, to_paused, to_at) = match mark {
         TurnMark::Active if latest.is_some_and(|t| t > began) => (r.turn, r.paused_turn, r.paused_at),
         TurnMark::Active => (Some(began), None, None),
+        TurnMark::RestoreActive { expected, .. } if latest.is_some_and(|t| t > expected) => (r.turn, r.paused_turn, r.paused_at),
+        TurnMark::RestoreActive { restore, .. } => (Some(restore), None, None),
         TurnMark::Paused(_) if latest.is_some_and(|t| t > began) => (r.turn.filter(|&t| t != began), r.paused_turn, r.paused_at),
         TurnMark::Paused(at) => (None, Some(began), if r.turn.is_none() { r.paused_at.max(Some(at)) } else { Some(at) }),
         TurnMark::Done => {
