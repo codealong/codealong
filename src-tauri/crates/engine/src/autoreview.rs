@@ -131,7 +131,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{support_dir, AccountCfg, Config, ReviewPost, ReviewStart, ReviewSubmit, ReviewsCfg};
 use crate::engine::Handle;
 use crate::github::{LineComment, PendingReview, Verdict};
-use crate::model::{AutoReview, Board, Harness, Lane, LastReviewState, PartState, PrItem, PrState, ReviewPart, ReviewStage, Session, Status, TurnKind};
+use crate::model::{AutoReview, Board, Harness, Lane, LastReviewState, Notice, PartState, PrItem, PrState, ReviewPart, ReviewStage, Session, Status, TurnKind};
 use crate::prlinks::pr_key;
 use crate::shared::{self, Machine, Machines};
 use codealong_peer::feed::Rank;
@@ -224,10 +224,80 @@ const MADE_WAY: &str = "New commits came in before it was done, so it's left for
 /// Why a review of a PR of yours isn't handed back: it found nothing that needs fixing (`clean`).
 const NOTHING_TO_RAISE: &str = "It found nothing to raise, so it isn't sent.";
 
+/// Why a round ended when automatic reviews were turned off mid-flight: benign, not a reviewer
+/// failure (`failure_streak_notices`).
+const TURNED_OFF: &str = "Automatic reviews were turned off before it was done.";
+/// How many consecutive recent failures with the same reason on one harness surface as a board
+/// notice (`failure_streak_notices`).
+const STREAK_MIN: usize = 3;
+/// How recent the newest failure in a streak must be to surface as a notice.
+const STREAK_WINDOW_MS: i64 = DAY_MS;
+
 /// The round ended for the commits that came in meanwhile (`MADE_WAY`): the next round, of the
 /// commits since, goes to the session kept for it (`Tracked::sessions`).
 fn made_way(r: &Round) -> bool {
     r.stage == ReviewStage::Failed && r.note.as_deref() == Some(MADE_WAY)
+}
+
+/// The harness that ran `p`, from its session key, pending start account, or reviewer name.
+fn part_harness(p: &Part, accounts: &[AccountCfg]) -> Option<Harness> {
+    if let Some(h) = p.session.as_deref().and_then(|k| k.split(':').next()).and_then(crate::harness::named) {
+        return Some(h.harness());
+    }
+    let account = p.pending.as_ref().map(|q| q.account.as_str()).or_else(|| p.who.split_whitespace().next())?;
+    accounts.iter().find(|a| a.name == account).and_then(crate::harness::of).map(|h| h.harness())
+}
+
+/// Why a completed part failed, excluding rounds ended for new commits, another machine's review,
+/// or automatic reviews being turned off.
+fn part_failure_reason<'a>(r: &'a Round, p: &'a Part) -> Option<&'a str> {
+    if p.state != PartState::Failed || gave_way(r) || made_way(r) || r.note.as_deref() == Some(TURNED_OFF) {
+        return None;
+    }
+    p.note
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| (r.stage == ReviewStage::Failed).then(|| r.note.as_deref().map(str::trim).filter(|s| !s.is_empty())).flatten())
+}
+
+/// A notice for each harness whose recent automatic reviews on this machine keep failing the same
+/// way (`STREAK_MIN` or more consecutive failures ending within `STREAK_WINDOW_MS`). Clears as
+/// soon as a review on that harness succeeds or is skipped, or once the streak ages out.
+pub fn failure_streak_notices(store: &Store, accounts: &[AccountCfg], now: i64) -> Vec<Notice> {
+    let mut by_harness: HashMap<Harness, Vec<(i64, Option<&str>)>> = HashMap::new();
+    for t in store.prs.values() {
+        for r in &t.rounds {
+            if r.from.is_some() || r.stage == ReviewStage::Reviewing || gave_way(r) || made_way(r) || r.note.as_deref() == Some(TURNED_OFF) {
+                continue;
+            }
+            let at = r.ended_at.unwrap_or(r.at);
+            for p in &r.parts {
+                let Some(h) = part_harness(p, accounts) else { continue };
+                by_harness.entry(h).or_default().push((at, part_failure_reason(r, p)));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for adapter in crate::harness::all() {
+        let h = adapter.harness();
+        let Some(rounds) = by_harness.get_mut(&h) else { continue };
+        rounds.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let Some(&(latest_at, Some(why))) = rounds.first() else { continue };
+        if now - latest_at > STREAK_WINDOW_MS {
+            continue;
+        }
+        let count = rounds.iter().take_while(|(_, reason)| *reason == Some(why)).count();
+        if count >= STREAK_MIN {
+            out.push(Notice {
+                key: format!("review-streak:{}", h.config()),
+                title: format!("{} reviews keep failing", h.word()),
+                text: format!("The last {count} automatic reviews on {} failed the same way: {why}", h.word()),
+                ..Default::default()
+            });
+        }
+    }
+    out
 }
 /// How long after your review of a PR was asked for a machine ahead of this one in line that
 /// doesn't list the PR yet is waited for, to review it (`reviewer_of`): each machine reads GitHub
@@ -1405,7 +1475,7 @@ impl Reviewer {
             // read.
             let ended_off = !(on || r.by_hand) && pr.is_some_and(|p| !p.state.is_open());
             if !self.busy.contains(key) && (ended_off || ((pr.is_none() || !(on || r.by_hand)) && r.stuck(board, now))) {
-                let why = if ended_off { "Automatic reviews were turned off before it was done." } else { STUCK };
+                let why = if ended_off { TURNED_OFF } else { STUCK };
                 for p in r.parts.iter_mut().filter(|p| p.reviewing()) {
                     fail(p, why);
                 }
@@ -1576,7 +1646,7 @@ impl Reviewer {
         if let Some(x) = last {
             // What was started for them is closed as it would be had `due` ended it.
             self.ended.extend(reviewing_in(key, x));
-            end(x, ReviewStage::Failed, Some("Automatic reviews were turned off before it was done.".into()), now);
+            end(x, ReviewStage::Failed, Some(TURNED_OFF.into()), now);
         }
         Ok(())
     }
@@ -5160,5 +5230,94 @@ mod tests {
         let upper_main = crate::board::LaneSeed { repo_slug: Some("O/R".into()), ..main };
         let b2 = compose_board(&[upper_main], vec![pending_s], &pending_store);
         assert_eq!(found(&b2, &p, &pr(7, HEAD), &HashSet::new()).as_deref(), Some("codex:codex:late-match"));
+    }
+
+    #[test]
+    fn repeated_same_failure_on_one_harness_surfaces_a_notice() {
+        let round = |stage: ReviewStage, session: Option<&str>, pending: Option<Pending>, who: &str, note: Option<&str>, at: i64| Round {
+            head: HEAD.into(),
+            stage,
+            at,
+            ended_at: Some(at + 600_000),
+            comment: None,
+            note: note.map(str::to_string),
+            parts: vec![Part {
+                state: if stage == ReviewStage::Failed { PartState::Failed } else { PartState::Done },
+                note: (stage == ReviewStage::Failed).then(|| note.map(str::to_string)).flatten(),
+                ..Part::asked(who, session.map(str::to_string), pending, at)
+            }],
+            sent: None,
+            submitted: None,
+            by_hand: false,
+            from: None,
+        };
+        let mut store = Store::default();
+        let accounts = vec![AccountCfg { name: "kestrel".into(), harness: "codex".into(), home: "/Users/me/.codex".into(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None }];
+        // Two failures aren't a streak yet.
+        store.prs.insert("o/r#1".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:a"), None, "reviewers", Some("Its session is gone."), NOW - 3_600_000)] });
+        store.prs.insert("o/r#2".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:b"), None, "reviewers", Some("Its session is gone."), NOW - 2_400_000)] });
+        // Another harness succeeding and a benign MADE_WAY round neither break nor trigger a streak.
+        store.prs.insert("o/r#3".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("codex:kestrel:c"), None, "reviewers", None, NOW - 1_800_000)] });
+        store.prs.insert("o/r#4".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:d"), None, "reviewers", Some(MADE_WAY), NOW - 1_200_000)] });
+        assert!(failure_streak_notices(&store, &accounts, NOW).is_empty());
+
+        // A third failure with the same reason triggers a notice for Cursor alone.
+        store.prs.insert("o/r#5".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, Some("cursor:cursor:e"), None, "reviewers", Some("Its session is gone."), NOW - 600_000)] });
+        // Another machine's imported failure isn't counted here.
+        let mut remote = round(ReviewStage::Failed, Some("cursor:cursor:r"), None, "reviewers", Some("Its session is gone."), NOW - 500_000);
+        remote.from = Some("Studio".into());
+        store.prs.insert("o/r#6".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![remote] });
+
+        let said = failure_streak_notices(&store, &accounts, NOW);
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].key, "review-streak:cursor");
+        assert_eq!(said[0].title, "Cursor reviews keep failing");
+        assert_eq!(said[0].text, "The last 3 automatic reviews on Cursor failed the same way: Its session is gone.");
+
+        // Past the 24-hour window the stale streak clears.
+        assert!(failure_streak_notices(&store, &accounts, NOW + STREAK_WINDOW_MS + 1).is_empty());
+
+        // A succeeding review on Cursor clears the streak immediately.
+        store.prs.insert("o/r#7".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("cursor:cursor:ok"), None, "reviewers", None, NOW - 100_000)] });
+        assert!(failure_streak_notices(&store, &accounts, NOW).is_empty());
+
+        // A pending-only failure streak is attributed through `accounts`.
+        for (i, n) in [10, 11, 12].into_iter().enumerate() {
+            let p = Pending { lane: "/Users/me/projects/northwind".into(), account: "kestrel".into(), at: NOW - (3 - i as i64) * 60_000 };
+            store.prs.insert(format!("o/r#{n}"), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Failed, None, Some(p), "reviewers", Some(NEVER_SHOWED), NOW - (3 - i as i64) * 60_000)] });
+        }
+        let codex = failure_streak_notices(&store, &accounts, NOW);
+        assert_eq!(codex.len(), 1);
+        assert_eq!(codex[0].key, "review-streak:codex");
+        assert_eq!(codex[0].title, "Codex reviews keep failing");
+
+        // Multi-part rounds attribute each part to its own harness: Claude succeeding alongside
+        // Cursor failing doesn't blame Claude and still counts Cursor's failure.
+        let mut multi = Store::default();
+        for i in 0..3 {
+            let at = NOW - (3 - i as i64) * 60_000;
+            multi.prs.insert(format!("o/r#{}", 20 + i), Tracked {
+                sessions: BTreeMap::new(),
+                rounds: vec![Round {
+                    head: HEAD.into(),
+                    stage: ReviewStage::Kept,
+                    at,
+                    ended_at: Some(at + 60_000),
+                    comment: None,
+                    note: None,
+                    parts: vec![
+                        Part { state: PartState::Done, ..Part::asked("claude", Some(format!("claude:claude:ok{i}")), None, at) },
+                        Part { state: PartState::Failed, note: Some("Its session is gone.".into()), ..Part::asked("cursor", Some(format!("cursor:cursor:bad{i}")), None, at) },
+                    ],
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                }],
+            });
+        }
+        let multi_said = failure_streak_notices(&multi, &accounts, NOW);
+        assert_eq!(multi_said.len(), 1);
+        assert_eq!(multi_said[0].key, "review-streak:cursor");
     }
 }
