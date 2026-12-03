@@ -923,8 +923,8 @@ fn deliver(engine: Option<&crate::engine::Handle>, board: &Board, cfg: &Config, 
         // if there is one. A question it waits on is answered from its panel.
         let expanded = attachments::expand(&msg.text, Style::Path);
         if msg.now {
-            if let Some(said) = crate::acp::steer_now(session_key, &expanded)? {
-                return Ok(sent(said));
+            if let Some(sent_now) = crate::acp::steer_now(session_key, &expanded)? {
+                return Ok(sent_now);
             }
         }
         return crate::acp::send_as(&account, session_key, &expanded, Some(Path::new(&lane.path)), crate::acp::QueueAuthor::from_sender(sender));
