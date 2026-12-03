@@ -2551,10 +2551,14 @@ mod tests {
         let base = std::time::Instant::now();
         let clock = Arc::new(Mutex::new(base));
         let clock_poller = Arc::clone(&clock);
-        let (poll_tx, poll_rx) = mpsc::channel::<usize>();
+        let seen_clock = Arc::new(Mutex::new(base));
+        let seen_clock_now = Arc::clone(&seen_clock);
+        let seen_clock_wait = Arc::clone(&seen_clock);
+        let (poll_tx, poll_rx) = mpsc::channel::<(usize, usize, std::time::Instant)>();
         let (wake_tx, wake_rx) = crate::os::sock::waker().unwrap();
         let worker_wake = Arc::new(wake_tx.try_clone().unwrap());
         let in_flight = Arc::new(AtomicUsize::new(0));
+        let poller_in_flight = Arc::clone(&in_flight);
         let (accept_tx, accept_rx) = mpsc::sync_channel::<UnixStream>(16);
         let (return_tx, return_rx) = mpsc::channel::<Conn>();
         let (_wait_tx, wait_rx) = mpsc::channel::<WaitingBoardAsk>();
@@ -2592,62 +2596,101 @@ mod tests {
                 in_flight,
                 wake_rx,
                 IdleConfig { max_idle: 16, idle_timeout: Duration::from_secs(60), ..IdleConfig::default() },
-                move || *clock_poller.lock().unwrap(),
+                move || {
+                    let now = *clock_poller.lock().unwrap();
+                    *seen_clock_now.lock().unwrap() = now;
+                    now
+                },
                 move |wake, refs, timeout| {
-                    let _ = poll_tx.send(refs.len());
+                    let _ = poll_tx.send((
+                        refs.len(),
+                        poller_in_flight.load(std::sync::atomic::Ordering::Acquire),
+                        *seen_clock_wait.lock().unwrap(),
+                    ));
                     crate::os::sock::wait_readable(wake, refs, timeout)
                 },
             );
         });
 
-        let wait_poll = |want: usize| {
+        let drain_polls = || while poll_rx.try_recv().is_ok() {};
+        // Use an overall deadline (not a per-recv timeout) so repeated 1s poll ticks can never
+        // loop forever if a state transition fails to reach the expected count.
+        let wait_poll = |want_idle: usize, want_in_flight: Option<usize>, min_clock: std::time::Instant| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            let mut last = None;
             loop {
-                let n = poll_rx.recv_timeout(Duration::from_secs(5)).expect("poller entered wait");
-                if n == want {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                assert!(
+                    !left.is_zero(),
+                    "timed out waiting for poller (want idle={want_idle}, in_flight={want_in_flight:?}, last={last:?})"
+                );
+                let got = poll_rx.recv_timeout(left).unwrap_or_else(|_| {
+                    panic!("timed out waiting for poller (want idle={want_idle}, in_flight={want_in_flight:?}, last={last:?})")
+                });
+                last = Some(got);
+                if got.0 == want_idle && want_in_flight.is_none_or(|w| got.1 == w) && got.2 >= min_clock {
                     return;
                 }
             }
+        };
+        let advance_clock = |by: Duration| -> std::time::Instant {
+            let mut guard = clock.lock().unwrap();
+            *guard += by;
+            *guard
         };
 
         // 1. Partial read progress renews read inactivity past the initial 60s timeout.
         let (mut client_a, server_a) = UnixStream::pair().unwrap();
         client_a.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        drain_polls();
         accept_tx.send(server_a).unwrap();
         wake_tx.wake();
-        wait_poll(1);
+        wait_poll(1, Some(0), base);
 
-        *clock.lock().unwrap() += Duration::from_secs(50);
+        drain_polls();
+        let t50 = advance_clock(Duration::from_secs(50));
         client_a.write_all(b"part1-").unwrap();
         client_a.flush().unwrap();
-        wait_poll(1);
+        wake_tx.wake();
+        // Wait for one poll at `t50`, then wake once more so `part1-` is guaranteed to have been
+        // read and renewed `idle_for` before advancing to 90s total.
+        wait_poll(1, Some(0), t50);
+        wake_tx.wake();
+        wait_poll(1, Some(0), t50);
 
         // Advance another 40s (90s total since admission > 60s, but only 40s since partial read).
-        *clock.lock().unwrap() += Duration::from_secs(40);
+        let t90 = advance_clock(Duration::from_secs(40));
         client_a.write_all(b"part2\n").unwrap();
         client_a.flush().unwrap();
         assert_eq!(handled_rx.recv_timeout(Duration::from_secs(5)), Ok("part1-part2".to_string()));
         let mut line = String::new();
         BufReader::new(&client_a).read_line(&mut line).unwrap();
         assert!(line.contains("part1-part2"), "{line}");
+        drain_polls();
         drop(client_a);
         wake_tx.wake();
-        wait_poll(0);
+        wait_poll(0, Some(0), t90);
+        wake_tx.wake();
+        wait_poll(0, Some(0), t90);
 
         // 2. Time spent waiting for worker pool capacity does not expire an idle connection
         //    (nor discard a request already waiting in its socket).
         let (mut client_b, server_b) = UnixStream::pair().unwrap();
         client_b.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        drain_polls();
         accept_tx.send(server_b).unwrap();
         wake_tx.wake();
-        wait_poll(1);
+        wait_poll(1, Some(0), t90);
 
         // Spend 30s of normal idle time before pool saturation begins.
-        *clock.lock().unwrap() += Duration::from_secs(30);
+        drain_polls();
+        let t120 = advance_clock(Duration::from_secs(30));
         wake_tx.wake();
-        wait_poll(1);
+        wait_poll(1, Some(0), t120);
 
         // Saturate 1 worker + 1 queue slot + 1 pending overflow job so `idle_loop` stops reading.
         let mut blockers = Vec::new();
+        drain_polls();
         for _ in 0..3 {
             let (mut c, s) = UnixStream::pair().unwrap();
             c.write_all(b"block\n").unwrap();
@@ -2658,14 +2701,15 @@ mod tests {
         wake_tx.wake();
         blocked_rx.recv_timeout(Duration::from_secs(5)).expect("worker blocked");
         // Poller passes `&[]` to `wait_fn` once `pending.is_some()` backs up reads.
-        wait_poll(0);
+        wait_poll(0, None, t120);
 
         // Queue a request on `client_b` and advance virtual clock 120s (> 60s timeout) while backed up.
+        drain_polls();
         client_b.write_all(b"after-backpressure\n").unwrap();
         client_b.flush().unwrap();
-        *clock.lock().unwrap() += Duration::from_secs(120);
+        let t240 = advance_clock(Duration::from_secs(120));
         wake_tx.wake();
-        wait_poll(0);
+        wait_poll(0, None, t240);
 
         // Unblock the pool; `client_b` must still be alive and its waiting request must succeed.
         {
@@ -2681,21 +2725,26 @@ mod tests {
         let mut b_reply = String::new();
         BufReader::new(&client_b).read_line(&mut b_reply).unwrap();
         assert!(b_reply.contains("after-backpressure"), "{b_reply}");
+        drain_polls();
         drop(client_b);
         drop(blockers);
         wake_tx.wake();
-        wait_poll(0);
+        wait_poll(0, Some(0), t240);
+        wake_tx.wake();
+        wait_poll(0, Some(0), t240);
 
         // 3. A genuinely silent socket with available pool capacity still expires after 60s.
         let (mut client_c, server_c) = UnixStream::pair().unwrap();
         client_c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        drain_polls();
         accept_tx.send(server_c).unwrap();
         wake_tx.wake();
-        wait_poll(1);
+        wait_poll(1, Some(0), t240);
 
-        *clock.lock().unwrap() += Duration::from_secs(61);
+        drain_polls();
+        let t301 = advance_clock(Duration::from_secs(61));
         wake_tx.wake();
-        wait_poll(0);
+        wait_poll(0, Some(0), t301);
         assert_eq!(client_c.read(&mut [0u8; 1]).unwrap(), 0, "silent idle socket must close on timeout");
 
         drop(accept_tx);
