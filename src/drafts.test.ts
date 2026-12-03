@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { addSpoken, addToDraft, answersDraft, draftChange, pruneDrafts, putBack, readAnswers, readDraft, returnQueued, sideDraft, saidAfter, writeDraft, writtenAnswers, type DraftStorage } from './drafts';
 
 /** Local storage as the app's windows share it, in memory. */
@@ -164,6 +164,55 @@ describe('drafts', () => {
     // Returned id records are pruned with old drafts.
     pruneDrafts(store, Date.now() + 31 * DAY);
     expect(store.items.size).toBe(0);
+  });
+
+  it('commits restored text and returned-id receipts atomically across window reloads', async () => {
+    const backing = memoryStorage();
+    const key = 'antigravity:antigravity:atomic';
+
+    // Case 1: draft write fails -> neither text nor receipt commits, nothing is acknowledged, and
+    // a reloaded window with writable storage restores the prompt once without loss.
+    const rejectDraft: DraftStorage = {
+      get length() { return backing.length; },
+      key: (i) => backing.key(i),
+      getItem: (k) => backing.getItem(k),
+      setItem: (k, v) => {
+        if (k.startsWith('codealong.draft.')) throw new Error('QuotaExceededError');
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k),
+    };
+    expect(returnQueued(key, [{ id: 'q1', text: 'Recover me' }], rejectDraft)).toEqual([]);
+    expect(backing.items.size).toBe(0);
+
+    vi.resetModules();
+    let freshWindow = await import('./drafts');
+    expect(freshWindow.readDraft(key, backing)).toBe('');
+    expect(freshWindow.returnQueued(key, [{ id: 'q1', text: 'Recover me' }], backing)).toEqual(['q1']);
+    expect(freshWindow.readDraft(key, backing)).toBe('Recover me');
+
+    // Case 2: only one setItem is allowed per returnQueued call (any second write throws) ->
+    // text and receipt commit together in that single write, so a reloaded window never duplicates.
+    const key2 = 'antigravity:antigravity:single-write';
+    let writes = 0;
+    const singleWriteOnly: DraftStorage = {
+      get length() { return backing.length; },
+      key: (i) => backing.key(i),
+      getItem: (k) => backing.getItem(k),
+      setItem: (k, v) => {
+        writes += 1;
+        if (writes > 1) throw new Error('QuotaExceededError on second key');
+        backing.setItem(k, v);
+      },
+      removeItem: (k) => backing.removeItem(k),
+    };
+    expect(freshWindow.returnQueued(key2, [{ id: 'q2', text: 'Once only' }], singleWriteOnly)).toEqual(['q2']);
+    expect(writes).toBe(1);
+
+    vi.resetModules();
+    freshWindow = await import('./drafts');
+    expect(freshWindow.returnQueued(key2, [{ id: 'q2', text: 'Once only' }], backing)).toEqual(['q2']);
+    expect(freshWindow.readDraft(key2, backing)).toBe('Once only');
   });
 
   it('hears another window change a session’s draft', () => {

@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{key_of, queue, state, Claim, HeldPrompt, Hosted};
+use super::{key_of, queue, release, state, Claim, HeldPrompt, Hosted};
 use crate::config;
 use crate::model::{Harness, QueuedMessage};
 use crate::store;
@@ -34,6 +34,11 @@ pub(super) struct Remembered {
     /// Prompts queued behind a running turn, kept across crashes so they aren't lost (`note_queue`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) queue: Vec<HeldPrompt>,
+    /// A queued prompt committed right before `session/prompt` was written to the adapter pipe.
+    /// On a cold restart where this is still present, delivery to the adapter is uncertain: it
+    /// returns to the reply box (if user-authored) instead of auto-re-executing in `queue`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) in_flight: Option<HeldPrompt>,
     /// Unsent user prompts returned to the reply box after a stop or error (`note_queue`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) returned: Vec<QueuedMessage>,
@@ -41,7 +46,7 @@ pub(super) struct Remembered {
 
 impl Remembered {
     pub(super) fn new(harness: Harness, account: String, id: String, cwd: String) -> Self {
-        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), returned: Vec::new() }
+        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), in_flight: None, returned: Vec::new() }
     }
 
     fn needs_migration(&self) -> bool {
@@ -68,17 +73,23 @@ impl Remembered {
     pub(super) fn into_hosted(mut self, now: i64) -> Hosted {
         self.normalize(now);
         let note_seq = self.turn.max(self.paused_turn).unwrap_or(0);
+        let mut returned = self.returned;
+        // A prompt still marked `in_flight` on cold restart crashed right around the pipe write:
+        // delivery to the adapter is uncertain, so never re-enqueue it for blind duplicate
+        // execution. Return a user-authored prompt to the reply box instead.
+        if let Some(uncertain) = self.in_flight {
+            queue::return_from(&mut returned, vec![uncertain]);
+        }
         // If a turn was cut off, keep queued prompts behind it so `reconnect` (or manual Carry on)
         // runs them in order once the resumed turn finishes; if no turn was running, return any
         // leftover user-authored queued prompts to the reply box instead of leaving them stranded.
-        let (queue, returned) = if self.turn.is_some() {
+        let queue = if self.turn.is_some() {
             let mut queue = self.queue;
             queue::normalize(&mut queue);
-            (queue, self.returned)
+            queue
         } else {
-            let mut returned = self.returned;
             queue::return_from(&mut returned, self.queue);
-            (Vec::new(), returned)
+            Vec::new()
         };
         Hosted { account: self.account, id: self.id, cwd: self.cwd, note_seq, queue, returned, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
     }
@@ -161,10 +172,23 @@ pub(super) fn remember_in(path: &Path, r: Remembered) -> Result<()> {
     Ok(())
 }
 
-/// Serializes `hosted.json` turn-marker writes against permission/form transitions so an
-/// interleaved `reply_to` and `on_permission`/`on_form` always converges to the live state.
+/// Serializes `hosted.json` turn-marker and queue writes against turn completion and
+/// permission/form transitions so overlapping operations always converge to the live state.
 /// Lock order is always `TURN_SYNC` -> `state()`, never the reverse.
 static TURN_SYNC: Mutex<()> = Mutex::new(());
+
+pub(super) struct SyncGuard {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+pub(super) fn lock_turn_sync() -> SyncGuard {
+    SyncGuard { _guard: TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner()) }
+}
+
+pub(super) fn note_turn_locked(_sync: &SyncGuard, key: &str, began: i64, mark: TurnMark) {
+    let Some((account, id, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| Some((h.account.clone(), h.id.clone(), hosted_file_of(h)?))) else { return };
+    let _ = store::noted(&path, note_turn_in(&path, &account, &id, began, mark));
+}
 
 pub(super) fn hosted_file_of(h: &Hosted) -> Option<PathBuf> {
     #[cfg(test)]
@@ -183,9 +207,8 @@ pub(super) fn hosted_file_of(h: &Hosted) -> Option<PathBuf> {
 /// picked up, followed by another), and an end takes off only its own. Only for a session
 /// hosted.json has (`Hosted::remembered`); nothing waits on it, so a failure is a notice.
 pub(super) fn note_turn(key: &str, began: i64, mark: TurnMark) {
-    let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((account, id, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| Some((h.account.clone(), h.id.clone(), hosted_file_of(h)?))) else { return };
-    let _ = store::noted(&path, note_turn_in(&path, &account, &id, began, mark));
+    let sync = lock_turn_sync();
+    note_turn_locked(&sync, key, began, mark);
 }
 
 /// Syncs `hosted.json`'s turn marker for `key` to its current in-memory state under `TURN_SYNC`:
@@ -249,22 +272,67 @@ fn note_cwd_in(path: &Path, key: &str, cwd: &str) -> Result<()> {
     Ok(())
 }
 
-/// Syncs `hosted.json`'s `queue` (including any `starting_prompt` not yet written to the adapter)
-/// and `returned` lists for `key` to its current in-memory state under `TURN_SYNC`, returning any
-/// persistence error so user-initiated queue edits can roll back cleanly.
-pub(super) fn try_note_queue(key: &str) -> Result<()> {
-    let _sync = TURN_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((queue, returned, path)) = state().sessions.get(key).filter(|h| h.remembered).and_then(|h| {
-        let mut queue = Vec::with_capacity(h.queue.len() + usize::from(h.starting_prompt.is_some()));
-        if let Some(starting) = &h.starting_prompt {
-            queue.push(starting.clone());
+/// Snapshot of a session's queue/in-flight/returned lists ready to write to `hosted.json` off the
+/// `state()` lock while holding `TURN_SYNC`.
+#[derive(Debug)]
+pub(super) struct QueueWrite {
+    pub(super) path: PathBuf,
+    pub(super) seed: Option<Remembered>,
+    pub(super) queue: Vec<HeldPrompt>,
+    pub(super) in_flight: Option<HeldPrompt>,
+    pub(super) returned: Vec<QueuedMessage>,
+}
+
+/// Builds a `QueueWrite` from `h`, optionally substituting tentative `next_queue` / `next_returned`
+/// slices so callers can persist to `hosted.json` before exposing a mutation in `state()`.
+pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPrompt]>, next_returned: Option<&[QueuedMessage]>) -> Option<QueueWrite> {
+    if !h.remembered {
+        return None;
+    }
+    let path = hosted_file_of(h)?;
+    let base_queue = next_queue.unwrap_or(&h.queue);
+    let mut queue = Vec::with_capacity(base_queue.len() + usize::from(h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight)));
+    let in_flight = match &h.starting_prompt {
+        Some(sp) if sp.in_flight => Some(sp.msg.clone()),
+        Some(sp) => {
+            queue.push(sp.msg.clone());
+            None
         }
-        queue.extend(h.queue.iter().cloned());
-        Some((queue, h.returned.clone(), hosted_file_of(h)?))
-    }) else {
+        None => None,
+    };
+    queue.extend(base_queue.iter().cloned());
+    let returned = next_returned.map_or_else(|| h.returned.clone(), <[QueuedMessage]>::to_vec);
+    let seed = release::harness_of(key).map(|harness| {
+        let mut r = Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone());
+        if h.running {
+            r.turn = Some(h.since);
+        }
+        r
+    });
+    Some(QueueWrite { path, seed, queue, in_flight, returned })
+}
+
+pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Result<()> {
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, w.in_flight.as_ref(), &w.returned))
+}
+
+pub(super) fn try_note_queue_locked(sync: &SyncGuard, key: &str) -> Result<()> {
+    let Some(w) = state().sessions.get(key).and_then(|h| queue_write_for(key, h, None, None)) else {
         return Ok(());
     };
-    store::noted(&path, note_queue_in(&path, key, &queue, &returned))
+    write_queue(sync, key, &w)
+}
+
+pub(super) fn note_queue_locked(sync: &SyncGuard, key: &str) {
+    let _ = try_note_queue_locked(sync, key);
+}
+
+/// Syncs `hosted.json`'s `queue` (including any `starting_prompt` not yet in flight), `in_flight`,
+/// and `returned` lists for `key` to its current in-memory state under `TURN_SYNC`, returning any
+/// persistence error so user-initiated queue edits can reject cleanly.
+pub(super) fn try_note_queue(key: &str) -> Result<()> {
+    let sync = lock_turn_sync();
+    try_note_queue_locked(&sync, key)
 }
 
 /// Best-effort wrapper over `try_note_queue` for background turn-end, cancel, and crash paths
@@ -273,18 +341,43 @@ pub(super) fn note_queue(key: &str) {
     let _ = try_note_queue(key);
 }
 
-fn note_queue_in(path: &Path, key: &str, queue: &[HeldPrompt], returned: &[QueuedMessage]) -> Result<()> {
+fn note_queue_in(
+    path: &Path,
+    key: &str,
+    seed: Option<&Remembered>,
+    queue: &[HeldPrompt],
+    in_flight: Option<&HeldPrompt>,
+    returned: &[QueuedMessage],
+) -> Result<()> {
+    let mut missing = false;
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
-        let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) else {
-            return false;
-        };
-        if r.queue == queue && r.returned == returned {
+        if let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) {
+            if r.queue == queue && r.in_flight.as_ref() == in_flight && r.returned == returned {
+                return false;
+            }
+            r.queue = queue.to_vec();
+            r.in_flight = in_flight.cloned();
+            r.returned = returned.to_vec();
+            return true;
+        }
+        if queue.is_empty() && in_flight.is_none() && returned.is_empty() {
             return false;
         }
-        r.queue = queue.to_vec();
-        r.returned = returned.to_vec();
-        true
+        if let Some(base) = seed {
+            let mut r = base.clone();
+            r.queue = queue.to_vec();
+            r.in_flight = in_flight.cloned();
+            r.returned = returned.to_vec();
+            all.push(r);
+            true
+        } else {
+            missing = true;
+            false
+        }
     })?;
+    if missing {
+        bail!("Codealong couldn't find that session in hosted.json.");
+    }
     Ok(())
 }
 
@@ -367,6 +460,48 @@ mod tests {
         let hosted_idle = saved[0].clone().into_hosted(2000);
         assert!(hosted_idle.queue.is_empty());
         assert_eq!(hosted_idle.returned, vec![r1, q1.into_wire()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn note_queue_creates_missing_entry_and_in_flight_returns_instead_of_reexecuting() {
+        let dir = store::test_dir("acp-note-queue-in-flight");
+        let path = dir.join("hosted.json");
+        // Initial `remember` never landed on disk (empty hosted.json), yet `try_note_queue`
+        // creates the entry under the file lock rather than silently succeeding without writing.
+        std::fs::write(&path, "[]").unwrap();
+        let key = key_of(Harness::Antigravity, "antigravity", "s-missing");
+        let in_flight = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "Sent just before crash".into(), author: Some(queue::QueueAuthor::User) };
+        let waiting = HeldPrompt { id: "acp-q-2".into(), at: 200, text: "Still waiting".into(), author: Some(queue::QueueAuthor::User) };
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: "antigravity".into(),
+                id: "s-missing".into(),
+                cwd: "/w".into(),
+                running: true,
+                since: 1000,
+                starting_prompt: Some(queue::StartingPrompt { msg: in_flight.clone(), claim: None, in_flight: true }),
+                queue: vec![waiting.clone()],
+                remembered: true,
+                remembered_file: Some(path.clone()),
+                ..Default::default()
+            },
+        );
+        try_note_queue(&key).unwrap();
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        assert_eq!(saved.len(), 1, "missing hosted.json entry must be created under file lock");
+        assert_eq!(saved[0].in_flight.as_ref(), Some(&in_flight));
+        assert_eq!(saved[0].queue, vec![waiting.clone()]);
+        state().sessions.remove(&key);
+
+        // Cold restart after a crash between pipe write and `note_queue` clear: `in_flight` must
+        // NEVER re-enter `queue` for automatic duplicate execution; it returns to the reply box
+        // while definitely-unsent `queue` items stay queued behind the interrupted turn.
+        let reloaded = saved[0].clone().into_hosted(2000);
+        assert_eq!(reloaded.queue, vec![waiting]);
+        assert_eq!(reloaded.returned, vec![in_flight.into_wire()]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

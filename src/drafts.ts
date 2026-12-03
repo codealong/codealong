@@ -27,6 +27,9 @@ interface Stored {
   text: string;
   /** When it was last written, in ms. */
   at: number;
+  /** Returned queued prompt ids already merged into this draft (`returnQueued`), stored in the
+   *  same item as `text` so restored text and its receipt commit atomically. */
+  returned?: string[];
 }
 
 /** Drafts for a window whose storage can't be used: they last as long as the window. */
@@ -44,7 +47,9 @@ function parse(raw: string | null): Stored | null {
     const v: unknown = JSON.parse(raw);
     if (typeof v === 'object' && v !== null && typeof (v as Stored).text === 'string') {
       const at = (v as Stored).at;
-      return { text: (v as Stored).text, at: typeof at === 'number' ? at : 0 };
+      const ret = (v as Stored).returned;
+      const returned = Array.isArray(ret) ? ret.filter((id): id is string => typeof id === 'string') : undefined;
+      return { text: (v as Stored).text, at: typeof at === 'number' ? at : 0, ...(returned?.length ? { returned } : {}) };
     }
   } catch {
     // Not one of ours.
@@ -63,7 +68,8 @@ export function readDraft(key: string, store: DraftStorage | null = storage()): 
   }
 }
 
-/** Keeps what's written to a session; an empty text drops its draft. */
+/** Keeps what's written to a session; an empty text drops its draft unless it carries returned-id
+ *  receipts that must stay until pruned or superseded. */
 export function writeDraft(key: string, text: string, store: DraftStorage | null = storage(), now = Date.now()): void {
   if (store) {
     if (!pruned) {
@@ -71,9 +77,13 @@ export function writeDraft(key: string, text: string, store: DraftStorage | null
       pruneDrafts(store, now);
     }
     try {
-      const stored: Stored = { text, at: now };
-      if (text) store.setItem(PREFIX + key, JSON.stringify(stored));
-      else store.removeItem(PREFIX + key);
+      const existingReturned = parse(store.getItem(PREFIX + key))?.returned;
+      if (text || existingReturned?.length) {
+        const stored: Stored = { text, at: now, ...(existingReturned?.length ? { returned: existingReturned } : {}) };
+        store.setItem(PREFIX + key, JSON.stringify(stored));
+      } else {
+        store.removeItem(PREFIX + key);
+      }
       unstored.delete(key);
       return;
     } catch {
@@ -81,6 +91,7 @@ export function writeDraft(key: string, text: string, store: DraftStorage | null
     }
   }
   if (text) unstored.set(key, text);
+  else if (store) unstored.set(key, '');
   else unstored.delete(key);
 }
 
@@ -216,40 +227,32 @@ function readReturned(key: string, store: DraftStorage | null): string[] {
   // `setItem` throws still keeps restored ids in `unstoredReturned`.
   const kept = unstoredReturned.get(key);
   if (kept !== undefined || !store) return [...(kept ?? [])];
+  const ids: string[] = [];
+  const pushUnique = (list: readonly string[] | undefined) => {
+    if (!list) return;
+    for (const id of list) if (!ids.includes(id)) ids.push(id);
+  };
   try {
+    pushUnique(parse(store.getItem(PREFIX + key))?.returned);
+    // Also read legacy separate `codealong.returned.*` entries written by earlier builds.
     const raw = store.getItem(RETURNED + key);
-    if (!raw) return [];
-    const v: unknown = JSON.parse(raw);
-    if (typeof v === 'object' && v !== null && Array.isArray((v as ReturnedRecord).ids)) {
-      return (v as ReturnedRecord).ids.filter((id): id is string => typeof id === 'string');
+    if (raw) {
+      const v: unknown = JSON.parse(raw);
+      if (typeof v === 'object' && v !== null && Array.isArray((v as ReturnedRecord).ids)) {
+        pushUnique((v as ReturnedRecord).ids.filter((id): id is string => typeof id === 'string'));
+      }
     }
   } catch {
     // Not one of ours.
   }
-  return [];
-}
-
-function writeReturned(key: string, ids: string[], store: DraftStorage | null, now: number): boolean {
-  if (store) {
-    try {
-      if (ids.length === 0) store.removeItem(RETURNED + key);
-      else store.setItem(RETURNED + key, JSON.stringify({ ids, at: now } satisfies ReturnedRecord));
-      unstoredReturned.delete(key);
-      return true;
-    } catch {
-      // Storage full or unavailable: remember in this window at least.
-    }
-  }
-  if (ids.length === 0) unstoredReturned.delete(key);
-  else unstoredReturned.set(key, new Set(ids));
-  return false;
+  return ids;
 }
 
 /** Puts unsent queued prompts (`Session.returnedQueued`) back into the session's reply box once
- *  per message id, without stealing focus or clobbering anything already typed there. Retains
- *  every id currently on the board (plus up to `RETURNED_CAP` retired ids for cross-window lag)
- *  and retires the in-memory fallback once the board's batch clears. Returns the ids durably
- *  saved in storage so the caller can acknowledge them to the server. */
+ *  per message id, without stealing focus or clobbering anything already typed there. Commits
+ *  both the merged draft text and its returned-id receipt in a single `setItem` so a partial
+ *  storage failure can neither acknowledge an unsaved draft nor duplicate a prompt on reload.
+ *  Returns the ids durably saved in storage so the caller can acknowledge them to the server. */
 export function returnQueued(key: string, items: readonly { id: string; text: string }[], store: DraftStorage | null = storage(), now = Date.now()): string[] {
   if (items.length === 0) {
     if (unstoredReturned.has(key)) unstoredReturned.delete(key);
@@ -261,12 +264,35 @@ export function returnQueued(key: string, items: readonly { id: string; text: st
   const active = new Set(items.map((m) => m.id));
   const retired = seen.filter((id) => !active.has(id)).slice(-RETURNED_CAP);
   const nextIds = [...retired, ...items.map((m) => m.id)];
-  if (fresh.length > 0) {
-    const toAdd = fresh.map((m) => m.text).filter((t) => t.trim());
-    if (toAdd.length > 0) addToDraft(key, toAdd.join('\n\n'), false, store, now);
+  const draft = readDraft(key, store);
+  const toAdd = fresh.map((m) => m.text).filter((t) => t.trim());
+  const nextText = toAdd.length > 0 ? (draft.trim() ? `${draft.trimEnd()}\n\n${toAdd.join('\n\n')}` : toAdd.join('\n\n')) : draft;
+
+  if (store) {
+    if (!pruned) {
+      pruned = true;
+      pruneDrafts(store, now);
+    }
+    try {
+      const stored: Stored = { text: nextText, at: now, returned: nextIds };
+      store.setItem(PREFIX + key, JSON.stringify(stored));
+      unstored.delete(key);
+      unstoredReturned.delete(key);
+      try {
+        store.removeItem(RETURNED + key);
+      } catch {
+        // Legacy key cleanup is best-effort.
+      }
+      if (nextText !== draft) tell(key, nextText, false);
+      return items.map((m) => m.id);
+    } catch {
+      // Storage full or unavailable: keep both draft and receipt in memory and do not acknowledge.
+    }
   }
-  const savedIds = writeReturned(key, nextIds, store, now);
-  return store && savedIds && !unstored.has(key) ? items.map((m) => m.id) : [];
+  if (nextText !== draft || unstored.has(key)) unstored.set(key, nextText);
+  unstoredReturned.set(key, new Set(nextIds));
+  if (nextText !== draft) tell(key, nextText, false);
+  return [];
 }
 
 /** Drops drafts, and notes of prompts put back, left alone for a month. */
