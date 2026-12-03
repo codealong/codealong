@@ -195,18 +195,19 @@ fn is_duplicate_task_complete_error(rollout: &Path, it: &Item) -> bool {
     let tc_turn_id = p.get("turn_id").and_then(Value::as_str);
     let mut before = Some(it.cursor);
     while let Some(pos) = before {
-        let Ok(page) = crate::transcript::file_page(rollout, error_or_boundary, Some(pos), 8) else { break };
-        for prev in page.items.into_iter().rev() {
-            if !prev.failed {
-                return false;
-            }
-            let turn_matches = match (tc_turn_id, prev.id.as_deref()) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            };
-            if turn_matches && prev.text == it.text {
-                return true;
-            }
+        // Request one marker at a time so we stop immediately at the first match or turn
+        // boundary instead of scanning across prior turns back to the start of the file.
+        let Ok(page) = crate::transcript::file_page(rollout, error_or_boundary, Some(pos), 1) else { break };
+        let Some(prev) = page.items.into_iter().last() else { break };
+        if !prev.failed {
+            return false;
+        }
+        let turn_matches = match (tc_turn_id, prev.id.as_deref()) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+        if turn_matches && prev.text == it.text {
+            return true;
         }
         before = page.before;
     }
@@ -424,11 +425,15 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
 
-        // 5. A local operation error (failed rollback) still shows in the transcript.
+        // 5. Local operation errors (failed rollback, rejected steer during compaction) still show in the transcript.
         let rollback = serde_json::json!({"timestamp":"2026-12-03T00:51:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":"thread_rollback_failed","message":"Rollback failed"}});
         let rb_items = conversation_items(&rollback, 200);
         assert_eq!(rb_items.len(), 1);
         assert_eq!((rb_items[0].kind, rb_items[0].failed, rb_items[0].text.as_str()), ("note", true, "Rollback failed"));
+        let not_steerable = serde_json::json!({"timestamp":"2026-12-03T00:51:05.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":{"active_turn_not_steerable":{"turn_kind":"compact"}},"message":"Cannot steer during compaction"}});
+        let ns_items = conversation_items(&not_steerable, 201);
+        assert_eq!(ns_items.len(), 1);
+        assert_eq!((ns_items[0].kind, ns_items[0].failed, ns_items[0].text.as_str()), ("note", true, "Cannot steer during compaction"));
 
         // 6. A mid-turn steer message between standalone error and matching completion still deduplicates.
         let dir = crate::fixtures::scratch("codex-turn-error-steer");
