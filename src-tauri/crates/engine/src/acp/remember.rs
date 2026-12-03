@@ -74,13 +74,15 @@ impl Remembered {
         self.normalize(now);
         let note_seq = self.turn.max(self.paused_turn).unwrap_or(0);
         let mut returned = self.returned;
-        // A prompt still marked `in_flight` on cold restart crashed right around the pipe write:
-        // delivery to the adapter is uncertain, so never re-enqueue it for blind duplicate
-        // execution. Return a user-authored prompt to the reply box (deduplicated against the
-        // rollback-safe copy already written into `returned` while `in_flight` was active).
+        // Legacy parent-build rows (`d08a89973`) could hold an uncertain prompt in `in_flight`
+        // alongside later Stop-drained prompts in `returned`: merge it in FIFO order using
+        // `(at, queue_seq)` so equal millisecond timestamps with distinct IDs restore `[A, B]`
+        // and never duplicate an entry already present in `returned`.
         if let Some(uncertain) = self.in_flight {
-            if !returned.iter().any(|m| m.id == uncertain.id) {
-                queue::return_from(&mut returned, vec![uncertain]);
+            if queue::is_user(&uncertain) && !returned.iter().any(|m| m.id == uncertain.id) {
+                let key_u = (uncertain.at, queue_seq(&uncertain.id));
+                let pos = returned.iter().position(|m| (m.at, queue_seq(&m.id)) > key_u).unwrap_or(returned.len());
+                returned.insert(pos, uncertain.into_wire());
             }
         }
         // If a turn was cut off, keep queued prompts behind it so `reconnect` (or manual Carry on)
@@ -96,6 +98,10 @@ impl Remembered {
         };
         Hosted { account: self.account, id: self.id, cwd: self.cwd, note_seq, queue, returned, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
     }
+}
+
+fn queue_seq(id: &str) -> u64 {
+    id.rsplit('-').next().and_then(|s| s.parse().ok()).unwrap_or(u64::MAX)
 }
 
 /// How a hosted turn stands in `hosted.json`: actively working, paused/cancelled at `at`, or finished.
@@ -230,23 +236,27 @@ pub(super) fn sync_turn(key: &str, began: i64) {
     let _ = store::noted(&path, note_turn_in(&path, &account, &id, began, mark));
 }
 
+fn apply_turn_mark(r: &mut Remembered, began: i64, mark: TurnMark) -> bool {
+    let latest = r.turn.max(r.paused_turn);
+    let (to_turn, to_paused, to_at) = match mark {
+        TurnMark::Active if latest.is_some_and(|t| t > began) => (r.turn, r.paused_turn, r.paused_at),
+        TurnMark::Active => (Some(began), None, None),
+        TurnMark::Paused(_) if latest.is_some_and(|t| t > began) => (r.turn.filter(|&t| t != began), r.paused_turn, r.paused_at),
+        TurnMark::Paused(at) => (None, Some(began), if r.turn.is_none() { r.paused_at.max(Some(at)) } else { Some(at) }),
+        TurnMark::Done => {
+            let keep_paused = r.paused_turn.filter(|&p| p != began);
+            (r.turn.filter(|&t| t != began), keep_paused, r.paused_at.filter(|_| keep_paused.is_some()))
+        }
+    };
+    let changed = r.turn != to_turn || r.paused_turn != to_paused || r.paused_at != to_at || !r.tracks_pause;
+    (r.turn, r.paused_turn, r.paused_at, r.tracks_pause) = (to_turn, to_paused, to_at, true);
+    changed
+}
+
 pub(super) fn note_turn_in(path: &Path, account: &str, id: &str, began: i64, mark: TurnMark) -> Result<()> {
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
         let Some(r) = all.iter_mut().find(|r| r.account == account && r.id == id) else { return false };
-        let latest = r.turn.max(r.paused_turn);
-        let (to_turn, to_paused, to_at) = match mark {
-            TurnMark::Active if latest.is_some_and(|t| t > began) => (r.turn, r.paused_turn, r.paused_at),
-            TurnMark::Active => (Some(began), None, None),
-            TurnMark::Paused(_) if latest.is_some_and(|t| t > began) => (r.turn.filter(|&t| t != began), r.paused_turn, r.paused_at),
-            TurnMark::Paused(at) => (None, Some(began), if r.turn.is_none() { r.paused_at.max(Some(at)) } else { Some(at) }),
-            TurnMark::Done => {
-                let keep_paused = r.paused_turn.filter(|&p| p != began);
-                (r.turn.filter(|&t| t != began), keep_paused, r.paused_at.filter(|_| keep_paused.is_some()))
-            }
-        };
-        let changed = r.turn != to_turn || r.paused_turn != to_paused || r.paused_at != to_at || !r.tracks_pause;
-        (r.turn, r.paused_turn, r.paused_at, r.tracks_pause) = (to_turn, to_paused, to_at, true);
-        changed
+        apply_turn_mark(r, began, mark)
     })?;
     Ok(())
 }
@@ -295,20 +305,17 @@ pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPr
     let path = hosted_file_of(h)?;
     let base_queue = next_queue.unwrap_or(&h.queue);
     let mut queue = Vec::with_capacity(base_queue.len() + usize::from(h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight)));
-    let in_flight = match &h.starting_prompt {
-        Some(sp) if sp.in_flight => Some(sp.msg.clone()),
-        Some(sp) => {
+    if let Some(sp) = &h.starting_prompt {
+        if !sp.in_flight {
             queue.push(sp.msg.clone());
-            None
         }
-        None => None,
-    };
+    }
     queue.extend(base_queue.iter().cloned());
     let mut returned = next_returned.map_or_else(|| h.returned.clone(), <[QueuedMessage]>::to_vec);
-    // Keep any uncertain `in_flight` user prompt and any deferred post-Stop prompts in disk
-    // `returned` (in exact FIFO order) while the pipe write is pending, so a skipped-adapter
-    // rollback to an older build that ignores `in_flight` still recovers user text without
-    // making it eligible for automatic duplicate execution.
+    // Persist an uncertain `in_flight` user prompt ONLY in disk `returned` (leaving `in_flight`
+    // None on disk), ahead of any `deferred_returned` prompts: both pre-`d08a89973` builds (which
+    // ignore `in_flight`) and `d08a89973` (which unconditionally appends `in_flight` to `returned`)
+    // then recover it once in exact FIFO order without re-executing it or duplicating it.
     if let Some(sp) = &h.starting_prompt {
         if sp.in_flight && queue::is_user(&sp.msg) && !returned.iter().any(|m| m.id == sp.msg.id) {
             returned.push(sp.msg.to_wire());
@@ -322,21 +329,31 @@ pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPr
     let seed = release::harness_of(key).map(|harness| {
         let mut r = Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone());
         if h.running {
-            let active = !h.turn.as_ref().is_some_and(Claim::is_cancelled) && h.permissions.iter().all(|p| p.answering);
+            let cancelled = h.turn.as_ref().is_some_and(Claim::is_cancelled);
+            let active = !cancelled && h.permissions.iter().all(|p| p.answering);
             if active {
                 r.turn = Some(h.since);
             } else {
-                r.paused_turn = Some(h.since);
+                // Preserve `cancel_begin`'s reserved monotonic note id (`h.note_seq`) so the
+                // finishing prompt's `TurnMark::Done(h.since)` does not clear the user's Stop.
+                r.paused_turn = Some(if cancelled { h.note_seq.max(h.since) } else { h.since });
                 r.paused_at = Some(h.not_cut_off.unwrap_or_else(now_ms));
             }
         }
         r
     });
-    Some(QueueWrite { path, seed, queue, in_flight, returned })
+    Some(QueueWrite { path, seed, queue, in_flight: None, returned })
 }
 
 pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Result<()> {
-    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, w.in_flight.as_ref(), &w.returned))
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, w.in_flight.as_ref(), &w.returned, None))
+}
+
+/// Atomically commits both a queue transition (moving an in-flight prompt out of `queue` into
+/// transient `returned`) AND `TurnMark::Active` in a single checked `store::change` before
+/// `session/prompt` is written to the adapter pipe.
+pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, active_turn: Option<i64>) -> Result<()> {
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, w.in_flight.as_ref(), &w.returned, active_turn))
 }
 
 pub(super) fn try_note_queue_locked(sync: &SyncGuard, key: &str) -> Result<()> {
@@ -371,19 +388,24 @@ fn note_queue_in(
     queue: &[HeldPrompt],
     in_flight: Option<&HeldPrompt>,
     returned: &[QueuedMessage],
+    active_turn: Option<i64>,
 ) -> Result<()> {
     let mut missing = false;
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
         if let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) {
-            if r.queue == queue && r.in_flight.as_ref() == in_flight && r.returned == returned {
-                return false;
+            let mut changed = false;
+            if r.queue != queue || r.in_flight.as_ref() != in_flight || r.returned != returned {
+                r.queue = queue.to_vec();
+                r.in_flight = in_flight.cloned();
+                r.returned = returned.to_vec();
+                changed = true;
             }
-            r.queue = queue.to_vec();
-            r.in_flight = in_flight.cloned();
-            r.returned = returned.to_vec();
-            return true;
+            if let Some(began) = active_turn {
+                changed |= apply_turn_mark(r, began, TurnMark::Active);
+            }
+            return changed;
         }
-        if queue.is_empty() && in_flight.is_none() && returned.is_empty() {
+        if queue.is_empty() && in_flight.is_none() && returned.is_empty() && active_turn.is_none() {
             return false;
         }
         if let Some(base) = seed {
@@ -391,6 +413,9 @@ fn note_queue_in(
             r.queue = queue.to_vec();
             r.in_flight = in_flight.cloned();
             r.returned = returned.to_vec();
+            if let Some(began) = active_turn {
+                apply_turn_mark(&mut r, began, TurnMark::Active);
+            }
             all.push(r);
             true
         } else {
@@ -515,28 +540,45 @@ mod tests {
         try_note_queue(&key).unwrap();
         let saved: Vec<Remembered> = store::read_or_default(&path);
         assert_eq!(saved.len(), 1, "missing hosted.json entry must be created under file lock");
-        assert_eq!(saved[0].in_flight.as_ref(), Some(&in_flight));
+        assert_eq!(saved[0].in_flight, None, "in_flight user prompt is persisted once in returned for cross-version rollback safety");
         assert_eq!(saved[0].queue, vec![waiting.clone()]);
-        assert_eq!(saved[0].returned, vec![in_flight.to_wire()], "in_flight user prompt must also be recoverable by older builds via returned");
+        assert_eq!(saved[0].returned, vec![in_flight.to_wire()], "in_flight user prompt must be recoverable via returned");
         state().sessions.remove(&key);
 
-        // Skipped-adapter rollback to an older build that ignores `in_flight` and only reads
-        // `queue` and `returned` recovers `in_flight` into the reply box without re-executing it.
+        // Rollback 1: older build that ignores `in_flight` and reads only `queue` and `returned`.
         #[derive(Deserialize)]
-        struct PreviousRemembered {
+        struct PreInFlightRemembered {
             queue: Vec<HeldPrompt>,
             returned: Vec<QueuedMessage>,
         }
         let raw_bytes = std::fs::read(&path).unwrap();
-        let prev: Vec<PreviousRemembered> = serde_json::from_slice(&raw_bytes).unwrap();
+        let prev: Vec<PreInFlightRemembered> = serde_json::from_slice(&raw_bytes).unwrap();
         assert_eq!(prev[0].queue, vec![waiting.clone()]);
         assert_eq!(prev[0].returned, vec![in_flight.to_wire()]);
 
-        // Cold restart on the new build deduplicates `in_flight` against `returned` so the prompt
-        // appears once in `returned` and never re-enters `queue`.
+        // Rollback 2: parent build `d08a89973` unconditionally appends `in_flight` to `returned`;
+        // because disk `in_flight` is None, it also recovers `in_flight` exactly once.
+        let mut parent_returned = saved[0].returned.clone();
+        if let Some(u) = saved[0].in_flight.clone() {
+            queue::return_from(&mut parent_returned, vec![u]);
+        }
+        assert_eq!(parent_returned, vec![in_flight.to_wire()]);
+
+        // Current build cold restart recovers `in_flight` once and keeps `waiting` in `queue`.
         let reloaded = saved[0].clone().into_hosted(2000);
         assert_eq!(reloaded.queue, vec![waiting]);
         assert_eq!(reloaded.returned, vec![in_flight.into_wire()]);
+
+        // Upgrade from a parent-build (`d08a89973`) row where Stop drained B into `returned` while
+        // A stayed in `in_flight` with equal millisecond timestamps: restores `[A, B]` in FIFO order.
+        let a = HeldPrompt { id: "acp-q-100-1".into(), at: 100, text: "Earlier A".into(), author: Some(queue::QueueAuthor::User) };
+        let b = QueuedMessage { id: "acp-q-100-2".into(), at: 100, text: "Later B".into() };
+        let mut parent_row = Remembered::new(Harness::Antigravity, "antigravity".into(), "s-upgrade".into(), "/w".into());
+        parent_row.turn = Some(1000);
+        parent_row.in_flight = Some(a.clone());
+        parent_row.returned = vec![b.clone()];
+        let upgraded = parent_row.into_hosted(2000);
+        assert_eq!(upgraded.returned, vec![a.to_wire(), b]);
 
         // Creating a missing entry while waiting on an unanswered permission must record a paused
         // turn (as `sync_turn` does), never an active cut-off turn eligible for auto Carry on.
@@ -575,6 +617,38 @@ mod tests {
         assert_eq!(perm_row.paused_turn, Some(1000));
         assert!(perm_row.paused_at.is_some());
         state().sessions.remove(&perm_key);
+
+        // Creating a missing entry after Stop (`cancel_begin`) must preserve the reserved
+        // `cancel_id` (`note_seq > since`) so the finishing prompt's `TurnMark::Done(since)` does
+        // not clear the pause before a reload.
+        let cancel_key = key_of(Harness::Antigravity, "antigravity", "s-cancelled");
+        let r_cancelled = QueuedMessage { id: "acp-q-c1".into(), at: 400, text: "Stopped prompt".into() };
+        state().sessions.insert(
+            cancel_key.clone(),
+            Hosted {
+                account: "antigravity".into(),
+                id: "s-cancelled".into(),
+                cwd: "/w".into(),
+                running: true,
+                since: 1000,
+                note_seq: 1001,
+                not_cut_off: Some(1050),
+                turn: Some(Claim::already_cancelled()),
+                returned: vec![r_cancelled],
+                remembered: true,
+                remembered_file: Some(path.clone()),
+                ..Default::default()
+            },
+        );
+        try_note_queue(&cancel_key).unwrap();
+        note_turn_in(&path, "antigravity", "s-cancelled", 1000, TurnMark::Done).unwrap();
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        let c_row = saved.iter().find(|r| r.id == "s-cancelled").unwrap().clone();
+        assert_eq!(c_row.paused_turn, Some(1001), "seed must preserve cancel_begin's note_seq across Done(since)");
+        let c_reloaded = c_row.into_hosted(2000);
+        assert_eq!(c_reloaded.cut_off, None);
+        assert_eq!(c_reloaded.not_cut_off, Some(1050));
+        state().sessions.remove(&cancel_key);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
