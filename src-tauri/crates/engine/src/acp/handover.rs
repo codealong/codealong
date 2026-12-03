@@ -94,6 +94,10 @@ struct HandedSession {
     /// so a delayed `-32603` rejection after server handover still recovers the prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     steer_recovery: Option<super::steer::SteerRecoverySnapshot>,
+    /// Pre-dispatch Stop pause marker that couldn't be written to `hosted.json` before handover,
+    /// retained so retrying Stop after repair flushes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unflushed_pause: Option<(i64, i64)>,
 }
 
 /// Serializes `HandedSession::queue` as bare strings for rollback compatibility with pre-#331 builds.
@@ -334,6 +338,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                         .steer_recovery
                         .as_ref()
                         .and_then(|(claim, rec)| h.turn.as_ref().is_some_and(|t| t.is(claim)).then(|| super::steer::snapshot_recovery(rec)).flatten()),
+                    unflushed_pause: h.unflushed_pause,
                 });
             }
             if ok && handed.pending_ids.iter().any(|id| !prompt_ids.contains(id)) {
@@ -797,6 +802,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             remembered_file: s.remembered_file,
                             cut_off: s.cut_off,
                             not_cut_off: s.not_cut_off,
+                            unflushed_pause: s.unflushed_pause,
                             ..Default::default()
                         },
                     );
@@ -1813,6 +1819,7 @@ done
             not_cut_off: None,
             cancelled: false,
             steer_recovery: None,
+            unflushed_pause: None,
         };
         let bytes = serde_json::to_vec(&sample).unwrap();
 
@@ -2091,6 +2098,44 @@ done
         }));
         super::super::steer::migrate_handed_caps(&mut explicit_caps, None, Some(crate::model::Harness::Claude), &[key.as_str()]);
         assert_eq!(explicit_caps.get(super::super::STEERS_PROMPT_REQUIRED), Some(&json!(true)));
+
+        state().sessions.remove(&key);
+        if let Some(ag) = state().agents.remove(account) {
+            let _ = ag.client.notify("test/exit", serde_json::json!({}));
+            drop(ag);
+        }
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn handing_over_preserves_unflushed_pause_for_retry_after_repair() {
+        let dir = crate::store::test_dir("acp-handover-unflushed-pause");
+        let script = r#"while IFS= read -r line; do case "$line" in *'"method":"test/exit"'*) exit 0;; esac; done"#;
+        let account = "test-acp-handover-unflushed-pause";
+        let key = format!("antigravity:{account}:s-pause");
+        let ag = fake_adapter(account, script);
+        let pid = ag.client.pid();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s-pause".into(),
+                cwd: "/w".into(),
+                loaded: true,
+                held: true,
+                not_cut_off: Some(2500),
+                unflushed_pause: Some((2501, 2500)),
+                ..Default::default()
+            },
+        );
+        let handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(handed), 1);
+        assert_eq!(state().sessions[&key].unflushed_pause, Some((2501, 2500)));
 
         state().sessions.remove(&key);
         if let Some(ag) = state().agents.remove(account) {

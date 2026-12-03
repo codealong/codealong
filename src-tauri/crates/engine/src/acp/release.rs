@@ -391,12 +391,20 @@ pub(super) fn reserve_fresh(harness: Harness, account: &str, id: &str, cwd: &str
 }
 
 /// Commits a freshly started session into `state().sessions`, replacing our `reserve_fresh`
-/// tombstone only if it is still ours (`deleting == true`).
-pub(super) fn commit_fresh(key: &str, hosted: Hosted) -> bool {
+/// tombstone only if it is still ours (`deleting == true`) AND the creating adapter `ag` is still
+/// the live adapter for `hosted.account`. If `ag` exited during persistence (`let_go` cleared
+/// `held` while leaving `deleting`), drops the stale tombstone instead of installing `loaded: true`
+/// for a dead adapter.
+pub(super) fn commit_fresh(ag: &Agent, key: &str, hosted: Hosted) -> bool {
     let mut st = state();
+    let same_live = !ag.client.is_closed() && st.agents.get(&hosted.account).is_some_and(|cur| std::ptr::eq(cur.as_ref(), ag));
     let Some(slot) = st.sessions.get_mut(key).filter(|h| h.deleting) else {
         return false;
     };
+    if !same_live || !slot.held {
+        st.sessions.remove(key);
+        return false;
+    }
     *slot = hosted;
     true
 }

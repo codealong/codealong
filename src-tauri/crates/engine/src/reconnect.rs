@@ -256,11 +256,19 @@ pub struct Continuer {
     /// Whether an acknowledged hosted `carry_on` aborted before dispatching `session/prompt`
     /// (`acp::take_carry_on_aborted`), so `Continuer` re-schedules a retry instead of staying done.
     carry_on_aborted: fn(&str) -> bool,
+    /// Follow-up wake timer so retry deadlines fire even when no new board is published.
+    wake: crate::automate::WakeTimer,
 }
 
 impl Default for Continuer {
     fn default() -> Self {
-        Continuer { runs: HashMap::new(), ended: HashMap::new(), in_turn: crate::acp::in_turn, carry_on_aborted: crate::acp::take_carry_on_aborted }
+        Continuer {
+            runs: HashMap::new(),
+            ended: HashMap::new(),
+            in_turn: crate::acp::in_turn,
+            carry_on_aborted: crate::acp::take_carry_on_aborted,
+            wake: crate::automate::WakeTimer::default(),
+        }
     }
 }
 
@@ -281,10 +289,12 @@ impl Continuer {
     }
 
     pub fn due(&mut self, board: &Board, now: i64, cut_offs: bool) -> Due {
+        self.wake.observe(board.rev);
         let here: Vec<&Session> = board.lanes.iter().filter(|l| l.device.is_none()).flat_map(|l| &l.sessions).filter(|s| s.visitor.is_none()).collect();
         let listed: HashSet<&str> = here.iter().map(|s| s.key.as_str()).collect();
         self.runs.retain(|k, r| r.sending || listed.contains(k.as_str()));
         let mut due = Due::default();
+        let mut next_wake: Option<i64> = None;
         let in_turn = self.in_turn;
         let carry_on_aborted = self.carry_on_aborted;
         for s in here {
@@ -307,6 +317,9 @@ impl Continuer {
                 // bounded retry backoff instead of leaving this cut permanently marked done.
                 run.done = !run.retry.fail(now, RETRY_MS, None, TRIES);
             }
+            if !run.done && !run.sending && run.retry.is_waiting(now) && !crate::send::waits_on_you(s) {
+                next_wake = Some(next_wake.map_or(run.retry.next_at, |w| w.min(run.retry.next_at)));
+            }
             if run.done || run.sending || run.retry.is_waiting(now) || crate::send::waits_on_you(s) {
                 continue;
             }
@@ -320,8 +333,21 @@ impl Continuer {
             run.sending = true;
             due.jobs.push(Job { session: s.key.clone(), at, why, address });
         }
+        self.wake.schedule(next_wake);
         due.jobs.sort_by(|a, b| a.session.cmp(&b.session));
         due
+    }
+
+    /// Earliest timestamp (ms) when a waiting retry needs another look even if no board changes.
+    pub fn wake(&mut self) -> Option<i64> {
+        self.wake.take_wake()
+    }
+
+    /// Runs `due` when the wake timer scheduled for `at` fires on `board` at `now` (unless a newer
+    /// board already superseded it), returning the due work and the next wake timestamp.
+    pub fn woke(&mut self, at: i64, board: &Board, now: i64, cut_offs: bool) -> (Due, Option<i64>) {
+        let due = if self.wake.on_woke(at, board.rev) { self.due(board, now, cut_offs) } else { Due::default() };
+        (due, self.wake())
     }
 
     /// How a job went, at `now` (ms): sent, it's answered; the API out of reach, it's tried
