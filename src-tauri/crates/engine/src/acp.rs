@@ -2865,8 +2865,8 @@ done"#,
             gate.display()
         );
         let key = key_of(Harness::Antigravity, account, "s-sm-err");
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", &script, "sh"]).arg(dir.join("heard"));
+        let mut cmd = stand_in_sh(&script);
+        cmd.arg(dir.join("heard"));
         let ag = connect_as(account, Some((Harness::Antigravity, app_home.clone())), None, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
         state().agents.insert(account.into(), ag);
@@ -2931,8 +2931,8 @@ done"#,
             plan_path.display()
         );
         let key = key_of(Harness::Antigravity, account, "s-sm-retry");
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", &script, "sh"]).arg(dir.join("heard"));
+        let mut cmd = stand_in_sh(&script);
+        cmd.arg(dir.join("heard"));
         let ag = connect_as(account, Some((Harness::Antigravity, app_home.clone())), None, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
         state().agents.insert(account.into(), ag);
@@ -3880,8 +3880,8 @@ done"#
             r#"*'"method":"session/cancel"'*) exit 0;; esac; done"#.to_string(),
         ]
         .join(" ");
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", &script, "sh"]).arg(&heard);
+        let mut cmd = stand_in_sh(&script);
+        cmd.arg(&heard);
         let account = "test-adapter-lines";
         let key = key_of(Harness::Codex, account, "s1");
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, ..Default::default() });
@@ -3919,11 +3919,90 @@ done"#
     /// A stand-in adapter, made `account`'s process: `script` runs in sh with the file to keep
     /// each line it reads in as `$1`, `heard` in `dir`.
     pub(super) fn stand_in(account: &str, script: &str, dir: &Path) -> Arc<Agent> {
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", script, "sh"]).arg(dir.join("heard"));
+        let mut cmd = stand_in_sh(script);
+        cmd.arg(dir.join("heard"));
         let ag = connect(account, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
         state().agents.insert(account.into(), ag.clone());
         ag
+    }
+
+    /// `sh -c script sh`, as every stand-in adapter started through `connect` runs (the caller
+    /// adds `$1`), ended once the test process is gone (`outlived_by`).
+    pub(super) fn stand_in_sh(script: &str) -> Command {
+        stand_in_sh_for(script, std::process::id())
+    }
+
+    fn stand_in_sh_for(script: &str, test: u32) -> Command {
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", &outlived_by(script, test), "sh"]);
+        cmd
+    }
+
+    /// `script` with a watchdog that kills the stand-in's process group once the process `test`
+    /// has gone. A stand-in waiting on a gate file (`while [ ! -f gate ]; do sleep 0.02; done`)
+    /// outlived its test whenever the test panicked, or wrote the gate and removed its folder
+    /// before the stand-in looked: nothing drops an agent when the test binary exits. 29 of them
+    /// were found still running on 2026-12-03, each starting `sleep` fifty times a second, some
+    /// fifteen hours on. A stand-in started through `connect` leads a process group of its own
+    /// (`rpc::Client::spawn_grouped`), the watchdog in it, so the group the watchdog kills is
+    /// always the stand-in's, never the test's or cargo's. It leaves by itself once the stand-in
+    /// has ended and been reaped, keeping the group alive half a second at most past that. On
+    /// Windows a stand-in's Job ends with the test, and Git Bash's `kill` doesn't know its pids.
+    fn outlived_by(script: &str, test: u32) -> String {
+        if crate::os::is_windows() {
+            return script.to_string();
+        }
+        format!("( while kill -0 {test} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 0.5; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null >/dev/null 2>&1 &\n{script}")
+    }
+
+    /// A stand-in outlives no test: once the test's process has gone, the stand-in it started,
+    /// waiting forever on a gate file, goes too, with everything it started.
+    #[test]
+    fn a_stand_in_ends_with_its_test() {
+        if crate::os::is_windows() {
+            return;
+        }
+        let dir = store::test_dir("acp-stand-in-outlived");
+        let gate = dir.join("never");
+        // Stands in for the test's own process, which a test can't end and go on.
+        let mut test = Command::new(crate::procs::posix_tool("sleep")).arg("60").spawn().unwrap();
+        let script = format!("( while [ ! -f '{gate}' ]; do sleep 0.02; done ) & while [ ! -f '{gate}' ]; do sleep 0.02; done", gate = gate.display());
+        let mut cmd = stand_in_sh_for(&script, test.id());
+        crate::os::procs::own_group(&mut cmd);
+        // Nothing of the test's own: one left running would hold the output it's read through.
+        cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        let stand_in = Mutex::new(cmd.spawn().unwrap());
+        let group = stand_in.lock().unwrap().id();
+        // Ended whatever the test finds, so a failure doesn't leave one behind itself.
+        struct Ends(u32);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                let _ = crate::os::procs::signal_group(self.0, crate::os::procs::Signal::Kill);
+            }
+        }
+        let _ends = Ends(group);
+        let gone = || matches!(stand_in.lock().unwrap().try_wait(), Ok(Some(_))) && !crate::os::procs::group_alive(group);
+        std::thread::sleep(Duration::from_secs(1));
+        assert!(!gone(), "a stand-in whose test is still there carries on");
+        test.kill().unwrap();
+        test.wait().unwrap();
+        wait_until("the stand-in to end with its test", 30, gone);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stand-in that ends by itself takes its watchdog with it: nothing is left in its group.
+    #[test]
+    fn a_stand_in_that_ends_leaves_nothing() {
+        if crate::os::is_windows() {
+            return;
+        }
+        let mut cmd = stand_in_sh("read -r line");
+        crate::os::procs::own_group(&mut cmd);
+        let mut stand_in = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        let group = stand_in.id();
+        drop(stand_in.stdin.take());
+        stand_in.wait().unwrap();
+        wait_until("the watchdog to leave", 30, || !crate::os::procs::group_alive(group));
     }
 
     /// The lines a stand-in has read.
@@ -4305,8 +4384,8 @@ done"#
         let asked = Permission { rpc: json!("w1"), tool_call: "call-w1".into(), label: "Run ls".into(), input: None, options: vec![Offered { id: "ok".into(), kind: "allow_once".into(), name: "Yes".into() }], plan: false, answering: false, asked_at: 0, form: None };
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, permissions: vec![asked], queue: vec![queue::make("And then?".into())], text: "Working".into(), ..Default::default() });
         let ag = stand_in(account, keeps, &stayed);
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", keeps, "sh"]).arg(let_go.join("heard"));
+        let mut cmd = stand_in_sh(keeps);
+        cmd.arg(let_go.join("heard"));
         let other = connect(account, cmd, std::fs::File::create(let_go.join("log")).unwrap()).unwrap();
 
         hear(account, &other.client, &json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "s1", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": " on it" } } } }));
@@ -4337,8 +4416,7 @@ done"#
         let dir = store::test_dir("acp-stops-starting");
         let account = "test-adapter-stops-starting";
         // It answers the handshake and leaves.
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", r#"read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{}}'"#]);
+        let cmd = stand_in_sh(r#"read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{}}'"#);
         let gone = connect(account, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
         gone.initialize().unwrap();
         wait_until("it to leave", 10, || gone.client.is_closed());
@@ -4356,8 +4434,8 @@ done"#
         // The next one is kept, and the old one's end, heard late, leaves it alone.
         state().agents.insert(account.into(), gone.clone());
         let keeps = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#;
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", keeps, "sh"]).arg(dir.join("heard"));
+        let mut cmd = stand_in_sh(keeps);
+        cmd.arg(dir.join("heard"));
         let next = connect(account, cmd, std::fs::File::create(dir.join("log2")).unwrap()).unwrap();
         assert!(Arc::ptr_eq(&keep_agent(account, next.clone()).unwrap().0, &next));
         stopped(account, &gone.client);
@@ -4830,8 +4908,8 @@ done"#
         let key = key_of(Harness::Antigravity, account, "s1");
         let mode_opts = |cur: &str| json!([{ "id": "mode", "category": "mode", "currentValue": cur, "options": [{ "value": "default" }, { "value": "auto" }, { "value": "plan" }] }]);
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, options: mode_opts("default"), ..Default::default() });
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#, "sh"]).arg(dir.join("heard"));
+        let mut cmd = stand_in_sh(r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#);
+        cmd.arg(dir.join("heard"));
         let ag = connect_as(account, Some((Harness::Antigravity, app_home.clone())), None, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
         state().agents.insert(account.into(), ag.clone());
         let link = ag.client.link();
@@ -4982,8 +5060,8 @@ done"#
         );
         let account = "test-adapter-ag-start-mode";
         let key = key_of(Harness::Antigravity, account, "s1");
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", &script, "sh"]).arg(dir.join("heard"));
+        let mut cmd = stand_in_sh(&script);
+        cmd.arg(dir.join("heard"));
         let ag = connect_as(account, Some((Harness::Antigravity, app_home.clone())), None, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
         state().agents.insert(account.into(), ag.clone());
@@ -8012,8 +8090,7 @@ done"#,
         // Second caller replaces `ag1` via `keep_agent` while the first aborter is STILL paused
         // right after claiming `ending`: `keep_agent` must kill `old_pid` before returning.
         let dir2 = store::test_dir("acp-concurrent-abort-rep");
-        let mut cmd2 = Command::new(crate::procs::posix_tool("sh"));
-        cmd2.args(["-c", "sleep 30"]);
+        let cmd2 = stand_in_sh("sleep 30");
         let ag2 = connect(account, cmd2, std::fs::File::create(dir2.join("log")).unwrap()).unwrap();
         let _lease = keep_agent(account, ag2.clone()).unwrap();
         assert!(ag1.client.is_closed(), "old adapter must be closed before replacement returns");
@@ -8061,8 +8138,7 @@ done"#,
         wait_until("stdout EOF marks transport closed", 10, || ag1.client.is_closed());
 
         let dir2 = store::test_dir("acp-eof-abort-race-rep");
-        let mut cmd2 = Command::new(crate::procs::posix_tool("sh"));
-        cmd2.args(["-c", "sleep 30"]);
+        let cmd2 = stand_in_sh("sleep 30");
         let ag2 = connect(account, cmd2, std::fs::File::create(dir2.join("log")).unwrap()).unwrap();
         let _lease = keep_agent(account, ag2.clone()).unwrap();
         assert!(ag1.client.is_terminated(), "old adapter must be confirmed terminated before replacement installs");
