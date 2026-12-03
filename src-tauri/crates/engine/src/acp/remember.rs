@@ -318,6 +318,7 @@ pub(super) struct QueueWrite {
     pub(super) priority_next_ids: Vec<String>,
     pub(super) in_flight: Option<HeldPrompt>,
     pub(super) returned: Vec<QueuedMessage>,
+    pub(super) recovering_cut: Option<i64>,
 }
 
 /// Builds a `QueueWrite` from `h`, optionally substituting tentative `next_queue` /
@@ -428,6 +429,11 @@ fn queue_write_inner(
     let pre_dispatch = extra_starting.is_some()
         || h.starting_prompt.as_ref().is_some_and(|sp| !sp.in_flight)
         || (h.prompt_id.is_none() && h.turn.as_ref().is_some_and(|t| !t.is_sent()));
+    let recovering_cut = if h.running && pre_dispatch && !h.turn.as_ref().is_some_and(Claim::is_cancelled) && h.permissions.iter().all(|p| p.answering) {
+        h.recovering_cut
+    } else {
+        None
+    };
     let seed = release::harness_of(key).map(|harness| {
         let mut r = Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone());
         if h.running {
@@ -450,10 +456,13 @@ fn queue_write_inner(
             }
         } else if let Some(cut) = h.cut_off {
             r.turn = Some(cut);
+        } else if let Some((cancel_id, at)) = h.unflushed_pause {
+            r.paused_turn = Some(cancel_id);
+            r.paused_at = Some(at);
         }
         r
     });
-    Some(QueueWrite { path, seed, queue, priority_next_ids, in_flight: None, returned })
+    Some(QueueWrite { path, seed, queue, priority_next_ids, in_flight: None, returned, recovering_cut })
 }
 
 pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPrompt]>, next_returned: Option<&[QueuedMessage]>) -> Option<QueueWrite> {
@@ -492,17 +501,14 @@ pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Resul
             }
         }
     }
-    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, None))
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, None, w.recovering_cut))
 }
 
 /// Atomically commits both a queue transition (moving an in-flight prompt out of `queue` into
 /// transient `returned`) AND `TurnMark::Active` in a single checked `store::change` before
 /// `session/prompt` is written to the adapter pipe.
 pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, active_turn: Option<i64>) -> Result<()> {
-    store::noted(
-        &w.path,
-        note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, active_turn.map(|b| (b, TurnMark::Active))),
-    )
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, active_turn.map(|b| (b, TurnMark::Active)), None))
 }
 
 /// Atomically persists the session's current queue/returned state together with a `TurnMark` in
@@ -514,7 +520,13 @@ pub(super) fn note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_mark:
         }
         return;
     };
-    let _ = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, turn_mark));
+    let _ = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, turn_mark, None));
+}
+
+/// Atomically persists a pre-dispatch `carry_on` Stop (`TurnMark::Paused(at)` with `cancel_id`)
+/// AND the returned queue in a single checked `store::change`, recreating a missing row if needed.
+pub(super) fn commit_turn_pause(_sync: &SyncGuard, key: &str, w: &QueueWrite, cancel_id: i64, at: i64) -> Result<()> {
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, Some((cancel_id, TurnMark::Paused(at))), None))
 }
 
 pub(super) fn try_note_queue_locked(sync: &SyncGuard, key: &str) -> Result<()> {
@@ -551,6 +563,7 @@ fn note_queue_in(
     in_flight: Option<&HeldPrompt>,
     returned: &[QueuedMessage],
     turn_mark: Option<(i64, TurnMark)>,
+    recovering_cut: Option<i64>,
 ) -> Result<()> {
     let mut missing = false;
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
@@ -566,6 +579,10 @@ fn note_queue_in(
             }
             if let Some((began, mark)) = turn_mark {
                 changed |= apply_turn_mark(r, began, mark);
+            } else if r.turn.is_none() {
+                if let Some(cut) = recovering_cut.filter(|&c| r.paused_turn.is_none_or(|p| p < c)) {
+                    changed |= apply_turn_mark(r, cut, TurnMark::Active);
+                }
             }
             return changed;
         }
