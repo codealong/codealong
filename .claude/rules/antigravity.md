@@ -206,7 +206,11 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   which can be minutes: `antigravity.rs` (`idled_by_another`), `board/sessions.rs`
   (`antigravity_session`). A row's step count matches its database's steps after its own UI's
   turn end, but a finished one's can be put back too, so a count short of the steps doesn't by
-  itself say a turn is under way. Neither `ANTIGRAVITY_APP_DATA_DIR` nor `JETSKI_APP_DATA_DIR`
+  itself say a turn is under way. The copy can be from a conversation's start: two `agy acp`
+  sessions whose worker went with a server that didn't become its new build (2026-12-02, 1.5.23)
+  were written back with gorm's zero time and no steps over records of 268 and 336 steps, and left
+  every window: a row with no time is read by its transcript's time since (`read_from_in`).
+  Neither `ANTIGRAVITY_APP_DATA_DIR` nor `JETSKI_APP_DATA_DIR`
   moves a run to another folder, and another `HOME` loses the sign-in, so a usage read can't
   keep out of the table (1.3.4, 2026-10-13).
 - Which `agy` has which conversation, by the `presence/<id>.lock` it holds open: `antigravity.rs`
