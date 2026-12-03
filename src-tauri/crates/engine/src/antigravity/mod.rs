@@ -230,6 +230,10 @@ pub struct Conversation {
     pub not_fully_idle: bool,
     pub killed: bool,
     pub last_modified: i64,
+    /// Its row had no time of its own (gorm's "never"), so `last_modified` is when its transcript
+    /// was last written (`read_from_in`). Which of two rows is newer goes by the rows' own times
+    /// (`idled_by_another`), where a row without one is the oldest.
+    pub timeless: bool,
     /// When you last wrote to it.
     pub last_input: Option<i64>,
     /// When its latest prompt went in, by that prompt's own step (`latest_prompt`): the time the
@@ -330,7 +334,8 @@ impl Conversation {
 /// copy can land on that one too: only the terminal UI's log says it ended (`Said::stopped`),
 /// which the reader asks before it takes an idle row for another's doing.
 pub fn idled_by_another(before: Option<&Conversation>, now: &Conversation) -> bool {
-    !now.running() && !now.turn_ended && before.is_some_and(|b| (b.running() || b.idled_by_another || b.step_under_way) && now.last_modified <= b.last_modified && now.step_count <= b.step_count)
+    let row_time = |c: &Conversation| if c.timeless { 0 } else { c.last_modified };
+    !now.running() && !now.turn_ended && before.is_some_and(|b| (b.running() || b.idled_by_another || b.step_under_way) && row_time(now) <= row_time(b) && now.step_count <= b.step_count)
 }
 
 /// A folder's conversations changed since `since_ms`, plus any in `keep` (pinned ones), newest
@@ -403,7 +408,8 @@ fn read_from_in(db: &Connection, dir: &str, since_ms: i64, keep: &HashSet<String
         // starts, and an `agy acp` worker killed mid-session left that copy at its start, no
         // time and no steps, over records of hundreds (2026-12-02: two helpers whose worker went
         // with a server that didn't become its new build).
-        let last_modified = timestamp(&modified).or_else(|| written(&id)).unwrap_or(0);
+        let row_time = timestamp(&modified);
+        let last_modified = row_time.or_else(|| written(&id)).unwrap_or(0);
         if last_modified < since_ms && !keep.contains(&id) {
             continue;
         }
@@ -420,6 +426,7 @@ fn read_from_in(db: &Connection, dir: &str, since_ms: i64, keep: &HashSet<String
             not_fully_idle: truthy(&busy),
             killed: truthy(&killed),
             last_modified,
+            timeless: row_time.is_none(),
             last_input: timestamp(&input),
             parent,
             ..Default::default()
@@ -1804,6 +1811,7 @@ mod tests {
         let rows = read_conversations_in(&folder, written - 60_000, &HashSet::new(), false);
         let got: Vec<(&str, i64)> = rows.iter().map(|c| (c.id.as_str(), c.last_modified)).collect();
         assert_eq!(got, [("lost", written)]);
+        assert!(rows[0].timeless);
         assert_eq!(rows[0].cwd.as_deref(), Some("/work/app"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1947,6 +1955,13 @@ mod tests {
         assert!(!idled_by_another(Some(&idle), &idle));
         assert!(!idled_by_another(None, &idle));
         assert!(!idled_by_another(Some(&running), &running));
+        // Rows with no time of their own are read by their transcript's (`timeless`), which a step
+        // moves on: one written back idle with no time after the running one is still no newer.
+        let running_timeless = Conversation { timeless: true, last_modified: 1_000, step_count: 0, ..running.clone() };
+        let idle_timeless = Conversation { status: "cascade_run_status_idle".into(), not_fully_idle: false, last_modified: 3_000, ..running_timeless.clone() };
+        assert!(idled_by_another(Some(&running_timeless), &idle_timeless));
+        // A row that has a time after one that had none is newer, as the turn's ending writes.
+        assert!(!idled_by_another(Some(&running_timeless), &Conversation { timeless: false, ..idle_timeless.clone() }));
     }
 
     /// A folder read end to end: the summary table, a conversation's own database for the step
