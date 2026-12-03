@@ -385,9 +385,11 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
 mod prompt;
 
 pub(super) use prompt::{
-    flush_steer_recovery, notify_superseded, snapshot_recovery, snapshot_recovery_chain_returned, take_superseded_held, visit_recovery_chain, HandoffRecovery, SteerHandoff,
-    SteerRecoverySnapshot, SupersededWait,
+    flush_steer_recovery, merge_snapshot_returned, notify_superseded, snapshot_has_returned, snapshot_recovery, snapshot_recovery_chain_returned, take_superseded_held, visit_recovery_chain,
+    HandoffRecovery, SteerHandoff, SteerRecoverySnapshot, SupersededWait,
 };
+#[cfg(test)]
+pub(super) use prompt::SettledOutcome;
 use prompt::{finish_prompt_steer, finish_prompt_steer_as, live_anchors, mark_recovery_superseded_by, prep_prompt_steer, prep_prompt_steer_direct, PromptSteerPrep, PromptSteerResult};
 #[cfg(test)]
 use prompt::{finish_prompt_steer_after_write, HandoffState, NewSteerOutcome, SteerSignal};
