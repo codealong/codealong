@@ -59,6 +59,17 @@
       "runs": []
     },
     {
+      "name": "Prune old worktrees",
+      "when": { "kind": "time", "rule": "daily 9:10" },
+      "whenWords": "Every day at 9:10",
+      "nextIn": 720,
+      "run": { "to": "command", "folder": "$lane:0", "command": "python3 scripts/prune-worktrees.py --idle-hours 48", "prompt": "" },
+      "runs": [
+        { "atAgo": 720, "why": "9:10", "outcome": "ran", "said": "Removed 2 idle worktrees (4.2 GB freed)." },
+        { "atAgo": 2160, "why": "9:10", "outcome": "ran", "said": "0 idle >48h; nothing removed." }
+      ]
+    },
+    {
       "name": "Release notes",
       "when": { "kind": "fired" },
       "whenWords": "When it's fired",

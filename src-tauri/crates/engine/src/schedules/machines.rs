@@ -55,7 +55,7 @@ pub(super) fn able_at(s: &Schedule, board: &Board, cfg: &Config, zone: &dyn Zone
     if let Some(why) = board_problem_at(s, board, || lane) {
         return Err(why);
     }
-    if s.run.to != To::Session {
+    if matches!(s.run.to, To::New | To::Thread) {
         let account = s.run.account.trim();
         let on = |name: &str| cfg.accounts.iter().any(|a| a.name == name && !a.disabled);
         if let Some(a) = cfg.accounts.iter().find(|a| a.name == account && a.disabled) {
@@ -560,5 +560,19 @@ mod tests {
         drop_runs(&mut runs, &found);
         assert_eq!(runs.of.keys().map(String::as_str).collect::<Vec<_>>(), ["s-new"]);
         assert_eq!(runs.fired.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["f-2"]);
+    }
+
+    #[test]
+    fn a_command_schedule_runs_without_any_agent_account() {
+        let s = Schedule {
+            id: "s-cmd".into(),
+            name: "Cleanup".into(),
+            when: When::Time { rule: "daily 9:00".into() },
+            run: Run { to: To::Command, command: "echo ok".into(), ..Run::default() },
+            runs_on: RunsOn::Every,
+            ..Schedule::default()
+        };
+        // Even with zero accounts configured, a machine can run a command-only schedule.
+        assert!(able(&s, &Board::default(), &Config::default(), &rule::Local).is_ok());
     }
 }

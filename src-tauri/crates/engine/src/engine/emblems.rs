@@ -47,7 +47,7 @@ impl Engine {
         let scheduled: Vec<crate::emblems::Scheduled> = board
             .schedules
             .iter()
-            .filter(|i| i.schedule.run.to != crate::schedules::To::Session)
+            .filter(|i| matches!(i.schedule.run.to, crate::schedules::To::New | crate::schedules::To::Thread))
             .map(|i| {
                 let sessions = own.remove(&i.schedule.id).unwrap_or_default();
                 let asks = crate::schedules::asks_emblem(i, &sessions, board, &self.cfg, now, &crate::schedules::rule::Local);

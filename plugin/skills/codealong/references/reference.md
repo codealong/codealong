@@ -1721,9 +1721,9 @@ Commands:
   show    One schedule in full, with its latest runs: when, why, how each went, and the
           session it started or sent to
   add     A new schedule. Say when it runs (--at, --watch, --on or --when-fired) and
-          what it's told (--prompt). Made by an agent, what it sends goes as
-          Codealong's, not as your user's, and its sessions are the agent's own
-          (`Started by`). Prints it
+          what it does (--prompt for an agent session, or --command for a shell command
+          with no session). Made by an agent, what it sends goes as Codealong's, not as
+          your user's, and its sessions are the agent's own (`Started by`). Prints it
   edit    Change a schedule in place: it keeps its id, its runs and its notes, which
           removing it and adding it again would lose. It takes what `schedule add` does,
           and only what's given changes: --at, --watch, --on or --when-fired says anew
@@ -1813,9 +1813,10 @@ Options:
 ## codealong schedule add
 
 ```
-A new schedule. Say when it runs (--at, --watch, --on or --when-fired) and what it's
-told (--prompt). Made by an agent, what it sends goes as Codealong's, not as your
-user's, and its sessions are the agent's own (`Started by`). Prints it
+A new schedule. Say when it runs (--at, --watch, --on or --when-fired) and what it does
+(--prompt for an agent session, or --command for a shell command with no session). Made
+by an agent, what it sends goes as Codealong's, not as your user's, and its sessions are
+the agent's own (`Started by`). Prints it
 
 Usage: codealong schedule add [OPTIONS] <NAME>
 
@@ -1879,6 +1880,12 @@ Options:
 
       --prompt-file <PROMPT_FILE>
           The prompt from a file, or from stdin with `-`
+
+      --command <COMMAND>
+          Run this shell command through your login shell in the schedule's worktree (or
+          your home folder), with no agent session. Gets `CODEALONG_SCHEDULE`,
+          `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and `CODEALONG_FINDINGS` (when
+          triggered by a watch, event, check or fire)
 
       --thread[=<YES|NO>]
           Keep one session going: the first run starts it, and each later one is sent to
@@ -2063,6 +2070,12 @@ Options:
 
       --prompt-file <PROMPT_FILE>
           The prompt from a file, or from stdin with `-`
+
+      --command <COMMAND>
+          Run this shell command through your login shell in the schedule's worktree (or
+          your home folder), with no agent session. Gets `CODEALONG_SCHEDULE`,
+          `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and `CODEALONG_FINDINGS` (when
+          triggered by a watch, event, check or fire)
 
       --thread[=<YES|NO>]
           Keep one session going: the first run starts it, and each later one is sent to

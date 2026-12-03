@@ -1389,6 +1389,8 @@ describe('the Schedules view’s list', () => {
   it('narrows to what the find has, by name, when or what it says', () => {
     expect(names(schedulesIn(items, lanes, ALL_PROJECTS, 'gh run'))).toEqual(['Deploys']);
     expect(names(schedulesIn(items, lanes, 'Northwind', 'standup'))).toEqual([]);
+    const cmd = [item('Prune', '/w/app', { run: { ...blankSchedule('/w/app').run, to: 'command', command: 'python3 prune.py' } })];
+    expect(names(schedulesIn(cmd, lanes, 'Northwind', 'prune.py'))).toEqual(['Prune']);
     // Orchestrators keep their stored names authoritative so searching by what's shown always finds them.
     const orchs = [
       item('Northwind orchestrator', '', { orchestrates: { project: 'Northwind' }, whenWords: 'When something in Northwind needs a look' }),

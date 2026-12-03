@@ -377,8 +377,11 @@ pub struct Outbox {
     /// The other device keeps the schedules your machines share (`proto::SCHEDULES`).
     knows_schedules: bool,
     /// It keeps a schedule's `once` (`proto::SCHEDULES_ONCE`); one from before gets none that runs
-    /// once (`schedules::for_older`).
+    /// once (`schedules::for_peer`).
     knows_once: bool,
+    /// It runs command-only schedules (`proto::SCHEDULES_COMMAND`); one from before gets none
+    /// (`schedules::for_peer`).
+    knows_command: bool,
     /// The other device draws emblems as emoji and pictures (`proto::EMBLEM_PICTURES`); one from
     /// before gets none.
     knows_emblems: bool,
@@ -403,6 +406,7 @@ impl Outbox {
             knows_prs: says(codealong_peer::proto::PRS),
             knows_schedules: says(codealong_peer::proto::SCHEDULES),
             knows_once: says(codealong_peer::proto::SCHEDULES_ONCE),
+            knows_command: says(codealong_peer::proto::SCHEDULES_COMMAND),
             knows_emblems: says(codealong_peer::proto::EMBLEM_PICTURES),
             knows_sessions: says(codealong_peer::proto::SESSIONS),
             knows_archived: says(codealong_peer::proto::ARCHIVED),
@@ -412,7 +416,7 @@ impl Outbox {
 
     /// Starts over, so the next feed carries everything, for the same device.
     pub fn restart(&mut self) {
-        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_once: self.knows_once, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, knows_archived: self.knows_archived, ..Outbox::default() };
+        *self = Outbox { knows_cursor: self.knows_cursor, knows_aside: self.knows_aside, knows_prs: self.knows_prs, knows_schedules: self.knows_schedules, knows_once: self.knows_once, knows_command: self.knows_command, knows_emblems: self.knows_emblems, knows_sessions: self.knows_sessions, knows_archived: self.knows_archived, ..Outbox::default() };
     }
 
     /// Picks up where the other device's copy leaves off (`Msg::Have`): the lanes it has, by the
@@ -451,7 +455,7 @@ impl Outbox {
             self.prs = Some(snap.prs_hash);
         }
         if self.knows_schedules && self.schedules != Some(snap.schedules_hash) {
-            msg.schedules = Some(if self.knows_once { snap.schedules.clone() } else { codealong_peer::schedules::for_older(&snap.schedules) });
+            msg.schedules = Some(codealong_peer::schedules::for_peer(&snap.schedules, self.knows_once, self.knows_command));
             self.schedules = Some(snap.schedules_hash);
         }
         if self.knows_archived && (full || self.archived_counts != Some(snap.archived_counts_hash)) {
@@ -1200,6 +1204,13 @@ mod tests {
         assert!(sent.list.is_empty() && sent.gone == vec![codealong_peer::schedules::Gone { id: "s-1".into(), at: 6 }]);
         let sent = Outbox::for_device(&codealong_peer::proto::KNOWS.map(String::from)).next(&snapshot(&Board { shared_schedules: once("Follow-up"), ..board(vec![lane("/a", vec![])]) }, info("Mini"))).unwrap().schedules;
         assert_eq!(sent, Some(once("Follow-up")));
+        // A machine from before command-only schedules gets none, and is told any prior copy is gone.
+        let cmd = codealong_peer::schedules::Shared { list: vec![codealong_peer::schedules::SharedSchedule { id: "s-2".into(), schedule: serde_json::json!({ "name": "Prune", "run": { "to": "command", "command": "echo ok" }, "updatedAt": 12 }), able: true, ..Default::default() }], gone: Vec::new() };
+        let no_cmd: Vec<String> = codealong_peer::proto::KNOWS.iter().filter(|k| **k != codealong_peer::proto::SCHEDULES_COMMAND).map(|k| k.to_string()).collect();
+        let sent = Outbox::for_device(&no_cmd).next(&snapshot(&Board { shared_schedules: cmd.clone(), ..board(vec![lane("/a", vec![])]) }, info("Mini"))).unwrap().schedules.unwrap();
+        assert!(sent.list.is_empty() && sent.gone == vec![codealong_peer::schedules::Gone { id: "s-2".into(), at: 11 }]);
+        let sent = Outbox::for_device(&codealong_peer::proto::KNOWS.map(String::from)).next(&snapshot(&Board { shared_schedules: cmd.clone(), ..board(vec![lane("/a", vec![])]) }, info("Mini"))).unwrap().schedules;
+        assert_eq!(sent, Some(cmd));
     }
 
     #[test]

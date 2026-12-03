@@ -333,7 +333,7 @@ export function todoLabelOptions(rows: TodoItem[], labels: Label[], f: Facets, s
  *  `scheduleProject`; every one under All projects), as the find narrows them. */
 export function schedulesIn(items: ScheduleItem[], lanes: Lane[], project: string, query: string): ScheduleItem[] {
   const words = query.trim().toLowerCase();
-  return items.filter((x) => (project === ALL_PROJECTS || scheduleProject(x, lanes) === project) && (!words || [x.name, x.whenWords, x.run.prompt].some((t) => t.toLowerCase().includes(words))));
+  return items.filter((x) => (project === ALL_PROJECTS || scheduleProject(x, lanes) === project) && (!words || [x.name, x.whenWords, x.run.prompt, x.run.command ?? ''].some((t) => t.toLowerCase().includes(words))));
 }
 
 /** The schedules the harnesses keep that the Schedules view lists: in the project shown, by the
