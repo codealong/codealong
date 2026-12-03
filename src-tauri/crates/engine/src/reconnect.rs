@@ -345,7 +345,7 @@ impl Continuer {
                     // Previous job is still in flight; defer repeat accounting until `told_at`
                     // reports whether that attempt actually sent and when it started.
                     (run.again, false)
-                } else if run.sent_at.take().is_some_and(|t| interrupted_at - t <= AGAIN_MS) {
+                } else if run.sent_at.take().is_some_and(|t| (0..=AGAIN_MS).contains(&(interrupted_at - t))) {
                     (run.again + 1, true)
                 } else {
                     (0, false)
@@ -422,7 +422,7 @@ impl Continuer {
         if run.at != job.at || run.cut_turn != job.cut_turn {
             if !run.counted_again {
                 let interrupted_at = run.cut_turn.map_or(run.at, |ct| run.at.max(ct));
-                if went == Went::Sent && interrupted_at - started_at <= AGAIN_MS {
+                if went == Went::Sent && (0..=AGAIN_MS).contains(&(interrupted_at - started_at)) {
                     run.again += 1;
                     run.counted_again = true;
                 } else {
@@ -943,45 +943,89 @@ mod tests {
         let mut b = board(vec![cut(A, at)]);
         b.rev = rev;
         let mut job = c.due(&b, now, true).jobs.remove(0);
+        let mut started_at = now;
         assert_eq!(c.wake(), None);
 
-        // Repeat `due(Cut_i)`, `due(Cut_{i+1})`, `told(Cut_i, Sent)` through `AGAIN_MAX`:
-        // obsolete completions must arm an immediate wake for each pending newer cut AND still
-        // account for each successful send so recovery stops once `AGAIN_MAX` is reached.
+        // Repeat `due(Cut_i)`, `due(Cut_{i+1})`, `told_at(Cut_i, Sent, started_at, now)` through
+        // `AGAIN_MAX`: obsolete completions must arm an immediate wake for each pending newer cut
+        // AND still account for each successful send so recovery stops once `AGAIN_MAX` is reached.
         for i in 1..AGAIN_MAX {
-            at += 1_000;
-            now += 1_000;
+            at = started_at + 1_000;
+            now = at + 100;
             rev += 1;
             let mut next_b = board(vec![cut(A, at)]);
             next_b.rev = rev;
             assert!(c.due(&next_b, now, true).is_empty(), "cut {i} waits while previous is sending");
             assert_eq!(c.wake(), None);
             now += 500;
-            assert!(!c.told(&job, Went::Sent, now));
+            assert!(!c.told_at(&job, Went::Sent, started_at, now));
             let w = c.wake().expect("obsolete completion must arm immediate wake for pending newer cut");
             assert_eq!(w, now);
             let (d, _) = c.woke(w, &next_b, w, true);
             assert_eq!(d.jobs.len(), 1, "cut {i} must dispatch on wake");
             assert_eq!(d.jobs[0].at, at);
             job = d.jobs[0].clone();
+            started_at = w;
         }
 
         // One more immediate cut while the AGAIN_MAX-th answer is still sending waits until that
         // in-flight attempt actually reports `Sent` (not `AlreadyGoing`), then exhausts `AGAIN_MAX`
         // and leaves it for the user on wake without dispatching another job.
-        at += 1_000;
-        now += 1_000;
+        at = started_at + 1_000;
+        now = at + 100;
         rev += 1;
         let mut final_b = board(vec![cut(A, at)]);
         final_b.rev = rev;
         assert!(c.due(&final_b, now, true).is_empty(), "waits for in-flight AGAIN_MAX-th attempt to report");
         now += 500;
-        assert!(!c.told(&job, Went::Sent, now));
+        assert!(!c.told_at(&job, Went::Sent, started_at, now));
         let w = c.wake().expect("obsolete completion exhausting AGAIN_MAX wakes to emit left notice");
         let (final_due, next_w) = c.woke(w, &final_b, w, true);
         assert!(final_due.jobs.is_empty());
         assert_eq!(final_due.left, vec![("a".to_string(), Why::CutOff)]);
         assert_eq!(next_w, None, "exhausted run must not arm another wake");
+    }
+
+    #[test]
+    fn interruption_predating_attempt_start_does_not_count_as_repeat() {
+        // Both matching and obsolete accounting paths must require `0 <= interrupted_at - started_at <= AGAIN_MS`
+        // so an interruption already observed BEFORE a delayed job's send attempt started does not
+        // consume `AGAIN_MAX` via a negative elapsed time.
+        for board_before_told in [false, true] {
+            let mut c = Continuer::default();
+            let mut rev = 1;
+            let mut now = NOW;
+            let mut at = NOW - 5_000;
+            for i in 0..AGAIN_MAX + 2 {
+                let mut b = board(vec![cut(A, at)]);
+                b.rev = rev;
+                let d = c.due(&b, now, true);
+                assert_eq!((keys(&d), d.left.len()), (vec![A], 0), "predating interruption {i} (board_before_told={board_before_told}) must not exhaust AGAIN_MAX");
+                let job = d.jobs[0].clone();
+                // Next interruption occurred at `at + 1_000`, BEFORE this job's send attempt started
+                // behind slow earlier jobs at `started_at = next_at + 5_000`.
+                let next_at = at + 1_000;
+                let started_at = next_at + 5_000;
+                let finished_at = started_at + 200;
+                rev += 1;
+                let mut next_b = board(vec![cut(A, next_at)]);
+                next_b.rev = rev;
+                if board_before_told {
+                    assert!(c.due(&next_b, next_at + 100, true).is_empty());
+                    assert!(!c.told_at(&job, Went::Sent, started_at, finished_at));
+                    let w = c.wake().expect("predating obsolete Sent must wake pending cut");
+                    let (dw, _) = c.woke(w, &next_b, w, true);
+                    assert_eq!((keys(&dw), dw.left.len()), (vec![A], 0), "obsolete predating cut {i} must not exhaust AGAIN_MAX");
+                    assert!(!c.told_at(&dw.jobs[0], Went::AlreadyGoing, w, w + 10));
+                    at = next_at + 1_000;
+                    now = finished_at + 1_000;
+                } else {
+                    assert!(!c.told_at(&job, Went::Sent, started_at, finished_at));
+                    at = next_at;
+                    now = finished_at + 500;
+                }
+            }
+        }
     }
 
     #[test]

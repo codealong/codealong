@@ -513,6 +513,8 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
         let mut queue = r.queue.clone();
         let priority_next = queue::split_priority_next(r.priority_next.clone(), &r.priority_next_ids, &mut queue);
         let mut dispatch_gens = None;
+        let mut disk_turn_mark = turn_mark;
+        let mut flush_unflushed_pause: Option<(i64, i64)> = None;
         {
             let mut st = state();
             let entry = st.sessions.entry(key.clone()).or_insert_with(|| Hosted {
@@ -523,20 +525,18 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
                 ..Default::default()
             });
             if !entry.running {
-                entry.queue = queue;
-                entry.priority_next = priority_next;
-                entry.returned = r.returned.clone();
                 if r.pending_model.is_some() {
                     entry.pending_model = r.pending_model.clone();
                 }
                 if r.pending_effort.is_some() {
                     entry.pending_effort = r.pending_effort.clone();
                 }
-                // Apply the same monotonic turn-order guard as `remember::apply_turn_mark` using
-                // `entry.note_seq` (which carries any cold-loaded `paused_turn`) so an older
-                // `RestoreActive` / `Active` can never revive a cut over a newer Stop in memory,
-                // and `Done` clears a matching `paused_turn` (`not_cut_off`) just as it does on disk.
                 let latest = entry.note_seq.max(entry.cut_off.unwrap_or(0));
+                let has_pause = entry.cut_off.is_none() && (entry.not_cut_off.is_some() || entry.unflushed_pause.is_some());
+                // Apply the same monotonic turn-order guard as `remember::apply_turn_mark` using
+                // `entry.note_seq` (which carries any cold-loaded `paused_turn` or failed-termination
+                // recovery block) so an older or same-timestamp `RestoreActive` / `Active` can never
+                // revive a cut over a newer pause/block in memory or on disk.
                 match turn_mark {
                     Some((began, TurnMark::Done)) => {
                         if entry.cut_off == Some(began) {
@@ -547,16 +547,20 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
                         }
                     }
                     Some((_, TurnMark::RestoreActive { expected, restore })) => {
-                        if latest <= expected {
+                        if latest < expected || (latest == expected && !has_pause) {
                             entry.cut_off = Some(restore);
                             entry.not_cut_off = None;
+                        } else if has_pause {
+                            disk_turn_mark = None;
                         }
                     }
                     Some((began, TurnMark::Active)) => {
-                        if latest <= began {
+                        if latest < began || (latest == began && !has_pause) {
                             entry.cut_off = Some(began);
                             entry.not_cut_off = None;
                             entry.note_seq = entry.note_seq.max(began);
+                        } else if has_pause {
+                            disk_turn_mark = None;
                         }
                     }
                     Some((began, TurnMark::Paused(at))) => {
@@ -569,6 +573,23 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
                         }
                     }
                     None => {}
+                }
+                if entry.cut_off.is_none() && (entry.not_cut_off.is_some() || entry.unflushed_pause.is_some()) && matches!(turn_mark, Some((_, TurnMark::Active | TurnMark::RestoreActive { .. }))) {
+                    // Newer pause/recovery-block won over an older Active/RestoreActive record:
+                    // merge any drafts/queued prompts into `returned` instead of replacing the
+                    // blocked session's state with runnable queue items.
+                    merge_returned(&mut entry.returned, r.returned.clone());
+                    let mut all_q = priority_next;
+                    all_q.extend(queue);
+                    queue::return_from(&mut entry.returned, all_q);
+                    if let Some((cid, at)) = entry.unflushed_pause {
+                        disk_turn_mark = Some((cid, TurnMark::Paused(at)));
+                        flush_unflushed_pause = Some((cid, at));
+                    }
+                } else {
+                    entry.queue = queue;
+                    entry.priority_next = priority_next;
+                    entry.returned = r.returned.clone();
                 }
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
                 if r.dispatch_idle_priority
@@ -583,10 +604,19 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
         }
         if applied {
             restored += 1;
-            let persisted = match turn_mark {
+            let persisted = match disk_turn_mark {
                 Some(mark) => super::remember::try_note_queue_and_turn_locked(&sync, &key, Some(mark)),
                 None => super::remember::try_note_queue_locked(&sync, &key),
             };
+            if persisted.is_ok() {
+                if let Some(p) = flush_unflushed_pause {
+                    super::set(&key, |h| {
+                        if h.unflushed_pause == Some(p) {
+                            h.unflushed_pause = None;
+                        }
+                    });
+                }
+            }
             if persisted.is_err() {
                 // `try_note_queue_*` already records the latest `QueueWrite` when `remembered`;
                 // ensure `r` is still retained even if the session wasn't marked remembered yet
@@ -1016,10 +1046,10 @@ fn check_retire_locked(st: &mut State, account: &str) -> RetireCheck {
         return RetireCheck::None;
     }
     let Some(ag) = st.agents.get(account) else { return RetireCheck::None };
-    if ag.client.is_closed() || account_busy(st, account, ag) {
+    if !ag.client.is_writable() || account_busy(st, account, ag) {
         return RetireCheck::None;
     }
-    if ag.client.is_stdin_closed() || ag.caps_stale() {
+    if ag.caps_stale() {
         return detach_retired_locked(st, account).map_or(RetireCheck::None, RetireCheck::Retired);
     }
     if !ag.packages_stale() || packages_unavailable_in_test(st, account) {
@@ -1034,7 +1064,7 @@ fn commit_package_retire(account: &str, candidate: &Arc<Agent>) -> Option<Arc<Ag
         return None;
     }
     let ag = st.agents.get(account)?;
-    if !Arc::ptr_eq(ag, candidate) || ag.client.is_closed() || !ag.packages_stale() || account_busy(&st, account, ag) {
+    if !Arc::ptr_eq(ag, candidate) || !ag.client.is_writable() || !ag.packages_stale() || account_busy(&st, account, ag) {
         return None;
     }
     detach_retired_locked(&mut st, account)
@@ -1045,16 +1075,9 @@ fn commit_package_retire(account: &str, candidate: &Arc<Agent>) -> Option<Arc<Ag
 /// and close its harness subprocesses, then notifies the board.
 fn drop_retired(account: &str, retired: Option<Arc<Agent>>) -> bool {
     let Some(ag) = retired else { return false };
-    let broken_stdin = ag.client.is_stdin_closed();
-    if broken_stdin {
-        eprintln!("ACP adapter for {account} closed its input pipe; detaching so the next use starts a replacement.");
-    } else {
-        eprintln!("ACP adapter for {account} is now idle; retiring stale adapter so the next use starts the updated package.");
-    }
+    eprintln!("ACP adapter for {account} is now idle; retiring stale adapter so the next use starts the updated package.");
     let _ = std::thread::Builder::new().name("acp-retire".into()).spawn(move || {
-        if !broken_stdin {
-            ag.client.end_gracefully(RETIRE_GRACE);
-        }
+        ag.client.end_gracefully(RETIRE_GRACE);
         drop(ag);
     });
     notify(Change::Board);
@@ -1173,33 +1196,10 @@ fn flush_unreused_sync(pending: Vec<UnreusedSync>) {
     drop(sync);
 }
 
-/// A descendant process identified by `(pid, kernel start time)` so PID reuse between snapshotting
-/// and signaling can never kill an unrelated process owned by the user.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ProcTarget {
-    pid: u32,
-    started: i64,
-}
-
-impl ProcTarget {
-    fn of(pid: u32) -> Option<Self> {
-        let started = crate::procs::proc_start_ms(pid)?;
-        (pid > 1).then_some(Self { pid, started })
-    }
-
-    fn here(self) -> bool {
-        crate::procs::proc_start_ms(self.pid) == Some(self.started)
-    }
-}
-
 /// Ownership snapshot of an unreattached adapter captured BEFORE its pipes are closed.
 struct TreeSnapshot {
     is_child: bool,
     own_group: bool,
-    /// `Some(targets)` when the kernel process tree was enumerated and every live descendant's
-    /// kernel start time was captured; `None` if ownership or descendant identity could not be
-    /// verified (e.g. parent already exited before snapshotting without an owned process group).
-    descendants: Option<Vec<ProcTarget>>,
 }
 
 fn snapshot_adapter_tree(pid: u32, handed_own_group: bool) -> TreeSnapshot {
@@ -1209,53 +1209,33 @@ fn snapshot_adapter_tree(pid: u32, handed_own_group: bool) -> TreeSnapshot {
         && crate::os::procs::group_of(me) != Some(pid)
         && is_child
         && (handed_own_group || crate::os::procs::group_of(pid) == Some(pid));
-    let descendants = if is_child && !crate::os::procs::is_zombie(pid) {
-        crate::os::procs::tree(pid).and_then(|t| {
-            let mut targets = Vec::new();
-            for d in t.pids.into_iter().filter(|&p| p != pid && p != me && p > 1) {
-                match ProcTarget::of(d) {
-                    Some(target) => targets.push(target),
-                    None if crate::procs::pid_alive(d) => return None,
-                    None => {}
-                }
-            }
-            Some(targets)
-        })
-    } else {
-        None
-    };
-    TreeSnapshot { is_child, own_group, descendants }
+    TreeSnapshot { is_child, own_group }
 }
 
-/// Terminates an unreattached adapter child and its worker tree using its owned process group
-/// and/or verified `(pid, start_time)` descendants captured BEFORE closing its pipes. Never uses
-/// `ps` (which can fail/time out with an empty list) and never signals an unverified recycled PID.
-/// Returns `true` only when the old adapter and its worker tree are confirmed gone.
+/// Terminates an unreattached adapter child and its owned process group captured BEFORE closing
+/// its pipes. Never relies on bounded `ps` / `procs::tree` listings (which can truncate or race
+/// with PID reuse): legacy ungrouped adapters (`!own_group`) have their direct child killed and
+/// reaped, then return `false` so automatic recovery is withheld when worker exit cannot be proved.
 fn terminate_unreattached(pid: u32, snap: TreeSnapshot) -> bool {
     if pid == 0 {
         return true;
     }
-    // Without either an owned process group (covering workers reparented on parent EOF) or a
-    // verified kernel tree snapshot captured while the parent was still our child, we cannot prove
-    // no worker survived; still kill our direct child if present, but withhold automatic recovery.
-    let can_verify_workers = snap.own_group || snap.descendants.is_some();
     if !snap.is_child {
         return false;
     }
-    let mut kill_ok = can_verify_workers;
-    if snap.own_group {
-        if crate::os::procs::signal_group(pid, crate::os::procs::Signal::Kill).is_err() && crate::os::procs::group_alive(pid) {
-            kill_ok = false;
+    if !snap.own_group {
+        let _ = crate::os::procs::signal(pid, crate::os::procs::Signal::Kill);
+        if !crate::os::procs::try_reap(pid) {
+            std::thread::spawn(move || crate::os::pty::reap(pid));
         }
+        return false;
+    }
+    let mut kill_ok = true;
+    if crate::os::procs::signal_group(pid, crate::os::procs::Signal::Kill).is_err() && crate::os::procs::group_alive(pid) {
+        kill_ok = false;
     }
     if crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_err() && crate::procs::pid_alive(pid) {
         kill_ok = false;
-    }
-    let targets = snap.descendants.unwrap_or_default();
-    for &t in &targets {
-        if t.here() && crate::os::procs::signal(t.pid, crate::os::procs::Signal::Kill).is_err() && t.here() {
-            kill_ok = false;
-        }
     }
     let until = Instant::now() + Duration::from_secs(2);
     let mut reaped = crate::os::procs::try_reap(pid);
@@ -1263,13 +1243,12 @@ fn terminate_unreattached(pid: u32, snap: TreeSnapshot) -> bool {
         if !reaped {
             reaped = crate::os::procs::try_reap(pid);
         }
-        if snap.own_group && crate::os::procs::group_alive(pid) {
+        if crate::os::procs::group_alive(pid) {
             let _ = crate::os::procs::signal_group(pid, crate::os::procs::Signal::Kill);
         }
         let parent_gone = reaped || !crate::procs::pid_alive(pid);
-        let group_gone = !snap.own_group || !crate::os::procs::group_alive(pid);
-        let workers_gone = targets.iter().all(|&t| !t.here());
-        if parent_gone && group_gone && workers_gone {
+        let group_gone = !crate::os::procs::group_alive(pid);
+        if parent_gone && group_gone {
             return kill_ok;
         }
         std::thread::sleep(Duration::from_millis(15));
@@ -1278,9 +1257,7 @@ fn terminate_unreattached(pid: u32, snap: TreeSnapshot) -> bool {
     if !reaped {
         std::thread::spawn(move || crate::os::pty::reap(pid));
     }
-    let group_gone = !snap.own_group || !crate::os::procs::group_alive(pid);
-    let workers_gone = targets.iter().all(|&t| !t.here());
-    kill_ok && parent_gone && group_gone && workers_gone
+    kill_ok && parent_gone && !crate::os::procs::group_alive(pid)
 }
 
 /// Restores sessions whose handed adapter was retired or failed to re-attach, merging handed
@@ -1401,7 +1378,7 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
                         all_q.append(&mut handed_queue);
                         queue::return_from(&mut returned, all_q);
                         let block_at = prev_not_cut.unwrap_or(0).max(s.not_cut_off.unwrap_or(0)).max(now).max(s.since).max(s.note_seq);
-                        let block_id = s.note_seq.max(s.since).max(prev_seq).max(prev_cut.unwrap_or(0)).max(block_at);
+                        let block_id = (s.note_seq.max(s.since).max(prev_seq).max(prev_cut.unwrap_or(0)) + 1).max(block_at);
                         error = Some("Its previous agent is still running; couldn't stop it to recover.".into());
                         (
                             Vec::new(),
@@ -1462,7 +1439,7 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
                 };
                 if !terminated && (cut_off.is_some() || s.autonomous_busy) {
                     let block_at = not_cut_off.unwrap_or(0).max(prev_not_cut.unwrap_or(0)).max(now).max(s_seq).max(cut_off.unwrap_or(0));
-                    let block_id = s_seq.max(prev_seq).max(cut_off.unwrap_or(0)).max(prev_cut.unwrap_or(0)).max(block_at);
+                    let block_id = (s_seq.max(prev_seq).max(cut_off.unwrap_or(0)).max(prev_cut.unwrap_or(0)) + 1).max(block_at);
                     cut_off = None;
                     not_cut_off = Some(block_at);
                     pending_pause = Some((block_id, block_at));
@@ -1644,12 +1621,10 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             let can_restart = stale_told || (stale_packages && pkgs_ready);
             if can_restart && !has_active_work(&h) {
                 eprintln!("ACP adapter for {} {reason} and is idle; letting it restart.", h.account);
+                let snap = snapshot_adapter_tree(h.pid, h.own_group);
+                let terminated = terminate_unreattached(h.pid, snap);
                 h.close_fds();
-                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions), true);
-                if h.pid > 0 {
-                    let pid = h.pid;
-                    std::thread::spawn(move || crate::os::pty::reap(pid));
-                }
+                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions), terminated);
                 continue;
             }
             if !can_restart {
@@ -1693,7 +1668,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         // SAFETY: `serve.rs::take_handover` received both fds from `HandOverSocket` and passed
         // exclusive ownership here.
         let restored = unsafe {
-            rpc::Client::from_handed_watched(h.pid, h.stdin_fd, h.stdout_fd, h.next_id, &h.pending_ids, h.unread, rpc::Wire::JsonRpc2, answer_hooks, move |link, heard| {
+            rpc::Client::from_handed_watched(h.pid, h.own_group, h.stdin_fd, h.stdout_fd, h.next_id, &h.pending_ids, h.unread, rpc::Wire::JsonRpc2, answer_hooks, move |link, heard| {
                 let (lock, cv) = &*gate;
                 let mut open = lock.lock().unwrap_or_else(|e| e.into_inner());
                 while !*open {
@@ -3482,30 +3457,26 @@ done
         preloaded.remembered_file = Some(hosted_path.clone());
         state().sessions.insert(key.clone(), preloaded);
 
-        // Spawn a real owned adapter child that spawns a separate background worker surviving
-        // parent EOF, verifying `take_over` terminates BOTH adapter and owned worker before making
-        // the session recoverable (and never passes pid 0).
+        // Spawn a real owned adapter child on POSIX (where pipe handover is supported) that spawns
+        // a separate background worker surviving parent EOF, verifying `take_over` terminates BOTH
+        // adapter and owned worker before making the session recoverable.
         let worker_pid_file = dir.join("worker.pid");
-        let mut child_cmd = Command::new(crate::procs::posix_tool("sh"));
-        crate::os::procs::own_group(&mut child_cmd);
-        if crate::os::is_windows() {
-            child_cmd.args(["-c", "exec <&-; sleep 30"]);
+        let (pid, worker_pid) = if !crate::os::procs::supports_pipe_handover() {
+            (0, None)
         } else {
+            let mut child_cmd = Command::new(crate::procs::posix_tool("sh"));
+            crate::os::procs::own_group(&mut child_cmd);
             child_cmd.args([
                 "-c",
                 &format!("sleep 30 & echo $! > '{}'; exec <&-; sleep 30", worker_pid_file.display()),
             ]);
-        }
-        let child = child_cmd.spawn().unwrap();
-        let pid = child.id();
-        std::mem::forget(child);
-        let worker_pid = if crate::os::is_windows() {
-            None
-        } else {
+            let child = child_cmd.spawn().unwrap();
+            let pid = child.id();
+            std::mem::forget(child);
             assert!(wait_until(Duration::from_secs(5), || {
                 std::fs::read_to_string(&worker_pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
             }));
-            Some(std::fs::read_to_string(&worker_pid_file).unwrap().trim().parse::<u32>().unwrap())
+            (pid, Some(std::fs::read_to_string(&worker_pid_file).unwrap().trim().parse::<u32>().unwrap()))
         };
 
         let handed = Handed {
@@ -4192,7 +4163,7 @@ done
             std::mem::forget(unowned);
             assert!(wait_until(Duration::from_secs(5), || crate::os::procs::is_zombie(unowned_pid)));
             let unowned_snap = snapshot_adapter_tree(unowned_pid, false);
-            assert!(!unowned_snap.own_group && unowned_snap.descendants.is_none());
+            assert!(!unowned_snap.own_group);
             assert!(!terminate_unreattached(unowned_pid, unowned_snap), "unowned zombie pid must withhold recovery");
             std::mem::forget(child);
 
@@ -4445,16 +4416,13 @@ done
         assert_eq!(disk_cut[0].paused_turn, None);
         assert_eq!(disk_cut[0].clone().into_hosted(2100).cut_off, Some(2000));
 
-        // 7. Handover payload from `hand_over_matching` where `s.returned` carries a compatibility
-        // copy of `deferred_returned` (`[B]`) alongside unanchored selected prompt `A`: failed
-        // reattachment must strip the compat copy before merging and restore `[A, B]`.
-        let acct_st = "test-compat-steer-order";
-        let key_st = format!("antigravity:{acct_st}:s-st");
-        let path_st = dir.join("hosted-st.json");
-        std::fs::write(&path_st, "[]").unwrap();
-        let ag_st = fake_adapter(acct_st, "sleep 30");
-        let (req_id, _rx_st) = ag_st.client.start_request_if("session/prompt", json!({ "sessionId": "s-st" }), None, || true).unwrap().unwrap();
-        let turn_st = Claim::already_sent();
+        // 7a. Cross-platform compat-copy merge (also runs on Windows where pipe handover is
+        // unsupported): `HandedSession.returned` carrying a compatibility copy of `deferred_returned`
+        // (`[B]`) alongside unanchored selected prompt `A` must strip `B` before merging -> `[A, B]`.
+        let acct_st_x = "test-compat-steer-xplat";
+        let key_st_x = format!("antigravity:{acct_st_x}:s-stx");
+        let path_st_x = dir.join("hosted-stx.json");
+        std::fs::write(&path_st_x, "[]").unwrap();
         let selected_a = queue::make_as("Selected A".into(), Some(queue::QueueAuthor::User));
         let deferred_b = QueuedMessage { id: "def-b".into(), text: "Deferred B".into(), at: 2000 };
         let snap_st = super::super::steer::SteerRecoverySnapshot {
@@ -4465,57 +4433,274 @@ done
             superseded: false,
             deferred_returned: vec![deferred_b.clone()],
         };
-        let guard_st = super::super::steer::RollbackGuard::new(acct_st, &key_st, Some(selected_a.id.clone()), Some(turn_st.clone()), 0);
-        let (_hnd_st, rec_st) = super::super::steer::SteerHandoff::from_handed(&key_st, &turn_st, snap_st, ag_st.clone(), req_id, guard_st);
-        state().sessions.insert(
-            key_st.clone(),
-            Hosted {
-                account: acct_st.into(),
-                id: "s-st".into(),
-                cwd: "/w".into(),
-                loaded: true,
-                held: true,
-                running: true,
-                turn: Some(turn_st),
-                prompt_id: Some(req_id),
-                since: 1800,
-                note_seq: 1800,
-                steer_recovery: Some((Claim::already_sent(), rec_st.clone())),
-                remembered: true,
-                remembered_file: Some(path_st.clone()),
-                ..Default::default()
-            },
-        );
-        // Tie `steer_recovery` to the exact `turn` claim stored in `Hosted`.
-        {
-            let mut st = state();
-            let h = st.sessions.get_mut(&key_st).unwrap();
-            let t = h.turn.clone().unwrap();
-            h.steer_recovery = Some((t, rec_st));
-        }
-        let mut handed_st = hand_over_matching(|a| a == acct_st);
-        assert_eq!(handed_st.len(), 1);
-        let mut h_st = handed_st.remove(0);
-        // Simulate a handover payload that includes the rollback-compatibility copy of `B` in `s.returned`.
-        h_st.sessions[0].returned.push(deferred_b);
-        // Force failed reattachment (`stdin_fd = -1`), closing the original dup'd fds cleanly.
-        h_st.close_fds();
-        assert_eq!(take_over(vec![h_st]), 0);
+        let sess_st_x = HandedSession {
+            key: key_st_x.clone(),
+            id: "s-stx".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: true,
+            autonomous_busy: false,
+            prompt_id: Some(11),
+            since: 1800,
+            note_seq: 1800,
+            permissions: Vec::new(),
+            queue: Vec::new(),
+            queued_items: Vec::new(),
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: vec![deferred_b.clone()],
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_st_x.clone()),
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: Some(snap_st.clone()),
+            unflushed_pause: None,
+            queue_dirty: false,
+        };
+        assert!(restore_unreused_sessions(acct_st_x, vec![sess_st_x], true));
         assert_eq!(
-            state().sessions[&key_st].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            state().sessions[&key_st_x].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
             vec!["Selected A", "Deferred B"],
             "compat copy of B in s.returned must not invert unanchored [A, B] into [B, A]"
         );
-        let disk_st = super::super::remember::load_remembered_in(&path_st, 2200);
+        let disk_st_x = super::super::remember::load_remembered_in(&path_st_x, 2200);
         assert_eq!(
-            disk_st[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            disk_st_x[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
             vec!["Selected A", "Deferred B"]
         );
+        state().sessions.remove(&key_st_x);
 
-        for k in [key_blk, key_run, key_cut, key_st] {
+        // 7b. Live `hand_over_matching` payload round-trip (POSIX, where pipe handover is supported).
+        if crate::os::procs::supports_pipe_handover() {
+            let acct_st = "test-compat-steer-order";
+            let key_st = format!("antigravity:{acct_st}:s-st");
+            let path_st = dir.join("hosted-st.json");
+            std::fs::write(&path_st, "[]").unwrap();
+            let ag_st = fake_adapter(acct_st, "sleep 30");
+            let (req_id, _rx_st) = ag_st.client.start_request_if("session/prompt", json!({ "sessionId": "s-st" }), None, || true).unwrap().unwrap();
+            let turn_st = Claim::already_sent();
+            let guard_st = super::super::steer::RollbackGuard::new(acct_st, &key_st, Some(selected_a.id.clone()), Some(turn_st.clone()), 0);
+            let (_hnd_st, rec_st) = super::super::steer::SteerHandoff::from_handed(&key_st, &turn_st, snap_st, ag_st.clone(), req_id, guard_st);
+            state().sessions.insert(
+                key_st.clone(),
+                Hosted {
+                    account: acct_st.into(),
+                    id: "s-st".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    running: true,
+                    turn: Some(turn_st),
+                    prompt_id: Some(req_id),
+                    since: 1800,
+                    note_seq: 1800,
+                    steer_recovery: Some((Claim::already_sent(), rec_st.clone())),
+                    remembered: true,
+                    remembered_file: Some(path_st.clone()),
+                    ..Default::default()
+                },
+            );
+            {
+                let mut st = state();
+                let h = st.sessions.get_mut(&key_st).unwrap();
+                let t = h.turn.clone().unwrap();
+                h.steer_recovery = Some((t, rec_st));
+            }
+            let mut handed_st = hand_over_matching(|a| a == acct_st);
+            assert_eq!(handed_st.len(), 1);
+            let mut h_st = handed_st.remove(0);
+            h_st.sessions[0].returned.push(deferred_b);
+            h_st.close_fds();
+            assert_eq!(take_over(vec![h_st]), 0);
+            assert_eq!(
+                state().sessions[&key_st].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+                vec!["Selected A", "Deferred B"],
+                "hand_over_matching payload with compat copy of B must restore [A, B]"
+            );
+            state().sessions.remove(&key_st);
+            state().agents.remove(acct_st);
+        }
+
+        // 10. Startup order: `restore_unreused_sessions(..., terminated = false)` followed by
+        // `take_over_recovered_queues` carrying an older `TurnMark::Active` / `RestoreActive` must
+        // NOT reinstate `cut_off` or replace the recovery block with runnable queue items.
+        let acct_rq = "test-block-vs-recovered-queue";
+        let key_rq = format!("antigravity:{acct_rq}:s-rq");
+        let path_rq = dir.join("hosted-rq.json");
+        let mut rec_rq = super::super::Remembered::new(Harness::Antigravity, acct_rq.into(), "s-rq".into(), "/w".into());
+        rec_rq.turn = Some(1000);
+        super::super::remember_in(&path_rq, rec_rq).unwrap();
+        let mut pre_rq = super::super::remember::load_remembered_in(&path_rq, 1100).remove(0).into_hosted(1100);
+        pre_rq.remembered_file = Some(path_rq.clone());
+        state().sessions.insert(key_rq.clone(), pre_rq);
+        let sess_rq = HandedSession {
+            key: key_rq.clone(),
+            id: "s-rq".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: false,
+            autonomous_busy: false,
+            prompt_id: None,
+            since: 1000,
+            note_seq: 1000,
+            permissions: Vec::new(),
+            queue: Vec::new(),
+            queued_items: Vec::new(),
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_rq.clone()),
+            cut_off: Some(1000),
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+            queue_dirty: false,
+        };
+        assert!(restore_unreused_sessions(acct_rq, vec![sess_rq], false));
+        let block_seq = state().sessions[&key_rq].note_seq;
+        let rq_item = HandedRecoveredQueue {
+            key: key_rq.clone(),
+            account: acct_rq.into(),
+            id: "s-rq".into(),
+            cwd: "/w".into(),
+            queue: vec![queue::make_as("Carryover follow-up".into(), Some(queue::QueueAuthor::User))],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            returned: Vec::new(),
+            clear_turn_began: None,
+            pending_turn_mark: Some((block_seq, TurnMark::RestoreActive { expected: block_seq, restore: 1000 })),
+            pending_model: None,
+            pending_effort: None,
+            dispatch_idle_priority: false,
+        };
+        assert_eq!(take_over_recovered_queues_with(vec![rq_item], false), 1);
+        {
+            let h = &state().sessions[&key_rq];
+            assert_eq!(h.cut_off, None, "recovered-queue RestoreActive must not undo termination-failure block");
+            assert!(h.not_cut_off.is_some());
+            assert!(h.queue.is_empty(), "blocked session must move carryover queue to returned");
+            assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Carryover follow-up"]);
+        }
+        let disk_rq = super::super::remember::load_remembered_in(&path_rq, 2200);
+        assert_eq!(disk_rq[0].turn, None, "disk must remain paused after recovered-queue pass");
+        assert!(disk_rq[0].paused_turn.is_some());
+
+        // 11. Stale-adapter retirement path in `take_over` (`!has_active_work` with idle `cut_off`):
+        // must verify termination (killing owned group worker or withholding recovery if unowned).
+        if crate::os::procs::supports_pipe_handover() {
+            let acct_stale = "test-stale-cut-worker";
+            let key_stale = format!("antigravity:{acct_stale}:s-stale");
+            let path_stale = dir.join("hosted-stale-cut.json");
+            let mut rec_st = super::super::Remembered::new(Harness::Antigravity, acct_stale.into(), "s-stale".into(), "/w".into());
+            rec_st.turn = Some(2000);
+            super::super::remember_in(&path_stale, rec_st).unwrap();
+            let wfile = dir.join("stale-worker.pid");
+            let ag_stale = fake_adapter(acct_stale, &format!("(sleep 30 </dev/null >/dev/null 2>&1) & echo $! > '{}'; cat >/dev/null", wfile.display()));
+            assert!(wait_until(Duration::from_secs(5), || {
+                std::fs::read_to_string(&wfile).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
+            }));
+            let wpid: u32 = std::fs::read_to_string(&wfile).unwrap().trim().parse().unwrap();
+            state().sessions.insert(
+                key_stale.clone(),
+                Hosted {
+                    account: acct_stale.into(),
+                    id: "s-stale".into(),
+                    cwd: "/w".into(),
+                    loaded: true,
+                    held: true,
+                    cut_off: Some(2000),
+                    since: 2000,
+                    note_seq: 2000,
+                    remembered: true,
+                    remembered_file: Some(path_stale.clone()),
+                    ..Default::default()
+                },
+            );
+            let mut handed_stale = hand_over_matching(|a| a == acct_stale);
+            assert_eq!(handed_stale.len(), 1);
+            handed_stale[0].told = Some(json!({ "old_build": true }));
+            drop(ag_stale);
+            assert_eq!(take_over(handed_stale), 0);
+            assert!(!crate::procs::pid_alive(wpid), "stale retirement path must terminate worker {wpid} before restoring cut_off");
+            assert_eq!(state().sessions[&key_stale].cut_off, Some(2000));
+            state().sessions.remove(&key_stale);
+        }
+
+        // 12. Failed reattachment with `queue_dirty: true` and empty handed `returned` while cold
+        // disk row still contains an already-delivered draft: must NOT resurrect the cold draft.
+        let acct_dirty = "test-dirty-empty-reattach";
+        let key_dirty = format!("antigravity:{acct_dirty}:s-dirty");
+        let path_dirty = dir.join("hosted-dirty.json");
+        let mut rec_dirty = super::super::Remembered::new(Harness::Antigravity, acct_dirty.into(), "s-dirty".into(), "/w".into());
+        rec_dirty.turn = Some(1500);
+        rec_dirty.returned = vec![QueuedMessage { id: "delivered-1".into(), text: "Already delivered".into(), at: 1400 }];
+        super::super::remember_in(&path_dirty, rec_dirty).unwrap();
+        let mut pre_dirty = super::super::remember::load_remembered_in(&path_dirty, 1600).remove(0).into_hosted(1600);
+        pre_dirty.remembered_file = Some(path_dirty.clone());
+        state().sessions.insert(key_dirty.clone(), pre_dirty);
+        let sess_dirty = HandedSession {
+            key: key_dirty.clone(),
+            id: "s-dirty".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: true,
+            autonomous_busy: false,
+            prompt_id: Some(12),
+            since: 1500,
+            note_seq: 1500,
+            permissions: Vec::new(),
+            queue: Vec::new(),
+            queued_items: Vec::new(),
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_dirty.clone()),
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+            queue_dirty: true,
+        };
+        assert!(restore_unreused_sessions(acct_dirty, vec![sess_dirty], true));
+        assert!(state().sessions[&key_dirty].returned.is_empty(), "dirty empty handed returned must not resurrect delivered cold draft");
+        let disk_dirty = super::super::remember::load_remembered_in(&path_dirty, 1700);
+        assert!(disk_dirty[0].returned.is_empty(), "dirty empty handed returned must flush clean empty list to disk");
+
+        for k in [key_blk, key_run, key_cut, key_rq, key_dirty] {
             state().sessions.remove(&k);
         }
-        state().agents.remove(acct_st);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -659,11 +659,34 @@ impl Group {
 
     /// Terminates every process in the job object.
     pub fn kill(&mut self, child: &mut std::process::Child) {
+        self.kill_group();
+        let _ = child.kill();
+    }
+
+    /// Terminates every remaining process in the job object (used after the leader is reaped).
+    pub fn kill_group(&self) {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::TerminateJobObject;
         // SAFETY: `self.job` is a valid job object handle owned by `self`.
         unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
-        let _ = child.kill();
+    }
+
+    /// Whether any process in the job object is still active.
+    pub fn any_alive(&self) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{JobObjectBasicAccountingInformation, QueryInformationJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION};
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `self.job` is a valid job handle and `info` matches `JobObjectBasicAccountingInformation`.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.job.as_raw_handle(),
+                JobObjectBasicAccountingInformation,
+                (&mut info as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        ok != 0 && info.ActiveProcesses > 0
     }
 }
 
