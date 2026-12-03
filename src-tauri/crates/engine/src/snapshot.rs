@@ -1282,4 +1282,108 @@ mod tests {
         assert!(describe_default_link("aside").starts_with("In Aside:"));
         assert!(describe_default_link("").starts_with("In the default browser:"));
     }
+
+    /// `--snapshot --remove-worktree` goes through `board_now()` -> `engine::snapshot_handle`,
+    /// which keeps an unprompted live Claude terminal off the board and out of `ArchivedIndex`
+    /// while still blocking removal of the clean, unlocked linked worktree it occupies.
+    #[test]
+    fn snapshot_remove_worktree_refuses_worktree_with_unprompted_live_terminal() {
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-snapshot-unlisted-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let home = dunce::canonicalize(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["snapshot::tests::snapshot_remove_worktree_refuses_worktree_with_unprompted_live_terminal", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .env_remove("XDG_STATE_HOME")
+                .env_remove("XDG_CACHE_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+
+        let root = crate::util::home();
+        let projects = root.join("projects");
+        let main = projects.join("meadow");
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |args: &[&str]| crate::procs::run("git", &[&["-C", main.to_str().unwrap()], args].concat(), None, std::time::Duration::from_secs(20)).unwrap();
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "meadow@example.test"]);
+        git(&["config", "user.name", "Meadow Test"]);
+        std::fs::write(main.join("README.md"), "hello\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&["commit", "-m", "initial"]);
+
+        let wt = projects.join("meadow-scratch");
+        git(&["worktree", "add", "-b", "worktree-meadow-scratch", wt.to_str().unwrap()]);
+        let wt = dunce::canonicalize(&wt).unwrap();
+        let wt_str = wt.to_string_lossy().into_owned();
+
+        let claude_home = root.join("claude-home");
+        std::fs::create_dir_all(claude_home.join("sessions")).unwrap();
+        let pid = std::process::id();
+        let now = crate::util::now_ms();
+        let entry = serde_json::json!({
+            "pid": pid,
+            "sessionId": "meadow-snapshot-empty",
+            "cwd": wt_str,
+            "name": "meadow-scratch",
+            "status": "idle",
+            "kind": "interactive",
+            "startedAt": now - 5_000,
+            "statusUpdatedAt": now - 1_000
+        });
+        std::fs::write(claude_home.join(format!("sessions/{pid}.json")), entry.to_string()).unwrap();
+
+        let cfg = config::Config {
+            scan: vec![projects.to_string_lossy().into_owned()],
+            accounts: vec![config::AccountCfg {
+                name: "claude".into(),
+                harness: "claude".into(),
+                home: claude_home.to_string_lossy().into_owned(),
+                command: None,
+                start: None,
+                acp: None,
+                monthly: None,
+                per_token: false,
+                usage_cap: None,
+                disabled: false,
+                chrome_profile: None,
+            }],
+            ..config::Config::default()
+        };
+        config::write(&cfg).unwrap();
+
+        let handle = board_now();
+        let (board, archived) = handle.snapshot();
+        let wt_lane = board.lanes.iter().find(|l| l.id == wt_str).expect("board_now discovers linked worktree");
+        assert!(wt_lane.sessions.is_empty(), "unprompted terminal stays off the board");
+        assert!(archived.is_empty(), "unprompted terminal stays out of ArchivedIndex entries");
+        assert_eq!(archived.unlisted_running_in(&wt_str), 1, "board_now preserves live unlisted occupancy");
+
+        for dry_run in [true, false] {
+            let argv = if dry_run {
+                line(&["--snapshot", "--remove-worktree", &wt_str, "--dry-run"])
+            } else {
+                line(&["--snapshot", "--remove-worktree", &wt_str])
+            };
+            let args = Args(&argv);
+            let out = remove_worktree(&args, std::slice::from_ref(&wt_str)).ok().expect("remove_worktree succeeds");
+            let removal: api::Removal = serde_json::from_str(&out).unwrap();
+            assert!(!removal.removed, "dry_run={dry_run}: must refuse removing occupied worktree: {removal:?}");
+            assert!(removal.message.contains("running"), "dry_run={dry_run}: expected running reason, got {:?}", removal.message);
+        }
+        assert!(wt.exists(), "worktree must remain on disk");
+
+        std::fs::write(root.join("ran"), "").unwrap();
+    }
 }
