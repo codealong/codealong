@@ -445,8 +445,12 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
         if let Err(e) = persisted {
             eprintln!("codealong: couldn't persist timed-out steering recovery for {key} ({e:#}); carrying it in handover payload.");
         }
-        let has_idle_runnable = state().sessions.get(&key).is_some_and(|h| {
-            !h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && (!h.priority_next.is_empty() || !h.queue.is_empty())
+        let has_idle_runnable = state().sessions.get_mut(&key).is_some_and(|h| {
+            let ok = !h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && super::handover::has_idle_work(h);
+            if ok {
+                h.dispatch_idle = true;
+            }
+            ok
         });
         if idle_priority_dispatch.contains(&key) || has_idle_runnable {
             super::remember::mark_idle_priority_dispatch_locked(sync, &key);
@@ -1042,17 +1046,26 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
         };
         match claimed {
             Claimed::PriorityNext { account, msg, before_ids, after_ids, orig_turn, orig_cancel_gen, write } => {
-                let rollback_guard = RollbackGuard::new(account, key, Some(msg.id.clone()), orig_turn.clone(), orig_cancel_gen);
+                let rollback_guard = RollbackGuard::new(&account, key, Some(msg.id.clone()), orig_turn.clone(), orig_cancel_gen);
                 if let Some(w) = write.as_ref() {
                     if let Err(e) = write_queue(&sync, key, w) {
                         rollback_guard.mark_finishing(FlightOutcome::NotDelivered);
-                        {
+                        let handing_over = super::handover::is_handing_over_account(&account);
+                        let mark_idle = {
                             let mut st = state();
-                            if let Some(h) = st.sessions.get_mut(key) {
-                                rollback_steer_claim(h, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen, HANDING_OVER.load(Ordering::SeqCst));
-                            }
-                        }
+                            st.sessions.get_mut(key).is_some_and(|h| {
+                                rollback_steer_claim(h, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen, handing_over);
+                                let idle = !h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && super::handover::has_idle_work(h);
+                                if idle {
+                                    h.dispatch_idle = true;
+                                }
+                                idle
+                            })
+                        };
                         note_queue_locked(&sync, key);
+                        if mark_idle {
+                            super::remember::mark_idle_priority_dispatch_locked(&sync, key);
+                        }
                         drop(sync);
                         drop(rollback_guard);
                         notify(Change::Board);
@@ -1090,13 +1103,22 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                 if let Some(w) = write.as_ref() {
                     if let Err(e) = write_queue(&sync, key, w) {
                         guard.mark_finishing(FlightOutcome::NotDelivered);
-                        {
+                        let handing_over = super::handover::is_handing_over_account(&ag.account);
+                        let mark_idle = {
                             let mut st = state();
-                            if let Some(h) = st.sessions.get_mut(key) {
-                                rollback_steer_claim(h, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen, HANDING_OVER.load(Ordering::SeqCst));
-                            }
-                        }
+                            st.sessions.get_mut(key).is_some_and(|h| {
+                                rollback_steer_claim(h, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen, handing_over);
+                                let idle = !h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && super::handover::has_idle_work(h);
+                                if idle {
+                                    h.dispatch_idle = true;
+                                }
+                                idle
+                            })
+                        };
                         note_queue_locked(&sync, key);
+                        if mark_idle {
+                            super::remember::mark_idle_priority_dispatch_locked(&sync, key);
+                        }
                         drop(sync);
                         drop(guard);
                         notify(Change::Board);
@@ -1130,13 +1152,22 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
         let _guard = RollbackGuard::new(&account, key, Some(msg.id.clone()), orig_turn.clone(), orig_cancel_gen);
         _guard.mark_finishing(FlightOutcome::NotDelivered);
         let sync = lock_turn_sync();
-        {
+        let handing_over = super::handover::is_handing_over_account(&account);
+        let mark_idle = {
             let mut st = state();
-            if let Some(h) = st.sessions.get_mut(key) {
-                rollback_steer_claim(h, msg, before_ids, after_ids, orig_turn, orig_cancel_gen, HANDING_OVER.load(Ordering::SeqCst));
-            }
-        }
+            st.sessions.get_mut(key).is_some_and(|h| {
+                rollback_steer_claim(h, msg, before_ids, after_ids, orig_turn, orig_cancel_gen, handing_over);
+                let idle = !h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && super::handover::has_idle_work(h);
+                if idle {
+                    h.dispatch_idle = true;
+                }
+                idle
+            })
+        };
         note_queue_locked(&sync, key);
+        if mark_idle {
+            super::remember::mark_idle_priority_dispatch_locked(&sync, key);
+        }
         drop(sync);
         drop(_guard);
         notify(Change::Board);
@@ -1235,15 +1266,24 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     Next::PriorityNext(write) => {
                         if let Some(w) = write.as_ref() {
                             if let Err(e) = write_queue(&sync, key, w) {
-                                {
+                                let handing_over = super::handover::is_handing_over_account(&account);
+                                let mark_idle = {
                                     let mut st = state();
-                                    if let Some(h) = st.sessions.get_mut(key) {
-                                        rollback_steer_claim(h, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen, HANDING_OVER.load(Ordering::SeqCst));
-                                    }
-                                }
+                                    st.sessions.get_mut(key).is_some_and(|h| {
+                                        rollback_steer_claim(h, msg, &before_ids, &after_ids, &orig_turn, orig_cancel_gen, handing_over);
+                                        let idle = !h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && super::handover::has_idle_work(h);
+                                        if idle {
+                                            h.dispatch_idle = true;
+                                        }
+                                        idle
+                                    })
+                                };
                                 // Persist the restored queue if the failure was transient so a
                                 // restart won't lose an automated prompt or return a user draft.
                                 note_queue_locked(&sync, key);
+                                if mark_idle {
+                                    super::remember::mark_idle_priority_dispatch_locked(&sync, key);
+                                }
                                 drop(sync);
                                 drop(rollback_guard);
                                 notify(Change::Board);
@@ -9995,6 +10035,7 @@ done
         let hosted_path = dir.join("hosted.json");
         let key_match = key_of(Harness::Antigravity, acct, "s-match");
         let key_newer = key_of(Harness::Antigravity, acct, "s-newer");
+        let key_legacy = key_of(Harness::Antigravity, acct, "s-legacy");
 
         let mut rem_match = Remembered::new(Harness::Antigravity, acct.into(), "s-match".into(), dir.to_string_lossy().into_owned());
         rem_match.turn = None;
@@ -10004,16 +10045,24 @@ done
         rem_newer.turn = None;
         rem_newer.paused_turn = Some(3000);
         rem_newer.paused_at = Some(3050);
+        let mut rem_legacy = Remembered::new(Harness::Antigravity, acct.into(), "s-legacy".into(), dir.to_string_lossy().into_owned());
+        rem_legacy.turn = None;
+        rem_legacy.paused_turn = None;
+        rem_legacy.paused_at = Some(1500);
         remember_in(&hosted_path, rem_match).unwrap();
         remember_in(&hosted_path, rem_newer).unwrap();
+        remember_in(&hosted_path, rem_legacy).unwrap();
 
         let loaded = load_remembered_in(&hosted_path, 3100);
         let cold_match = loaded.iter().find(|r| r.id == "s-match").unwrap().clone().into_hosted(3100);
         let cold_newer = loaded.iter().find(|r| r.id == "s-newer").unwrap().clone().into_hosted(3100);
+        let cold_legacy = loaded.iter().find(|r| r.id == "s-legacy").unwrap().clone().into_hosted(3100);
         assert_eq!((cold_match.cut_off, cold_match.note_seq, cold_match.not_cut_off), (None, 2000, Some(2050)));
         assert_eq!((cold_newer.cut_off, cold_newer.note_seq, cold_newer.not_cut_off), (None, 3000, Some(3050)));
+        assert_eq!((cold_legacy.cut_off, cold_legacy.note_seq, cold_legacy.not_cut_off), (None, 0, Some(1500)));
         state().sessions.insert(key_match.clone(), Hosted { remembered_file: Some(hosted_path.clone()), ..cold_match });
         state().sessions.insert(key_newer.clone(), Hosted { remembered_file: Some(hosted_path.clone()), ..cold_newer });
+        state().sessions.insert(key_legacy.clone(), Hosted { remembered_file: Some(hosted_path.clone()), ..cold_legacy });
 
         let mk_done = |key: &str, id: &str| super::super::handover::HandedRecoveredQueue {
             key: key.to_string(),
@@ -10030,7 +10079,10 @@ done
             pending_model: None,
             pending_effort: None,
         };
-        assert_eq!(super::super::handover::take_over_recovered_queues(vec![mk_done(&key_match, "s-match"), mk_done(&key_newer, "s-newer")]), 2);
+        assert_eq!(
+            super::super::handover::take_over_recovered_queues(vec![mk_done(&key_match, "s-match"), mk_done(&key_newer, "s-newer"), mk_done(&key_legacy, "s-legacy")]),
+            3
+        );
 
         {
             let st = state();
@@ -10040,14 +10092,586 @@ done
             let hn = &st.sessions[&key_newer];
             assert_eq!(hn.cut_off, None);
             assert_eq!(hn.not_cut_off, Some(3050), "older Done must preserve newer Stop in memory");
+            let hl = &st.sessions[&key_legacy];
+            assert_eq!(hl.cut_off, None);
+            assert_eq!(hl.not_cut_off, None, "Done must clear migrated legacy paused_at-only suppression in memory just like disk");
         }
         let after: Vec<Remembered> = store::read_or_default(&hosted_path);
         let dm = after.iter().find(|r| r.id == "s-match").unwrap();
         assert_eq!((dm.turn, dm.paused_turn, dm.paused_at), (None, None, None), "matching Done must clear paused_turn/paused_at on disk");
         let dn = after.iter().find(|r| r.id == "s-newer").unwrap();
         assert_eq!((dn.turn, dn.paused_turn, dn.paused_at), (None, Some(3000), Some(3050)), "older Done must preserve newer Stop on disk");
+        let dl = after.iter().find(|r| r.id == "s-legacy").unwrap();
+        assert_eq!((dl.turn, dl.paused_turn, dl.paused_at), (None, None, None), "Done must clear migrated legacy paused_at on disk");
         cleanup(acct, &key_match, &dir);
         cleanup(acct, &key_newer, &dir);
+        cleanup(acct, &key_legacy, &dir);
+    }
+
+    #[test]
+    fn refused_extension_steer_completing_during_drain_carries_automated_prompt_through_takeover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-refused-ext-steer-during-drain";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let saw_steer = dir.join("saw_steer");
+        let steer_gate = dir.join("steer_gate");
+        let prompt_gate = dir.join("prompt_gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            (
+                while [ ! -f '{prompt_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                if [ -f '{prompt_gate}' ]; then
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+                fi
+            ) &
+            ;;
+        *'"method":"_session/steering"'*)
+            : > '{saw_steer}'
+            (
+                while [ ! -f '{steer_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                if [ -f '{steer_gate}' ]; then
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"refused\"}}}}"
+                fi
+            ) &
+            ;;
+    esac
+done
+"#,
+            prompt_gate = prompt_gate.display(),
+            saw_steer = saw_steer.display(),
+            steer_gate = steer_gate.display(),
+        );
+        let key = key_of(Harness::Claude, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = claude_steer_caps();
+        let rem = Remembered::new(Harness::Claude, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        remember_in(&hosted_path, rem).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let a = account(acct, "claude");
+        send(&a, &key, "initial turn", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 5, || state().sessions[&key].prompt_id.is_some());
+        let auto_id = super::super::send_as(&a, &key, &crate::send::by_codealong("Automated review during drain"), None, Some(QueueAuthor::Codealong))
+            .unwrap()
+            .queued
+            .unwrap();
+
+        let (a_bg, key_bg, id_bg) = (a.clone(), key.clone(), auto_id.clone());
+        let steer_thread = std::thread::spawn(move || steer_queued(&a_bg, &key_bg, &id_bg, None));
+        wait_until("adapter saw steering request", 5, || saw_steer.exists());
+
+        // Original turn ends cleanly while `_session/steering` is still open.
+        std::fs::write(&prompt_gate, "go").unwrap();
+        wait_until("original turn ended cleanly", 5, || !state().sessions[&key].running);
+
+        // Hold an extra lease so `hand_over_with` skips the adapter, and pause
+        // `restore_non_delivered`'s `note_queue_locked` write so `hand_over_with` enters
+        // `wait_pending_rollbacks` while the normal refusal rollback completes BEFORE the deadline.
+        let _keep_skipped = ag.lease();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        super::super::remember::set_write_queue_hook(
+            hosted_path.clone(),
+            Some(Box::new(move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                None
+            })),
+        );
+        let acct_s = acct.to_string();
+        let ho = std::thread::spawn(move || super::super::handover::hand_over_with(|n| n == acct_s));
+        wait_until("hand_over_with marked account handing over", 5, || super::super::handover::is_handing_over_account(acct));
+        std::fs::write(&steer_gate, "go").unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("entered normal refusal rollback write");
+
+        // Release rollback write so `restore_non_delivered` completes BEFORE the drain deadline!
+        let _ = release_tx.send(());
+        let _ = steer_thread.join().unwrap().unwrap_err();
+        let (handed, recovered) = ho.join().unwrap();
+        drop(_keep_skipped);
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
+
+        assert!(handed.is_empty(), "adapter with active steer was skipped");
+        assert_eq!(recovered.len(), 1, "completed refusal during drain must still carry idle dispatch");
+        assert!(recovered[0].dispatch_idle_priority);
+        assert_eq!(recovered[0].queue.len(), 1);
+        assert!(recovered[0].queue[0].text.contains("Automated review during drain"));
+        drop(ag);
+
+        // Cold load alone drops the automated prompt; takeover runs it ONCE.
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        assert!(cold.queue.is_empty());
+        let log = dir.join("drain-auto.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag2 = stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        super::super::remember::clear_unflushed_queue(&key);
+        let round_tripped: Vec<super::super::handover::HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(super::super::handover::take_over_recovered_queues_with(round_tripped, false), 1);
+        assert_eq!(super::super::handover::flush_deferred_idle_dispatches_with(|n| n == acct, move |_, _| Ok(a.clone())), 1);
+
+        wait_until("automated prompt ran once after takeover", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Automated review during drain")) && !state().sessions[&key].running
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag2);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn second_handover_between_cold_dequeue_and_send_held_preserves_and_runs_prompt_once() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-second-handover-after-cold-dequeue";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        remember_in(&hosted_path, rem).unwrap();
+
+        let auto_msg = queue::make_as(crate::send::by_codealong("Automated prompt parked after dequeue"), Some(QueueAuthor::Codealong));
+        let carried = super::super::handover::HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![auto_msg.clone()],
+            priority_next: Vec::new(),
+            priority_next_ids: vec![auto_msg.id.clone()],
+            returned: Vec::new(),
+            clear_turn_began: None,
+            pending_turn_mark: None,
+            dispatch_idle_priority: true,
+            pending_model: None,
+            pending_effort: None,
+        };
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        assert_eq!(super::super::handover::take_over_recovered_queues_with(vec![carried], false), 1);
+
+        let (parked_tx, parked_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        super::super::handover::set_after_cold_idle_dequeue_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                let _ = parked_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            })),
+        );
+        let a_cfg = account(acct, "antigravity");
+        let a_first = a_cfg.clone();
+        assert_eq!(super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_first.clone())), 1);
+        parked_rx.recv_timeout(Duration::from_secs(5)).expect("worker parked after dequeue and before send_held");
+
+        // After dequeue (before `send_held`), `any_running()` must STILL be true and a second
+        // handover must capture the claimed prompt from `h.steering`.
+        assert!(super::super::handover::any_running(), "any_running must remain true between dequeue and send_held");
+        let (_handed2, recovered2) = super::super::handover::hand_over_with(|a| a == acct);
+        assert_eq!(recovered2.len(), 1, "second handover after dequeue must carry the claimed prompt");
+        assert!(recovered2[0].dispatch_idle_priority);
+        assert_eq!(recovered2[0].queue.len(), 1);
+        assert_eq!(recovered2[0].queue[0].text, auto_msg.text);
+
+        // Release the first worker; `send_held` sees `carried_by_handover` and backs off cleanly.
+        let _ = release_tx.send(());
+        wait_until("first worker exits cleanly", 5, || !super::super::handover::has_active_idle_dispatch(&key));
+        assert!(state().sessions[&key].error.is_none(), "backed-off worker must not record an error");
+
+        // Replacement server applies `recovered2` and runs the automated prompt ONCE.
+        let log = dir.join("after-dequeue.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold2 = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let round_tripped: Vec<super::super::handover::HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered2).unwrap()).unwrap();
+        assert_eq!(super::super::handover::take_over_recovered_queues_with(round_tripped, false), 1);
+        assert_eq!(super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+
+        wait_until("prompt runs once after post-dequeue handover", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Automated prompt parked after dequeue")) && !state().sessions[&key].running
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn loaded_idle_session_is_owned_only_by_handed_session_and_runs_once_across_startup_order() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-loaded-idle-single-owner-startup";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        remember_in(&hosted_path, rem).unwrap();
+
+        let log = dir.join("single-owner.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        let auto_msg = queue::make_as(crate::send::by_codealong("Single-owner idle follow-up"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                queue: vec![auto_msg.clone()],
+                dispatch_idle: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        {
+            let sync = lock_turn_sync();
+            super::super::remember::mark_idle_priority_dispatch_locked(&sync, &key);
+        }
+
+        let (handed, recovered) = super::super::handover::hand_over_with(|a| a == acct);
+        assert_eq!(handed.len(), 1, "clean idle adapter must hand over via HandedSession");
+        assert!(recovered.is_empty(), "loaded idle session must NOT be duplicated in HandedRecoveredQueue: {recovered:?}");
+        drop(ag);
+        state().sessions.remove(&key);
+        super::super::remember::clear_unflushed_queue(&key);
+
+        // Run the real startup order: `take_over(handed)` FIRST, wait until the fast adapter
+        // finishes and returns to idle, THEN `take_over_recovered_queues(recovered)`.
+        assert_eq!(super::super::handover::take_over(handed), 1);
+        wait_until("HandedSession flushes idle prompt and returns to idle", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Single-owner idle follow-up")) && !state().sessions[&key].running
+        });
+        assert_eq!(super::super::handover::take_over_recovered_queues(recovered), 0);
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1, "loaded idle prompt must run exactly once");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn partial_unqueue_after_lookup_failure_retains_dispatch_intent_for_remaining_automated_prompt() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-partial-unqueue-after-lookup-fail";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        remember_in(&hosted_path, rem).unwrap();
+
+        let user_p = queue::make_as("User prompt to remove".into(), Some(QueueAuthor::User));
+        let auto_p = queue::make_as(crate::send::by_codealong("Remaining automated prompt"), Some(QueueAuthor::Codealong));
+        let carried = super::super::handover::HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![user_p.clone(), auto_p.clone()],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            returned: Vec::new(),
+            clear_turn_began: None,
+            pending_turn_mark: None,
+            dispatch_idle_priority: true,
+            pending_model: None,
+            pending_effort: None,
+        };
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        assert_eq!(super::super::handover::take_over_recovered_queues_with(vec![carried], false), 1);
+
+        // 1. Lookup fails, leaving error and recording dispatch intent.
+        assert_eq!(
+            super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, |_, _| anyhow::bail!("missing config")),
+            1
+        );
+        wait_until("lookup failure recorded", 5, || !super::super::handover::has_active_idle_dispatch(&key));
+        assert!(state().sessions[&key].error.is_some());
+
+        // 2. User removes one of the two messages; `unqueue` writes `hosted.json` and clears `UNFLUSHED_QUEUES`.
+        let _ = queue::unqueue(&key, &user_p.id).expect("unqueue must succeed");
+        assert!(super::super::remember::snapshot_unflushed_queues(|a| a == acct).is_empty(), "successful unqueue clears UNFLUSHED_QUEUES");
+        assert!(super::super::handover::any_running(), "dispatch intent must survive write success while automated prompt remains");
+
+        // 3. Next handover MUST still carry the remaining automated prompt with `dispatch_idle_priority`.
+        let (_handed, recovered2) = super::super::handover::hand_over_with(|a| a == acct);
+        assert_eq!(recovered2.len(), 1);
+        assert!(recovered2[0].dispatch_idle_priority);
+        assert_eq!(recovered2[0].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![auto_p.id.as_str()]);
+
+        // 4. Cold load drops `auto_p`, then takeover dispatches it ONCE.
+        let log = dir.join("remaining-auto.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold2 = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        assert!(cold2.queue.is_empty());
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let a_cfg = account(acct, "antigravity");
+        assert_eq!(super::super::handover::take_over_recovered_queues_with(recovered2, false), 1);
+        assert_eq!(super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+
+        wait_until("remaining automated prompt ran once", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Remaining automated prompt")) && !state().sessions[&key].running
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn model_switch_requested_during_ordinary_slow_resume_applies_after_turn_not_before_prompt() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-switch-during-ordinary-slow-resume";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        remember_in(&hosted_path, rem).unwrap();
+
+        let saw_resume = dir.join("saw_resume");
+        let resume_gate = dir.join("resume_gate");
+        let log = dir.join("ordinary-resume.log");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            : > '{saw_resume}'
+            while [ ! -f '{resume_gate}' ]; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*)
+            printf 'SET:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw_resume = saw_resume.display(),
+            resume_gate = resume_gate.display(),
+            opts = opts.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                loaded: false,
+                held: false,
+                remembered_file: Some(hosted_path.clone()),
+                options: serde_json::from_str(opts).unwrap(),
+                ..cold
+            },
+        );
+        let a = account(acct, "antigravity");
+        let (a_bg, key_bg) = (a.clone(), key.clone());
+        let send_thread = std::thread::spawn(move || send(&a_bg, &key_bg, "Ordinary prompt on old model", None));
+
+        wait_until("ordinary session/resume entered", 5, || saw_resume.exists());
+        let switched = super::super::options::switch(&a, &key, crate::harness::Switch::Model("opus"), None).unwrap();
+        assert_eq!(switched, super::super::options::Switched::Queued, "switch during resume must report Queued for after this turn");
+
+        std::fs::write(&resume_gate, "go").unwrap();
+        send_thread.join().unwrap().unwrap();
+        wait_until("ordinary turn and post-turn switch complete", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "expected RESUME, PROMPT, then SET: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].starts_with("PROMPT:") && lines[1].contains("Ordinary prompt on old model"), "prompt must run before queued switch: {:?}", lines[1]);
+        assert!(lines[2].starts_with("SET:") && lines[2].contains("\"value\":\"opus\""), "queued switch must apply AFTER prompt: {:?}", lines[2]);
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn skipped_adapter_switch_only_recovery_sends_config_rpc_without_prompt() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-skipped-switch-only-recovery";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let mut rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        rem.turn = Some(1000);
+        remember_in(&hosted_path, rem).unwrap();
+
+        let turn = Claim::already_sent();
+        let steered = queue::make_as("Turn with pending switch only".into(), Some(QueueAuthor::User));
+        let rec = Arc::new(Mutex::new(HandoffRecovery {
+            state: HandoffState::HandedOff,
+            queued: Some((steered.clone(), Vec::new(), Vec::new())),
+            steer_id: Some(steered.id.clone()),
+            ..Default::default()
+        }));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(turn.clone()),
+                prompt_id: Some(9),
+                since: 1000,
+                pending_model: Some("opus".into()),
+                pending_effort: Some("high".into()),
+                steer_recovery: Some((turn.clone(), rec.clone())),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        let guard = RollbackGuard::new(acct, &key, Some(steered.id.clone()), Some(turn.clone()), 0);
+        guard.attach_recovery(turn, rec);
+        guard.handle().on_reader_answer(FlightOutcome::Delivered(Some(json!({ "stopReason": "end_turn" }))));
+        {
+            let sync = lock_turn_sync();
+            persist_timed_out_rollbacks(&sync, |n| n == acct);
+        }
+        drop(guard);
+
+        let carried = super::super::remember::snapshot_unflushed_queues(|a| a == acct);
+        assert_eq!(carried.len(), 1, "switch-only recovery must be carried even with an empty prompt queue");
+        assert!(carried[0].dispatch_idle_priority);
+        assert!(carried[0].queue.is_empty());
+        assert_eq!(carried[0].pending_model.as_deref(), Some("opus"));
+        assert_eq!(carried[0].pending_effort.as_deref(), Some("high"));
+        let round_tripped: Vec<super::super::handover::HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&carried).unwrap()).unwrap();
+
+        let log = dir.join("switch-only.log");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            opts.replace('"', r#"\""#),
+            log.display(),
+            opts.replace('"', r#"\""#),
+            log.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        super::super::remember::clear_unflushed_queue(&key);
+        let a_cfg = account(acct, "antigravity");
+        assert_eq!(super::super::handover::take_over_recovered_queues_with(round_tripped, false), 1);
+        assert_eq!(super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+
+        wait_until("switch-only recovery applied", 5, || {
+            !super::super::handover::has_active_idle_dispatch(&key)
+                && state().sessions[&key].pending_model.is_none()
+                && state().sessions[&key].pending_effort.is_none()
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "expected RESUME, model SET, effort SET and NO prompt: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].starts_with("SET:") && lines[1].contains("\"value\":\"opus\""));
+        assert!(lines[2].starts_with("SET:") && lines[2].contains("\"value\":\"high\""));
+        assert!(!lines.iter().any(|l| l.starts_with("PROMPT:")), "switch-only recovery must not start a prompt");
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn failed_recovered_switch_before_successful_prompt_stays_visible_in_error() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-failed-recovered-switch-error-survives";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        remember_in(&hosted_path, rem).unwrap();
+
+        let followup = queue::make_as(crate::send::by_codealong("Follow-up after failed switch"), Some(QueueAuthor::Codealong));
+        let carried = super::super::handover::HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![followup],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            returned: Vec::new(),
+            clear_turn_began: None,
+            pending_turn_mark: None,
+            dispatch_idle_priority: true,
+            pending_model: Some("opus".into()),
+            pending_effort: None,
+        };
+
+        let log = dir.join("failed-switch.log");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET_ERR\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"model switch rejected\"}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            opts.replace('"', r#"\""#),
+            log.display(),
+            log.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        let a_cfg = account(acct, "antigravity");
+        assert_eq!(super::super::handover::take_over_recovered_queues_with(vec![carried], false), 1);
+        assert_eq!(super::super::handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+
+        wait_until("prompt succeeds after rejected switch", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("PROMPT:")) && !state().sessions[&key].running
+        });
+        let err = state().sessions[&key].error.clone();
+        assert!(
+            err.as_deref().is_some_and(|e| e.contains("Queued switch failed") && e.contains("model switch rejected")),
+            "failed recovered switch error must remain visible after successful prompt: {err:?}"
+        );
+        drop(ag);
+        cleanup(acct, &key, &dir);
     }
 
     #[test]

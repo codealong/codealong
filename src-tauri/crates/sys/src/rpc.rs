@@ -1223,19 +1223,37 @@ impl Link {
         }
     }
 
+    /// Atomically claims `id` for a deadline timeout if no reader answer or transport close has
+    /// claimed its sender yet. Returns `true` when timeout won (removing `id` so a late reply
+    /// cannot fire `on_answer`), or `false` when an accepted reply / abort / EOF already owns `tx`
+    /// and the caller must receive that settled answer instead of returning `Failure::Timeout`.
+    fn claim_timeout(&self, id: u64) -> bool {
+        let mut waiting = lock(&self.waiting);
+        let Some(map) = waiting.as_mut() else { return false };
+        if map.get(&id).is_some_and(|w| w.tx.is_some()) {
+            map.remove(&id);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Waits for an answer started by `start_request_if` (or restored by `Client::from_handed`).
     pub fn finish_request(&self, id: u64, answer: Receiver<Answer>, deadline: Option<Instant>) -> Answer {
-        let got = match deadline {
-            Some(d) => answer.recv_timeout(d.saturating_duration_since(Instant::now())).map_err(|e| match e {
-                RecvTimeoutError::Timeout => Failure::Timeout,
-                RecvTimeoutError::Disconnected => Failure::Closed(self.last_words()),
-            }),
-            None => answer.recv().map_err(|_| Failure::Closed(self.last_words())),
-        };
-        if got.is_err() {
-            self.forget(id);
+        match deadline {
+            Some(d) => match answer.recv_timeout(d.saturating_duration_since(Instant::now())) {
+                Ok(a) => a,
+                Err(RecvTimeoutError::Disconnected) => Err(Failure::Closed(self.last_words())),
+                Err(RecvTimeoutError::Timeout) => {
+                    if self.claim_timeout(id) {
+                        Err(Failure::Timeout)
+                    } else {
+                        answer.recv().unwrap_or_else(|_| Err(Failure::Closed(self.last_words())))
+                    }
+                }
+            },
+            None => answer.recv().unwrap_or_else(|_| Err(Failure::Closed(self.last_words()))),
         }
-        got.and_then(|a| a)
     }
 
     /// Tells the child something that takes no answer.
@@ -2201,5 +2219,58 @@ mod tests {
         assert!(restored.is_terminated());
         assert!(!crate::procs::pid_alive(worker_pid), "worker {worker_pid} must be terminated");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn timeout_after_claim_still_delivers_accepted_refusal_through_finish_request() {
+        let (parked_tx, parked_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let script = r#"read req; id=${req#*\"id\":}; id=${id%%,*}; printf '{"id":%s,"error":{"code":-32603,"message":"refused"}}\n' "$id"; cat >/dev/null"#;
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", script]);
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::Bare, |_, _| {}).unwrap();
+
+        // Park the reader AFTER `claim_answer` + `on_answer` have run, BEFORE `waiting.remove(&id)`.
+        *lock(&client.hand_over_slot.after_claim_hook) = Some(Box::new(move || {
+            let _ = parked_tx.send(());
+            let _ = release_rx.recv();
+        }));
+
+        let hook_saw_refused = Arc::new(AtomicBool::new(false));
+        let hook_ref = hook_saw_refused.clone();
+        let (req_id, rx) = client
+            .try_start_request_if_watched(
+                "_session/steering",
+                json!({}),
+                Some(Instant::now() + Duration::from_secs(5)),
+                Box::new(move |ans| {
+                    if matches!(ans, Err(Failure::Refused(_))) {
+                        hook_ref.store(true, Ordering::SeqCst);
+                    }
+                }),
+                || true,
+            )
+            .unwrap()
+            .unwrap();
+
+        parked_rx.recv_timeout(Duration::from_secs(5)).expect("reader parked between claim_answer and waiting.remove");
+        assert!(hook_saw_refused.load(Ordering::SeqCst));
+        assert!(client.pending_ids().contains(&req_id));
+
+        // Call `finish_request` with an already-expired deadline on another thread: it MUST see
+        // `claim_timeout == false` (reader already owns `tx`), leave `req_id` in `waiting`, and
+        // wait for the accepted `Refused` instead of returning `Failure::Timeout`!
+        let link = client.link();
+        let finished = std::thread::spawn(move || link.finish_request(req_id, rx, Some(Instant::now())));
+        // Give `finish_request` a moment to hit its deadline and enter `claim_timeout`, then confirm
+        // `req_id` was NOT removed by `forget`.
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(client.pending_ids().contains(&req_id), "expired deadline must not forget an already-claimed request");
+        assert!(!finished.is_finished(), "finish_request must wait for the claimed answer instead of timing out");
+
+        let _ = release_tx.send(());
+        let ans = finished.join().unwrap();
+        assert!(matches!(ans, Err(Failure::Refused(_))), "finish_request must deliver accepted Refused matching on_answer, got {ans:?}");
+        client.end_gracefully(Duration::from_millis(200));
     }
 }

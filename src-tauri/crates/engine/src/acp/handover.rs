@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -24,9 +24,11 @@ use serde_json::Value;
 
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
-pub(super) use recovered::{clear_active_idle_dispatch, flush_deferred_idle_dispatches};
+pub(super) use recovered::{clear_active_idle_dispatch, flush_deferred_idle_dispatches, is_idle_dispatch_carried};
 #[cfg(test)]
-pub(super) use recovered::{flush_deferred_idle_dispatches_with, has_active_idle_dispatch, pending_idle_dispatch_keys, take_over_recovered_queues_with};
+pub(super) use recovered::{
+    flush_deferred_idle_dispatches_with, has_active_idle_dispatch, pending_idle_dispatch_keys, set_after_cold_idle_dequeue_hook, take_over_recovered_queues_with,
+};
 
 use super::{client_capabilities, flush_queued, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
 use crate::model::{Harness, QueuedMessage};
@@ -214,15 +216,63 @@ pub struct HandedPause {
     unflushed_pause: (i64, i64),
 }
 
+/// Whether an idle session holds queued prompts, a claimed-but-unwritten idle steer, or queued
+/// model/effort switches that must be dispatched/applied after a skipped-adapter recovery.
+pub(super) fn has_idle_work(h: &Hosted) -> bool {
+    !h.priority_next.is_empty()
+        || !h.queue.is_empty()
+        || h.steering.as_ref().is_some_and(|s| !s.written && !s.superseded)
+        || h.pending_model.is_some()
+        || h.pending_effort.is_some()
+}
+
 /// Whether any ACP adapter process is currently running and alive, or any session holds an
 /// unflushed pre-dispatch Stop pause, unflushed recovered queue, or in-flight/deferred idle
 /// dispatch that must survive a server `exec` (`server.rs` `Request::HandOver`).
 pub fn any_running() -> bool {
     let st = state();
     st.agents.values().any(|a| !a.client.is_closed())
-        || st.sessions.values().any(|h| h.unflushed_pause.is_some())
+        || st.sessions.values().any(|h| h.unflushed_pause.is_some() || (!h.running && h.dispatch_idle && h.cut_off.is_none() && has_idle_work(h)))
         || super::remember::has_unflushed_queues()
         || recovered::has_any_active_idle_dispatch()
+}
+
+/// Accounts currently being drained by `hand_over_with`, tracked per account so parallel tests
+/// can exercise skipped-adapter rollover without mutating process-wide `HANDING_OVER`.
+static HANDING_OVER_ACCOUNTS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+
+fn handing_over_accounts() -> &'static Mutex<HashMap<String, usize>> {
+    HANDING_OVER_ACCOUNTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn is_handing_over_account(account: &str) -> bool {
+    HANDING_OVER.load(Ordering::SeqCst) || handing_over_accounts().lock().unwrap_or_else(|e| e.into_inner()).contains_key(account)
+}
+
+struct HandingOverAccountsGuard(Vec<String>);
+
+impl HandingOverAccountsGuard {
+    fn enter(accounts: Vec<String>) -> Self {
+        let mut map = handing_over_accounts().lock().unwrap_or_else(|e| e.into_inner());
+        for a in &accounts {
+            *map.entry(a.clone()).or_insert(0) += 1;
+        }
+        Self(accounts)
+    }
+}
+
+impl Drop for HandingOverAccountsGuard {
+    fn drop(&mut self) {
+        let mut map = handing_over_accounts().lock().unwrap_or_else(|e| e.into_inner());
+        for a in &self.0 {
+            if let Some(n) = map.get_mut(a) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    map.remove(a);
+                }
+            }
+        }
+    }
 }
 
 /// Captures every session with an unflushed Stop pause (`Hosted::unflushed_pause`), independently
@@ -290,12 +340,20 @@ pub fn hand_over() -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
 }
 
 pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
+    let matching_accounts: Vec<String> = {
+        let st = state();
+        let mut names: HashSet<String> = st.agents.keys().filter(|n| pick(n)).cloned().collect();
+        names.extend(st.sessions.values().filter(|h| pick(&h.account)).map(|h| h.account.clone()));
+        names.into_iter().collect()
+    };
+    let _ho_guard = HandingOverAccountsGuard::enter(matching_accounts);
     let mut handed = hand_over_matching(&pick);
     let drain_deadline = Instant::now() + ROLLBACK_DRAIN_WAIT;
     let skipped: Vec<Arc<Agent>> = {
         let st = state();
         st.agents.iter().filter(|(name, _)| pick(name)).map(|(_, ag)| ag.clone()).collect()
     };
+    let skipped_accounts: HashSet<String> = skipped.iter().map(|ag| ag.account.clone()).collect();
     for ag in skipped {
         let left = drain_deadline.saturating_duration_since(Instant::now());
         if !ag.client.stop_reader(left.max(READER_QUIESCE_WAIT)) {
@@ -314,24 +372,37 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
             if super::remember::has_unflushed_queue(&s.key) {
                 s.queue_dirty = true;
             }
-            if s.running {
-                handed_live.insert(s.key.clone());
-            }
+            // Every session carried in a live `Handed` adapter (running or loaded idle) is owned
+            // by `HandedSession` and flushed once in `take_over`; never duplicate it in `recovered`.
+            handed_live.insert(s.key.clone());
         }
     }
     let mut recovered: Vec<HandedRecoveredQueue> = super::remember::snapshot_unflushed_queues(&pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
-    let active_idle = recovered::mark_active_idle_for_handover(&pick, &handed_live);
-    for (key, cancel_gen) in active_idle {
-        let still_runnable = state().sessions.get(&key).is_some_and(|h| {
-            !h.running && h.cancel_gen == cancel_gen && h.cut_off.is_none() && h.unflushed_pause.is_none() && (!h.priority_next.is_empty() || !h.queue.is_empty())
-        });
-        if still_runnable {
-            if let Some(snap) = super::remember::snapshot_live_idle_dispatch_locked(&sync, &key) {
-                if let Some(existing) = recovered.iter_mut().find(|q| q.key == key) {
-                    *existing = snap;
-                } else {
-                    recovered.push(snap);
-                }
+    let active_idle: HashMap<String, u64> = recovered::mark_active_idle_for_handover(&pick, &handed_live).into_iter().collect();
+    let idle_keys: Vec<String> = {
+        let st = state();
+        st.sessions
+            .iter()
+            .filter(|(k, h)| {
+                pick(&h.account)
+                    && !handed_live.contains(*k)
+                    && !h.running
+                    && h.cut_off.is_none()
+                    && h.unflushed_pause.is_none()
+                    && has_idle_work(h)
+                    && (h.dispatch_idle
+                        || skipped_accounts.contains(&h.account)
+                        || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg))
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
+    };
+    for key in idle_keys {
+        if let Some(snap) = super::remember::snapshot_live_idle_dispatch_locked(&sync, &key) {
+            if let Some(existing) = recovered.iter_mut().find(|q| q.key == key) {
+                *existing = snap;
+            } else {
+                recovered.push(snap);
             }
         }
     }

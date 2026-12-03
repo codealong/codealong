@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
-use super::merge_returned;
+use super::{has_idle_work, merge_returned};
 use crate::acp::{notify, queue, remember, state, Change, HeldPrompt, Hosted, TurnMark, HANDING_OVER};
 use crate::model::QueuedMessage;
 
@@ -85,11 +85,12 @@ struct ActiveIdleDispatch {
     queue_gen: u64,
     pending_init: bool,
     carried_by_handover: bool,
+    in_flight: bool,
 }
 
-/// Idle priority/follow-up dispatches tracked from `take_over_recovered_queues` through
-/// `acp::init` and account lookup UNTIL the worker actually claims the prompt (or `flush_queued`
-/// begins the turn) under `TURN_SYNC`, so a second handover during startup or lookup sees
+/// Idle priority/follow-up/switch dispatches tracked from `take_over_recovered_queues` through
+/// `acp::init`, account lookup, and `send_held` / switch-only load UNTIL the turn actually starts
+/// (or switch finishes) under `TURN_SYNC`, so a second handover at any point sees
 /// `any_running() == true` and carries the live state across `exec`.
 static ACTIVE_IDLE_DISPATCH: OnceLock<Mutex<HashMap<String, ActiveIdleDispatch>>> = OnceLock::new();
 
@@ -114,6 +115,40 @@ pub(super) fn mark_active_idle_for_handover(pick: &impl Fn(&str) -> bool, handed
 
 pub(in crate::acp) fn clear_active_idle_dispatch(key: &str) {
     active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+}
+
+pub(in crate::acp) fn is_idle_dispatch_carried(key: &str) -> bool {
+    active_idle_dispatches()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .is_some_and(|d| d.carried_by_handover)
+}
+
+#[cfg(test)]
+static AFTER_COLD_IDLE_DEQUEUE_HOOK: OnceLock<Mutex<HashMap<String, Box<dyn FnOnce() + Send>>>> = OnceLock::new();
+
+#[cfg(test)]
+pub(in crate::acp) fn set_after_cold_idle_dequeue_hook(key: String, hook: Option<Box<dyn FnOnce() + Send>>) {
+    let mut map = AFTER_COLD_IDLE_DEQUEUE_HOOK.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    match hook {
+        Some(h) => {
+            map.insert(key, h);
+        }
+        None => {
+            map.remove(&key);
+        }
+    }
+}
+
+#[cfg(test)]
+fn run_after_cold_idle_dequeue_hook(key: &str) {
+    let hook = AFTER_COLD_IDLE_DEQUEUE_HOOK
+        .get()
+        .and_then(|m| m.lock().unwrap_or_else(|e| e.into_inner()).remove(key));
+    if let Some(h) = hook {
+        h();
+    }
 }
 
 /// Runs any idle priority/follow-up dispatches deferred during `serve::start` until `acp::init`
@@ -230,7 +265,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                         if entry.cut_off == Some(began) {
                             entry.cut_off = None;
                         }
-                        if entry.cut_off.is_none() && entry.note_seq == began {
+                        if entry.cut_off.is_none() && (entry.note_seq == began || entry.note_seq == 0) {
                             entry.not_cut_off = None;
                         }
                     }
@@ -277,15 +312,15 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                 } else {
                     entry.queue = queue;
                     entry.priority_next = priority_next;
+                    entry.steering = None;
                     entry.returned = r.returned.clone();
                 }
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
-                if r.dispatch_idle_priority
-                    && entry.cut_off.is_none()
-                    && entry.unflushed_pause.is_none()
-                    && (!entry.priority_next.is_empty() || !entry.queue.is_empty())
-                {
+                if r.dispatch_idle_priority && entry.cut_off.is_none() && entry.unflushed_pause.is_none() && has_idle_work(entry) {
+                    entry.dispatch_idle = true;
                     dispatch_gens = Some((entry.cancel_gen, entry.queue_gen));
+                } else {
+                    entry.dispatch_idle = false;
                 }
                 applied = true;
             }
@@ -320,7 +355,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
             if let Some((cancel_gen, queue_gen)) = dispatch_gens {
                 active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
                     key.clone(),
-                    ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, carried_by_handover: false },
+                    ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, carried_by_handover: false, in_flight: false },
                 );
                 if notify_ready {
                     to_dispatch_idle.push((key, account, cancel_gen, queue_gen));
@@ -378,7 +413,7 @@ fn dispatch_recovered_idle_with_lookup(
         let acct_cfg = match lookup(&key, &account) {
             Ok(cfg) => cfg,
             Err(e) => {
-                eprintln!("codealong: couldn't look up account `{account}` to dispatch recovered prompt for {key}: {e:#}");
+                eprintln!("codealong: couldn't look up account `{account}` to dispatch recovered work for {key}: {e:#}");
                 let sync = remember::lock_turn_sync();
                 let still_ours = {
                     let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
@@ -394,13 +429,13 @@ fn dispatch_recovered_idle_with_lookup(
                     let has_work = {
                         let mut st = state();
                         st.sessions.get_mut(&key).is_some_and(|h| {
-                            let valid = !h.running
-                                && h.cancel_gen == expected_cancel_gen
-                                && h.cut_off.is_none()
-                                && h.unflushed_pause.is_none()
-                                && (!h.priority_next.is_empty() || !h.queue.is_empty());
+                            let valid = !h.running && h.cancel_gen == expected_cancel_gen && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h);
                             if valid {
-                                h.error = Some(format!("Couldn't resume queued prompt after restart: {e:#}"));
+                                h.dispatch_idle = true;
+                                let what = if !h.priority_next.is_empty() || !h.queue.is_empty() { "resume queued prompt" } else { "apply queued switch" };
+                                h.error = Some(format!("Couldn't {what} after restart: {e:#}"));
+                            } else {
+                                h.dispatch_idle = false;
                             }
                             valid
                         })
@@ -414,54 +449,100 @@ fn dispatch_recovered_idle_with_lookup(
                 return;
             }
         };
+        enum ClaimedWork {
+            Prompt(HeldPrompt),
+            SwitchOnly { id: String, cwd: String, model: Option<String>, effort: Option<String> },
+        }
         let claimed = {
             let _sync = remember::lock_turn_sync();
-            let still_ours = {
-                let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-                match map.get(&key) {
-                    Some(d) if !HANDING_OVER.load(Ordering::SeqCst) && d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen && !d.carried_by_handover => {
-                        map.remove(&key);
-                        true
-                    }
-                    _ => false,
-                }
-            };
+            let mut st = state();
+            let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+            let still_ours = map.get(&key).is_some_and(|d| {
+                !HANDING_OVER.load(Ordering::SeqCst)
+                    && d.cancel_gen == expected_cancel_gen
+                    && d.queue_gen == expected_queue_gen
+                    && !d.carried_by_handover
+                    && !d.in_flight
+            });
             if !still_ours {
                 None
             } else {
-                let mut st = state();
-                st.sessions.get_mut(&key).and_then(|h| {
+                let work = st.sessions.get_mut(&key).and_then(|h| {
                     if h.running || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
                         return None;
                     }
-                    let (msg, _priority) = queue::take_next_prompt(h)?;
-                    h.steering = Some(crate::acp::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
-                    Some(msg)
-                })
+                    if let Some((msg, _priority)) = queue::take_next_prompt(h) {
+                        h.steering = Some(crate::acp::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
+                        Some(ClaimedWork::Prompt(msg))
+                    } else if h.pending_model.is_some() || h.pending_effort.is_some() {
+                        h.loading += 1;
+                        Some(ClaimedWork::SwitchOnly { id: h.id.clone(), cwd: h.cwd.clone(), model: h.pending_model.clone(), effort: h.pending_effort.clone() })
+                    } else {
+                        h.dispatch_idle = false;
+                        None
+                    }
+                });
+                if work.is_some() {
+                    if let Some(d) = map.get_mut(&key) {
+                        d.in_flight = true;
+                    }
+                } else {
+                    map.remove(&key);
+                }
+                work
             }
         };
-        let Some(msg) = claimed else { return };
-        if let Err(e) = crate::acp::send_held(&acct_cfg, &key, msg.clone(), expected_cancel_gen, None) {
-            eprintln!("codealong: couldn't dispatch recovered priority prompt for {key}: {e:#}");
-            let sync = remember::lock_turn_sync();
-            {
-                let mut st = state();
-                if let Some(h) = st.sessions.get_mut(&key) {
-                    let was_ours = h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id);
-                    if was_ours {
-                        let deferred = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
-                        if queue::is_user(&msg) && !h.returned.iter().any(|m| m.id == msg.id) {
-                            h.returned.push(msg.into_wire());
+        let Some(work) = claimed else { return };
+        #[cfg(test)]
+        run_after_cold_idle_dequeue_hook(&key);
+        match work {
+            ClaimedWork::SwitchOnly { id, cwd, model, effort } => {
+                crate::acp::options::apply_recovered_switch_only(&acct_cfg, &key, &id, &cwd, model, effort);
+            }
+            ClaimedWork::Prompt(msg) => {
+                if let Err(e) = crate::acp::send_held(&acct_cfg, &key, msg.clone(), expected_cancel_gen, None) {
+                    let sync = remember::lock_turn_sync();
+                    let carried = {
+                        let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+                        let was_carried = map.get(&key).is_some_and(|d| d.carried_by_handover) || HANDING_OVER.load(Ordering::SeqCst);
+                        if map.get(&key).is_some_and(|d| d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen) {
+                            map.remove(&key);
                         }
-                        merge_returned(&mut h.returned, deferred);
-                        h.error = Some(format!("Couldn't resume queued prompt after restart: {e:#}"));
-                        h.queue_gen = h.queue_gen.wrapping_add(1);
+                        was_carried
+                    };
+                    if carried {
+                        let mut st = state();
+                        if let Some(h) = st.sessions.get_mut(&key) {
+                            if h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id) {
+                                h.steering = None;
+                            }
+                        }
+                        return;
                     }
+                    eprintln!("codealong: couldn't dispatch recovered priority prompt for {key}: {e:#}");
+                    {
+                        let mut st = state();
+                        if let Some(h) = st.sessions.get_mut(&key) {
+                            let was_ours = h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id);
+                            if was_ours {
+                                let deferred = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
+                                if queue::is_user(&msg) && !h.returned.iter().any(|m| m.id == msg.id) {
+                                    h.returned.push(msg.into_wire());
+                                }
+                                merge_returned(&mut h.returned, deferred);
+                                h.error = Some(format!("Couldn't resume queued prompt after restart: {e:#}"));
+                                h.queue_gen = h.queue_gen.wrapping_add(1);
+                                if !has_idle_work(h) {
+                                    h.dispatch_idle = false;
+                                }
+                            }
+                        }
+                    }
+                    remember::note_queue_locked(&sync, &key);
+                    drop(sync);
+                    notify(Change::Board);
                 }
             }
-            remember::note_queue_locked(&sync, &key);
-            drop(sync);
-            notify(Change::Board);
         }
     });
 }

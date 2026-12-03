@@ -28,7 +28,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, write_queue, QueueWrite, SyncGuard, TurnMark};
-use super::{apply_queued_switch, begin, notify, release, run_turn, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
+use super::{apply_queued_switch, begin, notify, release, run_turn_with_switch_err, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
@@ -1085,6 +1085,9 @@ pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
         if let Some(pos) = h.queue.iter().position(|m| m.id == id) {
             h.queue.remove(pos);
             h.queue_gen = h.queue_gen.wrapping_add(1);
+            if !super::handover::has_idle_work(h) {
+                h.dispatch_idle = false;
+            }
             true
         } else {
             false
@@ -1164,32 +1167,45 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
             super::handover::clear_active_idle_dispatch(&key);
             let mut st = state();
             let Some(h) = st.sessions.get_mut(&key) else { return };
-            if let Some(se) = switch_err {
-                match h.error.as_mut() {
-                    Some(e) => {
-                        e.push(' ');
-                        e.push_str(&se);
-                    }
-                    None => h.error = Some(se),
-                }
-            }
             if !h.running {
                 if let Some(text) = take_next_for(h, None) {
+                    h.dispatch_idle = false;
                     let turn = begin(h);
                     if let Some(sp) = h.starting_prompt.as_mut() {
                         sp.claim = Some(turn.clone());
                     }
-                    Some((text, turn))
+                    Some((text, turn, switch_err))
                 } else {
+                    if !super::handover::has_idle_work(h) {
+                        h.dispatch_idle = false;
+                    }
+                    if let Some(se) = switch_err {
+                        match h.error.as_mut() {
+                            Some(e) => {
+                                e.push(' ');
+                                e.push_str(&se);
+                            }
+                            None => h.error = Some(se),
+                        }
+                    }
                     None
                 }
             } else {
+                if let Some(se) = switch_err {
+                    match h.error.as_mut() {
+                        Some(e) => {
+                            e.push(' ');
+                            e.push_str(&se);
+                        }
+                        None => h.error = Some(se),
+                    }
+                }
                 None
             }
         };
         notify(Change::Board);
-        if let Some((text, turn)) = next {
-            run_turn(ag, key, text, turn);
+        if let Some((text, turn, switch_err)) = next {
+            run_turn_with_switch_err(ag, key, text, None, turn, switch_err);
         } else {
             let account = ag.account.clone();
             drop(ag);
