@@ -1,0 +1,355 @@
+//! Window-facing view projection and cross-machine project mapping for linked devices (`peers.rs`).
+//!
+//! Turns `peers::State` (linked devices, live connections, cached replicas, and this machine's
+//! project rules) into `DevicesView`, `DeviceView`, `MeView`, `FoundView`, `AskView`,
+//! `DeviceFound`, and `shared::Machines`, and maps other machines' worktrees into this machine's
+//! projects (`project_here`, `repos_here`, `projects_there`).
+
+use super::*;
+
+/// The label colors a device can have, as the windows name them.
+pub const COLORS: [&str; 8] = ["gray", "red", "pink", "purple", "indigo", "blue", "teal", "green"];
+/// The ones a key picks from when you haven't chosen: none that reads as a status (red, gray).
+const PICKED: [&str; 6] = ["purple", "teal", "indigo", "pink", "blue", "green"];
+
+/// A linked device's color: yours, else one its key picks, the same on every device that has it.
+pub(super) fn color_of(l: &Linked) -> String {
+    match &l.color {
+        Some(c) if COLORS.contains(&c.as_str()) => c.clone(),
+        _ => PICKED[u8::from_str_radix(l.key.get(..2).unwrap_or("0"), 16).unwrap_or(0) as usize % PICKED.len()].to_string(),
+    }
+}
+
+/// A key's short id: the first five bytes of the key, as hex.
+pub(super) fn short_of(hex: &str) -> &str {
+    &hex[..hex.len().min(10)]
+}
+
+/// What the windows show of other devices, and what Settings › Devices shows.
+#[derive(Serialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DevicesView {
+    pub enabled: bool,
+    pub me: MeView,
+    /// Linked devices with boards of their own (Macs), in the order they were linked.
+    pub devices: Vec<DeviceView>,
+    /// Linked phones and tablets, which only watch: no boards, so they're in none of the views.
+    pub phones: Vec<DeviceView>,
+    /// Your devices on your tailnet running Codealong that aren't linked yet.
+    pub found: Vec<FoundView>,
+    /// Devices asking to be linked, waiting for your answer here.
+    pub asks: Vec<AskView>,
+    /// Every linked device's worktrees, each lane id and session key with `@<short>:` in front.
+    pub lanes: Vec<Lane>,
+    /// The sessions on your other Macs that worked on each PR they list, by the PR's key in
+    /// lowercase, each key and lane id with `@<short>:` in front (`peerfeed::pr_sessions_for_windows`).
+    pub pr_sessions: BTreeMap<String, Vec<PrSession>>,
+    /// This machine and your others that share automations, for the engine (shared.rs): not
+    /// the windows'.
+    #[serde(skip)]
+    pub machines: crate::shared::Machines,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct MeView {
+    pub key: String,
+    pub short: String,
+    pub name: String,
+    /// "off", "missing" (not installed), "stopped" (not connected or signed out), "running".
+    pub tailscale: String,
+    pub tailnet: Option<String>,
+    /// Where this device listens, when it does.
+    pub address: Option<String>,
+    /// "off", "starting", "online", "offline", or why it didn't start.
+    pub iroh: String,
+    pub remote_control: bool,
+    pub error: Option<String>,
+    /// How busy this device is (load.rs), which the server puts in for the command
+    /// (`DevicesSummary`); the windows read it from the board.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub load: Option<crate::model::Load>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct DeviceView {
+    pub key: String,
+    pub short: String,
+    pub name: String,
+    /// One of `COLORS`: the badge and edge its lanes and sessions get in the windows.
+    pub color: String,
+    pub online: bool,
+    pub via: Option<Via>,
+    /// When the connection opened.
+    pub since: Option<i64>,
+    pub last_seen: Option<i64>,
+    pub remote_control: bool,
+    pub app: String,
+    /// It has this device on its list too. A link made from either side is made on both, so this
+    /// is false only when the other device forgot this one.
+    pub linked_back: bool,
+    pub loading: bool,
+    pub usage: Vec<Usage>,
+    /// `mac`, `phone` or `tablet` (`peerproto::MAC`…).
+    pub kind: String,
+    /// Where it stands for the automations your machines share; none from one that shares none.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub automations: Option<codealong_peer::feed::Rank>,
+    /// How busy it is, as its feeds last said (load.rs there), once a feed has come on the
+    /// connection that's open (`caught_up`): one that's away, or only just back, may be anything
+    /// by now. None from a phone, and from a machine before 2026-11-17.
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
+    pub load: Option<crate::model::Load>,
+    /// Its projects as it names them, from its worktrees as they came (`projects_there`): Settings ›
+    /// Devices' Sync projects asks an agent to match this device's to them (src/agentTasks.ts).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub projects: Vec<ProjectThere>,
+    /// Per-project archived session counts on this device (mapped into local project names), when
+    /// it serves archived sessions on demand (`proto::ARCHIVED`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub archived_counts: BTreeMap<String, usize>,
+    /// Whether this device keeps archived sessions off live `lanes` and serves them via
+    /// `api::ARCHIVED_SESSIONS`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub archived_on_demand: bool,
+}
+
+/// A project as another device names it, with its repos as config.toml names them
+/// (`github.com/owner/name`), or a checkout's folder there when it has no GitHub remote.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+pub struct ProjectThere {
+    pub name: String,
+    pub repos: Vec<String>,
+}
+
+/// Whether what a device's worktrees say is current: it's connected, and a feed has come since the
+/// connection opened (its first always comes, with the device's own state). Until then they're as
+/// they were when it was last seen, so its worktrees show as away, and the bar doesn't take what
+/// changed there meanwhile as news (barfeed.rs).
+pub(super) fn caught_up(connected_since: Option<i64>, fed_at: i64) -> bool {
+    connected_since.is_some_and(|since| fed_at >= since)
+}
+
+/// What a device's own worktrees say of its projects, in the order they come, before
+/// `project_here` puts them into this device's: each repo once, by what GitHub calls it now. Its
+/// chats and its worktrees in none of its projects (Elsewhere) are left out.
+pub(super) fn projects_there(lanes: &[Lane]) -> Vec<ProjectThere> {
+    let mut out: Vec<ProjectThere> = Vec::new();
+    for l in lanes.iter().filter(|l| !l.starts_chats && l.project != crate::board::ELSEWHERE) {
+        let repo = l.repo_slug_now.as_ref().or(l.repo_slug.as_ref()).map(|s| format!("github.com/{s}")).or_else(|| (l.origin == crate::model::Origin::Main).then(|| l.path.clone()));
+        let at = match out.iter().position(|p| p.name == l.project) {
+            Some(i) => i,
+            None => {
+                out.push(ProjectThere { name: l.project.clone(), repos: Vec::new() });
+                out.len() - 1
+            }
+        };
+        if let Some(repo) = repo.filter(|r| !out[at].repos.contains(r)) {
+            out[at].repos.push(repo);
+        }
+    }
+    out
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct FoundView {
+    pub key: String,
+    pub short: String,
+    pub name: String,
+    pub code: String,
+    /// You asked it to link; it's waiting for an answer there.
+    pub asking: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(default, rename_all = "camelCase")]
+pub struct AskView {
+    pub key: String,
+    pub short: String,
+    pub name: String,
+    pub code: String,
+}
+
+/// A linked device's answer to a search, for the quick panel.
+#[derive(Serialize, Clone, Debug)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceFound {
+    pub device: String,
+    pub name: String,
+    pub found: Option<crate::search::Found>,
+    pub error: Option<String>,
+}
+
+/// Puts another device's worktree into one of this device's projects. Projects line up by repo,
+/// not by name: a repo is the same everywhere, while what a device calls its project, and where
+/// its folders are, are that device's own. So the worktree goes where this device's own
+/// worktrees of that repo are; failing that, by this device's own patterns; failing that, into a
+/// project here with the name the other device gave it; failing that, it keeps that name, and
+/// shows as a project of its own. A repo goes by the name its remote has and by the one GitHub
+/// gives it now, so a checkout from before a repo, or its owner, was renamed still lines up.
+pub(super) fn project_here(lane: &mut Lane, projects: &[ProjectCfg], repos_here: &HashMap<String, String>) {
+    let slugs: Vec<String> = [&lane.repo_slug, &lane.repo_slug_now].into_iter().flatten().map(|s| s.to_lowercase()).collect();
+    let by_worktrees = slugs.iter().find_map(|s| repos_here.get(s)).cloned();
+    let by_pattern = || {
+        let matches = |p: &&ProjectCfg| slugs.iter().any(|s| p.repos.iter().any(|pat| crate::repos::matches(&format!("github.com/{s}"), pat)));
+        projects.iter().find(matches).map(|p| p.name.clone())
+    };
+    let by_name = || projects.iter().find(|p| p.name.eq_ignore_ascii_case(&lane.project)).map(|p| p.name.clone());
+    let project = by_worktrees.or_else(by_pattern).or_else(by_name);
+    if let Some(project) = project {
+        lane.project = project;
+        // Only worktrees in no project stay off the board; this one is in one here.
+        lane.hidden = false;
+    }
+}
+
+/// The project this device's worktrees of each repo are in, by every name the repo goes by
+/// (lowercase `owner/name`): its remote's, and the one GitHub gives it now. Elsewhere is no
+/// project, so it's left out.
+pub(super) fn repos_here(lanes: &[Lane]) -> HashMap<String, String> {
+    let mut here = HashMap::new();
+    for lane in lanes.iter().filter(|l| l.project != crate::board::ELSEWHERE) {
+        for slug in [&lane.repo_slug, &lane.repo_slug_now].into_iter().flatten() {
+            here.entry(slug.to_lowercase()).or_insert_with(|| lane.project.clone());
+        }
+    }
+    here
+}
+
+impl Inner {
+    pub(super) fn view(&self, st: &State) -> DevicesView {
+        let (key, short) = self.me.get().map(|m| (m.hex.clone(), m.short.clone())).unwrap_or_default();
+        let tailscale = if !st.cfg.tailscale || !st.cfg.enabled {
+            "off"
+        } else if tailnet::cli().is_none() {
+            "missing"
+        } else if st.tailnet.as_ref().is_some_and(|s| s.running) {
+            "running"
+        } else {
+            "stopped"
+        };
+        let me = MeView {
+            key,
+            short,
+            name: self.my_name(st),
+            tailscale: tailscale.into(),
+            tailnet: st.tailnet.as_ref().map(|s| s.tailnet.clone()).filter(|t| !t.is_empty()),
+            address: st.listening.clone(),
+            iroh: st.iroh.clone(),
+            remote_control: st.cfg.remote_control,
+            error: st.error.clone().or_else(|| st.tailnet_error.clone()),
+            load: None,
+        };
+        let view_of = |l: &Linked| {
+            let conn = st.conns.get(&l.key);
+            let cached = st.replicas.get(&l.key);
+            DeviceView {
+                key: l.key.clone(),
+                short: short_of(&l.key).to_string(),
+                name: self.name_of(st, &l.key),
+                color: color_of(l),
+                online: conn.is_some(),
+                via: conn.map(|c| c.via),
+                since: conn.map(|c| c.since),
+                last_seen: cached.map(|c| c.last_seen).filter(|t| *t > 0),
+                remote_control: cached.is_some_and(|c| c.replica.device.remote_control),
+                app: conn.map(|c| c.app.clone()).or_else(|| cached.map(|c| c.replica.device.app.clone())).unwrap_or_default(),
+                linked_back: conn.is_none_or(|c| c.linked_there),
+                loading: cached.is_some_and(|c| c.replica.device.loading),
+                usage: cached.map(|c| c.replica.usage.clone()).unwrap_or_default(),
+                kind: l.kind.clone().unwrap_or_else(|| peerproto::MAC.into()),
+                automations: cached.and_then(|c| c.replica.device.shares),
+                load: cached.filter(|c| caught_up(conn.map(|c| c.since), c.fed_at)).and_then(|c| c.replica.device.load.clone()),
+                projects: cached.map(|c| projects_there(&c.replica.lanes)).unwrap_or_default(),
+                archived_counts: cached.map(|c| peerfeed::archived_counts_for_windows(&c.replica, |lane| project_here(lane, &st.projects, &st.repos_here))).unwrap_or_default(),
+                archived_on_demand: cached.is_some_and(|c| c.replica.archived_on_demand),
+            }
+        };
+        let devices = st.linked.iter().filter(|l| !l.watches()).map(view_of).collect();
+        let phones = st.linked.iter().filter(|l| l.watches()).map(view_of).collect();
+        let my_key = self.me.get().map(|m| m.key);
+        let mut found: Vec<FoundView> = st
+            .conns
+            .iter()
+            .filter(|(k, c)| !Self::is_linked(st, k) && c.peer_user.is_some() && c.peer_user == st.my_user)
+            .map(|(k, c)| FoundView {
+                key: k.clone(),
+                short: short_of(k).to_string(),
+                name: c.name.clone(),
+                code: match (my_key, peerproto::parse_key(k)) {
+                    (Some(a), Ok(b)) => peerproto::link_code(&a, &b),
+                    _ => String::new(),
+                },
+                asking: st.asking.contains(k),
+            })
+            .collect();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        let asks = st.asks.iter().map(|a| AskView { key: a.key.clone(), short: short_of(&a.key).to_string(), name: a.name.clone(), code: a.code.clone() }).collect();
+        let lanes = if st.cfg.enabled {
+            st.linked
+                .iter()
+                .filter(|l| !l.watches())
+                .filter_map(|l| {
+                    let c = st.replicas.get(&l.key)?;
+                    let online = caught_up(st.conns.get(&l.key).map(|conn| conn.since), c.fed_at);
+                    let tag = DeviceTag { name: self.name_of(st, &l.key), short: short_of(&l.key).to_string(), color: color_of(l), online, last_seen: Some(c.last_seen).filter(|t| *t > 0) };
+                    Some(peerfeed::for_windows(short_of(&l.key), &tag, &c.replica))
+                })
+                .flatten()
+                .map(|mut lane| {
+                    project_here(&mut lane, &st.projects, &st.repos_here);
+                    lane
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut pr_sessions: BTreeMap<String, Vec<PrSession>> = BTreeMap::new();
+        for l in st.linked.iter().filter(|l| st.cfg.enabled && !l.watches()) {
+            let Some(c) = st.replicas.get(&l.key) else { continue };
+            for (pr, s) in peerfeed::pr_sessions_for_windows(short_of(&l.key), &c.replica) {
+                pr_sessions.entry(pr).or_default().push(s);
+            }
+        }
+        DevicesView { enabled: st.cfg.enabled, me, devices, phones, found, asks, lanes, pr_sessions, machines: self.machines(st) }
+    }
+
+    /// This machine and your others that share automations, as their feeds last said, a machine
+    /// that's away with what it said before it went (`device-feeds.json`).
+    fn machines(&self, st: &State) -> crate::shared::Machines {
+        use crate::shared::{Machine, Machines, Me};
+        let Some(me) = self.me.get().filter(|_| st.cfg.enabled) else { return Machines::default() };
+        let others = st
+            .linked
+            .iter()
+            .filter(|l| !l.watches())
+            .filter_map(|l| {
+                let c = st.replicas.get(&l.key)?;
+                Some(Machine {
+                    key: l.key.clone(),
+                    name: self.name_of(st, &l.key),
+                    rank: c.replica.device.shares?,
+                    online: st.conns.contains_key(&l.key),
+                    last_seen: Some(c.last_seen).filter(|t| *t > 0),
+                    fed_at: Some(c.fed_at).filter(|t| *t > 0),
+                    prs: c.replica.prs.clone(),
+                    schedules: c.replica.schedules.clone(),
+                })
+            })
+            .collect();
+        Machines { me: Some(Me { key: me.hex.clone(), rank: st.cfg.automations }), others }
+    }
+}
