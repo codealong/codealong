@@ -42,7 +42,7 @@ export interface MainCanvasDeps {
 export function useMainCanvas(d: MainCanvasDeps) {
   const { board, loading, now, prefs, lists, boards, todoStore, query, said, bayFilter, since, facets, setToast, selection, setSelection } = d;
   const { view, setView, boardsOn, canvasMode, setCanvasMode } = prefs;
-  const { current, boardLanes, boardArchived, member, canvasShows, todoItems, prRowOf, subjects, facetOptions } = lists;
+  const { current, boardLanes, boardArchived, archivedByKey, member, canvasShows, todoItems, prRowOf, subjects, facetOptions } = lists;
   const shownBoard = boards.board;
   // The board's canvas: its document, kept up to date with what the board holds once it's been
   // shown. It's of the board's project's work, which under All projects isn't the window's. While
@@ -80,9 +80,9 @@ export function useMainCanvas(d: MainCanvasDeps) {
   const selCtrl = useRef<SelectionControl | null>(null);
   // Picking a status, or pressing Return in the filter, brings what matches into view.
   const [fit, setFit] = useState(0);
-  const lane = view === 'canvas' && sel ? homeLane(entities, sel.ref, sel.key) : null;
+  const lane = view === 'canvas' && sel ? (homeLane(entities, sel.ref, sel.key) ?? (sel.ref === 'session' ? (archivedByKey.get(sel.key)?.lane.id ?? null) : null)) : null;
   // The canvas/map's selected card, schedule or multi-selection batch, which the right panel and batch keys use.
-  const pick = view === 'canvas' ? canvasPicked(selection, entities, todoItems, prRowOf, board?.schedules ?? []) : null;
+  const pick = view === 'canvas' ? canvasPicked(selection, entities, todoItems, prRowOf, board?.schedules ?? [], archivedByKey) : null;
 
   /** Puts a thing on the board's canvas if it isn't there, and shows it there. */
   const showOnCanvas = (ref: RefKind, key: string) => {

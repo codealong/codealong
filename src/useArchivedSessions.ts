@@ -87,12 +87,30 @@ export function hasServerArchived(board: Board | null, devices?: DevicesView | n
 
 function remoteArchivedSignature(devices?: DevicesView | null, deviceFilter?: DeviceFilter): string {
   if (!devices?.enabled) return '';
+  const legacyByShort = new Map<string, string[]>();
+  for (const lane of devices.lanes) {
+    for (const s of lane.sessions) {
+      if (!s.archived || s.visitor) continue;
+      const short = shortOf(s.key);
+      if (!short) continue;
+      let list = legacyByShort.get(short);
+      if (!list) {
+        list = [];
+        legacyByShort.set(short, list);
+      }
+      list.push(`${s.key}@${s.lastActivity}`);
+    }
+  }
   const parts: string[] = [];
   for (const d of devices.devices) {
-    if (!d.archivedOnDemand) continue;
     if (deviceFilter && deviceFilter.length > 0 && !deviceFilter.includes(d.short)) continue;
-    const entries = Object.entries(d.archivedCounts ?? {}).sort(([a], [b]) => a.localeCompare(b));
-    parts.push(`${d.short}:${d.online ? 1 : 0}:${d.archivedRev ?? 0}:${entries.map(([k, v]) => `${k}=${v}`).join(',')}`);
+    if (d.archivedOnDemand) {
+      const entries = Object.entries(d.archivedCounts ?? {}).sort(([a], [b]) => a.localeCompare(b));
+      parts.push(`${d.short}:${d.online ? 1 : 0}:${d.archivedRev ?? 0}:${entries.map(([k, v]) => `${k}=${v}`).join(',')}`);
+    } else {
+      const inline = legacyByShort.get(d.short)?.sort().join(',') ?? '';
+      parts.push(`${d.short}:legacy:${d.online ? 1 : 0}:${inline}`);
+    }
   }
   return parts.join('|');
 }
@@ -649,10 +667,11 @@ export function useQuickArchived(
   const serverHas = inSendTo ? localHasAny : hasServerArchived(board, devices);
   const archivedRev = board?.archivedRev ?? 0;
   const remoteSig = inSendTo ? '' : remoteArchivedSignature(devices);
-  const saidEntries = query ? [...said.entries()].sort(([a], [b]) => a.localeCompare(b)) : [];
+  const trimmedQuery = query.trim();
+  const saidEntries = trimmedQuery ? [...said.entries()].sort(([a], [b]) => a.localeCompare(b)) : [];
   const saidKeys = saidEntries.map(([k]) => k);
   const saidScoresSig = saidEntries.map(([k, h]) => `${k}=${h.score ?? 0}`).join(',');
-  const filterSig = JSON.stringify([project, query, saidKeys, saidScoresSig, withArchived, inSendTo, inSendTo ? '' : rankDevice]);
+  const filterSig = JSON.stringify([project, trimmedQuery, saidKeys, saidScoresSig, withArchived, inSendTo, inSendTo ? '' : rankDevice]);
   const params = useMemo(() => {
     const [p, q, sk, scoresStr, wa, sendToMode, rd] = JSON.parse(filterSig) as [string, string, string[], string, boolean, boolean, string];
     const saidScores: Record<string, number> = {};

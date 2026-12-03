@@ -111,7 +111,7 @@ export function useSchedulesView(input: SchedulesViewInput) {
   const scheduleRow = view === 'schedules' && scheduleSessionShown ? sessionItemOf(scheduleSessionShown) : null;
 
   // What's done to schedules from the view's rows, panel and menus.
-  const sessionTitle = (key: string) => homes.get(key)?.session.title ?? null;
+  const sessionTitle = (key: string) => (homes.get(key) ?? allHomes.get(key))?.session.title ?? null;
   const scheduleDone = (what: Promise<unknown>) => void what.catch((e: unknown) => setToast(errorText(e)));
   const runSchedule = (x: ScheduleItem) => scheduleDone(scheduleOp({ op: 'run', id: x.id }).then(() => setToast(`“${x.name}” runs in a few seconds.`)));
   // A harness's schedule opens where it lives, by its link, else in its session.

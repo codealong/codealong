@@ -11,6 +11,8 @@ import { blankSchedule } from './schedules';
 import { board as makeBoard, lane as makeLane, session as makeSession } from './testing/fixtures';
 import type { ArchivedEntry, ArchivedPage, ArchivedQuery, DevicesView, PrItem, ScheduleItem } from './types';
 import { archivedSectionCount, mergeArchivedItems, neededArchivedKeysOf, panelArchivedTargets, serverArchivedCount, useArchivedSessions, useQuickArchived, withArchivedSendCount } from './useArchivedSessions';
+import { entitiesOf } from './canvas/model';
+import { canvasPicked } from './ui/MainPanel';
 import { ALL_PROJECTS, CHATS } from './quick';
 
 let root: Root | null = null;
@@ -804,5 +806,148 @@ describe('useArchivedSessions', () => {
     entries[0].session.key = 'k1';
     const merged = mergeArchivedItems([], entries.map((e) => ({ kind: 'agent', key: `${e.lane.id}::${e.session.key}`, lane: e.lane, session: e.session })), [lane]);
     expect(merged.map((r) => r.session.key)).toEqual(['claude:claude:arch-1']);
+  });
+
+  it('retry after a failed loadMore resends the same cursor and appends page 2 once', async () => {
+    const entries = makeEntries(60);
+    let failMore = true;
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }) => {
+      const q = args.query ?? {};
+      if (q.cursor && failMore) {
+        failMore = false;
+        throw new Error('page 2 failed');
+      }
+      const start = q.cursor ? 50 : 0;
+      const limit = q.limit ?? 50;
+      const items = entries.slice(start, start + limit);
+      return {
+        items,
+        total: entries.length,
+        nextCursor: start + items.length < entries.length ? `c:${start + items.length}` : undefined,
+      } satisfies ArchivedPage;
+    });
+
+    const board = makeBoard({ lanes: [], archivedCounts: { Northwind: 60 }, archivedRev: 1 });
+    let state: ReturnType<typeof useArchivedSessions> | null = null;
+    function Harness() {
+      state = useArchivedSessions({ board, project: 'Northwind', open: true, query: '', said: new Map(), facets: {}, neededKeys: [] });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+    expect(state!.items).toHaveLength(50);
+    expect(state!.hasMore).toBe(true);
+
+    act(() => state!.loadMore());
+    await settle();
+    expect(state!.error).toContain('page 2 failed');
+    expect(state!.items).toHaveLength(50);
+
+    // Retry must resend the same page-2 cursor and append page 2 exactly once.
+    act(() => state!.retry());
+    await settle();
+    const sent = engine.sent('archived_sessions').map((c) => c.query as ArchivedQuery);
+    expect(sent.at(-2)?.cursor).toBe('c:50');
+    expect(sent.at(-1)?.cursor).toBe('c:50');
+    expect(state!.error).toBeNull();
+    expect(state!.items).toHaveLength(60);
+    expect(state!.hasMore).toBe(false);
+  });
+
+  it('whitespace-only Send to query sends the same project-scoped lastPromptAt request as empty Send to', async () => {
+    const lane = makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] });
+    const recipient = makeSession({ key: 'claude:claude:arch-ws', title: 'Whitespace test', archived: true, lastPromptAt: 5000 });
+    engine.answer('archived_sessions', () => ({ items: [{ lane, session: recipient }], total: 1 }) satisfies ArchivedPage);
+
+    const board = makeBoard({ lanes: [lane], archivedCounts: { Northwind: 1 }, archivedRev: 1 });
+    function Harness() {
+      useQuickArchived(board, 'Northwind', '   ', new Map(), true, true, null, [], undefined, { inSendTo: true, wantSendableCount: true });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+    const pickerReq = engine.sent('archived_sessions').find((c) => ((c.query as ArchivedQuery)?.limit ?? 0) > 0)?.query as ArchivedQuery;
+    expect(pickerReq).toEqual({ project: 'Northwind', devices: ['local'], sendable: true, sortBy: 'lastPromptAt', limit: 100 });
+  });
+
+  it('refreshes remoteTotal when a legacy peer pushes an inline archived session after initial zero count', async () => {
+    const legacyLaneEmpty = makeLane({ id: '@old:/p/northwind', project: 'Northwind', sessions: [] });
+    const legacyArch = makeSession({ key: '@old:claude:claude:legacy-1', title: 'Legacy archived', archived: true, lastActivity: 8000 });
+    const legacyLaneWithArch = makeLane({ id: '@old:/p/northwind', project: 'Northwind', sessions: [legacyArch] });
+    const mkLegacyDevices = (withRow: boolean): DevicesView => ({
+      enabled: true,
+      me: { key: 'me', short: 'here', name: 'Here', tailscale: 'off', tailnet: null, address: null, iroh: 'off', remoteControl: false, error: null },
+      devices: [
+        {
+          key: 'old-key',
+          short: 'old',
+          name: 'OldMac',
+          color: 'green',
+          online: true,
+          via: null,
+          since: null,
+          lastSeen: null,
+          remoteControl: true,
+          app: '0.38.0',
+          linkedBack: true,
+          loading: false,
+          usage: [],
+          kind: 'mac',
+          archivedOnDemand: false,
+        },
+      ],
+      phones: [],
+      found: [],
+      asks: [],
+      lanes: [withRow ? legacyLaneWithArch : legacyLaneEmpty],
+      prSessions: {},
+    });
+
+    let hasLegacyRow = false;
+    engine.answer('archived_sessions', () =>
+      hasLegacyRow
+        ? ({ items: [{ lane: legacyLaneWithArch, session: legacyArch }], total: 1 } satisfies ArchivedPage)
+        : ({ items: [], total: 0 } satisfies ArchivedPage),
+    );
+
+    const board = makeBoard({ lanes: [], archivedCounts: { Atlas: 1 }, archivedRev: 1 });
+    let setWithRow: (v: boolean) => void = () => {};
+    let state: ReturnType<typeof useArchivedSessions> | null = null;
+    let devsNow: DevicesView = mkLegacyDevices(false);
+    function Harness() {
+      const [withRow, setW] = useState(false);
+      setWithRow = setW;
+      devsNow = mkLegacyDevices(withRow);
+      state = useArchivedSessions({ board, devices: devsNow, project: 'Northwind', open: true, query: '', said: new Map(), facets: {}, neededKeys: [] });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+    expect(state!.total).toBe(0);
+
+    // Legacy peer pushes an inline archived session: signature changes, refreshing total to 1.
+    hasLegacyRow = true;
+    act(() => setWithRow(true));
+    await settle();
+    expect(state!.total).toBe(1);
+    const localInline = [{ kind: 'agent' as const, key: `${legacyLaneWithArch.id}::${legacyArch.key}`, lane: legacyLaneWithArch, session: legacyArch }];
+    expect(archivedSectionCount(board, 'Northwind', localInline, state!.items, state!.total, false, devsNow)).toBe(1);
+  });
+
+  it('canvasPicked resolves an archived saved Canvas card absent from shownBoard.added via archivedByKey', () => {
+    const lane = makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] });
+    const arch = makeSession({ key: 'claude:claude:auto-placed', title: 'Auto-placed card', archived: true });
+    const board = makeBoard({ lanes: [lane], archivedCounts: { Northwind: 1 } });
+    // `entitiesOf` has no `boardArchived` because the card was auto-placed while live, not in `shownBoard.added`.
+    const entities = entitiesOf(board, [lane], [], () => true, []);
+    const archivedByKey = new Map([[arch.key, { kind: 'agent' as const, key: `${lane.id}::${arch.key}`, lane, session: arch }]]);
+    const picked = canvasPicked({ kind: 'one', item: { kind: 'ref', ref: 'session', key: arch.key, x: 0, y: 0 } }, entities, [], () => { throw new Error('unused'); }, [], archivedByKey);
+    expect(picked).toEqual({ kind: 'session', lane, session: arch });
   });
 });
