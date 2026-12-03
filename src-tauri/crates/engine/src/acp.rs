@@ -612,6 +612,7 @@ fn complete_stopped(account: &str, link: &rpc::Link) {
     remember::persist_let_go(detached);
     notify(Change::Board);
 }
+fn complete_stopped_from_handover(account: &str, link: &rpc::Link) { complete_stopped(account, link); }
 /// An account's process ended. Its requests fail first, and its sessions stop until sent to again.
 fn stopped(account: &str, link: &rpc::Link) {
     let Some(ag) = state().agents.get(account).filter(|a| std::ptr::eq::<rpc::Link>(&*a.client, link)).cloned() else { return };
@@ -622,7 +623,11 @@ fn stopped(account: &str, link: &rpc::Link) {
 fn mark_autonomous(h: &mut Hosted) { (h.autonomous_busy, h.autonomous_at) = (true, now_ms()); }
 /// Forgets the account's process and stops its sessions, returning `(key, turn_mark, queue_changed)`.
 fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
-    let verified = st.agents.remove(account).is_none_or(|a| a.client.workers_verified());
+    let verified = st.agents.get(account).is_none_or(|a| a.client.workers_verified());
+    let_go_with_verified(st, account, verified)
+}
+fn let_go_with_verified(st: &mut State, account: &str, verified: bool) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
+    st.agents.remove(account);
     let mut detached = Vec::new();
     for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
         let was_autonomous = h.autonomous_busy;
@@ -1614,6 +1619,9 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     None => return,
                 }
             }
+            // Before publishing `cut_off`, ensure the closed adapter and its workers are aborted and
+            // verified gone; if `abort()` times out, hand off to the reaper and withhold `cut_off`.
+            if cut && !ag.client.is_terminated() && !ag.client.abort() { watch_stopped(&account, &ag); }
             // If the server is handing adapters over right as this turn's response arrived, finish
             // recording this turn's result and leave any queued switches/prompts for the new server.
             if HANDING_OVER.load(Ordering::SeqCst) {
@@ -1624,7 +1632,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     let now = now_ms();
                     let (mut cut_mid_work, mut paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
                     let (mut mark_began, mut ended_at) = (began, now);
-                    if cut_mid_work && !ag.client.workers_verified() { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
+                    if cut_mid_work && !(ag.client.is_terminated() && ag.client.workers_verified()) { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
                     (h.running, h.turn, h.since) = (false, None, now);
                     (cut_mid_work, paused_cut, mark_began, ended_at, queue_changed)
                 };
@@ -1679,7 +1687,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 let now = now_ms();
                 let (mut cut_mid_work, mut paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
                 let (mut mark_began, mut ended_at) = (began, now);
-                if cut_mid_work && !ag.client.workers_verified() { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
+                if cut_mid_work && !(ag.client.is_terminated() && ag.client.workers_verified()) { let (bid, bat) = handover::apply_recovery_block(h, now); (cut_mid_work, paused_cut, mark_began, ended_at) = (false, true, Some(bid), bat); }
                 if let (Some(note), Some(e)) = (pre_switch_queue_note.take(), h.error.as_mut()) {
                     if !e.ends_with(note) { e.push_str(note); }
                 }

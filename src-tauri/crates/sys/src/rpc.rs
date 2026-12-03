@@ -111,24 +111,16 @@ pub enum Failure {
 
 pub type Answer = std::result::Result<Value, Failure>;
 
-/// How the child process is owned: spawned here, taken over from the server's previous build by
-/// pid, retaining only its Windows Job Object handle after the leader was reaped, or handed out
-/// to the next build so dropping `Client` leaves it running.
+/// How the child process is owned: spawned here (grouped for full-tree cleanup via `spawn_grouped`,
+/// or ungrouped for direct-child-only shutdown via `spawn`), taken over from the server's previous
+/// build via `ProcessTree`, retaining only its Windows Job Object handle after the leader was
+/// reaped, or handed out to the next build so dropping `Client` leaves it running.
 enum Owner {
     Child {
         child: Child,
         group: Option<procs::Group>,
-        captured: bool,
-        escaped: Vec<procs::VerifiedProc>,
-        escaped_incomplete: bool,
     },
-    Handed {
-        pid: u32,
-        own_group: bool,
-        captured: bool,
-        escaped: Vec<procs::VerifiedProc>,
-        escaped_incomplete: bool,
-    },
+    Handed(procs::ProcessTree),
     GroupOnly(procs::Group),
     HandedOut,
 }
@@ -137,32 +129,12 @@ fn owns_group(pid: u32) -> bool {
     pid > 1 && procs::group_of(pid) == Some(pid) && procs::group_of(std::process::id()) != Some(pid)
 }
 
-fn capture_into(pid: u32, captured: &mut bool, escaped: &mut Vec<procs::VerifiedProc>, incomplete: &mut bool) {
-    if *captured {
-        return;
-    }
-    *captured = true;
-    if pid <= 1 || procs::is_zombie(pid) {
-        return;
-    }
-    match procs::snapshot_descendants(pid) {
-        Some(list) => {
-            for proc in list {
-                if !escaped.contains(&proc) {
-                    escaped.push(proc);
-                }
-            }
-        }
-        None => *incomplete = true,
-    }
-}
-
 impl Owner {
     fn owns_group(&self, pid: u32) -> bool {
         match self {
             Owner::Child { group: Some(_), .. } | Owner::GroupOnly(_) => true,
             Owner::Child { group: None, .. } => owns_group(pid),
-            Owner::Handed { own_group, .. } => *own_group,
+            Owner::Handed(tree) => tree.own_group(),
             Owner::HandedOut => false,
         }
     }
@@ -175,13 +147,12 @@ impl Owner {
                     workers_verified.store(false, Ordering::SeqCst);
                 }
             }
-            Owner::Child { child, group: None, captured, escaped, escaped_incomplete } => {
-                capture_into(child.id(), captured, escaped, escaped_incomplete);
+            Owner::Child { group: None, .. } => {
                 workers_verified.store(false, Ordering::SeqCst);
             }
-            Owner::Handed { pid, own_group, captured, escaped, escaped_incomplete } => {
-                capture_into(*pid, captured, escaped, escaped_incomplete);
-                if !*own_group || *escaped_incomplete {
+            Owner::Handed(tree) => {
+                tree.capture_once();
+                if !tree.workers_verified() {
                     workers_verified.store(false, Ordering::SeqCst);
                 }
             }
@@ -191,34 +162,21 @@ impl Owner {
 
     fn kill(&mut self, workers_verified: &AtomicBool) {
         match self {
-            Owner::Child { child, group: Some(g), .. } => {
+            Owner::Child { child, group: Some(g) } => {
                 g.kill(child);
                 if !g.workers_verified() {
                     workers_verified.store(false, Ordering::SeqCst);
                 }
             }
-            Owner::Child { child, group: None, captured, escaped, escaped_incomplete } => {
-                capture_into(child.id(), captured, escaped, escaped_incomplete);
+            Owner::Child { child, group: None } => {
                 workers_verified.store(false, Ordering::SeqCst);
-                for &p in escaped.iter() {
-                    procs::signal_verified(p, procs::Signal::Kill);
-                }
                 let _ = child.kill();
             }
-            Owner::Handed { pid, own_group, captured, escaped, escaped_incomplete } => {
-                capture_into(*pid, captured, escaped, escaped_incomplete);
-                if !*own_group || *escaped_incomplete {
+            Owner::Handed(tree) => {
+                let pid = tree.pid();
+                let _ = tree.kill_tree(|| procs::signal(pid, procs::Signal::Kill).is_ok());
+                if !tree.workers_verified() {
                     workers_verified.store(false, Ordering::SeqCst);
-                }
-                let child_state = procs::peek_child(*pid);
-                if *own_group && child_state != procs::ChildState::NotChild {
-                    let _ = procs::signal_group(*pid, procs::Signal::Kill);
-                }
-                for &p in escaped.iter() {
-                    procs::signal_verified(p, procs::Signal::Kill);
-                }
-                if child_state != procs::ChildState::NotChild {
-                    let _ = procs::signal(*pid, procs::Signal::Kill);
                 }
             }
             Owner::GroupOnly(g) => g.kill_group(),
@@ -228,7 +186,7 @@ impl Owner {
 
     fn try_reaped(&mut self, workers_verified: &AtomicBool) -> bool {
         match self {
-            Owner::Child { child, group, escaped, .. } => {
+            Owner::Child { child, group } => {
                 if let Some(g) = group {
                     match g.try_reap_child(child) {
                         procs::GroupReap::Pending => false,
@@ -247,10 +205,6 @@ impl Owner {
                     }
                 } else {
                     workers_verified.store(false, Ordering::SeqCst);
-                    escaped.retain(|&p| procs::verified_alive(p));
-                    if !escaped.is_empty() {
-                        return false;
-                    }
                     if matches!(child.try_wait(), Ok(Some(_))) {
                         *self = Owner::HandedOut;
                         true
@@ -259,42 +213,16 @@ impl Owner {
                     }
                 }
             }
-            Owner::Handed { pid, own_group, escaped, escaped_incomplete, .. } => {
-                let pid = *pid;
-                let own_group = *own_group;
-                if !own_group || *escaped_incomplete {
+            Owner::Handed(tree) => {
+                let pid = tree.pid();
+                let done = tree.try_reap_tree(|| procs::try_reap(pid));
+                if !tree.workers_verified() {
                     workers_verified.store(false, Ordering::SeqCst);
                 }
-                escaped.retain(|&p| procs::verified_alive(p));
-                match procs::peek_child(pid) {
-                    procs::ChildState::Running => false,
-                    procs::ChildState::Exited => {
-                        if !escaped.is_empty() {
-                            return false;
-                        }
-                        if own_group && procs::other_group_members(pid, pid) != Some(false) {
-                            return false;
-                        }
-                        if procs::try_reap(pid) {
-                            *self = Owner::HandedOut;
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    procs::ChildState::NotChild => {
-                        if !escaped.is_empty() {
-                            return false;
-                        }
-                        if own_group {
-                            // Leader was already reaped externally, so PGID `pid` is not pinned
-                            // and worker exit cannot be proved.
-                            workers_verified.store(false, Ordering::SeqCst);
-                        }
-                        *self = Owner::HandedOut;
-                        true
-                    }
+                if done {
+                    *self = Owner::HandedOut;
                 }
+                done
             }
             Owner::GroupOnly(g) => {
                 if g.any_alive() {
@@ -545,6 +473,7 @@ pub struct Link {
     waiting: Mutex<Option<HashMap<u64, Waiter>>>,
     tail: Arc<Mutex<VecDeque<String>>>,
     ending: AtomicBool,
+    handed_out: AtomicBool,
     terminated: AtomicBool,
     workers_verified: AtomicBool,
     reaper_spawned: AtomicBool,
@@ -811,11 +740,12 @@ impl Client {
             pid,
             wire,
             stdin: StdinGate::new(stdin),
-            child: Mutex::new(Owner::Child { child, group, captured: false, escaped: Vec::new(), escaped_incomplete: false }),
+            child: Mutex::new(Owner::Child { child, group }),
             next: AtomicU64::new(1),
             waiting: Mutex::new(Some(HashMap::new())),
             tail: tail.clone(),
             ending: AtomicBool::new(false),
+            handed_out: AtomicBool::new(false),
             terminated: AtomicBool::new(false),
             workers_verified: AtomicBool::new(grouped),
             reaper_spawned: AtomicBool::new(false),
@@ -911,17 +841,20 @@ impl Client {
             receivers.insert(id, rx);
         }
         let own_group = pid > 1 && procs::group_of(std::process::id()) != Some(pid) && (handed_own_group || owns_group(pid));
+        let tree = procs::ProcessTree::new(pid, own_group);
+        let verified = tree.workers_verified();
         let link = Arc::new(Link {
             pid,
             wire,
             stdin: StdinGate::new(stdin),
-            child: Mutex::new(Owner::Handed { pid, own_group, captured: false, escaped: Vec::new(), escaped_incomplete: false }),
+            child: Mutex::new(Owner::Handed(tree)),
             next: AtomicU64::new(next_id.max(1)),
             waiting: Mutex::new(Some(waiting)),
             tail: Arc::new(Mutex::new(VecDeque::new())),
             ending: AtomicBool::new(false),
+            handed_out: AtomicBool::new(false),
             terminated: AtomicBool::new(false),
-            workers_verified: AtomicBool::new(own_group),
+            workers_verified: AtomicBool::new(verified),
             reaper_spawned: AtomicBool::new(false),
             handing_over: AtomicBool::new(false),
             hand_over_slot: HandOverSlot::new(),
@@ -1042,6 +975,7 @@ impl Client {
         self.ending.store(true, Ordering::SeqCst);
         let own_group = {
             let mut owner = lock(&self.child);
+            self.handed_out.store(true, Ordering::SeqCst);
             let owned = owner.owns_group(self.pid);
             *owner = Owner::HandedOut;
             owned
@@ -1145,26 +1079,33 @@ fn finish(link: &Arc<Link>, grace: Duration) {
     // closed, so the kill comes on time whatever a write in progress is doing.
     std::thread::spawn(move || {
         while Instant::now() < until {
-            if lock(&reaper.child).try_reaped(&reaper.workers_verified) {
+            let mut child = lock(&reaper.child);
+            if reaper.handed_out.load(Ordering::SeqCst) {
+                return;
+            }
+            if child.try_reaped(&reaper.workers_verified) {
                 reaper.terminated.store(true, Ordering::SeqCst);
                 return;
             }
+            drop(child);
             std::thread::sleep(Duration::from_millis(100));
         }
         loop {
-            let done = {
-                let mut child = lock(&reaper.child);
-                if child.try_reaped(&reaper.workers_verified) {
-                    true
-                } else {
-                    child.kill(&reaper.workers_verified);
-                    child.try_reaped(&reaper.workers_verified)
-                }
+            let mut child = lock(&reaper.child);
+            if reaper.handed_out.load(Ordering::SeqCst) {
+                return;
+            }
+            let done = if child.try_reaped(&reaper.workers_verified) {
+                true
+            } else {
+                child.kill(&reaper.workers_verified);
+                child.try_reaped(&reaper.workers_verified)
             };
             if done {
                 reaper.terminated.store(true, Ordering::SeqCst);
                 return;
             }
+            drop(child);
             std::thread::sleep(Duration::from_millis(50));
         }
     });
@@ -1193,8 +1134,30 @@ impl Link {
         self.workers_verified.load(Ordering::SeqCst)
     }
 
+    /// Whether this client owns a dedicated process group for its child process.
+    pub fn owns_group(&self) -> bool {
+        lock(&self.child).owns_group(self.pid)
+    }
+
+    /// Atomically transfers ownership of an unterminated child out of this process so a server
+    /// `exec` handover can carry pending cleanup across upgrades without racing a local reaper.
+    /// Returns `Some(own_group)` when transferred, or `None` if termination already completed.
+    pub fn disarm_for_handover(&self) -> Option<bool> {
+        let mut child = lock(&self.child);
+        if self.terminated.load(Ordering::SeqCst) {
+            return None;
+        }
+        let own_group = child.owns_group(self.pid);
+        self.handed_out.store(true, Ordering::SeqCst);
+        self.ending.store(true, Ordering::SeqCst);
+        self.stdin.close();
+        *child = Owner::HandedOut;
+        Some(own_group)
+    }
+
     /// Ensures a single background reaper owns finishing termination after an `abort()` timeout
-    /// and invokes `on_terminated` once `is_terminated()` becomes `true`.
+    /// and invokes `on_terminated` once `is_terminated()` becomes `true`. Resets `reaper_spawned`
+    /// if thread creation fails so a later retry can start it.
     pub fn ensure_reaper(&self, link: Arc<Link>, on_terminated: impl FnOnce() + Send + 'static) {
         if self.is_terminated() {
             on_terminated();
@@ -1203,25 +1166,30 @@ impl Link {
         if self.reaper_spawned.swap(true, Ordering::SeqCst) {
             return;
         }
-        let _ = std::thread::Builder::new().name("rpc-reaper".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("rpc-reaper".into()).spawn(move || {
             loop {
-                let done = {
-                    let mut child = lock(&link.child);
-                    if child.try_reaped(&link.workers_verified) {
-                        true
-                    } else {
-                        child.kill(&link.workers_verified);
-                        child.try_reaped(&link.workers_verified)
-                    }
+                let mut child = lock(&link.child);
+                if link.handed_out.load(Ordering::SeqCst) {
+                    return;
+                }
+                let done = if child.try_reaped(&link.workers_verified) {
+                    true
+                } else {
+                    child.kill(&link.workers_verified);
+                    child.try_reaped(&link.workers_verified)
                 };
                 if done {
                     link.terminated.store(true, Ordering::SeqCst);
                     break;
                 }
+                drop(child);
                 std::thread::sleep(Duration::from_millis(50));
             }
             on_terminated();
         });
+        if spawned.is_err() {
+            self.reaper_spawned.store(false, Ordering::SeqCst);
+        }
     }
 
     #[cfg(any(test, feature = "in-tests"))]
@@ -1265,16 +1233,21 @@ impl Link {
             false
         } else {
             let mut child = lock(&self.child);
-            if child.try_reaped(&self.workers_verified) {
-                true
+            if self.handed_out.load(Ordering::SeqCst) {
+                false
             } else {
-                child.kill(&self.workers_verified);
-                child.wait_within(timeout, &self.workers_verified)
+                let ok = if child.try_reaped(&self.workers_verified) {
+                    true
+                } else {
+                    child.kill(&self.workers_verified);
+                    child.wait_within(timeout, &self.workers_verified)
+                };
+                if ok {
+                    self.terminated.store(true, Ordering::SeqCst);
+                }
+                ok
             }
         };
-        if confirmed {
-            self.terminated.store(true, Ordering::SeqCst);
-        }
         let last = self.last_words();
         let waiting = lock(&self.waiting).take();
         for waiter in waiting.into_iter().flat_map(HashMap::into_values) {
@@ -2661,5 +2634,36 @@ mod tests {
         }
         assert!(!crate::procs::pid_alive(worker_pid), "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE must terminate native worker pid {worker_pid} when owner exits without Drop");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ungrouped_spawn_preserves_direct_child_only_shutdown() {
+        let dir = crate::store::test_dir("rpc-ungrouped-bg");
+        let pid_file = dir.join("bg.pid");
+        let script = format!("sleep 30 >/dev/null 2>&1 </dev/null & echo $! > {}; read line", pid_file.display());
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", &script]);
+        let client = Client::spawn(cmd, Stderr::Tail, Wire::JsonRpc2, |_, _| {}).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let bg_pid = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok()) {
+                if crate::procs::pid_alive(pid) {
+                    break pid;
+                }
+            }
+            assert!(Instant::now() < until, "background process never wrote its pid");
+            std::thread::sleep(Duration::from_millis(15));
+        };
+        assert!(client.abort());
+        assert!(client.is_terminated());
+        assert!(!client.workers_verified());
+        // Direct-child-only shutdown for ordinary `Client::spawn` must leave the background child
+        // alive rather than killing descendants outside `spawn_grouped`.
+        std::thread::sleep(Duration::from_millis(100));
+        let still_alive = crate::procs::pid_alive(bg_pid);
+        let _ = crate::os::procs::signal(bg_pid, crate::os::procs::Signal::Kill);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(still_alive, "ungrouped Client::spawn must not kill detached background children on abort/drop");
     }
 }

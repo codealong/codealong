@@ -401,8 +401,12 @@ pub fn hand_over() -> String {
         to_send.push((h.glance.id.clone(), h.fd));
     }
     for a in &handed.agents {
-        to_send.push((format!("acp-in:{}", a.account), a.stdin_fd));
-        to_send.push((format!("acp-out:{}", a.account), a.stdout_fd));
+        if a.stdin_fd >= 0 {
+            to_send.push((format!("acp-in:{}", a.account), a.stdin_fd));
+        }
+        if a.stdout_fd >= 0 {
+            to_send.push((format!("acp-out:{}", a.account), a.stdout_fd));
+        }
     }
     let mut sent = 0;
     for batch in to_send.chunks(FDS_A_MESSAGE) {
@@ -425,8 +429,12 @@ pub fn hand_over() -> String {
     for a in &mut handed.agents {
         // SAFETY: closing copies this process made for the hand-over and owns alone.
         unsafe {
-            os::pty::close(a.stdin_fd);
-            os::pty::close(a.stdout_fd);
+            if a.stdin_fd >= 0 {
+                os::pty::close(a.stdin_fd);
+            }
+            if a.stdout_fd >= 0 {
+                os::pty::close(a.stdout_fd);
+            }
         }
         a.stdin_fd = -1;
         a.stdout_fd = -1;

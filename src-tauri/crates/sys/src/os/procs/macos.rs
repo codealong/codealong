@@ -29,7 +29,13 @@ pub fn proc_start_key(pid: u32) -> Option<u64> {
     Some((info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64))
 }
 
-/// Whether any process other than `exclude` currently belongs to process group `pgid`.
+/// Sends `sig` to `proc` after verifying its kernel start key still matches (macOS has no `pidfd`
+/// syscall to bind identity across signal delivery).
+pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signal) -> bool {
+    proc_start_key(proc.pid) == Some(proc.start_key) && super::signal(proc.pid, sig).is_ok()
+}
+
+/// Whether any non-zombie process other than `exclude` currently belongs to process group `pgid`.
 /// Returns `None` if kernel enumeration fails or truncates so callers never treat an incomplete
 /// check as confirmed empty.
 pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
@@ -50,7 +56,7 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
         }
         let full = pids[cap - 1] != 0 || (n as usize) >= pids.len() * std::mem::size_of::<libc::pid_t>();
         if !full {
-            return Some(pids.iter().any(|&p| p > 0 && p as u32 != exclude));
+            return Some(pids.iter().any(|&p| p > 0 && p as u32 != exclude && !is_zombie(p as u32)));
         }
         if cap >= 4096 {
             return None;

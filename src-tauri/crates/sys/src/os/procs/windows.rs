@@ -130,6 +130,11 @@ pub fn proc_start_ms(pid: u32) -> Option<i64> {
     Some((ticks(created).checked_sub(EPOCH_TICKS)? / 10_000) as i64)
 }
 
+/// Sends `sig` to `proc` after verifying its creation FILETIME start key still matches.
+pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signal) -> bool {
+    proc_start_key(proc.pid) == Some(proc.start_key) && super::signal(proc.pid, sig).is_ok()
+}
+
 /// Process start identity key (100 ns FILETIME creation ticks) for PID-reuse verification.
 pub fn proc_start_key(pid: u32) -> Option<u64> {
     let (created, _) = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?.times()?;
