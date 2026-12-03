@@ -335,11 +335,78 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
     Ok(true)
 }
 
+/// Error wrapper marking a failed `acp::start_as` whose adapter session could not be torn down
+/// cleanly (or whose `session/new` outcome is uncertain), so `start_at` preserves its worktree.
+#[derive(Debug)]
+pub(crate) struct KeepWorktree {
+    pub cause: anyhow::Error,
+    pub detail: String,
+}
+
+impl KeepWorktree {
+    pub(super) fn retained(cause: anyhow::Error, key: &str, cwd: &str) -> anyhow::Error {
+        anyhow::Error::new(Self { cause, detail: format!("session {key} is still held in {cwd}, so its folder was kept") })
+    }
+    pub(super) fn uncertain(cause: anyhow::Error, cwd: &str) -> anyhow::Error {
+        anyhow::Error::new(Self { cause, detail: format!("session creation wasn't confirmed, so its folder {cwd} was kept") })
+    }
+}
+
+impl std::fmt::Display for KeepWorktree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.cause, self.detail)
+    }
+}
+
+impl std::error::Error for KeepWorktree {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.cause.source()
+    }
+}
+
+/// Reserves `key` in `state().sessions` with `deleting: true` right after `session/new` returns an
+/// ID so no concurrent `adopt`, `send`, `cancel`, `close`, or `release` can claim `key` while
+/// `start_mode`, `tune`, initial `hosted.json` persistence, or `teardown_fresh` runs. Returns
+/// `false` if `key` is already owned in `state().sessions`.
+pub(super) fn reserve_fresh(harness: Harness, account: &str, id: &str, cwd: &str) -> bool {
+    let key = key_of(harness, account, id);
+    let mut st = state();
+    if st.sessions.contains_key(&key) {
+        return false;
+    }
+    st.sessions.insert(
+        key,
+        Hosted {
+            account: account.to_string(),
+            id: id.to_string(),
+            cwd: cwd.to_string(),
+            loaded: false,
+            held: true,
+            deleting: true,
+            remembered: false,
+            ..Default::default()
+        },
+    );
+    true
+}
+
+/// Commits a freshly started session into `state().sessions`, replacing our `reserve_fresh`
+/// tombstone only if it is still ours (`deleting == true`).
+pub(super) fn commit_fresh(key: &str, hosted: Hosted) -> bool {
+    let mut st = state();
+    let Some(slot) = st.sessions.get_mut(key).filter(|h| h.deleting) else {
+        return false;
+    };
+    *slot = hosted;
+    true
+}
+
 /// Tears down a provisional `acp::start` session created by `session/new` when setup (`start_mode`,
 /// `tune`, or initial `hosted.json` persistence) fails before returning its key. Returns `true`
 /// only when the adapter no longer holds the session or its on-disk lock so `start_at` may roll
-/// back a newly created worktree. Otherwise keeps ownership tracked and retryable in
-/// `state().sessions` (and never touches a key already claimed by another turn) and returns `false`.
+/// back a newly created worktree. Otherwise keeps visible, retryable ownership in
+/// `state().sessions` (with `since` and `error` set so `acp::has_turn` keeps it on the board) and
+/// returns `false`.
 pub(super) fn teardown_fresh(
     ag: &Agent,
     harness: Harness,
@@ -348,47 +415,61 @@ pub(super) fn teardown_fresh(
     cwd: &str,
     options: serde_json::Value,
     model: Option<&str>,
+    cause: &anyhow::Error,
+    reserved: bool,
     #[cfg(test)] remembered_file: Option<std::path::PathBuf>,
 ) -> bool {
     let key = key_of(harness, account, id);
-    if state().sessions.contains_key(&key) {
+    if !reserved && !reserve_fresh(harness, account, id, cwd) {
         return false;
     }
     if ag.client.is_closed() {
+        let mut st = state();
+        if st.sessions.get(&key).is_some_and(|h| h.deleting) {
+            st.sessions.remove(&key);
+        }
         return true;
     }
     let holds_lock = crate::harness::adapter(harness).acp_holds_lock_after_close();
     let close_attempted = !holds_lock && ag.can("close");
     if close_attempted && send_close(ag, id).is_ok() {
+        let mut st = state();
+        if st.sessions.get(&key).is_some_and(|h| h.deleting) {
+            st.sessions.remove(&key);
+        }
         return true;
     }
-    // Keep ownership tracked in `state().sessions` so retries (`close`/`release`) can finish
-    // teardown and `start_at` preserves any new worktree while the adapter still holds the session.
-    let inserted = {
+    // Keep visible, retryable ownership in `state().sessions` (with `since` and `error` so
+    // `acp::has_turn` keeps even an empty Codex thread on the board) while the adapter holds it.
+    let err_msg = if holds_lock {
+        format!("{cause:#} — {} holds session {key} in {cwd} while its agent runs, so its folder was kept.", harness.word())
+    } else {
+        format!("{cause:#} — couldn't release session {key} in {cwd}, so its folder was kept.")
+    };
+    let updated = {
         let mut st = state();
-        if st.sessions.contains_key(&key) {
-            false
-        } else {
-            st.sessions.insert(
-                key.clone(),
-                Hosted {
-                    account: account.to_string(),
-                    id: id.to_string(),
-                    cwd: cwd.to_string(),
-                    loaded: !close_attempted,
-                    held: true,
-                    no_model: super::no_model(&options, model),
-                    options,
-                    remembered: true,
-                    #[cfg(test)]
-                    remembered_file,
-                    ..Default::default()
-                },
-            );
+        if let Some(slot) = st.sessions.get_mut(&key).filter(|h| h.deleting) {
+            *slot = Hosted {
+                account: account.to_string(),
+                id: id.to_string(),
+                cwd: cwd.to_string(),
+                loaded: !close_attempted,
+                held: true,
+                since: super::now_ms(),
+                error: Some(err_msg),
+                no_model: super::no_model(&options, model),
+                options,
+                remembered: true,
+                #[cfg(test)]
+                remembered_file,
+                ..Default::default()
+            };
             true
+        } else {
+            false
         }
     };
-    if inserted {
+    if updated {
         super::remember_for(&key, Remembered::new(harness, account.to_string(), id.to_string(), cwd.to_string()));
         notify(Change::Board);
     }

@@ -608,6 +608,7 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
                         if let Some(cut) = recovered_cut {
                             h.cut_off = Some(cut);
                             h.claimed_cut = None;
+                            h.carry_on_aborted = true;
                         }
                         // For a direct send (`send_inner` -> `run_turn`) aborted because items
                         // queued behind it during `load`/`ready_model`, seed `starting_prompt`

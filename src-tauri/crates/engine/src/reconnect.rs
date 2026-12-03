@@ -253,11 +253,14 @@ pub struct Continuer {
     /// Whether a session Codealong runs is still in a turn its adapter hasn't settled
     /// (`acp::in_turn`), whatever the board says.
     in_turn: fn(&str) -> bool,
+    /// Whether an acknowledged hosted `carry_on` aborted before dispatching `session/prompt`
+    /// (`acp::take_carry_on_aborted`), so `Continuer` re-schedules a retry instead of staying done.
+    carry_on_aborted: fn(&str) -> bool,
 }
 
 impl Default for Continuer {
     fn default() -> Self {
-        Continuer { runs: HashMap::new(), ended: HashMap::new(), in_turn: crate::acp::in_turn }
+        Continuer { runs: HashMap::new(), ended: HashMap::new(), in_turn: crate::acp::in_turn, carry_on_aborted: crate::acp::take_carry_on_aborted }
     }
 }
 
@@ -283,6 +286,7 @@ impl Continuer {
         self.runs.retain(|k, r| r.sending || listed.contains(k.as_str()));
         let mut due = Due::default();
         let in_turn = self.in_turn;
+        let carry_on_aborted = self.carry_on_aborted;
         for s in here {
             if s.archived || s.moved_to.is_some() || board.automation_blocked(&s.key) {
                 continue;
@@ -297,6 +301,11 @@ impl Continuer {
                     run.done = true;
                     due.left.push((s.title.clone(), why));
                 }
+            } else if why == Why::CutOff && run.done && carry_on_aborted(&s.key) {
+                // The worker aborted pre-dispatch (e.g. `commit_turn_start` failed or adapter
+                // exited in `ready_model`) after `carry_on` already returned `Sent`: reopen with
+                // bounded retry backoff instead of leaving this cut permanently marked done.
+                run.done = !run.retry.fail(now, RETRY_MS, None, TRIES);
             }
             if run.done || run.sending || run.retry.is_waiting(now) || crate::send::waits_on_you(s) {
                 continue;
