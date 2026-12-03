@@ -274,6 +274,9 @@ pub struct Status {
     /// and enforces `[sessions] agent_move` confirmation policy.
     #[serde(default)]
     pub deferred_handoff: bool,
+    /// `Request::Run(api::SEARCH)` filters boundary-protected sessions before truncating to `limit`.
+    #[serde(default)]
+    pub prelimit_search: bool,
     /// The apps connected to it, the latest last.
     #[serde(default)]
     pub views: Vec<crate::views::Info>,
@@ -1382,6 +1385,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 exe: crate::serve::this_binary().map(|p| p.to_string_lossy().into_owned()),
                 hand_over: true,
                 deferred_handoff: true,
+                prelimit_search: true,
                 views: crate::views::list(),
             })
         }

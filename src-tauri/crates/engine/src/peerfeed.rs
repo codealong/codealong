@@ -844,28 +844,20 @@ pub fn remote_archived_plan(
         .map(|raw| raw.split_whitespace().map(str::to_lowercase).collect())
         .unwrap_or_default();
     let rank_lower = base.rank_project.as_deref().map(str::to_lowercase);
-    let pref_set: Option<HashSet<&str>> = base.preferred_lane_ids.as_ref().map(|ids| ids.iter().map(String::as_str).collect());
-    let has_remapped_projects = base.lane_projects.as_ref().is_some_and(|lane_projects| {
-        replica.lanes.iter().any(|l| {
-            if let Some(ref allow) = allowed {
-                if !allow.contains(l.id.as_str()) {
-                    return false;
-                }
-            }
-            let Some(mapped_proj) = lane_projects.get(&l.id) else { return false };
-            let mapped_lower = mapped_proj.to_lowercase();
-            let orig_lower = l.project.to_lowercase();
-            let affects_query = !query_tokens.is_empty()
-                && query_tokens.iter().any(|tok| {
-                    crate::search::has_word(&mapped_lower, tok, query_tokens.len())
-                        || crate::search::has_word(&orig_lower, tok, query_tokens.len())
-                });
-            let affects_rank = !count_only
-                && (rank_lower.as_deref().is_some_and(|rp| rp == mapped_lower || rp == orig_lower)
-                    || pref_set.as_ref().is_some_and(|ps| ps.contains(l.id.as_str())));
-            affects_query || affects_rank
-        })
-    });
+    let has_remapped_query = !query_tokens.is_empty()
+        && base.lane_projects.as_ref().is_some_and(|lane_projects| {
+            replica.lanes.iter().any(|l| {
+                allowed.as_ref().is_none_or(|allow| allow.contains(l.id.as_str()))
+                    && lane_projects.get(&l.id).is_some_and(|mapped_proj| {
+                        let mapped_lower = mapped_proj.to_lowercase();
+                        let orig_lower = l.project.to_lowercase();
+                        query_tokens.iter().any(|tok| {
+                            crate::search::has_word(&mapped_lower, tok, query_tokens.len())
+                                != crate::search::has_word(&orig_lower, tok, query_tokens.len())
+                        })
+                    })
+            })
+        });
 
     let mut legacy = crate::archived::ArchivedQuery {
         preferred_lane_ids: None,
@@ -873,7 +865,7 @@ pub fn remote_archived_plan(
         sort_by: None,
         ..base.clone()
     };
-    let mut needs_pref_split = false;
+    let mut rank_needs_local = false;
     if let Some(ref pref_ids) = base.preferred_lane_ids {
         if !pref_ids.is_empty() && legacy.rank_project.is_some() {
             let pref_set: HashSet<&str> = pref_ids.iter().map(String::as_str).collect();
@@ -884,24 +876,47 @@ pub fn remote_archived_plan(
                 if !other_projects.contains(only) {
                     legacy.rank_project = Some(only.to_string());
                 } else if !count_only {
-                    needs_pref_split = true;
+                    rank_needs_local = true;
                 }
             } else if !count_only {
-                needs_pref_split = true;
+                rank_needs_local = true;
+            }
+        }
+    } else if !count_only {
+        if let (Some(rp), Some(lane_projects)) = (rank_lower.as_deref(), base.lane_projects.as_ref()) {
+            // No lane matches `rank_project` under receiver names, so a remapped lane whose
+            // *sender* project still equals `rank_project` would be falsely boosted by the peer.
+            if replica.lanes.iter().any(|l| {
+                allowed.as_ref().is_none_or(|allow| allow.contains(l.id.as_str()))
+                    && lane_projects.contains_key(&l.id)
+                    && l.project.to_lowercase() == rp
+            }) {
+                rank_needs_local = true;
             }
         }
     }
 
-    let reduce_locally = needs_prompt_sort || has_remapped_projects || needs_pref_split;
+    let reduce_locally = needs_prompt_sort || has_remapped_query || rank_needs_local;
     if reduce_locally {
         // Clear `rank_project` when reducing locally: `ArchivedIndex::query_ranked` returns at most
         // 200 items with `next_cursor: None`, so leaving it set on a legacy peer would truncate
-        // candidates past 200. Clearing it uses the peer's pageable activity-ordered path so the
-        // receiver can collect every page and apply ranking/counting/pagination locally.
+        // candidates past 200. Unranked queries check only `said_keys` (whereas ranked queries
+        // accept `said_keys` U `said_scores`), so merge any score-only keys into `said_keys` first.
+        if let Some(ref scores) = legacy.said_scores {
+            if !scores.is_empty() {
+                let mut keys: Vec<String> = legacy.said_keys.take().unwrap_or_default();
+                let mut seen: HashSet<String> = keys.iter().cloned().collect();
+                for k in scores.keys() {
+                    if seen.insert(k.clone()) {
+                        keys.push(k.clone());
+                    }
+                }
+                legacy.said_keys = Some(keys);
+            }
+        }
         legacy.rank_project = None;
         legacy.cursor = None;
         legacy.limit = Some(crate::archived::MAX_LIMIT);
-        needs_pref_split = false;
     }
 
     let mut out = Vec::new();
@@ -948,17 +963,6 @@ pub fn remote_archived_plan(
                     out.push(extra);
                 }
             }
-        }
-    }
-    // 2. Ranked preferred-project lanes when sender projects cannot represent them uniquely:
-    //    add a preferred-lanes-only query so preferred matches are never truncated at sender limit.
-    if needs_pref_split {
-        if let Some(ref pref_ids) = base.preferred_lane_ids {
-            let mut pref_q = legacy.clone();
-            pref_q.lane_ids = Some(pref_ids.clone());
-            pref_q.cursor = None;
-            pref_q.limit = Some(crate::archived::MAX_LIMIT);
-            out.push(pref_q);
         }
     }
     out.insert(0, legacy);
@@ -1788,6 +1792,82 @@ mod tests {
         assert!(!unrelated_plan.reduce_locally);
         assert_eq!(unrelated_plan.queries.len(), 1);
         assert_eq!(unrelated_plan.queries[0].limit, Some(0));
+
+        // Renaming "Atlas East" -> "Atlas West" does not change whether "atlas" matches, so a
+        // count-only query stays a single-shot request instead of paging everything locally.
+        let mut l_atlas = lane("/mini/atlas", vec![]);
+        l_atlas.project = "Atlas East".into();
+        let atlas_replica = Replica {
+            lanes: vec![l_atlas],
+            archived_on_demand: true,
+            archived_counts: BTreeMap::from([("/mini/atlas".into(), 5)]),
+            ..Replica::default()
+        };
+        let atlas_map = |l: &mut Lane| {
+            if l.project == "Atlas East" {
+                l.project = "Atlas West".into();
+            }
+        };
+        let atlas_plan = remote_archived_plan(
+            &crate::archived::ArchivedQuery { query: Some("atlas".into()), limit: Some(0), ..Default::default() },
+            "mini",
+            &atlas_replica,
+            false,
+            atlas_map,
+        );
+        assert!(!atlas_plan.reduce_locally);
+        assert_eq!(atlas_plan.queries.len(), 1);
+        assert_eq!(atlas_plan.queries[0].limit, Some(0));
+
+        // A ranked query whose preferred lane maps uniquely to one sender project ("OldNorth")
+        // stays a single ranked request when the query tokens do not mention the renamed project.
+        let unique_rank_plan = remote_archived_plan(
+            &crate::archived::ArchivedQuery {
+                query: Some("deploy".into()),
+                rank_project: Some("Northwind".into()),
+                limit: Some(20),
+                ..Default::default()
+            },
+            "mini",
+            &replica,
+            false,
+            map_lane,
+        );
+        assert!(!unique_rank_plan.reduce_locally);
+        assert_eq!(unique_rank_plan.queries.len(), 1);
+        assert_eq!(unique_rank_plan.queries[0].rank_project.as_deref(), Some("OldNorth"));
+
+        // Score-only transcript hits (`said_scores` with `said_keys: None`) survive switching from
+        // ranked to activity paging on a legacy peer.
+        let score_only_s = Session {
+            archived: true,
+            title: "Unrelated title".into(),
+            last_activity: 5_000,
+            ..session("claude:claude:score-only", Status::Stopped)
+        };
+        let mut score_lane = lane("/mini/other", vec![score_only_s]);
+        score_lane.project = "Other".into();
+        let mut score_board = board(vec![score_lane]);
+        let score_idx = crate::archived::ArchivedIndex::extract(&mut score_board);
+        let q_score_only = crate::archived::ArchivedQuery {
+            query: Some("Northwind needle".into()),
+            rank_project: Some("Northwind".into()),
+            said_keys: None,
+            said_scores: Some(HashMap::from([("@mini:claude:claude:score-only".into(), 2u8)])),
+            limit: Some(10),
+            ..Default::default()
+        };
+        let score_plan = remote_archived_plan(&q_score_only, "mini", &replica, false, map_lane);
+        assert!(score_plan.reduce_locally);
+        assert!(score_plan.queries[0].said_keys.as_ref().is_some_and(|ks| ks.iter().any(|k| k == "claude:claude:score-only")));
+        let tag_s = DeviceTag { short: "mini".into(), name: "Mini".into(), color: String::new(), online: true, last_seen: None };
+        let mut score_entries = Vec::new();
+        for sub in score_plan.queries {
+            score_entries.extend(map_remote_archived_page("mini", &tag_s, score_idx.query(&sub), map_lane).items);
+        }
+        let score_reduced = reduce_remote_archived(score_entries, "mini", &q_score_only);
+        assert_eq!(score_reduced.total, 1);
+        assert_eq!(score_reduced.items[0].session.key, "@mini:claude:claude:score-only");
 
         // >200 matches on a legacy peer with project remapping: paging with `rank_project: None`
         // collects all 215 entries so local reduction preserves exact totals for ranked + count queries.

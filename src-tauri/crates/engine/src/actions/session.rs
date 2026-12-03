@@ -371,10 +371,10 @@ pub(super) fn side_past(_: &Handle, c: &Call) -> Result<Value, String> {
     to_value(crate::side::past(c.session()?))
 }
 
-/// Forgets one of its kept side conversations, by id.
+/// Forgets one of its kept side conversations, by id (scoped to its owning session key).
 pub(super) fn side_forget(_: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::SideForget = c.read()?;
-    crate::side::forget(&p.id).map_err(words)?;
+    crate::side::forget(c.session()?, &p.id).map_err(words)?;
     Ok(Value::Null)
 }
 
