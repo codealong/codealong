@@ -94,8 +94,17 @@ pub fn switch() -> Result<(), String> {
     let mut cmd = std::process::Command::new(program);
     cmd.args(args).current_dir(dir).env("PATH", crate::procs::user_path()).stdin(std::process::Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
     crate::os::procs::detach(&mut cmd);
-    // Not waited on: it outlives this app, which it quits.
-    cmd.spawn().map(drop).map_err(|e| format!("Couldn't run {}: {e}", held.script))
+    start_apart(&mut cmd).map(drop).map_err(|e| format!("Couldn't run {}: {e}", held.script))
+}
+
+/// Starts `cmd`, detached, and waits for it on a thread of its own: it outlives this app when it
+/// quits it, and one that stops first ("Not switched", say) is reaped rather than left a zombie
+/// under the app for each Switch, as `start_detached` (os/background.rs) does. Its pid.
+fn start_apart(cmd: &mut std::process::Command) -> std::io::Result<u32> {
+    let mut child = cmd.spawn()?;
+    let pid = child.id();
+    std::thread::spawn(move || child.wait());
+    Ok(pid)
 }
 
 /// What a Switch runs: the script by bash, with `--switch`, in the checkout it's in.
@@ -108,6 +117,18 @@ fn switch_command(held: &Held) -> Result<(&'static str, Vec<String>, PathBuf), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Switch whose script stops without quitting the app is reaped, not left a zombie under it.
+    #[test]
+    fn a_switch_that_stops_first_is_reaped() {
+        let pid = start_apart(std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", "exit 0"])).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        // A zombie still answers a signal 0; a reaped process doesn't.
+        while crate::procs::pid_alive(pid) {
+            assert!(std::time::Instant::now() < until, "pid {pid} left unreaped");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 
     fn kept(commit: &str, clean: bool) -> Held {
         Held { bundle: "/t/held/Codealong Dev.app".into(), commit: commit.into(), clean, script: "/src/scripts/relaunch.sh".into(), held_at: 1 }

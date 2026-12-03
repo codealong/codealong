@@ -32,3 +32,10 @@ test('nothing after a catch-up of the main checkout reads HEAD before the script
     expect(rest.slice(0, end < 0 ? rest.length : end + 1).filter(readsHead)).toEqual([]);
   }
 });
+
+test('a held build stands in for a relaunch only when it was built clean', () => {
+  // One kept aside with uncommitted changes names the commit they were made on, which it isn't.
+  const already = lines.filter((l) => /^elif .*held_app/.test(code(l)));
+  expect(already).toHaveLength(1);
+  expect(already[0]).toContain('[ "$(held_field clean)" = true ]');
+});
