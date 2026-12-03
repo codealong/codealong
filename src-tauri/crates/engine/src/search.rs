@@ -427,6 +427,12 @@ pub fn find_now(scope: Scope, words: &[String], limit: usize) -> Found {
     find(words, limit)
 }
 
+/// Like `find_now`, filtering candidate sessions with `wanted` before truncating to `limit`.
+pub fn find_now_where(scope: Scope, words: &[String], limit: usize, wanted: impl Fn(&str) -> bool) -> Found {
+    build_now(scope);
+    find_where(words, limit, wanted)
+}
+
 /// Builds the whole index now, as the app does in the background: for a check of what's searched
 /// without the app.
 pub fn build_now(scope: Scope) {

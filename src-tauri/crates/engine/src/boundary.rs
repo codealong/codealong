@@ -168,6 +168,12 @@ pub fn veil(s: &mut Session) {
     if let Some(a) = s.agent_seen.as_mut() {
         a.note = None;
     }
+    if let Some(e) = s.api_error.as_mut() {
+        e.said.clear();
+    }
+    if let Some(so) = s.signed_out.as_mut() {
+        so.said.clear();
+    }
 }
 
 /// Veils, on a board a reader reads, every session it may not read, and says which.
@@ -313,9 +319,15 @@ mod tests {
             note: Some("Revenue figures".into()),
             at: 124,
         });
+        s.api_error = Some(crate::model::ApiError { at: 125, said: "Bearer sk-secret-org-key prompt leak".into() });
+        s.signed_out = Some(crate::model::SignedOut { at: 126, said: "Auth failed for tenant-acme-secret".into(), continues: false });
         veil(&mut s);
-        assert_eq!((s.excerpt, s.reply_tail, s.headline.as_str(), s.status), (None, None, "Atlas billing export", crate::model::Status::Needs));
+        assert_eq!((s.excerpt.as_deref(), s.reply_tail.as_deref(), s.headline.as_str(), s.status), (None, None, "Atlas billing export", crate::model::Status::Needs));
         assert!(s.chrome.is_none());
         assert!(s.artifacts.is_empty());
+        assert!(s.api_error.as_ref().is_some_and(|e| e.at == 125 && e.said.is_empty()));
+        assert!(s.signed_out.as_ref().is_some_and(|e| e.at == 126 && e.said.is_empty()));
+        let serialized = serde_json::to_string(&s).unwrap();
+        assert!(!serialized.contains("sk-secret-org-key") && !serialized.contains("tenant-acme-secret"), "{serialized}");
     }
 }

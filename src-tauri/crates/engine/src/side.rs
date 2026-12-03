@@ -212,6 +212,12 @@ impl State {
         Some(self.closing.remove(at))
     }
 
+    /// Takes out the one closed while it answered whose session is `key` and record is `id`.
+    fn take_closing_for(&mut self, key: &str, id: &str) -> Option<Open> {
+        let at = self.closing.iter().position(|o| o.side.key == key && o.side.id == id)?;
+        Some(self.closing.remove(at))
+    }
+
     /// `take_closing`, once it has answered all it was asked: one asked again as it was read,
     /// and closed again, is answering again.
     fn take_answered(&mut self, id: &str) -> Option<Open> {
@@ -520,10 +526,10 @@ fn ask_with(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&st
         let st = state();
         let reading = reading.filter(|r| !is_open(&st, r.id));
         let has_copy = match &reading {
-            Some(r) => st.closing.iter().any(|o| o.side.id == r.id),
+            Some(r) => st.closing.iter().any(|o| o.side.key == key && o.side.id == r.id),
             None => st.open.get(key).is_some_and(|o| o.proc.is_some()),
         };
-        let keeping = reading.as_ref().and_then(|r| st.keeping.get(r.id).cloned());
+        let keeping = reading.as_ref().and_then(|r| st.keeping.get(r.id).filter(|k| k.key == key).cloned());
         (reading, has_copy, keeping)
     };
     // What's kept of one read whose copy has gone, read only now: a copy leaves the closing ones
@@ -543,8 +549,8 @@ fn ask_with(key: &str, text: &str, reading: Option<Reading>, chosen: Option<(&st
         let again = match reading.filter(|r| !is_open(&st, r.id)) {
             None => None,
             Some(r) => {
-                let answers = st.closing.iter().any(|o| o.side.id == r.id && o.proc.is_some());
-                Some(match answers.then(|| st.take_closing(r.id)).flatten() {
+                let answers = st.closing.iter().any(|o| o.side.key == key && o.side.id == r.id && o.proc.is_some());
+                Some(match answers.then(|| st.take_closing_for(key, r.id)).flatten() {
                     Some(mut o) => {
                         o.side.closed = false;
                         o
@@ -2041,6 +2047,70 @@ mod tests {
         assert!(!follow_in(&path, "claude:one:from", "claude:two:copy").unwrap(), "idempotent once moved");
         let after: Vec<Kept> = crate::store::read_or_default(&path);
         assert_eq!(after.iter().map(|k| (k.id.as_str(), k.key.as_str())).collect::<Vec<_>>(), vec![("s1", "claude:two:copy"), ("s2", "claude:one:other")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ask_with_ignores_closing_and_keeping_conversations_of_other_sessions() {
+        let dir = crate::store::test_dir("side-ask-owner");
+        let kept_in = dir.join("sides.json");
+        let closing_id = "other-closing-1";
+        let keeping_id = "other-keeping-1";
+        let owner_key = "claude:work:secret-owner";
+        let caller_key = "claude:personal:caller";
+
+        {
+            let mut st = state();
+            st.closing.push(Open {
+                side: Side {
+                    id: closing_id.into(),
+                    key: owner_key.into(),
+                    turns: vec![Turn { question: "secret q".into(), answer: "secret a".into(), done: true, ..Default::default() }],
+                    closed: true,
+                    ..Default::default()
+                },
+                title: "Secret".into(),
+                started_at: 10,
+                queue: VecDeque::new(),
+                proc: None,
+                used: Instant::now(),
+                answered_at: None,
+            });
+            st.keeping.insert(
+                keeping_id.into(),
+                Kept {
+                    id: keeping_id.into(),
+                    key: owner_key.into(),
+                    title: "Secret kept".into(),
+                    started_at: 11,
+                    last_at: 12,
+                    turns: vec![Turn { question: "kept q".into(), answer: "kept a".into(), done: true, ..Default::default() }],
+                    answering: false,
+                    answered_at: None,
+                },
+            );
+        }
+
+        let err_closing = ask_with(caller_key, "steal closing", Some(Reading { id: closing_id, kept_in: &kept_in }), None, || {
+            Ok((Recipe { program: "cat".into(), args: Vec::new(), env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Caller".into()))
+        })
+        .unwrap_err();
+        assert_eq!(err_closing.to_string(), DELETED);
+
+        let err_keeping = ask_with(caller_key, "steal keeping", Some(Reading { id: keeping_id, kept_in: &kept_in }), None, || {
+            Ok((Recipe { program: "cat".into(), args: Vec::new(), env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Caller".into()))
+        })
+        .unwrap_err();
+        assert_eq!(err_keeping.to_string(), DELETED);
+
+        {
+            let mut st = state();
+            assert!(st.closing.iter().any(|o| o.side.key == owner_key && o.side.id == closing_id), "owner closing entry must stay intact");
+            assert!(st.keeping.get(keeping_id).is_some_and(|k| k.key == owner_key), "owner keeping entry must stay intact");
+            assert!(!st.open.contains_key(caller_key), "caller must not open stolen conversation");
+            st.closing.retain(|o| o.side.id != closing_id);
+            st.keeping.remove(keeping_id);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
