@@ -135,7 +135,14 @@ impl Owner {
     fn try_reaped(&mut self) -> bool {
         match self {
             Owner::Child(c) => matches!(c.try_wait(), Ok(Some(_))),
-            Owner::Handed(pid) => procs::try_reap(*pid),
+            Owner::Handed(pid) => {
+                if procs::try_reap(*pid) {
+                    *self = Owner::HandedOut;
+                    true
+                } else {
+                    false
+                }
+            }
             Owner::HandedOut => true,
         }
     }
@@ -145,7 +152,10 @@ impl Owner {
             Owner::Child(c) => {
                 let _ = c.wait();
             }
-            Owner::Handed(pid) => crate::os::pty::reap(*pid),
+            Owner::Handed(pid) => {
+                crate::os::pty::reap(*pid);
+                *self = Owner::HandedOut;
+            }
             Owner::HandedOut => {}
         }
     }
@@ -831,9 +841,29 @@ impl Client {
 
     /// Immediately kills an unusable transport (e.g. broken stdin while stdout stays open) and
     /// fails every pending `finish_request` waiter so callers settle instead of blocking on a
-    /// silent stdout pipe.
+    /// silent stdout pipe. Always acquires `child` and issues `kill()` before clearing `waiting`
+    /// so no concurrent caller can observe `is_closed()` or install a replacement before the old
+    /// process has been killed.
     pub fn abort(&self) {
-        finish(&self.link, Duration::ZERO);
+        self.abort_with_pause(|| {});
+    }
+
+    #[doc(hidden)]
+    pub fn abort_paused_after_claim(&self, pause: impl FnOnce()) {
+        self.abort_with_pause(pause);
+    }
+
+    fn abort_with_pause(&self, pause_after_claim: impl FnOnce()) {
+        let claimed = !self.ending.swap(true, Ordering::SeqCst);
+        if claimed {
+            pause_after_claim();
+        }
+        self.stdin.close();
+        {
+            let mut child = lock(&self.child);
+            child.kill();
+            child.wait();
+        }
         let last = self.last_words();
         let waiting = lock(&self.waiting).take();
         for waiter in waiting.into_iter().flat_map(HashMap::into_values) {
@@ -867,13 +897,13 @@ fn finish(link: &Arc<Link>, grace: Duration) {
     // lets it go, and whoever drops a client may hold a lock. It's set going before the input is
     // closed, so the kill comes on time whatever a write in progress is doing.
     std::thread::spawn(move || {
-        let mut child = lock(&reaper.child);
         while Instant::now() < until {
-            if child.try_reaped() {
+            if lock(&reaper.child).try_reaped() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        let mut child = lock(&reaper.child);
         child.kill();
         child.wait();
     });

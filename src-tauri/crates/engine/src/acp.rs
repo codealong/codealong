@@ -7975,4 +7975,52 @@ done"#,
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Two callers concurrently aborting the same unwritable adapter must not let the second
+    /// caller observe `is_closed()` and install a replacement via `keep_agent` / `running` before
+    /// the old child process has actually been killed.
+    #[test]
+    fn concurrent_abort_kills_old_adapter_before_replacement_is_installed() {
+        let dir = store::test_dir("acp-concurrent-abort");
+        let account = "test-concurrent-abort";
+        let ag1 = stand_in(account, "exec <&-; sleep 30", &dir);
+        let old_pid = ag1.client.pid();
+        // Trigger zero-byte BrokenPipe so `ag1` is unwritable while stdout stays open (`!is_closed()`).
+        wait_until("stdin closes on ag1", 10, || {
+            let _ = ag1.client.notify("test/ping", json!({}));
+            ag1.client.is_stdin_closed()
+        });
+        assert!(!ag1.client.is_closed(), "stdout must stay open before concurrent abort");
+
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let ag1_bg = ag1.clone();
+        let first_aborter = std::thread::spawn(move || {
+            ag1_bg.client.abort_paused_after_claim(|| {
+                let _ = paused_tx.send(());
+                let _ = release_rx.recv();
+            });
+        });
+        paused_rx.recv_timeout(Duration::from_secs(5)).expect("first aborter claimed ending and paused");
+
+        // Second caller replaces `ag1` via `keep_agent` while the first aborter is STILL paused
+        // right after claiming `ending`: `keep_agent` must kill `old_pid` before returning.
+        let dir2 = store::test_dir("acp-concurrent-abort-rep");
+        let mut cmd2 = Command::new(crate::procs::posix_tool("sh"));
+        cmd2.args(["-c", "sleep 30"]);
+        let ag2 = connect(account, cmd2, std::fs::File::create(dir2.join("log")).unwrap()).unwrap();
+        let _lease = keep_agent(account, ag2.clone()).unwrap();
+        assert!(ag1.client.is_closed(), "old adapter must be closed before replacement returns");
+        wait_until("old adapter killed while first aborter is still paused", 10, || !crate::procs::pid_alive(old_pid));
+
+        let _ = release_tx.send(());
+        first_aborter.join().unwrap();
+
+        drop(_lease);
+        drop(ag1);
+        drop(ag2);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
 }

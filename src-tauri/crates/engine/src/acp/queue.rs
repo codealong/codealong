@@ -870,14 +870,30 @@ pub(super) fn is_user_prompt(text: &str) -> bool {
 }
 
 /// Moves any user-authored prompts from `queue` into `returned`. Returns `(had_any, returned_any)`.
+/// Moves user-authored entries from `queue` into `returned`, deduplicating by ID and merging
+/// around overlapping IDs so `queue`'s relative order is preserved (e.g. `returned = [B]` merged
+/// with `queue = [A, B]` yields `[A, B]`, not `[B, A]`).
 pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<HeldPrompt>) -> (bool, bool) {
     let had_any = !queue.is_empty();
     let mut returned_any = false;
-    for entry in queue {
-        if is_user(&entry) && !returned.iter().any(|m| m.id == entry.id) {
-            returned.push(entry.into_wire());
-            returned_any = true;
+    let user_entries: Vec<QueuedMessage> = queue.into_iter().filter(is_user).map(HeldPrompt::into_wire).collect();
+    if user_entries.is_empty() {
+        return (had_any, false);
+    }
+    let mut min_pos = 0;
+    for (i, entry) in user_entries.iter().enumerate() {
+        if let Some(pos) = returned.iter().position(|m| m.id == entry.id) {
+            min_pos = min_pos.max(pos + 1);
+            continue;
         }
+        let anchor = user_entries[i + 1..]
+            .iter()
+            .filter_map(|later| returned[min_pos..].iter().position(|m| m.id == later.id).map(|off| min_pos + off))
+            .min();
+        let insert_at = anchor.unwrap_or(returned.len());
+        returned.insert(insert_at, entry.clone());
+        min_pos = insert_at + 1;
+        returned_any = true;
     }
     (had_any, returned_any)
 }

@@ -825,22 +825,71 @@ fn flush_unreused_sync(pending: Vec<UnreusedSync>) {
     drop(sync);
 }
 
-/// Terminates an owned adapter child that could not be re-attached and reaps it in the
-/// background, called before restoring its sessions as recoverable so the old process cannot keep
-/// working concurrently with a replacement adapter.
-fn terminate_unreattached(pid: u32) {
+/// Verifies ownership of an unreattached adapter child (`ppid == std::process::id()`), snapshots
+/// its descendant workers before terminating so process-per-session workers cannot outlive their
+/// parent and overlap a replacement, kills the whole tree, and waits briefly to confirm exit.
+/// Returns `true` when the old adapter and its owned workers are confirmed gone (or already exited).
+fn terminate_unreattached(pid: u32) -> bool {
     if pid == 0 {
-        return;
+        return true;
     }
-    let _ = crate::os::procs::signal(pid, crate::os::procs::Signal::Kill);
-    std::thread::spawn(move || crate::os::pty::reap(pid));
+    let me = std::process::id();
+    let Some((ppid, _)) = crate::procs::parent_and_name(pid) else {
+        return true;
+    };
+    if ppid != me {
+        // Not our child (already exited/recycled); never signal a foreign process.
+        return true;
+    }
+    // Snapshot descendants BEFORE killing `pid` so workers reparented on parent exit are still known.
+    let mut kids: HashMap<u32, Vec<u32>> = HashMap::new();
+    for p in crate::procs::list(Duration::from_secs(5)).lines {
+        kids.entry(p.ppid).or_default().push(p.pid);
+    }
+    let mut descendants = Vec::new();
+    let mut stack = vec![pid];
+    while let Some(cur) = stack.pop() {
+        if let Some(children) = kids.get(&cur) {
+            for &child in children {
+                if child > 1 && child != me && !descendants.contains(&child) {
+                    descendants.push(child);
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    let mut kill_ok = crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok() || !crate::procs::pid_alive(pid);
+    for &d in &descendants {
+        if crate::os::procs::signal(d, crate::os::procs::Signal::Kill).is_err() && crate::procs::pid_alive(d) {
+            kill_ok = false;
+        }
+    }
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut reaped = crate::os::procs::try_reap(pid);
+    while Instant::now() < until {
+        if !reaped {
+            reaped = crate::os::procs::try_reap(pid);
+        }
+        let parent_gone = reaped || !crate::procs::pid_alive(pid);
+        let workers_gone = descendants.iter().all(|&d| !crate::procs::pid_alive(d));
+        if parent_gone && workers_gone {
+            return kill_ok;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let parent_gone = reaped || crate::os::procs::try_reap(pid) || !crate::procs::pid_alive(pid);
+    if !reaped {
+        std::thread::spawn(move || crate::os::pty::reap(pid));
+    }
+    let workers_gone = descendants.iter().all(|&d| !crate::procs::pid_alive(d));
+    kill_ok && parent_gone && workers_gone
 }
 
 /// Restores sessions whose handed adapter was retired or failed to re-attach, merging handed
 /// pauses, drafts (including steering snapshots), queued follow-ups, and active-turn cut markers
-/// into any cold-loaded state so neither queued prompts nor interrupted-turn markers are lost and
-/// stopped turns are not revived.
-fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>) -> bool {
+/// into any cold-loaded state by turn order so neither queued prompts nor turn boundaries are lost
+/// and stopped or finished turns are never revived.
+fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, terminated: bool) -> bool {
     let mut pending: Vec<UnreusedSync> = Vec::new();
     let now = crate::util::now_ms();
     {
@@ -852,24 +901,27 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>) -> boo
             if s.unflushed_pause.is_none()
                 && !s.running
                 && s.returned.is_empty()
-                && s.steer_recovery.as_ref().is_none_or(|r| r.deferred_returned.is_empty())
+                && s.steer_recovery.as_ref().is_none_or(|r| !super::steer::snapshot_has_returned(r))
                 && handed_queue.is_empty()
                 && priority_next.is_empty()
                 && s.starting_prompt.is_none()
                 && s.cut_off.is_none()
                 && s.not_cut_off.is_none()
+                && !st.sessions.contains_key(&s.key)
             {
                 continue;
             }
             let prev = st.sessions.remove(&s.key);
+            let prev_seq = prev.as_ref().map_or(0, |p| p.note_seq);
             let key = s.key.clone();
             let remembered = s.remembered || prev.as_ref().is_some_and(|p| p.remembered);
             #[cfg(test)]
             let remembered_file = s.remembered_file.or_else(|| prev.as_ref().and_then(|p| p.remembered_file.clone()));
             let mut returned = s.returned;
-            if let Some(rec) = s.steer_recovery {
-                merge_returned(&mut returned, rec.deferred_returned);
+            if let Some(rec) = &s.steer_recovery {
+                super::steer::merge_snapshot_returned(rec, &mut returned);
             }
+            let mut error = s.error;
             let (mut queue, mut pnext, cut_off, not_cut_off, unflushed_pause, sync_item) = if let Some((cancel_id, at)) = s.unflushed_pause {
                 if let Some(p) = prev {
                     merge_returned(&mut returned, p.returned);
@@ -918,12 +970,20 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>) -> boo
                         merge_held(&mut handed_queue, p.queue);
                         merge_returned(&mut returned, p.returned);
                     }
-                    let cut_began = if s.since > 0 { Some(s.since) } else { prev_cut };
-                    let sync_item = cut_began.map(|b| UnreusedSync::Mark(key.clone(), b, TurnMark::Active, remembered));
-                    (handed_queue, priority_next, cut_began, None, None, sync_item)
+                    if terminated {
+                        let cut_began = if s.since > 0 { Some(s.since) } else { prev_cut };
+                        let sync_item = cut_began.map(|b| UnreusedSync::Mark(key.clone(), b, TurnMark::Active, remembered));
+                        (handed_queue, priority_next, cut_began, None, None, sync_item)
+                    } else {
+                        error = Some("Its previous agent is still running; couldn't stop it to recover.".into());
+                        let sync_item = (!returned.is_empty() || !handed_queue.is_empty() || !priority_next.is_empty())
+                            .then(|| UnreusedSync::Queue(key.clone(), remembered));
+                        (handed_queue, priority_next, None, None, None, sync_item)
+                    }
                 }
             } else {
                 let s_seq = s.note_seq.max(s.since);
+                let prev_present = prev.is_some();
                 let (prev_cut, prev_not_cut) = match prev {
                     Some(p) => {
                         merge_held(&mut priority_next, p.priority_next);
@@ -933,21 +993,36 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>) -> boo
                     }
                     None => (None, None),
                 };
-                let (cut_off, not_cut_off, pending_pause) = if s.cut_off.is_some() {
-                    (s.cut_off, None, None)
+                let prev_has_pause = prev_cut.is_none() && prev_not_cut.is_some();
+                let (cut_off, not_cut_off, pending_pause, clear_stale_cut) = if let Some(s_cut) = s.cut_off {
+                    if prev_has_pause && prev_seq >= s_cut {
+                        // Cold disk row holds a newer Stop boundary than the handed cut.
+                        (None, prev_not_cut, None, None)
+                    } else {
+                        (Some(prev_cut.map_or(s_cut, |pc| pc.max(s_cut))), None, None, None)
+                    }
                 } else if let Some(pause_at) = s.not_cut_off {
                     let pause_id = s_seq.max(pause_at);
                     if prev_cut.is_some_and(|c| c > pause_id) {
-                        (prev_cut, None, None)
+                        (prev_cut, None, None, None)
                     } else {
                         let resolved_at = prev_not_cut.map_or(pause_at, |w| w.max(pause_at));
-                        let pending_pause = prev_cut.map(|_| (pause_id, resolved_at));
-                        (None, Some(resolved_at), pending_pause)
+                        let resolved_id = if prev_has_pause { pause_id.max(prev_seq) } else { pause_id };
+                        let disk_pause_stale = !prev_present
+                            || prev_cut.is_some()
+                            || prev_not_cut.is_none()
+                            || prev_seq < resolved_id
+                            || prev_not_cut.is_some_and(|w| w < resolved_at);
+                        let pending_pause = disk_pause_stale.then_some((resolved_id, resolved_at));
+                        (None, Some(resolved_at), pending_pause, None)
                     }
                 } else if prev_cut.is_some_and(|c| c > s_seq) {
-                    (prev_cut, None, None)
+                    (prev_cut, None, None, None)
+                } else if let Some(stale_cut) = prev_cut {
+                    // Handed finished turn (`s_seq >= stale_cut`) supersedes stale active disk row.
+                    (None, prev_not_cut, None, Some(stale_cut))
                 } else {
-                    (None, prev_not_cut, None)
+                    (None, prev_not_cut, None, None)
                 };
                 if cut_off.is_none() {
                     let mut all_q = Vec::new();
@@ -960,6 +1035,8 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>) -> boo
                 }
                 let sync_item = if let Some((cancel_id, at)) = pending_pause {
                     Some(UnreusedSync::Pause(key.clone(), cancel_id, at, remembered))
+                } else if let Some(stale_cut) = clear_stale_cut {
+                    Some(UnreusedSync::Mark(key.clone(), stale_cut, TurnMark::Done, remembered))
                 } else {
                     (!returned.is_empty() || !handed_queue.is_empty() || !priority_next.is_empty()).then(|| UnreusedSync::Queue(key.clone(), remembered))
                 };
@@ -967,7 +1044,7 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>) -> boo
             };
             queue::normalize(&mut queue);
             pnext.retain(|p| !queue.iter().any(|q| q.id == p.id));
-            let note_seq = s.note_seq.max(s.since).max(unflushed_pause.map_or(0, |(id, _)| id)).max(cut_off.unwrap_or(0));
+            let note_seq = s.note_seq.max(s.since).max(prev_seq).max(unflushed_pause.map_or(0, |(id, _)| id)).max(cut_off.unwrap_or(0));
             st.sessions.insert(
                 s.key,
                 Hosted {
@@ -986,7 +1063,7 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>) -> boo
                     queue,
                     priority_next: pnext,
                     returned,
-                    error: s.error,
+                    error,
                     options: s.options,
                     no_model: s.no_model,
                     remembered,
@@ -1103,8 +1180,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
     for mut h in handed {
         if h.stdin_fd < 0 || h.stdout_fd < 0 {
             h.close_fds();
-            terminate_unreattached(h.pid);
-            restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions));
+            let terminated = terminate_unreattached(h.pid);
+            restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions), terminated);
             continue;
         }
         let stale_told = h.told.as_ref() != Some(&told);
@@ -1120,7 +1197,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             if can_restart && !has_active_work(&h) {
                 eprintln!("ACP adapter for {} {reason} and is idle; letting it restart.", h.account);
                 h.close_fds();
-                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions));
+                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions), true);
                 if h.pid > 0 {
                     let pid = h.pid;
                     std::thread::spawn(move || crate::os::pty::reap(pid));
@@ -1184,8 +1261,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             Ok(pair) => pair,
             Err(e) => {
                 eprintln!("Couldn't take ACP adapter for {} over: {e}", h.account);
-                terminate_unreattached(h.pid);
-                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions));
+                let terminated = terminate_unreattached(h.pid);
+                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions), terminated);
                 continue;
             }
         };
@@ -1280,8 +1357,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         all_queued.extend(priority_next);
                         all_queued.extend(handed_queue);
                         let mut base_returned = s.returned;
-                        if let Some(rec) = s.steer_recovery {
-                            merge_returned(&mut base_returned, rec.deferred_returned);
+                        if let Some(rec) = &s.steer_recovery {
+                            super::steer::merge_snapshot_returned(rec, &mut base_returned);
                         }
                         let (queue, returned) = if suppressed {
                             queue::return_from(&mut base_returned, all_queued);
@@ -2952,13 +3029,30 @@ done
         preloaded.remembered_file = Some(hosted_path.clone());
         state().sessions.insert(key.clone(), preloaded);
 
-        // Spawn a real owned child that closes stdin and stays alive after EOF, verifying
-        // `take_over` terminates it before making its session recoverable (and never passes pid 0).
+        // Spawn a real owned adapter child that spawns a separate background worker surviving
+        // parent EOF, verifying `take_over` terminates BOTH adapter and owned worker before making
+        // the session recoverable (and never passes pid 0).
+        let worker_pid_file = dir.join("worker.pid");
         let mut child_cmd = Command::new(crate::procs::posix_tool("sh"));
-        child_cmd.args(["-c", "exec <&-; sleep 30"]);
+        if crate::os::is_windows() {
+            child_cmd.args(["-c", "exec <&-; sleep 30"]);
+        } else {
+            child_cmd.args([
+                "-c",
+                &format!("sleep 30 & echo $! > '{}'; exec <&-; sleep 30", worker_pid_file.display()),
+            ]);
+        }
         let child = child_cmd.spawn().unwrap();
         let pid = child.id();
         std::mem::forget(child);
+        let worker_pid = if crate::os::is_windows() {
+            None
+        } else {
+            assert!(wait_until(Duration::from_secs(5), || {
+                std::fs::read_to_string(&worker_pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
+            }));
+            Some(std::fs::read_to_string(&worker_pid_file).unwrap().trim().parse::<u32>().unwrap())
+        };
 
         let handed = Handed {
             account: account.into(),
@@ -3016,6 +3110,9 @@ done
 
         assert_eq!(take_over(vec![handed]), 0);
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)), "failed reattachment must terminate owned adapter child that stays alive after EOF");
+        if let Some(wpid) = worker_pid {
+            assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(wpid)), "failed reattachment must also terminate separate worker child {wpid}");
+        }
         {
             let st = state();
             let h = &st.sessions[&key];
@@ -3037,13 +3134,75 @@ done
         assert!(disk_returned.contains(&"Handed returned draft"), "{disk_returned:?}");
         assert!(disk_returned.contains(&"Steer snapshot draft"), "{disk_returned:?}");
 
+        // Missing disk row with both an uncertain selected steer prompt (`rec.queued`) and a later
+        // deferred draft (`rec.deferred_returned`) must preserve both in order on failed reattachment.
+        let key_steer = format!("antigravity:{account}:s-steer-snap");
+        let path_steer = dir.join("hosted-steer-snap.json");
+        std::fs::write(&path_steer, "[]").unwrap();
+        let selected_prompt = queue::make_as("Selected steer prompt".into(), Some(queue::QueueAuthor::User));
+        let deferred_later = QueuedMessage { id: "d-after-steer".into(), text: "Later deferred draft".into(), at: 2000 };
+        let sess_steer = HandedSession {
+            key: key_steer.clone(),
+            id: "s-steer-snap".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: true,
+            autonomous_busy: false,
+            prompt_id: Some(9),
+            since: 1500,
+            note_seq: 1500,
+            permissions: Vec::new(),
+            queue: Vec::new(),
+            queued_items: Vec::new(),
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_steer.clone()),
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: Some(super::super::steer::SteerRecoverySnapshot {
+                queued: Some((selected_prompt.clone(), Vec::new(), Vec::new())),
+                direct: None,
+                direct_before_ids: Vec::new(),
+                prev_outcome: Some(super::super::steer::SettledOutcome::Err("refused".into())),
+                superseded: false,
+                deferred_returned: vec![deferred_later.clone()],
+            }),
+            unflushed_pause: None,
+        };
+        assert!(restore_unreused_sessions(account, vec![sess_steer], true));
+        assert_eq!(
+            state().sessions[&key_steer].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            vec!["Selected steer prompt", "Later deferred draft"]
+        );
+        let disk_steer = super::super::remember::load_remembered_in(&path_steer, 2200);
+        assert_eq!(disk_steer.len(), 1);
+        assert_eq!(
+            disk_steer[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            vec!["Selected steer prompt", "Later deferred draft"]
+        );
+
         state().sessions.remove(&key);
+        state().sessions.remove(&key_steer);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Covers idle stopped session vs stale active disk row, suppressed cancelled session with
-    /// unwritable disk surviving a second handover, permission-waiting and idle queue/returned
-    /// deduplication, and `take_over_pauses` preserving `held: true` when `loaded: false`.
+    /// Covers idle stopped session vs stale active disk row, reverse-order newer disk pause vs
+    /// older handed cut, finished handed turn clearing stale disk cut with and without drafts,
+    /// newer handed pause against missing/unmarked/older-pause disk rows, suppressed cancelled
+    /// session surviving a second handover, prefix AND suffix queue/returned deduplication, and
+    /// `take_over_pauses` preserving `held: true` when `loaded: false`.
     #[test]
     fn failed_reattachment_stopped_and_paused_sessions_preserve_pause_and_dedupe_returned() {
         let dir = crate::store::test_dir("acp-handover-pause-dedupe");
@@ -3098,7 +3257,7 @@ done
             steer_recovery: None,
             unflushed_pause: None,
         };
-        assert!(restore_unreused_sessions(acct_a, vec![sess_a]));
+        assert!(restore_unreused_sessions(acct_a, vec![sess_a], true));
         {
             let st = state();
             let h = &st.sessions[&key_a];
@@ -3152,7 +3311,7 @@ done
             steer_recovery: None,
             unflushed_pause: None,
         };
-        assert!(restore_unreused_sessions(acct_b, vec![sess_b]));
+        assert!(restore_unreused_sessions(acct_b, vec![sess_b], true));
         {
             let st = state();
             let h = &st.sessions[&key_b];
@@ -3164,8 +3323,9 @@ done
         assert_eq!(pauses_b[0].unflushed_pause.0, 1500);
 
         // Case C: Permission-waiting session where `Remembered::into_hosted` already moved `q1` from
-        // paused disk queue into `prev.returned`, while handover still carries `q1` + `q2` in `handed_queue`:
-        // `returned` must contain `[q1, q2]` without duplicating `q1`.
+        // paused disk queue into `prev.returned` (prefix overlap) AND Case C2 where disk already
+        // returned `q2` while handed queue holds `[q1, q2]` (suffix overlap): both must yield
+        // `["Prompt 1", "Prompt 2"]` in memory and on cold reload.
         let acct_c = "test-perm-dedupe";
         let key_c = format!("antigravity:{acct_c}:s-c");
         let path_c = dir.join("hosted-c.json");
@@ -3203,7 +3363,7 @@ done
             prompt_id: Some(1),
             since: 1000,
             note_seq: 1000,
-            permissions: vec![perm],
+            permissions: vec![perm.clone()],
             queue: vec![q1.clone(), q2.clone()],
             queued_items: vec![q1.clone(), q2.clone()],
             priority_next: Vec::new(),
@@ -3225,9 +3385,58 @@ done
             steer_recovery: None,
             unflushed_pause: None,
         };
-        assert!(restore_unreused_sessions(acct_c, vec![sess_c]));
+        assert!(restore_unreused_sessions(acct_c, vec![sess_c], true));
         let texts_c: Vec<String> = state().sessions[&key_c].returned.iter().map(|m| m.text.clone()).collect();
         assert_eq!(texts_c, vec!["Prompt 1", "Prompt 2"], "must not duplicate prompt already moved into prev.returned");
+
+        // Case C2 (suffix overlap): cold row already returned `q2`, handed queue has `[q1, q2]`.
+        let key_c2 = format!("antigravity:{acct_c}:s-c2");
+        let path_c2 = dir.join("hosted-c2.json");
+        let mut rec_c2 = super::super::Remembered::new(Harness::Antigravity, acct_c.into(), "s-c2".into(), "/w".into());
+        rec_c2.paused_turn = Some(1000);
+        rec_c2.paused_at = Some(1100);
+        rec_c2.returned = vec![q2.to_wire()];
+        super::super::remember_in(&path_c2, rec_c2).unwrap();
+        let mut pre_c2 = super::super::remember::load_remembered_in(&path_c2, 1200).remove(0).into_hosted(1200);
+        pre_c2.remembered_file = Some(path_c2.clone());
+        state().sessions.insert(key_c2.clone(), pre_c2);
+        let sess_c2 = HandedSession {
+            key: key_c2.clone(),
+            id: "s-c2".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: true,
+            autonomous_busy: false,
+            prompt_id: Some(1),
+            since: 1000,
+            note_seq: 1000,
+            permissions: vec![perm],
+            queue: vec![q1.clone(), q2.clone()],
+            queued_items: vec![q1.clone(), q2.clone()],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_c2.clone()),
+            cut_off: None,
+            not_cut_off: Some(1100),
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+        };
+        assert!(restore_unreused_sessions(acct_c, vec![sess_c2], true));
+        assert_eq!(state().sessions[&key_c2].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt 1", "Prompt 2"]);
+        let reloaded_c2 = super::super::remember::load_remembered_in(&path_c2, 1300).remove(0).into_hosted(1300);
+        assert_eq!(reloaded_c2.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt 1", "Prompt 2"]);
 
         // Case D: `take_over_pauses` must preserve `held: true` on a reattached worker whose `loaded` is `false`.
         let acct_d = "test-pause-keeps-held";
@@ -3255,7 +3464,212 @@ done
         assert_eq!(take_over_pauses(vec![pause_d]), 1);
         assert!(state().sessions[&key_d].held && !state().sessions[&key_d].loaded, "take_over_pauses must preserve held: true when loaded: false");
 
-        for k in [key_a, key_b, key_c, key_d] {
+        // Case E: Finished handed turn (`cut_off: None, not_cut_off: None, since: 2000, note_seq: 2000`)
+        // clears stale active disk row (`turn: Some(1000)`) on disk so a cold restart leaves the turn
+        // finished BOTH without a returned draft (E1) and with a returned draft (E2).
+        let acct_e = "test-finished-clears-stale-cut";
+        let mut extra_keys = Vec::new();
+        for (suffix, drafts) in [("no-draft", Vec::new()), ("with-draft", vec![QueuedMessage { id: "de-1".into(), text: "After finish".into(), at: 2050 }])] {
+            let key_e = format!("antigravity:{acct_e}:s-{suffix}");
+            extra_keys.push(key_e.clone());
+            let path_e = dir.join(format!("hosted-{suffix}.json"));
+            let mut rec_e = super::super::Remembered::new(Harness::Antigravity, acct_e.into(), format!("s-{suffix}"), "/w".into());
+            rec_e.turn = Some(1000);
+            super::super::remember_in(&path_e, rec_e).unwrap();
+            let mut pre_e = super::super::remember::load_remembered_in(&path_e, 2100).remove(0).into_hosted(2100);
+            pre_e.remembered_file = Some(path_e.clone());
+            assert_eq!(pre_e.cut_off, Some(1000));
+            state().sessions.insert(key_e.clone(), pre_e);
+            let sess_e = HandedSession {
+                key: key_e.clone(),
+                id: format!("s-{suffix}"),
+                cwd: "/w".into(),
+                loaded: true,
+                held: true,
+                running: false,
+                autonomous_busy: false,
+                prompt_id: None,
+                since: 2000,
+                note_seq: 2000,
+                permissions: Vec::new(),
+                queue: Vec::new(),
+                queued_items: Vec::new(),
+                priority_next: Vec::new(),
+                priority_next_ids: Vec::new(),
+                starting_prompt: None,
+                returned: drafts.clone(),
+                pending_model: None,
+                pending_effort: None,
+                text: String::new(),
+                tool: None,
+                error: None,
+                options: Value::Null,
+                no_model: None,
+                remembered: true,
+                remembered_file: Some(path_e.clone()),
+                cut_off: None,
+                not_cut_off: None,
+                cancelled: false,
+                steer_recovery: None,
+                unflushed_pause: None,
+            };
+            assert!(restore_unreused_sessions(acct_e, vec![sess_e], true));
+            assert_eq!(state().sessions[&key_e].cut_off, None);
+            let disk_e = super::super::remember::load_remembered_in(&path_e, 2200);
+            assert_eq!(disk_e[0].turn, None, "cold restart ({suffix}) must leave finished turn cleared on disk");
+            assert_eq!(disk_e[0].returned, drafts);
+        }
+
+        // Case F: Newer handed pause against a missing/unmarked/older-pause disk row must flush
+        // the winning pause boundary and retain `unflushed_pause` if the write fails.
+        let acct_f = "test-pause-beats-older-pause";
+        let key_f1 = format!("antigravity:{acct_f}:s-missing");
+        let path_f1 = dir.join("hosted-f1.json");
+        std::fs::write(&path_f1, "[]").unwrap();
+        let sess_f1 = HandedSession {
+            key: key_f1.clone(),
+            id: "s-missing".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: false,
+            autonomous_busy: false,
+            prompt_id: None,
+            since: 2500,
+            note_seq: 2501,
+            permissions: Vec::new(),
+            queue: Vec::new(),
+            queued_items: Vec::new(),
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_f1.clone()),
+            cut_off: None,
+            not_cut_off: Some(2500),
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+        };
+        assert!(restore_unreused_sessions(acct_f, vec![sess_f1], true));
+        let disk_f1 = super::super::remember::load_remembered_in(&path_f1, 2600);
+        assert_eq!(disk_f1.len(), 1);
+        assert_eq!(disk_f1[0].paused_turn, Some(2501));
+        assert_eq!(disk_f1[0].paused_at, Some(2500));
+
+        let key_f2 = format!("antigravity:{acct_f}:s-older-pause");
+        let path_f2 = dir.join("hosted-f2.json");
+        let mut rec_f2 = super::super::Remembered::new(Harness::Antigravity, acct_f.into(), "s-older-pause".into(), "/w".into());
+        rec_f2.paused_turn = Some(1200);
+        rec_f2.paused_at = Some(1200);
+        super::super::remember_in(&path_f2, rec_f2).unwrap();
+        let mut pre_f2 = super::super::remember::load_remembered_in(&path_f2, 1300).remove(0).into_hosted(1300);
+        pre_f2.remembered_file = Some(path_f2.clone());
+        state().sessions.insert(key_f2.clone(), pre_f2);
+        std::fs::write(&path_f2, "{corrupt json").unwrap();
+        let sess_f2 = HandedSession {
+            key: key_f2.clone(),
+            id: "s-older-pause".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: false,
+            autonomous_busy: false,
+            prompt_id: None,
+            since: 2500,
+            note_seq: 2501,
+            permissions: Vec::new(),
+            queue: Vec::new(),
+            queued_items: Vec::new(),
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_f2.clone()),
+            cut_off: None,
+            not_cut_off: Some(2500),
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+        };
+        assert!(restore_unreused_sessions(acct_f, vec![sess_f2], true));
+        assert_eq!(state().sessions[&key_f2].unflushed_pause, Some((2501, 2500)), "failed flush of newer pause over older pause must retain unflushed_pause");
+
+        // Case G (reverse order): Older handed cut (`cut_off: Some(1000)`) must NOT override a
+        // newer Stop recorded on disk (`paused_turn: Some(1500), paused_at: Some(1500)`).
+        let acct_g = "test-disk-pause-beats-handed-cut";
+        let key_g = format!("antigravity:{acct_g}:s-g");
+        let path_g = dir.join("hosted-g.json");
+        let mut rec_g = super::super::Remembered::new(Harness::Antigravity, acct_g.into(), "s-g".into(), "/w".into());
+        rec_g.paused_turn = Some(1500);
+        rec_g.paused_at = Some(1500);
+        super::super::remember_in(&path_g, rec_g).unwrap();
+        let mut pre_g = super::super::remember::load_remembered_in(&path_g, 1600).remove(0).into_hosted(1600);
+        pre_g.remembered_file = Some(path_g.clone());
+        assert_eq!(pre_g.note_seq, 1500);
+        state().sessions.insert(key_g.clone(), pre_g);
+        let q_g = queue::make_as("Queued behind old cut".into(), Some(queue::QueueAuthor::User));
+        let sess_g = HandedSession {
+            key: key_g.clone(),
+            id: "s-g".into(),
+            cwd: "/w".into(),
+            loaded: true,
+            held: true,
+            running: false,
+            autonomous_busy: false,
+            prompt_id: None,
+            since: 1000,
+            note_seq: 1000,
+            permissions: Vec::new(),
+            queue: vec![q_g.clone()],
+            queued_items: vec![q_g.clone()],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: true,
+            remembered_file: Some(path_g.clone()),
+            cut_off: Some(1000),
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+        };
+        assert!(restore_unreused_sessions(acct_g, vec![sess_g], true));
+        {
+            let st = state();
+            let h = &st.sessions[&key_g];
+            assert_eq!(h.cut_off, None, "newer disk pause must beat older handed cut_off");
+            assert_eq!(h.not_cut_off, Some(1500));
+            assert!(h.note_seq >= 1500);
+            assert!(h.queue.is_empty(), "queued prompt behind superseded cut moves to returned");
+            assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Queued behind old cut"]);
+        }
+
+        for k in [key_a, key_b, key_c, key_c2, key_d, key_f1, key_f2, key_g].into_iter().chain(extra_keys) {
             state().sessions.remove(&k);
         }
         let _ = std::fs::remove_dir_all(&dir);

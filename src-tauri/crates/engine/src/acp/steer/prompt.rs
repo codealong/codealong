@@ -211,6 +211,31 @@ pub(in crate::acp) fn snapshot_recovery_chain_returned(rec: &Arc<Mutex<HandoffRe
     }
 }
 
+/// Merges any surviving user-authored selected prompt (`queued`, when unsuperseded and the
+/// previous turn outcome was unsuccessful) and `deferred_returned` drafts from a handed-over
+/// `SteerRecoverySnapshot` into `returned` using its saved ordering anchors.
+pub(in crate::acp) fn merge_snapshot_returned(snap: &SteerRecoverySnapshot, returned: &mut Vec<QueuedMessage>) {
+    let uncertain_queued = if !snap.superseded && snap.prev_outcome.as_ref().is_some_and(|p| !p.is_clean()) {
+        snap.queued.as_ref()
+    } else {
+        None
+    };
+    if let Some((msg, before, after)) = uncertain_queued {
+        merge_steering_returned(returned, Some(msg), before, after, &snap.deferred_returned);
+    } else if !snap.deferred_returned.is_empty() {
+        merge_steering_returned(returned, None, &[], &[], &snap.deferred_returned);
+    }
+}
+
+/// Whether `snap` carries any user-authored prompt or deferred draft that must be merged on
+/// failed reattachment or missing-waiter handover recovery.
+pub(in crate::acp) fn snapshot_has_returned(snap: &SteerRecoverySnapshot) -> bool {
+    !snap.deferred_returned.is_empty()
+        || (!snap.superseded
+            && snap.prev_outcome.as_ref().is_some_and(|p| !p.is_clean())
+            && snap.queued.as_ref().is_some_and(|(m, _, _)| queue::is_user(m)))
+}
+
 fn live_claim_superseded(h: &Hosted, steer_id: Option<&str>) -> bool {
     steer_id.is_some_and(|id| h.steering.as_ref().is_some_and(|sc| sc.msg.id == id && sc.superseded))
 }
