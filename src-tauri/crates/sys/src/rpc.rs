@@ -615,9 +615,6 @@ impl Link {
             return Ok(false);
         }
         let late = || deadline.is_some_and(|d| Instant::now() >= d);
-        if late() {
-            return Err((io::Error::new(io::ErrorKind::TimedOut, "it isn't reading its input"), false));
-        }
         match crate::os::procs::write_within(guard.pipe_mut(), text.as_bytes(), TICK, &|| late() || self.ending.load(Ordering::SeqCst)) {
             Ok(Wrote::All) => Ok(true),
             Ok(Wrote::Nothing) => Err((if late() { io::Error::new(io::ErrorKind::TimedOut, "it isn't reading its input") } else { closed() }, false)),
