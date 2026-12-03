@@ -8,9 +8,10 @@ import type { DeviceFilter } from './devices';
 import { sessionHomes } from './lanes';
 import { selectedRow } from './mainSelection';
 import { blankSchedule } from './schedules';
-import { board as makeBoard, lane as makeLane, session as makeSession } from './testing/fixtures';
+import { board as makeBoard, deviceView, devicesView, lane as makeLane, session as makeSession } from './testing/fixtures';
 import type { ArchivedEntry, ArchivedPage, ArchivedQuery, DevicesView, PrItem, ScheduleItem } from './types';
 import { archivedSectionCount, mergeArchivedItems, neededArchivedKeysOf, panelArchivedTargets, serverArchivedCount, useArchivedSessions, useQuickArchived, withArchivedSendCount } from './useArchivedSessions';
+import { useBoardLists } from './useBoardLists';
 import { entitiesOf } from './canvas/model';
 import { canvasPicked } from './ui/MainPanel';
 import { ALL_PROJECTS, CHATS } from './quick';
@@ -874,55 +875,59 @@ describe('useArchivedSessions', () => {
     expect(pickerReq).toEqual({ project: 'Northwind', devices: ['local'], sendable: true, sortBy: 'lastPromptAt', limit: 100 });
   });
 
-  it('refreshes remoteTotal when a legacy peer pushes an inline archived session after initial zero count', async () => {
+  it('refreshes remoteTotal when a legacy peer pushes an inline archived session or edits its label without changing lastActivity', async () => {
     const legacyLaneEmpty = makeLane({ id: '@old:/p/northwind', project: 'Northwind', sessions: [] });
-    const legacyArch = makeSession({ key: '@old:claude:claude:legacy-1', title: 'Legacy archived', archived: true, lastActivity: 8000 });
+    const legacyArch = makeSession({ key: '@old:claude:claude:legacy-1', title: 'Legacy archived', archived: true, lastActivity: 8000, labels: [] });
+    const legacyArchLabeled = makeSession({
+      key: '@old:claude:claude:legacy-1',
+      title: 'Legacy archived',
+      archived: true,
+      lastActivity: 8000,
+      labels: [{ id: 'l1', name: 'urgent', color: 'red' }],
+    });
     const legacyLaneWithArch = makeLane({ id: '@old:/p/northwind', project: 'Northwind', sessions: [legacyArch] });
-    const mkLegacyDevices = (withRow: boolean): DevicesView => ({
-      enabled: true,
-      me: { key: 'me', short: 'here', name: 'Here', tailscale: 'off', tailnet: null, address: null, iroh: 'off', remoteControl: false, error: null },
-      devices: [
-        {
-          key: 'old-key',
-          short: 'old',
-          name: 'OldMac',
-          color: 'green',
-          online: true,
-          via: null,
-          since: null,
-          lastSeen: null,
-          remoteControl: true,
-          app: '0.38.0',
-          linkedBack: true,
-          loading: false,
-          usage: [],
-          kind: 'mac',
-          archivedOnDemand: false,
-        },
-      ],
-      phones: [],
-      found: [],
-      asks: [],
-      lanes: [withRow ? legacyLaneWithArch : legacyLaneEmpty],
-      prSessions: {},
+    const legacyLaneLabeled = makeLane({ id: '@old:/p/northwind', project: 'Northwind', sessions: [legacyArchLabeled] });
+    const mkLegacyDevices = (lane: ReturnType<typeof makeLane>): DevicesView =>
+      devicesView({
+        devices: [
+          deviceView({
+            key: 'old-key',
+            short: 'old',
+            name: 'OldMac',
+            color: 'green',
+            online: true,
+            remoteControl: true,
+            app: '0.38.0',
+            archivedOnDemand: false,
+          }),
+        ],
+        lanes: [lane],
+      });
+
+    let stage: 'empty' | 'unlabeled' | 'labeled' = 'empty';
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }) => {
+      const wantUrgent = args.query?.labels?.includes('urgent') ?? false;
+      if (stage === 'empty') return { items: [], total: 0 } satisfies ArchivedPage;
+      if (stage === 'unlabeled') {
+        return wantUrgent
+          ? ({ items: [], total: 0 } satisfies ArchivedPage)
+          : ({ items: [{ lane: legacyLaneWithArch, session: legacyArch }], total: 1 } satisfies ArchivedPage);
+      }
+      return { items: [{ lane: legacyLaneLabeled, session: legacyArchLabeled }], total: 1 } satisfies ArchivedPage;
     });
 
-    let hasLegacyRow = false;
-    engine.answer('archived_sessions', () =>
-      hasLegacyRow
-        ? ({ items: [{ lane: legacyLaneWithArch, session: legacyArch }], total: 1 } satisfies ArchivedPage)
-        : ({ items: [], total: 0 } satisfies ArchivedPage),
-    );
-
     const board = makeBoard({ lanes: [], archivedCounts: { Atlas: 1 }, archivedRev: 1 });
-    let setWithRow: (v: boolean) => void = () => {};
+    let setStage: (v: 'empty' | 'unlabeled' | 'labeled') => void = () => {};
+    let setLabelFilter: (v: string[]) => void = () => {};
     let state: ReturnType<typeof useArchivedSessions> | null = null;
-    let devsNow: DevicesView = mkLegacyDevices(false);
+    let devsNow: DevicesView = mkLegacyDevices(legacyLaneEmpty);
     function Harness() {
-      const [withRow, setW] = useState(false);
-      setWithRow = setW;
-      devsNow = mkLegacyDevices(withRow);
-      state = useArchivedSessions({ board, devices: devsNow, project: 'Northwind', open: true, query: '', said: new Map(), facets: {}, neededKeys: [] });
+      const [s, setS] = useState<'empty' | 'unlabeled' | 'labeled'>('empty');
+      const [sessionLabels, setL] = useState<string[]>([]);
+      setStage = setS;
+      setLabelFilter = setL;
+      devsNow = mkLegacyDevices(s === 'empty' ? legacyLaneEmpty : s === 'unlabeled' ? legacyLaneWithArch : legacyLaneLabeled);
+      state = useArchivedSessions({ board, devices: devsNow, project: 'Northwind', open: true, query: '', said: new Map(), facets: sessionLabels.length ? { sessionLabels } : {}, neededKeys: [] });
       return <div />;
     }
 
@@ -932,22 +937,105 @@ describe('useArchivedSessions', () => {
     expect(state!.total).toBe(0);
 
     // Legacy peer pushes an inline archived session: signature changes, refreshing total to 1.
-    hasLegacyRow = true;
-    act(() => setWithRow(true));
+    stage = 'unlabeled';
+    act(() => setStage('unlabeled'));
     await settle();
     expect(state!.total).toBe(1);
     const localInline = [{ kind: 'agent' as const, key: `${legacyLaneWithArch.id}::${legacyArch.key}`, lane: legacyLaneWithArch, session: legacyArch }];
     expect(archivedSectionCount(board, 'Northwind', localInline, state!.items, state!.total, false, devsNow)).toBe(1);
+
+    // Filter by label 'urgent' (0 matches), then edit the legacy archived session's label without changing lastActivity.
+    act(() => setLabelFilter(['urgent']));
+    await settle();
+    expect(state!.total).toBe(0);
+
+    stage = 'labeled';
+    act(() => setStage('labeled'));
+    await settle();
+    expect(state!.total).toBe(1);
   });
 
-  it('canvasPicked resolves an archived saved Canvas card absent from shownBoard.added via archivedByKey', () => {
-    const lane = makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] });
-    const arch = makeSession({ key: 'claude:claude:auto-placed', title: 'Auto-placed card', archived: true });
-    const board = makeBoard({ lanes: [lane], archivedCounts: { Northwind: 1 } });
-    // `entitiesOf` has no `boardArchived` because the card was auto-placed while live, not in `shownBoard.added`.
-    const entities = entitiesOf(board, [lane], [], () => true, []);
-    const archivedByKey = new Map([[arch.key, { kind: 'agent' as const, key: `${lane.id}::${arch.key}`, lane, session: arch }]]);
-    const picked = canvasPicked({ kind: 'one', item: { kind: 'ref', ref: 'session', key: arch.key, x: 0, y: 0 } }, entities, [], () => { throw new Error('unused'); }, [], archivedByKey);
-    expect(picked).toEqual({ kind: 'session', lane, session: arch });
+  it('useBoardLists indexes legacy inline archived sessions in archivedByKey for canvasPicked', async () => {
+    const legacyArch = makeSession({ key: '@old:claude:claude:auto-placed', title: 'Legacy auto-placed', archived: true });
+    const legacyLane = makeLane({ id: '@old:/p/northwind', project: 'Northwind', sessions: [legacyArch] });
+    const board = makeBoard({ lanes: [] });
+    const devices = devicesView({
+      devices: [deviceView({ short: 'old', name: 'OldMac', online: true, archivedOnDemand: false })],
+      lanes: [legacyLane],
+    });
+    const emptyPins = {
+      keys: [] as string[],
+      set: new Set<string>(),
+      toggle: () => {},
+      move: () => {},
+      place: () => {},
+      remove: () => {},
+      pinAll: () => {},
+    };
+    let lists: ReturnType<typeof useBoardLists> | null = null;
+    function Harness() {
+      lists = useBoardLists({
+        board,
+        deviceLanes: [legacyLane],
+        devices,
+        deviceFilter: [],
+        project: 'Northwind',
+        loading: false,
+        cutoff: 0,
+        since: '',
+        now: 100_000,
+        query: '',
+        said: new Map(),
+        filter: [],
+        sessionPins: emptyPins,
+        helpersShown: new Set(),
+        lanePins: emptyPins,
+        prPins: emptyPins,
+        sessionSort: 'status',
+        sessionStarted: 'apart',
+        sessionGroup: 'none',
+        groupOrders: { project: [], repo: [], worktree: [] },
+        openGroups: new Set(),
+        prGroup: 'none',
+        openPrGroups: new Set(),
+        todoGroup: 'none',
+        openTodoGroups: new Set(),
+        prSort: 'status',
+        prTab: 'all',
+        todoSort: 'status',
+        showArchived: false,
+        sectionFolded: () => false,
+        showDonePrs: false,
+        todos: [],
+        labels: [],
+        facets: {},
+        showDoneTodos: false,
+        showArchivedTodos: false,
+        shownBoard: null,
+        columnOpen: () => true,
+        archived: { items: [], total: 0, hydrated: [] },
+      });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    // `entitiesOf` has no `boardArchived` (auto-placed while live, not in `shownBoard.added`),
+    // yet `useBoardLists().archivedByKey` indexes the legacy peer's inline archived session.
+    const entities = entitiesOf(board, lists!.boardLanes, [], () => true, []);
+    expect(entities.sessions.has(legacyArch.key)).toBe(false);
+    const picked = canvasPicked(
+      { kind: 'one', item: { kind: 'ref', ref: 'session', key: legacyArch.key, x: 0, y: 0 } },
+      entities,
+      [],
+      () => {
+        throw new Error('unused');
+      },
+      [],
+      lists!.archivedByKey,
+    );
+    expect(picked).toEqual({ kind: 'session', lane: legacyLane, session: legacyArch });
   });
 });

@@ -31,7 +31,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { archivedSessions, getBoard, getDevices, inPreview, keepSession, keptClose, keptFocus, keptReady, keptResize, keptSession, onKeptKeys, onKeptSession, onPeekHidden, onPeekOpen, onPeekShown, peekDrag, peekFit, peekFocus, peekHide, peekOpen, peekReady, peekResize, sessionPutBack, sideClose } from '../api';
 import { renameAhead, sentWorthSaying } from '../ahead';
 import { BAR_PROJECT_KEY } from '../bar';
-import { shortOf } from '../devices';
+import { deviceOf, shortOf } from '../devices';
 import { readDraft } from '../drafts';
 import { followBoard } from '../followBoard';
 import { useLatest } from '../latest';
@@ -184,11 +184,10 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
   // back is made up for by the next push.
   useEffect(() => (kept && keptKey !== null && !found ? followBoard(setKeptBoard).off : undefined), [kept, keptKey, found]);
   const keptBoardNow = useLatest(keptBoard);
-  const keptPeerShort = keptKey ? shortOf(keptKey) : null;
-  const keptPeer = keptPeerShort && keptDevices?.enabled ? (keptDevices.devices.find((d) => d.short === keptPeerShort) ?? null) : null;
+  const keptPeer = keptKey && keptDevices?.enabled ? deviceOf(keptDevices, keptKey) : null;
   const keptPeerOffline = !!(keptElsewhere && keptPeer && keptPeer.archivedOnDemand && !keptPeer.online);
   const keptCheckSig = keptElsewhere
-    ? `${keptPeer?.online ? 1 : 0}:${keptPeer?.archivedRev ?? 0}:${keptDevices?.lanes.length ?? 0}`
+    ? `${keptPeer?.online ? 1 : 0}:${keptPeer?.archivedRev ?? 0}`
     : `${keptBoard?.archivedRev ?? 0}`;
   const keptHome = keptKey && keptBoard && !found ? (keptElsewhere ? keptDevices && homeOf(keptDevices.lanes, keptKey) : homeOf(keptBoard.lanes, keptKey)) : null;
   const keptReadyToCheck = !!keptKey && !!keptBoard && !found && !keptHome && !keptBoard.loading && (!keptElsewhere || !!keptDevices);

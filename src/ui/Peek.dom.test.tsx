@@ -2,7 +2,7 @@
 import { act, engine, settle } from '../testing/dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { board as makeBoard, lane as makeLane, session as makeSession } from '../testing/fixtures';
+import { board as makeBoard, deviceView, devicesView, lane as makeLane, session as makeSession } from '../testing/fixtures';
 import type { ArchivedPage, ArchivedQuery } from '../types';
 import { Peek } from './Peek';
 
@@ -69,36 +69,24 @@ describe('Peek kept window archived session lookup', () => {
   it('waits while an on-demand peer is offline and recovers automatically when it reconnects', async () => {
     const remoteLane = makeLane({ id: '@mini:/p/northwind', project: 'Northwind', sessions: [] });
     const remoteArch = makeSession({ key: '@mini:claude:claude:arch-remote', title: 'Remote kept task', archived: true });
-    const mkDevices = (online: boolean, archivedRev: number) => ({
-      enabled: true,
-      me: { key: 'me', short: 'here', name: 'Here', color: 'blue', online: true, lastSeen: null },
-      devices: [
-        {
-          key: 'mini-key',
-          short: 'mini',
-          name: 'Mini',
-          color: 'green',
-          online,
-          via: online ? 'tailnet' : null,
-          since: null,
-          lastSeen: null,
-          remoteControl: true,
-          app: '0.40.0',
-          linkedBack: true,
-          loading: false,
-          usage: [],
-          kind: 'mac',
-          archivedCounts: { Northwind: 1 },
-          archivedOnDemand: true,
-          archivedRev,
-        },
-      ],
-      phones: [],
-      found: [],
-      asks: [],
-      lanes: [],
-      prSessions: {},
-    });
+    const mkDevices = (online: boolean, archivedRev: number) =>
+      devicesView({
+        devices: [
+          deviceView({
+            key: 'mini-key',
+            short: 'mini',
+            name: 'Mini',
+            color: 'green',
+            online,
+            via: online ? 'tailscale' : null,
+            remoteControl: true,
+            app: '0.40.0',
+            archivedCounts: { Northwind: 1 },
+            archivedOnDemand: true,
+            archivedRev,
+          }),
+        ],
+      });
 
     let devs = mkDevices(false, 1);
     engine.answer('kept_session', () => '@mini:claude:claude:arch-remote');
@@ -169,5 +157,61 @@ describe('Peek kept window archived session lookup', () => {
     await settle();
 
     expect(document.body.textContent).toContain('Recovered kept task');
+  });
+
+  it('does not cancel an in-flight kept archived lookup when an unrelated peer changes lanes', async () => {
+    const remoteLane = makeLane({ id: '@mini:/p/northwind', project: 'Northwind', sessions: [] });
+    const remoteArch = makeSession({ key: '@mini:claude:claude:arch-slow', title: 'Slow remote kept task', archived: true });
+    const otherLane = makeLane({ id: '@studio:/p/other', project: 'Other', sessions: [] });
+    const mkDevices = (lanes: ReturnType<typeof makeLane>[]) =>
+      devicesView({
+        devices: [
+          deviceView({
+            key: 'mini-key',
+            short: 'mini',
+            name: 'Mini',
+            online: true,
+            via: 'tailscale',
+            archivedCounts: { Northwind: 1 },
+            archivedOnDemand: true,
+            archivedRev: 1,
+          }),
+          deviceView({ key: 'studio-key', short: 'studio', name: 'Studio', online: true, via: 'tailscale' }),
+        ],
+        lanes,
+      });
+
+    let resolveLookup: (page: ArchivedPage) => void = () => {};
+    let lookupCalls = 0;
+    engine.answer('kept_session', () => '@mini:claude:claude:arch-slow');
+    engine.answer('get_board', () => makeBoard({ lanes: [], archivedCounts: {}, archivedRev: 1 }));
+    engine.answer('devices', () => mkDevices([]));
+    engine.answer('archived_sessions', () => {
+      lookupCalls += 1;
+      return new Promise<ArchivedPage>((resolve) => {
+        resolveLookup = resolve;
+      });
+    });
+    engine.answer('session_page', () => ({ items: [], before: null, after: 0, key: '@mini:claude:claude:arch-slow' }));
+    engine.answer('session_pending', () => null);
+    engine.answer('side_get', () => null);
+    engine.answer('side_past', () => []);
+    engine.answer('desktop_pins', () => []);
+    engine.answer('kept_ready', () => null);
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Peek kept />));
+    await settle();
+    expect(lookupCalls).toBe(1);
+
+    // Unrelated peer lane churn must not re-fire or cancel the in-flight lookup.
+    act(() => engine.emit('devices', mkDevices([otherLane])));
+    await settle();
+    expect(lookupCalls).toBe(1);
+
+    resolveLookup({ items: [{ lane: remoteLane, session: remoteArch }], total: 1 });
+    await settle();
+    await settle();
+    expect(document.body.textContent).toContain('Slow remote kept task');
   });
 });

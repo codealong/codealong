@@ -121,4 +121,18 @@ describe('a card’s right-click menu', () => {
     expect(labels(multiCardMenu({ kind: 'prs', keys: [pr.key, pr2.key] }))).toEqual(['batch PRs (2)']);
     expect(labels(multiCardMenu({ kind: 'todos', keys: [todo.id, todo2.id] }))).toEqual(['batch todos (2)']);
   });
+
+  it('opens and builds single and mixed-batch menus for archived Canvas cards via archivedByKey', () => {
+    const archived = fx.session({ key: 'claude:northwind:old', title: 'Old task', archived: true, openTarget: 's|claude:northwind:old|resume' });
+    const archivedByKey = new Map([[archived.key, { lane: app, session: archived }]]);
+    const acts = cardActsOf({
+      ...has(),
+      archivedByKey,
+      sessionsMenuSpec: (rows) => menu(`batch sessions (${rows.map((r) => r.session.title).join(', ')})`),
+    });
+    acts.openCard(card('session', archived.key));
+    expect(did).toEqual(['open s|claude:northwind:old|resume of app']);
+    expect(labels(acts.cardMenu(card('session', archived.key)))).toEqual(['session Old task (session)']);
+    expect(labels(acts.multiCardMenu({ kind: 'sessions', keys: [kestrel.key, archived.key] }))).toEqual(['batch sessions (Kestrel, Old task)']);
+  });
 });

@@ -922,7 +922,8 @@ echo "legacy parallel all-untagged: $?: $(count)"
 
 # 2. A tab inside a @fixture-run command or malformed header must fail discovery and both runners
 #    with a single failure row and valid 6-column TSV (no shifted columns or duplicate gate row).
-#    Prove the command is valid apart from the tab by deriving it from $(light alpha).
+#    Place the tab inside the project word so space-only splitting would otherwise parse a valid
+#    4-word command and pass if any tab guard were removed.
 tsv_check() {
   local f="$1"
   printf 'rows %s badcols %s' "$(wc -l <"$f" | tr -d ' ')" "$(awk -F'\\t' 'NF != 6 { bad++ } END { print bad + 0 }' "$f")"
@@ -930,7 +931,7 @@ tsv_check() {
 printf '// @fixture-run: %s\\n' "$(light alpha)" >scripts/preview/alpha-check.js
 scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
 echo "space-ctrl --list-fixture: $?, lines $(wc -l <"$tmp/out" | tr -d ' ')"
-printf '// @fixture-run: scripts/preview.sh\\tsessions %s scripts/preview/alpha-check.js\\n' "''" >scripts/preview/alpha-check.js
+printf '// @fixture-run: scripts/preview.sh sessions \\t%s scripts/preview/alpha-check.js\\n' "''" >scripts/preview/alpha-check.js
 scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
 echo "tab-cmd --list-fixture: $?, err $(grep -c 'contains tab' "$tmp/err")"
 scripts/checks.sh --fixture --prepared --listed --results="$tmp/cdp.tsv" alpha >"$tmp/out" 2>&1
