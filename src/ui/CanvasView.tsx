@@ -789,18 +789,18 @@ export function CanvasView(props: CanvasViewProps) {
         if (Array.isArray(spec)) {
           show([...(spec.length > 0 ? [...spec, 'separator' as const] : []), remove]);
         } else {
-          // Cancel a pending deferred menu if the user clicks, drags, or presses a key elsewhere before it resolves.
-          const onPtr = (ev: PointerEvent) => { if (ev.button !== 2) menuSeq.current += 1; };
-          const onKey = () => { menuSeq.current += 1; };
-          window.addEventListener('pointerdown', onPtr, true);
-          window.addEventListener('keydown', onKey, true);
+          // Cancel a pending deferred menu on any subsequent pointer press (including right-clicks
+          // on the toolbar or sidebar) or key press before the lookup resolves.
+          const cancel = () => { menuSeq.current += 1; };
+          window.addEventListener('pointerdown', cancel, true);
+          window.addEventListener('keydown', cancel, true);
           void spec
             .then((items) => {
               if (menuSeq.current === seq) show([...(items.length > 0 ? [...items, 'separator' as const] : []), remove], at);
             })
             .finally(() => {
-              window.removeEventListener('pointerdown', onPtr, true);
-              window.removeEventListener('keydown', onKey, true);
+              window.removeEventListener('pointerdown', cancel, true);
+              window.removeEventListener('keydown', cancel, true);
             });
         }
       } else if (hit.kind === 'note') show([{ label: 'Edit', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
