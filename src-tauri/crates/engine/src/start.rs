@@ -1404,7 +1404,7 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
     }
     let (place, instead) = locked_place(how.place, &offered, adapter.runs_in_background(), launch::host_for(&cfg.apps.terminal, cfg.apps.tmux), &launch::terminal_name(&cfg.apps.terminal))?;
     let claim = crate::send::note_waking(key);
-    let resumed = resume_at(board, cfg, key, &ResumeIn { place, ..how.clone() }, prompt, (s, account, &cwd))?;
+    let resumed = resume_at(board, cfg, key, &ResumeIn { place, ..how.clone() }, prompt, Some(sender), (s, account, &cwd))?;
     if let Some(c) = claim {
         c.keep();
     }
@@ -1412,8 +1412,19 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
     Ok(Resumed { sent, ..resumed })
 }
 
+/// Authorship recorded when adopting a session into Codealong with a resume prompt:
+/// generated `CARRY_ON` text is always `QueueAuthor::Codealong`, while explicit prompts keep
+/// `sender`'s known authorship so user prompts retaining a Codealong byline aren't reclassified.
+fn resume_queue_author(carries_on: bool, sender: Option<&crate::send::Sender>) -> Option<crate::acp::QueueAuthor> {
+    if carries_on {
+        Some(crate::acp::QueueAuthor::Codealong)
+    } else {
+        sender.and_then(crate::acp::QueueAuthor::from_sender)
+    }
+}
+
 /// `resume` at `how.place`, the place it goes on in now, of the session as `to_fork` found it.
-fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &str, (s, account, cwd): (&crate::model::Session, &AccountCfg, &Path)) -> Result<Resumed> {
+fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &str, sender: Option<&crate::send::Sender>, (s, account, cwd): (&crate::model::Session, &AccountCfg, &Path)) -> Result<Resumed> {
     let title = format!("“{}”", s.title);
     let adapter = crate::harness::adapter(s.harness);
     let cwd = cwd.to_path_buf();
@@ -1466,7 +1477,8 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
             return Ok(Resumed { key: Some(key.to_string()), sent });
         }
         Place::Codealong => {
-            let hosted = crate::acp::adopt(account, &s.id, &cwd, &hosted_prompt(&ask), ask.model, ask.effort)?;
+            let author = resume_queue_author(carries_on, sender);
+            let hosted = crate::acp::adopt_as(account, &s.id, &cwd, &hosted_prompt(&ask), ask.model, ask.effort, author)?;
             let then = if prompted { "it's on it" } else { "its panel here takes the next prompt" };
             (Some(hosted), format!("Codealong runs {title} now{on}: {then}."))
         }
@@ -1580,7 +1592,7 @@ pub fn switch_place(board: &Board, cfg: &Config, key: &str, to: Place, sender: &
         false
     };
     let how = ResumeIn { place, model, effort };
-    let resumed = resume_at(board, cfg, key, &how, "", (s, account, &cwd)).map_err(|e| {
+    let resumed = resume_at(board, cfg, key, &how, "", None, (s, account, &cwd)).map_err(|e| {
         if closed_from {
             anyhow!("{title} closed where it ran, but couldn't open {}: {e:#}", place_words(place, cfg))
         } else {
@@ -3205,5 +3217,17 @@ mod tests {
         assert!(err.contains("claude-work is at its 5-hour limit (resets in 1h)"), "{err}");
         let human_spec = StartSpec { from: None, helper: false, report: false, ..agent_spec };
         assert!(check_start_exhausted(&board, &cfg, &human_spec, now).is_ok());
+    }
+
+    #[test]
+    fn resume_queue_author_marks_carry_on_as_codealong_and_preserves_sender() {
+        use crate::acp::QueueAuthor;
+        use crate::send::Sender;
+        assert_eq!(resume_queue_author(true, Some(&Sender::You)), Some(QueueAuthor::Codealong));
+        assert_eq!(resume_queue_author(true, None), Some(QueueAuthor::Codealong));
+        assert_eq!(resume_queue_author(false, Some(&Sender::You)), Some(QueueAuthor::User));
+        assert_eq!(resume_queue_author(false, Some(&Sender::Codealong)), Some(QueueAuthor::Codealong));
+        assert_eq!(resume_queue_author(false, Some(&Sender::Elsewhere)), None);
+        assert_eq!(resume_queue_author(false, None), None);
     }
 }

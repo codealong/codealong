@@ -349,18 +349,43 @@ describe('drafts', () => {
       },
     };
 
-    const k1 = 'antigravity:antigravity:locked-race';
-    const locked = racingStore(k1, () => held.has('codealong.draft.' + k1));
+    const k1 = 'antigravity:antigravity:locked-race-1';
+    const locked1 = racingStore(k1, () => held.has('codealong.draft.' + k1));
     const [ack1, ack2] = await Promise.all([
-      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }], locked.store, 100, sharedLocks),
-      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }, { id: 'b', text: 'Prompt B' }], locked.store, 101, sharedLocks),
+      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }], locked1.store, 100, sharedLocks),
+      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }, { id: 'b', text: 'Prompt B' }], locked1.store, 101, sharedLocks),
     ]);
     expect(requested).toEqual(['codealong.draft.' + k1, 'codealong.draft.' + k1]);
-    expect(locked.stats()).toEqual({ injected: false, readWhileHeld: true, wroteWhileHeld: true });
+    expect(locked1.stats()).toEqual({ injected: false, readWhileHeld: true, wroteWhileHeld: true });
     expect(held.size).toBe(0);
     expect(ack1).toEqual(['a']);
     expect(ack2).toEqual(['a', 'b']);
-    expect(readDraft(k1, locked.backing)).toBe('Prompt A\n\nPrompt B');
+    expect(readDraft(k1, locked1.backing)).toBe('Prompt A\n\nPrompt B');
+
+    // Reverse order: `[A, B]` then `[A]` must preserve `B` rather than letting the later batch overwrite the draft.
+    const k2 = 'antigravity:antigravity:locked-race-2';
+    const locked2 = racingStore(k2, () => held.has('codealong.draft.' + k2));
+    const [ack3, ack4] = await Promise.all([
+      returnQueuedLocked(k2, [{ id: 'a', text: 'Prompt A' }, { id: 'b', text: 'Prompt B' }], locked2.store, 100, sharedLocks),
+      returnQueuedLocked(k2, [{ id: 'a', text: 'Prompt A' }], locked2.store, 101, sharedLocks),
+    ]);
+    expect(locked2.stats()).toEqual({ injected: false, readWhileHeld: true, wroteWhileHeld: true });
+    expect(ack3).toEqual(['a', 'b']);
+    expect(ack4).toEqual(['a']);
+    expect(readDraft(k2, locked2.backing)).toBe('Prompt A\n\nPrompt B');
+
+    // Disjoint overlapping batches `[A]` and `[B]` must both survive under the per-session lock.
+    const k3 = 'antigravity:antigravity:locked-race-3';
+    const locked3 = racingStore(k3, () => held.has('codealong.draft.' + k3));
+    const [ack5, ack6] = await Promise.all([
+      returnQueuedLocked(k3, [{ id: 'a', text: 'Prompt A' }], locked3.store, 100, sharedLocks),
+      returnQueuedLocked(k3, [{ id: 'b', text: 'Prompt B' }], locked3.store, 101, sharedLocks),
+    ]);
+    expect(locked3.stats()).toEqual({ injected: false, readWhileHeld: true, wroteWhileHeld: true });
+    expect(held.size).toBe(0);
+    expect(ack5).toEqual(['a']);
+    expect(ack6).toEqual(['b']);
+    expect(readDraft(k3, locked3.backing)).toBe('Prompt A\n\nPrompt B');
   });
 
   it('hears another window change a session’s draft', () => {
