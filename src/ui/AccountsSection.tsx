@@ -190,6 +190,18 @@ export function missingCliNote(a: Pick<AccountInfo, 'name' | 'harness' | 'missin
   return `${a.missingCli}, ${HARNESS_WORD[a.harness]}’s command line, isn’t on this machine, so Codealong starts none of ${a.name}’s sessions that need it. An agent on another account can install it.`;
 }
 
+/** Explanation shown on a signed-out account's card when its CLI is unavailable rather than simply
+ *  unsigned-in (e.g. cursor-agent switched to agent-host). */
+export function signedOutNote(a: Pick<AccountInfo, 'signedIn' | 'signInNote'>): string | null {
+  return !a.signedIn && a.signInNote ? a.signInNote : null;
+}
+
+/** Whether a signed-out account's card should offer the terminal sign-in button: hidden when
+ *  `signInNote` explains a CLI unavailability that running `login` cannot fix. */
+export function canSignIn(a: Pick<AccountInfo, 'signedIn' | 'signInNote'>): boolean {
+  return !a.signedIn && !a.signInNote;
+}
+
 /** What Codealong does with the command for a harness. */
 function commandHelp(harness: Harness, terminal: string): string {
   switch (harness) {
@@ -642,6 +654,11 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
               </p>
             )}
             {a.missingCli && <p className="ca-acct-note">{missingCliNote(a)}</p>}
+            {signedOutNote(a) && (
+              <p className="ca-acct-note">
+                <Rich text={signedOutNote(a) as string} now={now} />
+              </p>
+            )}
             <dl className="ca-kv">
               <dt>Folder</dt>
               <dd className="ca-code">{a.home}</dd>
@@ -706,7 +723,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
                     Install {a.missingCli}…
                   </Button>
                 )}
-                {!a.signedIn && (
+                {canSignIn(a) && (
                   <Button size="sm" icon="terminal" onClick={() => startSignIn(a.name)}>
                     Sign in with {terminal}
                   </Button>

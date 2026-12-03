@@ -1693,7 +1693,11 @@ to start subagents of its own (in Claude Code, ask for the Task tool and name ea
 combine what they find. Either way Codealong tells it which PR, where it's written out, to change
 and post nothing, and how to lay out its last message: a summary, then its comments on particular
 lines. The session is linked to the PR, and is a helper of it (see *Helpers*): out of Sessions,
-the bar and the queues while it doesn't need you, its turns never Your turn.
+the bar and the queues while it doesn't need you, its turns never Your turn. When three or more
+consecutive automatic reviews on one harness fail for the same reason within 24 hours (excluding
+hand-started reviews and rounds superseded by new commits, another machine, or reviews being turned
+off), Codealong surfaces a board notice naming the harness and cause; it clears as soon as an
+automatic review on that harness succeeds or is skipped, or once the streak ages past 24 hours.
 
 Review with… on a PR (the strip over its panel or card, ⌃⌘R, or its menu) starts the same review
 by hand, whatever `[reviews] auto` says: first the reviewer Settings names (Auto's account when it
@@ -2902,7 +2906,12 @@ provider's key (kept in the keychain), the default model, what their requests us
 signs in accounts, says how each pays (a plan's price a month, or by the token; see *What sessions
 used and cost*), tags one whose command line isn't on this machine (Cursor's app without
 `cursor-agent`, say: not on the PATH a terminal has, nor where its installer puts it), which then
-starts nothing that needs it, and offers to have an agent on another account install it,
+starts nothing that needs it, and offers to have an agent on another account install it; when
+Cursor's `cursor-agent` switches in the background to Grok Build (`agent-host`), Codealong pauses
+Cursor starts, terminal resumes, and pinned automatic reviews, marks the account not signed in with
+the recovery note instead of offering `login`, and surfaces a board notice with the switch-back
+command (`<previous>/cursor-agent update --channel cursor`, or setting a `command` in
+`config.toml`), restoring starts automatically once `cursor-agent` points back,
 and under Found on this machine lists the ones Codealong could read but doesn't, to add
 with a click (with the agent skill, unless you untick it); Routing has Auto's rule, routing groups and Jev's routing instructions; Automation has what Codealong does by itself:
 the agent that reviews the pull requests that wait on your review (the account, model and effort it

@@ -101,15 +101,15 @@ fn without_cli_why(a: &AccountCfg, offered: Vec<Place>, cli: &str, why: Option<S
 }
 
 /// A notice for each enabled account whose command line is installed but can't start sessions
-/// Codealong reads right now (`Adapter::cli_unavailable`), one per harness.
+/// Codealong reads right now (`Adapter::cli_unavailable`), one per harness. Calls
+/// `cli_unavailable` directly without `missing_cli` so board publishing never triggers a blocking
+/// login-shell probe (`detect::shell_finds`); `cli_unavailable` returns `None` when the CLI isn't
+/// installed.
 pub fn cli_unavailable_notices(accounts: &[AccountCfg], home: &Path) -> Vec<crate::model::Notice> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for a in accounts.iter().filter(|a| !a.disabled) {
         let adapter = adapter_of(a);
-        if adapter.missing_cli(a, home).is_some() {
-            continue;
-        }
         let Some(why) = adapter.cli_unavailable(a, home) else { continue };
         let harness = adapter.harness();
         if !seen.insert(harness) {

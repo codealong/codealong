@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACCOUNT_HARNESSES, HARNESSES } from '../harness';
 import type { FoundAccount } from '../types';
-import { chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, startPlaces } from './AccountsSection';
+import { canSignIn, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, signedOutNote, startPlaces } from './AccountsSection';
 
 describe('ACCOUNT_HARNESSES', () => {
   it('excludes Aside browser integration from coding-subscription accounts', () => {
@@ -83,6 +83,22 @@ describe('missingCliNote', () => {
   it('says which command line isn’t here, and nothing when it is', () => {
     expect(missingCliNote({ name: 'cursor', harness: 'cursor', missingCli: 'cursor-agent' })).toBe('cursor-agent, Cursor’s command line, isn’t on this machine, so Codealong starts none of cursor’s sessions that need it. An agent on another account can install it.');
     expect(missingCliNote({ name: 'cursor', harness: 'cursor' })).toBeNull();
+  });
+});
+
+describe('signedOutNote and canSignIn', () => {
+  it('shows the recovery explanation and hides the sign-in button when a CLI is unavailable', () => {
+    const switched = { signedIn: false, signInNote: 'cursor-agent switched to Grok Build 2.0.6 (agent-host). Switch back with `cursor-agent update --channel cursor`.' };
+    expect(signedOutNote(switched)).toBe(switched.signInNote);
+    expect(canSignIn(switched)).toBe(false);
+
+    const unsigned = { signedIn: false, signInNote: null };
+    expect(signedOutNote(unsigned)).toBeNull();
+    expect(canSignIn(unsigned)).toBe(true);
+
+    const signed = { signedIn: true, signInNote: 'Free models only' };
+    expect(signedOutNote(signed)).toBeNull();
+    expect(canSignIn(signed)).toBe(false);
   });
 });
 

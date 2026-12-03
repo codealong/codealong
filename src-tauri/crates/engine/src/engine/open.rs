@@ -145,6 +145,10 @@ pub fn open_on_with(board: &Board, archived: Option<&crate::archived::ArchivedIn
 }
 
 fn open_with(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, cfg: &config::Config, lane_id: &str, target_id: &str) -> Result<Option<String>> {
+    open_with_home(board, archived, cfg, lane_id, target_id, &crate::util::home())
+}
+
+fn open_with_home(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, cfg: &config::Config, lane_id: &str, target_id: &str, home: &Path) -> Result<Option<String>> {
     let parts: Vec<&str> = target_id.splitn(3, '|').collect();
     let lane = board
         .lanes
@@ -197,8 +201,12 @@ fn open_with(board: &Board, archived: Option<&crate::archived::ArchivedIndex>, c
                         None => harness::find(board, cfg, key)?.1,
                     };
                     let cmd = harness::adapter(s.harness).resume_typed(&account, s).ok_or_else(|| anyhow!("This session can't be resumed in a terminal."))?;
-                    // Going on starts it again, which nothing does on an account turned off.
+                    // Going on starts it again, which nothing does on an account turned off or
+                    // whose command line is unavailable (e.g. cursor-agent switched to agent-host).
                     account.ensure_on()?;
+                    if let Some(why) = harness::adapter(s.harness).cli_unavailable(&account, home) {
+                        bail!("{why}");
+                    }
                     // A click opens it in front, so the one thing to say is a tab that didn't open.
                     if let ran @ launch::Ran::InTmux(launch::Shown::Not(_)) = launch::session_run(&apps.terminal_id, cfg.apps.tmux, named, &cwd, &format!("{cmd}\n"), &[])? {
                         bail!(ran.note(&apps.terminal).unwrap_or_default());
@@ -408,5 +416,59 @@ mod tests {
         assert_eq!(missing, "gone.md isn't on this machine any more.");
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn resume_in_terminal_refuses_switched_cursor_cli_without_opening_terminal() {
+        use super::*;
+        let home = std::env::temp_dir().join(format!("codealong-open-cursor-switched-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let bin_dir = home.join(".local/bin");
+        let grok_bin = home.join(".grok/bin");
+        let work = home.join("repo");
+        for d in [&bin_dir, &grok_bin, &work] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let host = grok_bin.join(if crate::os::is_windows() { "agent-host.exe" } else { "agent-host" });
+        let cli = bin_dir.join(if crate::os::is_windows() { "cursor-agent.cmd" } else { "cursor-agent" });
+        std::fs::write(&host, "#!/bin/sh\n").unwrap();
+        crate::os::files::set_mode(&host, 0o755).unwrap();
+        crate::os::files::symlink(&host, &cli).unwrap();
+
+        let s = crate::model::Session {
+            surface: crate::model::Surface::Cli,
+            cwd: work.to_string_lossy().into_owned(),
+            resume_command: Some("cursor-agent --resume chat-1".into()),
+            ..crate::model::Session::new(crate::model::Harness::Cursor, "cursor", "chat-1")
+        };
+        let mut lane = crate::model::Lane::new(&work.to_string_lossy(), "Demo", "repo");
+        lane.sessions.push(s);
+        let mut board = Board { lanes: vec![lane], ..Board::default() };
+        board.apps.terminal_id = "ghostty".into();
+        board.apps.terminal = "Ghostty".into();
+        let mut cfg = config::Config::default();
+        cfg.accounts.push(config::AccountCfg {
+            name: "cursor".into(),
+            harness: "cursor".into(),
+            home: "~/.cursor".into(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+
+        let ok = |_: &crate::launch::stage::Sent| Ok(String::new());
+        let played = crate::launch::stage::play(Default::default(), ok, || {
+            open_with_home(&board, None, &cfg, &work.to_string_lossy(), "s|cursor:cursor:chat-1|resume", &home)
+        });
+        let err = played.got.unwrap_err().to_string();
+        assert!(err.contains("agent-host"), "got: {err}");
+        assert!(played.log.is_empty(), "must not open a terminal when CLI is switched: {:?}", played.log);
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
