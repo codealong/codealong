@@ -342,7 +342,8 @@ pub fn read_conversations(folder: &Folder, since_ms: i64, keep: &HashSet<String>
 
 pub(super) fn read_conversations_in(folder: &Folder, since_ms: i64, keep: &HashSet<String>, nested: bool) -> Vec<Conversation> {
     let Some(db) = crate::harness::open_database(&folder.path.join(SUMMARIES)) else { return Vec::new() };
-    let mut rows = read_from_in(&db, &file_name(&folder.path), since_ms, keep, nested).unwrap_or_default();
+    let written = |id: &str| transcript_file(&folder.path, id).and_then(|p| crate::util::mtime_ms(&p));
+    let mut rows = read_from_in(&db, &file_name(&folder.path), since_ms, keep, nested, &written).unwrap_or_default();
     for c in &mut rows {
         c.dir = folder.path.clone();
         c.cli = folder.cli;
@@ -358,10 +359,11 @@ pub(super) fn read_conversations_in(folder: &Folder, since_ms: i64, keep: &HashS
 /// other folders' conversations (`app_data_dir` says whose each is), without their status.
 #[cfg(test)]
 fn read_from(db: &Connection, dir: &str, since_ms: i64, keep: &HashSet<String>) -> rusqlite::Result<Vec<Conversation>> {
-    read_from_in(db, dir, since_ms, keep, false)
+    read_from_in(db, dir, since_ms, keep, false, &|_| None)
 }
 
-fn read_from_in(db: &Connection, dir: &str, since_ms: i64, keep: &HashSet<String>, nested: bool) -> rusqlite::Result<Vec<Conversation>> {
+/// `written` says when a conversation's record was last written, for a row without a time.
+fn read_from_in(db: &Connection, dir: &str, since_ms: i64, keep: &HashSet<String>, nested: bool, written: &dyn Fn(&str) -> Option<i64>) -> rusqlite::Result<Vec<Conversation>> {
     const COLUMNS: &str = "conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, \
          parent_conversation_id, nesting_depth, not_fully_idle, killed, last_user_input_time";
     // Older tables have no `app_data_dir`: every row is the folder's own.
@@ -395,7 +397,13 @@ fn read_from_in(db: &Connection, dir: &str, since_ms: i64, keep: &HashSet<String
         if !owner.is_empty() && owner != dir {
             continue;
         }
-        let last_modified = timestamp(&modified).unwrap_or(0);
+        // A row with gorm's "never" for its time over a conversation with a record goes by when
+        // its transcript was last written: left at 0 it would be older than any `since`, and the
+        // session would leave every window. `agy` writes rows back from its own copy as it
+        // starts, and an `agy acp` worker killed mid-session left that copy at its start, no
+        // time and no steps, over records of hundreds (2026-12-02: two helpers whose worker went
+        // with a server that didn't become its new build).
+        let last_modified = timestamp(&modified).or_else(|| written(&id)).unwrap_or(0);
         if last_modified < since_ms && !keep.contains(&id) {
             continue;
         }
@@ -1768,6 +1776,36 @@ mod tests {
         assert_eq!(ids("antigravity"), ["app"]);
         // gorm's zero time is no time.
         assert_eq!(read_from(&db, "antigravity", 0, &HashSet::new()).unwrap()[0].last_input, None);
+    }
+
+    /// A row `agy` wrote back with no time and no steps, over a conversation whose record goes
+    /// on, is read by when its transcript was last written, not left out as older than any
+    /// `since`. One with no record stays out, and a row's own time wins over its transcript's.
+    #[test]
+    fn a_row_without_a_time_goes_by_its_transcript() {
+        let dir = crate::fixtures::scratch("agy-row-without-a-time");
+        let db = Connection::open(dir.join(SUMMARIES)).unwrap();
+        db.execute_batch(&format!(
+            "{SCHEMA}\
+             INSERT INTO conversation_summaries (conversation_id, step_count, last_modified_time, workspace_uris, status, last_user_input_time) VALUES \
+             ('lost', 0, '0001-01-01 00:00:00+00:00', '[\"file:///work/app\"]', 'CASCADE_RUN_STATUS_IDLE', '0001-01-01 00:00:00+00:00'), \
+             ('empty', 0, '0001-01-01 00:00:00+00:00', '[]', 'CASCADE_RUN_STATUS_IDLE', '0001-01-01 00:00:00+00:00'), \
+             ('old', 3, '2026-08-01 10:00:00+00:00', '[]', 'CASCADE_RUN_STATUS_IDLE', '2026-08-01 09:00:00+00:00');"
+        ))
+        .unwrap();
+        drop(db);
+        for id in ["lost", "old"] {
+            let logs = dir.join("brain").join(id).join(".system_generated/logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            std::fs::write(logs.join("transcript_full.jsonl"), "{\"type\":\"USER_INPUT\"}\n").unwrap();
+        }
+        let written = crate::util::mtime_ms(&dir.join("brain/lost/.system_generated/logs/transcript_full.jsonl")).unwrap();
+        let folder = Folder { path: dir.clone(), cli: true };
+        let rows = read_conversations_in(&folder, written - 60_000, &HashSet::new(), false);
+        let got: Vec<(&str, i64)> = rows.iter().map(|c| (c.id.as_str(), c.last_modified)).collect();
+        assert_eq!(got, [("lost", written)]);
+        assert_eq!(rows[0].cwd.as_deref(), Some("/work/app"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
