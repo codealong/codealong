@@ -348,6 +348,7 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 /// Tells the app how to show changes. Called once, at launch.
 pub fn init(notify: impl Fn(Change) + Send + Sync + 'static) {
     let _ = NOTIFY.set(Box::new(notify));
+    handover::flush_deferred_idle_dispatches();
 }
 
 fn check_not_handing_over() -> Result<()> {
