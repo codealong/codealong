@@ -495,7 +495,7 @@ fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Val
     let is_settings = |v: &Value| event_payload(v).and_then(|p| p.get("type")).and_then(Value::as_str) == Some("thread_settings_applied");
     let clears_aside = |p: &Value| p.get("type").and_then(Value::as_str) == Some("turn_aborted") || answers_aside(p);
     let decides_aside = |v: &Value| event_payload(v).is_some_and(|p| clears_aside(p) || super::aside::of(p, 0).is_some());
-    let sets_error = |v: &Value| error_message(v).is_some();
+    let sets_error = |v: &Value| !is_local_error(v) && error_message(v).is_some();
     let clears_error = |v: &Value| {
         event_payload(v).is_some_and(|p| match p.get("type").and_then(Value::as_str) {
             Some("task_started" | "turn_aborted") => true,
@@ -503,7 +503,7 @@ fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Val
                 error_message(v).is_none()
                     && p.get("last_agent_message").and_then(Value::as_str).is_some_and(|m| !m.trim().is_empty())
             }
-            _ => prose_of(v).is_some_and(|(you, _)| !you),
+            _ => prose_of(v).is_some_and(|(you, _)| !you) && super::aside::of(p, 0).is_none(),
         })
     };
     let decides_error = |v: &Value| sets_error(v) || clears_error(v);
@@ -568,6 +568,11 @@ fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Val
                 keep = true;
             } else if clears_error(&v) {
                 need_error = false;
+                // Keep assistant prose that cleared an older error when a turn event before it
+                // will still be replayed for `need_turn`, so replay clears both error fields too.
+                if need_turn {
+                    keep = true;
+                }
             }
         }
         if keep {
@@ -737,7 +742,7 @@ pub(super) fn item_before_turn(rollout: &Path, cursor: u64) -> anyhow::Result<Op
 
 /// The request in a prompt you sent: a `user_message` event, or a completed `UserMessage` item,
 /// which is how newer Codex versions record it.
-pub(super) fn prompt_of(payload: &Value) -> Option<String> {
+fn prompt_of(payload: &Value) -> Option<String> {
     let text = match payload.get("type").and_then(Value::as_str)? {
         "user_message" => payload.get("message").and_then(Value::as_str)?.to_string(),
         "item_completed" => {
@@ -1008,12 +1013,58 @@ pub(super) fn error_message(v: &Value) -> Option<String> {
     (kind == "task_complete").then(|| "Turn failed".to_string())
 }
 
+/// Local operation errors (such as `thread_rollback_failed`, which Codex can emit on an idle
+/// thread) stay visible in the transcript without altering the previous turn's error state.
+fn is_local_error(v: &Value) -> bool {
+    let Some(p) = event_payload(v) else { return false };
+    let err = match p.get("type").and_then(Value::as_str) {
+        Some("error") => p,
+        Some("task_complete") => match p.get("error") {
+            Some(e) => e,
+            None => return false,
+        },
+        _ => return false,
+    };
+    matches!(err.get("codex_error_info").and_then(Value::as_str), Some("thread_rollback_failed" | "rollback_failed"))
+}
+
+/// Positive evidence that an error's message describes a transient API or transport failure.
+fn looks_like_api_transport_error(msg: &str) -> bool {
+    let lower = msg.to_lowercase();
+    [
+        "stream disconnected",
+        "transport error",
+        "network error",
+        "connection refused",
+        "connection reset",
+        "broken pipe",
+        "timed out",
+        "timeout",
+        "unexpected eof",
+        "error decoding response",
+        "error sending request",
+        "service unavailable",
+        "bad gateway",
+        "gateway timeout",
+        "internal server error",
+        "overloaded",
+        "too many requests",
+        "502",
+        "503",
+        "504",
+        "529",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// Qualifying API/transport error from a Codex `event_msg` (`error` or `task_complete.error`),
-/// matching `Session::api_error`: excludes content-policy refusals (`flagged`), usage-limit
-/// refusals, auth/sign-in errors, sandbox failures, and 4xx invalid-request errors (e.g.
-/// `model_not_found`) that retrying won't mend.
+/// matching `Session::api_error`: requires positive evidence of an API/transport failure
+/// (typed `codex_error_info`, nested 5xx/429 API JSON, or known transport/server phrasing)
+/// and excludes content-policy refusals (`flagged`), local operation errors, usage limits,
+/// auth/sign-in errors, sandbox failures, and 4xx invalid-request errors.
 fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
-    if flagged(v) {
+    if flagged(v) || is_local_error(v) {
         return None;
     }
     let p = event_payload(v)?;
@@ -1022,12 +1073,24 @@ fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
         "task_complete" => p.get("error").filter(|e| !e.is_null())?,
         _ => return None,
     };
+    let code = err.get("codex_error_info").and_then(Value::as_str);
     if matches!(
-        err.get("codex_error_info").and_then(Value::as_str),
+        code,
         Some("usage_limit_exceeded" | "unauthorized" | "bad_request" | "context_window_exceeded" | "sandbox_error" | "invalid_request")
     ) {
         return None;
     }
+    let mut positive = matches!(
+        code,
+        Some(
+            "http_connection_failed"
+                | "response_stream_disconnected"
+                | "internal_server_error"
+                | "server_overloaded"
+                | "connection_failed"
+                | "response_too_many_failed_attempts"
+        )
+    );
     if let Some(raw) = err.as_str().or_else(|| err.get("message").and_then(Value::as_str)).map(str::trim) {
         if raw.starts_with('{') {
             if let Ok(nested) = serde_json::from_str::<Value>(raw) {
@@ -1038,10 +1101,18 @@ fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
                 {
                     return None;
                 }
+                if matches!(status, Some(500..=599 | 429))
+                    || matches!(kind, Some("server_error" | "api_error" | "overloaded_error" | "internal_error"))
+                {
+                    positive = true;
+                }
             }
         }
     }
     let msg = error_message(v)?;
+    if !positive && !looks_like_api_transport_error(&msg) {
+        return None;
+    }
     let said = one_line(&msg, 200);
     (!said.is_empty()).then_some(ApiError { at: ts.unwrap_or(0), said })
 }
@@ -1141,9 +1212,11 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.api_error = None;
         }
         "error" => {
-            if let Some(err) = error_message(v) {
-                info.last_error = Some(one_line(&err, 140));
-                info.api_error = api_error_of(v, ts.or(Some(info.last_ts)));
+            if !is_local_error(v) {
+                if let Some(err) = error_message(v) {
+                    info.last_error = Some(one_line(&err, 140));
+                    info.api_error = api_error_of(v, ts.or(Some(info.last_ts)));
+                }
             }
         }
         // The model, level and permissions the thread's next turn runs on, written as they're
@@ -1195,7 +1268,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
         _ => {
             if let Some(m) = prompt_of(payload) {
                 note_prompt(info, &m, ts);
-            } else if prose_of(v).is_some_and(|(you, _)| !you) {
+            } else if prose_of(v).is_some_and(|(you, _)| !you) && super::aside::of(payload, 0).is_none() {
                 info.last_error = None;
                 info.api_error = None;
             }
@@ -2096,9 +2169,19 @@ mod tests {
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded","message":"Limit reached"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"unauthorized","message":"Signed out"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"sandbox_error","message":"Approval denied"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","message":"{\"message\":\"Unauthorized\"}"}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":"thread_rollback_failed","message":"Rollback failed"}}),
         ] {
             assert!(api_error_of(&non_retryable, Some(1)).is_none(), "{non_retryable}");
         }
+        assert!(api_error_of(&json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"http_connection_failed","message":"Failed to connect"}}}), Some(1)).is_some());
+        assert!(api_error_of(&json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"type\":\"error\",\"status\":502,\"error\":{\"type\":\"server_error\",\"message\":\"Bad gateway\"}}"}}}), Some(1)).is_some());
+
+        // A local operation error (failed rollback) after a successful turn leaves turn error state intact.
+        let rollback = json!({"timestamp":"2026-12-03T00:51:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":"thread_rollback_failed","message":"Rollback failed"}});
+        let mut after_ok = parse_meta(META_USER).unwrap();
+        apply_events(&mut after_ok, &format!("{TURN_STARTED}\n{PROMPT_ITEM}\n{TURN_COMPLETE}\n{rollback}\n"));
+        assert_eq!((after_ok.last_error.as_deref(), after_ok.api_error.as_ref(), after_ok.last_agent_message.as_deref()), (None, None, Some("Found it: the webhook retries twice.")));
     }
 
     #[test]
@@ -2158,6 +2241,35 @@ mod tests {
         let (dir, path) = long_rollout("standalone-cleared-turn", &[TURN_STARTED, PROMPT_ITEM, &standalone, &empty_done, TURN_STARTED, &empty_done], &[TOKEN_COUNT]);
         let (cold_next_turn, _) = parse_rollout(&path, 0, None).unwrap();
         assert_eq!((cold_next_turn.last_error, cold_next_turn.api_error), (None, None));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 4. Failed task_complete followed by assistant prose behind the 256KB tail: both incremental
+        // and cold reads clear last_error and api_error rather than replaying the failed completion alone.
+        let failed_done = json!({
+            "timestamp": "2026-12-03T00:48:00.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "task_complete",
+                "last_agent_message": null,
+                "error": { "message": "stream disconnected before completion: Transport error", "codex_error_info": "other" }
+            }
+        })
+        .to_string();
+        let dir = crate::fixtures::scratch("codex-failed-cleared-by-prose");
+        let path = dir.join("rollout.jsonl");
+        std::fs::write(&path, format!("{META_USER}\n{TURN_STARTED}\n{PROMPT_ITEM}\n{failed_done}\n{reply}\n")).unwrap();
+        let inc = parse_rollout(&path, 1, None).unwrap();
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        for _ in 0..10 {
+            writeln!(f, "{padding}").unwrap();
+        }
+        writeln!(f, "{TOKEN_COUNT}").unwrap();
+        drop(f);
+        let (inc_cleared, _) = parse_rollout(&path, 2, Some(inc)).unwrap();
+        let (cold_cleared_after_tc, _) = parse_rollout(&path, 2, None).unwrap();
+        assert_eq!((inc_cleared.last_error.as_deref(), inc_cleared.api_error.as_ref()), (None, None));
+        assert_eq!(cold_cleared_after_tc.last_error, inc_cleared.last_error);
+        assert_eq!(cold_cleared_after_tc.api_error, inc_cleared.api_error);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -93,8 +93,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
         }
     };
     let status = board::resolve_status(facts);
-    let active_turn = !facts.force_idle && (facts.needs || facts.working);
-    let api_error = th.api_error.clone().filter(|_| cut_off.is_none() && !active_turn);
+    let api_error = th.api_error.clone().filter(|_| !th.turn_open && cut_off.is_none());
     // A thread Codex hasn't named (21 of the 83 Codealong made here, 2026-10-19) goes by its first
     // prompt, as the app shows one and as a Claude Code session without a title goes. Its latest
     // was often a message Codealong sent it.
@@ -386,8 +385,16 @@ mod tests {
             (seen.status, seen.excerpt.as_deref(), seen.api_error.as_ref()),
             (Status::Idle, Some("stream disconnected before completion: Transport error"), Some(&api))
         );
-        // While a new turn is running, api_error is not surfaced.
-        let running = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - 500), ..th };
+        // A completed failed turn with an unanswered aside still preserves api_error for handoff.
+        let question = codealong_peer::api::Question { question: "Retry on another model?".into(), header: None, options: Vec::new(), multi_select: false, form: None };
+        let with_aside = ThreadInfo { asked_aside: Some(Aside { id: "call_1".into(), at: NOW - 1_500, questions: vec![question] }), ..th.clone() };
+        let aside_s = codex_session(&a, &with_aside, None, Some(42), Some(true), false, NOW, NOW, None).unwrap();
+        assert_eq!((aside_s.status, aside_s.api_error.as_ref()), (Status::Needs, Some(&api)));
+        // While a turn is still open (running or stale past 15m), api_error is not surfaced.
+        let running = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - 500), ..th.clone() };
         assert!(codex_session(&a, &running, None, Some(42), Some(true), false, NOW, NOW, None).unwrap().api_error.is_none());
+        let stale_open = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - CODEX_STALE_MS - 5_000), last_ts: NOW - CODEX_STALE_MS - 1, ..th };
+        let stale_s = codex_session(&a, &stale_open, None, Some(42), Some(true), false, NOW, NOW, None).unwrap();
+        assert_eq!((stale_s.status, stale_s.api_error), (Status::Idle, None));
     }
 }
