@@ -13,7 +13,6 @@ use anyhow::{anyhow, bail, Result};
 use clap::ValueEnum;
 use serde::Serialize;
 
-use crate::start::lane_for_path;
 use crate::util::{expand, now_ms, one_line, tilde};
 
 use super::*;
@@ -103,7 +102,7 @@ pub(super) struct ScheduleEditArgs {
 /// to `edit`, each given changes what it names and the rest stay as they are. A yes-or-no one is
 /// turned off with `=no` (`--quiet=no`), and a text one taken off with an empty value
 /// (`--only-if ""`).
-#[derive(Args, Debug, Default)]
+#[derive(Args, Debug, Default, Clone)]
 pub(super) struct ScheduleOptions {
     /// At these times (see `schedule times`): `weekdays 9:00`, `every 2h`, `cron 0 9 * * 1-5`.
     #[arg(long, conflicts_with_all = ["watch", "on", "when_fired"])]
@@ -586,7 +585,11 @@ fn saved_line(c: &mut Client, name: &str, paused: bool) -> Result<String> {
 /// A schedule with what `schedule add` or `schedule edit` said of it: each option given changes
 /// what it names, and the rest stay as `s` has them (a new schedule's, for add). `adding` says
 /// whether an omitted `--worktree` defaults to the current worktree (or home for `--to`/`--command`).
-fn with_options(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOptions, adding: bool) -> Result<crate::schedules::Schedule> {
+fn with_options(c: &mut Client, s: crate::schedules::Schedule, o: ScheduleOptions, adding: bool) -> Result<crate::schedules::Schedule> {
+    with_options_in(c, s, o, adding, || Ok(std::env::current_dir()?))
+}
+
+fn with_options_in(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOptions, adding: bool, cwd: impl FnOnce() -> Result<std::path::PathBuf>) -> Result<crate::schedules::Schedule> {
     use crate::schedules::{CatchUp, Event, Overlap, RunsOn, To, WatchMode, When};
     // When it runs: what it's said to run at or on takes the place of what it ran at or on, a
     // watch keeping how often it looks and an event its filters while it's still that event.
@@ -683,16 +686,16 @@ fn with_options(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOp
         if worktree.trim().is_empty() && s.run.to == To::Command {
             (s.run.folder, s.run.worktree) = (String::new(), false);
         } else {
-            let dir = dunce::canonicalize(expand(&worktree)).unwrap_or_else(|_| expand(&worktree));
-            s.run.folder = match lane_for_path(c.loaded_board()?, &dir) {
-                Some(lane) => lane.path.clone(),
+            let dir = if worktree == "." { cwd()? } else { expand(&worktree) };
+            s.run.folder = match resolve_worktree_path(c.loaded_board()?, &dir)? {
+                Some((_, path)) => path,
                 None => bail!("{} isn't in a worktree Codealong knows. Give one with --worktree, or --chat for no project.", tilde(&dir)),
             };
         }
     } else if adding {
-        let dir = dunce::canonicalize(expand(".")).unwrap_or_else(|_| expand("."));
-        s.run.folder = match lane_for_path(c.loaded_board()?, &dir) {
-            Some(lane) => lane.path.clone(),
+        let dir = cwd()?;
+        s.run.folder = match resolve_worktree_path(c.loaded_board()?, &dir)? {
+            Some((_, path)) => path,
             None if matches!(s.run.to, To::Session | To::Command) => String::new(),
             None => bail!("{} isn't in a worktree Codealong knows. Give one with --worktree, or --chat for no project.", tilde(&dir)),
         };
@@ -797,7 +800,15 @@ mod tests {
             Ok(Cmd::Schedule { cmd: ScheduleCmd::Edit(e) }) => e,
             other => panic!("{other:?}"),
         };
-        let board = Board { lanes: vec![lane("/work/atlas", vec![crate::fixtures::session("claude:claude:kestrel")]), lane("/work/northwind", vec![])], ..Board::default() };
+        let tmp = crate::store::test_dir("schedule-cli-worktree");
+        let northwind = tmp.join("northwind");
+        let northwind_src = northwind.join("src");
+        let nested = northwind.join(".claude/worktrees/fresh");
+        std::fs::create_dir_all(&northwind_src).unwrap();
+        std::fs::create_dir_all(nested.join(".git")).unwrap();
+        let nw_str = northwind.to_string_lossy().into_owned();
+        let nw_src_str = northwind_src.to_string_lossy().into_owned();
+        let board = Board { lanes: vec![lane("/work/atlas", vec![crate::fixtures::session("claude:claude:kestrel")]), lane(&nw_str, vec![])], ..Board::default() };
         let mut c = Client { app: None, verbose: false, cfg: None, board: Some(board), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
         let daily = Schedule {
             id: "s-1".into(),
@@ -829,7 +840,12 @@ mod tests {
         // Sent to its session from now on, then on to another worktree.
         let mine = with(&daily, &["--to", "me"]).unwrap();
         assert_eq!((mine.run.to, mine.run.session.as_str(), mine.run.folder.as_str()), (To::Session, "claude:claude:kestrel", "/work/atlas"));
-        assert_eq!(with(&daily, &["--worktree", "/work/northwind/src"]).unwrap().run.folder, "/work/northwind");
+        assert_eq!(with(&daily, &["--worktree", &nw_src_str]).unwrap().run.folder, nw_str);
+        // Mistyped child path and unlisted nested worktree fail rather than binding to the parent checkout.
+        let typo = northwind.join("typo").to_string_lossy().into_owned();
+        assert!(with(&daily, &["--worktree", &typo]).unwrap_err().to_string().contains("isn't there."));
+        let nested_str = nested.to_string_lossy().into_owned();
+        assert!(with(&daily, &["--worktree", &nested_str]).unwrap_err().to_string().contains("checkout the board doesn't list yet"));
         assert!(with(&daily, &["--to", "claude:claude:nobody"]).is_err());
         // A session's link sends to the session it names, and one that names none to nobody.
         assert_eq!(with(&daily, &["--to", "codealong://session/claude:claude:kestrel"]).unwrap().run.session, "claude:claude:kestrel");
@@ -870,7 +886,15 @@ mod tests {
         assert!(parse(&["add", "cleanup", "--at", "daily 9:00", "--command", "echo ok", "--quiet"]).is_err());
         // Omitting `--worktree` on `add --command` outside any known worktree defaults to home.
         let Ok(Cmd::Schedule { cmd: ScheduleCmd::Add(added_cmd) }) = parse(&["add", "cleanup", "--at", "daily 9:00", "--command", "echo ok"]) else { panic!() };
-        let added = with_options(&mut c, Schedule { name: added_cmd.name, ..Schedule::default() }, added_cmd.options, true).unwrap();
+        let added = with_options_in(&mut c, Schedule { name: added_cmd.name.clone(), ..Schedule::default() }, added_cmd.options.clone(), true, || Ok(tmp.join("elsewhere"))).unwrap();
         assert_eq!((added.run.to, added.run.folder.as_str()), (To::Command, ""));
+        // Inferred cwd inside an unlisted nested worktree fails rather than binding to the parent checkout.
+        let err = with_options_in(&mut c, Schedule { name: added_cmd.name.clone(), ..Schedule::default() }, added_cmd.options.clone(), true, || Ok(nested.clone())).unwrap_err();
+        assert!(err.to_string().contains("checkout the board doesn't list yet"), "{err}");
+        // Still-loading board refuses to save home permanently when adding a `--command` or `--to` schedule.
+        let mut loading_c = Client { app: None, verbose: false, cfg: None, board: Some(Board { loading: true, ..Board::default() }), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((Some("claude:claude:kestrel".into()), Some("environment"))), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
+        let err = with_options_in(&mut loading_c, Schedule { name: added_cmd.name, ..Schedule::default() }, added_cmd.options, true, || Ok(northwind.clone())).unwrap_err();
+        assert!(err.to_string().contains("still reading its worktrees"), "{err}");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

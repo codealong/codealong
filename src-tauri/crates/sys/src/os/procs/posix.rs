@@ -209,20 +209,29 @@ fn wait_writable(pipe: &impl AsRawFd, wait: Duration) {
 }
 
 /// Starts `cmd` in a process group of its own (`POSIX_SPAWN_SETPGROUP`, no fork), so a timeout
-/// kills the whole tree (`kill_group`), not just its shell.
+/// kills the whole tree (`Group::kill`), not just its shell.
 pub fn own_group(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
 }
 
-/// Kills a child started with `own_group` and every process in its group.
-pub fn kill_group(child: &mut Child) {
-    let pid = child.id() as libc::pid_t;
-    if pid > 0 {
-        // SAFETY: `pid` is the leader of the child's own process group (`own_group`).
-        unsafe { libc::killpg(pid, libc::SIGKILL) };
+/// Tracks a child started with `own_group` so a timeout kills every process in its group.
+pub struct Group;
+
+impl Group {
+    pub fn attach(_child: &Child) -> Self {
+        Group
     }
-    let _ = child.kill();
+
+    /// Kills `child` and every process in its process group.
+    pub fn kill(&mut self, child: &mut Child) {
+        let pid = child.id() as libc::pid_t;
+        if pid > 0 {
+            // SAFETY: `pid` is the leader of the child's own process group (`own_group`).
+            unsafe { libc::killpg(pid, libc::SIGKILL) };
+        }
+        let _ = child.kill();
+    }
 }
 
 /// A child's stdin, stdout and stderr, driven from one thread without blocking: its input written
@@ -298,7 +307,7 @@ impl Pipes {
     }
 
     /// What it wrote to stdout and stderr.
-    pub fn output(self) -> (Vec<u8>, Vec<u8>) {
+    pub(crate) fn output(self) -> (super::Buffer, super::Buffer) {
         (self.out.got, self.err.got)
     }
 }
@@ -306,9 +315,7 @@ impl Pipes {
 /// One of a child's output pipes, read without blocking until it ends.
 struct Drain<R> {
     pipe: Option<R>,
-    got: Vec<u8>,
-    limit: Option<usize>,
-    tail: bool,
+    got: super::Buffer,
 }
 
 impl<R: Read + AsRawFd> Drain<R> {
@@ -316,7 +323,7 @@ impl<R: Read + AsRawFd> Drain<R> {
         if let Some(p) = &pipe {
             nonblocking(p);
         }
-        Drain { pipe, got: Vec::new(), limit, tail }
+        Drain { pipe, got: super::Buffer::new(limit, tail) }
     }
 
     fn open(&self) -> bool {
@@ -338,7 +345,7 @@ impl<R: Read + AsRawFd> Drain<R> {
                     self.pipe = None;
                     return;
                 }
-                Ok(n) => super::push_capped(&mut self.got, &buf[..n], self.limit, self.tail),
+                Ok(n) => self.got.push(&buf[..n]),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => return,
                 Err(_) => {

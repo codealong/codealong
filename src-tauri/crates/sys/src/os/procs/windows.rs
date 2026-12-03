@@ -533,8 +533,6 @@ pub fn try_reap(pid: u32) -> bool {
 /// it (`CancelIoEx`, as `Pipes` does). Windows doesn't say how much of a cancelled write went, so
 /// it's taken for part of it.
 pub fn write_within(pipe: &mut (impl std::io::Write + std::os::windows::io::AsRawHandle), bytes: &[u8], tick: Duration, give_up: &(dyn Fn() -> bool + Sync)) -> std::io::Result<super::Wrote> {
-    use std::io::Write;
-    use std::os::windows::io::AsRawHandle;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{channel, RecvTimeoutError};
     use windows_sys::Win32::System::IO::CancelIoEx;
@@ -564,20 +562,50 @@ pub fn write_within(pipe: &mut (impl std::io::Write + std::os::windows::io::AsRa
     }
 }
 
-/// A child's stdin, stdout and stderr, driven without the caller's thread waiting on them: a
-/// thread of its own writes its input and one reads each output, handing what it reads over a
-/// channel, since Windows' anonymous pipes can't be read or written without waiting. A process
-/// On Windows `kill_group` walks `tree(child.id())` instead of creating a POSIX process group.
+/// On Windows a grouped child is assigned to a Job Object once spawned (`Group::attach`) rather
+/// than configured pre-spawn.
 pub fn own_group(_cmd: &mut std::process::Command) {}
 
-/// Kills `child` and every descendant process still running under it.
-pub fn kill_group(child: &mut std::process::Child) {
-    if let Some(t) = tree(child.id()) {
-        for &pid in t.pids.iter().rev() {
-            signal(pid, super::Signal::Kill);
+/// Holds a Windows Job Object assigned to a child process so a timeout terminates every
+/// descendant—including orphaned Git Bash background jobs whose intermediate parent exited—
+/// instead of relying on a cached, capped process snapshot.
+pub struct Group {
+    job: Option<std::os::windows::io::OwnedHandle>,
+}
+
+impl Group {
+    /// Creates an anonymous Job Object and assigns `child` to it; every descendant inherits it.
+    pub fn attach(child: &std::process::Child) -> Self {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        // SAFETY: null security attributes and null name create an unnamed job object owned by
+        // this process; null return means creation failed.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return Group { job: None };
         }
+        // SAFETY: `raw` is a non-null, newly created kernel handle we own exclusively.
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        // SAFETY: both `job` and `child`'s process handle are valid open handles.
+        let assigned = unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) != 0 };
+        Group { job: assigned.then_some(job) }
     }
-    let _ = child.kill();
+
+    /// Terminates every process in the job object, falling back to `tree` + `child.kill()` if
+    /// job assignment failed.
+    pub fn kill(&mut self, child: &mut std::process::Child) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        if let Some(job) = self.job.as_ref() {
+            // SAFETY: `job` is a valid job object handle owned by `self`.
+            unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+        } else if let Some(t) = tree(child.id()) {
+            for &pid in t.pids.iter().rev() {
+                let _ = signal(pid, super::Signal::Kill);
+            }
+        }
+        let _ = child.kill();
+    }
 }
 
 /// A child's stdin, stdout and stderr, read and written on threads of their own so one drive loop
@@ -586,9 +614,8 @@ pub fn kill_group(child: &mut std::process::Child) {
 /// command is done with (`Drop`).
 pub struct Pipes {
     got: std::sync::mpsc::Receiver<(bool, Option<Vec<u8>>)>,
-    out: (Vec<u8>, bool),
-    err: (Vec<u8>, bool),
-    limit: Option<usize>,
+    out: (super::Buffer, bool),
+    err: (super::Buffer, bool),
     workers: Option<Workers>,
 }
 
@@ -669,7 +696,7 @@ impl Pipes {
         };
         let out = child.stdout.take().map(|p| threads.push(reader(Box::new(p), false, tx.clone()))).is_some();
         let err = child.stderr.take().map(|p| threads.push(reader(Box::new(p), true, tx))).is_some();
-        Pipes { got, out: (Vec::new(), out), err: (Vec::new(), err), limit, workers: Some(Workers { threads, reads, input: held, stop }) }
+        Pipes { got, out: (super::Buffer::new(limit, false), out), err: (super::Buffer::new(limit, true), err), workers: Some(Workers { threads, reads, input: held, stop }) }
     }
 
     /// The input goes on its thread.
@@ -681,7 +708,7 @@ impl Pipes {
     fn take(&mut self, (is_err, chunk): (bool, Option<Vec<u8>>)) {
         let (got, open) = if is_err { &mut self.err } else { &mut self.out };
         match chunk {
-            Some(c) => super::push_capped(got, &c, self.limit, is_err),
+            Some(c) => got.push(&c),
             None => *open = false,
         }
     }
@@ -708,8 +735,8 @@ impl Pipes {
     }
 
     /// What it wrote to stdout and stderr.
-    pub fn output(mut self) -> (Vec<u8>, Vec<u8>) {
-        (std::mem::take(&mut self.out.0), std::mem::take(&mut self.err.0))
+    pub(crate) fn output(mut self) -> (super::Buffer, super::Buffer) {
+        (std::mem::replace(&mut self.out.0, super::Buffer::new(None, false)), std::mem::replace(&mut self.err.0, super::Buffer::new(None, true)))
     }
 }
 

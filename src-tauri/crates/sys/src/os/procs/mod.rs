@@ -112,23 +112,97 @@ pub(crate) struct Listed {
     pub tpgid: i32,
 }
 
-/// Appends `chunk` into `got`, bounding `got.len()` to `limit` when set: for stdout (`tail =
-/// false`) the first `limit` bytes are kept and the rest discarded; for stderr (`tail = true`) the
-/// last `limit` bytes are kept so a failing command's final error line survives noisy progress.
-pub(crate) fn push_capped(got: &mut Vec<u8>, chunk: &[u8], limit: Option<usize>, tail: bool) {
-    let Some(max) = limit else {
-        got.extend_from_slice(chunk);
-        return;
-    };
+/// Maximum bytes kept for stdout's rolling tail once a bounded command overflows its head cap,
+/// so a stdout-only failure still keeps its final diagnostic line without unbounded memory.
+const OUT_TAIL_MAX: usize = 8 * 1024;
+
+/// Bounded byte accumulator for a child's stdout or stderr pipe.
+///
+/// When `limit` is `Some(max)`:
+/// - `tail = false` (stdout): keeps the first `max` bytes, plus a rolling suffix of up to
+///   `max.min(OUT_TAIL_MAX)` bytes once stdout overflows `max` so a failing command that logs only
+///   to stdout still preserves its final diagnostic line.
+/// - `tail = true` (stderr): keeps the last `max` bytes.
+///
+/// Records whether bytes were dropped at the cap so decoding trims any multibyte UTF-8 character
+/// split at the boundary instead of introducing `\u{FFFD}`.
+pub(crate) struct Buffer {
+    bytes: Vec<u8>,
+    overflow_tail: Vec<u8>,
+    limit: Option<usize>,
+    tail: bool,
+    truncated: bool,
+}
+
+impl Buffer {
+    pub(crate) fn new(limit: Option<usize>, tail: bool) -> Self {
+        Buffer { bytes: Vec::new(), overflow_tail: Vec::new(), limit, tail, truncated: false }
+    }
+
+    pub(crate) fn push(&mut self, chunk: &[u8]) {
+        let Some(max) = self.limit else {
+            self.bytes.extend_from_slice(chunk);
+            return;
+        };
+        if max == 0 {
+            if !chunk.is_empty() {
+                self.truncated = true;
+            }
+            return;
+        }
+        if !self.tail {
+            let room = max.saturating_sub(self.bytes.len());
+            if chunk.len() <= room {
+                self.bytes.extend_from_slice(chunk);
+            } else {
+                if room > 0 {
+                    self.bytes.extend_from_slice(&chunk[..room]);
+                }
+                let overflow = &chunk[room..];
+                let tail_cap = max.min(OUT_TAIL_MAX);
+                if !self.truncated {
+                    self.truncated = true;
+                    // Seed the rolling tail from the end of `bytes` so a final line straddling
+                    // the head cap isn't cut in half.
+                    let start = self.bytes.len().saturating_sub(tail_cap);
+                    self.overflow_tail.extend_from_slice(&self.bytes[start..]);
+                }
+                push_tail(&mut self.overflow_tail, overflow, tail_cap);
+            }
+        } else {
+            if self.bytes.len().saturating_add(chunk.len()) > max {
+                self.truncated = true;
+            }
+            push_tail(&mut self.bytes, chunk, max);
+        }
+    }
+
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    /// Decodes a head-capped stdout buffer (and its rolling overflow tail, when stdout exceeded
+    /// the cap), trimming any incomplete UTF-8 sequence split at the truncation edge.
+    pub(crate) fn into_head_and_tail_strings(self) -> (String, Option<String>) {
+        let head = if self.truncated { trim_utf8_suffix(&self.bytes) } else { &self.bytes };
+        let out = String::from_utf8_lossy(head).into_owned();
+        let tail = (self.truncated && !self.overflow_tail.is_empty()).then(|| String::from_utf8_lossy(trim_utf8_prefix(&self.overflow_tail)).into_owned());
+        (out, tail)
+    }
+
+    /// Decodes a tail-capped stderr buffer, trimming any orphaned UTF-8 continuation bytes left at
+    /// the start when prefix bytes were dropped.
+    pub(crate) fn into_tail_string(self) -> String {
+        let slice = if self.truncated { trim_utf8_prefix(&self.bytes) } else { &self.bytes };
+        String::from_utf8_lossy(slice).into_owned()
+    }
+}
+
+fn push_tail(got: &mut Vec<u8>, chunk: &[u8], max: usize) {
     if max == 0 {
         return;
     }
-    if !tail {
-        let room = max.saturating_sub(got.len());
-        if room > 0 {
-            got.extend_from_slice(&chunk[..chunk.len().min(room)]);
-        }
-    } else if chunk.len() >= max {
+    if chunk.len() >= max {
         got.clear();
         got.extend_from_slice(&chunk[chunk.len() - max..]);
     } else {
@@ -138,6 +212,44 @@ pub(crate) fn push_capped(got: &mut Vec<u8>, chunk: &[u8], limit: Option<usize>,
         }
         got.extend_from_slice(chunk);
     }
+}
+
+/// Drops an incomplete trailing UTF-8 multibyte sequence caused by cutting a stream at a byte cap.
+pub(crate) fn trim_utf8_suffix(bytes: &[u8]) -> &[u8] {
+    let mut cont = 0usize;
+    while cont < 3 && cont < bytes.len() && (bytes[bytes.len() - 1 - cont] & 0xC0) == 0x80 {
+        cont += 1;
+    }
+    if cont == bytes.len() {
+        return bytes;
+    }
+    let lead_idx = bytes.len() - 1 - cont;
+    let lead = bytes[lead_idx];
+    let expected = if lead < 0x80 {
+        1
+    } else if (lead & 0xE0) == 0xC0 {
+        2
+    } else if (lead & 0xF0) == 0xE0 {
+        3
+    } else if (lead & 0xF8) == 0xF0 {
+        4
+    } else {
+        return bytes;
+    };
+    if cont + 1 < expected {
+        &bytes[..lead_idx]
+    } else {
+        bytes
+    }
+}
+
+/// Drops orphaned leading UTF-8 continuation bytes caused by keeping only the tail of a byte stream.
+pub(crate) fn trim_utf8_prefix(bytes: &[u8]) -> &[u8] {
+    let mut drop = 0usize;
+    while drop < 3 && drop < bytes.len() && (bytes[drop] & 0xC0) == 0x80 {
+        drop += 1;
+    }
+    &bytes[drop..]
 }
 
 /// A TCP port one of your processes listens on.

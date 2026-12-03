@@ -617,21 +617,21 @@ fn output_with_path(program: &str, args: &[&str], cwd: Option<&Path>, timeout: D
     drive(cmd, program, None, timeout, background)
 }
 
+/// What a bounded command printed (`run_in_bounded`): stdout's prefix (`out`), a rolling stdout
+/// suffix (`out_tail`) when stdout exceeded the byte cap so a stdout-only failure still keeps its
+/// final diagnostic line, and stderr's suffix (`err`).
+#[derive(Debug)]
+pub struct BoundedOutput {
+    pub ok: bool,
+    pub out: String,
+    pub out_tail: Option<String>,
+    pub err: String,
+}
+
 /// Runs a program in `cwd` with `env` added and `input` on stdin, as a repo's hook is run, and
 /// returns what it printed whether or not it succeeded. Fails only when it can't start or
 /// `timeout` passes.
 pub fn run_in(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)], input: &str, timeout: Duration) -> Result<Output> {
-    run_in_with(program, args, cwd, env, input, timeout, None, false)
-}
-
-/// `run_in`, bounding stdout (head) and stderr (tail) to `max_bytes` each while draining, and
-/// starting the child in its own process group so a timeout terminates descendants too.
-pub fn run_in_bounded(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)], input: &str, timeout: Duration, max_bytes: usize) -> Result<Output> {
-    run_in_with(program, args, cwd, env, input, timeout, Some(max_bytes), true)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_in_with(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)], input: &str, timeout: Duration, limit: Option<usize>, group: bool) -> Result<Output> {
     #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, Some(input), timeout) {
         return answer.map(|out| Output { ok: true, out, err: String::new() });
@@ -641,11 +641,27 @@ fn run_in_with(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)
     for (name, value) in env {
         cmd.env(name, value);
     }
-    if group {
-        crate::os::procs::own_group(&mut cmd);
+    drive(cmd, program, Some(input.as_bytes()), timeout, false)
+}
+
+/// `run_in`, bounding stdout (head, plus a small rolling tail on overflow) and stderr (tail) to
+/// `max_bytes` each while draining, and starting the child in its own process group (or Windows
+/// Job Object) so a timeout terminates descendants too.
+pub fn run_in_bounded(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)], input: &str, timeout: Duration, max_bytes: usize) -> Result<BoundedOutput> {
+    #[cfg(any(test, feature = "in-tests"))]
+    if let Some(answer) = stand_in::run(program, args, Some(input), timeout) {
+        return answer.map(|out| BoundedOutput { ok: true, out, out_tail: None, err: String::new() });
     }
-    let raw = drive_raw_with(cmd, program, Some(input.as_bytes()), timeout, false, limit, group)?;
-    Ok(Output { ok: raw.ok, out: String::from_utf8_lossy(&raw.out).into_owned(), err: String::from_utf8_lossy(&raw.err).into_owned() })
+    let mut cmd = command(program, user_path(), Some(cwd)).map_err(|e| not_started(program, e))?;
+    cmd.args(args);
+    for (name, value) in env {
+        cmd.env(name, value);
+    }
+    crate::os::procs::own_group(&mut cmd);
+    let raw = drive_raw_with(cmd, program, Some(input.as_bytes()), timeout, false, Some(max_bytes), true)?;
+    let (out, out_tail) = raw.out.into_head_and_tail_strings();
+    let err = raw.err.into_tail_string();
+    Ok(BoundedOutput { ok: raw.ok, out, out_tail, err })
 }
 
 /// Runs a program with input on stdin (used for AppleScript).
@@ -678,14 +694,14 @@ const LINGER: Duration = Duration::from_millis(100);
 /// priority (nice 10), so under load it yields to the agents and to the windows.
 fn drive(cmd: Command, program: &str, input: Option<&[u8]>, timeout: Duration, background: bool) -> Result<Output> {
     let raw = drive_raw(cmd, program, input, timeout, background)?;
-    Ok(Output { ok: raw.ok, out: String::from_utf8_lossy(&raw.out).into_owned(), err: String::from_utf8_lossy(&raw.err).into_owned() })
+    Ok(Output { ok: raw.ok, out: String::from_utf8_lossy(&raw.out.into_bytes()).into_owned(), err: String::from_utf8_lossy(&raw.err.into_bytes()).into_owned() })
 }
 
 /// What a program wrote, as it wrote it.
 struct Raw {
     ok: bool,
-    out: Vec<u8>,
-    err: Vec<u8>,
+    out: crate::os::procs::Buffer,
+    err: crate::os::procs::Buffer,
 }
 
 /// Runs a program with the user's PATH and returns its stdout as the bytes it wrote, for what
@@ -699,9 +715,9 @@ pub fn run_bytes(program: &str, args: &[&str], timeout: Duration) -> Result<Vec<
     cmd.args(args);
     let raw = drive_raw(cmd, program, None, timeout, false)?;
     if raw.ok {
-        Ok(raw.out)
+        Ok(raw.out.into_bytes())
     } else {
-        Err(anyhow!("{} {}", program, String::from_utf8_lossy(&raw.err).trim()))
+        Err(anyhow!("{} {}", program, String::from_utf8_lossy(&raw.err.into_bytes()).trim()))
     }
 }
 
@@ -718,6 +734,7 @@ fn drive_raw_with(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout
     let deadline = Instant::now() + timeout;
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| not_started(program, e))?;
+    let mut group_handle = group.then(|| crate::os::procs::Group::attach(&child));
     if background {
         // Lowered once it's started: lowering it in the child, before its program runs, takes a
         // fork (`command`). The moment between goes to loading the program.
@@ -744,8 +761,8 @@ fn drive_raw_with(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout
                 }
             }
             None if now >= deadline => {
-                if group {
-                    crate::os::procs::kill_group(&mut child);
+                if let Some(g) = group_handle.as_mut() {
+                    g.kill(&mut child);
                 } else {
                     let _ = child.kill();
                 }
@@ -1279,8 +1296,46 @@ mod tests {
         assert!(out.ok);
         assert_eq!(out.out.len(), 1024);
         assert!(out.out.starts_with("HEAD"), "{}", &out.out[..20.min(out.out.len())]);
+        assert!(out.out_tail.as_deref().is_some_and(|t| t.ends_with("TAIL")), "{:?}", out.out_tail);
         assert!(out.err.len() <= 1024);
         assert!(out.err.ends_with("FINAL_ERR\n"), "{}", out.err);
+    }
+
+    #[test]
+    fn bounded_buffer_trims_split_utf8_and_preserves_stdout_tail_across_boundary() {
+        // 4-byte emoji straddling stdout head cap (bytes 3..7 with cap 5 -> must trim to "abc").
+        let mut head = crate::os::procs::Buffer::new(Some(5), false);
+        head.push("abc😀tail".as_bytes());
+        let (out, tail) = head.into_head_and_tail_strings();
+        assert_eq!(out, "abc");
+        assert!(!out.contains('\u{FFFD}'));
+        assert!(tail.as_deref().is_some_and(|t| t.ends_with("tail") && !t.contains('\u{FFFD}')), "{tail:?}");
+
+        // 3-byte em-dash straddling head cap (bytes 1..4 with cap 3 -> trims to "a").
+        let mut dash = crate::os::procs::Buffer::new(Some(3), false);
+        dash.push("a—b".as_bytes());
+        let (out, _) = dash.into_head_and_tail_strings();
+        assert_eq!(out, "a");
+
+        // Exact multibyte character at the cap followed by more output stays intact.
+        let mut exact = crate::os::procs::Buffer::new(Some(7), false);
+        exact.push("abc😀more".as_bytes());
+        let (out, _) = exact.into_head_and_tail_strings();
+        assert_eq!(out, "abc😀");
+
+        // Multibyte character straddling stderr tail cap drops leading continuation bytes cleanly.
+        let mut err = crate::os::procs::Buffer::new(Some(5), true);
+        err.push("😀xyz".as_bytes());
+        let err_s = err.into_tail_string();
+        assert_eq!(err_s, "xyz");
+        assert!(!err_s.contains('\u{FFFD}'));
+
+        // A final stdout line that starts before `max` and finishes after `max` stays whole in `out_tail`.
+        let mut crossed = crate::os::procs::Buffer::new(Some(20), false);
+        crossed.push(b"0123456789012345FINA");
+        crossed.push(b"L_DIAG\n");
+        let (_, tail) = crossed.into_head_and_tail_strings();
+        assert!(tail.as_deref().is_some_and(|t| t.ends_with("FINAL_DIAG\n")), "{tail:?}");
     }
 
     #[test]
