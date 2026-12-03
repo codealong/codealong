@@ -208,6 +208,23 @@ fn wait_writable(pipe: &impl AsRawFd, wait: Duration) {
     }
 }
 
+/// Starts `cmd` in a process group of its own (`POSIX_SPAWN_SETPGROUP`, no fork), so a timeout
+/// kills the whole tree (`kill_group`), not just its shell.
+pub fn own_group(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+}
+
+/// Kills a child started with `own_group` and every process in its group.
+pub fn kill_group(child: &mut Child) {
+    let pid = child.id() as libc::pid_t;
+    if pid > 0 {
+        // SAFETY: `pid` is the leader of the child's own process group (`own_group`).
+        unsafe { libc::killpg(pid, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+}
+
 /// A child's stdin, stdout and stderr, driven from one thread without blocking: its input written
 /// as it takes it, and what it writes read as it comes.
 pub struct Pipes {
@@ -220,8 +237,14 @@ pub struct Pipes {
 impl Pipes {
     /// Takes the child's pipes, with `input` to write to it.
     pub fn new(child: &mut Child, input: &[u8]) -> Pipes {
+        Self::new_capped(child, input, None)
+    }
+
+    /// `new`, bounding stdout (head) and stderr (tail) to at most `limit` bytes each while
+    /// continuing to drain both pipes so the child never blocks on a full pipe.
+    pub fn new_capped(child: &mut Child, input: &[u8], limit: Option<usize>) -> Pipes {
         let stdin = child.stdin.take().inspect(nonblocking);
-        Pipes { stdin, pending: input.to_vec(), out: Drain::new(child.stdout.take()), err: Drain::new(child.stderr.take()) }
+        Pipes { stdin, pending: input.to_vec(), out: Drain::new(child.stdout.take(), limit, false), err: Drain::new(child.stderr.take(), limit, true) }
     }
 
     /// Writes what the child takes of its input now. Once it's all written, or the child closes
@@ -284,14 +307,16 @@ impl Pipes {
 struct Drain<R> {
     pipe: Option<R>,
     got: Vec<u8>,
+    limit: Option<usize>,
+    tail: bool,
 }
 
 impl<R: Read + AsRawFd> Drain<R> {
-    fn new(pipe: Option<R>) -> Self {
+    fn new(pipe: Option<R>, limit: Option<usize>, tail: bool) -> Self {
         if let Some(p) = &pipe {
             nonblocking(p);
         }
-        Drain { pipe, got: Vec::new() }
+        Drain { pipe, got: Vec::new(), limit, tail }
     }
 
     fn open(&self) -> bool {
@@ -313,7 +338,7 @@ impl<R: Read + AsRawFd> Drain<R> {
                     self.pipe = None;
                     return;
                 }
-                Ok(n) => self.got.extend_from_slice(&buf[..n]),
+                Ok(n) => super::push_capped(&mut self.got, &buf[..n], self.limit, self.tail),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == ErrorKind::WouldBlock => return,
                 Err(_) => {

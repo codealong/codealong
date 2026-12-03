@@ -112,6 +112,34 @@ pub(crate) struct Listed {
     pub tpgid: i32,
 }
 
+/// Appends `chunk` into `got`, bounding `got.len()` to `limit` when set: for stdout (`tail =
+/// false`) the first `limit` bytes are kept and the rest discarded; for stderr (`tail = true`) the
+/// last `limit` bytes are kept so a failing command's final error line survives noisy progress.
+pub(crate) fn push_capped(got: &mut Vec<u8>, chunk: &[u8], limit: Option<usize>, tail: bool) {
+    let Some(max) = limit else {
+        got.extend_from_slice(chunk);
+        return;
+    };
+    if max == 0 {
+        return;
+    }
+    if !tail {
+        let room = max.saturating_sub(got.len());
+        if room > 0 {
+            got.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        }
+    } else if chunk.len() >= max {
+        got.clear();
+        got.extend_from_slice(&chunk[chunk.len() - max..]);
+    } else {
+        let drop_n = (got.len() + chunk.len()).saturating_sub(max);
+        if drop_n > 0 {
+            got.drain(..drop_n);
+        }
+        got.extend_from_slice(chunk);
+    }
+}
+
 /// A TCP port one of your processes listens on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listener {

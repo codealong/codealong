@@ -589,6 +589,7 @@ pub fn run_background(program: &str, args: &[&str], cwd: Option<&Path>, timeout:
 }
 
 /// What a program printed, whether or not it succeeded.
+#[derive(Debug)]
 pub struct Output {
     pub ok: bool,
     pub out: String,
@@ -620,6 +621,17 @@ fn output_with_path(program: &str, args: &[&str], cwd: Option<&Path>, timeout: D
 /// returns what it printed whether or not it succeeded. Fails only when it can't start or
 /// `timeout` passes.
 pub fn run_in(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)], input: &str, timeout: Duration) -> Result<Output> {
+    run_in_with(program, args, cwd, env, input, timeout, None, false)
+}
+
+/// `run_in`, bounding stdout (head) and stderr (tail) to `max_bytes` each while draining, and
+/// starting the child in its own process group so a timeout terminates descendants too.
+pub fn run_in_bounded(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)], input: &str, timeout: Duration, max_bytes: usize) -> Result<Output> {
+    run_in_with(program, args, cwd, env, input, timeout, Some(max_bytes), true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_in_with(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)], input: &str, timeout: Duration, limit: Option<usize>, group: bool) -> Result<Output> {
     #[cfg(any(test, feature = "in-tests"))]
     if let Some(answer) = stand_in::run(program, args, Some(input), timeout) {
         return answer.map(|out| Output { ok: true, out, err: String::new() });
@@ -629,7 +641,11 @@ pub fn run_in(program: &str, args: &[&str], cwd: &Path, env: &[(String, String)]
     for (name, value) in env {
         cmd.env(name, value);
     }
-    drive(cmd, program, Some(input.as_bytes()), timeout, false)
+    if group {
+        crate::os::procs::own_group(&mut cmd);
+    }
+    let raw = drive_raw_with(cmd, program, Some(input.as_bytes()), timeout, false, limit, group)?;
+    Ok(Output { ok: raw.ok, out: String::from_utf8_lossy(&raw.out).into_owned(), err: String::from_utf8_lossy(&raw.err).into_owned() })
 }
 
 /// Runs a program with input on stdin (used for AppleScript).
@@ -694,7 +710,11 @@ fn not_started(program: &str, e: std::io::Error) -> anyhow::Error {
     anyhow!("couldn't start {program}: {e}")
 }
 
-fn drive_raw(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout: Duration, background: bool) -> Result<Raw> {
+fn drive_raw(cmd: Command, program: &str, input: Option<&[u8]>, timeout: Duration, background: bool) -> Result<Raw> {
+    drive_raw_with(cmd, program, input, timeout, background, None, false)
+}
+
+fn drive_raw_with(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout: Duration, background: bool, limit: Option<usize>, group: bool) -> Result<Raw> {
     let deadline = Instant::now() + timeout;
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| not_started(program, e))?;
@@ -703,7 +723,7 @@ fn drive_raw(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout: Dur
         // fork (`command`). The moment between goes to loading the program.
         crate::os::procs::lower_priority(child.id());
     }
-    let mut pipes = crate::os::procs::Pipes::new(&mut child, input.unwrap_or_default());
+    let mut pipes = crate::os::procs::Pipes::new_capped(&mut child, input.unwrap_or_default(), limit);
     let mut exited: Option<(std::process::ExitStatus, Instant)> = None;
     loop {
         pipes.write();
@@ -724,7 +744,11 @@ fn drive_raw(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout: Dur
                 }
             }
             None if now >= deadline => {
-                let _ = child.kill();
+                if group {
+                    crate::os::procs::kill_group(&mut child);
+                } else {
+                    let _ = child.kill();
+                }
                 // A process stuck in the kernel dies only once the kernel lets it go, minutes later
                 // on a Mac that has stalled: it's reaped out of the way, so the timeout holds.
                 std::thread::spawn(move || child.wait());
@@ -1241,5 +1265,41 @@ mod tests {
                 (11102, "/bin/zsh -c eval 'echo hi'".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn bounded_run_caps_stdout_head_and_stderr_tail_while_draining() {
+        let tmp = std::env::temp_dir();
+        let sh = crate::procs::posix_tool("sh");
+        // Emit 100 KB on both stdout and stderr with a 1 KB cap: child exits cleanly without
+        // blocking, stdout keeps the head, and stderr keeps the final error line.
+        let script = "printf 'HEAD'; head -c 100000 /dev/zero | tr '\\0' a; printf 'TAIL'; \
+                      head -c 100000 /dev/zero | tr '\\0' b >&2; printf '\\nFINAL_ERR\\n' >&2";
+        let out = run_in_bounded(&sh, &["-c", script], &tmp, &[], "", Duration::from_secs(15), 1024).unwrap();
+        assert!(out.ok);
+        assert_eq!(out.out.len(), 1024);
+        assert!(out.out.starts_with("HEAD"), "{}", &out.out[..20.min(out.out.len())]);
+        assert!(out.err.len() <= 1024);
+        assert!(out.err.ends_with("FINAL_ERR\n"), "{}", out.err);
+    }
+
+    #[test]
+    fn bounded_run_kills_descendants_on_timeout() {
+        let dir = std::env::temp_dir().join(format!("codealong-group-kill-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let pidfile = dir.join("child.pid");
+        let sh = crate::procs::posix_tool("sh");
+        let script = format!("sleep 30 & echo {} > '{}'; wait", LAST_PID, pidfile.display());
+        let err = run_in_bounded(&sh, &["-c", &script], &dir, &[], "", Duration::from_millis(1500), 4096).unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+        let pid: u32 = std::fs::read_to_string(&pidfile).ok().and_then(|s| s.trim().parse().ok()).expect("child pid recorded");
+        // Give the kernel a brief moment to reap the killed descendant.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while crate::os::procs::alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let still_alive = crate::os::procs::alive(pid);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!still_alive, "descendant process {pid} survived timeout");
     }
 }

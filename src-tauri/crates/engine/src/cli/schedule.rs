@@ -338,18 +338,15 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
             return Ok(());
         }
         ScheduleCmd::Add(a) => {
-            let mut o = a.options;
+            let o = a.options;
             if o.at.is_none() && o.watch.is_none() && o.on.is_none() && !o.when_fired {
                 bail!("Say when it runs: --at <time>, --watch <command>, --on <event> or --when-fired.");
             }
-            if !o.chat && o.worktree.is_none() {
-                o.worktree = Some(".".into());
-            }
-            Op::Save { schedule: with_options(c, schedules::Schedule { name: a.name, ..schedules::Schedule::default() }, o)? }
+            Op::Save { schedule: with_options(c, schedules::Schedule { name: a.name, ..schedules::Schedule::default() }, o, true)? }
         }
         ScheduleCmd::Edit(e) => {
             let was = schedules::load()?.find(&e.schedule).cloned().ok_or_else(|| anyhow!("There's no schedule named {}. `codealong schedule list` lists them.", e.schedule.trim()))?;
-            let mut s = with_options(c, was.clone(), e.options)?;
+            let mut s = with_options(c, was.clone(), e.options, false)?;
             if let Some(name) = e.name {
                 s.name = name;
             }
@@ -571,8 +568,9 @@ fn saved_line(c: &mut Client, name: &str, paused: bool) -> Result<String> {
 }
 
 /// A schedule with what `schedule add` or `schedule edit` said of it: each option given changes
-/// what it names, and the rest stay as `s` has them (a new schedule's, for add).
-fn with_options(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOptions) -> Result<crate::schedules::Schedule> {
+/// what it names, and the rest stay as `s` has them (a new schedule's, for add). `adding` says
+/// whether an omitted `--worktree` defaults to the current worktree (or home for `--to`/`--command`).
+fn with_options(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOptions, adding: bool) -> Result<crate::schedules::Schedule> {
     use crate::schedules::{CatchUp, Event, Overlap, RunsOn, To, WatchMode, When};
     // When it runs: what it's said to run at or on takes the place of what it ran at or on, a
     // watch keeping how often it looks and an event its filters while it's still that event.
@@ -670,12 +668,18 @@ fn with_options(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOp
             (s.run.folder, s.run.worktree) = (String::new(), false);
         } else {
             let dir = dunce::canonicalize(expand(&worktree)).unwrap_or_else(|_| expand(&worktree));
-            s.run.folder = match lane_for_path(c.board()?, &dir) {
+            s.run.folder = match lane_for_path(c.loaded_board()?, &dir) {
                 Some(lane) => lane.path.clone(),
-                None if s.run.to == To::Session || (s.run.to == To::Command && worktree == ".") => String::new(),
                 None => bail!("{} isn't in a worktree Codealong knows. Give one with --worktree, or --chat for no project.", tilde(&dir)),
             };
         }
+    } else if adding {
+        let dir = dunce::canonicalize(expand(".")).unwrap_or_else(|_| expand("."));
+        s.run.folder = match lane_for_path(c.loaded_board()?, &dir) {
+            Some(lane) => lane.path.clone(),
+            None if matches!(s.run.to, To::Session | To::Command) => String::new(),
+            None => bail!("{} isn't in a worktree Codealong knows. Give one with --worktree, or --chat for no project.", tilde(&dir)),
+        };
     } else if matches!(was_to, To::Session | To::Command) && matches!(s.run.to, To::New | To::Thread) && s.run.folder.is_empty() {
         // One that ran outside any worktree would start chats from now on.
         bail!("Say where its sessions start: --worktree <path>, or --chat for no project.");
@@ -789,7 +793,7 @@ mod tests {
             created_at: 5,
             ..Schedule::default()
         };
-        let mut with = |s: &Schedule, a: &[&str]| with_options(&mut c, s.clone(), edit(a).options);
+        let mut with = |s: &Schedule, a: &[&str]| with_options(&mut c, s.clone(), edit(a).options, false);
 
         // Its time alone changes.
         let moved = with(&daily, &["--at", "daily 14:00"]).unwrap();
@@ -842,9 +846,15 @@ mod tests {
         assert_eq!((cmd.run.to, cmd.run.command.as_str(), cmd.run.session.as_str(), cmd.run.worktree), (To::Command, "python3 prune.py", "", false));
         let home_cmd = with(&cmd, &["--worktree", ""]).unwrap();
         assert_eq!(home_cmd.run.folder, "");
+        // An explicit `--worktree .` outside any known worktree fails rather than silently becoming home.
+        assert!(with(&cmd, &["--worktree", "."]).is_err());
         let back = with(&cmd, &["--prompt", "Now use an agent"]).unwrap();
         assert_eq!((back.run.to, back.run.prompt.as_str()), (To::New, "Now use an agent"));
         assert!(parse(&["add", "cleanup", "--at", "daily 9:00", "--command", "echo ok", "--prompt", "hi"]).is_err());
         assert!(parse(&["add", "cleanup", "--at", "daily 9:00", "--command", "echo ok", "--quiet"]).is_err());
+        // Omitting `--worktree` on `add --command` outside any known worktree defaults to home.
+        let Ok(Cmd::Schedule { cmd: ScheduleCmd::Add(added_cmd) }) = parse(&["add", "cleanup", "--at", "daily 9:00", "--command", "echo ok"]) else { panic!() };
+        let added = with_options(&mut c, Schedule { name: added_cmd.name, ..Schedule::default() }, added_cmd.options, true).unwrap();
+        assert_eq!((added.run.to, added.run.folder.as_str()), (To::Command, ""));
     }
 }

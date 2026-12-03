@@ -567,12 +567,28 @@ pub fn write_within(pipe: &mut (impl std::io::Write + std::os::windows::io::AsRa
 /// A child's stdin, stdout and stderr, driven without the caller's thread waiting on them: a
 /// thread of its own writes its input and one reads each output, handing what it reads over a
 /// channel, since Windows' anonymous pipes can't be read or written without waiting. A process
+/// On Windows `kill_group` walks `tree(child.id())` instead of creating a POSIX process group.
+pub fn own_group(_cmd: &mut std::process::Command) {}
+
+/// Kills `child` and every descendant process still running under it.
+pub fn kill_group(child: &mut std::process::Child) {
+    if let Some(t) = tree(child.id()) {
+        for &pid in t.pids.iter().rev() {
+            signal(pid, super::Signal::Kill);
+        }
+    }
+    let _ = child.kill();
+}
+
+/// A child's stdin, stdout and stderr, read and written on threads of their own so one drive loop
+/// drives them without blocking, as POSIX's `Pipes` does with non-blocking pipes. A process that
 /// the child left behind can hold its pipes open past it, so the threads are stopped as the
 /// command is done with (`Drop`).
 pub struct Pipes {
     got: std::sync::mpsc::Receiver<(bool, Option<Vec<u8>>)>,
     out: (Vec<u8>, bool),
     err: (Vec<u8>, bool),
+    limit: Option<usize>,
     workers: Option<Workers>,
 }
 
@@ -609,6 +625,12 @@ impl Workers {
 impl Pipes {
     /// Takes the child's pipes, with `input` to write to it, each to a thread of its own.
     pub fn new(child: &mut std::process::Child, input: &[u8]) -> Pipes {
+        Self::new_capped(child, input, None)
+    }
+
+    /// `new`, bounding stdout (head) and stderr (tail) to at most `limit` bytes each while
+    /// continuing to drain both pipes so the child never blocks on a full pipe.
+    pub fn new_capped(child: &mut std::process::Child, input: &[u8], limit: Option<usize>) -> Pipes {
         use std::io::{Read, Write};
         use std::os::windows::io::AsHandle;
         use std::sync::atomic::Ordering;
@@ -627,8 +649,8 @@ impl Pipes {
                 held.lock().unwrap_or_else(|e| e.into_inner()).take();
             }));
         }
-        let (tx, got) = std::sync::mpsc::channel();
-        let reader = |mut pipe: Box<dyn Read + Send>, is_err: bool, tx: std::sync::mpsc::Sender<(bool, Option<Vec<u8>>)>| {
+        let (tx, got) = std::sync::mpsc::sync_channel(64);
+        let reader = |mut pipe: Box<dyn Read + Send>, is_err: bool, tx: std::sync::mpsc::SyncSender<(bool, Option<Vec<u8>>)>| {
             let stop = stop.clone();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 16 * 1024];
@@ -647,7 +669,7 @@ impl Pipes {
         };
         let out = child.stdout.take().map(|p| threads.push(reader(Box::new(p), false, tx.clone()))).is_some();
         let err = child.stderr.take().map(|p| threads.push(reader(Box::new(p), true, tx))).is_some();
-        Pipes { got, out: (Vec::new(), out), err: (Vec::new(), err), workers: Some(Workers { threads, reads, input: held, stop }) }
+        Pipes { got, out: (Vec::new(), out), err: (Vec::new(), err), limit, workers: Some(Workers { threads, reads, input: held, stop }) }
     }
 
     /// The input goes on its thread.
@@ -659,7 +681,7 @@ impl Pipes {
     fn take(&mut self, (is_err, chunk): (bool, Option<Vec<u8>>)) {
         let (got, open) = if is_err { &mut self.err } else { &mut self.out };
         match chunk {
-            Some(c) => got.extend_from_slice(&c),
+            Some(c) => super::push_capped(got, &c, self.limit, is_err),
             None => *open = false,
         }
     }

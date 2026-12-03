@@ -33,7 +33,7 @@
       var dlg = q('.ca-scheddlg');
       var cmdSeg = all('.ca-segctl button', dlg).filter(function (b) { return b.textContent === 'Run command'; })[0];
       check('dialog has Run command selected and hides Quiet / Keep notes', !!cmdSeg && cmdSeg.getAttribute('aria-checked') === 'true' && dlg.textContent.indexOf('Keep notes between runs') < 0 && dlg.textContent.indexOf('Quiet') < 0, dlg.textContent.slice(0, 500));
-      var box = q('textarea[aria-label="The command it runs"]', dlg);
+      var box = q('textarea[aria-label="Command to run when triggered"]', dlg);
       check('dialog edits the command in its box', !!box && box.value.indexOf('prune-worktrees.py') >= 0, box ? box.value : 'no box');
       var n = sent('schedule_op').length;
       q('button[type="submit"]', dlg).click();

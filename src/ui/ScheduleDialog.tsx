@@ -317,7 +317,7 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         {run.to === 'command' ? (
           <div className="ca-field">
             {worktreeField}
-            <textarea aria-label="The command it runs" rows={3} placeholder="python3 scripts/cleanup.py" value={run.command ?? ''} spellCheck={false} onChange={(e) => setRun({ command: e.target.value })} />
+            <textarea aria-label="Command to run when triggered" rows={3} placeholder="python3 scripts/cleanup.py" value={run.command ?? ''} spellCheck={false} onChange={(e) => setRun({ command: e.target.value })} />
             <small>Runs through your login shell with no agent session. Gets CODEALONG_SCHEDULE, CODEALONG_STATE_DIR, CODEALONG_SINCE and CODEALONG_FINDINGS (when triggered by a watch, event, check or fire).</small>
           </div>
         ) : run.to === 'session' ? (
