@@ -300,7 +300,7 @@ pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) 
 /// dispatch that must survive a server `exec` (`server.rs` `Request::HandOver`).
 pub fn any_running() -> bool {
     let st = state();
-    st.agents.values().any(|a| !a.client.is_closed())
+    st.agents.values().any(|a| !a.client.is_closed() || !a.client.is_terminated())
         || st.sessions.values().any(|h| {
             h.unflushed_pause.is_some()
                 || (!h.running && h.dispatch_idle && h.cut_off.is_none() && has_idle_work(h))
@@ -445,7 +445,7 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
         st.agents.iter().filter(|(name, _)| pick(name)).map(|(_, ag)| ag.clone()).collect()
     };
     let skipped_accounts: HashSet<String> = skipped.iter().map(|ag| ag.account.clone()).collect();
-    for ag in skipped {
+    for ag in &skipped {
         let left = drain_deadline.saturating_duration_since(Instant::now());
         if !ag.client.stop_reader(left.max(READER_QUIESCE_WAIT)) {
             eprintln!("ACP adapter for {} didn't confirm reader stop before rollback drain; armed StopRequested.", ag.account);
@@ -453,6 +453,47 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
     }
     let left = drain_deadline.saturating_duration_since(Instant::now());
     let drained = super::steer::wait_pending_rollbacks(left, &pick);
+    // Drain unwritable/closed skipped adapters (including lingering post-timeout reapers): finish
+    // cleanup now when possible, or detach with an unverified recovery block and carry the child's
+    // PID/own_group across `exec` so the next server continues killing and reaping it.
+    for ag in &skipped {
+        if ag.client.is_writable() {
+            continue;
+        }
+        if ag.client.is_terminated() || ag.client.abort_within(Duration::from_secs(1)) {
+            super::complete_stopped_from_handover(&ag.account, &ag.client);
+        } else if let Some(own_group) = ag.client.disarm_for_handover() {
+            let detached = {
+                let mut st = state();
+                if super::current(&st, &ag.account, &ag.client) {
+                    super::let_go_with_verified(&mut st, &ag.account, false)
+                } else {
+                    Vec::new()
+                }
+            };
+            super::remember::persist_let_go(detached);
+            let pid = ag.client.pid();
+            if pid > 1 {
+                handed.push(Handed {
+                    account: ag.account.clone(),
+                    who: ag.who.clone(),
+                    packages: ag.packages.clone(),
+                    told: ag.told.clone(),
+                    pid,
+                    own_group,
+                    caps: ag.caps.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                    next_id: 1,
+                    pending_ids: Vec::new(),
+                    unread: Vec::new(),
+                    sessions: Vec::new(),
+                    stdin_fd: -1,
+                    stdout_fd: -1,
+                });
+            }
+        } else {
+            super::complete_stopped_from_handover(&ag.account, &ag.client);
+        }
+    }
     let sync = super::remember::lock_turn_sync();
     if !drained || super::steer::has_pending_drain(&pick) {
         super::steer::persist_timed_out_rollbacks(&sync, &pick);
@@ -944,6 +985,7 @@ fn snapshot_adapter_tree(pid: u32, handed_own_group: bool) -> crate::procs::Chil
     crate::procs::ChildTree::snapshot(pid, handed_own_group)
 }
 
+#[cfg(test)]
 fn retire_unreattached_gracefully(snap: crate::procs::ChildTree, grace: Duration) -> bool {
     snap.retire_gracefully(grace)
 }
@@ -1326,22 +1368,35 @@ pub fn take_over_pauses(pauses: Vec<HandedPause>) -> usize {
 /// Must run before the engine's first board scan so handed-over active turns clear the `cut_off`
 /// mark `load_remembered` reads from `hosted.json`. Returns how many adapters were taken over.
 pub fn take_over(handed: Vec<Handed>) -> usize {
-    take_over_with(handed, super::NOTIFY.get().is_some())
+    take_over_with_grace(handed, super::NOTIFY.get().is_some(), RETIRE_GRACE)
 }
 
+#[cfg(test)]
 pub(super) fn take_over_with(handed: Vec<Handed>, notify_ready: bool) -> usize {
+    take_over_with_grace(handed, notify_ready, RETIRE_GRACE)
+}
+
+struct RetiringAdapter {
+    account: String,
+    sessions: Vec<HandedSession>,
+    snap: crate::procs::ChildTree,
+    stdout: Option<std::fs::File>,
+}
+
+pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, retire_grace: Duration) -> usize {
     let expected_packages = package_stamp();
     let told = client_capabilities();
     let any_pkg_stale = handed.iter().any(|h| h.packages.as_deref().is_some_and(|was| was != expected_packages));
     let global_pkgs_ready = !any_pkg_stale || super::install::packages_ready();
     let mut taken = 0;
     let mut restored_unreused = false;
+    let mut retiring: Vec<RetiringAdapter> = Vec::new();
+    let mut unreattached: Vec<(String, Vec<HandedSession>, crate::procs::ChildTree)> = Vec::new();
     for mut h in handed {
         if h.stdin_fd < 0 || h.stdout_fd < 0 {
             let snap = snapshot_adapter_tree(h.pid, h.own_group);
-            let terminated = terminate_unreattached(snap);
             h.close_fds();
-            restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
+            unreattached.push((h.account, std::mem::take(&mut h.sessions), snap));
             continue;
         }
         let stale_told = h.told.as_ref() != Some(&told);
@@ -1357,9 +1412,25 @@ pub(super) fn take_over_with(handed: Vec<Handed>, notify_ready: bool) -> usize {
             if can_restart && !has_active_work(&h) {
                 eprintln!("ACP adapter for {} {reason} and is idle; letting it restart.", h.account);
                 let snap = snapshot_adapter_tree(h.pid, h.own_group);
-                h.close_fds();
-                let terminated = retire_unreattached_gracefully(snap, RETIRE_GRACE);
-                restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
+                // Close ONLY stdin first and keep draining stdout nonblockingly during `retire_grace`
+                // so final notifications written during `dispose()` never trigger `EPIPE`/`SIGPIPE`.
+                // SAFETY: `h.stdin_fd` is owned exclusively by `h` and cleared immediately.
+                unsafe { crate::os::pty::close(h.stdin_fd) };
+                h.stdin_fd = -1;
+                // SAFETY: `h.stdout_fd` is owned exclusively by `h` and transferred to `File`.
+                let stdout = match unsafe { crate::os::procs::pipe_from_handed(h.stdout_fd) } {
+                    Ok(f) => {
+                        crate::procs::nonblocking(&f);
+                        Some(f)
+                    }
+                    Err(_) => {
+                        // SAFETY: fallback close when descriptor cannot be wrapped in `File`.
+                        unsafe { crate::os::pty::close(h.stdout_fd) };
+                        None
+                    }
+                };
+                h.stdout_fd = -1;
+                retiring.push(RetiringAdapter { account: h.account, sessions: std::mem::take(&mut h.sessions), snap, stdout });
                 continue;
             }
             if !can_restart {
@@ -1442,8 +1513,7 @@ pub(super) fn take_over_with(handed: Vec<Handed>, notify_ready: bool) -> usize {
             Ok(pair) => pair,
             Err(e) => {
                 eprintln!("Couldn't take ACP adapter for {} over: {e}", h.account);
-                let terminated = terminate_unreattached(pre_snap);
-                restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
+                unreattached.push((h.account, std::mem::take(&mut h.sessions), pre_snap));
                 continue;
             }
         };
@@ -1700,6 +1770,38 @@ pub(super) fn take_over_with(handed: Vec<Handed>, notify_ready: bool) -> usize {
             flush_queued(ag.clone(), key);
         }
         taken += 1;
+    }
+    if !retiring.is_empty() {
+        let deadline = Instant::now() + retire_grace;
+        loop {
+            let mut i = 0;
+            while i < retiring.len() {
+                if let Some(stdout) = retiring[i].stdout.as_mut() {
+                    if !crate::procs::drain_nonblocking(stdout) {
+                        retiring[i].stdout = None;
+                    }
+                }
+                if let Some(terminated) = retiring[i].snap.poll_graceful() {
+                    let item = retiring.swap_remove(i);
+                    drop(item.stdout);
+                    restored_unreused |= restore_unreused_sessions_with(&item.account, item.sessions, terminated, notify_ready);
+                } else {
+                    i += 1;
+                }
+            }
+            if retiring.is_empty() || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        for item in retiring {
+            drop(item.stdout);
+            unreattached.push((item.account, item.sessions, item.snap));
+        }
+    }
+    for (account, sessions, snap) in unreattached {
+        let terminated = terminate_unreattached(snap);
+        restored_unreused |= restore_unreused_sessions_with(&account, sessions, terminated, notify_ready);
     }
     if taken > 0 || restored_unreused {
         notify(Change::Board);
@@ -4919,6 +5021,242 @@ done
                 let snap = snapshot_adapter_tree(hung_pid, true);
                 assert!(retire_unreattached_gracefully(snap, Duration::from_millis(80)));
                 assert!(!crate::procs::pid_alive(hung_pid));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regression tests for PR #451 review findings:
+    /// 4. `persist_turn_end` routes `TurnMark::Paused` through checked write even when queue is empty,
+    ///    keeping `unflushed_pause` intact when disk write fails.
+    /// 5. `run_turn_loop` aborts and verifies a closed adapter before publishing `cut_off`, withholding
+    ///    auto-recovery if `abort()` times out.
+    /// 6. `any_running()` stays true while a post-timeout adapter is still unterminated, and
+    ///    `hand_over_with` carries pending cleanup across `exec` with an unreattached `Handed` entry
+    ///    and an unverified recovery block.
+    /// 11. Stale idle retirement closes stdin first and drains stdout during grace so final
+    ///     notifications written during `dispose()` never trigger `EPIPE`/`SIGPIPE`.
+    /// 12. Multiple stale idle adapters retire concurrently under one shared grace deadline while
+    ///     healthy adapters reattach immediately.
+    #[test]
+    fn pr451_review() {
+        let dir = crate::store::test_dir("acp-pr451-review");
+
+        // 4. `persist_turn_end` with empty queue + failed disk write preserves `unflushed_pause`.
+        {
+            let bad_path = dir.join("unwritable-hosted-dir");
+            std::fs::create_dir_all(&bad_path).unwrap();
+            let key = "test-451-empty-queue-pause".to_string();
+            {
+                let mut st = state();
+                let mut h = Hosted {
+                    account: "test-451-f4".into(),
+                    id: "s-f4".into(),
+                    cwd: "/w".into(),
+                    since: 1000,
+                    note_seq: 1000,
+                    remembered: true,
+                    remembered_file: Some(bad_path.clone()),
+                    ..Default::default()
+                };
+                let (bid, bat) = apply_recovery_block(&mut h, 1500);
+                assert_eq!(h.unflushed_pause, Some((bid, bat)));
+                st.sessions.insert(key.clone(), h);
+                drop(st);
+                let sync = super::super::remember::lock_turn_sync();
+                super::super::remember::persist_turn_end(&sync, &key, false, false, true, Some(bid), bat);
+                assert_eq!(state().sessions[&key].unflushed_pause, Some((bid, bat)), "failed write with empty queue must preserve unflushed_pause");
+                assert!(super::super::remember::has_unflushed_queue(&key), "failed pause write must be tracked in UNFLUSHED_QUEUES");
+            }
+            super::super::remember::clear_unflushed_queue(&key);
+            state().sessions.remove(&key);
+        }
+
+        if crate::os::procs::supports_pipe_handover() {
+            // 5. `run_turn_loop` does not publish `cut_off` when `abort()` times out on a closed
+            // adapter whose worker/process is still alive, and when `abort()` succeeds the worker
+            // is already terminated before `cut_off` becomes visible.
+            {
+                let acct = "test-451-cut-before-verify";
+                let key = format!("{acct}:s-cut");
+                let path = dir.join("hosted-f5.json");
+                // Spawn grouped directly with a no-op reader callback so `run_turn_loop` itself
+                // drives the single `abort()` call and deterministically hits `fail_next_abort()`.
+                let cmd = super::super::tests::stand_in_sh(
+                    "while IFS= read -r line; do case \"$line\" in *'\"method\":\"session/prompt\"'*) exec 1>&-; sleep 30 ;; esac; done",
+                );
+                let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Tail, rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                let ag = Arc::new(Agent {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    client,
+                    caps: Mutex::new(Value::Null),
+                    leases: std::sync::atomic::AtomicUsize::new(0),
+                });
+                let pid = ag.client.pid();
+                let claim = Claim::already_sent();
+                let (req_id, rx) = ag.client.start_request_if("session/prompt", json!({"sessionId": "s-cut"}), None, || true).unwrap().unwrap();
+                {
+                    let mut st = state();
+                    st.agents.insert(acct.into(), ag.clone());
+                    st.sessions.insert(
+                        key.clone(),
+                        Hosted {
+                            account: acct.into(),
+                            id: "s-cut".into(),
+                            cwd: "/w".into(),
+                            loaded: true,
+                            held: true,
+                            running: true,
+                            turn: Some(claim.clone()),
+                            prompt_id: Some(req_id),
+                            since: 2000,
+                            note_seq: 2000,
+                            remembered: true,
+                            remembered_file: Some(path.clone()),
+                            ..Default::default()
+                        },
+                    );
+                }
+                super::super::remember::note_turn(&key, 2000, TurnMark::Active);
+                ag.client.fail_next_abort();
+                resume_turn(ag.clone(), key.clone(), claim, req_id, rx, 2000, None);
+                assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| !h.running)));
+                {
+                    let st = state();
+                    let h = &st.sessions[&key];
+                    assert_eq!(h.cut_off, None, "run_turn_loop must NOT publish cut_off while abort() failed / worker unverified");
+                    assert!(h.not_cut_off.is_some(), "unverified cut must record recovery block");
+                    assert!(h.error.as_deref().is_some_and(|e| e.contains("still running")));
+                }
+                assert!(ag.client.abort(), "subsequent abort cleans up the adapter");
+                assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+                state().agents.remove(acct);
+                state().sessions.remove(&key);
+            }
+
+            // 6. Lingering post-timeout adapter keeps `any_running() == true` and is carried across
+            // `hand_over_with` -> `take_over` so the next server kills and reaps it while active
+            // turns receive an unverified recovery block.
+            {
+                let acct = "test-451-pending-cleanup";
+                let key = format!("{acct}:s-ling");
+                let path = dir.join("hosted-f6.json");
+                let ag = fake_adapter(acct, "exec 1>&-; sleep 30");
+                let pid = ag.client.pid();
+                let claim = Claim::already_sent();
+                {
+                    let mut st = state();
+                    st.agents.insert(acct.into(), ag.clone());
+                    st.sessions.insert(
+                        key.clone(),
+                        Hosted {
+                            account: acct.into(),
+                            id: "s-ling".into(),
+                            cwd: "/w".into(),
+                            loaded: true,
+                            held: true,
+                            running: true,
+                            turn: Some(claim),
+                            prompt_id: Some(1),
+                            since: 3000,
+                            note_seq: 3000,
+                            remembered: true,
+                            remembered_file: Some(path.clone()),
+                            ..Default::default()
+                        },
+                    );
+                }
+                // Wait for stdout EOF (`is_closed()`), having armed `fail_next_abort()` so the
+                // adapter stays in `st.agents` with `is_closed() == true` and `is_terminated() == false`.
+                ag.client.fail_next_abort();
+                assert!(!ag.client.abort());
+                assert!(ag.client.is_closed());
+                assert!(!ag.client.is_terminated());
+                assert!(any_running(), "any_running() must report true while a closed adapter is still unterminated");
+                // Arm `fail_next_abort()` once more so `hand_over_with`'s 1s drain hands the live
+                // PID across `exec` as an unreattached `Handed` entry.
+                ag.client.fail_next_abort();
+                let (handed, _recovered) = hand_over_with(|a| a == acct);
+                assert_eq!(handed.len(), 1, "lingering post-timeout adapter must be carried across exec");
+                assert_eq!(handed[0].pid, pid);
+                assert!(handed[0].own_group);
+                assert_eq!(handed[0].stdin_fd, -1);
+                assert_eq!(handed[0].stdout_fd, -1);
+                assert!(!state().agents.contains_key(acct), "old server detached the lingering adapter");
+                {
+                    let h = &state().sessions[&key];
+                    assert_eq!(h.cut_off, None, "lingering handover detach must withhold auto-recovery");
+                    assert!(h.not_cut_off.is_some());
+                }
+                assert!(crate::procs::pid_alive(pid), "disarm_for_handover left cleanup to the next server");
+                assert_eq!(take_over(handed), 0);
+                assert!(!crate::procs::pid_alive(pid), "next server's take_over killed and reaped the carried adapter");
+                state().sessions.remove(&key);
+            }
+
+            // 11 & 12. Stale idle retirement keeps draining stdout during grace (no EPIPE/SIGPIPE)
+            // and retires multiple stale adapters concurrently under one shared deadline while
+            // reattaching healthy adapters immediately.
+            {
+                let acct1 = "test-451-retire-1";
+                let acct2 = "test-451-retire-2";
+                let acct_ok = "test-451-healthy";
+                let f1 = dir.join("retire1.txt");
+                let f2 = dir.join("retire2.txt");
+                // Adapter 1: on stdin EOF, writes a JSON-RPC notification to stdout (must not fail
+                // with EPIPE/SIGPIPE!), then waits for Adapter 2's EOF marker `f2` before writing `f1`.
+                // This proves BOTH adapters receive stdin EOF concurrently under one shared deadline.
+                let ag1 = fake_adapter(
+                    acct1,
+                    &format!(
+                        "cat >/dev/null; printf '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{}}}}\\n' && while [ ! -f '{}' ]; do sleep 0.02; done && printf both > '{}'; exit 0",
+                        f2.display(),
+                        f1.display()
+                    ),
+                );
+                let ag2 = fake_adapter(
+                    acct2,
+                    &format!(
+                        "cat >/dev/null; printf '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{}}}}\\n' && printf got2 > '{}'; exit 0",
+                        f2.display()
+                    ),
+                );
+                let ag_ok = fake_adapter(acct_ok, "cat >/dev/null");
+                let (pid1, pid2, pid_ok) = (ag1.client.pid(), ag2.client.pid(), ag_ok.client.pid());
+                let (h1, h2, h_ok) = (ag1.client.hand_over().unwrap(), ag2.client.hand_over().unwrap(), ag_ok.client.hand_over().unwrap());
+                drop((ag1, ag2, ag_ok));
+                let mk = |acct: &str, h: rpc::Handed, told: Option<Value>| Handed {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told,
+                    pid: h.pid,
+                    own_group: h.own_group,
+                    caps: Value::Null,
+                    next_id: h.next_id,
+                    pending_ids: Vec::new(),
+                    unread: h.unread,
+                    sessions: Vec::new(),
+                    stdin_fd: h.stdin_fd,
+                    stdout_fd: h.stdout_fd,
+                };
+                let batch = vec![
+                    mk(acct1, h1, Some(json!({"old": 1}))),
+                    mk(acct2, h2, Some(json!({"old": 2}))),
+                    mk(acct_ok, h_ok, Some(client_capabilities())),
+                ];
+                assert_eq!(take_over_with_grace(batch, false, Duration::from_secs(3)), 1, "healthy adapter reattached");
+                assert_eq!(std::fs::read_to_string(&f2).ok().as_deref(), Some("got2"), "adapter 2 wrote stdout notification and disposal marker without EPIPE");
+                assert_eq!(std::fs::read_to_string(&f1).ok().as_deref(), Some("both"), "adapter 1 received EOF concurrently with adapter 2 and saw its marker");
+                assert!(!crate::procs::pid_alive(pid1));
+                assert!(!crate::procs::pid_alive(pid2));
+                assert!(crate::procs::pid_alive(pid_ok), "healthy adapter stayed alive");
+                if let Some(ag) = state().agents.remove(acct_ok) {
+                    let _ = ag.client.abort();
+                }
             }
         }
         let _ = std::fs::remove_dir_all(&dir);

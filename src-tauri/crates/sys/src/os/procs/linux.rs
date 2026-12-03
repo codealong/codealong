@@ -25,19 +25,51 @@ struct Stat {
 }
 
 /// `pid (name) state ppid pgrp session tty_nr tpgid … starttime …`. The name is in parentheses
-/// and may hold spaces and parentheses of its own, so the fields after it are counted from the
-/// last `)`.
-fn parse_stat(line: &str) -> Option<Stat> {
-    let open = line.find('(')?;
-    let close = line.rfind(')')?;
-    let name = line.get(open + 1..close)?.to_string();
+/// and may hold spaces, parentheses, or non-UTF-8 bytes, so the fields after it are parsed from
+/// raw bytes after the last `)`.
+fn parse_stat_bytes(bytes: &[u8]) -> Option<Stat> {
+    let open = bytes.iter().position(|&b| b == b'(')?;
+    let close = bytes.iter().rposition(|&b| b == b')')?;
+    if close <= open {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&bytes[open + 1..close]).into_owned();
+    let rest = std::str::from_utf8(bytes.get(close + 1..)?).ok()?;
     // The fields from the third (state) on.
-    let f: Vec<&str> = line.get(close + 1..)?.split_whitespace().collect();
-    Some(Stat { name, zombie: *f.first()? == "Z", ppid: f.get(1)?.parse().ok()?, pgrp: f.get(2)?.parse().ok()?, tty_nr: f.get(4)?.parse::<i64>().ok()? as u32, tpgid: f.get(5)?.parse().ok()?, start_ticks: f.get(19)?.parse().ok()? })
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    Some(Stat {
+        name,
+        zombie: *f.first()? == "Z",
+        ppid: f.get(1)?.parse().ok()?,
+        pgrp: f.get(2)?.parse().ok()?,
+        tty_nr: f.get(4)?.parse::<i64>().ok()? as u32,
+        tpgid: f.get(5)?.parse().ok()?,
+        start_ticks: f.get(19)?.parse().ok()?,
+    })
+}
+
+enum StatRead {
+    Ok(Stat),
+    Gone,
+    Unreadable,
+}
+
+fn read_stat(pid: u32) -> StatRead {
+    match std::fs::read(format!("/proc/{pid}/stat")) {
+        Ok(bytes) => match parse_stat_bytes(&bytes) {
+            Some(s) => StatRead::Ok(s),
+            None => StatRead::Unreadable,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => StatRead::Gone,
+        Err(_) => StatRead::Unreadable,
+    }
 }
 
 fn stat(pid: u32) -> Option<Stat> {
-    parse_stat(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    match read_stat(pid) {
+        StatRead::Ok(s) => Some(s),
+        StatRead::Gone | StatRead::Unreadable => None,
+    }
 }
 
 /// When this machine booted, in epoch seconds (`/proc/stat`'s `btime`), and the clock's ticks a
@@ -63,8 +95,32 @@ pub fn proc_start_key(pid: u32) -> Option<u64> {
     stat(pid).map(|s| s.start_ticks)
 }
 
-/// Whether any process other than `exclude` currently belongs to process group `pgid`.
-/// Returns `None` if `/proc` cannot be enumerated completely.
+/// Sends `sig` to `proc` via Linux `pidfd_open` + `pidfd_send_signal`, verifying `proc_start_key`
+/// while holding the open pidfd so PID reuse cannot occur between identity verification and signal
+/// delivery. Falls back to verified `kill` only when the kernel lacks `pidfd_open` (`ENOSYS`).
+pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signal) -> bool {
+    // SAFETY: `pidfd_open` takes a pid and flags (0) and returns an owned fd or -1.
+    let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, proc.pid as libc::c_long, 0 as libc::c_long) } as libc::c_int;
+    if pidfd < 0 {
+        if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOSYS) {
+            return proc_start_key(proc.pid) == Some(proc.start_key) && super::signal(proc.pid, sig).is_ok();
+        }
+        return false;
+    }
+    let ok = if proc_start_key(proc.pid) == Some(proc.start_key) {
+        let sig_num = super::signal_number(sig);
+        // SAFETY: `pidfd` is an open pidfd owned by this function; `siginfo` is null and `flags` is 0.
+        unsafe { libc::syscall(libc::SYS_pidfd_send_signal, pidfd as libc::c_long, sig_num as libc::c_long, std::ptr::null::<libc::c_void>(), 0 as libc::c_long) == 0 }
+    } else {
+        false
+    };
+    // SAFETY: `pidfd` is owned exclusively by this function and closed once.
+    unsafe { libc::close(pidfd) };
+    ok
+}
+
+/// Whether any non-zombie process other than `exclude` currently belongs to process group `pgid`.
+/// Returns `None` if `/proc` cannot be enumerated completely or a live entry is unreadable.
 pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
     if pgid <= 1 {
         return Some(false);
@@ -76,8 +132,14 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
         if pid == exclude {
             continue;
         }
-        if stat(pid).is_some_and(|s| s.pgrp == pgid) {
-            return Some(true);
+        match read_stat(pid) {
+            StatRead::Ok(s) => {
+                if s.pgrp == pgid && !s.zombie {
+                    return Some(true);
+                }
+            }
+            StatRead::Gone => {}
+            StatRead::Unreadable => return None,
         }
     }
     Some(false)
@@ -86,7 +148,8 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
 /// Captures verified live descendants of `root_pid` (including any that moved into a different
 /// process group or session via `setpgid`/`setsid`), checking parent-child links against monotonic
 /// kernel start ticks. Returns `Some(vec![])` when `root_pid` is already a zombie, and `None` if
-/// `/proc` enumeration fails, truncates, or `root_pid` vanished mid-scan.
+/// `/proc` enumeration fails, encounters an unreadable live entry, truncates, or `root_pid`
+/// vanished mid-scan.
 pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
     if root_pid <= 1 || is_zombie(root_pid) {
         return Some(Vec::new());
@@ -99,8 +162,10 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
     for entry in entries {
         let entry = entry.ok()?;
         let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
-        if let Some(s) = stat(pid) {
-            by_ppid.entry(s.ppid).or_default().push((pid, s.start_ticks, s.zombie));
+        match read_stat(pid) {
+            StatRead::Ok(s) => by_ppid.entry(s.ppid).or_default().push((pid, s.start_ticks, s.zombie)),
+            StatRead::Gone => {}
+            StatRead::Unreadable => return None,
         }
     }
     if proc_start_key(root_pid) != Some(root_start) || is_zombie(root_pid) {
@@ -357,12 +422,31 @@ mod tests {
 
     #[test]
     fn reads_a_stat_line_whatever_the_name_holds() {
-        let line = "4102 (tmux: server) S 1 4102 4102 0 -1 4194624 2310 0 0 0 31 18 0 0 20 0 1 0 8817 9416704 891 18446744073709551615 1 1 0 0 0 0 0 4096 1 0 0 0 17 3 0 0 0 0 0";
-        assert_eq!(parse_stat(line), Some(Stat { name: "tmux: server".into(), zombie: false, ppid: 1, pgrp: 4102, tty_nr: 0, tpgid: -1, start_ticks: 8817 }));
-        let shell = "4110 (we (ird) name) S 4102 4110 4110 34819 4290 4194304 917 0 0 0 1 0 0 0 20 0 1 0 8840 8650752 1280 18446744073709551615";
-        let s = parse_stat(shell).unwrap();
+        let line = b"4102 (tmux: server) S 1 4102 4102 0 -1 4194624 2310 0 0 0 31 18 0 0 20 0 1 0 8817 9416704 891 18446744073709551615 1 1 0 0 0 0 0 4096 1 0 0 0 17 3 0 0 0 0 0";
+        assert_eq!(parse_stat_bytes(line), Some(Stat { name: "tmux: server".into(), zombie: false, ppid: 1, pgrp: 4102, tty_nr: 0, tpgid: -1, start_ticks: 8817 }));
+        let shell = b"4110 (we (ird) name) S 4102 4110 4110 34819 4290 4194304 917 0 0 0 1 0 0 0 20 0 1 0 8840 8650752 1280 18446744073709551615";
+        let s = parse_stat_bytes(shell).unwrap();
         assert_eq!((s.name.as_str(), s.ppid, s.tty_nr, s.tpgid, s.start_ticks), ("we (ird) name", 4102, 34819, 4290, 8840));
-        assert_eq!(parse_stat("4110 (sh"), None);
+        // Non-UTF-8 bytes inside `(comm)` must not prevent parsing the numeric fields after `)`.
+        let mut non_utf8 = b"4111 (bad\xff\xfe)name) Z 4102 4111 4111 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 9001".to_vec();
+        non_utf8.push(b'\n');
+        let z = parse_stat_bytes(&non_utf8).expect("non-UTF-8 comm parses");
+        assert!(z.zombie);
+        assert_eq!((z.ppid, z.pgrp, z.start_ticks), (4102, 4111, 9001));
+        assert_eq!(parse_stat_bytes(b"4110 (sh"), None);
+    }
+
+    #[test]
+    fn pidfd_signal_verified_pins_child_identity() {
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn sleep");
+        let pid = child.id();
+        let key = proc_start_key(pid).expect("start key");
+        // Wrong start key must refuse to signal.
+        assert!(!super::super::signal_verified(super::super::VerifiedProc { pid, start_key: key.wrapping_add(1) }, super::super::Signal::Kill));
+        assert!(super::super::alive(pid));
+        // Matching start key delivers SIGKILL via pidfd_open + pidfd_send_signal.
+        assert!(super::super::signal_verified(super::super::VerifiedProc { pid, start_key: key }, super::super::Signal::Kill));
+        let _ = child.wait();
     }
 
     #[test]

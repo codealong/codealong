@@ -283,17 +283,282 @@ pub enum GroupReap {
     GroupOnly,
 }
 
-/// Whether `proc` is still the same live (non-zombie) process instance.
-pub fn verified_alive(proc: VerifiedProc) -> bool {
-    proc.pid > 1 && proc_start_key(proc.pid) == Some(proc.start_key) && !is_zombie(proc.pid)
+/// Result of checking a `VerifiedProc` without confusing an unreadable live PID for one that exited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcStatus {
+    /// Confirmed the same live (non-zombie) process instance.
+    SameAlive,
+    /// Confirmed exited, zombie, or replaced by a different process instance.
+    Gone,
+    /// A live non-zombie process still occupies `pid`, but its start key could not be queried.
+    Unknown,
 }
 
-/// Sends `sig` to `proc` only after verifying its kernel start key still matches.
+/// Checks whether `proc` is still the same live process, confirmed gone/replaced, or unverifiable.
+pub fn verified_status(proc: VerifiedProc) -> ProcStatus {
+    if proc.pid <= 1 {
+        return ProcStatus::Gone;
+    }
+    match proc_start_key(proc.pid) {
+        Some(key) if key == proc.start_key => {
+            if is_zombie(proc.pid) {
+                ProcStatus::Gone
+            } else {
+                ProcStatus::SameAlive
+            }
+        }
+        Some(_) => ProcStatus::Gone,
+        None => {
+            if alive(proc.pid) && !is_zombie(proc.pid) {
+                ProcStatus::Unknown
+            } else {
+                ProcStatus::Gone
+            }
+        }
+    }
+}
+
+/// Whether `proc` is still the same live (non-zombie) process instance.
+pub fn verified_alive(proc: VerifiedProc) -> bool {
+    verified_status(proc) == ProcStatus::SameAlive
+}
+
+/// Sends `sig` to `proc` only after verifying its kernel start key still matches (and on Linux,
+/// pinning the process via `pidfd_open` + `pidfd_send_signal` so PID reuse cannot occur between
+/// identity verification and signal delivery).
 pub fn signal_verified(proc: VerifiedProc, sig: Signal) -> bool {
-    if proc.pid > 1 && proc_start_key(proc.pid) == Some(proc.start_key) {
-        signal(proc.pid, sig).is_ok()
-    } else {
-        false
+    if proc.pid <= 1 {
+        return false;
+    }
+    signal_verified_inner(proc, sig)
+}
+
+/// Shared ownership and verified-descendant state for a POSIX process tree (`Group`,
+/// `rpc::Owner::Handed`, and `procs::ChildTree`): tracks a direct child leader, its pinned
+/// process group (when `own_group` is true), and verified escaped descendants so capture,
+/// signaling, non-reaping group checks, and recovery verification follow one set of rules.
+pub struct ProcessTree {
+    pid: u32,
+    own_group: bool,
+    captured: bool,
+    escaped: Vec<VerifiedProc>,
+    incomplete: bool,
+}
+
+impl ProcessTree {
+    pub fn new(pid: u32, own_group: bool) -> Self {
+        ProcessTree {
+            pid,
+            own_group: own_group && pid > 1 && group_of(std::process::id()) != Some(pid),
+            captured: false,
+            escaped: Vec::new(),
+            incomplete: false,
+        }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub fn own_group(&self) -> bool {
+        self.own_group
+    }
+
+    /// Whether every owned worker's termination can be verified (requires an owned process group
+    /// and complete descendant/identity checks).
+    pub fn workers_verified(&self) -> bool {
+        self.own_group && !self.incomplete
+    }
+
+    pub fn mark_incomplete(&mut self) {
+        self.incomplete = true;
+    }
+
+    /// Captures verified live descendants once before stdin EOF or killing, confirming direct-child
+    /// ownership first so an externally reaped/recycled PID's tree is never enumerated.
+    pub fn capture_once(&mut self) {
+        if self.captured {
+            return;
+        }
+        self.captured = true;
+        if self.pid <= 1 {
+            return;
+        }
+        match peek_child(self.pid) {
+            ChildState::NotChild => self.incomplete = true,
+            ChildState::Exited => {}
+            ChildState::Running => self.scan_descendants(),
+        }
+    }
+
+    /// Merges newly spawned live descendants while the direct child is still running (e.g. during
+    /// graceful stdin-EOF disposal before force-killing).
+    pub fn capture_refresh(&mut self) {
+        self.captured = true;
+        if self.pid <= 1 {
+            return;
+        }
+        if peek_child(self.pid) == ChildState::Running {
+            self.scan_descendants();
+        }
+    }
+
+    fn scan_descendants(&mut self) {
+        if is_zombie(self.pid) {
+            return;
+        }
+        match snapshot_descendants(self.pid) {
+            Some(list) => {
+                for proc in list {
+                    if !self.escaped.contains(&proc) {
+                        self.escaped.push(proc);
+                    }
+                }
+            }
+            None => self.incomplete = true,
+        }
+    }
+
+    /// Drops escaped descendants confirmed gone/replaced; marks verification incomplete if any
+    /// captured PID is still live but its start identity can no longer be queried.
+    pub fn prune_escaped(&mut self) {
+        let mut incomplete = false;
+        self.escaped.retain(|&p| match verified_status(p) {
+            ProcStatus::SameAlive => true,
+            ProcStatus::Gone => false,
+            ProcStatus::Unknown => {
+                incomplete = true;
+                false
+            }
+        });
+        if incomplete {
+            self.incomplete = true;
+        }
+    }
+
+    /// Signals tracked escaped descendants still matching their verified start key.
+    pub fn kill_escaped(&mut self) -> bool {
+        self.prune_escaped();
+        let mut ok = true;
+        for &proc in &self.escaped {
+            if !signal_verified(proc, Signal::Kill) && verified_status(proc) == ProcStatus::SameAlive {
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    /// Captures descendants if needed, kills the pinned process group (when owned and still our
+    /// direct child), kills verified escaped descendants, and kills the leader via `kill_leader`.
+    pub fn kill_tree(&mut self, kill_leader: impl FnOnce() -> bool) -> bool {
+        self.capture_once();
+        let child_state = peek_child(self.pid);
+        let mut ok = true;
+        if self.own_group && child_state != ChildState::NotChild {
+            if signal_group(self.pid, Signal::Kill).is_err() && group_alive(self.pid) {
+                ok = false;
+            }
+        }
+        if !self.kill_escaped() {
+            ok = false;
+        }
+        if child_state != ChildState::NotChild && !kill_leader() {
+            ok = false;
+        }
+        ok
+    }
+
+    /// Checks whether the direct child leader, every other non-zombie member of its pinned process
+    /// group, and every verified escaped descendant have exited, reaping the leader via
+    /// `reap_leader` ONLY once the group and escaped list are empty so PGID `pid` stays pinned.
+    pub fn try_reap_tree(&mut self, reap_leader: impl FnOnce() -> bool) -> bool {
+        self.prune_escaped();
+        match peek_child(self.pid) {
+            ChildState::Running => false,
+            ChildState::Exited => {
+                if !self.escaped.is_empty() {
+                    return false;
+                }
+                if self.own_group && other_group_members(self.pid, self.pid) != Some(false) {
+                    return false;
+                }
+                reap_leader()
+            }
+            ChildState::NotChild => {
+                if !self.escaped.is_empty() {
+                    return false;
+                }
+                if self.own_group {
+                    self.incomplete = true;
+                }
+                reap_leader()
+            }
+        }
+    }
+
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn kill_escaped_readonly(&self) {
+        for &proc in &self.escaped {
+            signal_verified(proc, Signal::Kill);
+        }
+    }
+
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn any_escaped_alive(&self) -> bool {
+        self.escaped.iter().any(|&p| verified_status(p) == ProcStatus::SameAlive)
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    fn push_escaped_for_test(&mut self, proc: VerifiedProc) {
+        self.escaped.push(proc);
+    }
+}
+
+#[cfg(test)]
+mod proc_tree_tests {
+    use super::*;
+
+    #[test]
+    fn verified_status_and_process_tree_carry_unknown_and_unowned_pid_as_incomplete() {
+        // PID 1 (init/launchd) is alive and non-zombie, but on macOS `proc_pidinfo` refuses it
+        // (`None`) while on Linux `/proc/1/stat` is readable with a different start_key. Verify
+        // both the `ProcStatus` contract and `ProcessTree::capture_once` ownership check.
+        let unowned = ProcessTree::new(1, true);
+        assert!(!unowned.own_group());
+        assert!(!unowned.workers_verified());
+
+        // A live PID that is not our direct child (our own PID) must never be enumerated and must
+        // mark verification incomplete.
+        let me = std::process::id();
+        let mut not_child = ProcessTree::new(me, true);
+        // `me` may equal our PGID in some harnesses, so test with an explicit non-child PID too.
+        not_child.capture_once();
+        assert!(!not_child.workers_verified());
+
+        // On macOS, PID 1 is alive (`EPERM`) and `proc_start_key(1)` returns `None`, so
+        // `verified_status` reports `ProcStatus::Unknown` and `prune_escaped` marks `incomplete`.
+        #[cfg(target_os = "macos")]
+        {
+            let p = VerifiedProc { pid: 1, start_key: 12345 };
+            // `pid <= 1` is treated as `Gone` by guard; find a live non-owned process if present,
+            // or verify the Unknown path via `verified_status` on any root daemon (`pid > 1`).
+            assert_eq!(verified_status(p), ProcStatus::Gone);
+            // PID 0/1 are guarded; check our own PID with a mismatched key returns Gone.
+            assert_eq!(verified_status(VerifiedProc { pid: me, start_key: 0 }), ProcStatus::Gone);
+            let my_key = proc_start_key(me).expect("start key for self");
+            assert_eq!(verified_status(VerifiedProc { pid: me, start_key: my_key }), ProcStatus::SameAlive);
+            // Any live root-owned PID > 1 (e.g. launchd/syslogd/etc.) has `alive == true` and
+            // `proc_start_key == None`, exercising `ProcStatus::Unknown` -> `incomplete = true`.
+            if let Some(root_pid) = (2u32..500).find(|&pid| alive(pid) && !is_zombie(pid) && proc_start_key(pid).is_none()) {
+                assert_eq!(verified_status(VerifiedProc { pid: root_pid, start_key: 1 }), ProcStatus::Unknown);
+                let mut tree = ProcessTree::new(999_999, true);
+                assert!(tree.workers_verified());
+                tree.push_escaped_for_test(VerifiedProc { pid: root_pid, start_key: 1 });
+                tree.prune_escaped();
+                assert!(!tree.workers_verified(), "ProcStatus::Unknown must mark ProcessTree incomplete");
+                assert!(!tree.any_escaped_alive(), "Unknown PID is dropped after marking incomplete so reaper does not spin");
+            }
+        }
     }
 }
 

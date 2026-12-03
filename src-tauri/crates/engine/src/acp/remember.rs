@@ -789,10 +789,13 @@ pub(super) fn persist_let_go(detached: Vec<(String, Option<(i64, TurnMark)>, boo
 }
 
 /// Persists turn-end queue changes (including any previously recorded `UNFLUSHED_QUEUES` failure)
-/// and the turn's final `TurnMark` atomically under `sync`.
+/// and the turn's final `TurnMark` atomically under `sync`. Always routes `TurnMark::Paused` (or
+/// any session holding `unflushed_pause`) through checked `try_note_queue_and_turn_locked` so a
+/// failed write with an empty queue keeps the recovery block pending in memory and `UNFLUSHED_QUEUES`.
 pub(super) fn persist_turn_end(sync: &SyncGuard, key: &str, queue_changed: bool, cut_mid_work: bool, paused_cut: bool, began: Option<i64>, ended_at: i64) {
     let end_turn_mark = (!cut_mid_work).then_some(began).flatten().map(|b| (b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done }));
-    let ok = if queue_changed || has_unflushed_queue(key) {
+    let is_pause = matches!(end_turn_mark, Some((_, TurnMark::Paused(_))));
+    let ok = if queue_changed || is_pause || has_unflushed_queue(key) || state().sessions.get(key).is_some_and(|h| h.unflushed_pause.is_some()) {
         try_note_queue_and_turn_locked(sync, key, end_turn_mark).is_ok()
     } else if let Some((b, mark)) = end_turn_mark {
         note_turn_locked(sync, key, b, mark);
