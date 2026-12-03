@@ -657,7 +657,9 @@ mod tests {
             disabled: true,
             chrome_profile: None,
         });
-        config::write(&disabled_cfg).unwrap();
+        // Write config inside `os::as_if(Os::MacOs, ...)` so `config::config_path()` resolves to
+        // the same macOS path on Linux/Windows CI runners as inside `engine.open(...)`.
+        crate::os::as_if(crate::os::Os::MacOs, || config::write(&disabled_cfg)).unwrap();
 
         // 1. Disabled account must fail through `Handle::open` BEFORE unarchiving.
         let played_disabled = crate::launch::stage::play(
@@ -665,7 +667,7 @@ mod tests {
             |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
             || crate::os::as_if(crate::os::Os::MacOs, || engine.open(&work_s, "s|claude:claude:sess-c1|resume")),
         );
-        assert!(played_disabled.got.is_err());
+        assert!(played_disabled.got.as_ref().unwrap_err().to_string().contains("turned off"), "{:?}", played_disabled.got);
         assert!(engine.board().session("claude:claude:sess-c1").is_none());
         assert!(engine.archived().contains("claude:claude:sess-c1"));
 
@@ -673,8 +675,11 @@ mod tests {
         //    session moves immediately from `engine.archived()` onto `engine.board()`.
         let mut enabled_cfg = disabled_cfg;
         enabled_cfg.accounts[0].disabled = false;
-        let _ = std::fs::remove_file(config::config_path());
-        config::write(&enabled_cfg).unwrap();
+        crate::os::as_if(crate::os::Os::MacOs, || {
+            let _ = std::fs::remove_file(config::config_path());
+            config::write(&enabled_cfg)
+        })
+        .unwrap();
         let played = crate::launch::stage::play(
             Default::default(),
             |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
