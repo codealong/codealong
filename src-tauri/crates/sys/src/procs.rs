@@ -734,7 +734,11 @@ fn drive_raw_with(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout
     let deadline = Instant::now() + timeout;
     cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| not_started(program, e))?;
-    let mut group_handle = group.then(|| crate::os::procs::Group::attach(&child));
+    let mut group_handle = if group {
+        Some(crate::os::procs::Group::attach(&mut child).map_err(|e| not_started(program, e))?)
+    } else {
+        None
+    };
     if background {
         // Lowered once it's started: lowering it in the child, before its program runs, takes a
         // fork (`command`). The moment between goes to loading the program.
@@ -1344,7 +1348,9 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let pidfile = dir.join("child.pid");
         let sh = crate::procs::posix_tool("sh");
-        let script = format!("sleep 30 & echo {} > '{}'; wait", LAST_PID, pidfile.display());
+        // Subshell launcher immediately spawns a background descendant and exits, leaving an
+        // orphaned grandchild while the outer command stays alive until timeout.
+        let script = format!("(sleep 30 & echo {} > '{}'); sleep 30", LAST_PID, pidfile.display());
         let err = run_in_bounded(&sh, &["-c", &script], &dir, &[], "", Duration::from_millis(1500), 4096).unwrap_err();
         assert!(err.to_string().contains("timed out"), "{err}");
         let pid: u32 = std::fs::read_to_string(&pidfile).ok().and_then(|s| s.trim().parse().ok()).expect("child pid recorded");

@@ -666,18 +666,30 @@ pub struct Item {
 
 /// The schedules, or why schedules.json doesn't read. No file is no schedules.
 pub fn load() -> Result<File> {
-    Ok(crate::store::read(&path(), WHAT)?.unwrap_or_default())
+    load_in(&support_dir())
+}
+
+pub(crate) fn load_in(support: &std::path::Path) -> Result<File> {
+    Ok(crate::store::read(&support.join("schedules.json"), WHAT)?.unwrap_or_default())
 }
 
 /// What happened to them. A file that doesn't read is none, and the scheduler won't write over it.
 pub fn load_runs() -> Result<Runs> {
-    Ok(crate::store::read(&runs_path(), WHAT_RUNS)?.unwrap_or_default())
+    load_runs_in(&support_dir())
+}
+
+pub(crate) fn load_runs_in(support: &std::path::Path) -> Result<Runs> {
+    Ok(crate::store::read(&support.join("schedule-runs.json"), WHAT_RUNS)?.unwrap_or_default())
 }
 
 /// Changes the schedules under the file's lock: `f` says what it did, or why it didn't.
 pub fn change<R>(f: impl FnOnce(&mut File) -> Result<R>) -> Result<R> {
+    change_in(&support_dir(), f)
+}
+
+pub(crate) fn change_in<R>(support: &std::path::Path, f: impl FnOnce(&mut File) -> Result<R>) -> Result<R> {
     let mut out = None;
-    crate::store::change(&path(), WHAT, |file: &mut File| {
+    crate::store::change(&support.join("schedules.json"), WHAT, |file: &mut File| {
         let r = f(file);
         let changed = r.is_ok();
         out = Some(r);
@@ -688,8 +700,12 @@ pub fn change<R>(f: impl FnOnce(&mut File) -> Result<R>) -> Result<R> {
 
 /// Changes what happened to them, under the runs file's lock.
 pub fn change_runs<R>(f: impl FnOnce(&mut Runs) -> R) -> Result<R> {
+    change_runs_in(&support_dir(), f)
+}
+
+pub(crate) fn change_runs_in<R>(support: &std::path::Path, f: impl FnOnce(&mut Runs) -> R) -> Result<R> {
     let mut out = None;
-    crate::store::change(&runs_path(), WHAT_RUNS, |runs: &mut Runs| {
+    crate::store::change(&support.join("schedule-runs.json"), WHAT_RUNS, |runs: &mut Runs| {
         out = Some(f(runs));
         true
     })?;
@@ -1278,77 +1294,7 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
         }
     };
     let out = match op {
-        Op::Save { mut schedule } => {
-            schedule.name = schedule.name.trim().to_string();
-            let saved = change(|file| {
-                let old = file.schedules.iter().position(|s| !schedule.id.is_empty() && s.id == schedule.id);
-                if file.schedules.iter().any(|s| s.id != schedule.id && s.name.eq_ignore_ascii_case(&schedule.name)) {
-                    bail!("There's a schedule named {} already.", schedule.name);
-                }
-                if let Some(why) = orchestrate::clash(file, &schedule) {
-                    bail!("{why}");
-                }
-                match old.map(|i| &file.schedules[i]) {
-                    Some(was) => {
-                        schedule.created_at = was.created_at;
-                        schedule.created_by = was.created_by.clone();
-                        let resumed = was.paused && !schedule.paused;
-                        schedule.resumed_at = if resumed || starts_afresh(was, &schedule) { Some(now) } else { was.resumed_at };
-                        schedule.finished_at = kept_finished(was, &schedule);
-                        // Made this machine's alone: the other machines drop their copies.
-                        if was.runs_on.shared() && !schedule.runs_on.shared() {
-                            file.gone.push(codealong_peer::schedules::Gone { id: schedule.id.clone(), at: now });
-                        }
-                    }
-                    None => {
-                        if schedule.id.is_empty() {
-                            schedule.id = new_id();
-                        }
-                        schedule.created_at = now;
-                        schedule.created_by = by.map(str::to_string);
-                        schedule.finished_at = None;
-                    }
-                }
-                schedule.updated_at = now;
-                (schedule.checkout, schedule.folder_only) = checkout_for(&schedule, old.map(|i| &file.schedules[i]), board);
-                // A time that's the same as it was isn't checked again: one whose `once` time has run
-                // can still be renamed, told something else, paused and resumed.
-                let same = old.is_some_and(|i| file.schedules[i].when == schedule.when);
-                if let Err(why) = checked(&schedule, cfg, (!same).then_some(now), zone) {
-                    bail!("{why}");
-                }
-                if schedule.runs_on.shared() {
-                    file.gone.retain(|g| g.id != schedule.id);
-                }
-                match old {
-                    Some(i) => file.schedules[i] = schedule.clone(),
-                    None => file.schedules.push(schedule.clone()),
-                }
-                Ok(schedule)
-            })?;
-            // Switching a schedule to a command-only action drops any prompt queued for its old
-            // session, only if the schedule is still `To::Command` at this save's revision and the
-            // queued item predates it so a concurrent edit back to a session isn't clobbered.
-            if saved.run.to == To::Command {
-                let mut read_err = None;
-                crate::store::change(&runs_path(), WHAT_RUNS, |r: &mut Runs| {
-                    if r.of.get(&saved.id).and_then(|t| t.queued.as_ref()).is_none() {
-                        return false;
-                    }
-                    match load() {
-                        Ok(file) => clear_queued_for_command(r, &saved, file.schedules.iter().find(|s| s.id == saved.id)),
-                        Err(e) => {
-                            read_err = Some(e);
-                            false
-                        }
-                    }
-                })?;
-                if let Some(e) = read_err {
-                    return Err(e);
-                }
-            }
-            OpResult::Schedule(saved)
-        }
+        Op::Save { schedule } => OpResult::Schedule(save_in(&support_dir(), schedule, by, board, cfg, now, zone)?),
         Op::Remove { id } => {
             let removed = change(|file| {
                 let id = found(file, &id)?;
@@ -1461,22 +1407,75 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
     Ok(out)
 }
 
-/// Clears a schedule's queued prompt when `saved` switched it to `To::Command`, only if
-/// `current` (re-read under the runs lock) is still `To::Command` at `saved`'s revision and the
-/// queued item predates `saved.updated_at`.
-fn clear_queued_for_command(runs: &mut Runs, saved: &Schedule, current: Option<&Schedule>) -> bool {
-    if saved.run.to != To::Command {
-        return false;
-    }
-    if !current.is_some_and(|s| s.run.to == To::Command && s.updated_at == saved.updated_at) {
-        return false;
-    }
-    let Some(t) = runs.of.get_mut(&saved.id) else { return false };
-    if t.queued.as_ref().is_some_and(|q| q.at <= saved.updated_at) {
-        t.queued = None;
-        return true;
-    }
-    false
+/// Saves a schedule under `support` (`schedules.json` and, when editing an existing schedule to
+/// `To::Command`, clearing any stale queued prompt in `schedule-runs.json` while holding
+/// `schedules.json`'s lock so cleanup failure prevents persisting the edit and no concurrent edit
+/// can race with it). Adding a brand-new `To::Command` schedule has no run state and does not
+/// touch `schedule-runs.json`.
+#[allow(clippy::too_many_arguments)]
+fn save_in(support: &std::path::Path, mut schedule: Schedule, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<Schedule> {
+    schedule.name = schedule.name.trim().to_string();
+    let runs_file = support.join("schedule-runs.json");
+    change_in(support, |file| {
+        let old = file.schedules.iter().position(|s| !schedule.id.is_empty() && s.id == schedule.id);
+        if file.schedules.iter().any(|s| s.id != schedule.id && s.name.eq_ignore_ascii_case(&schedule.name)) {
+            bail!("There's a schedule named {} already.", schedule.name);
+        }
+        if let Some(why) = orchestrate::clash(file, &schedule) {
+            bail!("{why}");
+        }
+        match old.map(|i| &file.schedules[i]) {
+            Some(was) => {
+                schedule.created_at = was.created_at;
+                schedule.created_by = was.created_by.clone();
+                let resumed = was.paused && !schedule.paused;
+                schedule.resumed_at = if resumed || starts_afresh(was, &schedule) { Some(now) } else { was.resumed_at };
+                schedule.finished_at = kept_finished(was, &schedule);
+                // Made this machine's alone: the other machines drop their copies.
+                if was.runs_on.shared() && !schedule.runs_on.shared() {
+                    file.gone.push(codealong_peer::schedules::Gone { id: schedule.id.clone(), at: now });
+                }
+            }
+            None => {
+                if schedule.id.is_empty() {
+                    schedule.id = new_id();
+                }
+                schedule.created_at = now;
+                schedule.created_by = by.map(str::to_string);
+                schedule.finished_at = None;
+            }
+        }
+        schedule.updated_at = now;
+        (schedule.checkout, schedule.folder_only) = checkout_for(&schedule, old.map(|i| &file.schedules[i]), board);
+        // A time that's the same as it was isn't checked again: one whose `once` time has run
+        // can still be renamed, told something else, paused and resumed.
+        let same = old.is_some_and(|i| file.schedules[i].when == schedule.when);
+        if let Err(why) = checked(&schedule, cfg, (!same).then_some(now), zone) {
+            bail!("{why}");
+        }
+        // Clear any prompt queued for an existing schedule's old session before committing the
+        // edit to `schedules.json`: holding the schedules lock prevents a concurrent edit from
+        // racing, and an unreadable/unwritable runs file aborts the edit instead of leaving
+        // half-committed state.
+        if old.is_some() && schedule.run.to == To::Command {
+            crate::store::change(&runs_file, WHAT_RUNS, |r: &mut Runs| {
+                let Some(t) = r.of.get_mut(&schedule.id) else { return false };
+                if t.queued.as_ref().is_some_and(|q| q.at <= now) {
+                    t.queued = None;
+                    return true;
+                }
+                false
+            })?;
+        }
+        if schedule.runs_on.shared() {
+            file.gone.retain(|g| g.id != schedule.id);
+        }
+        match old {
+            Some(i) => file.schedules[i] = schedule.clone(),
+            None => file.schedules.push(schedule.clone()),
+        }
+        Ok(schedule)
+    })
 }
 
 /// When a schedule's times were last said: as it was made, told to run at other times, or resumed.
@@ -2074,38 +2073,55 @@ mod tests {
     }
 
     #[test]
-    fn clearing_command_queue_is_tied_to_schedule_revision_and_item_time() {
-        let saved = Schedule {
-            id: "s-cmd".into(),
-            updated_at: 200,
-            run: Run { to: To::Command, command: "echo ok".into(), ..Run::default() },
-            ..Schedule::default()
-        };
-        let queued = |at: i64| Runs {
-            of: [("s-cmd".to_string(), Track { queued: Some(Queued { at, why: vec!["its 9:00 run".into()], ..Queued::default() }), ..Track::default() })].into(),
-            ..Runs::default()
-        };
+    fn command_save_keeps_persisted_state_consistent_with_runs_cleanup() {
+        let support = crate::store::test_dir("schedule-cmd-save-runs");
+        let cfg = Config::default();
 
-        // Matching revision and older queued prompt: cleared.
-        let mut runs = queued(150);
-        assert!(clear_queued_for_command(&mut runs, &saved, Some(&saved)));
-        assert!(runs.of["s-cmd"].queued.is_none());
+        // 1. Adding a new To::Command schedule succeeds even if schedule-runs.json is corrupt,
+        //    because a brand-new schedule has no queued prompt to clean up.
+        std::fs::write(support.join("schedule-runs.json"), "{not valid json").unwrap();
+        let added = save_in(
+            &support,
+            Schedule { name: "Fresh cmd".into(), when: When::Time { rule: "daily 9:00".into() }, run: Run { to: To::Command, command: "echo ok".into(), ..Run::default() }, ..Schedule::default() },
+            None,
+            None,
+            &cfg,
+            100,
+            &rule::Local,
+        )
+        .unwrap();
+        assert_eq!(load_in(&support).unwrap().schedules.len(), 1);
+        assert_eq!(load_in(&support).unwrap().schedules[0].id, added.id);
 
-        // Concurrent edit switched it back to a session and queued a new prompt: preserved.
-        let switched_back = Schedule { updated_at: 205, run: Run { to: To::Thread, prompt: "Look".into(), ..Run::default() }, ..saved.clone() };
-        let mut runs = queued(210);
-        assert!(!clear_queued_for_command(&mut runs, &saved, Some(&switched_back)));
-        assert_eq!(runs.of["s-cmd"].queued.as_ref().map(|q| q.at), Some(210));
+        // 2. Editing an existing session schedule to To::Command while schedule-runs.json is
+        //    unreadable returns Err AND does NOT commit the edit to schedules.json.
+        let sess = save_in(
+            &support,
+            Schedule { name: "Was session".into(), when: When::Time { rule: "daily 9:00".into() }, run: Run { to: To::Thread, prompt: "Look".into(), ..Run::default() }, ..Schedule::default() },
+            None,
+            None,
+            &cfg,
+            110,
+            &rule::Local,
+        )
+        .unwrap();
+        let edit_to_cmd = Schedule { run: Run { to: To::Command, command: "echo switched".into(), ..Run::default() }, ..sess.clone() };
+        assert!(save_in(&support, edit_to_cmd.clone(), None, None, &cfg, 120, &rule::Local).is_err());
+        let persisted = load_in(&support).unwrap().schedules.into_iter().find(|s| s.id == sess.id).unwrap();
+        assert_eq!(persisted.run.to, To::Thread, "failed cleanup must prevent persisting the edit");
 
-        // Same revision but prompt queued after `saved.updated_at`: preserved.
-        let mut runs = queued(201);
-        assert!(!clear_queued_for_command(&mut runs, &saved, Some(&saved)));
-        assert_eq!(runs.of["s-cmd"].queued.as_ref().map(|q| q.at), Some(201));
+        // 3. Once schedule-runs.json is readable and holds a queued prompt, editing to To::Command
+        //    commits the edit and clears the stale queued prompt atomically under the schedules lock.
+        std::fs::remove_file(support.join("schedule-runs.json")).unwrap();
+        change_runs_in(&support, |r| {
+            r.of.insert(sess.id.clone(), Track { queued: Some(Queued { at: 115, why: vec!["old".into()], ..Queued::default() }), ..Track::default() });
+        })
+        .unwrap();
+        let switched = save_in(&support, edit_to_cmd, None, None, &cfg, 130, &rule::Local).unwrap();
+        assert_eq!(switched.run.to, To::Command);
+        assert_eq!(load_in(&support).unwrap().schedules.into_iter().find(|s| s.id == sess.id).unwrap().run.to, To::Command);
+        assert!(load_runs_in(&support).unwrap().of[&sess.id].queued.is_none());
 
-        // Newer command save supersedes the older save's cleanup.
-        let newer_cmd = Schedule { updated_at: 205, ..saved.clone() };
-        let mut runs = queued(150);
-        assert!(!clear_queued_for_command(&mut runs, &saved, Some(&newer_cmd)));
-        assert!(runs.of["s-cmd"].queued.is_some());
+        let _ = std::fs::remove_dir_all(&support);
     }
 }
