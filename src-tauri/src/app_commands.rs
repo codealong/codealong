@@ -494,18 +494,6 @@ fn session_window(app: tauri::AppHandle, window: tauri::WebviewWindow, key: Stri
     kept::pop_session(&app, key, panel::frame(&window), keys.unwrap_or(false)).map_err(words)
 }
 
-/// Puts a session kept in a window of its own back: the window closes, and with `reveal` (as
-/// `show_main` takes it) the main window comes forward on it. Its own window asks for both
-/// together, so the main window hears it's no longer kept before it's asked to show it.
-#[tauri::command]
-fn session_put_back(app: tauri::AppHandle, key: String, reveal: Option<serde_json::Value>) -> Result<(), String> {
-    kept::put_back_session(&app, &key);
-    match reveal {
-        Some(reveal) => front::show_main(&app, Some(reveal)).map_err(words),
-        None => Ok(()),
-    }
-}
-
 /// The sessions kept in windows of their own; `session-windows` events say when that changes.
 #[tauri::command]
 fn session_windows(app: tauri::AppHandle) -> Vec<String> {
@@ -1257,7 +1245,7 @@ async fn read_markdown(path: String, asked: Option<bool>) -> Result<sentfiles::M
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
+        $($then)*![open_project_window, get_board, open_target, open_config, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
     };
 }
 
@@ -1456,7 +1444,6 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(kept_resize(width: f64, height: f64) -> ()),
         app_cmd!(kept_close() -> ()),
         app_cmd!(session_window(key: String, keys: Option<bool>) -> ()),
-        app_cmd!(session_put_back(key: String, reveal: Option<serde_json::Value>) -> ()),
         app_cmd!(session_windows() -> Vec<String>),
         app_cmd!(side_window(key: String, keys: Option<bool>) -> ()),
         app_cmd!(side_windows() -> Vec<String>),

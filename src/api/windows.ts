@@ -28,13 +28,6 @@ export async function sessionWindow(key: string, keys: boolean): Promise<void> {
   await appCall('session_window', { key, keys });
 }
 
-/** Puts a session kept in a window of its own back: the window closes, and with `reveal` the main
- *  window comes forward on it, as `showMain` brings it. */
-export async function sessionPutBack(key: string, reveal: Reveal | null = null): Promise<void> {
-  if (!inTauri) return;
-  await appCall('session_put_back', { key, reveal: reveal as unknown as JsonValue | null });
-}
-
 /** The sessions kept in windows of their own. */
 export async function sessionWindows(): Promise<string[]> {
   if (!inTauri) return [];

@@ -27,9 +27,8 @@
 // says Show in main window, which brings the panel up. Any other session shown as a card (the
 // notch, the peek, a kept session, the waiting window) has Main window beside its Open button,
 // which brings that panel up on it as Open in main window in its ⋯ menu does: the menu alone hid
-// it. It's the icon alone where the card is narrow (the peek). In a kept session's window it puts
-// the session back there (Put back in main window), its window closing, since the main window's
-// panel leaves a kept session to its window.
+// it. It's the icon alone where the card is narrow (the peek). In a kept session's window it brings
+// the main window forward on the session while leaving the kept window open.
 //
 // A window says what it can do by what it passes: the main window can expand the panel and pop
 // the session out into a window of its own, the peek can keep the session on the desktop (the
@@ -137,8 +136,10 @@ export interface SessionHeaderProps {
   onKeep?: () => void;
   keepTitle?: string;
   /** Pops it out of the main window's panel into a window of its own (kept.rs `pop_session`), the
-   *  window the peek's Keep makes: the panel's way to what Keep does. */
+   *  window the peek's Keep makes: the panel's way to what Keep does. When `poppedOut` is true,
+   *  the window is already open and clicking brings it forward. */
   onPopOut?: () => void;
+  poppedOut?: boolean;
   /** Puts the card away: the peek, or a session kept on the desktop, which leaves it.
    *  `closeTitle` says how, where it isn't a kept session's way. */
   onClose?: () => void;
@@ -468,7 +469,7 @@ function SessionLabels({ session: s, relabel, adds }: { session: Session; relabe
   );
 }
 
-export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, onMove, accountLimit }: SessionHeaderProps) {
+export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane, prs = [], onShowPr, onOpenPr, onPrMenu, todos, onShowTodo, lineage, schedule, onShowSchedule, onShowSession, onSessionMenu, onShowStarting, onStartingMenu, onMenu, onSeen, actions, seenAbove, onKeep, keepTitle, onPopOut, poppedOut, onClose, closeTitle, renaming, onRename, device, back, maximized, onMaximize, compact, accountBelow, inMain, onMove, accountLimit }: SessionHeaderProps) {
   const [details, setDetails] = useState(false);
   const [allPrs, setAllPrs] = useState(false);
   const [allTodos, setAllTodos] = useState(false);
@@ -568,7 +569,18 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           )}
           {seen && <Button variant="ghost" size="sm" icon="check" aria-label="Mark as seen" title={keysIn('Mark as seen: it goes idle and leaves the bar (⌘E)')} className="ca-sessinsp-seen" onClick={seen} />}
           {onKeep && <Button variant="ghost" size="sm" icon="pin" aria-label="Keep on the desktop" title={keepTitle ?? 'Keep on the desktop: it stays up, here, until you close it. Dragging it by its header, or its edge to make it bigger, keeps it too.'} onClick={onKeep} />}
-          {onPopOut && <Button variant="ghost" size="sm" icon="picture-in-picture-on" aria-label="Pop out" title="Pop out into a window of its own, which floats over your other apps until you close it or put it back" className="ca-sessinsp-popout" onClick={onPopOut} />}
+          {onPopOut && (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="picture-in-picture-on"
+              aria-label={poppedOut ? 'Show its window' : 'Pop out'}
+              aria-pressed={poppedOut}
+              title={poppedOut ? 'Show its window: it’s open in a window of its own' : 'Pop out into a window of its own, which floats over your other apps until you close it'}
+              className={poppedOut ? 'ca-sessinsp-popout is-on' : 'ca-sessinsp-popout'}
+              onClick={onPopOut}
+            />
+          )}
           {onMaximize && (
             <Button
               variant="ghost"

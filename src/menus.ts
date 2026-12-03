@@ -71,9 +71,6 @@ export interface SessionCan {
   heading?: boolean;
   /** Shows it in the main window, from the other windows. */
   reveal?: () => void;
-  /** Puts it back in the main window from the window it's kept in, which closes (kept.rs): in
-   *  place of `reveal`, as the main window's panel leaves a kept session to its window. */
-  putBack?: () => void;
   /** The sessions kept in windows of their own (kept.ts), for Open in its own window, which pops
    *  it out of the main window (kept.rs `pop_session`), or Show its window once it's out. Without
    *  it there's no such item. */
@@ -173,7 +170,7 @@ export const SESSION_CAN = {
    *  notch's (ui/NotchSession.tsx) and the peek's (ui/Peek.tsx). */
   waiting: ['report', 'open', 'reveal', 'reply', 'rename', 'left', 'failed', 'moving', 'worktrees'],
   notch: ['report', 'open', 'reveal', 'rename', 'left', 'failed', 'moving'],
-  peek: ['report', 'open', 'reveal', 'putBack', 'rename', 'left', 'moving'],
+  peek: ['report', 'open', 'reveal', 'rename', 'left', 'moving'],
   /** The notch's part, and the peek's, for another session their card's header names (one it
    *  came from, or that came of it): it shows in Codealong, and what's done to it leaves the
    *  window on the session it shows. */
@@ -306,7 +303,6 @@ export interface SessionActions {
   ownTerminal?: MenuAction;
   pr?: MenuAction;
   chrome?: MenuAction;
-  /** Open in main window, or from the window it's kept in, Put back in main window. */
   reveal?: MenuAction;
   /** Open in its own window, out of the main window's panel, or Show its window once it's out. */
   window?: MenuAction;
@@ -602,7 +598,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     // Its tab in Chrome, in whichever profile's window has it; Chrome here, so not for a session
     // on another device.
     chrome: here && s.chrome ? { label: chromeLabel(s.chrome), run: () => can.open(lane, `s|${s.key}|chrome`) } : undefined,
-    reveal: can.putBack ? { label: 'Put back in main window', run: can.putBack } : can.reveal && { label: 'Open in main window', run: can.reveal },
+    reveal: can.reveal && { label: 'Open in main window', run: can.reveal },
     // The window the peek's Keep makes, beside the window asking: it takes the keyboard, so you go
     // on there.
     window: can.windows ? { label: can.windows.has(s.key) ? 'Show its window' : 'Open in its own window', run: () => void sessionWindow(s.key, true).catch((e: unknown) => report.error(errorText(e))) } : undefined,

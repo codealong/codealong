@@ -1,6 +1,6 @@
 // Checks a session's card (SessionCard.tsx), the same in the bar's peek, a session kept on the
 // desktop and the waiting window: its header leaves snoozing, archiving and pinning to its menu,
-// and has Main window beside the ways to open it (in a kept session, Put back in main window), unless
+// and has Main window beside the ways to open it, unless
 // its Open button goes to the main window (a session Codealong runs); the ⋯ button and a right-click give that menu, with the
 // Sessions list's shortcuts beside what they run; and the shortcuts run them (⌃⌘P pins, ⌃⌘R
 // renames, ⌘E marks seen, ⌃⌘A archives).
@@ -11,9 +11,8 @@
 (function () {
   var head = function () { return document.querySelector('.ca-reply .ca-sessinsp-head'); };
   var button = function (label) { return document.querySelector('.ca-reply .ca-sessinsp-head button[aria-label="' + label + '"]'); };
-  // Main window, or an Open button that says it goes to the main window in its place. A kept
-  // session's puts it back there, as the main window's panel leaves a kept session to its window.
-  var mainLabel = window.__CODEALONG_KEPT__ ? 'Put back in main window' : 'Open in main window';
+  // Main window, or an Open button that says it goes to the main window in its place.
+  var mainLabel = 'Open in main window';
   var toMain = function () { return !!button(mainLabel) !== /in main window/.test(head().querySelector('.ca-sessinsp-tools').textContent); };
   var key =function (init) { window.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ bubbles: true, cancelable: true }, init))); };
   var chord = function (letter) { key({ key: letter, code: 'Key' + letter.toUpperCase(), metaKey: true, ctrlKey: true }); };
