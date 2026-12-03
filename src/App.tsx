@@ -88,7 +88,8 @@ import { NewSessionPanel } from './ui/NewSession';
 import { MeetingOffered } from './ui/Meeting';
 import { currentProject, projectsOf, type Facets } from './boardLists';
 import { columnShown, type KanbanColumn } from './boardKanban';
-import { neededArchivedKeysOf, useArchivedSessions } from './useArchivedSessions';
+import { neededArchivedKeysOf, panelArchivedTargets, useArchivedSessions } from './useArchivedSessions';
+import type { SelectionBatch } from './canvas/selection';
 import { useBoardLists } from './useBoardLists';
 import { activeSessionRows, groupOfRow, sectionOfRow, useSectionFolds } from './sectionFolds';
 import { keysIn } from './platform';
@@ -221,7 +222,12 @@ export function App() {
 
   // What was said in sessions, here and on your other devices, for the search to find them by.
   const textSearch = useTextSearch(query, { ready: !!board, devices: deviceLanes.length > 0 });
-  const neededArchived = useMemo(() => neededArchivedKeysOf(board, shownBoard, selectedKey, { drill, devices, view }), [board, shownBoard, selectedKey, drill, devices, view]);
+  const [canvasSelection, setCanvasSelection] = useState<SelectionBatch>(null);
+  const [displayedPrKey, setDisplayedPrKey] = useState<string | null>(null);
+  const neededArchived = useMemo(
+    () => neededArchivedKeysOf(board, shownBoard, selectedKey, { drill, devices, deviceFilter, view, ...panelArchivedTargets(view, canvasSelection, displayedPrKey) }),
+    [board, shownBoard, selectedKey, drill, devices, deviceFilter, view, canvasSelection, displayedPrKey],
+  );
   const onArchivedError = useCallback((e: unknown) => setToast(errorText(e)), [setToast]);
   const archivedState = useArchivedSessions({
     board,
@@ -305,8 +311,8 @@ export function App() {
     [projectNow],
   );
 
-  const mainCanvas = useMainCanvas({ board, loading, now, prefs, lists, boards, todoStore, query, said: textSearch.said, bayFilter, since, facets, setToast });
-  const { canvas, applyBoard, focusIds: focusCanvasIds, keys: canvasKeys, setSelection: setCanvasSelection, sel: canvasSel, selCtrl: canvasSelCtrl, setFit: setCanvasFit, lane: canvasLane, pick: canvasPick, barLayout: boardBarLayout, canvasFacetOptions } = mainCanvas;
+  const mainCanvas = useMainCanvas({ board, loading, now, prefs, lists, boards, todoStore, query, said: textSearch.said, bayFilter, since, facets, setToast, selection: canvasSelection, setSelection: setCanvasSelection });
+  const { canvas, applyBoard, focusIds: focusCanvasIds, keys: canvasKeys, sel: canvasSel, selCtrl: canvasSelCtrl, setFit: setCanvasFit, lane: canvasLane, pick: canvasPick, barLayout: boardBarLayout, canvasFacetOptions } = mainCanvas;
   // Making and changing the boards (boards/useBoardEdits.ts): the board or the column its dialog
   // makes or changes, what its menus and the dialogs' Save do, and Add to board › in the other
   // menus (one thing's or several of a kind picked together).
@@ -361,6 +367,8 @@ export function App() {
     const top = selected?.key;
     if (selectedKey === null && top !== undefined) setSelectedKey((k) => k ?? top);
   }, [selectedKey, selected?.key]);
+  const activePrKey = view === 'prs' && selected?.kind === 'pr' ? selected.pr.key : null;
+  useEffect(() => setDisplayedPrKey(activePrKey), [activePrKey]);
   const selectedLane = selected?.lane ?? null;
   // What the find bar in a session's panel opens on, wherever the panel shows it (useRevealFind.ts):
   // for a session this window's search found by what was said in it, the words it found there; else

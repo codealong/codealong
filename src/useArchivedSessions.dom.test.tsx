@@ -10,7 +10,8 @@ import { selectedRow } from './mainSelection';
 import { blankSchedule } from './schedules';
 import { board as makeBoard, lane as makeLane, session as makeSession } from './testing/fixtures';
 import type { ArchivedEntry, ArchivedPage, ArchivedQuery, DevicesView, PrItem, ScheduleItem } from './types';
-import { archivedSectionCount, mergeArchivedItems, neededArchivedKeysOf, useArchivedSessions, useQuickArchived } from './useArchivedSessions';
+import { archivedSectionCount, mergeArchivedItems, neededArchivedKeysOf, panelArchivedTargets, serverArchivedCount, useArchivedSessions, useQuickArchived, withArchivedSendCount } from './useArchivedSessions';
+import { ALL_PROJECTS, CHATS } from './quick';
 
 let root: Root | null = null;
 afterEach(() => {
@@ -562,12 +563,239 @@ describe('useArchivedSessions', () => {
     const sendableReq = engine.sent('archived_sessions').find((c) => (c.query as ArchivedQuery)?.sendable)?.query as ArchivedQuery;
     expect(sendableReq).toEqual({ project: 'Northwind', devices: ['local'], sendable: true, limit: 0 });
 
-    // Entering Send to fetches local sendable archived entries so the picker lists "Refactor auth".
+    // Entering Send to fetches local sendable archived entries ordered by lastPromptAt so the picker lists "Refactor auth".
     act(() => setInSendToExt(true));
     await settle();
     const pickerReq = engine.sent('archived_sessions').at(-1)?.query as ArchivedQuery;
-    expect(pickerReq).toEqual({ project: 'Northwind', devices: ['local'], sendable: true, limit: 100 });
+    expect(pickerReq).toEqual({ project: 'Northwind', devices: ['local'], sendable: true, sortBy: 'lastPromptAt', limit: 100 });
     expect(res!.board?.lanes[0].sessions.map((s) => s.key)).toEqual(['claude:claude:arch-recipient']);
+  });
+
+  it('retry re-fetches page 1 after a failed archivedRev refresh instead of calling loadMore', async () => {
+    const entries = makeEntries(60);
+    let failOnce = false;
+    engine.answer('archived_sessions', (args: { query?: ArchivedQuery }) => {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('temporary refresh failure');
+      }
+      const q = args.query ?? {};
+      const start = q.cursor ? 50 : 0;
+      const limit = q.limit ?? 50;
+      const items = entries.slice(start, start + limit);
+      return {
+        items,
+        total: entries.length,
+        nextCursor: start + items.length < entries.length ? `c:${start + items.length}` : undefined,
+      } satisfies ArchivedPage;
+    });
+
+    let setRev: (n: number) => void = () => {};
+    let state: ReturnType<typeof useArchivedSessions> | null = null;
+    function Harness() {
+      const [rev, setR] = useState(1);
+      setRev = setR;
+      const board = makeBoard({ lanes: [], archivedCounts: { Northwind: 60 }, archivedRev: rev });
+      state = useArchivedSessions({ board, project: 'Northwind', open: true, query: '', said: new Map(), facets: {}, neededKeys: [] });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+    expect(state!.items).toHaveLength(50);
+    expect(state!.hasMore).toBe(true);
+
+    // Mutate newest entry and trigger a failing refresh on archivedRev=2.
+    entries[0] = { ...entries[0], session: { ...entries[0].session, title: 'Renamed newest' } };
+    failOnce = true;
+    act(() => setRev(2));
+    await settle();
+    expect(state!.error).toContain('temporary refresh failure');
+    expect(state!.items[0].session.title).toBe('Archived task 0');
+
+    // Retry must re-fetch from page 1 (no cursor) and pick up "Renamed newest".
+    act(() => state!.retry());
+    await settle();
+    const lastReq = engine.sent('archived_sessions').at(-1)?.query as ArchivedQuery;
+    expect(lastReq.cursor).toBeUndefined();
+    expect(state!.error).toBeNull();
+    expect(state!.items[0].session.title).toBe('Renamed newest');
+  });
+
+  it('all-seeded early return invalidates any earlier in-flight hydration request', async () => {
+    let resolveFirst!: (p: ArchivedPage) => void;
+    engine.answer('archived_sessions', () => new Promise<ArchivedPage>((r) => { resolveFirst = r; }));
+
+    const entryA: ArchivedEntry = {
+      lane: makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] }),
+      session: makeSession({ key: 'claude:claude:a', title: 'Stale A', archived: true }),
+    };
+    const entryB: ArchivedEntry = {
+      lane: makeLane({ id: '/p/northwind', project: 'Northwind', sessions: [] }),
+      session: makeSession({ key: 'claude:claude:b', title: 'Fresh B', archived: true }),
+    };
+    const board = makeBoard({ lanes: [], archivedCounts: { Northwind: 2 }, archivedRev: 1 });
+
+    let setNeeded: (ks: string[]) => void = () => {};
+    let state: ReturnType<typeof useArchivedSessions> | null = null;
+    function Harness() {
+      const [needed, setN] = useState<string[]>(['claude:claude:a']);
+      setNeeded = setN;
+      state = useArchivedSessions({ board, project: 'Northwind', open: false, query: '', said: new Map(), facets: {}, neededKeys: needed });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+
+    // Seed B and switch neededKeys to [B] while A is still in flight.
+    act(() => {
+      state!.seed(entryB);
+      setNeeded(['claude:claude:b']);
+    });
+    await settle();
+    expect(state!.hydrated.map((h) => h.session.key)).toEqual(['claude:claude:b']);
+
+    // Resolving the earlier in-flight request for A must not overwrite hydrated B.
+    act(() => resolveFirst({ items: [entryA], total: 1 }));
+    await settle();
+    expect(state!.hydrated.map((h) => h.session.key)).toEqual(['claude:claude:b']);
+  });
+
+  it('hydrates displayed PRs, Canvas selections, visited PR worktrees, deviceFilter, and direct SchedulePanel refs', () => {
+    const pr1 = makePr('acme/app#1', 'claude:claude:visited-arch', '/p/visited');
+    const baseSched = blankSchedule('/p/home');
+    const sched: ScheduleItem = {
+      ...baseSched,
+      id: 'sched-1',
+      createdBy: 'claude:claude:creator-arch',
+      thread: 'claude:claude:thread-arch',
+      run: { ...baseSched.run, to: 'session', session: 'claude:claude:target-arch' },
+      runs: [],
+      whenWords: 'daily',
+      asked: 0,
+    };
+    const devices: DevicesView = {
+      enabled: true,
+      me: { key: 'me', short: 'me', name: 'Book', tailscale: 'off', tailnet: null, address: null, iroh: 'off', remoteControl: false, error: null },
+      devices: [{ key: 'mini-key', short: 'mini', name: 'Mini', color: 'blue', online: true, via: null, since: null, lastSeen: null, remoteControl: true, app: '0.39.0', linkedBack: true, loading: false, usage: [], kind: 'mac', archivedOnDemand: true, archivedCounts: { Northwind: 1 }, archivedRev: 1 }],
+      phones: [],
+      found: [],
+      asks: [],
+      lanes: [],
+      prSessions: { 'acme/app#1': [{ key: '@mini:claude:claude:remote-arch', lane: '@mini:/m/app', pushes: 0 }] },
+    };
+    const board = makeBoard({ lanes: [makeLane({ id: '/p/home', project: 'Northwind', sessions: [] }), makeLane({ id: '/p/visited', project: 'Northwind', sessions: [] })], prs: [pr1], schedules: [sched] });
+
+    // 1. Default first PR on PRs view switch + deviceFilter=['here'] omits @mini: remote session.
+    const targetsPr = panelArchivedTargets('prs', null, 'acme/app#1');
+    const hereOnly = neededArchivedKeysOf(board, null, '/p/home::live-sess', { devices, deviceFilter: ['here'] as DeviceFilter, view: 'prs', ...targetsPr });
+    expect(hereOnly.keys).toContain('claude:claude:visited-arch');
+    expect(hereOnly.keys).not.toContain('@mini:claude:claude:remote-arch');
+
+    // 2. Canvas schedule selection hydrates SchedulePanel's direct refs (createdBy, thread, run.session) even with runs=[].
+    const targetsCanvasSched = panelArchivedTargets('canvas', { kind: 'schedule', id: 'sched-1' }, null);
+    const schedKeys = neededArchivedKeysOf(board, null, null, { devices, view: 'canvas', ...targetsCanvasSched });
+    expect(schedKeys.keys).toEqual(expect.arrayContaining(['claude:claude:creator-arch', 'claude:claude:thread-arch', 'claude:claude:target-arch']));
+
+    // 3. prRowOf pairs a hydrated archived session (from home lane) with its visited PR worktree lane.
+    const laneById = new Map(board.lanes.map((l) => [l.id, l]));
+    const archivedSession = makeSession({ key: 'claude:claude:visited-arch', title: 'Worked in visited', archived: true });
+    const archivedByKey = new Map([[archivedSession.key, { lane: board.lanes[0], session: archivedSession }]]);
+    const row = prRowOf(pr1, laneById, sessionIndexOf(board.lanes), {}, archivedByKey);
+    expect(row.sessions).toHaveLength(1);
+    expect(row.sessions[0].lane.id).toBe('/p/visited');
+  });
+
+  it('refetches remote archive lists on peer archivedRev bump, avoids legacy inline double-counting, and handles Elsewhere CHATS + rankDevice + sendList total', async () => {
+    // 1. Elsewhere counts include CHATS without double-counting All projects.
+    const chatBoard = makeBoard({ lanes: [], archivedCounts: { [CHATS]: 2, Elsewhere: 1 }, archivedRev: 1 });
+    expect(serverArchivedCount(chatBoard, 'Elsewhere')).toBe(3);
+    expect(serverArchivedCount(chatBoard, CHATS)).toBe(2);
+    expect(serverArchivedCount(chatBoard, ALL_PROJECTS)).toBe(3);
+
+    // 2. Legacy peer inline archived rows are not double-counted when remoteTotal !== null.
+    const legacyInline = [{
+      kind: 'agent' as const,
+      key: '@old:/old/a::@old:claude:claude:legacy',
+      lane: makeLane({ id: '@old:/old/a', project: 'Northwind', sessions: [] }),
+      session: makeSession({ key: '@old:claude:claude:legacy', archived: true }),
+    }];
+    const localOnlyBoard = makeBoard({ lanes: [], archivedCounts: { Northwind: 1 }, archivedRev: 1 });
+    expect(archivedSectionCount(localOnlyBoard, 'Northwind', legacyInline, [], null, false)).toBe(2);
+    expect(archivedSectionCount(localOnlyBoard, 'Northwind', legacyInline, [], 2, true)).toBe(2);
+
+    // 3. withArchivedSendCount lifts truncated Send to count to live + server total.
+    expect(withArchivedSendCount({ rows: [], count: 102 }, 2, 140, true).count).toBe(142);
+
+    // 4. Peer archivedRev bump with identical archivedCounts triggers refetch, and remote-only error surfaces for Retry.
+    let remoteTitle = 'Original remote title';
+    let failRemote = false;
+    engine.answer('archived_sessions', () => {
+      if (failRemote) throw new Error('Mini timed out');
+      return {
+        items: [{
+          lane: makeLane({ id: '@mini:/m/a', project: 'Northwind', sessions: [] }),
+          session: makeSession({ key: '@mini:claude:claude:r1', title: remoteTitle, archived: true }),
+        }],
+        total: 1,
+      } satisfies ArchivedPage;
+    });
+    const mkDevices = (archivedRev: number): DevicesView => ({
+      enabled: true,
+      me: { key: 'me', short: 'me', name: 'Book', tailscale: 'off', tailnet: null, address: null, iroh: 'off', remoteControl: false, error: null },
+      devices: [{ key: 'mini-key', short: 'mini', name: 'Mini', color: 'blue', online: true, via: null, since: null, lastSeen: null, remoteControl: true, app: '0.39.0', linkedBack: true, loading: false, usage: [], kind: 'mac', archivedOnDemand: true, archivedCounts: { Northwind: 1 }, archivedRev }],
+      phones: [],
+      found: [],
+      asks: [],
+      lanes: [],
+      prSessions: {},
+    });
+
+    let setPeerRev: (n: number) => void = () => {};
+    let setRankDev: (d: string) => void = () => {};
+    let state: ReturnType<typeof useArchivedSessions> | null = null;
+    let quickRes: ReturnType<typeof useQuickArchived> | null = null;
+    function Harness() {
+      const [peerRev, setPR] = useState(1);
+      const [rankDev, setRD] = useState('local');
+      setPeerRev = setPR;
+      setRankDev = setRD;
+      const devs = mkDevices(peerRev);
+      state = useArchivedSessions({ board: makeBoard({ lanes: [], archivedCounts: {}, archivedRev: 1 }), devices: devs, deviceFilter: ['mini'], project: 'Northwind', open: true, query: '', said: new Map(), facets: {}, neededKeys: [] });
+      quickRes = useQuickArchived(chatBoard, 'Elsewhere', 'deploy', new Map(), true, true, devs, [], undefined, { rankDevice: rankDev, wantSendableCount: true });
+      return <div />;
+    }
+
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    act(() => root?.render(<Harness />));
+    await settle();
+    expect(state!.items[0]?.session.title).toBe('Original remote title');
+    expect(engine.sent('archived_sessions').some((c) => (c.query as ArchivedQuery)?.rankDevice === 'local')).toBe(true);
+    expect(quickRes!.sendableExtra).toBe(1);
+
+    // Bump peer archivedRev with identical counts -> refetches renamed title.
+    remoteTitle = 'Renamed on Mini';
+    act(() => setPeerRev(2));
+    await settle();
+    expect(state!.items[0]?.session.title).toBe('Renamed on Mini');
+
+    // Switching rankDevice re-queries Quick with the newly chosen machine.
+    act(() => setRankDev('mini'));
+    await settle();
+    expect(engine.sent('archived_sessions').some((c) => (c.query as ArchivedQuery)?.rankDevice === 'mini')).toBe(true);
+
+    // Remote-only error surfaces on state.error so Retry UI is shown and retries cleanly.
+    failRemote = true;
+    act(() => setPeerRev(3));
+    await settle();
+    expect(state!.error).toContain('Mini timed out');
+    failRemote = false;
+    act(() => state!.retry());
+    await settle();
+    expect(state!.error).toBeNull();
   });
 
   it('mergeArchivedItems drops sessions currently live on rawLanes', () => {
