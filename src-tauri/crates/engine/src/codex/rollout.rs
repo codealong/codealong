@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::model::{ModeKind, SessionMode};
+use crate::model::{ApiError, ModeKind, SessionMode};
 
 use crate::util::{command_dir, file_name, mtime_ms, note_work, one_line, only_looks, parse_rfc3339_ms, read_first_line, read_range, read_tail, resolve, scan_lines_back, work_before};
 
@@ -36,6 +36,10 @@ pub struct ThreadInfo {
     /// What failed the latest turn (`task_complete.error` or a standalone `error` event),
     /// cleared when a new turn starts, is stopped, or produces a reply.
     pub last_error: Option<String>,
+    /// Qualifying API/transport error that ended the latest turn (`ApiError { at, said }`),
+    /// kept until a new turn starts, is stopped, or produces a reply so Try again and handoff
+    /// reasons still apply after the failure is seen.
+    pub api_error: Option<ApiError>,
     /// The first prompt it was given, which names it where Codex hasn't, as the app-server's
     /// `preview` does ("usually the first user message in the thread").
     pub first_prompt: Option<String>,
@@ -491,14 +495,27 @@ fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Val
     let is_settings = |v: &Value| event_payload(v).and_then(|p| p.get("type")).and_then(Value::as_str) == Some("thread_settings_applied");
     let clears_aside = |p: &Value| p.get("type").and_then(Value::as_str) == Some("turn_aborted") || answers_aside(p);
     let decides_aside = |v: &Value| event_payload(v).is_some_and(|p| clears_aside(p) || super::aside::of(p, 0).is_some());
+    let sets_error = |v: &Value| error_message(v).is_some();
+    let clears_error = |v: &Value| {
+        event_payload(v).is_some_and(|p| match p.get("type").and_then(Value::as_str) {
+            Some("task_started" | "turn_aborted") => true,
+            Some("task_complete") => {
+                error_message(v).is_none()
+                    && p.get("last_agent_message").and_then(Value::as_str).is_some_and(|m| !m.trim().is_empty())
+            }
+            _ => prose_of(v).is_some_and(|(you, _)| !you),
+        })
+    };
+    let decides_error = |v: &Value| sets_error(v) || clears_error(v);
     let mut need_turn = !later.iter().any(is_turn_event);
     let mut need_prompt = !later.iter().any(|v| event_payload(v).and_then(prompt_of).is_some());
     let mut need_context = !later.iter().any(is_context);
     // Settings set before the last turn's context are older than what it says.
     let mut need_settings = need_context && !later.iter().any(is_settings);
     let mut need_aside = !later.iter().any(decides_aside);
+    let mut need_error = !later.iter().any(decides_error);
     let mut found = Vec::new();
-    if !need_turn && !need_prompt && !need_context && !need_aside {
+    if !need_turn && !need_prompt && !need_context && !need_aside && !need_error {
         return found;
     }
     // A turn that began behind `end` has its calls there too; once a turn event is found, the
@@ -515,7 +532,8 @@ fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Val
         let markers = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\"", "\"user_message\"", "\"UserMessage\"", "\"thread_settings_applied\""];
         let context = need_context && line.contains("\"turn_context\"");
         let aside = need_aside && line.contains("\"AgentMessage\"") && line.contains("\"async\"");
-        if !context && (!line.contains("\"event_msg\"") || (!aside && !markers.iter().any(|m| line.contains(m)))) {
+        let err = need_error && (line.contains("\"error\"") || line.contains("\"agent_message\"") || line.contains("\"AgentMessage\""));
+        if !context && (!line.contains("\"event_msg\"") || (!aside && !err && !markers.iter().any(|m| line.contains(m)))) {
             return false;
         }
         let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
@@ -544,10 +562,18 @@ fn earlier_events(path: &Path, floor: u64, end: u64, later: &[Value]) -> Vec<Val
                 }
             }
         }
+        if need_error {
+            if sets_error(&v) {
+                need_error = false;
+                keep = true;
+            } else if clears_error(&v) {
+                need_error = false;
+            }
+        }
         if keep {
             found.push(v);
         }
-        !need_turn && !need_prompt && !need_context && !need_aside
+        !need_turn && !need_prompt && !need_context && !need_aside && !need_error
     });
     found.reverse();
     found
@@ -711,7 +737,7 @@ pub(super) fn item_before_turn(rollout: &Path, cursor: u64) -> anyhow::Result<Op
 
 /// The request in a prompt you sent: a `user_message` event, or a completed `UserMessage` item,
 /// which is how newer Codex versions record it.
-fn prompt_of(payload: &Value) -> Option<String> {
+pub(super) fn prompt_of(payload: &Value) -> Option<String> {
     let text = match payload.get("type").and_then(Value::as_str)? {
         "user_message" => payload.get("message").and_then(Value::as_str)?.to_string(),
         "item_completed" => {
@@ -982,6 +1008,44 @@ pub(super) fn error_message(v: &Value) -> Option<String> {
     (kind == "task_complete").then(|| "Turn failed".to_string())
 }
 
+/// Qualifying API/transport error from a Codex `event_msg` (`error` or `task_complete.error`),
+/// matching `Session::api_error`: excludes content-policy refusals (`flagged`), usage-limit
+/// refusals, auth/sign-in errors, sandbox failures, and 4xx invalid-request errors (e.g.
+/// `model_not_found`) that retrying won't mend.
+fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
+    if flagged(v) {
+        return None;
+    }
+    let p = event_payload(v)?;
+    let err = match p.get("type").and_then(Value::as_str)? {
+        "error" => p,
+        "task_complete" => p.get("error").filter(|e| !e.is_null())?,
+        _ => return None,
+    };
+    if matches!(
+        err.get("codex_error_info").and_then(Value::as_str),
+        Some("usage_limit_exceeded" | "unauthorized" | "bad_request" | "context_window_exceeded" | "sandbox_error" | "invalid_request")
+    ) {
+        return None;
+    }
+    if let Some(raw) = err.as_str().or_else(|| err.get("message").and_then(Value::as_str)).map(str::trim) {
+        if raw.starts_with('{') {
+            if let Ok(nested) = serde_json::from_str::<Value>(raw) {
+                let status = nested.get("status").and_then(Value::as_u64);
+                let kind = nested.pointer("/error/type").and_then(Value::as_str);
+                if matches!(status, Some(400..=404 | 422))
+                    || matches!(kind, Some("invalid_request_error" | "authentication_error" | "permission_error"))
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    let msg = error_message(v)?;
+    let said = one_line(&msg, 200);
+    (!said.is_empty()).then_some(ApiError { at: ts.unwrap_or(0), said })
+}
+
 /// Codex persists turn failures as `task_complete.error`; standalone ErrorEvents name the
 /// same provider policy codes in `codex_error_info`. Older content-filter failures use the stream error's message. Check only that error or a typed
 /// assistant refusal, never prompts, tool output, ordinary prose or opaque moderation metadata.
@@ -1050,6 +1114,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.pending_approval = None;
             info.interrupted_at = None;
             info.last_error = None;
+            info.api_error = None;
         }
         "task_complete" => {
             info.turn_open = false;
@@ -1058,10 +1123,12 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.interrupted_at = None;
             if let Some(err) = error_message(v) {
                 info.last_error = Some(one_line(&err, 140));
+                info.api_error = api_error_of(v, ts.or(Some(info.last_ts)));
             } else if let Some(m) = payload.get("last_agent_message").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) {
                 info.last_agent_message = Some(one_line(m, 140));
                 info.last_agent_tail = Some(crate::util::tail(m, 600));
                 info.last_error = None;
+                info.api_error = None;
             }
         }
         "turn_aborted" => {
@@ -1071,10 +1138,12 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.asked_aside = None;
             info.interrupted_at = ts.filter(|_| payload.get("reason").and_then(Value::as_str) == Some("interrupted"));
             info.last_error = None;
+            info.api_error = None;
         }
         "error" => {
             if let Some(err) = error_message(v) {
                 info.last_error = Some(one_line(&err, 140));
+                info.api_error = api_error_of(v, ts.or(Some(info.last_ts)));
             }
         }
         // The model, level and permissions the thread's next turn runs on, written as they're
@@ -1128,6 +1197,7 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
                 note_prompt(info, &m, ts);
             } else if prose_of(v).is_some_and(|(you, _)| !you) {
                 info.last_error = None;
+                info.api_error = None;
             }
             info.pending_approval = None;
             if let Some(asked) = super::aside::of(payload, ts.unwrap_or(info.last_ts)) {
@@ -2008,6 +2078,86 @@ mod tests {
         let (dir, path) = long_rollout("error-behind", &[TURN_STARTED, PROMPT_ITEM, &nested.to_string()], &[TOKEN_COUNT]);
         let (parsed, _) = parse_rollout(&path, 0, None).unwrap();
         assert_eq!(parsed.last_error.as_deref(), Some("The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."));
+        assert!(parsed.api_error.is_none(), "400 invalid_request_error is not a retryable api_error");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // A retryable transport/API failure populates api_error, while policy/auth/400/sandbox errors do not.
+        let mut api_info = parse_meta(META_USER).unwrap();
+        apply_events(&mut api_info, &format!("{TURN_STARTED}\n{PROMPT_ITEM}\n{plain}\n"));
+        assert_eq!(
+            api_info.api_error,
+            Some(ApiError {
+                at: parse_rfc3339_ms("2026-11-20T20:14:46.525Z").unwrap(),
+                said: "stream disconnected before completion: Transport error".into(),
+            })
+        );
+        for non_retryable in [
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"cyber_policy","message":"Blocked"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded","message":"Limit reached"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"unauthorized","message":"Signed out"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"sandbox_error","message":"Approval denied"}}}),
+        ] {
+            assert!(api_error_of(&non_retryable, Some(1)).is_none(), "{non_retryable}");
+        }
+    }
+
+    #[test]
+    fn cold_and_incremental_reads_match_for_standalone_errors_behind_the_tail() {
+        use std::io::Write;
+        let standalone = json!({
+            "timestamp": "2026-12-03T00:48:00.000Z",
+            "type": "event_msg",
+            "payload": { "type": "error", "message": "stream disconnected before completion: Transport error" }
+        })
+        .to_string();
+        let empty_done = json!({
+            "timestamp": "2026-12-03T00:48:01.000Z",
+            "type": "event_msg",
+            "payload": { "type": "task_complete", "last_agent_message": null }
+        })
+        .to_string();
+        let reply = json!({
+            "timestamp": "2026-12-03T00:48:00.500Z",
+            "type": "event_msg",
+            "payload": { "type": "item_completed", "item": { "type": "AgentMessage", "content": [{ "type": "Text", "text": "Recovered" }] } }
+        })
+        .to_string();
+        let padding = json!({"timestamp":"2026-12-03T00:48:02.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","output":"x".repeat(30_000)}}).to_string();
+
+        // 1. Both standalone error and empty task_complete fall behind the 256KB tail.
+        let dir = crate::fixtures::scratch("codex-standalone-behind-both");
+        let path = dir.join("rollout.jsonl");
+        std::fs::write(&path, format!("{META_USER}\n{TURN_STARTED}\n{PROMPT_ITEM}\n{standalone}\n{empty_done}\n")).unwrap();
+        let inc = parse_rollout(&path, 1, None).unwrap();
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        for _ in 0..10 {
+            writeln!(f, "{padding}").unwrap();
+        }
+        writeln!(f, "{TOKEN_COUNT}").unwrap();
+        drop(f);
+        let (inc_after, _) = parse_rollout(&path, 2, Some(inc)).unwrap();
+        let (cold_after, _) = parse_rollout(&path, 2, None).unwrap();
+        assert_eq!(inc_after.last_error.as_deref(), Some("stream disconnected before completion: Transport error"));
+        assert_eq!(cold_after.last_error, inc_after.last_error);
+        assert_eq!(cold_after.api_error, inc_after.api_error);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 2. Standalone error behind the tail, empty task_complete inside the tail.
+        let (dir, path) = long_rollout("standalone-split-tail", &[TURN_STARTED, PROMPT_ITEM, &standalone], &[&empty_done, TOKEN_COUNT]);
+        let (cold_split, _) = parse_rollout(&path, 0, None).unwrap();
+        assert_eq!(cold_split.last_error.as_deref(), Some("stream disconnected before completion: Transport error"));
+        assert!(cold_split.api_error.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 3. Clearing event (assistant prose or new turn_started) after standalone error keeps cold read clear.
+        let (dir, path) = long_rollout("standalone-cleared-reply", &[TURN_STARTED, PROMPT_ITEM, &standalone, &reply, &empty_done], &[TOKEN_COUNT]);
+        let (cold_cleared, _) = parse_rollout(&path, 0, None).unwrap();
+        assert_eq!((cold_cleared.last_error, cold_cleared.api_error), (None, None));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (dir, path) = long_rollout("standalone-cleared-turn", &[TURN_STARTED, PROMPT_ITEM, &standalone, &empty_done, TURN_STARTED, &empty_done], &[TOKEN_COUNT]);
+        let (cold_next_turn, _) = parse_rollout(&path, 0, None).unwrap();
+        assert_eq!((cold_next_turn.last_error, cold_next_turn.api_error), (None, None));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

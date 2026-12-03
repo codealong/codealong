@@ -93,6 +93,8 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
         }
     };
     let status = board::resolve_status(facts);
+    let active_turn = !facts.force_idle && (facts.needs || facts.working);
+    let api_error = th.api_error.clone().filter(|_| cut_off.is_none() && !active_turn);
     // A thread Codex hasn't named (21 of the 83 Codealong made here, 2026-10-19) goes by its first
     // prompt, as the app shows one and as a Claude Code session without a title goes. Its latest
     // was often a message Codealong sent it.
@@ -150,6 +152,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
             effort: th.effort.clone(),
             mode: th.mode.clone(),
             context: th.context.map(|(used, window)| ContextUse { used, window: window.or_else(|| th.model.as_deref().and_then(crate::prices::context_window)) }),
+            api_error,
             cut_off,
             turn_open: th.turn_open && cut_off.is_none(),
             turn_started_at: th.turn_started_at,
@@ -359,6 +362,7 @@ mod tests {
     #[test]
     fn codex_turn_error_marks_session_error_with_excerpt() {
         let a = acct();
+        let api = crate::model::ApiError { at: NOW - 1_000, said: "stream disconnected before completion: Transport error".into() };
         let th = ThreadInfo {
             id: "01a2395e".into(),
             cwd: "/r".into(),
@@ -367,15 +371,23 @@ mod tests {
             last_complete_at: Some(NOW - 1_000),
             first_prompt: Some("Update Codealong".into()),
             last_agent_message: Some("Earlier reply".into()),
-            last_error: Some("The 'gpt-6.2-astra' model is not supported.".into()),
+            last_error: Some("stream disconnected before completion: Transport error".into()),
+            api_error: Some(api.clone()),
             ..Default::default()
         };
         let unseen = codex_session(&a, &th, None, Some(42), Some(true), false, NOW - 2_000, NOW, None).unwrap();
         assert_eq!(
-            (unseen.status, unseen.status_since, unseen.excerpt.as_deref()),
-            (Status::Error, Some(NOW - 1_000), Some("The 'gpt-6.2-astra' model is not supported."))
+            (unseen.status, unseen.status_since, unseen.excerpt.as_deref(), unseen.api_error.as_ref()),
+            (Status::Error, Some(NOW - 1_000), Some("stream disconnected before completion: Transport error"), Some(&api))
         );
+        // Once seen, the session moves to Idle while retaining api_error for Try again and handoff reason.
         let seen = codex_session(&a, &th, None, Some(42), Some(true), false, NOW, NOW, None).unwrap();
-        assert_eq!((seen.status, seen.excerpt.as_deref()), (Status::Idle, Some("The 'gpt-6.2-astra' model is not supported.")));
+        assert_eq!(
+            (seen.status, seen.excerpt.as_deref(), seen.api_error.as_ref()),
+            (Status::Idle, Some("stream disconnected before completion: Transport error"), Some(&api))
+        );
+        // While a new turn is running, api_error is not surfaced.
+        let running = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - 500), ..th };
+        assert!(codex_session(&a, &running, None, Some(42), Some(true), false, NOW, NOW, None).unwrap().api_error.is_none());
     }
 }
