@@ -5,9 +5,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::rollout::{error_message, event_payload, file_path_of, is_turn_event, prompt_of, prose_of};
+use super::rollout::{error_message, event_payload, file_path_of, is_turn_event, prose_of};
 use crate::transcript::{clip_input, clip_output, item, kept_whole, stopped, text_of, Image, Item, Page, IMAGES};
-use crate::util::{code, one_line, without_cd};
+use crate::util::{code, one_line, read_line_at, without_cd};
 
 /// One rollout line as conversation items (transcript.rs): prompts and replies, and completed
 /// commands, file changes, MCP calls and searches with what they gave back.
@@ -165,49 +165,52 @@ fn sent_images(v: &Value) -> Vec<Image> {
     parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("input_image")).filter_map(|p| Image::from_data_url(p.get("image_url")?.as_str()?)).collect()
 }
 
-/// A single JSONL line starting at `offset` in `path`, bounded so a corrupted offset can't
-/// allocate unboundedly.
-fn line_at(path: &Path, offset: u64) -> Option<String> {
-    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).ok()?;
-    f.seek(SeekFrom::Start(offset)).ok()?;
-    let mut line = String::new();
-    BufReader::new(f.take(1 << 20)).read_line(&mut line).ok()?;
-    Some(line)
+/// What `is_duplicate_task_complete_error` looks for before a `task_complete.error`: a turn
+/// boundary (`failed: false`) or a standalone `error` (`failed: true`, with its optional
+/// `turn_id` in `id`). Parsed through `transcript::file_page` so records over `MAX_LINE_BYTES`
+/// (16 MiB) are skipped the same way the transcript pager skips them.
+fn error_or_boundary(v: &Value, at: i64) -> Vec<Item> {
+    if is_turn_event(v) {
+        return vec![item(at, "note", "")];
+    }
+    if event_payload(v).and_then(|p| p.get("type")).and_then(Value::as_str) == Some("error") {
+        if let Some(msg) = error_message(v) {
+            let turn_id = event_payload(v).and_then(|p| p.get("turn_id")).and_then(Value::as_str).map(String::from);
+            return vec![Item { id: turn_id, failed: true, ..item(at, "note", msg) }];
+        }
+    }
+    Vec::new()
 }
 
-/// Whether `it` is a `task_complete.error` note whose own turn already emitted a matching
-/// standalone `error` event earlier in `rollout`: suppressing it avoids showing the same failure
-/// twice across live `file_newer` polls or split `file_page` reads, while preserving distinct
-/// turns that happened to fail with identical text.
+/// Whether `it` is a `task_complete.error` note whose own turn already emitted a matching,
+/// readable standalone `error` event earlier in `rollout`: suppressing it avoids showing the
+/// same failure twice across live `file_newer` polls or split `file_page` reads (even when a
+/// mid-turn user steer lands in between), while preserving distinct turns that failed with
+/// identical text and never suppressing a readable completion when the standalone `error` was
+/// skipped for exceeding `MAX_LINE_BYTES`.
 fn is_duplicate_task_complete_error(rollout: &Path, it: &Item) -> bool {
-    let Some(line) = line_at(rollout, it.cursor) else { return false };
+    let Some(line) = read_line_at(rollout, it.cursor, crate::tailer::MAX_LINE_BYTES as u64 + 1) else { return false };
     let Ok(v) = serde_json::from_str::<Value>(&line) else { return false };
-    if event_payload(&v).and_then(|p| p.get("type")).and_then(Value::as_str) != Some("task_complete") {
-        return false;
+    let Some(p) = event_payload(&v).filter(|p| p.get("type").and_then(Value::as_str) == Some("task_complete")) else { return false };
+    let tc_turn_id = p.get("turn_id").and_then(Value::as_str);
+    let mut before = Some(it.cursor);
+    while let Some(pos) = before {
+        let Ok(page) = crate::transcript::file_page(rollout, error_or_boundary, Some(pos), 8) else { break };
+        for prev in page.items.into_iter().rev() {
+            if !prev.failed {
+                return false;
+            }
+            let turn_matches = match (tc_turn_id, prev.id.as_deref()) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            };
+            if turn_matches && prev.text == it.text {
+                return true;
+            }
+        }
+        before = page.before;
     }
-    let mut matched = false;
-    crate::util::scan_lines_back(rollout, 0, it.cursor, |prev| {
-        if !prev.contains("\"event_msg\"") {
-            return false;
-        }
-        let markers = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\"", "\"error\"", "\"user_message\"", "\"UserMessage\""];
-        if !markers.iter().any(|m| prev.contains(m)) {
-            return false;
-        }
-        let Ok(pv) = serde_json::from_str::<Value>(prev) else { return false };
-        if is_turn_event(&pv) || event_payload(&pv).and_then(prompt_of).is_some() {
-            return true;
-        }
-        if event_payload(&pv).and_then(|p| p.get("type")).and_then(Value::as_str) == Some("error")
-            && error_message(&pv).as_deref() == Some(it.text.as_str())
-        {
-            matched = true;
-            return true;
-        }
-        false
-    });
-    matched
+    false
 }
 
 /// A page with the images of the prompt it starts with: they're on the line before the prompt,
@@ -419,6 +422,54 @@ mod tests {
                 "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.",
             ]
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 5. A local operation error (failed rollback) still shows in the transcript.
+        let rollback = serde_json::json!({"timestamp":"2026-12-03T00:51:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":"thread_rollback_failed","message":"Rollback failed"}});
+        let rb_items = conversation_items(&rollback, 200);
+        assert_eq!(rb_items.len(), 1);
+        assert_eq!((rb_items[0].kind, rb_items[0].failed, rb_items[0].text.as_str()), ("note", true, "Rollback failed"));
+
+        // 6. A mid-turn steer message between standalone error and matching completion still deduplicates.
+        let dir = crate::fixtures::scratch("codex-turn-error-steer");
+        let path = dir.join("rollout.jsonl");
+        let steer = serde_json::json!({"timestamp":"2026-12-03T00:47:10.550Z","type":"event_msg","payload":{"type":"user_message","message":"Try checking brew instead"}});
+        std::fs::write(&path, format!("{started}\n{prompt}\n{standalone}\n{steer}\n{api_err}\n")).unwrap();
+        let steered = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, None, 20).unwrap());
+        let steer_notes: Vec<&str> = steered.items.iter().filter(|i| i.kind == "note").map(|i| i.text.as_str()).collect();
+        assert_eq!(steer_notes, ["The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."]);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 7. A matching completion line over 1 MiB (under MAX_LINE_BYTES) still deduplicates.
+        let dir = crate::fixtures::scratch("codex-turn-error-large-tc");
+        let path = dir.join("rollout.jsonl");
+        let large_tc = serde_json::json!({
+            "timestamp": "2026-12-03T00:47:10.606Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "task_complete",
+                "last_agent_message": null,
+                "padding": "z".repeat(1_200_000),
+                "error": { "message": "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account." }
+            }
+        });
+        std::fs::write(&path, format!("{started}\n{prompt}\n{standalone}\n{large_tc}\n")).unwrap();
+        let large_page = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, None, 20).unwrap());
+        let large_notes: Vec<&str> = large_page.items.iter().filter(|i| i.kind == "note").map(|i| i.text.as_str()).collect();
+        assert_eq!(large_notes, ["The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."]);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 8. An oversized (> 16 MiB) standalone error skipped by the pager does not suppress the readable completion.
+        let dir = crate::fixtures::scratch("codex-turn-error-oversized-standalone");
+        let path = dir.join("rollout.jsonl");
+        let huge_standalone = format!(
+            r#"{{"timestamp":"2026-12-03T00:47:10.500Z","type":"event_msg","payload":{{"type":"error","message":"The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.","blob":"{}"}}}}"#,
+            "x".repeat(crate::tailer::MAX_LINE_BYTES + 128)
+        );
+        std::fs::write(&path, format!("{started}\n{prompt}\n{huge_standalone}\n{api_err}\n")).unwrap();
+        let oversized_page = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, None, 20).unwrap());
+        let oversized_notes: Vec<&str> = oversized_page.items.iter().filter(|i| i.kind == "note").map(|i| i.text.as_str()).collect();
+        assert_eq!(oversized_notes, ["The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
