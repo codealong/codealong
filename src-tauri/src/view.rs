@@ -226,6 +226,9 @@ pub struct ServerWait {
     pub kind: WaitKind,
     /// When it began, in ms.
     pub since: i64,
+    /// A switch you can stop waiting on, ending the server and what it carries over for a fresh
+    /// one (serve.rs `start_fresh`).
+    pub can_stop: bool,
     /// This machine's load as it was read when this was sent or asked for (`server_wait`).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -244,12 +247,12 @@ pub enum WaitKind {
 
 impl ServerWait {
     fn of(w: serve::Waiting) -> ServerWait {
-        let (kind, since) = match w {
-            serve::Waiting::Starting { since } => (WaitKind::Starting, since),
-            serve::Waiting::Switching { since } => (WaitKind::Switching, since),
-            serve::Waiting::Replacing { since } => (WaitKind::Replacing, since),
+        let (kind, since, can_stop) = match w {
+            serve::Waiting::Starting { since } => (WaitKind::Starting, since, false),
+            serve::Waiting::Switching { since, can_stop } => (WaitKind::Switching, since, can_stop),
+            serve::Waiting::Replacing { since } => (WaitKind::Replacing, since, false),
         };
-        ServerWait { kind, since, load: None }
+        ServerWait { kind, since, can_stop, load: None }
     }
 }
 

@@ -4726,6 +4726,11 @@ export type ServerWait = { kind: ServerWaitKind,
  */
 since: number, 
 /**
+ * A switch you can stop waiting on, ending the server and what it carries over for a fresh
+ * one (serve.rs `start_fresh`).
+ */
+canStop: boolean, 
+/**
  * This machine's load as it was read when this was sent or asked for (`server_wait`).
  */
 load?: Load, };

@@ -616,8 +616,10 @@ taken minutes on a machine short of memory; meanwhile the main window and the wa
 so where they'd say they're reading sessions: that the server is switching to this build, that your
 agents and terminals carry on through it, how long it has taken once it's slow, and whether the
 machine is short on memory, strained or busy. Nothing can cut a switch short without ending what it
-carries over, so it's waited out. Starting a server, or replacing one of another build, says so
-the same way. The server stopping any other way (`codealong
+carries over, so it's waited out, unless you'd rather not: once it has gone on a minute, Start
+fresh asks first, then ends the server with the agents and terminals it's carrying over and starts
+a new one beside it, so Codealong opens in seconds and carries their sessions on, as after any
+server that ended. Starting a server, or replacing one of another build, says so the same way. The server stopping any other way (`codealong
 server stop`, Restart server, a Codealong of another build or place replacing it) ends the turns it
 was taking, and so does an agent that couldn't be handed across. An agent whose adapter package or
 capabilities updated since it started is kept while any of its sessions is mid-turn or waiting on

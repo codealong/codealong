@@ -251,6 +251,7 @@ export interface AppCommands {
   side_windows: { args: Record<string, never>; result: Array<string> };
   sign_in: { args: { name: string }; result: void };
   start_from_quick: { args: { spec: StartSpec }; result: Started };
+  start_server_fresh: { args: Record<string, never>; result: void };
   start_session: { args: { spec: StartSpec }; result: Started };
   switch_session_place: { args: { key: string; place: Place }; result: Sent };
   take_opened_link: { args: Record<string, never>; result: string | null };
