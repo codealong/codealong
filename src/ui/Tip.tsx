@@ -166,7 +166,8 @@ export function Reading({ what, place, late = false, className, server = false }
     <div className={cx('ca-reading', late && 'is-late', className)}>
       <MarkLive size={36} status="working" moment={null} />
       {wait ? (
-        <WaitLines wait={wait} place={place} />
+        // A wait of its own starts with nothing asked, as one Start fresh was sent for has ended.
+        <WaitLines key={`${wait.kind}:${wait.since}`} wait={wait} place={place} />
       ) : (
         <>
           <p className="ca-reading-what" role="status">
