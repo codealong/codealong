@@ -19,7 +19,7 @@
 //! one writing, and a feeder that turns board changes into feeds at most once a second and
 //! hands the windows what they show of other devices (`DevicesView`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufReader, Write};
 use std::net::{IpAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -404,6 +404,8 @@ struct Inner {
     /// Request threads started, for tests.
     #[cfg(test)]
     requests: AtomicU64,
+    #[cfg(test)]
+    test_config: Mutex<Option<Result<Arc<crate::config::Config>, String>>>,
 }
 
 #[derive(Clone)]
@@ -426,6 +428,8 @@ impl Peers {
             iroh: Mutex::new(None),
             #[cfg(test)]
             requests: AtomicU64::new(0),
+            #[cfg(test)]
+            test_config: Mutex::new(None),
         });
         let feeder = inner.clone();
         std::thread::Builder::new().name("peers-feeder".into()).spawn(move || feed_loop(feeder)).expect("the feeder thread");
@@ -452,6 +456,7 @@ impl Peers {
             ids: AtomicU64::new(1),
             iroh: Mutex::new(None),
             requests: AtomicU64::new(0),
+            test_config: Mutex::new(None),
         }))
     }
 
@@ -487,6 +492,10 @@ impl Peers {
 
     /// Takes `[devices]` as it now is, starting or stopping what changed.
     pub fn configure(&self, cfg: &DevicesCfg) {
+        self.configure_with(cfg, computer_name, crate::devicekey::load_or_create);
+    }
+
+    fn configure_with(&self, cfg: &DevicesCfg, load_name: impl FnOnce() -> String, load_key: impl FnOnce() -> Result<SecretKey>) {
         let inner = &self.0;
         let mut st = inner.lock();
         let before = std::mem::replace(&mut st.cfg, cfg.clone());
@@ -503,7 +512,7 @@ impl Peers {
         for (_, c) in st.conns.drain() {
             c.close.close("[devices] changed here, so every connection starts again");
         }
-        st.archived_peer_in_flight.clear();
+        retire_pending(&mut st, None, "[devices] changed here, so every connection starts again.");
         st.asks.clear();
         st.asking.clear();
         st.tailnet = None;
@@ -517,10 +526,10 @@ impl Peers {
         }
         if cfg.enabled {
             if inner.computer.get().is_none() {
-                let _ = inner.computer.set(computer_name());
+                let _ = inner.computer.set(load_name());
             }
             if inner.me.get().is_none() {
-                match crate::devicekey::load_or_create() {
+                match load_key() {
                     Ok(k) => inner.set_key(k),
                     Err(e) => {
                         let mut st = inner.lock();
@@ -798,6 +807,8 @@ impl Peers {
             name: String,
             tag: DeviceTag,
             rq: crate::archived::ArchivedQuery,
+            reduce_locally: bool,
+            page_num: usize,
         }
         struct BuildJob {
             key: String,
@@ -806,7 +817,8 @@ impl Peers {
             tag: DeviceTag,
             replica: Replica,
         }
-        let mut remote_jobs: Vec<RemoteJob> = Vec::new();
+        let mut queue: VecDeque<RemoteJob> = VecDeque::new();
+        let mut reduce_peers: Vec<(String, String)> = Vec::new();
         let mut ready_cached: Vec<(String, Arc<crate::archived::ArchivedIndex>)> = Vec::new();
         let mut to_build: Vec<BuildJob> = Vec::new();
         let (projects, repos, projects_gen) = {
@@ -831,8 +843,12 @@ impl Peers {
                 };
                 if let Some(cn) = conn.filter(|cn| cn.knows.iter().any(|k| k == peerproto::ARCHIVED)) {
                     let knows_hints = cn.knows.iter().any(|k| k == peerproto::ARCHIVED_HINTS);
-                    for rq in peerfeed::remote_archived_queries(query, &short, &c.replica, knows_hints, |lane| project_here(lane, &st.projects, &st.repos_here)) {
-                        remote_jobs.push(RemoteJob { key: l.key.clone(), short: short.clone(), name: name.clone(), tag: tag.clone(), rq });
+                    let plan = peerfeed::remote_archived_plan(query, &short, &c.replica, knows_hints, |lane| project_here(lane, &st.projects, &st.repos_here));
+                    if plan.reduce_locally && !plan.queries.is_empty() {
+                        reduce_peers.push((l.key.clone(), short.clone()));
+                    }
+                    for rq in plan.queries {
+                        queue.push_back(RemoteJob { key: l.key.clone(), short: short.clone(), name: name.clone(), tag: tag.clone(), rq, reduce_locally: plan.reduce_locally, page_num: 0 });
                     }
                 } else if let Some(cache) = c.archived_cache.as_ref().filter(|cache| cache.replica_gen == c.replica_gen && cache.projects_gen == st.projects_gen && cache.tag == tag) {
                     if let Some(idx) = &cache.index {
@@ -864,7 +880,7 @@ impl Peers {
             }
         }
 
-        let mut pages = Vec::with_capacity(ready_cached.len() + remote_jobs.len());
+        let mut pages = Vec::with_capacity(ready_cached.len() + queue.len());
         for (short, idx) in ready_cached {
             let p = peerfeed::query_cached_archived_index(&idx, &short, query);
             if !p.items.is_empty() || p.total > 0 {
@@ -872,113 +888,117 @@ impl Peers {
             }
         }
 
-        if remote_jobs.is_empty() {
+        if queue.is_empty() {
             return Ok(pages);
         }
 
-        let (reply_tx, reply_rx) = channel::<(usize, std::result::Result<Value, String>)>();
-        let mut dispatched: Vec<(usize, u64)> = Vec::with_capacity(remote_jobs.len());
-        let mut serialized: Vec<Value> = Vec::with_capacity(remote_jobs.len());
-        for job in &remote_jobs {
-            serialized.push(serde_json::to_value(&job.rq).map_err(|e| e.to_string())?);
-        }
         let _batch_guard = {
             let mut st = self.0.lock();
-            if !st.cfg.enabled {
-                return Ok(pages);
-            }
+            if !st.cfg.enabled { return Ok(pages); }
             if st.archived_batches >= ARCHIVED_RPC_MAX {
                 return Err("Too many archived searches are already running on linked devices; try again in a moment.".into());
-            }
-            let mut per_peer_need: HashMap<&str, usize> = HashMap::new();
-            for job in &remote_jobs {
-                // Re-verify link membership and archive capability under this lock immediately
-                // before sending so a peer unlinked while building indexes never receives a query.
-                let still_linked = st.linked.iter().any(|l| l.key == job.key && !l.watches());
-                if !still_linked {
-                    return Err(format!("{} isn't linked with this device any more.", job.name));
-                }
-                let Some(cn) = st.conns.get(&job.key) else {
-                    let seen = st.replicas.get(&job.key).map(|c| c.last_seen).filter(|t| *t > 0);
-                    return Err(match seen {
-                        Some(t) => format!("{} isn't connected; it was last seen {}.", job.name, crate::util::ago_words(t, now_ms())),
-                        None => format!("{} isn't connected.", job.name),
-                    });
-                };
-                if !cn.knows.iter().any(|k| k == peerproto::ARCHIVED) {
-                    return Err(format!("{} doesn't support on-demand archive queries.", job.name));
-                }
-                *per_peer_need.entry(job.key.as_str()).or_insert(0) += 1;
-            }
-            for (peer_key, need) in per_peer_need {
-                let in_flight = st.archived_peer_in_flight.get(peer_key).copied().unwrap_or(0);
-                if in_flight + need > ARCHIVED_RPC_MAX {
-                    return Err("Too many archived searches are already running on linked devices; try again in a moment.".into());
-                }
-            }
-            for (idx, (job, params)) in remote_jobs.iter().zip(serialized).enumerate() {
-                let tx = st.conns.get(&job.key).expect("checked above").tx.clone();
-                let id = self.0.ids.fetch_add(1, Ordering::SeqCst);
-                st.pending.insert(id, (job.key.clone(), PendingTx::Tagged(idx, reply_tx.clone())));
-                if let Err(why) = tx.send(Msg::Req { id, method: codealong_peer::api::ARCHIVED_SESSIONS.to_string(), params }) {
-                    st.pending.remove(&id);
-                    for (_, prev) in dispatched {
-                        if let Some((_, ptx)) = st.pending.get_mut(&prev) {
-                            *ptx = PendingTx::Abandoned;
-                        }
-                    }
-                    return Err(format!("{}: {why}.", job.name));
-                }
-                *st.archived_peer_in_flight.entry(job.key.clone()).or_insert(0) += 1;
-                dispatched.push((idx, id));
             }
             st.archived_batches += 1;
             ArchivedBatchGuard(&self.0)
         };
-
+        const MAX_LEGACY_PAGES: usize = 20;
         let deadline = Instant::now() + ARCHIVED_RPC_TIMEOUT;
-        let mut received: Vec<bool> = vec![false; remote_jobs.len()];
-        let mut remaining = remote_jobs.len();
-        let abandon_pending = |received: &[bool]| {
-            let mut st = self.0.lock();
-            for &(idx, id) in &dispatched {
-                if !received[idx] {
-                    if let Some((_, ptx)) = st.pending.get_mut(&id) {
-                        *ptx = PendingTx::Abandoned;
+        let mut per_peer_entries: HashMap<String, Vec<crate::archived::ArchivedEntry>> = HashMap::new();
+        while !queue.is_empty() {
+            let (reply_tx, reply_rx) = channel::<(usize, std::result::Result<Value, String>)>();
+            let (mut wave, mut dispatched) = (Vec::new(), Vec::new());
+            {
+                let mut st = self.0.lock();
+                if !st.cfg.enabled { return Ok(pages); }
+                let mut checked: HashSet<String> = HashSet::new();
+                for job in &queue {
+                    if !checked.insert(job.key.clone()) { continue; }
+                    if !st.linked.iter().any(|l| l.key == job.key && !l.watches()) {
+                        return Err(format!("{} isn't linked with this device any more.", job.name));
+                    }
+                    let Some(cn) = st.conns.get(&job.key) else {
+                        let seen = st.replicas.get(&job.key).map(|c| c.last_seen).filter(|t| *t > 0);
+                        return Err(seen.map_or_else(|| format!("{} isn't connected.", job.name), |t| format!("{} isn't connected; it was last seen {}.", job.name, crate::util::ago_words(t, now_ms()))));
+                    };
+                    if !cn.knows.iter().any(|k| k == peerproto::ARCHIVED) {
+                        return Err(format!("{} doesn't support on-demand archive queries.", job.name));
+                    }
+                    if st.archived_peer_in_flight.get(&job.key).copied().unwrap_or(0) >= ARCHIVED_RPC_MAX {
+                        return Err("Too many archived searches are already running on linked devices; try again in a moment.".into());
                     }
                 }
+                let (mut wave_count, mut deferred): (HashMap<String, usize>, VecDeque<RemoteJob>) = (HashMap::new(), VecDeque::new());
+                while let Some(job) = queue.pop_front() {
+                    let used = st.archived_peer_in_flight.get(&job.key).copied().unwrap_or(0) + wave_count.get(&job.key).copied().unwrap_or(0);
+                    if used < ARCHIVED_RPC_MAX {
+                        *wave_count.entry(job.key.clone()).or_insert(0) += 1;
+                        wave.push(job);
+                    } else {
+                        deferred.push_back(job);
+                    }
+                }
+                queue = deferred;
+                for (idx, job) in wave.iter().enumerate() {
+                    let params = serde_json::to_value(&job.rq).map_err(|e| e.to_string())?;
+                    let tx = st.conns.get(&job.key).expect("checked above").tx.clone();
+                    let id = self.0.ids.fetch_add(1, Ordering::SeqCst);
+                    st.pending.insert(id, (job.key.clone(), PendingTx::Tagged(idx, reply_tx.clone())));
+                    if let Err(why) = tx.send(Msg::Req { id, method: codealong_peer::api::ARCHIVED_SESSIONS.to_string(), params }) {
+                        st.pending.remove(&id);
+                        for (_, prev) in dispatched {
+                            if let Some((_, ptx)) = st.pending.get_mut(&prev) { *ptx = PendingTx::Abandoned; }
+                        }
+                        return Err(format!("{}: {why}.", job.name));
+                    }
+                    *st.archived_peer_in_flight.entry(job.key.clone()).or_insert(0) += 1;
+                    dispatched.push((idx, id));
+                }
             }
-        };
-        while remaining > 0 {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match reply_rx.recv_timeout(left) {
-                Ok((idx, res)) => {
+            let (mut received, mut remaining) = (vec![false; wave.len()], wave.len());
+            let abandon = |received: &[bool]| {
+                let mut st = self.0.lock();
+                for &(idx, id) in &dispatched {
                     if !received[idx] {
-                        received[idx] = true;
-                        remaining -= 1;
-                    }
-                    match res.and_then(crate::actions::typed::<crate::archived::ArchivedPage>) {
-                        Ok(page) => {
-                            let job = &remote_jobs[idx];
-                            pages.push(peerfeed::map_remote_archived_page(&job.short, &job.tag, page, |lane| project_here(lane, &projects, &repos)));
-                        }
-                        Err(e) => {
-                            abandon_pending(&received);
-                            return Err(e);
-                        }
+                        if let Some((_, ptx)) = st.pending.get_mut(&id) { *ptx = PendingTx::Abandoned; }
                     }
                 }
-                Err(_) => {
-                    abandon_pending(&received);
-                    let missing = remote_jobs
-                        .iter()
-                        .enumerate()
-                        .find(|(idx, _)| !received[*idx])
-                        .map(|(_, j)| j.name.as_str())
-                        .unwrap_or("The other device");
-                    return Err(format!("{missing} didn't answer in time."));
+            };
+            while remaining > 0 {
+                match reply_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok((idx, res)) => {
+                        if !std::mem::replace(&mut received[idx], true) { remaining -= 1; }
+                        let page = match res.and_then(crate::actions::typed::<crate::archived::ArchivedPage>) {
+                            Ok(p) => p,
+                            Err(e) => { abandon(&received); return Err(e); }
+                        };
+                        let job = &wave[idx];
+                        let mapped = peerfeed::map_remote_archived_page(&job.short, &job.tag, page, |lane| project_here(lane, &projects, &repos));
+                        if job.reduce_locally {
+                            per_peer_entries.entry(job.key.clone()).or_default().extend(mapped.items);
+                            if let Some(next) = mapped.next_cursor.filter(|c| Some(c) != job.rq.cursor.as_ref()) {
+                                if job.page_num + 1 >= MAX_LEGACY_PAGES {
+                                    abandon(&received);
+                                    return Err(format!("{} has too many archived pages to sort locally; update it to support prompt-time sorting.", job.name));
+                                }
+                                let mut next_rq = job.rq.clone();
+                                next_rq.cursor = Some(next);
+                                queue.push_back(RemoteJob { rq: next_rq, page_num: job.page_num + 1, key: job.key.clone(), short: job.short.clone(), name: job.name.clone(), tag: job.tag.clone(), reduce_locally: true });
+                            }
+                        } else {
+                            pages.push(mapped);
+                        }
+                    }
+                    Err(_) => {
+                        abandon(&received);
+                        let missing = wave.iter().enumerate().find(|(i, _)| !received[*i]).map(|(_, j)| j.name.as_str()).unwrap_or("The other device");
+                        return Err(format!("{missing} didn't answer in time."));
+                    }
                 }
             }
+        }
+        for (peer_key, short) in reduce_peers {
+            let p = peerfeed::reduce_remote_archived(per_peer_entries.remove(&peer_key).unwrap_or_default(), &short, query);
+            if !p.items.is_empty() || p.total > 0 { pages.push(p); }
         }
         Ok(pages)
     }
@@ -998,6 +1018,19 @@ impl Peers {
 fn follows_sides(method: &str) -> bool {
     use codealong_peer::api;
     [api::SIDE_ASK, api::SIDE_GET, api::SIDE_PAST, api::SIDE_CLOSE].contains(&method)
+}
+
+fn retire_pending(st: &mut State, peer: Option<&str>, why: &str) {
+    let gone: Vec<u64> = st.pending.iter().filter(|(_, (k, _))| peer.is_none_or(|p| k == p)).map(|(&id, _)| id).collect();
+    for id in gone {
+        if let Some((k, s)) = st.pending.remove(&id) {
+            if s.is_archived() {
+                if let Some(n) = st.archived_peer_in_flight.get_mut(&k) { *n = n.saturating_sub(1); }
+            }
+            s.send(Err(why.to_string()));
+        }
+    }
+    match peer { Some(p) => { st.archived_peer_in_flight.remove(p); } None => st.archived_peer_in_flight.clear(), }
 }
 
 /// Queues a side conversation as it changed, in place of what's queued of it, so each goes once
@@ -1092,6 +1125,46 @@ impl Inner {
         Ok(())
     }
 
+    fn config(&self) -> Result<Arc<crate::config::Config>, String> {
+        #[cfg(test)]
+        if let Some(res) = self.test_config.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return res;
+        }
+        crate::config::current().map_err(|e| format!("{e:#}"))
+    }
+
+    fn may_read_session(&self, watching: bool, key: &str) -> Result<(), String> {
+        if watching { return Ok(()); }
+        let cfg = self.config()?;
+        let (board, archived) = (self.hooks.snapshot)();
+        crate::actions::boundary_may_read_in(&cfg, &board, &archived, &crate::actions::From::Device, key)
+    }
+
+    fn watch_sessions(&self, key: &str, serial: u64, params: Value) -> Result<(), String> {
+        let (watching, keys) = {
+            let st = self.lock();
+            if !Self::is_linked(&st, key) || !st.conns.get(key).is_some_and(|c| c.serial == serial) {
+                return Err(format!("{} isn't linked with this device.", self.my_name(&st)));
+            }
+            let watching = st.linked.iter().find(|l| l.key == key).is_some_and(Linked::watches);
+            let keys = codealong_peer::api::params::Keys::deserialize(&params).map(|p| p.keys).unwrap_or_default();
+            (watching, keys)
+        };
+        if !watching && !keys.is_empty() {
+            let cfg = self.config()?;
+            let (board, archived) = (self.hooks.snapshot)();
+            for k in &keys {
+                crate::actions::boundary_may_read_in(&cfg, &board, &archived, &crate::actions::From::Device, k)?;
+            }
+        }
+        let mut st = self.lock();
+        let linked = Self::is_linked(&st, key);
+        match st.conns.get_mut(key) {
+            Some(c) if c.serial == serial && linked => { c.watching = keys.into_iter().collect(); Ok(()) }
+            _ => Err(format!("{} isn't linked with this device.", self.my_name(&st))),
+        }
+    }
+
     /// Runs a linked device's request, after checking it may make it.
     fn answer(&self, from: &str, method: &str, params: Value) -> std::result::Result<Value, String> {
         let (linked, watching, control, me, them, knows, notes) = {
@@ -1111,16 +1184,15 @@ impl Inner {
             return Err(format!("{REMOTE_CONTROL_OFF}{me}; turn it on there in Settings › Devices."));
         }
         let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
+        if follows_sides(method) && !key.is_empty() && knows.iter().any(|k| k == peerproto::SIDES) && self.may_read_session(watching, &key).is_ok() {
+            let mut st = self.lock();
+            if Self::is_linked(&st, from) {
+                st.sides_asked.entry(from.to_string()).or_default().insert(key.clone());
+            }
+        }
         let started = std::time::Instant::now();
         let mut got = (self.hooks.answer)(method, params, watching);
         if let Ok(v) = &mut got {
-            // Subscribe to side pushes only after authorization (`actions::answer` / `boundary_may`) succeeds.
-            if follows_sides(method) && !key.is_empty() {
-                let mut st = self.lock();
-                if st.conns.get(from).is_some_and(|c| c.knows.iter().any(|k| k == peerproto::SIDES)) {
-                    st.sides_asked.entry(from.to_string()).or_default().insert(key.clone());
-                }
-            }
             if !peerfeed::knows_every_harness(&knows) {
                 peerfeed::for_knows(v, &knows);
             }
@@ -1147,24 +1219,17 @@ fn feed_loop(inner: Arc<Inner>) {
         let due: Vec<String> = if st.cfg.enabled { feeds_behind(&st).into_iter().filter(|(_, at)| at.is_none_or(|t| t <= now)).map(|(k, _)| k).collect() } else { Vec::new() };
         if !due.is_empty() {
             let boards = st.boards;
-            let mut needs_inline_trusted = false;
-            let mut needs_inline_veiled = false;
+            let (mut needs_inline_trusted, mut needs_inline_veiled) = (false, false);
             for k in &due {
                 if st.conns.get(k).is_some_and(|c| !c.knows.iter().any(|w| w == peerproto::ARCHIVED)) {
-                    if st.linked.iter().find(|l| l.key == *k).is_some_and(Linked::watches) {
-                        needs_inline_trusted = true;
-                    } else {
-                        needs_inline_veiled = true;
-                    }
+                    if st.linked.iter().find(|l| l.key == *k).is_some_and(Linked::watches) { needs_inline_trusted = true; } else { needs_inline_veiled = true; }
                 }
             }
-            let my_name = inner.my_name(&st);
-            let remote_control = st.cfg.remote_control;
-            let automations = st.cfg.automations;
+            let (my_name, remote_control, automations) = (inner.my_name(&st), st.cfg.remote_control, st.cfg.automations);
             drop(st);
             let (board, archived) = (inner.hooks.snapshot)();
             let info = DeviceInfo { name: my_name, app: APP.into(), remote_control, loading: board.loading, shares: Some(automations), load: board.load.clone() };
-            let cfg = needs_inline_veiled.then(|| crate::config::current().ok()).flatten();
+            let cfg = needs_inline_veiled.then(|| inner.config().ok()).flatten();
             let snap = peerfeed::snapshot_with_archived_for(&board, &archived, info, needs_inline_trusted, needs_inline_veiled, cfg.as_deref());
             st = inner.lock();
             send_feeds(&mut st, &snap, &due, boards, now);
@@ -1174,18 +1239,27 @@ fn feed_loop(inner: Arc<Inner>) {
             st.streamed_at = Some(now);
             let streams: Vec<codealong_peer::api::Stream> = st.streams.drain().map(|(_, s)| s).collect();
             let sides = std::mem::take(&mut st.sides);
-            let linked: HashSet<String> = st.linked.iter().map(|l| l.key.clone()).collect();
+            let need_boundary = st.linked.iter().filter(|l| !l.watches()).any(|l| {
+                st.conns.get(&l.key).is_some_and(|c| {
+                    streams.iter().any(|s| c.watching.contains(&s.key))
+                        || st.sides_asked.get(&l.key).is_some_and(|a| c.knows.iter().any(|k| k == peerproto::SIDES) && sides.iter().any(|s| a.contains(&s.key)))
+                })
+            });
+            let boundary_ctx = if need_boundary {
+                drop(st);
+                let ctx = (inner.config().ok(), (inner.hooks.snapshot)());
+                st = inner.lock();
+                Some(ctx)
+            } else {
+                None
+            };
+            let linked: HashMap<String, bool> = st.linked.iter().map(|l| (l.key.clone(), l.watches())).collect();
+            let allow = |w: bool, k: &str| w || boundary_ctx.as_ref().is_some_and(|(cfg, (b, a))| cfg.as_deref().is_some_and(|c| crate::actions::boundary_may_read_in(c, b, a, &crate::actions::From::Device, k).is_ok()));
             for (key, conn) in st.conns.iter() {
-                if !linked.contains(key) {
-                    continue;
-                }
-                for s in streams.iter().filter(|s| conn.watching.contains(&s.key)) {
-                    let _ = conn.tx.send(Msg::Stream(s.clone()));
-                }
+                let Some(&watches) = linked.get(key) else { continue };
+                for s in streams.iter().filter(|s| conn.watching.contains(&s.key) && allow(watches, &s.key)) { let _ = conn.tx.send(Msg::Stream(s.clone())); }
                 let Some(asked) = st.sides_asked.get(key).filter(|_| conn.knows.iter().any(|k| k == peerproto::SIDES)) else { continue };
-                for s in sides.iter().filter(|s| asked.contains(&s.key)) {
-                    let _ = conn.tx.send(Msg::Side(s.clone()));
-                }
+                for s in sides.iter().filter(|s| asked.contains(&s.key) && allow(watches, &s.key)) { let _ = conn.tx.send(Msg::Side(s.clone())); }
             }
         }
 
@@ -1346,6 +1420,7 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
                 return;
             }
             old.close.close(format!("a newer connection to it took its place, {}", via_words(via)));
+            retire_pending(&mut st, Some(&hex), &format!("{name} reconnected."));
         }
         let linked = Inner::is_linked(&st, &hex);
         // Whether a linked device only watches is settled when you link it, not by each hello: a
@@ -1414,18 +1489,7 @@ fn run(inner: Arc<Inner>, wire: Wire, via: Via, dialed: bool, expect: Option<Pub
             st.replicas.entry(hex.clone()).or_default().last_seen = now_ms();
             st.cache_dirty = true;
         }
-        let gone: Vec<u64> = st.pending.iter().filter(|(_, (k, _))| *k == hex).map(|(id, _)| *id).collect();
-        for id in gone {
-            if let Some((_, s)) = st.pending.remove(&id) {
-                if s.is_archived() {
-                    if let Some(n) = st.archived_peer_in_flight.get_mut(&hex) {
-                        *n = n.saturating_sub(1);
-                    }
-                }
-                s.send(Err(format!("{name} went away.")));
-            }
-        }
-        st.archived_peer_in_flight.remove(&hex);
+        retire_pending(&mut st, Some(&hex), &format!("{name} went away."));
         st.view_dirty = true;
     }
     drop(st);
@@ -1487,17 +1551,13 @@ fn handle(inner: &Arc<Inner>, key: &str, serial: u64, tx: &Out, running: &Arc<At
                 st.cache_dirty = true;
             }
         }
-        // Which sessions' replies this connection wants as they're written: its own business,
-        // so it's kept here rather than asked of the engine.
+        // Which sessions' replies this connection wants as they're written: authorized against
+        // boundary groups for non-watching peers before registering in `conn.watching`.
         Msg::Req { id, method, params } if method == codealong_peer::api::SESSION_WATCH => {
-            let mut st = inner.lock();
-            let linked = Inner::is_linked(&st, key);
-            let reply = match st.conns.get_mut(key) {
-                Some(c) if linked => {
-                    c.watching = codealong_peer::api::params::Keys::deserialize(&params).map(|p| p.keys.into_iter().collect()).unwrap_or_default();
-                    Msg::Res { id, ok: true, result: None, error: None }
-                }
-                _ => Msg::Res { id, ok: false, result: None, error: Some(format!("{} isn't linked with this device.", inner.my_name(&st))) },
+            let res = inner.watch_sessions(key, serial, params);
+            let reply = match res {
+                Ok(()) => Msg::Res { id, ok: true, result: None, error: None },
+                Err(e) => Msg::Res { id, ok: false, result: None, error: Some(e) },
             };
             let _ = tx.send(reply);
             return;
@@ -3222,13 +3282,370 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(b.peers.0.requests.load(Ordering::SeqCst), before_reqs, "unlinked peer must receive zero archived RPCs");
 
-        // 5. Peers::configure marks view_dirty again after setup completes so a pre-setup feeder
-        //    flush cannot leave `views::latest_devices` stale.
-        a.peers.configure(&DevicesCfg { enabled: true, name: "BookRenamed".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
-        until("post-configure view emitted", || a.views.lock().unwrap().last().is_some_and(|v| v.me.name == "BookRenamed"));
+        // 5. Real transport-enabling `configure` marks view_dirty again after blocking key/name
+        //    setup completes so a pre-setup feeder flush cannot leave emitted views without `me.key`.
+        let dir_cfg = a.dir.with_extension("cfg-dirty");
+        let _ = std::fs::remove_dir_all(&dir_cfg);
+        std::fs::create_dir_all(&dir_cfg).unwrap();
+        let cfg_views: Arc<Mutex<Vec<DevicesView>>> = Arc::default();
+        let flushed = Arc::new((Mutex::new(false), Condvar::new()));
+        let cfg_views_e = cfg_views.clone();
+        let flushed_e = flushed.clone();
+        let fresh = Peers::new(
+            dir_cfg.clone(),
+            Hooks {
+                snapshot: Box::new(|| (Arc::new(Board::default()), Arc::new(crate::archived::ArchivedIndex::default()))),
+                answer: Box::new(|_, _, _| Ok(Value::Null)),
+                emit: Box::new(move |v| {
+                    cfg_views_e.lock().unwrap().push(v.clone());
+                    if v.enabled && v.me.key.is_empty() {
+                        let (l, cv) = &*flushed_e;
+                        *l.lock().unwrap() = true;
+                        cv.notify_all();
+                    }
+                }),
+                side: Box::new(|_| {}),
+            },
+        );
+        let generated_key = SecretKey::generate();
+        let expected_hex = generated_key.public().to_string();
+        let fresh_t = fresh.clone();
+        let flushed_w = flushed.clone();
+        let cfg_thread = std::thread::spawn(move || {
+            fresh_t.configure_with(
+                &DevicesCfg { enabled: true, tailscale: false, iroh: false, ..Default::default() },
+                || "LoadedMac".into(),
+                move || {
+                    let (l, cv) = &*flushed_w;
+                    let mut g = l.lock().unwrap();
+                    while !*g {
+                        g = cv.wait(g).unwrap();
+                    }
+                    Ok(generated_key)
+                },
+            );
+        });
+        until("post-setup view with me.key emitted", || {
+            cfg_views.lock().unwrap().last().is_some_and(|v| v.me.key == expected_hex && v.me.name == "LoadedMac")
+        });
+        cfg_thread.join().unwrap();
 
+        let _ = std::fs::remove_dir_all(&dir_cfg);
         let _ = std::fs::remove_dir_all(&c_fail.dir);
         let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&a.dir);
+        let _ = std::fs::remove_dir_all(&b.dir);
+    }
+
+    #[test]
+    fn session_watch_and_side_subscriptions_enforce_boundary_for_mac_and_allow_phone() {
+        let mut work_s = session("claude:work:secret-1", Status::Working);
+        work_s.account = "work".into();
+        let mut ok_s = session("claude:personal:ok-1", Status::Working);
+        ok_s.account = "personal".into();
+        let dir_host = std::env::temp_dir().join(format!("codealong-peers-watch-boundary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir_host);
+        std::fs::create_dir_all(&dir_host).unwrap();
+        let host_board = Arc::new(Mutex::new(Board { lanes: vec![lane("/p/work", vec![work_s, ok_s])], ..Board::default() }));
+        let hb = host_board.clone();
+        let saw_registered_before_answer = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let saw_reg_c = saw_registered_before_answer.clone();
+        let host_ref: Arc<OnceLock<Peers>> = Arc::default();
+        let host_ref_c = host_ref.clone();
+        let host = Peers::new(
+            dir_host.clone(),
+            Hooks {
+                snapshot: Box::new(move || (Arc::new(hb.lock().unwrap().clone()), Arc::new(crate::archived::ArchivedIndex::default()))),
+                answer: Box::new(move |method, params, _| {
+                    if method == codealong_peer::api::SIDE_GET && params.get("key").and_then(Value::as_str) == Some("claude:personal:ok-1") {
+                        if let Some(p) = host_ref_c.get() {
+                            if p.0.lock().sides_asked.values().any(|s| s.contains("claude:personal:ok-1")) {
+                                saw_reg_c.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                    Ok(Value::Null)
+                }),
+                emit: Box::new(|_| {}),
+                side: Box::new(|_| {}),
+            },
+        );
+        let _ = host_ref.set(host.clone());
+        host.0.set_key(SecretKey::generate());
+        host.configure(&DevicesCfg { enabled: true, name: "Host".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
+        let mut cfg = crate::config::Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        *host.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg.clone())));
+
+        // Connect a restricted Mac client and a trusted Phone client to `host`.
+        let connect_client = |label: &str, kind: &str, secret: &str| {
+            let secret = secret.to_string();
+            host.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+            let code = Ticket { key: host.0.me.get().unwrap().key, secret }.encode();
+            let cdir = dir_host.join(label);
+            let client = codealong_peer::client::Client::new(cdir, SecretKey::generate(), label.into(), "0.1.0".into(), kind, Box::new(|| {}));
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let dialer = TcpStream::connect(("127.0.0.1", l.local_addr().unwrap().port())).unwrap();
+            let (accepted, _) = l.accept().unwrap();
+            host.attach(Wire::tcp(accepted).unwrap(), Via::Test, false, None, None, None);
+            assert_eq!(client.link_wire(&code, Wire::tcp(dialer).unwrap()).unwrap(), "Host");
+            until("client feed", || client.devices().first().is_some_and(|d| d.online));
+            let short = client.devices()[0].short.clone();
+            (client, short)
+        };
+        let (mac, mac_short) = connect_client("mac", peerproto::MAC, "00112233445566778899");
+        let (phone, phone_short) = connect_client("phone", peerproto::PHONE, "11223344556677889900");
+
+        // 1. Restricted Mac cannot watch protected session; trusted Phone can and receives streams.
+        assert!(!mac.watch(&mac_short, &["claude:work:secret-1".to_string()]));
+        assert!(phone.watch(&phone_short, &["claude:work:secret-1".to_string()]));
+        host.stream(codealong_peer::api::Stream { key: "claude:work:secret-1".into(), text: "secret stream".into(), tool: None });
+        until("phone gets protected stream", || phone.stream(&phone_short, "claude:work:secret-1").is_some_and(|s| s.text == "secret stream"));
+        assert!(mac.stream(&mac_short, "claude:work:secret-1").is_none());
+
+        // 2. Restricted Mac CAN watch non-boundary session, then stops receiving Msg::Stream once
+        //    its account is added to the boundary group dynamically.
+        assert!(mac.watch(&mac_short, &["claude:personal:ok-1".to_string()]));
+        host.stream(codealong_peer::api::Stream { key: "claude:personal:ok-1".into(), text: "before boundary".into(), tool: None });
+        until("mac gets allowed stream", || mac.stream(&mac_short, "claude:personal:ok-1").is_some_and(|s| s.text == "before boundary"));
+        cfg.routing.groups[0].members.push(crate::config::GroupMemberCfg { account: "personal".into(), model: String::new(), effort: String::new() });
+        *host.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg.clone())));
+        host.stream(codealong_peer::api::Stream { key: "claude:personal:ok-1".into(), text: "after boundary".into(), tool: None });
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(mac.stream(&mac_short, "claude:personal:ok-1").map(|s| s.text), Some("before boundary".into()));
+
+        // 3. Restricted Mac calling SIDE_CLOSE on a protected session must NOT subscribe to sides_asked;
+        //    authorized SIDE_GET registers BEFORE hooks.answer executes.
+        cfg.routing.groups[0].members.retain(|m| m.account == "work");
+        *host.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg)));
+        let _ = mac.side_close(&mac_short, "claude:work:secret-1");
+        let mac_key = host.0.lock().linked.iter().find(|l| !l.watches()).unwrap().key.clone();
+        assert!(!host.0.lock().sides_asked.get(&mac_key).is_some_and(|s| s.contains("claude:work:secret-1")));
+        let _ = mac.side_get(&mac_short, "claude:personal:ok-1");
+        assert!(saw_registered_before_answer.load(Ordering::SeqCst), "authorized side subscription must register before handler runs");
+
+        mac.stop();
+        phone.stop();
+        let _ = std::fs::remove_dir_all(&dir_host);
+    }
+
+    #[test]
+    fn reconnect_and_configure_retire_pending_and_archived_slots() {
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let arrived = Arc::new(AtomicUsize::new(0));
+        let dir_b = std::env::temp_dir().join(format!("codealong-peers-recon-b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir_b);
+        std::fs::create_dir_all(&dir_b).unwrap();
+        let gate_b = gate.clone();
+        let arr_b = arrived.clone();
+        let mut b_board_val = Board {
+            lanes: vec![lane("/p/b", vec![Session { archived: true, title: "Slow".into(), last_activity: 1_000, ..session("claude:claude:slow", Status::Stopped) }])],
+            ..Board::default()
+        };
+        let b_idx = Arc::new(crate::archived::ArchivedIndex::extract(&mut b_board_val));
+        let b_board = Arc::new(Mutex::new(b_board_val));
+        let bb = b_board.clone();
+        let b_peers = Peers::new(
+            dir_b.clone(),
+            Hooks {
+                snapshot: Box::new(move || (Arc::new(bb.lock().unwrap().clone()), b_idx.clone())),
+                answer: Box::new(move |method, _, _| {
+                    if method == codealong_peer::api::ARCHIVED_SESSIONS {
+                        arr_b.fetch_add(1, Ordering::SeqCst);
+                        let (l, cv) = &*gate_b;
+                        let mut g = l.lock().unwrap();
+                        while !*g { g = cv.wait(g).unwrap(); }
+                        return Ok(serde_json::to_value(crate::archived::ArchivedPage::default()).unwrap());
+                    }
+                    Ok(Value::Null)
+                }),
+                emit: Box::new(|_| {}),
+                side: Box::new(|_| {}),
+            },
+        );
+        b_peers.0.set_key(SecretKey::generate());
+        b_peers.configure(&DevicesCfg { enabled: true, name: "Mini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
+        b_peers.0.lock().my_user = Some("sam@example.com".into());
+        let b = Device { peers: b_peers, board: b_board, views: Arc::default(), asked: Arc::default(), sides: Arc::default(), dir: dir_b };
+        let a = device("Book", vec![]);
+        join(&a, &b);
+        link(&a, &b);
+        until("b replica synced", || a.peers.0.lock().replicas.get(&key_of(&b)).is_some_and(|c| c.replica.archived_on_demand));
+
+        // 1. Saturate ARCHIVED_RPC_MAX requests in flight, then reconnect to replace the serial.
+        let q = crate::archived::ArchivedQuery::default();
+        let mut threads = Vec::new();
+        for _ in 0..ARCHIVED_RPC_MAX {
+            let p = a.peers.clone();
+            let qc = q.clone();
+            threads.push(std::thread::spawn(move || p.archived_sessions(&qc)));
+        }
+        until("all ARCHIVED_RPC_MAX in flight", || arrived.load(Ordering::SeqCst) == ARCHIVED_RPC_MAX);
+        join(&a, &b);
+        for t in threads {
+            let err = t.join().unwrap().unwrap_err();
+            assert!(err.contains("reconnected"), "expected prompt reconnect failure: {err}");
+        }
+        assert!(a.peers.0.lock().pending.is_empty(), "pending entries must be retired on replacement");
+        assert_eq!(a.peers.0.lock().archived_peer_in_flight.get(&key_of(&b)).copied().unwrap_or(0), 0);
+
+        // Release gate and verify replacement connection serves archived_sessions cleanly.
+        {
+            let (l, cv) = &*gate;
+            *l.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        assert!(a.peers.archived_sessions(&q).is_ok());
+
+        // 2. Re-arm gate and verify `configure` drain retires pending requests immediately.
+        {
+            let (l, _) = &*gate;
+            *l.lock().unwrap() = false;
+        }
+        arrived.store(0, Ordering::SeqCst);
+        let p = a.peers.clone();
+        let qc = q.clone();
+        let t = std::thread::spawn(move || p.archived_sessions(&qc));
+        until("1 request in flight before configure", || arrived.load(Ordering::SeqCst) == 1);
+        a.peers.configure(&DevicesCfg { enabled: false, name: "Book".into(), ..Default::default() });
+        let err = t.join().unwrap().unwrap_err();
+        assert!(err.contains("changed here"), "expected configure drain failure: {err}");
+        assert!(a.peers.0.lock().pending.is_empty());
+
+        {
+            let (l, cv) = &*gate;
+            *l.lock().unwrap() = true;
+            cv.notify_all();
+        }
+        let _ = std::fs::remove_dir_all(&a.dir);
+        let _ = std::fs::remove_dir_all(&b.dir);
+    }
+
+    #[test]
+    fn legacy_archived_only_peer_fallback_handles_prompt_sort_remap_dedup_and_waves() {
+        let mk_arch = |key: &str, title: &str, act: i64, prompt: i64| Session {
+            archived: true,
+            title: title.into(),
+            last_activity: act,
+            last_prompt_at: prompt,
+            ..session(key, Status::Stopped)
+        };
+        let mut l1 = lane("/mini/n1", vec![mk_arch("claude:claude:s1", "Deploy alpha", 2_000, 2_000), mk_arch("claude:claude:s2", "Deploy beta", 3_000, 1_000), mk_arch("claude:claude:s3", "Deploy gamma", 1_000, 3_000)]);
+        l1.project = "OldNorth".into();
+        l1.repo_slug = Some("acme/n1".into());
+        let mut l2 = lane("/mini/n2", vec![mk_arch("claude:claude:s4", "Deploy delta", 1_500, 1_500)]);
+        l2.project = "OldEast".into();
+        l2.repo_slug = Some("acme/n2".into());
+        let mut l3 = lane("/mini/n3", vec![mk_arch("claude:claude:s5", "Deploy eps", 1_400, 1_400)]);
+        l3.project = "OldWest".into();
+        l3.repo_slug = Some("acme/n3".into());
+        let mut l4 = lane("/mini/n4", vec![mk_arch("claude:claude:s6", "Deploy zeta", 1_300, 1_300)]);
+        l4.project = "OldSouth".into();
+        l4.repo_slug = Some("acme/n4".into());
+
+        let mut b_board_val = Board { lanes: vec![l1, l2, l3, l4], ..Board::default() };
+        let b_idx = Arc::new(crate::archived::ArchivedIndex::extract(&mut b_board_val));
+        let b_board = Arc::new(Mutex::new(b_board_val));
+        let dir_b = std::env::temp_dir().join(format!("codealong-peers-legacy-b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir_b);
+        std::fs::create_dir_all(&dir_b).unwrap();
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_seen = Arc::new(AtomicUsize::new(0));
+        let (bb, bi_snap, bi, inf, mxs) = (b_board.clone(), b_idx.clone(), b_idx.clone(), in_flight.clone(), max_seen.clone());
+        let b_peers = Peers::new(
+            dir_b.clone(),
+            Hooks {
+                snapshot: Box::new(move || (Arc::new(bb.lock().unwrap().clone()), bi_snap.clone())),
+                answer: Box::new(move |method, params, _| {
+                    if method == codealong_peer::api::ARCHIVED_SESSIONS {
+                        let cur = inf.fetch_add(1, Ordering::SeqCst) + 1;
+                        mxs.fetch_max(cur, Ordering::SeqCst);
+                        // Simulate legacy peer ignoring hints/sort_by and paging 1 row per activity page.
+                        let mut q: crate::archived::ArchivedQuery = serde_json::from_value(params).unwrap();
+                        q.preferred_lane_ids = None;
+                        q.lane_projects = None;
+                        q.sort_by = None;
+                        q.limit = Some(q.limit.unwrap_or(1).min(1));
+                        let page = bi.query(&q);
+                        inf.fetch_sub(1, Ordering::SeqCst);
+                        return Ok(serde_json::to_value(page).unwrap());
+                    }
+                    Ok(Value::Null)
+                }),
+                emit: Box::new(|_| {}),
+                side: Box::new(|_| {}),
+            },
+        );
+        b_peers.0.set_key(SecretKey::generate());
+        b_peers.configure(&DevicesCfg { enabled: true, name: "LegacyMini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
+        b_peers.0.lock().my_user = Some("sam@example.com".into());
+        let b = Device { peers: b_peers, board: b_board, views: Arc::default(), asked: Arc::default(), sides: Arc::default(), dir: dir_b };
+        let a = device("Book", vec![]);
+        join(&a, &b);
+        link(&a, &b);
+        until("b synced", || a.peers.0.lock().replicas.get(&key_of(&b)).is_some_and(|c| c.replica.lanes.len() == 4));
+        // Strip ARCHIVED_HINTS from `a`'s view of `b` so `a` uses the legacy ARCHIVED-only fallback.
+        a.peers.0.lock().conns.get_mut(&key_of(&b)).unwrap().knows.retain(|k| k != peerproto::ARCHIVED_HINTS);
+        // Remap all 4 lanes locally via `repos_here` so a multi-token query creates >4 fallback jobs.
+        {
+            let mut st = a.peers.0.lock();
+            st.repos_here = HashMap::from([
+                ("acme/n1".into(), "Northwind".into()),
+                ("acme/n2".into(), "Eastwind".into()),
+                ("acme/n3".into(), "Westwind".into()),
+                ("acme/n4".into(), "Southwind".into()),
+            ]);
+            st.projects_gen += 1;
+        }
+        // 1. Two-page LastPromptAt ordering where activity (s2=3000, s1=2000, s3=1000) differs from
+        //    prompt time (s3=3000, s1=2000, s2=1000).
+        let q1 = crate::archived::ArchivedQuery {
+            project: Some("Northwind".into()),
+            sort_by: Some(crate::archived::ArchivedSort::LastPromptAt),
+            limit: Some(1),
+            ..Default::default()
+        };
+        let p1 = crate::archived::merge_query_pages(&q1, a.peers.archived_sessions(&q1).unwrap());
+        assert_eq!(p1.total, 3);
+        assert!(p1.items[0].session.key.ends_with(":s3"), "page 1 must pick highest last_prompt_at (s3): {:?}", p1.items);
+        let q2 = crate::archived::ArchivedQuery { cursor: p1.next_cursor.clone(), ..q1.clone() };
+        let p2 = crate::archived::merge_query_pages(&q2, a.peers.archived_sessions(&q2).unwrap());
+        assert!(p2.items[0].session.key.ends_with(":s1"), "page 2 must pick s1: {:?}", p2.items);
+        let q3 = crate::archived::ArchivedQuery { cursor: p2.next_cursor.clone(), ..q1 };
+        let p3 = crate::archived::merge_query_pages(&q3, a.peers.archived_sessions(&q3).unwrap());
+        assert!(p3.items[0].session.key.ends_with(":s2"), "page 3 must pick s2: {:?}", p3.items);
+
+        // 2. No double-counting and no false pre-remap "OldNorth" match (both limit: 0 and populated).
+        let q_north_zero = crate::archived::ArchivedQuery { query: Some("Northwind alpha".into()), limit: Some(0), ..Default::default() };
+        let p_nz = crate::archived::merge_query_pages(&q_north_zero, a.peers.archived_sessions(&q_north_zero).unwrap());
+        assert_eq!(p_nz.total, 1);
+        let q_north_full = crate::archived::ArchivedQuery { query: Some("Northwind alpha".into()), limit: Some(10), ..Default::default() };
+        let p_nf = crate::archived::merge_query_pages(&q_north_full, a.peers.archived_sessions(&q_north_full).unwrap());
+        assert_eq!(p_nf.total, 1);
+        assert_eq!(p_nf.items.len(), 1);
+        for lim in [0usize, 10] {
+            let q_old = crate::archived::ArchivedQuery { query: Some("OldNorth".into()), limit: Some(lim), ..Default::default() };
+            let p_old = crate::archived::merge_query_pages(&q_old, a.peers.archived_sessions(&q_old).unwrap());
+            assert_eq!(p_old.total, 0, "pre-remap OldNorth must not match at limit={lim}");
+            assert!(p_old.items.is_empty());
+        }
+
+        // 3. >4 fallback queries (general + 4 distinct remapped lanes) execute in bounded waves on
+        //    an idle legacy peer without failing admission.
+        max_seen.store(0, Ordering::SeqCst);
+        let q_many = crate::archived::ArchivedQuery {
+            query: Some("Northwind Eastwind Westwind Southwind".into()),
+            limit: Some(10),
+            ..Default::default()
+        };
+        let _ = a.peers.archived_sessions(&q_many).expect("wave dispatch must not fail admission for >4 fallback jobs");
+        assert!(max_seen.load(Ordering::SeqCst) <= ARCHIVED_RPC_MAX);
+
         let _ = std::fs::remove_dir_all(&a.dir);
         let _ = std::fs::remove_dir_all(&b.dir);
     }

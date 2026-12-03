@@ -214,12 +214,16 @@ impl Store {
     }
 
     fn find(&self, words: &[String], limit: usize) -> Found {
+        self.find_where(words, limit, |_| true)
+    }
+
+    fn find_where(&self, words: &[String], limit: usize, wanted: impl Fn(&str) -> bool) -> Found {
         self.try_refresh();
         let snap = self.current();
         if snap.days == 0 {
             return Found { hits: Vec::new(), building: false, off: true };
         }
-        let hits = snap.search(words, limit, now_ms());
+        let hits = snap.search(words, limit, now_ms(), wanted);
         Found { hits, building: !snap.ready, off: false }
     }
 
@@ -289,6 +293,11 @@ fn warm() {
 /// writer is already ingesting). Never blocks on a concurrent warmer or ingestion pass.
 pub fn find(words: &[String], limit: usize) -> Found {
     store().find(words, limit)
+}
+
+/// Like `find`, restricting candidate sessions to those `wanted` accepts before truncating to `limit`.
+pub fn find_where(words: &[String], limit: usize, wanted: impl Fn(&str) -> bool) -> Found {
+    store().find_where(words, limit, wanted)
 }
 
 /// A session whose prompts and replies share words with something typed, for Jev to weigh where
@@ -377,9 +386,15 @@ pub const CLI_LIMIT: usize = 1000;
 /// What a window, the CLI, or another device finds for the words it typed: tidied (`tidy`),
 /// at most `limit` sessions (`TYPED_LIMIT` when omitted), and timed in the perf log.
 pub fn typed(words: &[String], limit: Option<usize>) -> Found {
+    typed_where(words, limit, |_| true)
+}
+
+/// Like `typed`, filtering candidate sessions with `wanted` before truncating to `limit` so
+/// boundary-protected hits cannot crowd out permitted ones.
+pub fn typed_where(words: &[String], limit: Option<usize>, wanted: impl Fn(&str) -> bool) -> Found {
     let words = tidy(words);
     let t = Instant::now();
-    let found = find(&words, limit.unwrap_or(TYPED_LIMIT));
+    let found = find_where(&words, limit.unwrap_or(TYPED_LIMIT), wanted);
     if crate::perf::enabled() {
         crate::perf::log(&format!("search: {} words, {} sessions in {} ms", words.len(), found.hits.len(), t.elapsed().as_millis()));
     }
@@ -519,7 +534,7 @@ impl Index {
 
     #[cfg(test)]
     fn search(&self, words: &[String], limit: usize, now: i64) -> Vec<Hit> {
-        self.snapshot().search(words, limit, now)
+        self.snapshot().search(words, limit, now, |_| true)
     }
 
     #[cfg(test)]
@@ -532,17 +547,23 @@ impl Snapshot {
     /// The sessions whose messages have every word, at most `limit` of them: the ones the windows
     /// rank first (`kept_first`), so a common word's hundreds of old mentions don't push out the
     /// session that said it an hour ago.
-    fn search(&self, words: &[String], limit: usize, now: i64) -> Vec<Hit> {
+    fn search(&self, words: &[String], limit: usize, now: i64, wanted: impl Fn(&str) -> bool) -> Vec<Hit> {
         if words.is_empty() {
             return Vec::new();
         }
         let mut hits: Vec<(f64, Hit)> = Vec::new();
         for f in &self.files {
+            if !wanted(&f.key) {
+                continue;
+            }
             if let Some(h) = hit(&f.key, f.entries(), words) {
                 hits.push((kept_first(h.score, f.entries().map(|e| e.at).max().unwrap_or(0), now), h));
             }
         }
         for s in &self.rows {
+            if !wanted(&s.key) {
+                continue;
+            }
             if let Some(h) = hit(&s.key, s.msgs.values().map(Arc::as_ref), words) {
                 hits.push((kept_first(h.score, s.msgs.values().map(|e| e.at).max().unwrap_or(0), now), h));
             }

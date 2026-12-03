@@ -255,22 +255,26 @@ pub(super) fn agent_seen(engine: &Handle, c: &Call) -> Result<Value, String> {
 /// snippets never leave the host for an unauthorized Mac or outside agent.
 pub(super) fn search(engine: &Handle, c: &Call) -> Result<Value, String> {
     let p: params::Search = c.read()?;
-    let mut found = crate::search::typed(&p.words, p.limit.map(|n| n as usize));
-    if super::is_restricted(c.from) {
+    let limit = p.limit.map(|n| n as usize);
+    let found = if super::is_restricted(c.from) {
         let cfg = super::cfg()?;
         if cfg.routing.groups.iter().any(|g| g.boundary) {
             let (board, archived) = engine.snapshot();
             let reader = super::boundary_reader_for(&cfg, &board, &archived, c.from);
-            found.hits.retain(|h| {
+            crate::search::typed_where(&p.words, limit, |key| {
                 let account = board
-                    .session(&h.key)
-                    .or_else(|| archived.get(&h.key))
+                    .session(key)
+                    .or_else(|| archived.get(key))
                     .map(|(_, s)| s.account.as_str())
-                    .or_else(|| crate::boundary::account_of_key(&h.key));
+                    .or_else(|| crate::boundary::account_of_key(key));
                 account.is_some_and(|acct| crate::boundary::may_read(&cfg, reader.as_ref(), acct))
-            });
+            })
+        } else {
+            crate::search::typed(&p.words, limit)
         }
-    }
+    } else {
+        crate::search::typed(&p.words, limit)
+    };
     to_value(found)
 }
 

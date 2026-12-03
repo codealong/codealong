@@ -152,6 +152,8 @@ pub fn veil(s: &mut Session) {
     }
     s.agents = s.agents.iter().map(|_| String::new()).collect();
     s.tasks.clear();
+    s.chrome = None;
+    s.artifacts.clear();
     s.queued.clear();
     s.returned_queued.clear();
     s.suggestions = None;
@@ -297,7 +299,23 @@ mod tests {
         s.reply_tail = Some("the rows say".into());
         s.headline = "Asks: which customers?".into();
         s.status = crate::model::Status::Needs;
+        s.chrome = Some(crate::model::ChromeTabs {
+            tabs: vec![1, 2],
+            url: "https://internal.example.com/customer?token=secret".into(),
+            title: "Confidential customer".into(),
+            profile: Some("Work".into()),
+            profile_dir: Some("Profile 1".into()),
+            at: 123,
+        });
+        s.artifacts.push(crate::model::Artifact {
+            url: "https://internal.example.com/report/99".into(),
+            title: "Confidential report".into(),
+            note: Some("Revenue figures".into()),
+            at: 124,
+        });
         veil(&mut s);
         assert_eq!((s.excerpt, s.reply_tail, s.headline.as_str(), s.status), (None, None, "Atlas billing export", crate::model::Status::Needs));
+        assert!(s.chrome.is_none());
+        assert!(s.artifacts.is_empty());
     }
 }

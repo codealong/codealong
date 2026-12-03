@@ -261,12 +261,26 @@ impl ArchivedIndex {
     /// Builds a single-entry index from a fetched `ArchivedEntry` (e.g. when the desktop app
     /// resolves an archived session on demand for `engine::open_here_with`).
     pub fn from_entry(entry: ArchivedEntry) -> Self {
-        let mut lanes = BTreeMap::new();
-        let lane_id = entry.lane.id.clone();
-        let mut counts = BTreeMap::new();
-        *counts.entry(count_key(&entry.lane).to_string()).or_insert(0) += 1;
-        lanes.insert(lane_id.clone(), clone_lane_header(&entry.lane));
-        Self::finish(lanes, vec![Entry { lane_id, session: entry.session }], counts)
+        Self::from_entries(std::iter::once(entry))
+    }
+
+    /// Builds a deduplicated index from arbitrary `ArchivedEntry` rows (e.g. when reducing
+    /// fallback pages returned by a legacy peer into one exact filtered/sorted `ArchivedPage`).
+    pub fn from_entries(entries: impl IntoIterator<Item = ArchivedEntry>) -> Self {
+        let mut lanes: BTreeMap<String, Lane> = BTreeMap::new();
+        let mut out = Vec::new();
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for entry in entries {
+            if !seen.insert(entry.session.key.clone()) {
+                continue;
+            }
+            let lane_id = entry.lane.id.clone();
+            *counts.entry(count_key(&entry.lane).to_string()).or_insert(0) += 1;
+            lanes.entry(lane_id.clone()).or_insert_with(|| clone_lane_header(&entry.lane));
+            out.push(Entry { lane_id, session: entry.session });
+        }
+        Self::finish(lanes, out, counts)
     }
 
     fn finish(lanes: BTreeMap<String, Lane>, mut entries: Vec<Entry>, counts: BTreeMap<String, usize>) -> Self {
