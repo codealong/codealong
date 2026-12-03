@@ -380,6 +380,8 @@ struct HandOverSlot {
     after_claim_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     after_remove_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    on_claim_timeout_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl HandOverSlot {
@@ -393,6 +395,8 @@ impl HandOverSlot {
             after_claim_hook: Mutex::new(None),
             #[cfg(test)]
             after_remove_hook: Mutex::new(None),
+            #[cfg(test)]
+            on_claim_timeout_hook: Mutex::new(None),
         }
     }
 }
@@ -1228,14 +1232,21 @@ impl Link {
     /// cannot fire `on_answer`), or `false` when an accepted reply / abort / EOF already owns `tx`
     /// and the caller must receive that settled answer instead of returning `Failure::Timeout`.
     fn claim_timeout(&self, id: u64) -> bool {
-        let mut waiting = lock(&self.waiting);
-        let Some(map) = waiting.as_mut() else { return false };
-        if map.get(&id).is_some_and(|w| w.tx.is_some()) {
-            map.remove(&id);
-            true
-        } else {
-            false
+        let won = {
+            let mut waiting = lock(&self.waiting);
+            match waiting.as_mut() {
+                Some(map) if map.get(&id).is_some_and(|w| w.tx.is_some()) => {
+                    map.remove(&id);
+                    true
+                }
+                _ => false,
+            }
+        };
+        #[cfg(test)]
+        if let Some(hook) = lock(&self.hand_over_slot.on_claim_timeout_hook).take() {
+            hook();
         }
+        won
     }
 
     /// Waits for an answer started by `start_request_if` (or restored by `Client::from_handed`).
@@ -2260,11 +2271,13 @@ mod tests {
         // Call `finish_request` with an already-expired deadline on another thread: it MUST see
         // `claim_timeout == false` (reader already owns `tx`), leave `req_id` in `waiting`, and
         // wait for the accepted `Refused` instead of returning `Failure::Timeout`!
+        let (timed_out_tx, timed_out_rx) = channel();
+        *lock(&client.hand_over_slot.on_claim_timeout_hook) = Some(Box::new(move || {
+            let _ = timed_out_tx.send(());
+        }));
         let link = client.link();
         let finished = std::thread::spawn(move || link.finish_request(req_id, rx, Some(Instant::now())));
-        // Give `finish_request` a moment to hit its deadline and enter `claim_timeout`, then confirm
-        // `req_id` was NOT removed by `forget`.
-        std::thread::sleep(Duration::from_millis(30));
+        timed_out_rx.recv_timeout(Duration::from_secs(5)).expect("finish_request reached claim_timeout");
         assert!(client.pending_ids().contains(&req_id), "expired deadline must not forget an already-claimed request");
         assert!(!finished.is_finished(), "finish_request must wait for the claimed answer instead of timing out");
 

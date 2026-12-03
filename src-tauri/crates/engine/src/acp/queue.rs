@@ -28,7 +28,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, write_queue, QueueWrite, SyncGuard, TurnMark};
-use super::{apply_queued_switch, begin, notify, release, run_turn_with_switch_err, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
+use super::{apply_queued_switch, begin, notify, release, run_turn_as, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
@@ -575,8 +575,14 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
 pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: Option<QueueAuthor>, track_prompt: bool) -> Result<bool> {
     let sync = lock_turn_sync();
     let (new_sp, write) = {
-        let st = state();
+        let mut st = state();
         if turn.stopped() {
+            return Ok(false);
+        }
+        if super::handover::is_idle_dispatch_carried(key) {
+            if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+                (h.running, h.turn, h.prompt_id, h.starting_prompt, h.inherited_switch, h.inherited_applying) = (false, None, None, None, (None, None), false);
+            }
             return Ok(false);
         }
         let Some(h) = st.sessions.get(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
@@ -627,6 +633,9 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
     let sync = lock_turn_sync();
     let (write, must_succeed) = {
         let mut st = state();
+        if super::handover::is_idle_dispatch_carried(key) {
+            bail!("Codealong is updating its server.");
+        }
         let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
             return Ok(());
         };
@@ -673,6 +682,7 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
                     }
                 };
                 drop(sync);
+                super::handover::clear_active_idle_dispatch_for_turn(key, turn);
                 notify(Change::Board);
                 if let Some((ag, id)) = deferred_close {
                     if let Err(ce) = release::finish_close(&ag, key, &id) {
@@ -689,6 +699,7 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
     } else if let Some(b) = began {
         note_turn_locked(&sync, key, b, TurnMark::Active);
     }
+    super::handover::clear_active_idle_dispatch_for_turn(key, turn);
     Ok(())
 }
 
@@ -1171,10 +1182,11 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
                 if let Some(text) = take_next_for(h, None) {
                     h.dispatch_idle = false;
                     let turn = begin(h);
+                    h.turn_switch_err = switch_err;
                     if let Some(sp) = h.starting_prompt.as_mut() {
                         sp.claim = Some(turn.clone());
                     }
-                    Some((text, turn, switch_err))
+                    Some((text, turn))
                 } else {
                     if !super::handover::has_idle_work(h) {
                         h.dispatch_idle = false;
@@ -1204,8 +1216,8 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
             }
         };
         notify(Change::Board);
-        if let Some((text, turn, switch_err)) = next {
-            run_turn_with_switch_err(ag, key, text, None, turn, switch_err);
+        if let Some((text, turn)) = next {
+            run_turn_as(ag, key, text, None, turn);
         } else {
             let account = ag.account.clone();
             drop(ag);

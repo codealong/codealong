@@ -128,6 +128,19 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) ->
                     }
                     if active_model(&h.options, harness).as_deref() == Some(value) {
                         h.pending_model = None;
+                        if h.inherited_switch.0.as_deref().is_some_and(|m| m != value) {
+                            if !h.inherited_applying {
+                                h.inherited_switch.0 = None;
+                                Switched::Unchanged
+                            } else {
+                                h.pending_model = Some(value.to_string());
+                                Switched::Queued
+                            }
+                        } else {
+                            Switched::Unchanged
+                        }
+                    } else if h.inherited_switch.0.as_deref() == Some(value) {
+                        h.pending_model = None;
                         Switched::Unchanged
                     } else {
                         h.pending_model = Some(value.to_string());
@@ -135,10 +148,24 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) ->
                     }
                 }
                 Switch::Effort(value) => {
-                    if h.options.is_array() && h.pending_model.is_none() && offered_option(&h.options, "thought_level", value).is_none() {
+                    let has_pending_model = h.pending_model.is_some() || h.inherited_switch.0.is_some();
+                    if h.options.is_array() && !has_pending_model && offered_option(&h.options, "thought_level", value).is_none() {
                         bail!("{}'s agent doesn't offer {value}.", a.name);
                     }
-                    if h.pending_model.is_none() && current_option(&h.options, "thought_level").as_deref() == Some(value) {
+                    if !has_pending_model && current_option(&h.options, "thought_level").as_deref() == Some(value) {
+                        h.pending_effort = None;
+                        if h.inherited_switch.1.as_deref().is_some_and(|e| e != value) {
+                            if !h.inherited_applying {
+                                h.inherited_switch.1 = None;
+                                Switched::Unchanged
+                            } else {
+                                h.pending_effort = Some(value.to_string());
+                                Switched::Queued
+                            }
+                        } else {
+                            Switched::Unchanged
+                        }
+                    } else if h.pending_model.is_none() && h.inherited_switch.1.as_deref() == Some(value) {
                         h.pending_effort = None;
                         Switched::Unchanged
                     } else {
@@ -290,68 +317,239 @@ pub(super) fn apply_queued_switch(ag: &Agent, key: &str, id: &str, model: Option
     (!failed.is_empty()).then(|| format!("Queued switch failed: {}.", failed.join("; ")))
 }
 
-/// Applies inherited `(model, effort)` switches captured when claiming a turn right after `load`
-/// and before sending `session/prompt`, returning any failure note so `run_turn_loop` surfaces it
-/// via `finish_turn_fields`'s `switch_err` path once the turn completes.
-pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str, model: Option<String>, effort: Option<String>) -> Option<String> {
-    if model.is_none() && effort.is_none() {
-        return None;
+#[cfg(test)]
+static BEFORE_SWITCH_ONLY_AGENT_HOOK: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Box<dyn FnOnce() + Send>>>> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(super) fn set_before_switch_only_agent_hook(key: String, hook: Option<Box<dyn FnOnce() + Send>>) {
+    let mut map = BEFORE_SWITCH_ONLY_AGENT_HOOK
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match hook {
+        Some(h) => {
+            map.insert(key, h);
+        }
+        None => {
+            map.remove(&key);
+        }
     }
-    let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or(Value::Null);
-    apply_queued_switch(ag, key, id, model, effort, options)
 }
 
-/// Loads an unloaded session for a switch-only recovery (no queued prompt), applies
-/// `session/set_config_option`, and surfaces any failure on `h.error` without starting a turn.
-pub(super) fn apply_recovered_switch_only(a: &AccountCfg, key: &str, id: &str, cwd: &str, model: Option<String>, effort: Option<String>) {
-    let _loading = super::Loading(key);
-    let carried = super::handover::is_idle_dispatch_carried(key) || super::HANDING_OVER.load(std::sync::atomic::Ordering::SeqCst);
-    if carried {
+#[cfg(test)]
+fn run_before_switch_only_agent_hook(key: &str) {
+    let hook = BEFORE_SWITCH_ONLY_AGENT_HOOK
+        .get()
+        .and_then(|m| m.lock().unwrap_or_else(|e| e.into_inner()).remove(key));
+    if let Some(h) = hook {
+        h();
+    }
+}
+
+/// Applies inherited `(model, effort)` switches stored in `Hosted::inherited_switch` right after
+/// `load` and before sending `session/prompt`, keeping them visible to `options::switch` until
+/// finished and storing any failure note in `Hosted::turn_switch_err` for `finish_turn_fields`.
+pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str) {
+    let Some((model, effort, options)) = ({
+        let mut st = state();
+        st.sessions.get_mut(key).and_then(|h| {
+            if h.inherited_switch.0.is_none() && h.inherited_switch.1.is_none() {
+                return None;
+            }
+            h.inherited_applying = true;
+            Some((h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), h.options.clone()))
+        })
+    }) else {
+        return;
+    };
+    let err = apply_queued_switch(ag, key, id, model, effort, options);
+    set(key, |h| {
+        h.inherited_switch = (None, None);
+        h.inherited_applying = false;
+        if let Some(se) = err {
+            h.turn_switch_err = Some(se);
+        }
+    });
+}
+
+/// Loads an unloaded session under single-owner turn claim for a switch-only recovery (no queued
+/// prompt), verifies disabled-account and handover boundaries, applies `session/set_config_option`,
+/// and drains any prompt queued by a concurrent ordinary `send` during pickup.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_recovered_switch_only(
+    a: &AccountCfg,
+    key: &str,
+    id: &str,
+    cwd: &str,
+    already_loaded: bool,
+    turn: super::Claim,
+    expected_cancel_gen: u64,
+    expected_queue_gen: u64,
+) {
+    let _loading = (!already_loaded).then(|| Loading(key));
+    let finish_handover_abort = |captured: bool, in_progress: bool| {
+        let _sync = super::remember::lock_turn_sync();
+        if captured {
+            super::handover::clear_active_idle_dispatch_if(key, expected_cancel_gen, expected_queue_gen);
+        }
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) {
+            (h.running, h.turn, h.prompt_id) = (false, None, None);
+            if in_progress {
+                h.dispatch_idle = true;
+            }
+        }
+    };
+    if super::handover::is_idle_dispatch_carried(key) {
+        finish_handover_abort(true, false);
         drop(_loading);
         return;
     }
-    let res = resume_cwd(cwd, None).and_then(|c| agent(a).and_then(|ag| load(&ag, key, id, &c).map(|_| ag)));
-    let err = match res {
-        Ok(ag) => {
-            let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or(Value::Null);
-            let se = apply_queued_switch(&ag, key, id, model.clone(), effort.clone(), options);
-            drop(ag);
-            se
+    #[cfg(test)]
+    run_before_switch_only_agent_hook(key);
+    let ag = match (|| -> Result<AgentLease> {
+        if super::handover::is_idle_dispatch_carried(key) || super::handover::is_handing_over_account(&a.name) {
+            bail!("Codealong is updating its server.");
         }
+        let ag = agent(a)?;
+        let (loaded, cwd_live) = {
+            let mut guard = state();
+            let st = &mut *guard;
+            let is_current = current(st, &a.name, &ag.client);
+            let h = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))).ok_or_else(|| anyhow!("Stopped before it was sent."))?;
+            if h.deleting {
+                bail!("It's being archived.");
+            }
+            let loaded = h.loaded && is_current;
+            if !loaded && already_loaded {
+                a.ensure_on()?;
+            }
+            (loaded, h.cwd.clone())
+        };
+        if !loaded {
+            if let Err(e) = resume_cwd(&cwd_live, None).and_then(|c| load(&ag, key, id, &c)) {
+                drop(ag);
+                return Err(e);
+            }
+        }
+        Ok(ag)
+    })() {
+        Ok(ag) => ag,
         Err(e) => {
-            set(key, |h| {
-                if h.pending_model.as_deref() == model.as_deref() {
-                    h.pending_model = None;
+            let captured = super::handover::is_idle_dispatch_carried(key);
+            let in_progress = !captured && super::handover::is_handing_over_account(&a.name);
+            if captured || in_progress {
+                finish_handover_abort(captured, in_progress);
+                drop(_loading);
+                return;
+            }
+            let sync = super::remember::lock_turn_sync();
+            super::handover::clear_active_idle_dispatch(key);
+            {
+                let mut st = state();
+                if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) {
+                    (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.dispatch_idle) = (false, None, None, None, None, false);
+                    let _ = super::queue::return_on_error(h);
+                    let msg = format!("Couldn't apply queued switch after restart: {e:#}");
+                    match h.error.as_mut() {
+                        Some(ex) => {
+                            ex.push(' ');
+                            ex.push_str(&msg);
+                        }
+                        None => h.error = Some(msg),
+                    }
                 }
-                if h.pending_effort.as_deref() == effort.as_deref() {
-                    h.pending_effort = None;
-                }
-            });
-            Some(format!("Couldn't apply queued switch after restart: {e:#}"))
+            }
+            super::remember::note_queue_locked(&sync, key);
+            drop(sync);
+            drop(_loading);
+            notify(Change::Board);
+            retire_if_stale(&a.name);
+            return;
         }
     };
-    drop(_loading);
-    {
-        let _sync = super::remember::lock_turn_sync();
-        super::handover::clear_active_idle_dispatch(key);
-        let mut st = state();
-        if let Some(h) = st.sessions.get_mut(key) {
-            if !super::handover::has_idle_work(h) {
-                h.dispatch_idle = false;
+    let mut switch_err: Option<String> = None;
+    loop {
+        if turn.stopped() || super::handover::is_idle_dispatch_carried(key) {
+            break;
+        }
+        let pending = {
+            let st = state();
+            st.sessions
+                .get(key)
+                .filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn)) && (h.pending_model.is_some() || h.pending_effort.is_some()))
+                .map(|h| (h.pending_model.clone(), h.pending_effort.clone(), h.options.clone()))
+        };
+        let Some((model, effort, options)) = pending else { break };
+        if let Some(se) = apply_queued_switch(&ag, key, id, model, effort, options) {
+            match switch_err.as_mut() {
+                Some(ex) => {
+                    ex.push(' ');
+                    ex.push_str(&se);
+                }
+                None => switch_err = Some(se),
             }
-            if let Some(se) = err {
+        }
+    }
+    drop(_loading);
+    let _ = cwd;
+    let next = {
+        let sync = super::remember::lock_turn_sync();
+        if super::handover::is_idle_dispatch_carried(key) {
+            super::handover::clear_active_idle_dispatch_if(key, expected_cancel_gen, expected_queue_gen);
+            let mut st = state();
+            if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) {
+                (h.running, h.turn, h.prompt_id) = (false, None, None);
+            }
+            drop(sync);
+            drop(ag);
+            return;
+        }
+        let mut st = state();
+        let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else {
+            drop(st);
+            super::handover::clear_active_idle_dispatch_for_turn(key, &turn);
+            drop(sync);
+            drop(ag);
+            retire_if_stale(&a.name);
+            return;
+        };
+        let next_claim = super::Claim::default();
+        if let Some(text) = super::queue::take_next_for(h, Some(next_claim.clone())) {
+            let now = crate::util::now_ms();
+            let next_since = super::next_note_id(h, now);
+            h.since = next_since;
+            (h.cut_off, h.not_cut_off) = (None, None);
+            h.turn = Some(next_claim.clone());
+            h.turn_switch_err = switch_err;
+            h.dispatch_idle = false;
+            drop(st);
+            super::handover::attach_idle_dispatch_turn(key, &next_claim);
+            super::remember::note_queue_locked(&sync, key);
+            Some((text, next_claim))
+        } else {
+            (h.running, h.turn, h.prompt_id, h.dispatch_idle) = (false, None, None, false);
+            if let Some(se) = switch_err {
                 match h.error.as_mut() {
-                    Some(e) => {
-                        e.push(' ');
-                        e.push_str(&se);
+                    Some(ex) => {
+                        ex.push(' ');
+                        ex.push_str(&se);
                     }
                     None => h.error = Some(se),
                 }
             }
+            drop(st);
+            super::handover::clear_active_idle_dispatch_for_turn(key, &turn);
+            None
         }
-    }
+    };
     notify(Change::Board);
-    retire_if_stale(&a.name);
+    if let Some((text, next_claim)) = next {
+        super::run_turn_as(ag.into_arc(), key.to_string(), text, None, next_claim);
+    } else {
+        drop(ag);
+        retire_if_stale(&a.name);
+    }
 }
 
 /// The id of a session's config option in `category` (ACP's `model`, `thought_level`) when it
