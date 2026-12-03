@@ -240,22 +240,32 @@ pub fn own_group(cmd: &mut std::process::Command) {
     cmd.process_group(0);
 }
 
-/// Tracks a child started with `own_group` so a timeout kills every process in its group.
-pub struct Group;
+/// Tracks a child started with `own_group` so a timeout or abort kills every process in its group.
+pub struct Group {
+    pid: u32,
+}
 
 impl Group {
-    pub fn attach(_child: &mut Child) -> std::io::Result<Self> {
-        Ok(Group)
+    pub fn attach(child: &mut Child) -> std::io::Result<Self> {
+        Ok(Group { pid: child.id() })
     }
 
     /// Kills `child` and every process in its process group.
     pub fn kill(&mut self, child: &mut Child) {
-        let pid = child.id() as libc::pid_t;
-        if pid > 0 {
-            // SAFETY: `pid` is the leader of the child's own process group (`own_group`).
-            unsafe { libc::killpg(pid, libc::SIGKILL) };
-        }
+        self.kill_group();
         let _ = child.kill();
+    }
+
+    /// Kills every remaining process in the group (used after the leader is reaped).
+    pub fn kill_group(&self) {
+        if self.pid > 1 && group_of(std::process::id()) != Some(self.pid) {
+            let _ = signal_group(self.pid, Signal::Kill);
+        }
+    }
+
+    /// Whether any process in the owned group still exists.
+    pub fn any_alive(&self) -> bool {
+        self.pid > 1 && group_of(std::process::id()) != Some(self.pid) && group_alive(self.pid)
     }
 }
 

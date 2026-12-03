@@ -493,7 +493,7 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
                 None => (None, false, None, Vec::new()),
             }
         };
-        if let Some(dead) = to_abort { dead.client.abort(); continue; }
+        if let Some(dead) = to_abort { if !dead.client.abort() { bail!("{account}'s previous agent is still running; couldn't stop it yet."); } continue; }
         if let Some(lease) = lease { if stale_fallback { try_background_upgrade(); } return Ok(Some(lease)); }
         if !changed.is_empty() { remember::persist_let_go(changed); notify(Change::Board); }
         return Ok(None);
@@ -512,7 +512,7 @@ fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
             if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
             let (ended, changed) = match st.agents.get(account) {
                 Some(existing) if existing.client.is_writable() => return Ok(existing.lease()),
-                Some(existing) if !existing.client.is_terminated() => { let dead = existing.clone(); drop(st); dead.client.abort(); continue; }
+                Some(existing) if !existing.client.is_terminated() => { let dead = existing.clone(); drop(st); if !dead.client.abort() { bail!("{account}'s previous agent is still running; couldn't stop it yet."); } continue; }
                 Some(_) => (true, let_go(&mut st, account)),
                 None => (false, Vec::new()),
             };
@@ -537,10 +537,9 @@ fn connect(account: &str, cmd: Command, log: std::fs::File) -> std::io::Result<A
     connect_as(account, None, None, cmd, log)
 }
 
-fn connect_as(account: &str, who: Option<(Harness, PathBuf)>, packages: Option<String>, mut cmd: Command, log: std::fs::File) -> std::io::Result<Arc<Agent>> {
-    crate::os::procs::own_group(&mut cmd);
+fn connect_as(account: &str, who: Option<(Harness, PathBuf)>, packages: Option<String>, cmd: Command, log: std::fs::File) -> std::io::Result<Arc<Agent>> {
     let of = account.to_string();
-    let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, move |link, heard| match heard {
+    let client = rpc::Client::spawn_grouped(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, move |link, heard| match heard {
         rpc::Heard::Line(msg) => hear(&of, link, msg),
         rpc::Heard::Closed(_) => stopped(&of, link),
     })?;
@@ -595,7 +594,7 @@ fn current(st: &State, account: &str, link: &rpc::Link) -> bool {
 /// sessions stop until they're sent to again.
 fn stopped(account: &str, link: &rpc::Link) {
     if !current(&state(), account, link) { return; }
-    if !link.is_terminated() { link.abort(); }
+    if !link.is_terminated() && !link.abort() { return; }
     let changed = { let mut st = state(); if !current(&st, account, link) { return; } let_go(&mut st, account) };
     remember::persist_let_go(changed);
     notify(Change::Board);
@@ -7787,6 +7786,7 @@ done"#,
             Hosted { account: account.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), cut_off: Some(orig_cut), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
         );
         let ag = stand_in(account, script1, &dir);
+        let old_pid = ag.client.pid();
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
         let a: AccountCfg = serde_json::from_value(json!({
             "name": account,
@@ -7818,12 +7818,14 @@ done"#,
         assert!(take_carry_on_aborted(&key), "zero-byte prompt write failure must signal reconnect retry");
         assert_eq!(state().sessions[&key].claimed_cut, None);
 
-        // Retry while the old adapter's stdout is STILL open: must spawn the replacement adapter,
-        // send `session/resume` + `session/prompt`, and complete cleanly.
+        // Retry while the old adapter's stdout is STILL open AND `ag` (`Arc<Agent>`) is still held:
+        // `running()` must abort and confirm termination of `old_pid` instead of letting
+        // `retire_if_stale` detach it while alive, then run the retry on the replacement adapter.
         assert!(!ag.client.is_closed(), "old stdout must still be open before retry");
         assert!(matches!(carry_on(&a, &key, crate::start::CARRY_ON, None, 5000).unwrap(), CarriedOn::Sent(_)));
         wait_until("retry finishes on replacement adapter", 10, || !state().sessions[&key].running && state().sessions[&key].cut_off.is_none());
-        assert!(!ag.client.is_closed(), "old stdout stayed open across replacement retry");
+        assert!(ag.client.is_closed() && ag.client.is_terminated(), "broken-stdin adapter must be aborted and terminated before replacement even with Arc<Agent> held");
+        assert!(!crate::procs::pid_alive(old_pid), "old adapter process must be dead before replacement retry");
         let log2 = std::fs::read_to_string(&heard2).unwrap_or_default();
         assert!(log2.contains(r#""method":"session/resume""#), "replacement adapter must resume session: {log2}");
         assert!(log2.contains(r#""method":"session/prompt""#), "replacement adapter must receive prompt: {log2}");
