@@ -673,7 +673,15 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
             {endedPhrase(s, 'cut-off')}
           </span>
           {actions?.carryOn && (
-            <Button size="sm" title="It goes on where its account’s last session did, told to carry on the turn that was cut off" onClick={() => actions.carryOn?.run()}>
+            <Button
+              size="sm"
+              title={
+                s.hosted
+                  ? 'It’s sent a message saying its last turn was cut off, to carry on where it left off'
+                  : 'It goes on where its account’s last session did, told to carry on the turn that was cut off'
+              }
+              onClick={() => actions.carryOn?.run()}
+            >
               {actions.carryOn.label}
             </Button>
           )}

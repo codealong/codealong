@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { act } from '../testing/dom';
 import { createRoot } from 'react-dom/client';
 import * as fx from '../testing/fixtures';
+import { sessionActions } from '../menus';
 import { ALL_PROJECTS } from './ProjectSwitcher';
 import { ProjectIcons, projectIconMap, ProjectShown } from './ProjectSaid';
 import { SessionHeader } from './SessionHeader';
@@ -141,6 +142,55 @@ describe('the session header’s account limit banner', () => {
       ),
     );
     expect(el.querySelector('.ca-sessinsp-limit')).toBeNull();
+
+    act(() => root.unmount());
+    el.remove();
+  });
+});
+
+describe('the session header’s cut-off banner', () => {
+  it('offers Carry on for a cut-off Codealong-hosted session with a hosted tooltip', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const session = fx.session({
+      key: 'antigravity:antigravity:h1',
+      id: 'h1',
+      harness: 'antigravity',
+      account: 'antigravity',
+      status: 'error',
+      live: false,
+      pid: null,
+      hosted: true,
+      cutOff: fx.NOW - 60_000,
+    });
+    const actions = sessionActions(lane, session, { report: { error: () => {}, info: () => {} }, open: () => {}, terminal: 'Ghostty' });
+    const runSpy = vi.fn();
+    expect(actions.carryOn?.label).toBe('Carry on');
+    actions.carryOn = { label: actions.carryOn!.label, run: runSpy };
+
+    act(() =>
+      root.render(
+        <SessionHeader
+          lane={lane}
+          session={session}
+          apps={fx.board().apps}
+          now={fx.NOW}
+          onOpen={() => {}}
+          onShowLane={() => {}}
+          onMove={() => {}}
+          actions={actions}
+        />,
+      ),
+    );
+    const banner = el.querySelector('.ca-sessinsp-limit');
+    expect(banner).not.toBeNull();
+    expect(banner!.querySelector('.ca-sessinsp-limit-words')?.textContent).toBe('Cut off partway');
+    const buttons = [...banner!.querySelectorAll('button')];
+    expect(buttons.map((b) => b.textContent)).toEqual(['Carry on', 'Move…']);
+    expect(buttons[0].getAttribute('title')).toBe('It’s sent a message saying its last turn was cut off, to carry on where it left off');
+    act(() => buttons[0].click());
+    expect(runSpy).toHaveBeenCalledTimes(1);
 
     act(() => root.unmount());
     el.remove();

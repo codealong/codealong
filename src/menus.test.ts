@@ -3,7 +3,9 @@ import { asideAhead, doneAhead, labelAhead, quietAhead, raiseAhead, seenAhead } 
 import { getAccounts, moveSession, moveSessionTo, openInChrome, openUrl, resumeSession, sendToSession, setPrPrimary, type Done, type MergeDone, NONE_CHOSEN } from './api';
 import type { MoveFollow } from './handoff';
 import type { MenuAction, MenuGroup, MenuSpec } from './contextMenu';
-import { carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneTitle, fileMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
+import startRs from '../src-tauri/crates/engine/src/start.rs?raw';
+import { readDraft, writeDraft } from './drafts';
+import { CARRY_ON, carryOnIn, chordLetter, chordSigns, chorded, CHORDS, DONE_HOLD_MS, SESSION_CAN, SUGGESTION_CHORDS, suggestionChord, doneTitle, fileMenu, keyed, laneActions, laneMenu, lanesActions, lanesMenu, mergesWith, prMenu, prsActions, prsMenu, repoMenu, sessionActions, sessionMenu, sessionsActions, sessionsMenu, todoMenu, todoPanelMenu, todosMenu, toggleWaiting, TRY_AGAIN, linkMenu, unfinishedHelpers, helpersChosen, type CanPlace, type DoneHelpersAsk, type MergeDoneAsk, type SessionCan, type SessionsCan, type TodoEdit } from './menus';
 import type { MergeForm } from './merge';
 import { openLabel } from './open';
 import { setPlatform } from './platform';
@@ -72,6 +74,45 @@ describe('carryOnIn', () => {
     // Where it last went on, if it can't go there now, isn't the place.
     expect(carryOnIn([background, terminal], 'codealong')).toBe(terminal);
     expect(carryOnIn([app], undefined)).toBe(app);
+  });
+});
+
+describe('Carry on', () => {
+  it('matches start.rs CARRY_ON so the transcript recognizes it as a Carry on', () => {
+    const match = startRs.match(/pub const CARRY_ON: &str = "([^"]+)";/);
+    expect(match?.[1]).toBe(CARRY_ON);
+  });
+
+  it('sends a cut-off Codealong-hosted session CARRY_ON where it lives, without needing a resume place', async () => {
+    const send = vi.mocked(sendToSession);
+    const resume = vi.mocked(resumeSession);
+    send.mockReset().mockResolvedValue({ message: 'Sent.', opened: false });
+    resume.mockReset();
+    const said: string[] = [];
+    const hosted = session({ key: 'antigravity:antigravity:h1', id: 'h1', harness: 'antigravity', account: 'antigravity', status: 'error', live: false, pid: null, hosted: true, cutOff: 1 });
+    const acts = sessionActions(lane(), hosted, { ...base, report: { error: (m) => said.push(`error: ${m}`), info: (m) => said.push(m) } });
+    expect(acts.carryOn?.label).toBe('Carry on');
+    acts.carryOn?.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(hosted.key, CARRY_ON, false));
+    expect(resume).not.toHaveBeenCalled();
+    expect(said).toEqual([]);
+
+    // Works for a cut-off hosted session on another Mac too (send forwards to its peer).
+    expect(sessionActions(lane(), { ...hosted, key: '@mini:antigravity:antigravity:h1' }, base).carryOn?.label).toBe('Carry on');
+
+    // Not while working, already live, moved, or without cutOff.
+    expect(sessionActions(lane(), { ...hosted, status: 'working' }, base).carryOn).toBeUndefined();
+    expect(sessionActions(lane(), { ...hosted, live: true }, base).carryOn).toBeUndefined();
+    expect(sessionActions(lane(), { ...hosted, movedTo: 'claude:c:2' }, base).carryOn).toBeUndefined();
+    expect(sessionActions(lane(), { ...hosted, cutOff: undefined }, base).carryOn).toBeUndefined();
+
+    // A failed Carry on reports why without pasting the boilerplate into the user's draft box.
+    writeDraft(hosted.key, 'my draft');
+    send.mockRejectedValueOnce(new Error('Account is turned off.'));
+    acts.carryOn?.run();
+    await vi.waitFor(() => expect(said).toEqual(['error: Account is turned off.']));
+    expect(readDraft(hosted.key)).toBe('my draft');
+    writeDraft(hosted.key, '');
   });
 });
 
@@ -827,17 +868,26 @@ describe('several sessions picked together', () => {
 
   it('carries on the ones cut off, one after another, each where Carry on would take it alone', async () => {
     const resume = vi.mocked(resumeSession);
+    const send = vi.mocked(sendToSession);
     resume.mockReset();
+    send.mockReset();
     let going = 0;
-    resume.mockImplementation(async (key) => {
-      // One at a time: the next waits until this one's terminal has opened.
+    const oneAtATime = async () => {
+      // One at a time: the next waits until this one's terminal or send has finished.
       expect(going++).toBe(0);
       await new Promise((r) => setTimeout(r, 1));
       going--;
+    };
+    resume.mockImplementation(async (key) => {
+      await oneAtATime();
       if (key === 'claude:c:8') throw new Error('Its folder is gone.');
       // The app only opens one of its own, with the prompt on the clipboard.
       if (key === 'claude:c:11') return { message: '“Cut 11” is open in the Claude app and the prompt is on the clipboard. Paste it there to send it.', opened: true };
       return { message: 'Resumed.', opened: false };
+    });
+    send.mockImplementation(async () => {
+      await oneAtATime();
+      return { message: 'Sent.', opened: false };
     });
     vi.mocked(startAccountsNow).mockReturnValue([
       fx.startAccount({
@@ -852,11 +902,11 @@ describe('several sessions picked together', () => {
     const said: string[] = [];
     const cut = (n: number, over: Partial<Session> = {}) => ({ lane: lane(), session: session({ key: `claude:c:${n}`, id: `${n}`, title: `Cut ${n}`, status: 'needs', live: false, pid: null, cutOff: 1, ...over }) });
     try {
-      // Not one running, nor one on another Mac, nor one that wasn't cut off.
-      const picked = [cut(7), a, cut(8), cut(9, { live: true, pid: 9 }), cut(10, { key: '@mini:claude:c:10' }), b, cut(11, { surface: 'app' })];
+      // Not one running, nor an unhosted one on another Mac, nor one that moved, nor one that wasn't cut off.
+      const picked = [cut(7), a, cut(8), cut(9, { live: true, pid: 9 }), cut(10, { key: '@mini:claude:c:10' }), b, cut(11, { surface: 'app' }), cut(12, { hosted: true, status: 'error' }), cut(13, { hosted: true, movedTo: 'claude:c:99' })];
       const acts = sessionsActions(picked, { report: { error: (m) => said.push(`error: ${m}`), info: (m) => said.push(m) } });
-      expect(acts.takes.carryOn).toBe(3);
-      expect(labels(sessionsMenu(picked, { report })).slice(0, 2)).toEqual(['Carry on 3 sessions', '-']);
+      expect(acts.takes.carryOn).toBe(4);
+      expect(labels(sessionsMenu(picked, { report })).slice(0, 2)).toEqual(['Carry on 4 sessions', '-']);
       acts.carryOn?.run();
       await vi.waitFor(() => expect(said).toHaveLength(1));
       expect(resume.mock.calls).toEqual([
@@ -864,8 +914,9 @@ describe('several sessions picked together', () => {
         ['claude:c:8', { place: 'terminal', model: null, effort: null }],
         ['claude:c:11', { place: 'claude-app', model: null, effort: null }],
       ]);
+      expect(send.mock.calls).toEqual([['claude:c:12', CARRY_ON, false]]);
       expect(said).toEqual([
-        'error: Resumed 1 session to carry on. “Cut 11” is open in the Claude app and the prompt is on the clipboard. Paste it there to send it. Couldn’t carry on “Cut 8”: Its folder is gone.',
+        'error: Resumed 2 sessions to carry on. “Cut 11” is open in the Claude app and the prompt is on the clipboard. Paste it there to send it. Couldn’t carry on “Cut 8”: Its folder is gone.',
       ]);
       expect(sessionsActions([a, b], { report }).carryOn).toBeUndefined();
     } finally {
