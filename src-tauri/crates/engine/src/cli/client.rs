@@ -407,6 +407,13 @@ impl Client {
     /// whether its sign-in qualifies, as the server keeps it (`account_check_on`), else as this
     /// command finds it. None for a person's own terminal.
     pub(super) fn reader(&mut self) -> Result<Option<crate::boundary::Reader>> {
+        Ok(self.reader_identity()?.map(|(r, _)| r))
+    }
+
+    /// Like `reader`, also returning the verified session key from the exact identity check that
+    /// qualified the reader (`None` when the check came only from `CODEALONG_SESSION` or did not
+    /// qualify).
+    fn reader_identity(&mut self) -> Result<Option<(crate::boundary::Reader, Option<String>)>> {
         let check = match self.app.is_some() {
             true => match self.ask_server_within(&check_request(None), CHECK_WAIT) {
                 Some(Ok(v)) => serde_json::from_value::<AccountCheck>(v).ok(),
@@ -426,7 +433,9 @@ impl Client {
         // Found by the variable alone, which an agent can set itself, it reads as a session
         // outside any boundary: never one inside.
         let trusted = check.how.as_deref() != Some("environment");
-        Ok(check.account.filter(|_| check.found).map(|account| crate::boundary::Reader { account, qualifies: trusted && check.sign_in.is_some_and(|s| s.qualifies()) }))
+        let qualifies = trusted && check.sign_in.is_some_and(|s| s.qualifies());
+        let verified_session = qualifies.then_some(check.session).flatten();
+        Ok(check.account.filter(|_| check.found).map(|account| (crate::boundary::Reader { account, qualifies }, verified_session)))
     }
 
     /// Whether the session running this command may not have what the session `key` says.
@@ -649,19 +658,22 @@ impl Client {
             }
         };
         let has_boundaries = cfg.routing.groups.iter().any(|g| g.boundary);
-        let reader = if has_boundaries {
-            match self.reader() {
-                Ok(r) => r,
+        let (reader, verified_session) = if has_boundaries {
+            match self.reader_identity() {
+                Ok(Some((r, s))) => (Some(r), s),
+                Ok(None) => (None, None),
                 Err(_) => return HashMap::new(),
             }
         } else {
-            None
+            (None, None)
         };
-        let from_app = if self.app.is_some() {
-            let caller = match &reader {
-                None => None,
-                Some(r) if r.qualifies => find_me(self).ok().and_then(|(k, _)| k).or_else(|| Some(String::new())),
-                Some(_) => Some(String::new()),
+        let restricted = has_boundaries && reader.is_some();
+        let server_supports_prelimit = self.app.as_ref().is_some_and(|s| s.prelimit_search);
+        let from_app = if self.app.is_some() && (!restricted || server_supports_prelimit) {
+            let caller = match (&reader, &verified_session) {
+                (None, _) => None,
+                (Some(r), Some(key)) if r.qualifies => Some(key.clone()),
+                (Some(_), _) => Some(String::new()),
             };
             let run = Request::Run {
                 name: api::SEARCH.to_string(),
@@ -673,11 +685,11 @@ impl Client {
                 Some(Ok(v)) => serde_json::from_value::<search::Found>(v).ok(),
                 // Only fall back to the legacy unfiltered `search_text` call when no boundary
                 // groups apply or the caller is an unrestricted human terminal.
-                Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) && (!has_boundaries || reader.is_none()) => {
+                Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) && !restricted => {
                     self.call_server_typed::<search::Found>("search_text", serde_json::json!({ "words": words, "limit": search::CLI_LIMIT })).ok()
                 }
                 // Fail closed when boundaries restrict this reader and the server refused/errored.
-                Some(Err(_)) if has_boundaries && reader.is_some() => return HashMap::new(),
+                Some(Err(_)) if restricted => return HashMap::new(),
                 _ => None,
             }
         } else {
@@ -685,7 +697,7 @@ impl Client {
         };
         let found = from_app.unwrap_or_else(|| {
             let scope = search::Scope { accounts: cfg.accounts.clone(), days: cfg.search.days };
-            if has_boundaries && reader.is_some() {
+            if restricted {
                 let mut live_accounts: HashMap<String, String> = HashMap::new();
                 if let Ok(board) = self.raw_board() {
                     for s in board.lanes.iter().flat_map(|l| l.sessions.iter()) {
@@ -1356,15 +1368,17 @@ mod tests {
         let seen_run = std::rc::Rc::new(std::cell::RefCell::new(None::<(String, Option<String>)>));
         let seen_run_cb = seen_run.clone();
         let mut c = Client {
-            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            app: Some(server::Status { pid: 1, version: "test".into(), prelimit_search: true, ..Default::default() }),
             verbose: false,
-            cfg: Some(std::sync::Arc::new(cfg)),
+            cfg: Some(std::sync::Arc::new(cfg.clone())),
             board: Some(Board::default()),
             unlisted_running: Default::default(),
             from_app: true,
             started: false,
             said: false,
-            me: None,
+            // Pre-populate a stale/different cached `me` to prove search_text never overrides
+            // the verified identity check with `find_me`.
+            me: Some((Some("claude:work:cached-spoof".into()), Some("process"))),
             veiled: None,
             elsewhere: None,
             active_archived: None,
@@ -1372,6 +1386,7 @@ mod tests {
                 Request::AccountCheck { .. } => Some(Ok(serde_json::json!({
                     "found": true,
                     "how": "environment",
+                    "session": "claude:work:env-spoof",
                     "account": "work",
                     "groups": []
                 }))),
@@ -1391,7 +1406,73 @@ mod tests {
         let hits = c.search_text(&["matched".into()]);
         assert_eq!(hits.get("claude:personal:ok-1").map(String::as_str), Some("matched"));
         // Env-identified reader is untrusted (`qualifies == false`), so caller is forced to an
-        // outsider (`Some("")`) rather than spoofing the boundary account's key.
+        // outsider (`Some("")`) rather than using either the env session or cached `self.me`.
         assert_eq!(*seen_run.borrow(), Some((api::SEARCH.to_string(), Some(String::new()))));
+
+        // Verified qualifying reader carries its exact verified `AccountCheck.session` (never cached `self.me`).
+        let seen_verified = std::rc::Rc::new(std::cell::RefCell::new(None::<Option<String>>));
+        let seen_verified_cb = seen_verified.clone();
+        let mut c_verified = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), prelimit_search: true, ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(cfg.clone())),
+            board: Some(Board::default()),
+            unlisted_running: Default::default(),
+            from_app: true,
+            started: false,
+            said: false,
+            me: Some((Some("claude:personal:different-cached".into()), Some("process"))),
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::AccountCheck { .. } => Some(Ok(serde_json::json!({
+                    "found": true,
+                    "how": "process",
+                    "session": "claude:work:verified-1",
+                    "account": "work",
+                    "groups": ["Work"],
+                    "signIn": { "account": "work", "commercial": true, "verified": true }
+                }))),
+                Request::Run { name, from, .. } if name == api::SEARCH => {
+                    *seen_verified_cb.borrow_mut() = Some(from.clone());
+                    Some(Ok(serde_json::to_value(search::Found { hits: Vec::new(), building: false, off: false }).unwrap()))
+                }
+                _ => None,
+            })),
+        };
+        let _ = c_verified.search_text(&["matched".into()]);
+        assert_eq!(*seen_verified.borrow(), Some(Some("claude:work:verified-1".into())));
+
+        // Older server (`prelimit_search == false`) accepts `Run(SEARCH)` without pre-limit
+        // filtering: restricted CLI search must skip the server RPC and fall back to local
+        // pre-limit `find_now_where`.
+        let mut c_old = Client {
+            app: Some(server::Status { pid: 1, version: "0.39.0".into(), prelimit_search: false, ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(cfg)),
+            board: Some(Board::default()),
+            unlisted_running: Default::default(),
+            from_app: true,
+            started: false,
+            said: false,
+            me: None,
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(|req| match req {
+                Request::AccountCheck { .. } => Some(Ok(serde_json::json!({
+                    "found": true,
+                    "how": "process",
+                    "session": "claude:personal:caller-1",
+                    "account": "personal",
+                    "groups": []
+                }))),
+                Request::Run { name, .. } if name == api::SEARCH => panic!("older server without prelimit_search must not be asked Run(SEARCH)"),
+                Request::Call { name, .. } if name == "search_text" => panic!("older server must not be asked unfiltered search_text"),
+                _ => None,
+            })),
+        };
+        let _ = c_old.search_text(&["matched".into()]);
     }
 }

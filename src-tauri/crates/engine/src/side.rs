@@ -719,20 +719,25 @@ fn with_closing(kept: Vec<Kept>, closing: Vec<Kept>) -> Vec<Kept> {
     all
 }
 
-/// Forgets a kept side conversation, and stops it if it was closed and is still answering.
-pub fn forget(id: &str) -> Result<()> {
-    stop_closing(id);
-    state().keeping.remove(id);
-    let forgot = forget_at(&store_path(), id);
+/// Forgets a kept side conversation belonging to `key`, and stops it if it was closed and is still answering.
+pub fn forget(key: &str, id: &str) -> Result<()> {
+    stop_closing(key, id);
+    {
+        let mut st = state();
+        if st.keeping.get(id).is_some_and(|k| k.key == key) {
+            st.keeping.remove(id);
+        }
+    }
+    let forgot = forget_at(&store_path(), key, id);
     *kept_cache() = None;
     changed();
     forgot
 }
 
-/// Stops the one closed and still answering whose record is `id`, if there is one: forgotten,
-/// what it would say isn't wanted either.
-fn stop_closing(id: &str) {
-    let stopped = state().take_closing(id);
+/// Stops the one closed and still answering whose session is `key` and record is `id`, if there is
+/// one: forgotten, what it would say isn't wanted either.
+fn stop_closing(key: &str, id: &str) {
+    let stopped = state().take_closing_for(key, id);
     if let Some(mut o) = stopped {
         if let Some(p) = o.proc.take() {
             end(p);
@@ -778,29 +783,29 @@ fn keep(kept: Option<Kept>) {
     }
 }
 
-/// The side conversations forgotten since Codealong started, by id, under the lock that keeping
-/// and forgetting take in turn: a turn that ends as its conversation is forgotten is kept before
-/// the forgetting, or not at all, never after it. One closed while it answered is kept as each
-/// turn ends, from its copy's thread, whenever Delete comes.
-fn forgotten() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
-    static FORGOTTEN: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+/// The side conversations forgotten since Codealong started, by `(key, id)`, under the lock that
+/// keeping and forgetting take in turn: a turn that ends as its conversation is forgotten is kept
+/// before the forgetting, or not at all, never after it, and a mismatched session key can neither
+/// delete nor suppress another session's conversation.
+fn forgotten() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<(String, String)>> {
+    static FORGOTTEN: Mutex<std::collections::BTreeSet<(String, String)>> = Mutex::new(std::collections::BTreeSet::new());
     FORGOTTEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Keeps it at `path`, unless it's been forgotten.
+/// Keeps it at `path`, unless it's been forgotten for its session.
 fn keep_at(path: &Path, kept: Kept) -> Result<()> {
     let forgotten = forgotten();
-    if forgotten.contains(&kept.id) {
+    if forgotten.contains(&(kept.key.clone(), kept.id.clone())) {
         return Ok(());
     }
     keep_in(path, kept)
 }
 
-/// Forgets it at `path`, and keeps it forgotten.
-fn forget_at(path: &Path, id: &str) -> Result<()> {
+/// Forgets `id` belonging to `key` at `path`, and keeps `(key, id)` forgotten.
+fn forget_at(path: &Path, key: &str, id: &str) -> Result<()> {
     let mut forgotten = forgotten();
-    forgotten.insert(id.to_string());
-    forget_in(path, id)
+    forgotten.insert((key.to_string(), id.to_string()));
+    forget_in(path, key, id)
 }
 
 /// Writes a side conversation in place of what was kept of it, the latest last, and lets the
@@ -829,10 +834,10 @@ fn past_in(path: &Path, key: &str) -> Vec<Kept> {
     of
 }
 
-fn forget_in(path: &Path, id: &str) -> Result<()> {
+fn forget_in(path: &Path, key: &str, id: &str) -> Result<()> {
     store::change(path, WHAT, |all: &mut Vec<Kept>| {
         let before = all.len();
-        all.retain(|k| k.id != id);
+        all.retain(|k| !(k.key == key && k.id == id));
         all.len() != before
     })?;
     Ok(())
@@ -1816,7 +1821,9 @@ mod tests {
         let pid = state().open.get(key).unwrap().proc.as_ref().unwrap().pid;
         close(key);
         let id = state().closing.iter().find(|o| o.side.key == key).unwrap().side.id.clone();
-        stop_closing(&id);
+        stop_closing("test:side:other-caller", &id);
+        assert!(closing_of(key).is_some() && runs(pid), "wrong session key must not stop closing copy");
+        stop_closing(key, &id);
         assert!(closing_of(key).is_none() && !runs(pid));
         assert!(!told_closed(key).running);
     }
@@ -1831,7 +1838,12 @@ mod tests {
         let id = format!("forgotten-{}", std::process::id());
         keep_at(&path, kept(&id, "Because.")).unwrap();
         keep_at(&path, kept("other", "No.")).unwrap();
-        forget_at(&path, &id).unwrap();
+        // A mismatched session key must neither delete the owner's record nor poison `forgotten`.
+        forget_at(&path, "claude:other:2", &id).unwrap();
+        assert_eq!(load(&path).len(), 2);
+        keep_at(&path, kept(&id, "Still kept after wrong-key forget.")).unwrap();
+        assert_eq!(past_in(&path, "claude:c:1").iter().find(|k| k.id == id).unwrap().turns[0].answer, "Still kept after wrong-key forget.");
+        forget_at(&path, "claude:c:1", &id).unwrap();
         keep_at(&path, kept(&id, "Because, and more.")).unwrap();
         assert_eq!(load(&path).iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["other"]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1881,7 +1893,7 @@ mod tests {
         let of = past_in(&path, "claude:c:1");
         assert_eq!(of.iter().map(|k| (k.id.as_str(), k.turns[0].answer.as_str())).collect::<Vec<_>>(), [("a", "Because, and more."), ("c", "Yes.")]);
         assert_eq!(load(&path).len(), 3);
-        forget_in(&path, "a").unwrap();
+        forget_in(&path, "claude:c:1", "a").unwrap();
         assert_eq!(past_in(&path, "claude:c:1").iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["c"]);
         // Only the latest are kept.
         for i in 0..KEPT + 5 {
@@ -1937,7 +1949,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             let e = keep_in(&path, kept("b")).unwrap_err().to_string();
             assert!(e.starts_with("sides.json doesn't read as a list of side conversations"), "{e}");
-            assert!(forget_in(&path, "a").is_err());
+            assert!(forget_in(&path, "claude:c:1", "a").is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
             // Nothing to show meanwhile.
             assert!(past_in(&path, "claude:c:1").is_empty());
@@ -2054,28 +2066,20 @@ mod tests {
     fn ask_with_ignores_closing_and_keeping_conversations_of_other_sessions() {
         let dir = crate::store::test_dir("side-ask-owner");
         let kept_in = dir.join("sides.json");
-        let closing_id = "other-closing-1";
         let keeping_id = "other-keeping-1";
         let owner_key = "claude:work:secret-owner";
         let caller_key = "claude:personal:caller";
 
+        // Start a real running copy that stays answering across `close`, so `proc.is_some()` and
+        // `answers` would be true if `ask_with` failed to check `o.side.key == key`.
+        open_with(owner_key, &crate::procs::posix_tool("sh"), &["-c", "while read -r l; do sleep 0.4; printf '%s\\n' \"$l\"; done"]);
+        put(owner_key, "one");
+        let (closing_id, pid) = state().open.get(owner_key).map(|o| (o.side.id.clone(), o.proc.as_ref().unwrap().pid)).unwrap();
+        close(owner_key);
+        assert!(closing_of(owner_key).is_some() && runs(pid));
+
         {
             let mut st = state();
-            st.closing.push(Open {
-                side: Side {
-                    id: closing_id.into(),
-                    key: owner_key.into(),
-                    turns: vec![Turn { question: "secret q".into(), answer: "secret a".into(), done: true, ..Default::default() }],
-                    closed: true,
-                    ..Default::default()
-                },
-                title: "Secret".into(),
-                started_at: 10,
-                queue: VecDeque::new(),
-                proc: None,
-                used: Instant::now(),
-                answered_at: None,
-            });
             st.keeping.insert(
                 keeping_id.into(),
                 Kept {
@@ -2091,7 +2095,7 @@ mod tests {
             );
         }
 
-        let err_closing = ask_with(caller_key, "steal closing", Some(Reading { id: closing_id, kept_in: &kept_in }), None, || {
+        let err_closing = ask_with(caller_key, "steal closing", Some(Reading { id: &closing_id, kept_in: &kept_in }), None, || {
             Ok((Recipe { program: "cat".into(), args: Vec::new(), env: Vec::new(), unset: Vec::new(), dialect: Box::new(Echo) }, PathBuf::from("/"), "Caller".into()))
         })
         .unwrap_err();
@@ -2103,14 +2107,23 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_keeping.to_string(), DELETED);
 
+        // Wrong-key forget must leave both the owner's closing copy and keeping entry intact.
+        stop_closing(caller_key, &closing_id);
         {
-            let mut st = state();
-            assert!(st.closing.iter().any(|o| o.side.key == owner_key && o.side.id == closing_id), "owner closing entry must stay intact");
+            let st = state();
+            assert!(st.closing.iter().any(|o| o.side.key == owner_key && o.side.id == closing_id && o.proc.is_some()), "owner live closing copy must stay intact");
             assert!(st.keeping.get(keeping_id).is_some_and(|k| k.key == owner_key), "owner keeping entry must stay intact");
             assert!(!st.open.contains_key(caller_key), "caller must not open stolen conversation");
-            st.closing.retain(|o| o.side.id != closing_id);
-            st.keeping.remove(keeping_id);
         }
+
+        // The owner itself can still reopen its live closing copy on the same process.
+        let reopened = ask_with(owner_key, "two", Some(Reading { id: &closing_id, kept_in: &kept_in }), None, || bail!("No new copy is wanted.")).unwrap();
+        assert_eq!((reopened.id.as_str(), reopened.closed, reopened.running), (closing_id.as_str(), false, true));
+        assert!(closing_of(owner_key).is_none() && runs(pid));
+        let done = wait_for(owner_key, |s| !s.running);
+        assert_eq!(done.turns.iter().map(|t| t.answer.as_str()).collect::<Vec<_>>(), ["You asked: one", "You asked: two"]);
+        close(owner_key);
+        state().keeping.remove(keeping_id);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

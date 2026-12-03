@@ -1216,13 +1216,13 @@ fn feed_loop(inner: Arc<Inner>) {
         st = inner.wake.wait_timeout(st, wait).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         let now = Instant::now();
 
-        let due: Vec<String> = if st.cfg.enabled { feeds_behind(&st).into_iter().filter(|(_, at)| at.is_none_or(|t| t <= now)).map(|(k, _)| k).collect() } else { Vec::new() };
+        let due: Vec<(String, u64)> = if st.cfg.enabled { feeds_behind(&st).into_iter().filter(|(_, _, at)| at.is_none_or(|t| t <= now)).map(|(k, s, _)| (k, s)).collect() } else { Vec::new() };
         if !due.is_empty() {
             let boards = st.boards;
             let (mut needs_veiled_live, mut needs_inline_trusted, mut needs_inline_veiled) = (false, false, false);
-            for k in &due {
+            for (k, serial) in &due {
                 let watches = st.linked.iter().find(|l| l.key == *k).is_some_and(Linked::watches);
-                if st.conns.get(k).is_some_and(|c| c.knows.iter().any(|w| w == peerproto::ARCHIVED)) {
+                if st.conns.get(k).is_some_and(|c| c.serial == *serial && c.knows.iter().any(|w| w == peerproto::ARCHIVED)) {
                     if !watches { needs_veiled_live = true; }
                 } else if watches { needs_inline_trusted = true; } else { needs_inline_veiled = true; }
             }
@@ -1283,18 +1283,18 @@ fn feed_loop(inner: Arc<Inner>) {
         }
 
         // Woken when the next feed is due, rather than at the next look after it.
-        let next = if st.cfg.enabled { feeds_behind(&st).into_iter().filter_map(|(_, at)| at).min() } else { None };
+        let next = if st.cfg.enabled { feeds_behind(&st).into_iter().filter_map(|(_, _, at)| at).min() } else { None };
         wait = next.map_or(FEEDER_WAIT, |t| t.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(5), FEEDER_WAIT));
     }
 }
 
-/// The linked devices that heard back and whose last feed is from an earlier board, each with
-/// when its next may go (None: now).
-fn feeds_behind(st: &State) -> Vec<(String, Option<Instant>)> {
+/// The linked devices that heard back and whose last feed is from an earlier board, each with its
+/// connection serial and when its next may go (None: now).
+fn feeds_behind(st: &State) -> Vec<(String, u64, Option<Instant>)> {
     st.conns
         .iter()
         .filter(|(k, c)| c.heard && c.fed_board != st.boards && Inner::is_linked(st, k))
-        .map(|(k, c)| (k.clone(), feed_due(st.board_at, c.fed_at, feed_every(c.kind.as_deref()))))
+        .map(|(k, c)| (k.clone(), c.serial, feed_due(st.board_at, c.fed_at, feed_every(c.kind.as_deref()))))
         .collect()
 }
 
@@ -1313,12 +1313,13 @@ fn feed_every(kind: Option<&str>) -> Duration {
     }
 }
 
-/// Sends `snap`, cut from board `boards`, to the devices in `to`: each what changed since its
-/// last feed. One that had nothing new can have the next one as soon as it's due.
-fn send_feeds(st: &mut State, snap: &Snapshot, to: &[String], boards: u64, now: Instant) {
+/// Sends `snap`, cut from board `boards`, to the exact `(key, serial)` connections in `to`: each
+/// what changed since its last feed. A connection replaced during snapshot construction is skipped
+/// so the next pass builds a snapshot matching its capabilities.
+fn send_feeds(st: &mut State, snap: &Snapshot, to: &[(String, u64)], boards: u64, now: Instant) {
     let linked: HashSet<String> = st.linked.iter().map(|l| l.key.clone()).collect();
-    for key in to {
-        let Some(conn) = st.conns.get_mut(key).filter(|c| c.heard && linked.contains(key)) else { continue };
+    for (key, serial) in to {
+        let Some(conn) = st.conns.get_mut(key).filter(|c| c.serial == *serial && c.heard && linked.contains(key)) else { continue };
         conn.fed_board = boards;
         if let Some(msg) = conn.outbox.next(snap) {
             // By its name and short id, as devices.log names it: two devices can share a name.
@@ -3407,8 +3408,43 @@ mod tests {
         let (mac, mac_short) = connect_client("mac", peerproto::MAC, "00112233445566778899");
         let (phone, phone_short) = connect_client("phone", peerproto::PHONE, "11223344556677889900");
 
-        // 0. Live feed to current linked Mac (advertising ARCHIVED) must veil boundary sessions
-        //    and lane detail, while trusted Phone receives unveiled live feed.
+        // 0a. Modern linked Mac (`Peers`, advertising `ARCHIVED`) receives `archived_on_demand`
+        //     live feed with veiled boundary sessions and cleared lane detail.
+        let modern_mac = device("ModernMac", vec![]);
+        let host_hex = peerproto::key_hex(&host.0.me.get().unwrap().key);
+        {
+            let secret = "22334455667788990011".to_string();
+            host.0.lock().codes.push((secret.clone(), now_ms() + LINK_CODE_FOR_MS));
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let dialer = TcpStream::connect(("127.0.0.1", l.local_addr().unwrap().port())).unwrap();
+            let (accepted, _) = l.accept().unwrap();
+            host.attach(Wire::tcp(accepted).unwrap(), Via::Test, false, None, None, None);
+            modern_mac.peers.attach(Wire::tcp(dialer).unwrap(), Via::Test, true, Some(host.0.me.get().unwrap().key), None, None);
+            until("modern mac connected", || modern_mac.peers.0.lock().conns.contains_key(&host_hex));
+            let tx = modern_mac.peers.0.lock().conns.get(&host_hex).unwrap().tx.clone();
+            modern_mac.peers.0.lock().asking.insert(host_hex.clone());
+            tx.send(Msg::LinkAsk { secret: Some(secret) }).unwrap();
+        }
+        until("modern mac archived_on_demand feed", || {
+            modern_mac
+                .peers
+                .0
+                .lock()
+                .replicas
+                .get(&host_hex)
+                .is_some_and(|c| c.replica.archived_on_demand && !c.replica.lanes.is_empty())
+        });
+        {
+            let st = modern_mac.peers.0.lock();
+            let rep = &st.replicas.get(&host_hex).unwrap().replica;
+            assert!(rep.archived_on_demand, "modern desktop peer must exercise ARCHIVED feed path");
+            assert_eq!(rep.lanes[0].detail, None);
+            let work = rep.lanes[0].sessions.iter().find(|s| s.key == "claude:work:secret-1").unwrap();
+            assert_eq!(work.excerpt, None);
+        }
+
+        // 0b. Legacy Mac (`Client`, omitting `ARCHIVED`) receives veiled inline feed, while
+        //     trusted Phone receives unveiled feed.
         until("mac feed lanes", || mac.with_feeds(|fs| fs.first().is_some_and(|(_, r)| !r.lanes.is_empty())));
         until("phone feed lanes", || phone.with_feeds(|fs| fs.first().is_some_and(|(_, r)| !r.lanes.is_empty())));
         let mac_lanes = mac.with_feeds(|fs| fs[0].1.lanes.clone());
@@ -3419,6 +3455,52 @@ mod tests {
         assert_eq!(phone_lanes[0].detail.as_deref(), Some("sensitive lane detail"));
         let phone_work = phone_lanes[0].sessions.iter().find(|s| s.key == "claude:work:secret-1").unwrap();
         assert_eq!(phone_work.excerpt.as_deref(), Some("top secret work excerpt"));
+
+        // 0c. If a legacy Mac reconnects with `ARCHIVED` (new serial) while a legacy-only snapshot
+        //     (without `snap.veiled`) is being built, `send_feeds` skips the replaced connection
+        //     instead of sending unveiled live text via `unwrap_or(snap)`.
+        {
+            let mut st = State::default();
+            let dev_key = "mac-reconn".to_string();
+            st.linked.push(Linked { key: dev_key.clone(), name: "Mac".into(), linked_at: 1, via: "test".into(), color: None, kind: Some(peerproto::MAC.into()) });
+            let (tx, rx) = sync_channel::<Going>(4);
+            let modern_knows: Vec<String> = peerproto::KNOWS.into_iter().map(String::from).collect();
+            st.conns.insert(
+                dev_key.clone(),
+                Conn {
+                    serial: 2,
+                    dialed: false,
+                    via: Via::Test,
+                    peer_user: None,
+                    addr: None,
+                    tx: Out::new(tx, Closer::new(Arc::new(|| {}))),
+                    close: Closer::new(Arc::new(|| {})),
+                    name: "Mac".into(),
+                    app: "0.40.0".into(),
+                    kind: Some(peerproto::MAC.into()),
+                    watching: HashSet::new(),
+                    heard: true,
+                    linked_there: true,
+                    since: 1,
+                    outbox: Outbox::for_device_trusted(&modern_knows, false),
+                    knows: modern_knows,
+                    fed_board: 0,
+                    fed_at: None,
+                },
+            );
+            let snap_legacy_only = peerfeed::snapshot_with_archived_for(
+                &host_board.lock().unwrap(),
+                &crate::archived::ArchivedIndex::default(),
+                DeviceInfo { name: "Host".into(), app: APP.into(), remote_control: true, loading: false, shares: None, load: None },
+                false,
+                false,
+                true,
+                Some(&cfg),
+            );
+            send_feeds(&mut st, &snap_legacy_only, &[(dev_key.clone(), 1)], 1, Instant::now());
+            assert!(rx.try_recv().is_err(), "replaced connection serial must not receive snapshot built for old serial");
+            assert_eq!(st.conns.get(&dev_key).unwrap().fed_board, 0, "skipped connection must remain behind so next pass builds veiled live feed");
+        }
 
         // 1. Restricted Mac cannot watch protected session; trusted Phone can and receives streams.
         assert!(!mac.watch(&mac_short, &["claude:work:secret-1".to_string()]));
@@ -3452,6 +3534,7 @@ mod tests {
 
         mac.stop();
         phone.stop();
+        let _ = std::fs::remove_dir_all(&modern_mac.dir);
         let _ = std::fs::remove_dir_all(&dir_host);
     }
 
