@@ -609,7 +609,8 @@ export function App() {
   });
 
   // Rows picked together in Sessions (including worktree headings when grouped by worktree),
-  // Kanban and PRs, and what's done to all of them (useListPicks.ts); Todo's are its own.
+  // standalone session cards on Kanban, and PRs, and what's done to all of them (useListPicks.ts);
+  // Todo and Kanban todo cards use useTodoView's own picks.
   const picks = useListPicks({
     view,
     loading,

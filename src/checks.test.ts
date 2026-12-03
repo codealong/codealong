@@ -922,19 +922,23 @@ echo "legacy parallel all-untagged: $?: $(count)"
 
 # 2. A tab inside a @fixture-run command or malformed header must fail discovery and both runners
 #    with a single failure row and valid 6-column TSV (no shifted columns or duplicate gate row).
+#    Prove the command is valid apart from the tab by deriving it from $(light alpha).
 tsv_check() {
   local f="$1"
   printf 'rows %s badcols %s' "$(wc -l <"$f" | tr -d ' ')" "$(awk -F'\\t' 'NF != 6 { bad++ } END { print bad + 0 }' "$f")"
 }
-printf '// @fixture-run: scripts/preview.sh\\tsessions '\''\'''\'' scripts/preview/alpha-check.js\\n' >scripts/preview/alpha-check.js
+printf '// @fixture-run: %s\\n' "$(light alpha)" >scripts/preview/alpha-check.js
 scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
-echo "tab-cmd --list-fixture: $?, err $(grep -c 'malformed @fixture-run command' "$tmp/err")"
+echo "space-ctrl --list-fixture: $?, lines $(wc -l <"$tmp/out" | tr -d ' ')"
+printf '// @fixture-run: scripts/preview.sh\\tsessions %s scripts/preview/alpha-check.js\\n' "''" >scripts/preview/alpha-check.js
+scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
+echo "tab-cmd --list-fixture: $?, err $(grep -c 'contains tab' "$tmp/err")"
 scripts/checks.sh --fixture --prepared --listed --results="$tmp/cdp.tsv" alpha >"$tmp/out" 2>&1
 echo "tab-cmd run_cdp: $?: $(count) $(tsv_check "$tmp/cdp.tsv")"
 CHECKS_LEGACY=1 scripts/checks.sh --fixture --prepared --listed --results="$tmp/legacy.tsv" alpha >"$tmp/out" 2>&1
 echo "tab-cmd run_here: $?: $(count) $(tsv_check "$tmp/legacy.tsv")"
 
-printf '// @fixture-run\\tscripts/preview.sh sessions '\''\'''\'' scripts/preview/alpha-check.js\\n' >scripts/preview/alpha-check.js
+printf '// @fixture-run\\tscripts/preview.sh sessions %s scripts/preview/alpha-check.js\\n' "''" >scripts/preview/alpha-check.js
 scripts/checks.sh --list-fixture >"$tmp/out" 2>"$tmp/err"
 echo "tab-hdr --list-fixture: $?, err $(grep -c 'malformed @fixture-run header' "$tmp/err")"
 scripts/checks.sh --fixture --prepared --listed --results="$tmp/cdp-hdr.tsv" alpha >"$tmp/out" 2>&1
@@ -947,6 +951,7 @@ echo "tab-hdr run_here: $?: $(count) $(tsv_check "$tmp/legacy-hdr.tsv")"
   expect(lines).toEqual([
     'legacy parallel mixed: 0: 1 passed, 0 failed.',
     'legacy parallel all-untagged: 1: 0 passed, 1 failed.',
+    'space-ctrl --list-fixture: 0, lines 1',
     'tab-cmd --list-fixture: 1, err 1',
     'tab-cmd run_cdp: 1: 0 passed, 1 failed. rows 1 badcols 0',
     'tab-cmd run_here: 1: 0 passed, 1 failed. rows 1 badcols 0',

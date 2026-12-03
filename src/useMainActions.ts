@@ -372,8 +372,9 @@ export function useMainActions(deps: MainActionsDeps) {
   /**
    * A session's right-click menu, as every window has it (menus.ts), with what only this window
    * does: rename it in a sheet, add it to a todo, pin it, add it to the canvas, undo an archive.
-   * Callers pass `pin: 'session'` (Sessions, Kanban, Canvas) to pin the session itself, or
-   * `'worktree'` (worktree-oriented links) to pin its worktree.
+   * Callers pass `pin: 'session'` (Sessions, Schedules, Kanban, Canvas, the Session panel, and
+   * helper cards) to pin the session itself, or `'worktree'` (session entries in the Todo/PR
+   * panels and the `usePrLinks` link host used by `SessionLink`/`PrLink`) to pin its worktree.
    */
   const sessionCan = (lane: Lane, s: Session, pin: 'session' | 'worktree') => sessionCanOf(mainHas, lane, s, pin);
   const sessionMenuSpec = (lane: Lane, s: Session, pin: 'session' | 'worktree'): MenuSpec => menus.sessionMenu(lane, s, sessionCan(lane, s, pin));

@@ -13,7 +13,12 @@ type _FieldOkChecks = [
   Holds<SameNames<'0', Names<{ 0: string }>>>,
   // @ts-expect-error: `more` is only in the target type.
   Holds<SameNames<'id', Names<{ id: string; more?: string }>>>,
-  Holds<SameShape<{ a: number; b: string | null; c?: string | null; d: string }, { a: number; b: string | null; c?: string; d: 'x' | 'y' }>>,
+  Holds<SameShape<{ a: number; b: string | null; c?: string | null; d: string }, { a: number; b: string | null; c?: string | null; d: 'x' | 'y' }>>,
+  // @ts-expect-error: optional nullable wire field must still require `null` in target.
+  Holds<SameShape<{ c?: string | null }, { c?: string }>>,
+  // @ts-expect-error: `PrItem['requestedBy']` can serialize as `null`, so `string | undefined` alone is unsafe.
+  Holds<FieldOk<PrItem['requestedBy'], string | undefined>>,
+  Holds<FieldOk<PrItem['requestedBy'], string | null | undefined>>,
   // @ts-expect-error: wire `a` is number, target is string.
   Holds<SameShape<{ a: number }, { a: string }>>,
   // @ts-expect-error: wire `a` is nullable, target isn't.

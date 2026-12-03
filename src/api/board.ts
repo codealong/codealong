@@ -138,7 +138,7 @@ export interface BoardApplied {
   id: string;
   project: string;
   /** The project it left, when it moved to this one. */
-  left?: string;
+  left?: string | null;
 }
 
 /** A change to a board (boards.rs `apply`). Every window then reads its project's boards again. */
