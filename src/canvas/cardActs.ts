@@ -67,7 +67,7 @@ export function cardActsOf(has: CardsHas): {
             const found = resolved.get(it.key);
             if (found) has.open(found.lane, found.session.openTarget);
           })
-          .catch(() => {});
+          .catch((err: unknown) => has.setToast(String(err)));
       }
     } else if (it.ref === 'todo') {
       has.openRow(has.todoItems.find((r) => r.todo.id === it.key) ?? null);
@@ -139,7 +139,10 @@ export function cardActsOf(has: CardsHas): {
           const p = resolved.get(it.key);
           return p ? has.sessionMenuSpec(p.lane, p.session, 'session') : [];
         })
-        .catch(() => []);
+        .catch((err: unknown) => {
+          has.setToast(String(err));
+          return [];
+        });
     }
     return cardMenu(it);
   };
@@ -158,7 +161,10 @@ export function cardActsOf(has: CardsHas): {
             });
             return rows.length > 1 && has.sessionsMenuSpec ? has.sessionsMenuSpec(rows) : [];
           })
-          .catch(() => multiCardMenu(batch));
+          .catch((err: unknown) => {
+            has.setToast(String(err));
+            return multiCardMenu(batch);
+          });
       }
     }
     return multiCardMenu(batch);
