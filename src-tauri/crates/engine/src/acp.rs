@@ -594,17 +594,11 @@ fn current(st: &State, account: &str, link: &rpc::Link) -> bool {
 /// An account's process ended. Its requests have failed (the client fails them first), and its
 /// sessions stop until they're sent to again.
 fn stopped(account: &str, link: &rpc::Link) {
-    if !current(&state(), account, link) {
-        return;
-    }
-    if !link.is_terminated() {
-        link.abort();
-    }
+    if !current(&state(), account, link) { return; }
+    if !link.is_terminated() { link.abort(); }
     let changed = {
         let mut st = state();
-        if !current(&st, account, link) {
-            return;
-        }
+        if !current(&st, account, link) { return; }
         let_go(&mut st, account)
     };
     remember::persist_let_go(changed);
