@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
 use super::modelless::{listed_again, lists_no_model};
-use super::{agent, alive, in_app, load, notify, resume_cwd, set, state, Agent, Change, Loading, REQUEST_TIMEOUT};
+use super::{agent, alive, in_app, load, notify, resume_cwd, retire_if_stale, set, state, Agent, Change, Loading, REQUEST_TIMEOUT};
 use crate::config::AccountCfg;
 use crate::harness::Switch;
 use crate::model::{Harness, ModeKind, SessionMode};
@@ -160,7 +160,10 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) ->
     match to {
         Switch::Model(value) => {
             let (ag, id, options) = ready_options(a, key, fallback)?;
-            let Some(options) = set_model(&ag, &id, options, value)? else {
+            let res = set_model(&ag, &id, options, value);
+            drop(ag);
+            retire_if_stale(&a.name);
+            let Some(options) = res? else {
                 bail!("{}'s agent doesn't offer {value}.", a.name);
             };
             set(key, |h| (h.options, h.no_model) = (options, None));
@@ -189,6 +192,7 @@ pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path
 /// current config options.
 fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(Arc<Agent>, String, Value)> {
     in_app()?;
+    retire_if_stale(&a.name);
     let (id, cwd, loaded) = {
         let mut guard = state();
         let st = &mut *guard;
@@ -211,9 +215,14 @@ fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(
 fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: Option<&Path>) -> Result<()> {
     let (ag, id, options) = ready_options(a, key, fallback)?;
     let Some(config_id) = offered_option(&options, category, value) else {
+        drop(ag);
+        retire_if_stale(&a.name);
         bail!("{}'s agent doesn't offer {value}.", a.name);
     };
-    let options = set_config(&ag, &id, options, &config_id, value)?;
+    let res = set_config(&ag, &id, options, &config_id, value);
+    drop(ag);
+    retire_if_stale(&a.name);
+    let options = res?;
     set(key, |h| h.options = options);
     notify(Change::Board);
     Ok(())

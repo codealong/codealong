@@ -1,5 +1,5 @@
 //! A message put into the turn a session Codealong runs is taking, where its agent takes that:
-//! `_session/steering {sessionId, prompt, _meta}` (`claude-agent-acp` 0.81.2 and `codex-acp`
+//! `_session/steering {sessionId, prompt, _meta}` (`claude-agent-acp` 0.114.0 and `codex-acp`
 //! 1.13.1), advertised in `initialize`'s answer as `_meta.steering.supported`, which answers
 //! `injected`, `promptRequired` when the turn had already settled (opt-in via
 //! `_meta.steering.idleBehavior`), `startedNewTurn`, or `failed`. Used by Send now from the
@@ -14,7 +14,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
 use super::remember::{lock_turn_sync, note_queue_locked};
-use super::{check_not_handing_over, note_queue, notify, prompt_blocks_in, queue, send_as, state, Agent, Change, Hosted, HANDING_OVER, REQUEST_TIMEOUT};
+use super::{check_not_handing_over, note_queue, notify, prompt_blocks_in, queue, retire_if_stale, send_as, state, Agent, Change, Hosted, HANDING_OVER, REQUEST_TIMEOUT};
 use crate::config::AccountCfg;
 
 enum SteerOutcome {
@@ -30,7 +30,6 @@ fn can_steer_hosted(h: &Hosted, ag: Option<&Agent>) -> bool {
         && !h.deleting
         && !h.adopting
         && h.cancelling == 0
-        && h.reconciling.is_none()
         && h.permissions.is_empty()
         && ag.is_some_and(|a| !a.client.is_closed() && a.can("steer"))
 }
@@ -78,7 +77,11 @@ pub fn steer(key: &str, text: &str) -> Result<Option<String>> {
         h.close_after_turn = false;
         (ag.unwrap(), h.id.clone())
     };
-    Ok(match send_steer(&ag, &id, text)? {
+    let account = ag.account.clone();
+    let res = send_steer(&ag, &id, text);
+    drop(ag);
+    retire_if_stale(&account);
+    Ok(match res? {
         SteerOutcome::Injected => Some("Sent into the turn it's taking.".into()),
         SteerOutcome::StartedNewTurn => Some("Sent: its turn had just ended, so it starts another with it.".into()),
         SteerOutcome::PromptRequired | SteerOutcome::Failed => None,
@@ -112,7 +115,7 @@ pub fn steer_queued(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>
         if !h.loaded || h.adopting {
             bail!("It's still being picked up in Codealong: try again in a moment.");
         }
-        if h.cancelling > 0 || h.reconciling.is_some() {
+        if h.cancelling > 0 {
             bail!("Its turn is already stopping.");
         }
         if !h.permissions.is_empty() {
@@ -143,7 +146,11 @@ pub fn steer_queued(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>
         drop(sync);
         notify(Change::Board);
     };
-    match send_steer(&ag, &session_id, &msg.text) {
+    let account = ag.account.clone();
+    let steered = send_steer(&ag, &session_id, &msg.text);
+    drop(ag);
+    retire_if_stale(&account);
+    match steered {
         Ok(SteerOutcome::Injected) => {
             note_queue(key);
             notify(Change::Board);
@@ -224,7 +231,7 @@ mod tests {
         cmd.args(["-c", script]);
         let log = std::fs::File::create(store::test_dir(&format!("acp-steer-log-{account}")).join("log")).unwrap();
         let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
-        Arc::new(Agent { account: account.into(), who: None, packages: None, client, caps: Mutex::new(caps) })
+        Arc::new(Agent { account: account.into(), who: None, packages: None, told: Some(super::super::client_capabilities()), client, caps: Mutex::new(caps) })
     }
 
     fn account(name: &str, harness: &str) -> AccountCfg {

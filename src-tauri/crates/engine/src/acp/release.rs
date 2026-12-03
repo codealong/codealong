@@ -19,7 +19,7 @@ use anyhow::{bail, Result};
 use serde_json::json;
 
 use super::remember::lock_turn_sync;
-use super::{alive, check_not_handing_over, hosted_file_of, key_of, notify, set, state, Agent, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
+use super::{alive, check_not_handing_over, hosted_file_of, key_of, notify, retire_if_stale, set, state, Agent, Change, Hosted, Remembered, State, REQUEST_TIMEOUT, WHAT};
 use crate::model::Harness;
 use crate::store;
 
@@ -185,6 +185,7 @@ pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
     if let Err(e) = send_close(ag, id) {
         set(key, |h| h.deleting = false);
         notify(Change::Board);
+        retire_if_stale(&ag.account);
         return Err(e);
     }
     set(key, |h| {
@@ -194,6 +195,7 @@ pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
         h.close_after_turn = false;
     });
     notify(Change::Board);
+    retire_if_stale(&ag.account);
     Ok(())
 }
 
@@ -239,6 +241,8 @@ pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
         }
     });
     notify(Change::Board);
+    drop(ag);
+    retire_if_stale(account);
     deleted?;
     Ok(true)
 }
@@ -304,9 +308,12 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
     };
 
     if let Some(ag) = ag {
-        if let Err(e) = send_close(&ag, &id) {
+        let closed = send_close(&ag, &id);
+        drop(ag);
+        if let Err(e) = closed {
             set(key, |h| h.deleting = false);
             notify(Change::Board);
+            retire_if_stale(&account);
             return Err(e);
         }
         set(key, |h| h.held = false);
@@ -318,11 +325,13 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
             drop(_sync);
             set(key, |h| h.deleting = false);
             notify(Change::Board);
+            retire_if_stale(&account);
             return Err(e);
         }
     }
     state().sessions.remove(key);
     notify(Change::Board);
+    retire_if_stale(&account);
     Ok(true)
 }
 
@@ -375,7 +384,7 @@ mod tests {
         // A folder each: `test_dir` empties its folder, under another test writing its log there.
         let log = std::fs::File::create(store::test_dir(&format!("acp-release-log-{account}")).join("log")).unwrap();
         let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
-        Arc::new(Agent { account: account.into(), who: None, packages: None, client, caps: Mutex::new(caps) })
+        Arc::new(Agent { account: account.into(), who: None, packages: None, told: Some(crate::acp::client_capabilities()), client, caps: Mutex::new(caps) })
     }
 
     #[test]

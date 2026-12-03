@@ -2,7 +2,7 @@
 //! form elicitation (`elicitation/create` with `mode: "form"`), which an adapter sends only to a
 //! client that says in `initialize` that it takes them (`clientCapabilities.elicitation.form`).
 //! The adapters ask their harness's own questions this way, and leave the tool out without it:
-//! claude-agent-acp 0.81.2 Claude Code's `AskUserQuestion` (`disallowedTools` otherwise), codex-acp
+//! claude-agent-acp 0.114.0 Claude Code's `AskUserQuestion` (`disallowedTools` otherwise), codex-acp
 //! 1.13.1 Codex's `request_user_input` (answered with nothing otherwise), and `agy acp` 1.5.16
 //! Antigravity's `ask_question` (completed without asking otherwise). They pass on what an MCP
 //! server asks (MCP's elicitation) the same way, and claude-agent-acp the consent to retry a
@@ -15,11 +15,13 @@
 //! `decline`, after which every adapter lets its agent go on, told you didn't answer, and Stop
 //! or the agent's withdrawing it is `cancel`.
 //!
-//! What each adapter writes, as read in their code and from `agy acp` (2026-11-24):
+//! What each adapter writes, as read in their code and from `agy acp` (2026-11-24; claude-agent-acp
+//! re-checked on 0.114.0, 2026-12-02):
 //! - claude-agent-acp: `question_<n>` for each question (`oneOf`, or an `array` of `anyOf` for
 //!   several picks), its header the field's `title` and its text the `description`, or the form's
-//!   `message` when it asks one, and an optional `question_<n>_custom` for words of your own,
-//!   marked `_meta._askUserQuestionCustomAnswer.questionId`. A choice's value is its label.
+//!   `message` when it asks one, and an optional `question_<n>_custom` for words of your own
+//!   (0.81.2 marked it `_meta._askUserQuestionCustomAnswer.questionId`; 0.114.0 sends that marker
+//!   only to AIR clients, keeping the `question_<n>_custom` key). A choice's value is its label.
 //! - codex-acp: one field a question, keyed by Codex's id, its text the `title` and its header the
 //!   `description`, every one `required`, a choice "None of the above" where words of your own may
 //!   answer it, and those words in a field marked `_meta.codex.role: "user_note"` with its
@@ -202,10 +204,12 @@ fn field(key: &str, p: &Value, words: Option<String>, required: bool, single: bo
     let box_of = words.as_deref().and_then(|w| properties.get(w));
     let codex = p.pointer("/_meta/codex").is_some();
     // claude-agent-acp writes the question in the description, or the form's message when it
-    // asks one, with the header as the title; codex-acp the question as the title and the header
-    // as the description. Any other form: a title and a description are a header and what it
-    // asks; one alone is what it asks.
-    let claude = box_of.is_some_and(|b| b.pointer("/_meta/_askUserQuestionCustomAnswer").is_some());
+    // asks one, with the header as the title (0.114.0 omits `_askUserQuestionCustomAnswer` for
+    // non-AIR clients, keeping the `_custom` companion field); codex-acp writes the question as
+    // the title and the header as the description. Any other form: a title and a description are
+    // a header and what it asks; one alone is what it asks.
+    let claude = words.as_deref().is_some_and(|w| w.ends_with("_custom"))
+        || box_of.is_some_and(|b| b.pointer("/_meta/_askUserQuestionCustomAnswer").is_some());
     let message = Some(message.to_string()).filter(|m| single && !m.is_empty());
     let (question, header) = if claude {
         (description.or(message.clone()).or(title.clone()), title)
@@ -563,7 +567,8 @@ mod tests {
         assert_eq!(nothing.saying(words), None);
     }
 
-    /// One question of Claude Code's has its words in the form's message.
+    /// One question of Claude Code's has its words in the form's message — both in 0.81.2 (with
+    /// `_askUserQuestionCustomAnswer`) and in 0.114.0 (which omits that `_meta` for non-AIR clients).
     #[test]
     fn claude_codes_one_question_is_in_the_message() {
         let mut one = claude_two();
@@ -574,6 +579,14 @@ mod tests {
         let p = read(&one).unwrap().pending("form-1");
         assert_eq!((p.questions[0].question.as_str(), p.questions[0].header.as_deref()), ("Which color, for the header?", Some("Color")));
         assert_eq!(p.input, None);
+
+        // 0.114.0 omits `_meta._askUserQuestionCustomAnswer` for non-AIR clients.
+        one["requestedSchema"]["properties"]["question_0_custom"].as_object_mut().unwrap().remove("_meta");
+        let form = read(&one).unwrap();
+        let p = form.pending("form-1b");
+        assert_eq!((p.questions[0].question.as_str(), p.questions[0].header.as_deref()), ("Which color, for the header?", Some("Color")));
+        assert_eq!(p.input, None);
+        assert_eq!(form.answered(&json!({ "Which color, for the header?": "Green" })).unwrap()["content"], json!({ "question_0_custom": "Green" }));
     }
 
     /// codex-acp 1.13.1's form for `request_user_input` (`buildUserInputRequest`): every question
