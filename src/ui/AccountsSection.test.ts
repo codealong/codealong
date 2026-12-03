@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACCOUNT_HARNESSES, HARNESSES } from '../harness';
 import type { FoundAccount } from '../types';
-import { canSignIn, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, signedOutNote, startPlaces } from './AccountsSection';
+import { canSignIn, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, placeName, signedOutNote, startPlaceOf, startPlaces } from './AccountsSection';
 
 describe('ACCOUNT_HARNESSES', () => {
   it('excludes Aside browser integration from coding-subscription accounts', () => {
@@ -67,6 +67,15 @@ describe('startPlaces', () => {
     expect(startPlaces('antigravity', '~/.gemini/antigravity')).toEqual(['codealong', 'terminal', 'background']);
     expect(startPlaces('cursor', '~/.cursor')).toEqual(['terminal', 'background']);
     expect(startPlaces('aside', '~/.aside/u/0')).toEqual([]);
+  });
+
+  it('narrows unknown or disallowed config.toml start values to null so display falls back to the account default', () => {
+    expect(startPlaceOf('cursor', '~/.cursor', 'nowhere')).toBeNull();
+    expect(startPlaceOf('cursor', '~/.cursor', 'codealong')).toBeNull();
+    expect(startPlaceOf('claude', '~/.claude2', 'claude-app')).toBeNull();
+    expect(startPlaceOf('cursor', '~/.cursor', 'background')).toBe('background');
+    expect(placeName(startPlaceOf('cursor', '~/.cursor', 'nowhere') ?? startPlaces('cursor', '~/.cursor')[0], 'Ghostty')).toBe('Ghostty');
+    expect(placeName(startPlaceOf('claude', '~/.claude2', 'claude-app') ?? startPlaces('claude', '~/.claude2')[0], 'Ghostty')).toBe('Codealong');
   });
 });
 

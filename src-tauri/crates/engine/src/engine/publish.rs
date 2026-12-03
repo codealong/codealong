@@ -710,12 +710,14 @@ mod tests {
         let (tx, _rx) = channel();
         let slot: Arc<RwLock<Published>> = Arc::default();
         let handle = Handle { tx: tx.clone(), published: Arc::clone(&slot), terminal_use: None, in_memory: true };
-        let emit_handle = handle.clone();
+        let emit_slot = Arc::clone(&slot);
         let emitted_log: Arc<std::sync::Mutex<Vec<(u64, u64, bool, bool)>>> = Arc::default();
         let log_ref = Arc::clone(&emitted_log);
         let mut engine = Engine::new(
             Box::new(move |emitted: &Arc<Board>| {
-                let (snap_b, snap_a) = emit_handle.snapshot();
+                let guard = emit_slot.try_read().expect("emit must not run under published write lock");
+                let snap_b = Arc::clone(&guard.board);
+                let snap_a = Arc::clone(&guard.archived);
                 assert_eq!(snap_b.rev, emitted.rev, "snapshot board rev must match emitted board inside emit");
                 assert_eq!(snap_b.archived_rev, emitted.archived_rev, "snapshot archived_rev must match emitted board inside emit");
                 let in_live = snap_b.session("claude:claude:1").is_some();

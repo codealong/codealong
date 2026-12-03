@@ -604,7 +604,25 @@ mod tests {
         use super::*;
         use crate::fixtures::{lane, session};
 
-        let dir = std::env::temp_dir().join(format!("codealong-open-unarch-{}", std::process::id()));
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-open-unarch-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::open::tests::resuming_codealong_archived_session_unarchives_onto_live_board_after_account_checks", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        let dir = crate::util::home();
+        assert_eq!(dir, std::path::PathBuf::from(own), "never the real home folder");
         let work = dir.join("work");
         std::fs::create_dir_all(&work).unwrap();
         let work_s = work.to_string_lossy().into_owned();
@@ -629,7 +647,7 @@ mod tests {
         disabled_cfg.accounts.push(config::AccountCfg {
             name: "claude".into(),
             harness: "claude".into(),
-            home: dir.to_string_lossy().into_owned(),
+            home: dir.join("claude").to_string_lossy().into_owned(),
             command: None,
             start: None,
             acp: None,
@@ -639,45 +657,33 @@ mod tests {
             disabled: true,
             chrome_profile: None,
         });
+        config::write(&disabled_cfg).unwrap();
 
-        // 1. Disabled account must fail BEFORE unarchiving so the session stays archived.
-        let (snap_b, snap_a) = engine.snapshot();
+        // 1. Disabled account must fail through `Handle::open` BEFORE unarchiving.
         let played_disabled = crate::launch::stage::play(
             Default::default(),
             |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
-            || {
-                crate::os::as_if(crate::os::Os::MacOs, || {
-                    open_with_home_and_restore(&snap_b, Some(&snap_a), &disabled_cfg, &work_s, "s|claude:claude:sess-c1|resume", &dir, |_, s| {
-                        engine.archive(&s.key, false)?;
-                        Ok(())
-                    })
-                })
-            },
+            || crate::os::as_if(crate::os::Os::MacOs, || engine.open(&work_s, "s|claude:claude:sess-c1|resume")),
         );
         assert!(played_disabled.got.is_err());
         assert!(engine.board().session("claude:claude:sess-c1").is_none());
         assert!(engine.archived().contains("claude:claude:sess-c1"));
 
-        // 2. Enabled account runs the server-owned unarchive before launching so the session is
-        //    immediately visible on the live board without waiting for another prompt.
+        // 2. Enabled account runs `Handle::open`'s unarchive callback before launching so the
+        //    session moves immediately from `engine.archived()` onto `engine.board()`.
         let mut enabled_cfg = disabled_cfg;
         enabled_cfg.accounts[0].disabled = false;
+        let _ = std::fs::remove_file(config::config_path());
+        config::write(&enabled_cfg).unwrap();
         let played = crate::launch::stage::play(
             Default::default(),
             |_: &crate::launch::stage::Sent| Ok("ok\n".into()),
-            || {
-                crate::os::as_if(crate::os::Os::MacOs, || {
-                    open_with_home_and_restore(&snap_b, Some(&snap_a), &enabled_cfg, &work_s, "s|claude:claude:sess-c1|resume", &dir, |_, s| {
-                        engine.archive(&s.key, false)?;
-                        Ok(())
-                    })
-                })
-            },
+            || crate::os::as_if(crate::os::Os::MacOs, || engine.open(&work_s, "s|claude:claude:sess-c1|resume")),
         );
-        assert_eq!(played.got.unwrap().as_deref(), Some("claude:claude:sess-c1"));
+        assert!(played.got.is_ok(), "Handle::open failed: {:?}", played.got);
         assert!(engine.board().session("claude:claude:sess-c1").is_some(), "resumed session must move onto live board");
         assert!(!engine.archived().contains("claude:claude:sess-c1"), "resumed session must leave archive index");
 
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ran"), "").unwrap();
     }
 }

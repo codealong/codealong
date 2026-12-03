@@ -136,6 +136,12 @@ export function startPlaces(harness: Harness, home: string): StartPlace[] {
   }
 }
 
+export function startPlaceOf(harness: Harness, home: string, start: string | null | undefined): StartPlace | null {
+  if (!start) return null;
+  const places = startPlaces(harness, home);
+  return places.includes(start as StartPlace) ? (start as StartPlace) : null;
+}
+
 export function placeName(place: StartPlace, terminal: string): string {
   return place === 'terminal' ? terminal : place === 'background' ? 'Background' : place === 'claude-app' ? 'Claude app' : place === 'codex-app' ? 'Codex app' : 'Codealong';
 }
@@ -393,7 +399,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
       name: a.name,
       home: a.home,
       command: a.command ?? a.name,
-      start: a.start ?? null,
+      start: startPlaceOf(a.harness, a.home, a.start),
       monthly: a.monthly != null ? String(a.monthly) : '',
       perToken: a.per_token ?? false,
       usageCap: a.usage_cap != null ? String(a.usage_cap) : '',
@@ -667,7 +673,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
               {startPlaces(a.harness, a.home).length > 1 && (
                 <>
                   <dt>Starts in</dt>
-                  <dd>{placeName(a.start ?? startPlaces(a.harness, a.home)[0], terminal)}</dd>
+                  <dd>{placeName(startPlaceOf(a.harness, a.home, a.start) ?? startPlaces(a.harness, a.home)[0], terminal)}</dd>
                 </>
               )}
               {servers && (

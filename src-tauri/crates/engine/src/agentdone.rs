@@ -391,12 +391,20 @@ pub fn end_due(engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
 
 pub(crate) fn end_due_on(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, now: i64) -> Result<(), String> {
     let (snap_board, snap_archived) = engine.snapshot();
-    let (use_board, use_archived) = if board.rev > 0 && board.rev == snap_board.rev {
-        (&*snap_board, &*snap_archived)
-    } else {
-        (board, &*snap_archived)
-    };
-    for Due { key, archive } in due_on(waiting, use_board, use_archived, now)? {
+    // Always evaluate against one consistent `(board, archived)` revision pair: if `engine` has
+    // published `board`'s revision or a newer one, use that atomic snapshot rather than pairing
+    // an older `board` with a newer `snap_archived` (which would drop a session that unarchived
+    // between the two revisions).
+    if snap_board.rev > 0 && snap_board.rev >= board.rev {
+        return end_due_with(waiting, engine, &snap_board, &snap_archived, now.max(snap_board.generated_at));
+    }
+    let empty = crate::archived::ArchivedIndex::default();
+    let archived = if snap_board.rev == board.rev { &*snap_archived } else { &empty };
+    end_due_with(waiting, engine, board, archived, now)
+}
+
+pub(crate) fn end_due_with(waiting: &Mutex<Waiting>, engine: &Handle, board: &Board, archived: &crate::archived::ArchivedIndex, now: i64) -> Result<(), String> {
+    for Due { key, archive } in due_on(waiting, board, archived, now)? {
         let engine = engine.clone();
         let label = key.clone();
         crate::throttle::background(
@@ -429,8 +437,8 @@ pub fn spawn(engine: Handle) {
             Ok(w) if w.asked.is_empty() => continue,
             Ok(w) => {
                 drop(w);
-                let (board, _archived) = engine.snapshot();
-                if let Err(why) = end_due(&engine, &board, now_ms()) {
+                let (board, archived) = engine.snapshot();
+                if let Err(why) = end_due_with(waiting(), &engine, &board, &archived, now_ms()) {
                     engine.automation_fault("agentdone", Some(why));
                 }
             }
@@ -853,12 +861,74 @@ mod tests {
         assert_eq!(due, vec![Due { key: "claude:claude:arch-done".into(), archive: false }]);
 
         // `end_after_turn` must resolve the extracted archived session via `harness::find_with`
-        // rather than failing with "That session isn't on the board" (without a live terminal PID,
-        // `idle::ending_in` returns Nothing cleanly or reaches account lookup).
+        // and succeed cleanly in an isolated home with a configured `claude` account (never
+        // depending on the host machine's config.toml).
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-agentdone-arch-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["agentdone::tests::archived_agent_done_request_stays_due_through_turn_end_and_resolves_in_end_after_turn", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
+        let mut cfg = crate::config::Config::default();
+        cfg.accounts.push(crate::config::AccountCfg {
+            name: "claude".into(),
+            harness: "claude".into(),
+            home: crate::util::home().join("claude").to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+        crate::config::write(&cfg).unwrap();
+
         let engine = Handle::for_tests_extracted(board(vec![s]));
-        let err = crate::actions::end_after_turn(&engine, "claude:claude:arch-done", false);
-        if let Err(msg) = err {
-            assert!(!msg.contains("isn't on the board"), "end_after_turn missed archived session: {msg}");
-        }
+        let res = crate::actions::end_after_turn(&engine, "claude:claude:arch-done", false);
+        assert!(res.is_ok(), "end_after_turn must resolve archived session with fixture account: {res:?}");
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn end_due_on_does_not_mix_stale_board_with_newer_snapshot_when_session_unarchives() {
+        let mut s_arch = session("claude:claude:unarch-race", Status::Working);
+        s_arch.archived = true;
+        s_arch.live = true;
+        s_arch.status_since = Some(1_000);
+        s_arch.last_activity = 1_000;
+        let mut stale_board = board(vec![s_arch.clone()]);
+        stale_board.rev = 1;
+        let _ = crate::archived::ArchivedIndex::extract(&mut stale_board);
+        assert!(stale_board.session("claude:claude:unarch-race").is_none());
+
+        // Engine has moved to rev 2 where the session unarchived onto the live board and is still Working.
+        let mut s_live = s_arch;
+        s_live.archived = false;
+        let mut newer_board = board(vec![s_live]);
+        newer_board.rev = 2;
+        let engine = Handle::for_tests_extracted(newer_board);
+
+        let w = Mutex::new(Waiting::default());
+        w.lock().unwrap().ask("claude:claude:unarch-race", 1_500, false);
+
+        // Passing stale rev-1 `board` while `engine.snapshot()` is at rev 2 must evaluate against
+        // the atomic rev-2 snapshot (keeping the pending entry), not pair rev-1 board with rev-2
+        // archive (which would see the session in neither and drop it).
+        end_due_on(&w, &engine, &stale_board, 1_600).unwrap();
+        assert!(w.lock().unwrap().asked.contains_key("claude:claude:unarch-race"));
     }
 }
