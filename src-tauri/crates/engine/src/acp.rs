@@ -23,9 +23,10 @@
 //! (reconnect.rs, autoreview.rs for a review).
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -42,11 +43,12 @@ mod start_mode;
 mod steer;
 pub use forms::answer_saying;
 pub use handover::{any_running, hand_over, take_over, Handed};
+use handover::{drop_retired, retire_all_stale, retire_if_stale, retire_stale_locked};
 pub(crate) use install::package_program;
 #[cfg(test)]
 pub(crate) use install::TEST_INSTALLED;
 pub use install::{adapter_command, install_adapters, refresh_adapters};
-use install::{install_dir, installed_package_stamp, package_stamp, packages_current, runs_a_package, INSTALLING};
+use install::{install_dir, install_retry_due, installed_package_stamp, package_stamp, packages_current, runs_a_package, INSTALLING};
 use modelless::{no_model, ready_model, NoModel};
 #[cfg(test)]
 use modelless::lists_no_model;
@@ -189,6 +191,10 @@ struct Hosted {
     /// In-flight `cancel()` writing permission cancellations and `session/cancel` (`handover.rs`).
     cancelling: usize,
     running: bool,
+    /// Whether an out-of-turn / autonomous harness turn is active (observed from non-replay
+    /// updates, an approved out-of-turn permission, or harness status in `overlay`), keeping a
+    /// stale adapter from retiring until the autonomous turn actually finishes.
+    autonomous_busy: bool,
     /// The running turn's claim on the prompt it's sending: none between turns.
     turn: Option<Claim>,
     /// The JSON-RPC id of the in-flight `session/prompt` request once written (`run_turn`), for
@@ -321,6 +327,37 @@ struct Agent {
     client: rpc::Client,
     /// Its `agentCapabilities`.
     caps: Mutex<Value>,
+    /// Active multi-RPC / unregistered-session leases (`AgentLease`) held by callers such as
+    /// `start`, `fork`, `options`, and `steer`, keeping a stale adapter attached and preventing
+    /// premature hand-over until registration or the control op finishes.
+    leases: AtomicUsize,
+}
+
+/// RAII lease on an `Agent` incremented atomically under `state()` when selected, so a concurrent
+/// turn completion on another session cannot retire or detach the adapter before this operation
+/// finishes registering its session or completes its control RPCs.
+struct AgentLease(Arc<Agent>);
+
+impl Deref for AgentLease {
+    type Target = Agent;
+
+    fn deref(&self) -> &Agent {
+        &self.0
+    }
+}
+
+impl AgentLease {
+    fn into_arc(self) -> Arc<Agent> {
+        let ag = self.0.clone();
+        drop(self);
+        ag
+    }
+}
+
+impl Drop for AgentLease {
+    fn drop(&mut self) {
+        self.0.leases.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Default)]
@@ -329,6 +366,9 @@ struct State {
     /// By session key.
     sessions: HashMap<String, Hosted>,
     remembered: bool,
+    /// Test-only per-account override simulating target managed packages not yet installed on disk.
+    #[cfg(test)]
+    packages_unavailable: std::collections::HashSet<String>,
 }
 
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -421,11 +461,25 @@ impl Agent {
         }
     }
 
-    /// Whether this adapter was started on an earlier build's managed packages or client
-    /// capabilities and should be retired once its account has no active work.
-    fn is_stale(&self) -> bool {
+    fn lease(self: &Arc<Self>) -> AgentLease {
+        self.leases.fetch_add(1, Ordering::SeqCst);
+        AgentLease(self.clone())
+    }
+
+    /// Whether this adapter was told different `clientCapabilities` than this build sends.
+    fn caps_stale(&self) -> bool {
+        self.told.as_ref() != Some(&client_capabilities())
+    }
+
+    /// Whether this adapter was launched on an older managed npm package stamp.
+    fn packages_stale(&self) -> bool {
         self.packages.as_deref().is_some_and(|was| was != package_stamp())
-            || self.told.as_ref() != Some(&client_capabilities())
+    }
+
+    /// Whether retiring this adapter now will actually upgrade it: capability changes can always
+    /// restart, while package upgrades wait until the replacement packages are installed on disk.
+    fn can_retire(&self, pkgs_ready: bool) -> bool {
+        self.caps_stale() || (self.packages_stale() && pkgs_ready)
     }
 }
 
@@ -466,19 +520,21 @@ fn client_capabilities() -> Value {
     json!({ "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false, "elicitation": { "form": {} } })
 }
 
-/// The account's adapter process, started when there isn't one running.
-fn agent(a: &AccountCfg) -> Result<Arc<Agent>> {
+/// The account's adapter process, started when there isn't one running, returned under a lease so
+/// a stale adapter cannot be detached while the caller registers a session or runs control RPCs.
+fn agent(a: &AccountCfg) -> Result<AgentLease> {
     if let Some(ag) = running(&a.name) {
         return Ok(ag);
     }
     a.ensure_on()?;
     // An install under way (`refresh_adapters` at launch) finishes before one of the packages
     // is looked for, since npm may not have written it yet, and none starts until it has answered.
-    // If a request beats `refresh_adapters` on an upgrade relaunch, run the install here so we
-    // never start the previous version tagged with the new build's stamp.
+    // If a request beats `refresh_adapters` on an upgrade relaunch, run the install here (rate-
+    // limited after a failure so an outage doesn't stall every turn for 5 minutes) so we never
+    // start the previous version tagged with the new build's stamp.
     let managed = runs_a_package(a);
     let mut installing = managed.then(|| INSTALLING.read().unwrap_or_else(|e| e.into_inner()));
-    if managed && !crate::os::in_tests() && !packages_current(&install_dir()) {
+    if managed && !crate::os::in_tests() && !packages_current(&install_dir()) && install_retry_due() {
         drop(installing);
         if let Err(e) = install_adapters() {
             eprintln!("Couldn't install the ACP adapters: {e:#}");
@@ -503,75 +559,18 @@ fn agent(a: &AccountCfg) -> Result<Arc<Agent>> {
     keep_agent(&a.name, ag).map_err(|e| anyhow!("{e} Its log: {}", crate::util::tilde(&log_path(&a.name))))
 }
 
-/// Whether `account` still has any open turn, pending permission/form, queued prompt or switch,
-/// or in-flight RPC on `ag` that keeps a stale adapter from being retired right now.
-fn account_busy(st: &State, account: &str, ag: &Agent) -> bool {
-    let sessions_busy = st.sessions.values().any(|h| {
-        h.account == account
-            && (h.running
-                || !h.permissions.is_empty()
-                || h.loading > 0
-                || h.deleting
-                || h.cancelling > 0
-                || h.replaying
-                || h.starting_prompt.is_some()
-                || !h.queue.is_empty()
-                || h.pending_model.is_some()
-                || h.pending_effort.is_some())
-    });
-    sessions_busy || !ag.client.pending_ids().is_empty()
-}
-
-/// Detaches `account`'s stale adapter under `state()` once completely idle, marking its sessions
-/// unloaded without cutting any turn so the next use starts the updated package. Returns the
-/// detached adapter so the caller drops it after releasing `state()`.
-fn retire_stale_locked(st: &mut State, account: &str) -> Option<Arc<Agent>> {
-    if HANDING_OVER.load(Ordering::SeqCst) {
-        return None;
-    }
-    let ag = st.agents.get(account)?;
-    if ag.client.is_closed() || !ag.is_stale() || account_busy(st, account, ag) {
-        return None;
-    }
-    let ag = st.agents.remove(account)?;
-    for h in st.sessions.values_mut().filter(|h| h.account == account && (h.loaded || h.held)) {
-        h.loaded = false;
-        h.held = false;
-        h.close_after_turn = false;
-    }
-    Some(ag)
-}
-
-/// Drops a retired stale adapter on a background thread (never under `state()` and never on the
-/// RPC reader thread) and notifies the board.
-fn drop_retired(account: &str, retired: Option<Arc<Agent>>) -> bool {
-    let Some(ag) = retired else { return false };
-    eprintln!("ACP adapter for {account} is now idle; retiring stale adapter so the next use starts the updated package.");
-    let _ = std::thread::Builder::new().name("acp-retire".into()).spawn(move || drop(ag));
-    notify(Change::Board);
-    true
-}
-
-/// Retires `account`'s stale adapter if every hosted session on it is now idle.
-pub(super) fn retire_if_stale(account: &str) -> bool {
-    let retired = {
-        let mut st = state();
-        retire_stale_locked(&mut st, account)
-    };
-    drop_retired(account, retired)
-}
-
-/// The account's process, if it has one that's still running. One whose output has ended is
-/// let go here, if its end hasn't been heard yet (`stopped`), so the next use starts another.
-/// A stale adapter that is already idle is retired here too so the next use starts the new build's.
-fn running(account: &str) -> Option<Arc<Agent>> {
+/// The account's process, if it has one that's still running, leased atomically under `state()`.
+/// One whose output has ended is let go here, if its end hasn't been heard yet (`stopped`), so
+/// the next use starts another. A stale adapter that is already idle is retired here too so the
+/// next use starts the new build's.
+fn running(account: &str) -> Option<AgentLease> {
     let (changed, retired) = {
         let mut st = state();
         if let Some(retired) = retire_stale_locked(&mut st, account) {
             (Vec::new(), Some(retired))
         } else {
             match st.agents.get(account) {
-                Some(ag) if !ag.client.is_closed() => return Some(ag.clone()),
+                Some(ag) if !ag.client.is_closed() => return Some(ag.lease()),
                 Some(_) => (let_go(&mut st, account), None),
                 None => return None,
             }
@@ -590,24 +589,25 @@ fn alive(st: &State, account: &str) -> bool {
     st.agents.get(account).is_some_and(|a| !a.client.is_closed())
 }
 
-/// Makes `ag` the account's process, and returns the account's process: another start may have
-/// beaten this one to it, and the first one in stays while it runs. One that stopped as it started
-/// isn't kept, or the account's sessions would be sent to a process that's gone until the app
-/// restarts. Whichever way, its end is heard as the account's (`stopped`) only once it's kept:
-/// it's checked under the lock that end takes.
-fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<Arc<Agent>> {
+/// Makes `ag` the account's process, and returns it leased atomically under `state()`: another
+/// start may have beaten this one to it, and the first one in stays while it runs. One that
+/// stopped as it started isn't kept, or the account's sessions would be sent to a process that's
+/// gone until the app restarts. Whichever way, its end is heard as the account's (`stopped`) only
+/// once it's kept: it's checked under the lock that end takes.
+fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
     let (kept, ended, changed) = {
         let mut st = state();
         let (ended, changed) = match st.agents.get(account) {
-            Some(existing) if !existing.client.is_closed() => return Ok(existing.clone()),
+            Some(existing) if !existing.client.is_closed() => return Ok(existing.lease()),
             Some(_) => (true, let_go(&mut st, account)),
             None => (false, Vec::new()),
         };
         if ag.client.is_closed() {
             (Err(anyhow!("{account}'s agent stopped as it started.")), ended, changed)
         } else {
-            st.agents.insert(account.to_string(), ag.clone());
-            (Ok(ag), ended, changed)
+            let lease = ag.lease();
+            st.agents.insert(account.to_string(), ag);
+            (Ok(lease), ended, changed)
         }
     };
     for key in changed { note_queue(&key); }
@@ -630,7 +630,7 @@ fn connect_as(account: &str, who: Option<(Harness, PathBuf)>, packages: Option<S
         rpc::Heard::Line(msg) => hear(&of, link, msg),
         rpc::Heard::Closed(_) => stopped(&of, link),
     })?;
-    Ok(Arc::new(Agent { account: account.to_string(), who, packages, told: Some(client_capabilities()), client, caps: Mutex::new(Value::Null) }))
+    Ok(Arc::new(Agent { account: account.to_string(), who, packages, told: Some(client_capabilities()), client, caps: Mutex::new(Value::Null), leases: AtomicUsize::new(0) }))
 }
 
 /// The login shell's PATH, and where OpenCode's installer puts it, which only an interactive
@@ -700,6 +700,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
         h.loaded = false;
         h.held = false;
         h.close_after_turn = false;
+        h.autonomous_busy = false;
         let waiting = !h.permissions.is_empty();
         let mut stopped_before_send = false;
         if h.running {
@@ -773,6 +774,9 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
             notify(Change::Board);
             return;
         }
+        if !h.running && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update") {
+            h.autonomous_busy = true;
+        }
         match kind {
             "agent_message_chunk" => {
                 if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
@@ -835,6 +839,11 @@ fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
             };
             if let Some((harness, home, mode)) = check {
                 if crate::harness::adapter(harness).acp_auto_allows(&home, mode.as_deref(), call) {
+                    set(&key, |h| {
+                        if !h.running {
+                            h.autonomous_busy = true;
+                        }
+                    });
                     let _ = link.respond(&rpc, json!({ "outcome": { "outcome": "selected", "optionId": opt.id } }));
                     return;
                 }
@@ -999,10 +1008,21 @@ pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effo
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let ag = agent(a)?;
-    let r = ag.request("session/new", session_params(&ag, cwd, None), Some(REQUEST_TIMEOUT))?;
-    let id = r.get("sessionId").and_then(Value::as_str).ok_or_else(|| anyhow!("{}'s agent made no session.", a.name))?.to_string();
-    let r = start_mode(&ag, &id, r)?;
-    let options = tune(&ag, &id, &r, model, effort)?;
+    let setup = (|| -> Result<(String, Value)> {
+        let r = ag.request("session/new", session_params(&ag, cwd, None), Some(REQUEST_TIMEOUT))?;
+        let id = r.get("sessionId").and_then(Value::as_str).ok_or_else(|| anyhow!("{}'s agent made no session.", a.name))?.to_string();
+        let r = start_mode(&ag, &id, r)?;
+        let options = tune(&ag, &id, &r, model, effort)?;
+        Ok((id, options))
+    })();
+    let (id, options) = match setup {
+        Ok(v) => v,
+        Err(e) => {
+            drop(ag);
+            retire_if_stale(&a.name);
+            return Err(e);
+        }
+    };
     let key = key_of(harness, &a.name, &id);
     let cwd_s = cwd.to_string_lossy().into_owned();
     remember(Remembered::new(harness, a.name.clone(), id.clone(), cwd_s.clone()));
@@ -1010,7 +1030,7 @@ pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effo
     let turn = (!prompt.trim().is_empty()).then(|| begin(&mut hosted));
     state().sessions.insert(key.clone(), hosted);
     if let Some(turn) = turn {
-        run_turn(ag, key.clone(), prompt.to_string(), turn);
+        run_turn(ag.into_arc(), key.clone(), prompt.to_string(), turn);
     } else {
         drop(ag);
         retire_if_stale(&a.name);
@@ -1089,7 +1109,7 @@ fn adopt_inner(
     set(&key, |h| (h.options, h.no_model) = (options, no_model));
     drop(_loading);
     if let Some(turn) = turn {
-        run_turn(ag, key.clone(), prompt.to_string(), turn);
+        run_turn(ag.into_arc(), key.clone(), prompt.to_string(), turn);
     } else {
         drop(ag);
         retire_if_stale(&a.name);
@@ -1121,15 +1141,25 @@ pub fn fork(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, through: Option<
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let ag = agent(a)?;
-    if !ag.can("fork") {
-        bail!("{}'s agent can't fork a session.", a.name);
-    }
-    let mut params = session_params(&ag, cwd, Some(id));
-    if let Some(message) = through {
-        params["_meta"] = fork_point(message);
-    }
-    let r = ag.request("session/fork", params, Some(REQUEST_TIMEOUT))?;
-    let copy = r.get("sessionId").and_then(Value::as_str).ok_or_else(|| anyhow!("{}'s agent made no copy.", a.name))?.to_string();
+    let forked = (|| -> Result<String> {
+        if !ag.can("fork") {
+            bail!("{}'s agent can't fork a session.", a.name);
+        }
+        let mut params = session_params(&ag, cwd, Some(id));
+        if let Some(message) = through {
+            params["_meta"] = fork_point(message);
+        }
+        let r = ag.request("session/fork", params, Some(REQUEST_TIMEOUT))?;
+        Ok(r.get("sessionId").and_then(Value::as_str).ok_or_else(|| anyhow!("{}'s agent made no copy.", a.name))?.to_string())
+    })();
+    let copy = match forked {
+        Ok(c) => c,
+        Err(e) => {
+            drop(ag);
+            retire_if_stale(&a.name);
+            return Err(e);
+        }
+    };
     let key = key_of(harness, &a.name, &copy);
     let cwd_s = cwd.to_string_lossy().into_owned();
     remember(Remembered::new(harness, a.name.clone(), copy.clone(), cwd_s.clone()));
@@ -1303,10 +1333,13 @@ fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, au
     // Stopped while it was being picked up: the turn has ended, and this never goes. Dropping
     // `_loading` closes the worker if archiving deferred `close_after_turn` while `load` ran.
     if turn.stopped() {
+        drop(ag);
+        drop(_loading);
+        retire_if_stale(&a.name);
         bail!("Stopped before it was sent.");
     }
     drop(_loading);
-    run_turn(ag, key.to_string(), text.to_string(), turn);
+    run_turn(ag.into_arc(), key.to_string(), text.to_string(), turn);
     Ok(crate::send::sent("Sent.".into()))
 }
 
@@ -1358,7 +1391,7 @@ impl Drop for Loading<'_> {
 
 /// Opens a session in the process: resumed where the agent can, else loaded from its history.
 /// Returns the agent's answer, which lists the session's config options.
-fn load(ag: &Arc<Agent>, key: &str, id: &str, cwd: &str) -> Result<Value> {
+fn load(ag: &Agent, key: &str, id: &str, cwd: &str) -> Result<Value> {
     set(key, |h| h.loading += 1);
     let _loading = Loading(key);
     let params = session_params(ag, Path::new(cwd), Some(id));
@@ -1418,6 +1451,7 @@ fn next_note_id(h: &mut Hosted, at: i64) -> i64 {
 fn begin(h: &mut Hosted) -> Claim {
     let turn = Claim::default();
     h.running = true;
+    h.autonomous_busy = false;
     h.close_after_turn = false;
     h.turn = Some(turn.clone());
     h.prompt_id = None;
@@ -1724,6 +1758,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
     // prompts still waiting in `h.queue`.
     let queue_changed = queue::return_waiting(h).0;
     if let Some(turn) = h.turn.as_ref() { turn.mark_cancelled(); }
+    h.autonomous_busy = false;
     let at = now_ms();
     let cancel_id = next_note_id(h, at);
     h.not_cut_off = Some(h.not_cut_off.map_or(at, |was| was.max(at)));
@@ -1825,7 +1860,7 @@ pub fn answer_form(key: &str, id: &str, answers: &Value) -> Result<String> {
 /// one that couldn't be is answered again.
 fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value>) -> Result<bool> {
     check_not_handing_over()?;
-    let (ag, rpc, value, form, began) = {
+    let (ag, rpc, value, form, continues, began) = {
         let mut guard = state();
         let st = &mut *guard;
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
@@ -1834,27 +1869,42 @@ fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value
             bail!("It's still answering that.");
         }
         let value = reply(p)?;
-        let ag = st.agents.get(&h.account).cloned().ok_or_else(|| anyhow!("That session's agent stopped."))?;
+        let continues = match p.form {
+            Some(_) => value.get("action").and_then(Value::as_str) == Some("accept"),
+            None => value
+                .pointer("/outcome/optionId")
+                .and_then(Value::as_str)
+                .and_then(|oid| p.options.iter().find(|o| o.id == oid))
+                .is_some_and(|o| o.kind.starts_with("allow")),
+        };
+        let ag = st.agents.get(&h.account).map(Agent::lease).ok_or_else(|| anyhow!("That session's agent stopped."))?;
         p.answering = true;
         let (rpc, form) = (p.rpc.clone(), p.form.is_some());
-        (ag, rpc, value, form, h.running.then_some(h.since))
+        (ag, rpc, value, form, continues, h.running.then_some(h.since))
     };
     if let Some(b) = began {
         sync_turn(key, b);
     }
     let account = ag.account.clone();
     let written = ag.client.respond(&rpc, value);
-    drop(ag);
     {
         let mut st = state();
-        // What else it asked stays, the next of them shown.
+        // What else it asked stays, the next of them shown. When an out-of-turn permission/form
+        // on an autonomous turn is allowed/accepted, mark `autonomous_busy` before removing it so
+        // a stale adapter isn't retired right as the approved tool starts running.
         if let Some(h) = st.sessions.get_mut(key) {
             match &written {
-                Ok(()) => h.permissions.retain(|p| p.rpc != rpc),
+                Ok(()) => {
+                    if !h.running && continues {
+                        h.autonomous_busy = true;
+                    }
+                    h.permissions.retain(|p| p.rpc != rpc);
+                }
                 Err(_) => h.permissions.iter_mut().filter(|p| p.rpc == rpc).for_each(|p| p.answering = false),
             }
         }
     }
+    drop(ag);
     if let Some(b) = began.filter(|_| written.is_err()) {
         sync_turn(key, b);
     }
@@ -1873,10 +1923,29 @@ pub fn stream(key: &str) -> Option<Stream> {
 
 /// Lays what the process knows over a session read from its records.
 pub fn overlay(s: &mut Session, seen_at: i64) {
-    let st = state();
-    let Some(h) = st.sessions.get(&s.key) else { return };
-    let alive = h.loaded && alive(&st, &h.account);
-    apply_hosted_overlay(s, h, alive, seen_at);
+    let harness_busy = matches!(s.status, crate::model::Status::Working | crate::model::Status::Needs);
+    let retire_account = {
+        let mut st = state();
+        let Some(account) = st.sessions.get(&s.key).map(|h| h.account.clone()) else { return };
+        let is_alive = st.sessions.get(&s.key).is_some_and(|h| h.loaded) && alive(&st, &account);
+        let h = st.sessions.get_mut(&s.key).unwrap();
+        let mut became_idle = false;
+        if is_alive && !h.running && h.permissions.is_empty() {
+            if harness_busy {
+                h.autonomous_busy = true;
+            } else if h.autonomous_busy {
+                h.autonomous_busy = false;
+                became_idle = true;
+            }
+        } else if !is_alive {
+            h.autonomous_busy = false;
+        }
+        apply_hosted_overlay(s, h, is_alive, seen_at);
+        became_idle.then_some(account)
+    };
+    if let Some(account) = retire_account {
+        retire_if_stale(&account);
+    }
 }
 
 fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, seen_at: i64) {
@@ -4301,9 +4370,9 @@ done"#
         let mut cmd = Command::new(crate::procs::posix_tool("sh"));
         cmd.args(["-c", keeps, "sh"]).arg(dir.join("heard"));
         let next = connect(account, cmd, std::fs::File::create(dir.join("log2")).unwrap()).unwrap();
-        assert!(Arc::ptr_eq(&keep_agent(account, next.clone()).unwrap(), &next));
+        assert!(Arc::ptr_eq(&keep_agent(account, next.clone()).unwrap().0, &next));
         stopped(account, &gone.client);
-        assert!(running(account).is_some_and(|a| Arc::ptr_eq(&a, &next)));
+        assert!(running(account).is_some_and(|a| Arc::ptr_eq(&a.0, &next)));
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);

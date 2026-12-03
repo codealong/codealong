@@ -610,8 +610,9 @@ a newer build at the same place opens, the server becomes that build in place an
 across, with the turn it's taking, what it waits on you to allow, its queued messages and a model
 switch waiting for the turn to end (not on Windows). The server stopping any other way (`codealong
 server stop`, Restart server, a Codealong of another build or place replacing it) ends the turns it
-was taking, and so does an agent that couldn't be handed across (one whose adapter was updated since
-it started). Once the server is back it tells each such session to carry on, at once and without waiting on you: the
+was taking, and so does an agent that couldn't be handed across. An agent whose adapter package or
+capabilities updated since it started is kept while any of its sessions is mid-turn or waiting on
+you, then replaced once all of them are idle so no turn is cut off. Once the server is back it tells each such session to carry on, at once and without waiting on you: the
 message picks it up again in a new process of its agent, says it was cut off, and that a call the
 cut ended may read as one you rejected, which you didn't. A session that last did something more
 than an hour before is left for you, since Codealong was gone a while. Each cut is told once; a
@@ -1089,8 +1090,9 @@ says while one has the conversation open, and in the default one its tool permis
 review, Strict, Proceed in sandbox, Always proceed, which `--dangerously-skip-permissions` also
 gives); for a conversation nothing has open, the permissions its latest turn ran with. A session
 Codealong runs itself starts in the mode its account's settings give new sessions (Claude Code's
-`permissions.defaultMode` in the account's `settings.json`: without one it's Manual, even where
-Claude Code's terminal starts in Auto; Antigravity's `agentMode` in its command line's
+`permissions.defaultMode` in the account's `settings.json`: without one, a new hosted Claude Code
+session starts in Auto where Auto mode is offered and Manual otherwise, and a resumed session
+restores its previous permission mode; Antigravity's `agentMode` in its command line's
 `~/.gemini/antigravity-cli/settings.json`, which `agy acp` itself passes over, so Codealong
 switches each session to it as it starts and again whenever it's picked up; `agy` 1.5.16 deletes
 that setting as it starts a print run or `agy models`, Codealong's usage reads among them, and

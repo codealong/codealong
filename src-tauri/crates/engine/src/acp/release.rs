@@ -384,7 +384,7 @@ mod tests {
         // A folder each: `test_dir` empties its folder, under another test writing its log there.
         let log = std::fs::File::create(store::test_dir(&format!("acp-release-log-{account}")).join("log")).unwrap();
         let client = rpc::Client::spawn(cmd, rpc::Stderr::Log(log), rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
-        Arc::new(Agent { account: account.into(), who: None, packages: None, told: Some(crate::acp::client_capabilities()), client, caps: Mutex::new(caps) })
+        Arc::new(Agent { account: account.into(), who: None, packages: None, told: Some(crate::acp::client_capabilities()), client, caps: Mutex::new(caps), leases: std::sync::atomic::AtomicUsize::new(0) })
     }
 
     #[test]

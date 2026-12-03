@@ -3,8 +3,8 @@
 //! build, with npm `overrides` where an adapter's own dependency lags what the provider accepts.
 
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
-use std::time::Duration;
+use std::sync::{Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -30,9 +30,16 @@ pub const OVERRIDES: [(&str, &str); 1] = [("@openai/codex", "0.169.0")];
 /// it's stopped rather than left to hold `codealong install` for good on a bad one.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+/// How long `agent()` waits before retrying a failed inline `install_adapters()` attempt, so a
+/// transient network outage or npm timeout doesn't stall every subsequent turn for 5 minutes.
+const INSTALL_FAIL_BACKOFF: Duration = Duration::from_secs(10 * 60);
+
 /// Written while npm installs the adapters, and read while an account's process starts from
 /// them (`super::agent`) until it has answered, so neither happens in a folder npm is writing.
 pub(super) static INSTALLING: RwLock<()> = RwLock::new(());
+
+/// Timestamp of the last failed `install_adapters()` call, cleared once an install succeeds.
+static LAST_INSTALL_FAIL: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Where `codealong install` puts the adapter packages.
 pub fn install_dir() -> PathBuf {
@@ -68,6 +75,21 @@ pub(crate) fn package_program(bin: &str, h: Harness) -> std::result::Result<Stri
     installed_bin(bin).map(|p| sh_quote(&p.to_string_lossy())).ok_or_else(|| format!("Run `codealong install` to add the adapter that lets Codealong run {} sessions itself.", h.word()))
 }
 
+/// Whether the target managed packages are actually installed on disk, so retiring a
+/// `packages`-stale adapter will launch the new version rather than looping on the old one.
+pub(super) fn packages_ready() -> bool {
+    crate::os::in_tests() || packages_current(&install_dir())
+}
+
+/// Whether enough time has passed since the last failed install for `agent()` to attempt an
+/// inline upgrade before launching a managed adapter.
+pub(super) fn install_retry_due() -> bool {
+    LAST_INSTALL_FAIL.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|at| at.elapsed() >= INSTALL_FAIL_BACKOFF)
+}
+
+pub(super) fn note_install_result(ok: bool) {
+    *LAST_INSTALL_FAIL.lock().unwrap_or_else(|e| e.into_inner()) = (!ok).then(Instant::now);
+}
 /// Whether the adapter packages in `dir`, and the ones they run that Codealong overrides, are
 /// the versions Codealong expects.
 pub(super) fn packages_current(dir: &Path) -> bool {
@@ -130,27 +152,36 @@ pub fn refresh_adapters() {
 /// Installs the adapter packages with npm, or brings them to the versions Codealong expects.
 /// Says what it did.
 pub fn install_adapters() -> Result<String> {
-    let _installing = INSTALLING.write().unwrap_or_else(|e| e.into_inner());
-    let dir = install_dir();
-    // `codealong install` may be running npm here too, in its own process.
-    let _one = store::lock(&dir.join("install"))?;
-    let manifest_path = dir.join("package.json");
-    let was = store::text(&manifest_path)?;
-    let wanted = manifest(&manifest_path, was.as_deref())?;
-    if was.as_deref() != Some(wanted.as_str()) {
-        store::write(&manifest_path, wanted)?;
+    let result = {
+        let _installing = INSTALLING.write().unwrap_or_else(|e| e.into_inner());
+        let dir = install_dir();
+        // `codealong install` may be running npm here too, in its own process.
+        let _one = store::lock(&dir.join("install"))?;
+        let manifest_path = dir.join("package.json");
+        let was = store::text(&manifest_path)?;
+        let wanted = manifest(&manifest_path, was.as_deref())?;
+        if was.as_deref() != Some(wanted.as_str()) {
+            store::write(&manifest_path, wanted)?;
+        }
+        if packages_current(&dir) {
+            Ok(format!("ACP adapters: up to date in {}", crate::util::tilde(&dir)))
+        } else {
+            let specs: Vec<String> = PACKAGES.iter().map(|(n, v)| format!("{n}@{v}")).collect();
+            let mut args = vec!["install", "--no-fund", "--no-audit", "--save-exact"];
+            args.extend(specs.iter().map(String::as_str));
+            run_npm("npm", &args, &dir, INSTALL_TIMEOUT).and_then(|out| {
+                if !out.ok {
+                    bail!("npm couldn't install the adapters: {}", out.err.lines().last().unwrap_or(""));
+                }
+                Ok(format!("ACP adapters: {} in {}", specs.join(", "), crate::util::tilde(&dir)))
+            })
+        }
+    };
+    note_install_result(result.is_ok());
+    if result.is_ok() {
+        super::retire_all_stale();
     }
-    if packages_current(&dir) {
-        return Ok(format!("ACP adapters: up to date in {}", crate::util::tilde(&dir)));
-    }
-    let specs: Vec<String> = PACKAGES.iter().map(|(n, v)| format!("{n}@{v}")).collect();
-    let mut args = vec!["install", "--no-fund", "--no-audit", "--save-exact"];
-    args.extend(specs.iter().map(String::as_str));
-    let out = run_npm("npm", &args, &dir, INSTALL_TIMEOUT)?;
-    if !out.ok {
-        bail!("npm couldn't install the adapters: {}", out.err.lines().last().unwrap_or(""));
-    }
-    Ok(format!("ACP adapters: {} in {}", specs.join(", "), crate::util::tilde(&dir)))
+    result
 }
 
 /// The adapters' package.json with `OVERRIDES` in it: `text` with them, or a new one where
@@ -241,5 +272,15 @@ mod tests {
         assert!(packages_current(&dir));
         assert_eq!(installed_package_stamp(&dir), package_stamp());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_install_backs_off_inline_retries_until_success() {
+        note_install_result(true);
+        assert!(install_retry_due());
+        note_install_result(false);
+        assert!(!install_retry_due(), "a recent failure must back off inline install retries");
+        note_install_result(true);
+        assert!(install_retry_due());
     }
 }

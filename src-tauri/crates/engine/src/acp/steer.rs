@@ -192,7 +192,7 @@ fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: D
         }
         let ag = ag.unwrap();
         let use_pr = ag.can("steer_prompt_required");
-        (ag, h.id.clone(), h.turn.clone(), h.prompt_id, use_pr)
+        (ag.lease(), h.id.clone(), h.turn.clone(), h.prompt_id, use_pr)
     };
     let account = ag.account.clone();
     let wire = send_steer_guarded(&ag, key, &id, text, &orig_turn, orig_prompt_id, None, use_prompt_required, timeout, images, files);
@@ -268,7 +268,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
         h.queue_gen = h.queue_gen.wrapping_add(1);
         h.close_after_turn = false;
         h.steering = Some(SteerClaim { msg: msg.clone(), written: false });
-        (ag, h.id.clone(), msg, after_ids, h.turn.clone(), h.prompt_id)
+        (ag.lease(), h.id.clone(), msg, after_ids, h.turn.clone(), h.prompt_id)
     };
     let restore_non_delivered = |msg: HeldPrompt, after_ids: &[String], orig_turn: &Option<Claim>| {
         let sync = lock_turn_sync();
