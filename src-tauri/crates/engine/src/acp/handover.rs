@@ -275,6 +275,9 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                         }
                     }
                 }
+                let mut compat_queue = Vec::with_capacity(h.priority_next.len() + h.queue.len());
+                compat_queue.extend(h.priority_next.iter().cloned());
+                compat_queue.extend(h.queue.iter().cloned());
                 list.push(HandedSession {
                     key: key.clone(),
                     id: h.id.clone(),
@@ -287,8 +290,8 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     since: h.since,
                     note_seq: h.note_seq,
                     permissions: h.permissions.clone(),
-                    queue: h.queue.clone(),
-                    queued_items: h.queue.clone(),
+                    queue: compat_queue.clone(),
+                    queued_items: compat_queue,
                     priority_next: h.priority_next.clone(),
                     starting_prompt: h.starting_prompt.as_ref().map(|sp| sp.msg.clone()),
                     returned: {
@@ -609,6 +612,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 continue;
             }
         };
+        let session_keys: Vec<&str> = h.sessions.iter().map(|s| s.key.as_str()).collect();
+        super::steer::migrate_handed_caps(&mut h.caps, h.packages.as_deref(), h.who.as_ref().map(|(harness, _)| *harness), &session_keys);
         let ag = Arc::new(Agent { account: h.account.clone(), who: h.who, packages: h.packages, told: h.told, client, caps: Mutex::new(h.caps), leases: std::sync::atomic::AtomicUsize::new(0) });
         let mut to_resume = Vec::new();
         let mut to_flush = Vec::new();
@@ -620,6 +625,9 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             st.agents.insert(h.account.clone(), ag.clone());
             for s in h.sessions {
                 let mut handed_queue = if !s.queued_items.is_empty() { s.queued_items } else { s.queue };
+                if !s.priority_next.is_empty() {
+                    handed_queue.retain(|m| !s.priority_next.iter().any(|p| p.id == m.id));
+                }
                 queue::normalize(&mut handed_queue);
                 if s.running {
                     let waiting = !s.permissions.is_empty();
@@ -1903,6 +1911,9 @@ done
         let account = "test-acp-handover-steer";
         let key = format!("claude:{account}:s-steer");
         let ag = fake_adapter(account, &script);
+        // Simulate a previous build's cached caps (only `STEERS: true`, no `STEERS_PROMPT_REQUIRED`)
+        // on a managed Claude adapter to verify upgrade migration in `take_over`.
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} }, super::super::STEERS: true });
         let pid = ag.client.pid();
         let held = super::super::queue::make_as("Steered prompt".into(), Some(super::super::queue::QueueAuthor::User));
         state().sessions.insert(
@@ -1914,7 +1925,7 @@ done
                 loaded: true,
                 held: true,
                 running: false,
-                steering: Some(super::super::steer::SteerClaim { msg: held.clone(), written: false }),
+                steering: Some(super::super::steer::SteerClaim { msg: held.clone(), written: false, deferred_returned: Vec::new() }),
                 ..Default::default()
             },
         );
@@ -1922,8 +1933,9 @@ done
         assert!(has_control_in_flight(&state(), account, &ag));
 
         // Once moved to `priority_next` (e.g. after `promptRequired` on a settling turn),
-        // hand-over proceeds and transfers it intact ahead of normal queued items.
-        let prio = super::super::queue::make_as("Run me next alone".into(), Some(super::super::queue::QueueAuthor::Codealong));
+        // hand-over transfers it intact, keeps rollback compatibility in `queue`/`queued_items`,
+        // migrates `STEERS_PROMPT_REQUIRED`, and flushes `prio` first and alone before `User queued`.
+        let prio = super::super::queue::make_as(crate::send::by_codealong("Run me next alone"), Some(super::super::queue::QueueAuthor::Codealong));
         {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -1932,11 +1944,31 @@ done
             let _ = super::super::queue::enqueue(h, "User queued".into(), Some(super::super::queue::QueueAuthor::User));
         }
         assert!(!has_control_in_flight(&state(), account, &ag));
-        let handed = hand_over_matching(|a| a == account);
+        let mut handed = hand_over_matching(|a| a == account);
         assert_eq!(handed.len(), 1);
+        handed[0].packages = Some(super::super::package_stamp());
+        handed[0].who = Some((crate::model::Harness::Claude, dir.clone()));
         assert_eq!(handed[0].sessions[0].priority_next, vec![prio.clone()]);
         let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
         let bytes = serde_json::to_vec(&handed).unwrap();
+
+        // Rollback check: a previous build ignoring `priority_next` still reads it from both
+        // `queue` and `queued_items` ahead of the remaining queued items.
+        #[derive(Deserialize)]
+        struct PrevHanded {
+            sessions: Vec<PrevSession>,
+        }
+        #[derive(Deserialize)]
+        struct PrevSession {
+            queue: Vec<String>,
+            queued_items: Vec<HeldPrompt>,
+        }
+        let prev: Vec<PrevHanded> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(prev[0].sessions[0].queue.len(), 2);
+        assert!(prev[0].sessions[0].queue[0].contains("Run me next alone"));
+        assert_eq!(prev[0].sessions[0].queue[1], "User queued");
+        assert_eq!(prev[0].sessions[0].queued_items[0].id, prio.id);
+
         let mut restored: Vec<Handed> = serde_json::from_slice(&bytes).unwrap();
         restored[0].stdin_fd = stdin_fd;
         restored[0].stdout_fd = stdout_fd;
@@ -1944,6 +1976,9 @@ done
         drop(ag);
 
         assert_eq!(take_over(restored), 1);
+        assert!(state().agents[account].can("steer_prompt_required"), "upgrade take_over must migrate STEERS_PROMPT_REQUIRED for managed Claude");
+        // Verify receiving half flushed both prompts in exact order (`prio` first, then `User queued`)
+        // without duplicating `prio` from the rollback-compatible `queued_items`.
         assert!(wait_until(Duration::from_secs(10), || {
             let st = state();
             st.sessions.get(&key).is_some_and(|h| !h.running && h.priority_next.is_empty() && h.queue.is_empty())
@@ -1954,7 +1989,9 @@ done
             .lines()
             .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()?.pointer("/params/prompt/0/text").and_then(serde_json::Value::as_str).map(String::from))
             .collect();
-        assert_eq!(prompts, ["Run me next alone", "User queued"]);
+        assert_eq!(prompts.len(), 2, "{prompts:?}");
+        assert!(prompts[0].contains("Run me next alone"), "priority_next must run first: {prompts:?}");
+        assert_eq!(prompts[1], "User queued", "normal queue must run second: {prompts:?}");
 
         state().sessions.remove(&key);
         if let Some(ag) = state().agents.remove(account) {

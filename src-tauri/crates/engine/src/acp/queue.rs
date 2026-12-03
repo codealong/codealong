@@ -651,42 +651,51 @@ pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, aft
 
 /// Drains `h.starting_prompt` (if any unwritten prompt was claimed for a turn), `h.priority_next`,
 /// and `h.queue`, moving user-authored prompts into `h.returned` in exact FIFO order so windows
-/// put them back in the reply box instead of discarding them. Returns `(had_any, returned_any)`.
+/// put them back in the reply box instead of discarding them. While `h.steering` is in flight,
+/// later user prompts wait in `steering.deferred_returned` so Stop cannot expose them ahead of
+/// the steered prompt. Returns `(had_any, returned_any)`.
 pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
     if h.starting_prompt.is_some() || !h.priority_next.is_empty() || !h.queue.is_empty() {
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
     let mut had_any = false;
     let mut returned_any = false;
+    let mut drained = Vec::new();
     if let Some(mut starting) = h.starting_prompt.take() {
         had_any = true;
-        if is_user(&starting.msg) {
-            h.returned.push(starting.msg.into_wire());
-            returned_any = true;
-        }
+        drained.push(starting.msg);
         if !starting.deferred_returned.is_empty() {
             returned_any = true;
-            h.returned.append(&mut starting.deferred_returned);
+            if let Some(sc) = h.steering.as_mut() {
+                sc.deferred_returned.append(&mut starting.deferred_returned);
+            } else {
+                h.returned.append(&mut starting.deferred_returned);
+            }
         }
     }
-    let mut rest = std::mem::take(&mut h.priority_next);
-    rest.append(&mut h.queue);
-    let (q_had, q_ret) = return_from(&mut h.returned, rest);
+    drained.append(&mut h.priority_next);
+    drained.append(&mut h.queue);
+    let (q_had, q_ret) = if let Some(sc) = h.steering.as_mut() {
+        return_from(&mut sc.deferred_returned, drained)
+    } else {
+        return_from(&mut h.returned, drained)
+    };
     (had_any || q_had, returned_any || q_ret)
 }
 
 /// Drains `h.priority_next` and `h.queue`, leaving any `h.starting_prompt` whose `Claim::send()`
 /// already ran for `run_turn_loop` to resolve from the pipe write result. While a claim-owned
-/// `starting_prompt` is still unresolved, drained user prompts wait in
-/// `starting_prompt.deferred_returned` so windows cannot expose or acknowledge them ahead of the
-/// earlier in-flight prompt.
+/// `starting_prompt` or in-flight `steering` is still unresolved, drained user prompts wait in
+/// `deferred_returned` so windows cannot expose or acknowledge them ahead of the earlier prompt.
 pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
     let mut drained = std::mem::take(&mut h.priority_next);
     drained.append(&mut h.queue);
     if !drained.is_empty() {
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
-    if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.is_some()) {
+    if let Some(sc) = h.steering.as_mut() {
+        return_from(&mut sc.deferred_returned, drained)
+    } else if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.is_some()) {
         return_from(&mut sp.deferred_returned, drained)
     } else {
         return_from(&mut h.returned, drained)

@@ -90,8 +90,6 @@ const STEERS: &str = "_steering";
 /// `_meta.steering.idleBehavior = "promptRequired"` (preventing untracked detached turns if the
 /// active turn ends before steering arrives: `claude-agent-acp`, not `codex-acp` 1.13.1).
 const STEERS_PROMPT_REQUIRED: &str = "_steering_prompt_required";
-/// Managed Claude ACP adapter name in `initialize`'s `agentInfo.name`.
-const CLAUDE_AGENT_ACP_NAME: &str = "@agentclientprotocol/claude-agent-acp";
 
 /// How long a request other than a prompt may take: starting a session loads the agent's
 /// tools and MCP servers, which can take a while.
@@ -441,30 +439,9 @@ impl Agent {
 }
 
 /// Extracts `agentCapabilities` from an `initialize` answer and records synthetic flags carried
-/// with them across server hand-overs (`STEERS`, `STEER_PROMPT`).
+/// with them across server hand-overs (`STEERS`, `STEERS_PROMPT_REQUIRED`, `STEER_PROMPT`).
 fn init_caps(init: &Value) -> Value {
     let mut caps = init.get("agentCapabilities").cloned().unwrap_or(Value::Null);
-    let steers = init.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true);
-    let agent_name = init.pointer("/agentInfo/name").and_then(Value::as_str);
-    let steers_prompt_required = steers
-        && (agent_name == Some(CLAUDE_AGENT_ACP_NAME)
-            || init.pointer("/_meta/steering/promptRequired").and_then(Value::as_bool) == Some(true));
-    if !steers_prompt_required {
-        if let Some(c) = caps.as_object_mut() {
-            c.remove(STEERS_PROMPT_REQUIRED);
-        }
-    }
-    if steers {
-        if !caps.is_object() {
-            caps = json!({});
-        }
-        if let Some(c) = caps.as_object_mut() {
-            c.insert(STEERS.into(), Value::Bool(true));
-            if steers_prompt_required {
-                c.insert(STEERS_PROMPT_REQUIRED.into(), Value::Bool(true));
-            }
-        }
-    }
     steer::apply_init_caps(init, &mut caps);
     caps
 }
@@ -1229,13 +1206,22 @@ pub fn has_turn(key: &str) -> bool {
 /// Sends a prompt to a session Codealong runs. Says what happened, and when queued behind a
 /// running turn, the id `Session::queued` lists it under.
 pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> Result<crate::send::Sent> {
-    send_inner(a, key, text, fallback, None)
+    send_inner(a, key, text, fallback, None, None)
 }
 
 /// Sends a prompt to a session Codealong runs, recording its known `QueueAuthor` if it queues
 /// behind a running turn so user-edited copies of automated prompts keep user authorship.
 pub fn send_as(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>) -> Result<crate::send::Sent> {
-    send_inner(a, key, text, fallback, author)
+    send_inner(a, key, text, fallback, author, None)
+}
+
+/// Transfers an already-held prompt (`Hosted::steering`) into a new turn when `promptRequired`
+/// arrives for a now-idle session, keeping it in `Hosted::starting_prompt` so Stop or write
+/// failure before `session/prompt` hits the pipe recovers it automatically.
+fn send_held(a: &AccountCfg, key: &str, msg: HeldPrompt, fallback: Option<&Path>) -> Result<crate::send::Sent> {
+    let text = msg.text.clone();
+    let author = msg.author;
+    send_inner(a, key, &text, fallback, author, Some(msg))
 }
 
 /// Checks `handing_over` and live state under `state()` before starting an idle turn or
@@ -1245,6 +1231,7 @@ fn send_begin_under_lock(
     a: &AccountCfg,
     key: &str,
     handing_over: bool,
+    held: &mut Option<HeldPrompt>,
 ) -> Result<Option<(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), Claim)>> {
     if handing_over {
         bail!("Codealong is updating its server.");
@@ -1264,6 +1251,11 @@ fn send_begin_under_lock(
     }
     let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
     let turn = begin(h);
+    if let Some(msg) = held.take() {
+        let deferred_returned = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
+        h.starting_prompt = Some(queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false, deferred_returned });
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+    }
     let already_loaded = h.loaded && alive;
     if !already_loaded {
         h.loading += 1;
@@ -1271,7 +1263,7 @@ fn send_begin_under_lock(
     Ok(Some((h.id.clone(), h.cwd.clone(), already_loaded, was, turn)))
 }
 
-fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>) -> Result<crate::send::Sent> {
+fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<HeldPrompt>) -> Result<crate::send::Sent> {
     in_app()?;
     retire_if_stale(&a.name);
     // Whether a turn is running or this one begins is decided under one lock, before the session
@@ -1282,12 +1274,19 @@ fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, au
         let sync = lock_turn_sync();
         let begun = {
             let mut guard = state();
-            send_begin_under_lock(&mut guard, a, key, HANDING_OVER.load(Ordering::SeqCst))?
+            send_begin_under_lock(&mut guard, a, key, HANDING_OVER.load(Ordering::SeqCst), &mut held)?
         };
         if let Some(b) = begun {
+            note_queue_locked(&sync, key);
             break b;
         }
         if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author)? {
+            if held.is_some() {
+                if let Some(h) = state().sessions.get_mut(key) {
+                    steer::flush_steering_returned(h, None);
+                }
+                note_queue_locked(&sync, key);
+            }
             drop(sync);
             notify(Change::Board);
             return Ok(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) });
@@ -5797,7 +5796,7 @@ done
         {
             let mut st = State::default();
             st.sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
-            let err = send_begin_under_lock(&mut st, &a, &key, true).unwrap_err().to_string();
+            let err = send_begin_under_lock(&mut st, &a, &key, true, &mut None).unwrap_err().to_string();
             assert!(err.contains("updating its server"), "{err}");
             assert!(!st.sessions[&key].running);
             assert!(st.sessions[&key].turn.is_none());
