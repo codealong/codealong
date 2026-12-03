@@ -1,0 +1,33 @@
+// What the app's start waits on, for a loading screen to say (serverWait.ts): heard as it changes,
+// read once the listener is on (so a window that opened after it began still has it), and read
+// again every few seconds while it lasts, for the machine's load now. Null where the window isn't
+// waiting on the server's board.
+
+import { useEffect, useState } from 'react';
+import { onServerWait, serverWait } from '../api';
+import type { ServerWait } from '../types';
+
+/** How often a wait is read again, for the load it says. */
+const AGAIN_MS = 10_000;
+
+/** What the start waits on while `on` (the window has no board yet); null otherwise. */
+export function useServerWait(on: boolean): ServerWait | null {
+  const [wait, setWait] = useState<ServerWait | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    const take = (w: ServerWait | null) => {
+      if (live) setWait(w);
+    };
+    // A read that fails leaves what was heard: the screen says it's reading sessions meanwhile.
+    const read = () => void serverWait().then(take, () => {});
+    const stop = onServerWait(take, read);
+    const again = window.setInterval(read, AGAIN_MS);
+    return () => {
+      live = false;
+      stop();
+      window.clearInterval(again);
+    };
+  }, [on]);
+  return on ? wait : null;
+}

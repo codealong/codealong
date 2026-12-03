@@ -240,6 +240,7 @@ fn app_events(collector: &mut Collector<'_>) -> Vec<(&'static str, String)> {
         ("quick-start", "unknown".to_string()),
         ("reload", "null".to_string()),
         ("reveal", "unknown".to_string()),
+        ("server-wait", format!("{} | null", collector.collect::<crate::view::ServerWait>())),
         ("session-windows", "Array<string>".to_string()),
         ("settings", "null".to_string()),
         ("setup", "null".to_string()),

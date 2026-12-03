@@ -88,7 +88,7 @@ pub mod launch;
 pub mod ledger;
 mod limits;
 pub mod listen;
-mod load;
+pub mod load;
 pub mod mcp;
 mod meetings;
 pub mod model;

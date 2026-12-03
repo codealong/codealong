@@ -481,8 +481,9 @@ fn take_handover() {
 /// Asks a server of another build of this app, at this binary's path, to become this build in
 /// place (`Request::HandOver`), so the terminals it holds carry on. The server once it answers as
 /// this build; None when it had none to hand over (it quits then, as `Quit` has it), is gone, or
-/// didn't come back as this build in time (`hand_over_waits`).
-fn hand_over_from(s: &Status) -> Option<Status> {
+/// didn't come back as this build in time (`hand_over_waits`). `waits` is told once the server
+/// has taken the ask, for the app to say why it has no board yet.
+fn hand_over_from(s: &Status, waits: &mut dyn FnMut(Waiting)) -> Option<Status> {
     // Taken before the ask, since the server lists what it hands over only once asked.
     let asked_at = std::time::SystemTime::now();
     let reply = server::ask_within(&Request::HandOver, Duration::from_secs(3))?.ok()?;
@@ -490,6 +491,7 @@ fn hand_over_from(s: &Status) -> Option<Status> {
         return None;
     }
     eprintln!("Codealong's server (pid {}) becomes this build, handing its terminals over.", s.pid);
+    waits(Waiting::Switching { since: ms_of(asked_at) });
     // Its apps quit first, then each terminal is handed over once what it read and what it was
     // writing are in (terminals.rs `hand_over`): seconds at most on a busy Mac.
     let support = config::support_dir();
@@ -597,12 +599,14 @@ fn hand_over_waits(waited: Duration, exec: Exec) -> bool {
 /// once it answers, through `answer`, `since` saying how long it has waited. With the run lock
 /// held the server is in its exec; with it free, either the exec just ended and the new build is
 /// starting, or it failed and left its list, so the wait is only what a new build has to answer.
-fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<Status>, mut since: impl FnMut() -> Duration) -> Option<Status> {
+/// `waits` is told when it waits, from when the list was written.
+fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<Status>, mut since: impl FnMut() -> Duration, waits: &mut dyn FnMut(Waiting)) -> Option<Status> {
     let list = support.join("handover").join(HANDOVER_LIST);
     let written = std::fs::metadata(&list).and_then(|m| m.modified()).ok()?;
     let age = std::time::SystemTime::now().duration_since(written).unwrap_or_default();
     let mut exec = exec_found(age, run_lock(support).is_err())?;
     eprintln!("Codealong's server is becoming a new build, its list of what it hands over written {} s ago: waiting for it rather than starting another.", age.as_secs());
+    waits(Waiting::Switching { since: ms_of(written) });
     let mut looked = age;
     loop {
         if let Some(s) = answer() {
@@ -783,39 +787,61 @@ pub const GIVE_WAY: &str = "A Codealong opened after this one runs on that serve
 /// time for the folder of files, so a command and an app starting together start one between
 /// them, and two apps opening together decide here which of them stays.
 pub fn ensure(own: bool, since: Option<i64>) -> Result<Status, String> {
-    ensure_held(own, since).map(|(s, _)| s)
+    ensure_held(own, since, &mut |_| {}).map(|(s, _)| s)
+}
+
+/// What a start is waiting on, from when (ms), as it begins to: what an app's windows say while
+/// they have no board yet (view.rs `ServerWait`), where a switch of minutes would otherwise read
+/// as Codealong stuck reading its sessions (2026-12-03, 755 s).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waiting {
+    /// A server of this build starting: seconds.
+    Starting { since: i64 },
+    /// The server becoming this build in place, its agents and terminals carried over
+    /// (`hand_over_from`, `wait_out_exec`): seconds, and minutes at times nothing can cut short.
+    Switching { since: i64 },
+    /// A server of another build being stopped, ending what it runs, for this build's to start.
+    Replacing { since: i64 },
+}
+
+/// A time as ms since the epoch, as the board keeps times.
+fn ms_of(at: std::time::SystemTime) -> i64 {
+    at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 /// `ensure`, with the start lock still held, for an app to connect to the server under it: an
 /// older app's start, waiting on the lock, then finds the newer one connected and gives way, where
-/// in between the two it would have found none and replaced the newer one's server.
-pub fn ensure_held(own: bool, since: Option<i64>) -> Result<(Status, store::Lock), String> {
+/// in between the two it would have found none and replaced the newer one's server. `waits` is
+/// told what it waits on as each wait begins (`Waiting`); a server that answers at once is none.
+pub fn ensure_held(own: bool, since: Option<i64>, waits: &mut dyn FnMut(Waiting)) -> Result<(Status, store::Lock), String> {
     let one = store::lock(&config::support_dir().join("server")).map_err(words)?;
-    let found = ensure_under(own, since)?;
+    let found = ensure_under(own, since, waits)?;
     Ok((found, one))
 }
 
-fn ensure_under(own: bool, since: Option<i64>) -> Result<Status, String> {
-    let waiting_out_exec = || {
+fn ensure_under(own: bool, since: Option<i64>, waits: &mut dyn FnMut(Waiting)) -> Result<Status, String> {
+    let found = running().or_else(|| {
         let began = Instant::now();
-        wait_out_exec(&config::support_dir(), || running_within(Duration::from_secs(2)), move || began.elapsed())
-    };
-    match running().or_else(waiting_out_exec) {
+        wait_out_exec(&config::support_dir(), || running_within(Duration::from_secs(2)), move || began.elapsed(), waits)
+    });
+    match found {
         Some(s) if !is_server(&s) || !own || ours(&s) => return Ok(s),
         Some(s) if since.is_some_and(|me| s.views.iter().any(|v| v.since > me)) => return Err(GIVE_WAY.into()),
         Some(s) => {
             // One at this binary's path (the app updated where it is) becomes this build, so its
             // terminals carry on; else it's replaced, ending them.
             if s.hand_over && s.exe.as_deref().map(PathBuf::from) == this_binary() {
-                if let Some(now) = hand_over_from(&s) {
+                if let Some(now) = hand_over_from(&s, waits) {
                     return Ok(now);
                 }
             }
             eprintln!("Replacing Codealong's server (pid {}, engine {}, {}) with this build's.", s.pid, s.engine.as_deref().unwrap_or("?"), s.exe.as_deref().unwrap_or("?"));
+            waits(Waiting::Replacing { since: util::now_ms() });
             stop_it(&s, Request::Quit);
         }
         None => {}
     }
+    waits(Waiting::Starting { since: util::now_ms() });
     launch(own)?;
     let until = Instant::now() + START_WAIT;
     while Instant::now() < until {
@@ -1241,12 +1267,18 @@ mod tests {
             asked.set(asked.get() + 1);
             (asked.get() == 3).then(|| Status { pid: 7, ..Default::default() })
         };
-        assert!(wait_out_exec(&support, answer, || Duration::ZERO).is_none(), "no list");
+        let mut said = Vec::new();
+        assert!(wait_out_exec(&support, answer, || Duration::ZERO, &mut |w| said.push(w)).is_none(), "no list");
         assert_eq!(asked.get(), 0);
+        assert!(said.is_empty(), "nothing waited on, so nothing for the windows to say");
         std::fs::create_dir_all(support.join("handover")).unwrap();
-        std::fs::write(support.join("handover").join(HANDOVER_LIST), b"{}").unwrap();
-        assert_eq!(wait_out_exec(&support, answer, || Duration::ZERO).map(|s| s.pid), Some(7));
+        let list = support.join("handover").join(HANDOVER_LIST);
+        std::fs::write(&list, b"{}").unwrap();
+        assert_eq!(wait_out_exec(&support, answer, || Duration::ZERO, &mut |w| said.push(w)).map(|s| s.pid), Some(7));
         assert_eq!(asked.get(), 3, "asked until it answered");
+        // The windows say it's switching builds, since the list was written: the wait began then.
+        let written = ms_of(std::fs::metadata(&list).unwrap().modified().unwrap());
+        assert_eq!(said, vec![Waiting::Switching { since: written }]);
         drop(held);
     }
 
@@ -1268,7 +1300,7 @@ mod tests {
             None
         };
         let since = || Duration::from_secs(5) * looks.get();
-        assert!(wait_out_exec(&support, answer, since).is_none());
+        assert!(wait_out_exec(&support, answer, since, &mut |_| {}).is_none());
         let waited = since();
         assert!(waited >= START_WAIT && waited <= START_WAIT + LOCK_LOOKS + Duration::from_secs(10), "gave up {waited:?} in, past what a new build has to answer and well before UNASKED_EXEC_WAIT");
         assert!(support.join("handover").join(HANDOVER_LIST).exists(), "the list left as it was");
@@ -1293,7 +1325,7 @@ mod tests {
             }
             None
         };
-        assert!(wait_out_exec(&support, answer, since).is_none());
+        assert!(wait_out_exec(&support, answer, since, &mut |_| {}).is_none());
         let waited = since();
         let gone = Duration::from_secs(60);
         assert!(waited >= gone + START_WAIT && waited <= gone + START_WAIT + LOCK_LOOKS + Duration::from_secs(5), "gave up {waited:?} in");
@@ -1390,7 +1422,7 @@ mod tests {
             looks.set(looks.get() + 1);
             None
         };
-        assert!(wait_out_exec(&support, answer, since).is_none());
+        assert!(wait_out_exec(&support, answer, since, &mut |_| {}).is_none());
         let waited = since();
         assert!(waited >= UNASKED_EXEC_WAIT && waited <= UNASKED_EXEC_WAIT + step, "gave up {waited:?} in");
         drop(held);

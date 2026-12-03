@@ -68,6 +68,12 @@ impl Reading {
     }
 }
 
+/// This machine's load read now, with no reading before it to go by: what an app's loading screen
+/// says of a server slow to switch builds (view.rs `ServerWait`).
+pub fn now() -> Option<Load> {
+    load_of(&crate::os::system::system(), Was::default()).map(|(l, _)| l)
+}
+
 /// A reading put in a word, with the levels it leaves for the next (`was` the last one's); None
 /// when it measured nothing: no CPUs counted, or neither a load average (Windows keeps none) nor
 /// memory read, which would make a machine look calm for want of a measurement.

@@ -52,6 +52,9 @@ const STANDING: Partial<Record<CommandName, Answer>> = {
   side_windows: () => [],
   // terminals.ts asks whether the window has the keyboard as it loads: as the page has it.
   window_keys: () => document.hasFocus(),
+  // A board's loading screen asks what the app's start waits on as it shows (useServerWait.ts):
+  // nothing, as with a server that answered at once.
+  server_wait: () => null,
 };
 // Tauri's callbacks, by the id `transformCallback` gave each, and who listens to which event.
 const callbacks = new Map<number, (data: unknown) => void>();

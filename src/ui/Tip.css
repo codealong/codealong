@@ -50,6 +50,16 @@
   font: var(--type-body);
   color: var(--ink-3);
 }
+/* What a wait on Codealong's server is and how long it has gone on (serverWait.ts), where the tip
+   would be: the same measure as a tip, its seconds in figures of one width so the line holds still. */
+.ca-reading-detail {
+  max-width: 440px;
+  margin: var(--space-6) 0 0;
+  font: var(--type-body);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  text-wrap: balance;
+}
 /* Its parts go in a column: Tip, the words, Next tip under them. Tip sits between two hairlines,
    which set the tip apart from what's over it: what's being read, or the end's own words. */
 .ca-reading .ca-tip,
