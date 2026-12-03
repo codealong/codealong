@@ -7,6 +7,7 @@
 //! module holds them beside the live board and serves cursor-paginated, ranked, and explicit-key
 //! queries on demand.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hasher;
 
@@ -28,7 +29,17 @@ const CLOSENESS_DESCRIBED: f64 = 5.0;
 const CLOSENESS_SAID: f64 = 9.0;
 const SAID_BEST: f64 = 7.0;
 const ANOTHER_PROJECT: f64 = 3.0;
+const ANOTHER_MACHINE: f64 = 2.0;
 const HOUR_MS: f64 = 3_600_000.0;
+
+/// Ordering mode for non-ranked `ArchivedQuery` queries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum ArchivedSort {
+    LastActivity,
+    LastPromptAt,
+}
 
 /// One archived session paired with the lightweight metadata of its worktree (`sessions` empty).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,6 +110,32 @@ pub struct ArchivedQuery {
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
     pub rank_project: Option<String>,
+    /// Preferred machine (`"local"` or `<short>`) for Quick cross-device ranking (`ANOTHER_MACHINE`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub rank_device: Option<String>,
+    /// Optional ordering for non-ranked queries (default: `lastActivity` desc; Quick's empty
+    /// Send to picker requests `lastPromptAt` desc so top recipients match `sendTargets`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub sort_by: Option<ArchivedSort>,
+    /// Local exact-or-prefix session selector mirroring `cli/lookup.rs::named`: matches exact
+    /// `key`/`id` first, else all entries whose `key`/`id` starts with it or whose `short_id`
+    /// equals it, without paging the full archive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(optional))]
+    pub match_key: Option<String>,
+    /// Internal peer-RPC hint: peer lane IDs that map to the receiver's preferred `rank_project`,
+    /// so the peer applies `ANOTHER_PROJECT` before truncating ranked results to `limit`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(skip))]
+    pub preferred_lane_ids: Option<Vec<String>>,
+    /// Internal peer-RPC hint: per-lane displayed project names on the receiving Mac (when
+    /// `map_lane` remapped a peer lane's project), so search words match the receiver's project
+    /// name on the peer before truncation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-bindings", ts(skip))]
+    pub lane_projects: Option<HashMap<String, String>>,
     /// Reference timestamp (epoch ms) for Quick recency decay; defaults to current wall time.
     #[serde(default)]
     #[cfg_attr(feature = "ts-bindings", ts(optional))]
@@ -159,6 +196,8 @@ pub struct ArchivedIndex {
     /// Live zero-turn sessions kept off the board and out of archived entries, counted per lane id
     /// so worktree cleanup refuses to delete checkouts occupied by an unprompted terminal.
     unlisted_running: BTreeMap<String, usize>,
+    lane_counts: BTreeMap<String, usize>,
+    lane_last_activity: BTreeMap<String, i64>,
     hash: u64,
 }
 
@@ -233,11 +272,18 @@ impl ArchivedIndex {
     fn finish(lanes: BTreeMap<String, Lane>, mut entries: Vec<Entry>, counts: BTreeMap<String, usize>) -> Self {
         entries.sort_by(|a, b| b.session.last_activity.cmp(&a.session.last_activity).then_with(|| a.session.key.cmp(&b.session.key)));
         let mut by_key = HashMap::with_capacity(entries.len());
+        let mut lane_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut lane_last_activity: BTreeMap<String, i64> = BTreeMap::new();
         for (i, e) in entries.iter().enumerate() {
             by_key.insert(e.session.key.clone(), i);
+            *lane_counts.entry(e.lane_id.clone()).or_insert(0) += 1;
+            lane_last_activity
+                .entry(e.lane_id.clone())
+                .and_modify(|max_at| *max_at = (*max_at).max(e.session.last_activity))
+                .or_insert(e.session.last_activity);
         }
         let hash = compute_hash(&lanes, &entries);
-        Self { lanes, entries, by_key, counts, unlisted_running: BTreeMap::new(), hash }
+        Self { lanes, entries, by_key, counts, unlisted_running: BTreeMap::new(), lane_counts, lane_last_activity, hash }
     }
 
     /// Attaches per-lane counts of live zero-turn sessions kept off the board so worktree cleanup
@@ -270,6 +316,14 @@ impl ArchivedIndex {
         &self.counts
     }
 
+    pub fn lane_counts(&self) -> &BTreeMap<String, usize> {
+        &self.lane_counts
+    }
+
+    pub fn lane_last_activity(&self) -> &BTreeMap<String, i64> {
+        &self.lane_last_activity
+    }
+
     pub fn get(&self, key: &str) -> Option<(&Lane, &Session)> {
         let &idx = self.by_key.get(key)?;
         let e = &self.entries[idx];
@@ -300,14 +354,22 @@ impl ArchivedIndex {
             + self.unlisted_running_in(lane_id)
     }
 
-    fn materialize(&self, e: &Entry) -> Option<ArchivedEntry> {
-        Some(ArchivedEntry { lane: self.lanes.get(&e.lane_id)?.clone(), session: e.session.clone() })
+    fn materialize_for(&self, e: &Entry, cfg: Option<&crate::config::Config>, reader: Option<&crate::boundary::Reader>) -> Option<ArchivedEntry> {
+        let session = visible_session(&e.session, cfg, reader).into_owned();
+        Some(ArchivedEntry { lane: self.lanes.get(&e.lane_id)?.clone(), session })
     }
 
     /// Queries archived sessions with optional project, text/transcript search, Quick ranking,
     /// facet filters, active-PID filter, explicit key/origin-family hydration, lane ID restriction,
     /// and keyset cursor pagination.
     pub fn query(&self, q: &ArchivedQuery) -> ArchivedPage {
+        self.query_for_reader(q, None, None)
+    }
+
+    /// Like `query`, but applies boundary-group veiling for `reader` before text/transcript
+    /// matching and before materializing entries, so protected excerpts/prompts/replies neither
+    /// match search queries nor leave the host for an unauthorized caller or linked device.
+    pub fn query_for_reader(&self, q: &ArchivedQuery, cfg: Option<&crate::config::Config>, reader: Option<&crate::boundary::Reader>) -> ArchivedPage {
         let has_keys = q.keys.as_ref().is_some_and(|k| !k.is_empty());
         let has_origins = q.origin_keys.as_ref().is_some_and(|k| !k.is_empty());
         if has_keys || has_origins {
@@ -318,7 +380,7 @@ impl ArchivedIndex {
             for key in keys {
                 if seen.insert(key.as_str()) {
                     if let Some(&idx) = self.by_key.get(key) {
-                        if let Some(entry) = self.materialize(&self.entries[idx]) {
+                        if let Some(entry) = self.materialize_for(&self.entries[idx], cfg, reader) {
                             items.push(entry);
                         }
                     }
@@ -331,7 +393,7 @@ impl ArchivedIndex {
                         && s.helper.is_none()
                         && !s.headless;
                     if is_child && seen.insert(s.key.as_str()) {
-                        if let Some(entry) = self.materialize(e) {
+                        if let Some(entry) = self.materialize_for(e, cfg, reader) {
                             items.push(entry);
                         }
                     }
@@ -341,12 +403,28 @@ impl ArchivedIndex {
             return ArchivedPage { items, total, next_cursor: None };
         }
 
+        if let Some(needle) = q.match_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(e) = self.entries.iter().find(|e| e.session.key == needle || e.session.id == needle) {
+                let items: Vec<ArchivedEntry> = self.materialize_for(e, cfg, reader).into_iter().collect();
+                let total = items.len();
+                return ArchivedPage { items, total, next_cursor: None };
+            }
+            let items: Vec<ArchivedEntry> = self
+                .entries
+                .iter()
+                .filter(|e| e.session.id.starts_with(needle) || e.session.key.starts_with(needle) || e.session.short_id == needle)
+                .filter_map(|e| self.materialize_for(e, cfg, reader))
+                .collect();
+            let total = items.len();
+            return ArchivedPage { items, total, next_cursor: None };
+        }
+
         if q.active_pid == Some(true) {
             let items: Vec<ArchivedEntry> = self
                 .entries
                 .iter()
                 .filter(|e| e.session.live || e.session.pid.is_some())
-                .filter_map(|e| self.materialize(e))
+                .filter_map(|e| self.materialize_for(e, cfg, reader))
                 .collect();
             let total = items.len();
             return ArchivedPage { items, total, next_cursor: None };
@@ -359,17 +437,69 @@ impl ArchivedIndex {
         let lane_ids: HashSet<&str> = q.lane_ids.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
         let sendable_only = q.sendable == Some(true);
         let limit = q.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
+        let lane_projects = q.lane_projects.as_ref();
 
         // Quick search mode: search across ALL projects and rank by Quick match closeness +
         // project affinity + recency before truncating to `limit`.
         if let Some(rank_project) = q.rank_project.as_deref().map(str::trim) {
             if !tokens.is_empty() {
-                return self.query_ranked(rank_project, &tokens, &said, q.said_scores.as_ref(), &agents, &labels, &lane_ids, sendable_only, q.now, limit);
+                return self.query_ranked(
+                    rank_project,
+                    q.preferred_lane_ids.as_deref(),
+                    lane_projects,
+                    &tokens,
+                    &said,
+                    q.said_scores.as_ref(),
+                    &agents,
+                    &labels,
+                    &lane_ids,
+                    sendable_only,
+                    q.now,
+                    limit,
+                    cfg,
+                    reader,
+                );
             }
         }
 
         let project = q.project.as_deref().map(str::trim).filter(|p| !p.is_empty() && *p != ALL_PROJECTS);
         let after = q.cursor.as_deref().and_then(parse_cursor);
+        let sort_by_prompt = q.sort_by == Some(ArchivedSort::LastPromptAt);
+
+        if sort_by_prompt {
+            let mut matched: Vec<(usize, ArchivedEntry)> = Vec::new();
+            for (idx, e) in self.entries.iter().enumerate() {
+                if sendable_only && e.session.unattended() {
+                    continue;
+                }
+                if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
+                    continue;
+                }
+                let Some(lane) = self.lanes.get(&e.lane_id) else { continue };
+                if !matches_project(lane, project) {
+                    continue;
+                }
+                if !agents.is_empty() && !agents.contains(e.session.account.as_str()) {
+                    continue;
+                }
+                if !labels.is_empty() && !e.session.labels.iter().any(|l| labels.iter().any(|want| want == &l.name.to_lowercase())) {
+                    continue;
+                }
+                let veiled = is_veiled(&e.session, cfg, reader);
+                let visible = visible_session(&e.session, cfg, reader);
+                if !tokens.is_empty() && (veiled || !said.contains(e.session.key.as_str())) && !matches_tokens(lane, &visible, &tokens, true, lane_projects) {
+                    continue;
+                }
+                matched.push((idx, ArchivedEntry { lane: lane.clone(), session: visible.into_owned() }));
+            }
+            let total = matched.len();
+            if limit == 0 {
+                return ArchivedPage { items: Vec::new(), total, next_cursor: None };
+            }
+            matched.sort_by(|(_, a), (_, b)| b.session.last_prompt_at.cmp(&a.session.last_prompt_at).then_with(|| a.session.key.cmp(&b.session.key)));
+            let items = matched.into_iter().take(limit).map(|(_, entry)| entry).collect();
+            return ArchivedPage { items, total, next_cursor: None };
+        }
 
         let mut total = 0usize;
         let mut items = Vec::with_capacity(limit.min(self.entries.len()));
@@ -392,7 +522,9 @@ impl ArchivedIndex {
             if !labels.is_empty() && !e.session.labels.iter().any(|l| labels.iter().any(|want| want == &l.name.to_lowercase())) {
                 continue;
             }
-            if !tokens.is_empty() && !said.contains(e.session.key.as_str()) && !matches_tokens(lane, &e.session, &tokens) {
+            let veiled = is_veiled(&e.session, cfg, reader);
+            let visible = visible_session(&e.session, cfg, reader);
+            if !tokens.is_empty() && (veiled || !said.contains(e.session.key.as_str())) && !matches_tokens(lane, &visible, &tokens, true, lane_projects) {
                 continue;
             }
             total += 1;
@@ -405,7 +537,7 @@ impl ArchivedIndex {
                 }
             }
             if items.len() < limit {
-                items.push(ArchivedEntry { lane: lane.clone(), session: e.session.clone() });
+                items.push(ArchivedEntry { lane: lane.clone(), session: visible.into_owned() });
             } else {
                 has_more = true;
             }
@@ -424,6 +556,8 @@ impl ArchivedIndex {
     fn query_ranked(
         &self,
         rank_project: &str,
+        preferred_lane_ids: Option<&[String]>,
+        lane_projects: Option<&HashMap<String, String>>,
         tokens: &[String],
         said: &HashSet<&str>,
         said_scores: Option<&HashMap<String, u8>>,
@@ -433,10 +567,13 @@ impl ArchivedIndex {
         sendable_only: bool,
         now: Option<i64>,
         limit: usize,
+        cfg: Option<&crate::config::Config>,
+        reader: Option<&crate::boundary::Reader>,
     ) -> ArchivedPage {
         let now = now.unwrap_or_else(crate::util::now_ms);
         let asked = tokens.join(" ");
         let preferred = (!rank_project.is_empty() && rank_project != ALL_PROJECTS).then_some(rank_project);
+        let preferred_lanes: Option<HashSet<&str>> = preferred_lane_ids.map(|ids| ids.iter().map(String::as_str).collect());
         let mut scored: Vec<(f64, usize)> = Vec::new();
 
         for (idx, e) in self.entries.iter().enumerate() {
@@ -453,10 +590,19 @@ impl ArchivedIndex {
             if !labels.is_empty() && !e.session.labels.iter().any(|l| labels.iter().any(|want| want == &l.name.to_lowercase())) {
                 continue;
             }
-            let Some(closeness) = quick_closeness(lane, &e.session, tokens, &asked, said, said_scores) else {
+            let veiled = is_veiled(&e.session, cfg, reader);
+            let visible = visible_session(&e.session, cfg, reader);
+            let Some(closeness) = quick_closeness(lane, &visible, tokens, &asked, said, said_scores, lane_projects, veiled) else {
                 continue;
             };
-            let away = if preferred.is_none() || matches_project(lane, preferred) { 0.0 } else { ANOTHER_PROJECT };
+            let away = match &preferred_lanes {
+                Some(pref) => {
+                    if pref.contains(e.lane_id.as_str()) { 0.0 } else { ANOTHER_PROJECT }
+                }
+                None => {
+                    if preferred.is_none() || matches_project(lane, preferred) { 0.0 } else { ANOTHER_PROJECT }
+                }
+            };
             let age = (1.0 + (now - e.session.last_activity).max(0) as f64 / HOUR_MS).log2();
             // Archived sessions carry +1.0 age doubling in `quick.ts::searchCost`.
             let cost = away + closeness + 1.0 + age;
@@ -476,7 +622,7 @@ impl ArchivedIndex {
         let items = scored
             .into_iter()
             .take(limit)
-            .filter_map(|(_, idx)| self.materialize(&self.entries[idx]))
+            .filter_map(|(_, idx)| self.materialize_for(&self.entries[idx], cfg, reader))
             .collect();
         ArchivedPage { items, total, next_cursor: None }
     }
@@ -521,8 +667,25 @@ fn compute_hash(lanes: &BTreeMap<String, Lane>, entries: &[Entry]) -> u64 {
 }
 
 /// Project key used in `Board::archived_counts` and `DeviceView::archived_counts`.
+/// Disjoint per lane (chat lanes go exclusively under `CHATS`) so summing values for `"All projects"`
+/// never double-counts.
 pub fn count_key(lane: &Lane) -> &str {
     if lane.chats { CHATS } else { &lane.project }
+}
+
+/// Archived count for `project` from a disjoint `archived_counts` map, matching `matches_project`:
+/// - `""` or `"All projects"` sums every bucket once.
+/// - `"Elsewhere"` includes both `"Elsewhere"` and `CHATS` (chat lanes have `project == "Elsewhere"`).
+/// - Any other project (including `CHATS` or a real project named `"Chats"`) reads its own bucket.
+pub fn count_for_project(counts: &BTreeMap<String, usize>, project: &str) -> usize {
+    let p = project.trim();
+    if p.is_empty() || p == ALL_PROJECTS {
+        counts.values().copied().sum()
+    } else if p == crate::board::ELSEWHERE {
+        counts.get(crate::board::ELSEWHERE).copied().unwrap_or(0) + counts.get(CHATS).copied().unwrap_or(0)
+    } else {
+        counts.get(p).copied().unwrap_or(0)
+    }
 }
 
 /// Translates a multi-device `ArchivedQuery` into the local-only query for this machine's
@@ -530,6 +693,9 @@ pub fn count_key(lane: &Lane) -> &str {
 pub fn local_query(q: &ArchivedQuery) -> Option<ArchivedQuery> {
     if q.active_pid == Some(true) {
         return Some(q.clone());
+    }
+    if q.match_key.as_deref().is_some_and(|k| !k.trim().is_empty()) {
+        return Some(ArchivedQuery { match_key: q.match_key.clone(), ..Default::default() });
     }
     let has_keys = q.keys.as_ref().is_some_and(|k| !k.is_empty());
     let has_origins = q.origin_keys.as_ref().is_some_and(|k| !k.is_empty());
@@ -556,6 +722,9 @@ pub fn local_query(q: &ArchivedQuery) -> Option<ArchivedQuery> {
         said_keys,
         said_scores,
         devices: None,
+        rank_device: None,
+        preferred_lane_ids: None,
+        lane_projects: None,
         cursor: cursor_for_source(q.cursor.as_deref(), None),
         ..q.clone()
     })
@@ -632,6 +801,7 @@ pub fn merge_query_pages(q: &ArchivedQuery, sources: Vec<ArchivedPage>) -> Archi
             let asked = tokens.join(" ");
             let said: HashSet<&str> = q.said_keys.as_deref().unwrap_or(&[]).iter().map(String::as_str).collect();
             let preferred = (!rank_project.is_empty() && rank_project != ALL_PROJECTS).then_some(rank_project);
+            let preferred_device = q.rank_device.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let mut seen = HashSet::new();
             let mut scored: Vec<(f64, ArchivedEntry)> = Vec::new();
             for page in sources {
@@ -639,9 +809,15 @@ pub fn merge_query_pages(q: &ArchivedQuery, sources: Vec<ArchivedPage>) -> Archi
                     if !seen.insert(entry.session.key.clone()) {
                         continue;
                     }
-                    let closeness = quick_closeness(&entry.lane, &entry.session, &tokens, &asked, &said, q.said_scores.as_ref())
+                    let closeness = quick_closeness(&entry.lane, &entry.session, &tokens, &asked, &said, q.said_scores.as_ref(), None, false)
                         .unwrap_or(CLOSENESS_SAID);
-                    let away = if preferred.is_none() || matches_project(&entry.lane, preferred) { 0.0 } else { ANOTHER_PROJECT };
+                    let mut away = if preferred.is_none() || matches_project(&entry.lane, preferred) { 0.0 } else { ANOTHER_PROJECT };
+                    if let Some(want_dev) = preferred_device {
+                        let entry_dev = crate::peerfeed::split_remote(&entry.session.key).map(|(s, _)| s).unwrap_or("local");
+                        if entry_dev != want_dev {
+                            away += ANOTHER_MACHINE;
+                        }
+                    }
                     let age = (1.0 + (now - entry.session.last_activity).max(0) as f64 / HOUR_MS).log2();
                     scored.push((away + closeness + 1.0 + age, entry));
                 }
@@ -654,6 +830,22 @@ pub fn merge_query_pages(q: &ArchivedQuery, sources: Vec<ArchivedPage>) -> Archi
             let items = scored.into_iter().take(limit).map(|(_, e)| e).collect();
             return ArchivedPage { items, total, next_cursor: None };
         }
+    }
+
+    let sort_by_prompt = q.sort_by == Some(ArchivedSort::LastPromptAt);
+    if sort_by_prompt {
+        let mut seen = HashSet::new();
+        let mut all: Vec<ArchivedEntry> = Vec::new();
+        for page in sources {
+            for entry in page.items {
+                if seen.insert(entry.session.key.clone()) {
+                    all.push(entry);
+                }
+            }
+        }
+        all.sort_by(|a, b| b.session.last_prompt_at.cmp(&a.session.last_prompt_at).then_with(|| a.session.key.cmp(&b.session.key)));
+        all.truncate(limit);
+        return ArchivedPage { items: all, total, next_cursor: None };
     }
 
     let any_source_more = sources.iter().any(|p| p.next_cursor.is_some());
@@ -696,15 +888,31 @@ fn has_all_words(text_lower: &str, tokens: &[String]) -> bool {
     tokens.iter().all(|tok| crate::search::has_word(text_lower, tok, tokens.len()))
 }
 
-fn build_haystack(lane: &Lane, s: &Session) -> String {
+fn is_veiled(s: &Session, cfg: Option<&crate::config::Config>, reader: Option<&crate::boundary::Reader>) -> bool {
+    cfg.is_some_and(|c| !crate::boundary::may_read(c, reader, &s.account))
+}
+
+fn visible_session<'a>(s: &'a Session, cfg: Option<&crate::config::Config>, reader: Option<&crate::boundary::Reader>) -> Cow<'a, Session> {
+    if is_veiled(s, cfg, reader) {
+        let mut veiled = s.clone();
+        crate::boundary::veil(&mut veiled);
+        Cow::Owned(veiled)
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+fn build_haystack(lane: &Lane, s: &Session, include_excerpt: bool, lane_projects: Option<&HashMap<String, String>>) -> String {
     let mut parts: Vec<String> = Vec::with_capacity(12 + s.labels.len());
     parts.push(s.title.clone());
     if let Some(name) = &s.name {
         parts.push(name.clone());
     }
     parts.push(s.account.clone());
-    if let Some(excerpt) = &s.excerpt {
-        parts.push(excerpt.clone());
+    if include_excerpt {
+        if let Some(excerpt) = &s.excerpt {
+            parts.push(excerpt.clone());
+        }
     }
     if let Some(branch) = &s.branch {
         parts.push(branch.clone());
@@ -714,7 +922,7 @@ fn build_haystack(lane: &Lane, s: &Session) -> String {
     if let Some(branch) = &lane.branch {
         parts.push(branch.clone());
     }
-    parts.push(lane.project.clone());
+    parts.push(lane_projects.and_then(|m| m.get(&lane.id)).unwrap_or(&lane.project).clone());
     if let Some(pr) = &lane.pr {
         parts.push(format!("#{} {}", pr.number, pr.title));
     }
@@ -727,8 +935,8 @@ fn build_haystack(lane: &Lane, s: &Session) -> String {
     parts.join("\n").to_lowercase()
 }
 
-fn matches_tokens(lane: &Lane, s: &Session, tokens: &[String]) -> bool {
-    let hay = build_haystack(lane, s);
+fn matches_tokens(lane: &Lane, s: &Session, tokens: &[String], include_excerpt: bool, lane_projects: Option<&HashMap<String, String>>) -> bool {
+    let hay = build_haystack(lane, s, include_excerpt, lane_projects);
     has_all_words(&hay, tokens)
 }
 
@@ -736,6 +944,7 @@ fn normalized_words(text: &str) -> String {
     text.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>().join(" ")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn quick_closeness(
     lane: &Lane,
     s: &Session,
@@ -743,6 +952,8 @@ fn quick_closeness(
     asked: &str,
     said: &HashSet<&str>,
     said_scores: Option<&HashMap<String, u8>>,
+    lane_projects: Option<&HashMap<String, String>>,
+    veiled: bool,
 ) -> Option<f64> {
     let mut names = vec![s.title.as_str()];
     if let Some(name) = s.name.as_deref() {
@@ -753,10 +964,12 @@ fn quick_closeness(
         let exact = named.iter().any(|n| normalized_words(n) == asked);
         return Some(if exact { CLOSENESS_EXACT } else { CLOSENESS_NAMED });
     }
-    if matches_tokens(lane, s, tokens) {
+    // Quick's `findSessions` (`src/quick.ts`) omits `s.excerpt` from metadata matching, so omit
+    // it here too to avoid crowding out real Quick matches before truncation.
+    if matches_tokens(lane, s, tokens, false, lane_projects) {
         return Some(CLOSENESS_DESCRIBED);
     }
-    if said.contains(s.key.as_str()) || said_scores.is_some_and(|m| m.contains_key(&s.key)) {
+    if !veiled && (said.contains(s.key.as_str()) || said_scores.is_some_and(|m| m.contains_key(&s.key))) {
         let score = said_scores.and_then(|m| m.get(&s.key).copied()).unwrap_or(0) as f64;
         return Some(CLOSENESS_SAID + (SAID_BEST - score.min(SAID_BEST)) / 4.0);
     }
@@ -1117,5 +1330,130 @@ mod tests {
         });
         assert_eq!(ranked.total, 2);
         assert_eq!(ranked.items.len(), 2);
+    }
+
+    #[test]
+    fn count_for_project_and_lane_metadata_stay_consistent_without_double_counting() {
+        let mut chat_lane = lane("/p/chats", vec![archived_session("arch:chat1", "Chat one", "claude", 2_000)]);
+        chat_lane.project = crate::board::ELSEWHERE.into();
+        chat_lane.chats = true;
+
+        let mut else_lane = lane("/p/misc", vec![
+            archived_session("arch:misc1", "Misc old", "claude", 1_000),
+            archived_session("arch:misc2", "Misc new", "claude", 5_000),
+        ]);
+        else_lane.project = crate::board::ELSEWHERE.into();
+
+        let mut literal_chats = lane("/p/real-chats", vec![archived_session("arch:realchat", "Real chats repo", "claude", 3_000)]);
+        literal_chats.project = "Chats".into();
+
+        let mut b = Board { lanes: vec![chat_lane, else_lane, literal_chats], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        assert_eq!(idx.lane_counts().get("/p/misc"), Some(&2));
+        assert_eq!(idx.lane_last_activity().get("/p/misc"), Some(&5_000));
+        assert_eq!(count_for_project(&b.archived_counts, ALL_PROJECTS), 4);
+        assert_eq!(count_for_project(&b.archived_counts, crate::board::ELSEWHERE), 3);
+        assert_eq!(count_for_project(&b.archived_counts, CHATS), 1);
+        assert_eq!(count_for_project(&b.archived_counts, "Chats"), 1);
+        for p in [ALL_PROJECTS, crate::board::ELSEWHERE, CHATS, "Chats"] {
+            let total = idx.query(&ArchivedQuery { project: Some(p.into()), limit: Some(0), ..Default::default() }).total;
+            assert_eq!(count_for_project(&b.archived_counts, p), total, "badge vs query mismatch for {p}");
+        }
+    }
+
+    #[test]
+    fn quick_ranking_omits_excerpt_only_hits_and_honors_preferred_lanes_projects_and_device() {
+        let excerpt_only = Session {
+            excerpt: Some("xylophone secret phrase".into()),
+            ..archived_session("arch:excerpt", "Unrelated title", "claude", 9_000)
+        };
+        let said_hit = archived_session("arch:said", "Other work", "claude", 8_000);
+        let mut l1 = lane("/p/one", vec![excerpt_only, said_hit]);
+        l1.project = "WorkOnMini".into();
+
+        let mut l2 = lane("/p/two", vec![archived_session("arch:other", "Deploy checklist", "claude", 9_500)]);
+        l2.project = "SideProject".into();
+
+        let mut l3 = lane("/p/three", vec![archived_session("arch:pref", "Deploy checklist", "claude", 8_000)]);
+        l3.project = "WorkOnMini".into();
+
+        let mut b = Board { lanes: vec![l1, l2, l3], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        // Quick ranked search ignores excerpt-only hits so they cannot crowd out real transcript hits.
+        let ranked_excerpt = idx.query(&ArchivedQuery {
+            query: Some("xylophone".into()),
+            rank_project: Some(ALL_PROJECTS.into()),
+            said_keys: Some(vec!["arch:said".into()]),
+            said_scores: Some(HashMap::from([("arch:said".into(), 5)])),
+            now: Some(10_000),
+            limit: Some(1),
+            ..Default::default()
+        });
+        assert_eq!(ranked_excerpt.total, 1);
+        assert_eq!(ranked_excerpt.items[0].session.key, "arch:said");
+
+        // Sessions view (non-ranked) still matches excerpt.
+        let sessions_excerpt = idx.query(&ArchivedQuery { query: Some("xylophone".into()), limit: Some(10), ..Default::default() });
+        assert_eq!(sessions_excerpt.total, 1);
+        assert_eq!(sessions_excerpt.items[0].session.key, "arch:excerpt");
+
+        // Peer preferred_lane_ids lets an older preferred-project match beat a newer out-of-project match before limit=1 truncation.
+        let ranked_pref = idx.query(&ArchivedQuery {
+            query: Some("deploy".into()),
+            rank_project: Some(ALL_PROJECTS.into()),
+            preferred_lane_ids: Some(vec!["/p/three".into()]),
+            now: Some(10_000),
+            limit: Some(1),
+            ..Default::default()
+        });
+        assert_eq!(ranked_pref.items[0].session.key, "arch:pref");
+
+        // Peer lane_projects lets search words match the receiving Mac's displayed project name.
+        let remapped = idx.query(&ArchivedQuery {
+            query: Some("Acme deploy".into()),
+            lane_projects: Some(HashMap::from([("/p/three".into(), "Acme".into())])),
+            limit: Some(10),
+            ..Default::default()
+        });
+        assert_eq!(remapped.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["arch:pref"]);
+
+        // merge_query_pages applies ANOTHER_MACHINE for rank_device before truncating.
+        let local_entry = ArchivedEntry { lane: lane("/local/a", vec![]), session: archived_session("claude:a:local1", "Deploy fix", "claude", 8_000) };
+        let remote_entry = ArchivedEntry { lane: lane("@mini:/mini/a", vec![]), session: archived_session("@mini:claude:a:rem1", "Deploy fix", "claude", 9_900) };
+        let merged = merge_query_pages(
+            &ArchivedQuery {
+                query: Some("deploy".into()),
+                rank_project: Some(ALL_PROJECTS.into()),
+                rank_device: Some("local".into()),
+                now: Some(10_000),
+                limit: Some(1),
+                ..Default::default()
+            },
+            vec![
+                ArchivedPage { items: vec![local_entry], total: 1, next_cursor: None },
+                ArchivedPage { items: vec![remote_entry], total: 1, next_cursor: None },
+            ],
+        );
+        assert_eq!(merged.items[0].session.key, "claude:a:local1");
+    }
+
+    #[test]
+    fn sort_by_last_prompt_at_and_match_key_work_as_specified() {
+        let s1 = Session { id: "abc12345".into(), short_id: "abc12345".into(), last_prompt_at: 9_000, ..archived_session("claude:a:abc12345", "Prompted newest", "claude", 1_000) };
+        let s2 = Session { id: "abc99999".into(), short_id: "abc99999".into(), last_prompt_at: 2_000, ..archived_session("claude:a:abc99999", "Active newest", "claude", 9_500) };
+        let mut b = Board { lanes: vec![lane("/p/a", vec![s1, s2])], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        let by_prompt = idx.query(&ArchivedQuery { sort_by: Some(ArchivedSort::LastPromptAt), limit: Some(1), ..Default::default() });
+        assert_eq!(by_prompt.total, 2);
+        assert_eq!(by_prompt.items[0].session.key, "claude:a:abc12345");
+
+        let exact = idx.query(&ArchivedQuery { match_key: Some("abc12345".into()), ..Default::default() });
+        assert_eq!(exact.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["claude:a:abc12345"]);
+
+        let prefix = idx.query(&ArchivedQuery { match_key: Some("abc".into()), ..Default::default() });
+        assert_eq!(prefix.items.len(), 2);
     }
 }

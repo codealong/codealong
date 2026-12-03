@@ -711,6 +711,9 @@ pub fn command_may_ask(name: &str, params: &Value) -> Result<(), String> {
     if name == api::START {
         return Err("Use `codealong start --device`, which has the device pick where it starts and on what, as `codealong start` there would.".into());
     }
+    if name == api::ARCHIVED_SESSIONS {
+        return Err("Use `codealong sessions --archived` to query archived sessions across devices.".into());
+    }
     let Some(req) = find(name) else { return Ok(()) };
     let from = From::Command(None);
     asked(&from, name, params)?;
@@ -737,12 +740,35 @@ pub(crate) const READS_TEXT: [&str; 9] = [api::SESSION_PAGE, api::SESSION_NEWER,
 /// session ran it, or by another of your Macs, where an agent may have asked and this Mac's
 /// boundaries mean nothing. The windows here and your phone are the person's own. (Moving a
 /// conversation to another account is the windows' alone, `move_in_windows`.)
+/// Derives the boundary-group reader for `from` against a consistent `(board, archived)` snapshot.
+/// Returns `None` for the user's own UI/phone or an unidentified CLI command (`Here`, `Phone`,
+/// `Command(None)`), `Some(outsider)` for another Mac (`Device`), and `Some(Reader)` for an
+/// identified agent session (`Command(Some(caller))`).
+pub(super) fn boundary_reader_for(
+    cfg: &crate::config::Config,
+    board: &crate::model::Board,
+    archived: &crate::archived::ArchivedIndex,
+    from: &From,
+) -> Option<crate::boundary::Reader> {
+    match from {
+        From::Device => Some(crate::boundary::Reader { account: String::new(), qualifies: false }),
+        From::Command(Some(caller)) => {
+            let account = board
+                .session(caller)
+                .or_else(|| archived.get(caller))
+                .map(|(_, s)| s.account.clone())
+                .or_else(|| crate::boundary::account_of_key(caller).map(String::from))?;
+            let qualifies = cfg.accounts.iter().find(|x| x.name == account).is_some_and(|x| crate::signin::current(x, now_ms(), crate::signin::Ask::IfStale).qualifies());
+            Some(crate::boundary::Reader { account, qualifies })
+        }
+        _ => None,
+    }
+}
+
 fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(), String> {
-    let caller = match from {
-        From::Command(Some(caller)) => Some(caller.as_str()),
-        From::Device => None,
-        _ => return Ok(()),
-    };
+    if !matches!(from, From::Command(Some(_)) | From::Device) {
+        return Ok(());
+    }
     if !READS_TEXT.contains(&name) {
         return Ok(());
     }
@@ -750,23 +776,11 @@ fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(
     // Look up both target and caller against one consistent `(board, archived)` snapshot so an
     // archived session keeps its account-group restriction for transcript and side-conversation reads.
     let (board, archived) = engine.snapshot();
-    let account_of = |k: &str| {
-        board
-            .session(k)
-            .or_else(|| archived.get(k))
-            .map(|(_, s)| (s.account.clone(), s.title.clone()))
+    let Some((account, title)) = board.session(key).or_else(|| archived.get(key)).map(|(_, s)| (s.account.clone(), s.title.clone())) else {
+        return Ok(());
     };
-    let Some((account, title)) = account_of(key) else { return Ok(()) };
     let Some(group) = crate::boundary::group_of(&cfg, &account) else { return Ok(()) };
-    // Another Mac reads as a session outside every boundary; a session the board doesn't list
-    // yet goes by the account its key names.
-    let reader = match caller {
-        None => Some(crate::boundary::Reader { account: String::new(), qualifies: false }),
-        Some(caller) => account_of(caller).map(|(a, _)| a).or_else(|| crate::boundary::account_of_key(caller).map(String::from)).map(|a| {
-            let qualifies = cfg.accounts.iter().find(|x| x.name == a).is_some_and(|x| crate::signin::current(x, now_ms(), crate::signin::Ask::IfStale).qualifies());
-            crate::boundary::Reader { account: a, qualifies }
-        }),
-    };
+    let reader = boundary_reader_for(&cfg, &board, &archived, from);
     if crate::boundary::may_read(&cfg, reader.as_ref(), &account) {
         return Ok(());
     }
@@ -1567,6 +1581,9 @@ mod tests {
         let target = crate::model::Session {
             account: "work".into(),
             title: "Secret roadmap".into(),
+            excerpt: Some("Confidential Q4 merger plan".into()),
+            first_prompt: Some("Draft merger memo".into()),
+            reply_tail: Some("Here is the merger memo".into()),
             archived: true,
             ..crate::fixtures::session("claude:work:secret-1")
         };
@@ -1585,6 +1602,33 @@ mod tests {
         assert!(page_err.contains("boundary group Work"), "{page_err}");
         let newer_err = local(&engine, &from_outsider, api::SESSION_NEWER, "claude:work:secret-1", json!({ "after": 0 })).unwrap_err();
         assert!(newer_err.contains("boundary group Work"), "{newer_err}");
+
+        // `api::ARCHIVED_SESSIONS` must veil protected sessions for both outsider commands and
+        // linked devices (`answer(..., watching=false)`), preventing excerpt/transcript search
+        // oracle leaks while preserving titles and leaving `From::Here` unrestricted.
+        assert!(command_may_ask(api::ARCHIVED_SESSIONS, &json!({})).is_err());
+
+        for res in [
+            local(&engine, &from_outsider, api::ARCHIVED_SESSIONS, "", json!({ "query": "merger" })).unwrap(),
+            answer(&engine, api::ARCHIVED_SESSIONS, json!({ "query": "merger" }), false).unwrap(),
+            answer(&engine, api::ARCHIVED_SESSIONS, json!({ "query": "merger", "saidKeys": ["claude:work:secret-1"] }), false).unwrap(),
+        ] {
+            let p: crate::archived::ArchivedPage = serde_json::from_value(res).unwrap();
+            assert_eq!(p.total, 0, "protected excerpt/transcript must not match unauthorized query: {p:?}");
+        }
+
+        let veiled_page: crate::archived::ArchivedPage =
+            serde_json::from_value(answer(&engine, api::ARCHIVED_SESSIONS, json!({ "keys": ["claude:work:secret-1"] }), false).unwrap()).unwrap();
+        assert_eq!(veiled_page.items.len(), 1);
+        assert_eq!(veiled_page.items[0].session.title, "Secret roadmap");
+        assert!(veiled_page.items[0].session.excerpt.is_none());
+        assert!(veiled_page.items[0].session.first_prompt.is_none());
+        assert!(veiled_page.items[0].session.reply_tail.is_none());
+
+        let here_page: crate::archived::ArchivedPage =
+            serde_json::from_value(local(&engine, &From::Here, api::ARCHIVED_SESSIONS, "", json!({ "query": "merger" })).unwrap()).unwrap();
+        assert_eq!(here_page.items.len(), 1);
+        assert_eq!(here_page.items[0].session.excerpt.as_deref(), Some("Confidential Q4 merger plan"));
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }

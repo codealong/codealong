@@ -256,7 +256,9 @@ pub(super) fn search(_: &Handle, c: &Call) -> Result<Value, String> {
 pub(super) fn archived_sessions(engine: &Handle, c: &Call) -> Result<Value, String> {
     let query: crate::archived::ArchivedQuery = c.read()?;
     let (board, archived) = engine.snapshot();
-    let mut page = archived.query(&query);
+    let cfg = crate::config::current().ok();
+    let reader = cfg.as_ref().and_then(|cfg| super::boundary_reader_for(cfg, &board, &archived, c.from));
+    let mut page = archived.query_for_reader(&query, cfg.as_deref().filter(|_| reader.is_some()), reader.as_ref());
     page.items = page.items.into_iter().map(|e| crate::peerfeed::shareable_entry(&e, &board.pinned)).collect();
     to_value(page)
 }

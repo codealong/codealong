@@ -454,6 +454,21 @@ devices?: Array<string>,
  */
 rankProject?: string, 
 /**
+ * Preferred machine (`"local"` or `<short>`) for Quick cross-device ranking (`ANOTHER_MACHINE`).
+ */
+rankDevice?: string, 
+/**
+ * Optional ordering for non-ranked queries (default: `lastActivity` desc; Quick's empty
+ * Send to picker requests `lastPromptAt` desc so top recipients match `sendTargets`).
+ */
+sortBy?: ArchivedSort, 
+/**
+ * Local exact-or-prefix session selector mirroring `cli/lookup.rs::named`: matches exact
+ * `key`/`id` first, else all entries whose `key`/`id` starts with it or whose `short_id`
+ * equals it, without paging the full archive.
+ */
+matchKey?: string, 
+/**
  * Reference timestamp (epoch ms) for Quick recency decay; defaults to current wall time.
  */
 now?: number, 
@@ -477,6 +492,8 @@ cursor?: string,
  * Maximum number of entries to return (default 50, capped at 200; 0 returns only `total`).
  */
 limit?: number, };
+
+export type ArchivedSort = "lastActivity" | "lastPromptAt";
 
 export type Artifact = { url: string, 
 /**
@@ -1615,7 +1632,12 @@ archivedCounts?: { [key in string]: number },
  * Whether this device keeps archived sessions off live `lanes` and serves them via
  * `api::ARCHIVED_SESSIONS`.
  */
-archivedOnDemand?: boolean, };
+archivedOnDemand?: boolean, 
+/**
+ * Monotonic revision of this device's archived index (`proto::ARCHIVED`), bumped on archive
+ * metadata edits (rename/relabel) even when counts stay unchanged.
+ */
+archivedRev?: number, };
 
 export type DevicesCfg = { enabled: boolean, 
 /**

@@ -162,11 +162,11 @@ calls! {
     /// schedules, open detail), Quick cross-project ranking, and keyset pagination across this
     /// machine and linked devices.
     fn archived_sessions(c, query: archived::ArchivedQuery) -> Result<archived::ArchivedPage, String> {
-        if query.active_pid == Some(true) {
+        if query.active_pid == Some(true) || query.match_key.as_deref().is_some_and(|k| !k.trim().is_empty()) {
             return Ok(c.engine.archived().query(&query));
         }
         let local = archived::local_query(&query).map(|lq| c.engine.archived().query(&lq));
-        let remote = c.peers.archived_sessions(&query);
+        let remote = c.peers.archived_sessions(&query)?;
         if remote.is_empty() {
             return Ok(local.unwrap_or_default());
         }
