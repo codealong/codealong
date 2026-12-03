@@ -51,6 +51,16 @@
       return wait(200).then(function () {
         var items = Array.prototype.map.call(document.querySelectorAll('.ca-sessinsp .ca-openin .ca-menu [role="menuitem"]'), function (el) { return el.textContent; });
         check('its panel offers it too', items.some(function (t) { return t.indexOf(target.label) >= 0; }), items.join(' | '));
+        var tabChips = Array.prototype.slice.call(document.querySelectorAll('.ca-sessinsp-links .ca-tabchip'));
+        if (s.browserTabs && s.browserTabs.length > 0) {
+          check('its header lists its linked browser tabs as chips', tabChips.length === Math.min(3, s.browserTabs.length), String(tabChips.length));
+          if (tabChips.length > 0) {
+            tabChips[0].click();
+            return wait(100).then(function () {
+              check('clicking a browser tab chip opens its indexed tab target', opens().pop() === 's|' + s.key + '|tab|0', opens().join());
+            });
+          }
+        }
       });
     })
     .then(done)

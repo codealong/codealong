@@ -196,3 +196,48 @@ describe('the session header’s cut-off banner', () => {
     el.remove();
   });
 });
+
+describe('the session header’s browser tab chips', () => {
+  it('renders open and closed browser tab chips, expands overflow, and opens the clicked tab target', () => {
+    const el = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(el);
+    const lane = fx.lane({ id: '/r/app', project: 'Northwind' });
+    const tabs = [
+      { browser: 'chrome' as const, tabId: '412', windowId: null, url: 'http://localhost:5173/welcome', title: 'Welcome to Northwind', profile: 'Work', profileDir: 'Profile 1', open: true, at: fx.NOW - 60_000 },
+      { browser: 'chrome' as const, tabId: '413', windowId: null, url: 'https://admin.northwind.test/users', title: 'Users', profile: 'Work', profileDir: 'Profile 1', open: true, at: fx.NOW - 120_000 },
+      { browser: 'chrome' as const, tabId: '414', windowId: null, url: 'https://docs.northwind.test/api', title: '', profile: 'Work', profileDir: 'Profile 1', open: true, at: fx.NOW - 180_000 },
+      { browser: 'chrome' as const, tabId: null, windowId: null, url: 'https://status.northwind.test', title: 'Status', profile: 'Work', profileDir: 'Profile 1', open: false, at: fx.NOW - 240_000 },
+    ];
+    const session = fx.session({ key: 'claude:claude:tab-sess', browserTabs: tabs });
+    const opened: string[] = [];
+
+    act(() =>
+      root.render(
+        <SessionHeader lane={lane} session={session} apps={fx.board().apps} now={fx.NOW} onOpen={(id) => opened.push(id)} />,
+      ),
+    );
+
+    const chips = () => [...el.querySelectorAll<HTMLButtonElement>('.ca-sessinsp-links .ca-tabchip')];
+    expect(chips().length).toBe(3);
+    expect(chips().map((c) => c.querySelector('.ca-tabchip-title')?.textContent)).toEqual(['Welcome to Northwind', 'Users', 'docs.northwind.test/api']);
+    expect(chips()[0].classList.contains('is-open')).toBe(true);
+    expect(chips()[0].querySelector('.ca-tabchip-profile')?.textContent).toBe('Work');
+    expect(chips()[0].title).toContain('Click to show this tab in Chrome (Work).');
+
+    act(() => chips()[1].click());
+    expect(opened).toEqual(['s|claude:claude:tab-sess|tab|1']);
+
+    const more = el.querySelector<HTMLButtonElement>('.ca-sessinsp-links .ca-sessinsp-more')!;
+    expect(more.textContent).toBe('+1');
+    act(() => more.click());
+
+    expect(chips().length).toBe(4);
+    expect(chips()[3].classList.contains('is-closed')).toBe(true);
+    expect(chips()[3].title).toContain('Click to reopen it in Chrome (Work).');
+    act(() => chips()[3].click());
+    expect(opened).toEqual(['s|claude:claude:tab-sess|tab|1', 's|claude:claude:tab-sess|tab|3']);
+
+    act(() => root.unmount());
+    el.remove();
+  });
+});

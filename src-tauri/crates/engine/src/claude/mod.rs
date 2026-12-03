@@ -1205,6 +1205,20 @@ impl crate::harness::Adapter for ClaudeCode {
                 eprintln!("Couldn't trust {} for {}: {e:#}", crate::util::tilde(&f), account.name);
             }
         }
+        if let Err(e) = self.sync_chrome_profile(account) {
+            eprintln!("Couldn't pair Chrome profile for {}: {e:#}", account.name);
+        }
+    }
+
+    fn sync_chrome_profile(&self, account: &AccountCfg) -> anyhow::Result<bool> {
+        let Some(wanted) = account.chrome_profile.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(false);
+        };
+        let Ok(profile) = crate::chrome::resolve(wanted) else { return Ok(false) };
+        if profile.browser != crate::chrome::Browser::Chrome {
+            return Ok(false);
+        }
+        sync_chrome_profile_in(&account.home_path(), &profile, &crate::chrome::data_dir())
     }
 
     /// Claude Code takes `session_id` as its own (`--session-id`), so the board knows the
@@ -1324,6 +1338,16 @@ impl crate::harness::Adapter for ClaudeCode {
     }
 }
 
+
+/// Pairs `account_home`'s Claude Code state file with `profile`'s Claude in Chrome extension
+/// `bridgeDeviceId`, read from `chrome_data_dir/<profile.dir>/Local Extension Settings/`.
+fn sync_chrome_profile_in(account_home: &Path, profile: &crate::chrome::Profile, chrome_data_dir: &Path) -> anyhow::Result<bool> {
+    let Some(dev) = crate::chrometabs::profile_bridge_device_in(chrome_data_dir, &profile.dir) else {
+        return Ok(false);
+    };
+    let name = dev.display_name.as_deref().unwrap_or(&profile.name);
+    trust::pair_chrome_device(account_home, &dev.device_id, name)
+}
 
 /// The email the account in `home` last signed in with, as its state file keeps it.
 fn signed_in_as(home: &Path) -> Option<String> {
@@ -2245,5 +2269,27 @@ done
         assert!(dests[0].file_name().unwrap().to_string_lossy().starts_with(&new_id));
 
         let _ = crate::acp::release(&new_key, Harness::Claude);
+    }
+
+    #[test]
+    fn sync_chrome_profile_writes_profiles_bridge_device_id_into_claude_state() {
+        let dir = crate::fixtures::scratch("claude-chrome-sync");
+        let acct_home = dir.join("claude-work");
+        let chrome_root = dir.join("Chrome");
+        let ext_dir = chrome_root.join("Profile 12").join("Local Extension Settings").join("fcoeoabgfenejglbffodgkkbkcdhcgfn");
+        std::fs::create_dir_all(&acct_home).unwrap();
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        std::fs::write(acct_home.join(".claude.json"), "{\n  \"numStartups\": 2\n}\n").unwrap();
+        std::fs::write(ext_dir.join("000010.log"), b"bridgeDeviceId:\"f6e8a9f0-9db8-4c38-a9f7-3a5c73433240\"").unwrap();
+
+        let profile = crate::chrome::Profile { id: "Work".into(), name: "Work".into(), dir: "Profile 12".into(), email: None, browser: crate::chrome::Browser::Chrome };
+        assert!(sync_chrome_profile_in(&acct_home, &profile, &chrome_root).unwrap());
+        // Second call is an idempotent no-op.
+        assert!(!sync_chrome_profile_in(&acct_home, &profile, &chrome_root).unwrap());
+
+        let state: Value = serde_json::from_str(&std::fs::read_to_string(acct_home.join(".claude.json")).unwrap()).unwrap();
+        assert_eq!(state.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some("f6e8a9f0-9db8-4c38-a9f7-3a5c73433240"));
+        assert_eq!(state.pointer("/chromeExtension/pairedDeviceName").and_then(Value::as_str), Some("Work"));
+        assert_eq!(state.get("numStartups").and_then(Value::as_u64), Some(2));
     }
 }

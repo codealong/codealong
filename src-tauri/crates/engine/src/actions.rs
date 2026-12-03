@@ -1813,6 +1813,7 @@ mod tests {
         };
         s.running = Some(crate::model::RunningIn { terminal: "Ghostty".into(), command: "secret-cmd".into(), yours: false });
         s.chrome = Some(crate::model::ChromeTabs { tabs: vec![1], url: "https://secret.example/?k=1".into(), title: "Secret tab".into(), profile: None, profile_dir: None, at: 10 });
+        s.browser_tabs.push(crate::model::BrowserTab { browser: crate::model::TabBrowser::Chrome, tab_id: Some("1".into()), window_id: None, url: "https://secret.example/?k=1".into(), title: "Secret tab".into(), profile: None, profile_dir: None, open: true, at: 10 });
         s.artifacts.push(crate::model::Artifact { url: "https://secret.example/doc".into(), title: "Doc".into(), note: Some("Note".into()), at: 11 });
         let engine = Handle::for_tests_extracted(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], ..Default::default() });
 
@@ -1825,6 +1826,7 @@ mod tests {
         assert_eq!(arch_page.items.len(), 1);
         let veiled = &arch_page.items[0].session;
         assert!(veiled.chrome.is_none());
+        assert!(veiled.browser_tabs.is_empty());
         assert!(veiled.artifacts.is_empty());
         assert_eq!(veiled.running.as_ref().map(|r| r.command.as_str()), Some(""));
 

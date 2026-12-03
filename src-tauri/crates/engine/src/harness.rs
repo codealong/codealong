@@ -1067,6 +1067,13 @@ pub trait Adapter: Sync {
     /// otherwise stop to ask about it: the folder it runs in, a chat's own folder for a chat.
     fn before_start(&self, _account: &AccountCfg, _folder: &Path) {}
 
+    /// Applies an account's configured `chrome_profile` to the harness's own state where the
+    /// harness drives a Chrome browser (e.g. Claude Code's `chromeExtension.pairedDeviceId` for
+    /// Claude in Chrome). Returns `true` when the harness state was updated.
+    fn sync_chrome_profile(&self, _account: &AccountCfg) -> Result<bool> {
+        Ok(false)
+    }
+
     /// What a new terminal types to start a session (`Place::Terminal`).
     fn start_in_terminal(&self, account: &AccountCfg, _ask: &StartAsk) -> Typed {
         Typed { input: format!("{}\n", account.command()), env: Vec::new(), key: None }
@@ -1799,6 +1806,21 @@ pub fn named(name: &str) -> Option<&'static dyn Adapter> {
 /// The adapter for an account's harness (`named`).
 pub fn of(account: &AccountCfg) -> Option<&'static dyn Adapter> {
     named(&account.harness)
+}
+
+/// Syncs every account's configured `chrome_profile` to its harness state (e.g. Claude Code's
+/// paired Claude in Chrome browser), logging any failure without aborting.
+pub fn sync_chrome_profiles(accounts: &[AccountCfg]) {
+    for a in accounts {
+        if a.chrome_profile.as_deref().map(str::trim).is_none_or(str::is_empty) {
+            continue;
+        }
+        if let Some(ad) = of(a) {
+            if let Err(e) = ad.sync_chrome_profile(a) {
+                eprintln!("Couldn't pair Chrome profile for {}: {e:#}", a.name);
+            }
+        }
+    }
 }
 
 /// The account a session belongs to: from `config.toml`'s `[[accounts]]`, or from a managed

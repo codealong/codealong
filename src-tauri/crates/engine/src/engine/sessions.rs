@@ -302,7 +302,7 @@ impl Engine {
         sessions
     }
 
-    /// The Chrome tabs each session drove, to bring back from its menu.
+    /// The Chrome tabs each session drove, to bring back from its menu and header chips.
     fn with_chrome(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         if self.chrome_use.is_empty() {
             return sessions;
@@ -310,6 +310,7 @@ impl Engine {
         for s in &mut sessions {
             if let Some(u) = self.chrome_use.get(&s.key) {
                 s.chrome = u.for_board(&self.chrome_profiles);
+                s.browser_tabs = u.browser_tabs(&self.chrome_profiles);
             }
         }
         sessions

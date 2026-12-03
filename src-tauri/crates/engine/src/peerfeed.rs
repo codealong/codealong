@@ -1654,6 +1654,7 @@ mod tests {
             ..session("claude:work:live1", Status::Working)
         };
         live_s.chrome = Some(crate::model::ChromeTabs { tabs: vec![1], url: "https://secret.example/live".into(), title: "Live tab".into(), profile: None, profile_dir: None, at: 1 });
+        live_s.browser_tabs.push(crate::model::BrowserTab { browser: crate::model::TabBrowser::Chrome, tab_id: Some("1".into()), window_id: None, url: "https://secret.example/live".into(), title: "Live tab".into(), profile: None, profile_dir: None, open: true, at: 1 });
         live_s.artifacts.push(crate::model::Artifact { url: "https://secret.example/art".into(), title: "Art".into(), note: None, at: 2 });
         let mut s = Session {
             archived: true,
@@ -1664,6 +1665,7 @@ mod tests {
         };
         s.running = Some(crate::model::RunningIn { terminal: "Ghostty".into(), command: "secret-run".into(), yours: false });
         s.chrome = Some(crate::model::ChromeTabs { tabs: vec![1, 2], url: "https://secret.example/arch".into(), title: "Arch tab".into(), profile: None, profile_dir: None, at: 3 });
+        s.browser_tabs.push(crate::model::BrowserTab { browser: crate::model::TabBrowser::Chrome, tab_id: Some("1".into()), window_id: None, url: "https://secret.example/arch".into(), title: "Arch tab".into(), profile: None, profile_dir: None, open: true, at: 3 });
         s.artifacts.push(crate::model::Artifact { url: "https://secret.example/doc".into(), title: "Doc".into(), note: None, at: 4 });
         let mut l = lane("/p/work", vec![live_s, s]);
         l.detail = Some("secret lane detail".into());
@@ -1683,6 +1685,7 @@ mod tests {
         let modern_mac_live = &modern_mac_msg.lanes[0].sessions[0];
         assert_eq!(modern_mac_live.excerpt, None);
         assert!(modern_mac_live.chrome.is_none());
+        assert!(modern_mac_live.browser_tabs.is_empty());
         assert!(modern_mac_live.artifacts.is_empty());
 
         // Current trusted phone advertising ARCHIVED gets intact lane detail and unveiled live sessions.
@@ -1709,11 +1712,13 @@ mod tests {
         let mac_live = mac_msg.lanes[0].sessions.iter().find(|x| x.key == "claude:work:live1").unwrap();
         assert_eq!(mac_live.excerpt, None);
         assert!(mac_live.chrome.is_none());
+        assert!(mac_live.browser_tabs.is_empty());
         assert!(mac_live.artifacts.is_empty());
         let mac_s = mac_msg.lanes[0].sessions.iter().find(|x| x.key == "claude:work:secret1").unwrap();
         assert_eq!(mac_s.excerpt, None);
         assert!(mac_s.queued.is_empty());
         assert!(mac_s.chrome.is_none());
+        assert!(mac_s.browser_tabs.is_empty());
         assert!(mac_s.artifacts.is_empty());
         assert_eq!(mac_s.running.as_ref().map(|r| r.command.as_str()), Some(""));
 
@@ -1724,11 +1729,13 @@ mod tests {
         let phone_live = phone_msg.lanes[0].sessions.iter().find(|x| x.key == "claude:work:live1").unwrap();
         assert_eq!(phone_live.excerpt.as_deref(), Some("live confidential excerpt"));
         assert!(phone_live.chrome.is_some());
+        assert_eq!(phone_live.browser_tabs.len(), 1);
         assert_eq!(phone_live.artifacts.len(), 1);
         let phone_s = phone_msg.lanes[0].sessions.iter().find(|x| x.key == "claude:work:secret1").unwrap();
         assert_eq!(phone_s.excerpt.as_deref(), Some("confidential excerpt"));
         assert_eq!(phone_s.queued.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(), vec!["secret queued prompt"]);
         assert!(phone_s.chrome.is_some());
+        assert_eq!(phone_s.browser_tabs.len(), 1);
         assert_eq!(phone_s.artifacts.len(), 1);
     }
 

@@ -250,6 +250,14 @@ fn open_with_home_and_restore(
                     return Ok(None);
                 }
                 "chrome" => chrometabs::show(s.chrome.as_ref().ok_or_else(|| anyhow!("That session hasn't used Chrome."))?)?,
+                // A linked browser tab chip in the session's header: jump to that tab without
+                // marking the session seen.
+                a if a.starts_with("tab|") => {
+                    let idx: usize = a.strip_prefix("tab|").and_then(|n| n.parse().ok()).ok_or_else(|| anyhow!("Unknown browser tab."))?;
+                    let tab = s.browser_tabs.get(idx).ok_or_else(|| anyhow!("That browser tab is gone."))?;
+                    chrometabs::show_browser_tab(tab)?;
+                    return Ok(None);
+                }
                 // A window shows it in its own panel; nothing opens elsewhere.
                 "hosted" => {}
                 // A way of its harness's own: its app.
@@ -690,5 +698,49 @@ mod tests {
         assert!(!engine.archived().contains("claude:claude:sess-c1"), "resumed session must leave archive index");
 
         std::fs::write(dir.join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn opening_a_browser_tab_target_focuses_the_indexed_tab_without_marking_seen() {
+        let mut s = crate::fixtures::session("claude:claude:tab-1");
+        s.browser_tabs = vec![
+            crate::model::BrowserTab {
+                browser: crate::model::TabBrowser::Chrome,
+                tab_id: Some("412".into()),
+                window_id: None,
+                url: "http://localhost:5173/welcome".into(),
+                title: "Welcome".into(),
+                profile: Some("Work".into()),
+                profile_dir: Some("Profile 1".into()),
+                open: true,
+                at: 100,
+            },
+            crate::model::BrowserTab {
+                browser: crate::model::TabBrowser::Chrome,
+                tab_id: Some("413".into()),
+                window_id: None,
+                url: "https://admin.example.com/users".into(),
+                title: "Users".into(),
+                profile: Some("Work".into()),
+                profile_dir: Some("Profile 1".into()),
+                open: true,
+                at: 100,
+            },
+        ];
+        let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/r/app", vec![s])], ..Default::default() };
+        let cfg = crate::config::Config::default();
+        let played = crate::os::as_if(crate::os::Os::MacOs, || {
+            crate::launch::stage::play(
+                Default::default(),
+                |sent: &crate::launch::stage::Sent| if sent.what.starts_with("script#") { Ok("413\n".into()) } else { Ok(String::new()) },
+                || super::open_with(&board, None, &cfg, "/r/app", "s|claude:claude:tab-1|tab|1"),
+            )
+        });
+        assert_eq!(played.got.unwrap(), None, "clicking a browser tab chip must not mark the session seen");
+        assert_eq!(played.log.len(), 1);
+        assert!(played.log[0].contains("413"));
+
+        let missing = super::open_with(&board, None, &cfg, "/r/app", "s|claude:claude:tab-1|tab|9");
+        assert!(missing.unwrap_err().to_string().contains("gone"));
     }
 }

@@ -25,6 +25,64 @@ pub fn state_file(home: &Path) -> PathBuf {
 }
 
 const TRUSTED: &str = "hasTrustDialogAccepted";
+const CHROME_EXT: &str = "chromeExtension";
+const PAIRED_ID: &str = "pairedDeviceId";
+const PAIRED_NAME: &str = "pairedDeviceName";
+
+/// Pairs Claude Code's Claude in Chrome bridge with `device_id` (`bridgeDeviceId` from the
+/// account's configured Chrome profile) in its state file (`chromeExtension.pairedDeviceId`), so
+/// Claude in Chrome selects that browser automatically on startup. Returns `false` without taking
+/// the lock when already paired to `device_id`.
+pub fn pair_chrome_device(home: &Path, device_id: &str, device_name: &str) -> anyhow::Result<bool> {
+    pair_chrome_device_in(&state_file(home), device_id, device_name)
+}
+
+pub(super) fn pair_chrome_device_in(file: &Path, device_id: &str, device_name: &str) -> anyhow::Result<bool> {
+    if std::fs::read_to_string(file).is_ok_and(|t| matches!(with_chrome_extension(&t, device_id, device_name), Ok(None))) {
+        return Ok(false);
+    }
+    let _lock = StateLock::take(file)?;
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_string(),
+        Err(e) => return Err(e.into()),
+    };
+    let Some(next) = with_chrome_extension(&text, device_id, device_name)? else { return Ok(false) };
+    write_whole(file, &next)?;
+    Ok(true)
+}
+
+/// `text`, Claude Code's state file, with `chromeExtension.pairedDeviceId` set to `device_id`
+/// (and `pairedDeviceName` to `device_name`), or `None` when already paired to `device_id`.
+/// Keeps every other key and its formatting intact, as `with_trust` does.
+fn with_chrome_extension(text: &str, device_id: &str, device_name: &str) -> anyhow::Result<Option<String>> {
+    use serde_json::value::RawValue;
+    let mut top = Node::entries(text)?;
+    let ext = Node::object_in(&mut top, CHROME_EXT)?;
+    let already = ext.iter().rev().find(|(k, _)| k == PAIRED_ID).is_some_and(|(_, v)| {
+        matches!(v, Node::Raw(r) if serde_json::from_str::<Value>(r.get()).ok().and_then(|v| v.as_str().map(String::from)).as_deref() == Some(device_id))
+    });
+    if already {
+        return Ok(None);
+    }
+    let id_val = RawValue::from_string(serde_json::to_string(device_id)?)?;
+    match ext.iter_mut().rev().find(|(k, _)| k == PAIRED_ID) {
+        Some((_, v)) => *v = Node::Raw(id_val),
+        None => ext.push((PAIRED_ID.to_string(), Node::Raw(id_val))),
+    }
+    if !device_name.trim().is_empty() {
+        let name_val = RawValue::from_string(serde_json::to_string(device_name.trim())?)?;
+        match ext.iter_mut().rev().find(|(k, _)| k == PAIRED_NAME) {
+            Some((_, v)) => *v = Node::Raw(name_val),
+            None => ext.push((PAIRED_NAME.to_string(), Node::Raw(name_val))),
+        }
+    }
+    let mut out = serde_json::to_string_pretty(&Node::Object(top))?;
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(Some(out))
+}
 
 /// Trusts `folder` for the account, as answering Yes to Claude Code's trust prompt there does,
 /// so a session Codealong starts there isn't stopped by the prompt (whose default answer quits)
@@ -358,6 +416,31 @@ mod tests {
         assert!(!lock.exists());
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(v["projects"].as_object().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pairs_chrome_device_in_state_file_without_disturbing_other_keys() {
+        let out = with_chrome_extension(STATE, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240", "Main work").unwrap().unwrap();
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some("f6e8a9f0-9db8-4c38-a9f7-3a5c73433240"));
+        assert_eq!(v.pointer("/chromeExtension/pairedDeviceName").and_then(Value::as_str), Some("Main work"));
+        assert_eq!(v.pointer("/oauthAccount/emailAddress").and_then(Value::as_str), Some("a@b.c"));
+        // Already paired to that device ID: no-op even if the display name differs.
+        assert_eq!(with_chrome_extension(&out, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240", "Browser 1").unwrap(), None);
+        // Switching to another Chrome profile updates both fields cleanly.
+        let switched = with_chrome_extension(&out, "06d18cdc-a4d7-48dd-9c9c-b96eeba7b1b5", "Dev").unwrap().unwrap();
+        let v2: Value = serde_json::from_str(&switched).unwrap();
+        assert_eq!(v2.pointer("/chromeExtension/pairedDeviceId").and_then(Value::as_str), Some("06d18cdc-a4d7-48dd-9c9c-b96eeba7b1b5"));
+        assert_eq!(v2.pointer("/chromeExtension/pairedDeviceName").and_then(Value::as_str), Some("Dev"));
+
+        // Round-trip on disk via `pair_chrome_device_in`.
+        let dir = trust_scratch("chrome-pair");
+        let file = dir.join(".claude.json");
+        std::fs::write(&file, format!("{STATE}\n")).unwrap();
+        assert!(pair_chrome_device_in(&file, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240", "Main work").unwrap());
+        assert!(!pair_chrome_device_in(&file, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240", "Main work").unwrap());
+        assert!(!dir.join(".claude.json.lock").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

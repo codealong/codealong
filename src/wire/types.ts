@@ -1284,6 +1284,33 @@ export type BoardStatus = "needs" | "unread" | "working";
 
 export type BrowserKind = "chrome" | "aside";
 
+export type BrowserTab = { browser: TabBrowser, 
+/**
+ * Tab identifier for targeting this tab when focusing: Chrome's numeric `tabId` (as a
+ * decimal string, while open).
+ */
+tabId?: string | null, 
+/**
+ * Browser window ID when known, matching Chromium AppleScript's `id of window`.
+ */
+windowId?: number | null, url: string, title: string, 
+/**
+ * Browser profile name when that browser has more than one profile.
+ */
+profile?: string | null, 
+/**
+ * Browser profile folder (`Default`, `Profile 12`), used to reopen the page if closed.
+ */
+profileDir?: string | null, 
+/**
+ * True while the tab is known to be open (vs closed and kept only to reopen its URL).
+ */
+open: boolean, 
+/**
+ * When this tab was last used or updated (ms).
+ */
+at: number, };
+
 export type CalendarInfo = { id: string, title: string, source: string, };
 
 export type CalendarSource = { title: string, kind: string, };
@@ -5031,6 +5058,11 @@ earlier?: boolean,
  */
 chrome?: ChromeTabs | null, 
 /**
+ * Browser tabs this session is working in or opened (Claude in Chrome), shown as chips in
+ * its header to jump to a tab or reopen its page.
+ */
+browserTabs?: Array<BrowserTab>, 
+/**
  * Its last turn ended on its account's usage limit, and nothing has been said since.
  */
 limit?: SessionLimit | null, 
@@ -6060,6 +6092,8 @@ at: number,
 promptAt?: number | null, };
 
 export type Surface = "cli" | "app";
+
+export type TabBrowser = "chrome";
 
 export type Talk = { id: number, 
 /**
