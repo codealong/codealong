@@ -232,6 +232,9 @@ struct Hosted {
     permissions: Vec<Permission>,
     /// Prompts sent while a turn ran, sent in order once it ends (`acp/queue.rs`).
     queue: Vec<HeldPrompt>,
+    /// Monotonic counter bumped on every `queue` mutation/drain so `enqueue_running` never commits
+    /// a stale snapshot over a concurrent Stop or exit drain.
+    queue_gen: u64,
     /// Queued prompt claimed for the next turn while `ready_model` / `start_request_if` runs,
     /// kept recoverable (and on disk in `hosted.json`) until `session/prompt` is written.
     starting_prompt: Option<queue::StartingPrompt>,
@@ -1167,6 +1170,39 @@ pub fn send_as(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, a
     send_inner(a, key, text, fallback, author)
 }
 
+/// Checks `handing_over` and live state under `state()` before starting an idle turn or
+/// signaling that the caller should enqueue behind the running turn (`Ok(None)`).
+fn send_begin_under_lock(
+    st: &mut State,
+    a: &AccountCfg,
+    key: &str,
+    handing_over: bool,
+) -> Result<Option<(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), Claim)>> {
+    if handing_over {
+        bail!("Codealong is updating its server.");
+    }
+    let alive = alive(st, &a.name);
+    let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+    if h.deleting {
+        bail!("It's being archived.");
+    }
+    // One not running in its adapter now is picked up again, which nothing does on an
+    // account turned off; a running one still takes what's sent.
+    if !(h.loaded && alive) {
+        a.ensure_on()?;
+    }
+    if h.running {
+        return Ok(None);
+    }
+    let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
+    let turn = begin(h);
+    let already_loaded = h.loaded && alive;
+    if !already_loaded {
+        h.loading += 1;
+    }
+    Ok(Some((h.id.clone(), h.cwd.clone(), already_loaded, was, turn)))
+}
+
 fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>) -> Result<crate::send::Sent> {
     in_app()?;
     // Whether a turn is running or this one begins is decided under one lock, before the session
@@ -1175,37 +1211,17 @@ fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, au
     // so turn completion cannot pop an unpersisted prompt and write failures leave live state intact.
     let (id, cwd, loaded, was, turn) = loop {
         let sync = lock_turn_sync();
-        let running = {
+        let begun = {
             let mut guard = state();
-            let st = &mut *guard;
-            let alive = alive(st, &a.name);
-            let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-            if h.deleting {
-                bail!("It's being archived.");
-            }
-            // One not running in its adapter now is picked up again, which nothing does on an
-            // account turned off; a running one still takes what's sent.
-            if !(h.loaded && alive) {
-                a.ensure_on()?;
-            }
-            if h.running {
-                true
-            } else {
-                let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
-                let turn = begin(h);
-                let already_loaded = h.loaded && alive;
-                if !already_loaded {
-                    h.loading += 1;
-                }
-                break (h.id.clone(), h.cwd.clone(), already_loaded, was, turn);
-            }
+            send_begin_under_lock(&mut guard, a, key, HANDING_OVER.load(Ordering::SeqCst))?
         };
-        if running {
-            if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author)? {
-                drop(sync);
-                notify(Change::Board);
-                return Ok(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) });
-            }
+        if let Some(b) = begun {
+            break b;
+        }
+        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author)? {
+            drop(sync);
+            notify(Change::Board);
+            return Ok(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) });
         }
     };
     notify(Change::Board);
@@ -1441,8 +1457,12 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut first: Option<(String, Claim)>
                 };
                 ready_model(&ag, &key, &id);
                 // Commit `in_flight` (moving any claimed prompt out of persisted FIFO `queue`)
-                // and `TurnMark::Active` before writing `session/prompt` to the pipe.
-                queue::mark_starting_in_flight(&key, &turn, began);
+                // and `TurnMark::Active` before writing `session/prompt` to the pipe. If saving
+                // `in_flight` to `hosted.json` fails, abort before writing to the adapter so the
+                // prompt cannot run now and also re-run from disk after a restart.
+                if queue::mark_starting_in_flight(&key, &turn, began).is_err() {
+                    return;
+                }
                 let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
                 let started = ag.client.start_request_if("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, || turn.send());
                 let Some(started) = started else {
@@ -1568,8 +1588,12 @@ struct CancelAsked { ag: Arc<Agent>, id: String, permissions: Vec<Permission>, c
 /// answered as cancelled first, as the protocol asks. A turn whose prompt hasn't been written
 /// yet, its session still being picked up in the process, ends here, and its prompt never goes.
 pub fn cancel(key: &str) -> Result<()> {
-    let (asked, queue_changed) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
-    if queue_changed { note_queue(key); }
+    let asked = {
+        let sync = lock_turn_sync();
+        let (asked, queue_changed) = { let mut st = state(); cancel_begin(&mut st, key, HANDING_OVER.load(Ordering::SeqCst))? };
+        if queue_changed { note_queue_locked(&sync, key); }
+        asked
+    };
     cancel_finish(key, asked)
 }
 
@@ -6046,8 +6070,9 @@ done
             stand_in(&account, r#"while IFS= read -r line; do :; done"#, &dir);
 
             let turn = Claim::default();
+            // Equal millisecond timestamps exercise FIFO preservation without relying on `at`.
             let starting = HeldPrompt { id: "acp-q-1".into(), at: 100, text: "First queued".into(), author: Some(QueueAuthor::User) };
-            let later = HeldPrompt { id: "acp-q-2".into(), at: 200, text: "Second queued".into(), author: Some(QueueAuthor::User) };
+            let later = HeldPrompt { id: "acp-q-2".into(), at: 100, text: "Second queued".into(), author: Some(QueueAuthor::User) };
             state().sessions.insert(
                 key.clone(),
                 Hosted {
@@ -6058,7 +6083,7 @@ done
                     held: true,
                     running: true,
                     turn: Some(turn.clone()),
-                    starting_prompt: Some(queue::StartingPrompt { msg: starting.clone(), claim: Some(turn.clone()), in_flight: false }),
+                    starting_prompt: Some(queue::StartingPrompt { msg: starting.clone(), claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() }),
                     queue: if write_ok { Vec::new() } else { vec![later.clone()] },
                     remembered: true,
                     remembered_file: Some(hosted_path.clone()),
@@ -6067,7 +6092,7 @@ done
             );
 
             // Persist `in_flight` right before `Claim::send()`, then advance `Claim::send()`.
-            queue::mark_starting_in_flight(&key, &turn, Some(1000));
+            queue::mark_starting_in_flight(&key, &turn, Some(1000)).unwrap();
             assert!(turn.send());
             let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
             assert_eq!(disk[0].in_flight.as_ref(), Some(&starting));
@@ -6087,6 +6112,17 @@ done
                 for k in changed { note_queue(&k); }
             }
 
+            if !write_ok {
+                // While `starting` is still unresolved, `later` must stay deferred so a window
+                // cannot observe or acknowledge it ahead of `starting`.
+                let mut mid = Session::new(Harness::Antigravity, &account, "s1");
+                overlay(&mut mid, now_ms());
+                assert!(mid.returned_queued.is_empty(), "{mode}: later prompt must not surface before unresolved write finishes");
+                ack_returned(&key, &[later.id.clone()]).unwrap();
+                let disk_mid: Vec<Remembered> = store::read_or_default(&hosted_path);
+                assert_eq!(disk_mid[0].returned, vec![starting.to_wire(), later.to_wire()], "{mode}: disk keeps FIFO order during unresolved write");
+            }
+
             // Now the pipe write resolves.
             if write_ok {
                 queue::resolve_starting_sent(&key, &turn, 42, 1500);
@@ -6096,6 +6132,7 @@ done
                 let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
                 assert_eq!(disk[0].in_flight, None, "{mode}/ok: disk in_flight must clear even when last item");
                 assert!(disk[0].queue.is_empty());
+                assert!(disk[0].returned.is_empty(), "{mode}/ok: rollback copy in disk returned must clear on send");
             } else {
                 queue::resolve_starting_failed(&key, &turn);
                 let h = state().sessions[&key].clone();
@@ -6112,48 +6149,109 @@ done
         }
     }
 
-    /// When `hosted.json` cannot be written (e.g. corrupt JSON), user-initiated enqueue and
-    /// unqueue fail before mutating live `Hosted::queue`, so turn completion can neither pop an
-    /// unpersisted enqueue nor go idle against a temporarily removed last item.
+    /// When `hosted.json` cannot be written (e.g. corrupt JSON):
+    /// 1. User-initiated enqueue and unqueue fail without mutating `Hosted::queue`; once `hosted.json`
+    ///    is healthy again, turn completion still drains the kept queued prompt.
+    /// 2. If `hosted.json` remains unwritable when turn completion tries to dispatch a queued prompt,
+    ///    `mark_starting_in_flight` aborts before writing `session/prompt` to the adapter so the
+    ///    prompt cannot execute now and also re-run from disk after a restart.
     #[test]
     fn unwritable_hosted_json_rolls_back_enqueue_and_unqueue() {
         init(|_| {});
-        let dir = store::test_dir("acp-unwritable-queue");
-        let hosted_path = dir.join("hosted.json");
-        let gate = dir.join("gate");
-        let script = format!(
-            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"text":"first"'*) while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
-            gate.display()
-        );
-        let account = "test-adapter-unwritable-queue";
+        for restore_before_dispatch in [true, false] {
+            let dir = store::test_dir(&format!("acp-unwritable-queue-{restore_before_dispatch}"));
+            let hosted_path = dir.join("hosted.json");
+            let gate = dir.join("gate");
+            let script = format!(
+                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"text":"first"'*) while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                gate.display()
+            );
+            let account = format!("test-adapter-unwritable-queue-{restore_before_dispatch}");
+            let key = key_of(Harness::Antigravity, &account, "s1");
+            remember_in(&hosted_path, Remembered::new(Harness::Antigravity, account.clone(), "s1".into(), "/w".into())).unwrap();
+            state().sessions.insert(
+                key.clone(),
+                Hosted { account: account.clone(), id: "s1".into(), cwd: "/w".into(), loaded: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+            );
+            stand_in(&account, &script, &dir);
+            let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+
+            send(&a, &key, "first", None).unwrap();
+            wait_until("first prompt sent", 10, || heard(&dir).iter().any(|l| l.contains(r#""first""#)));
+            let q1 = send(&a, &key, "already queued", None).unwrap();
+            let q1_id = q1.queued.expect("queued id");
+            let good_bytes = std::fs::read(&hosted_path).unwrap();
+
+            // Corrupt hosted.json so subsequent user queue writes fail.
+            std::fs::write(&hosted_path, "{corrupt json").unwrap();
+            assert!(send(&a, &key, "new prompt", None).is_err());
+            assert_eq!(state().sessions[&key].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![q1_id.as_str()]);
+            assert!(unqueue(&key, &q1_id).is_err());
+            assert_eq!(state().sessions[&key].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![q1_id.as_str()]);
+
+            if restore_before_dispatch {
+                std::fs::write(&hosted_path, &good_bytes).unwrap();
+            }
+            std::fs::write(&gate, "go").unwrap();
+            wait_until("turn finishes", 10, || !state().sessions[&key].running);
+            let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
+            if restore_before_dispatch {
+                assert_eq!(prompts, ["first", "already queued"]);
+                assert!(state().sessions[&key].queue.is_empty());
+            } else {
+                assert_eq!(prompts, ["first"], "must not dispatch queued prompt while hosted.json is unwritable");
+                assert_eq!(state().sessions[&key].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["already queued"]);
+                assert!(state().sessions[&key].error.as_deref().is_some_and(|e| e.contains("Couldn't save queue state")));
+            }
+
+            state().sessions.remove(&key);
+            state().agents.remove(&account);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// `cancel_begin` on a sent turn leaves `running` and `since` unchanged while bumping
+    /// `queue_gen`, so a concurrent enqueue snapshot cannot resurrect drained items; and an idle
+    /// send checks `HANDING_OVER` under `state()` before calling `begin`.
+    #[test]
+    fn stop_bumps_queue_gen_and_idle_send_rejects_handover_under_state_lock() {
+        let dir = store::test_dir("acp-stop-gen-idle-handover");
+        let account = "test-stop-gen-idle-handover";
         let key = key_of(Harness::Antigravity, account, "s1");
-        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, account.into(), "s1".into(), "/w".into())).unwrap();
-        state().sessions.insert(
-            key.clone(),
-            Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
-        );
-        stand_in(account, &script, &dir);
+        stand_in(account, r#"while IFS= read -r line; do :; done"#, &dir);
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
 
-        send(&a, &key, "first", None).unwrap();
-        wait_until("first prompt sent", 10, || heard(&dir).iter().any(|l| l.contains(r#""first""#)));
-        let q1 = send(&a, &key, "already queued", None).unwrap();
-        let q1_id = q1.queued.expect("queued id");
+        // 1. Idle send under `state()` rejects when `handing_over` is true without mutating `Hosted`.
+        {
+            let mut st = State::default();
+            st.sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
+            let err = send_begin_under_lock(&mut st, &a, &key, true).unwrap_err().to_string();
+            assert!(err.contains("updating its server"), "{err}");
+            assert!(!st.sessions[&key].running);
+            assert!(st.sessions[&key].turn.is_none());
+        }
 
-        // Corrupt hosted.json so subsequent user queue writes fail.
-        std::fs::write(&hosted_path, "{corrupt json").unwrap();
-        // Enqueue fails without ever exposing "new prompt" to `h.queue`.
-        assert!(send(&a, &key, "new prompt", None).is_err());
-        assert_eq!(state().sessions[&key].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![q1_id.as_str()]);
-        // Unqueue of the last item fails without removing it, so turn completion still drains it.
-        assert!(unqueue(&key, &q1_id).is_err());
-        assert_eq!(state().sessions[&key].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![q1_id.as_str()]);
-
-        std::fs::write(&gate, "go").unwrap();
-        wait_until("turn finishes and drains existing queued item", 10, || !state().sessions[&key].running);
-        let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
-        assert_eq!(prompts, ["first", "already queued"]);
-        assert!(state().sessions[&key].queue.is_empty());
+        // 2. Sent-turn Stop drains `h.queue` and bumps `queue_gen` even though `running` and `since`
+        //    stay identical, preventing a pre-Stop `prepare_enqueue` snapshot from committing.
+        let mut h = Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, running: true, since: 1000, turn: Some(Claim::already_sent()), ..Default::default() };
+        let q = queue::enqueue(&mut h, "queued before stop".into(), Some(QueueAuthor::User));
+        state().sessions.insert(key.clone(), h);
+        let (turn_id, gen_before, _, _, _) = {
+            let st = state();
+            queue::prepare_enqueue(&st, &key, "arriving during stop".into(), Some(QueueAuthor::User), false).unwrap()
+        };
+        {
+            let mut st = state();
+            cancel_begin(&mut st, &key, false).unwrap();
+        }
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.running && h.since == turn_id, "sent-turn cancel keeps running/since until adapter answers");
+            assert_ne!(h.queue_gen, gen_before, "Stop drain must advance queue_gen so stale enqueue cannot resurrect drained items");
+            assert!(h.queue.is_empty());
+            assert_eq!(h.returned, vec![q]);
+        }
 
         state().sessions.remove(&key);
         state().agents.remove(account);

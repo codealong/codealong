@@ -69,7 +69,7 @@ export function readDraft(key: string, store: DraftStorage | null = storage()): 
 }
 
 /** Keeps what's written to a session; an empty text drops its draft unless it carries returned-id
- *  receipts that must stay until pruned or superseded. */
+ *  receipts (from storage or the in-memory fallback) that must stay until pruned or superseded. */
 export function writeDraft(key: string, text: string, store: DraftStorage | null = storage(), now = Date.now()): void {
   if (store) {
     if (!pruned) {
@@ -77,14 +77,21 @@ export function writeDraft(key: string, text: string, store: DraftStorage | null
       pruneDrafts(store, now);
     }
     try {
-      const existingReturned = parse(store.getItem(PREFIX + key))?.returned;
-      if (text || existingReturned?.length) {
-        const stored: Stored = { text, at: now, ...(existingReturned?.length ? { returned: existingReturned } : {}) };
+      const mergedReturned: string[] = [];
+      const pushUnique = (list: Iterable<string> | undefined) => {
+        if (!list) return;
+        for (const id of list) if (!mergedReturned.includes(id)) mergedReturned.push(id);
+      };
+      pushUnique(parse(store.getItem(PREFIX + key))?.returned);
+      pushUnique(unstoredReturned.get(key));
+      if (text || mergedReturned.length) {
+        const stored: Stored = { text, at: now, ...(mergedReturned.length ? { returned: mergedReturned } : {}) };
         store.setItem(PREFIX + key, JSON.stringify(stored));
       } else {
         store.removeItem(PREFIX + key);
       }
       unstored.delete(key);
+      unstoredReturned.delete(key);
       return;
     } catch {
       // Storage is full or unavailable: this window keeps it at least.
@@ -222,49 +229,60 @@ interface ReturnedRecord {
   at: number;
 }
 
-function readReturned(key: string, store: DraftStorage | null): string[] {
-  // Consult the in-memory fallback first, as `readDraft` does: a store whose `getItem` works while
-  // `setItem` throws still keeps restored ids in `unstoredReturned`.
-  const kept = unstoredReturned.get(key);
-  if (kept !== undefined || !store) return [...(kept ?? [])];
+function readSnapshot(key: string, store: DraftStorage | null): { draft: string; seen: string[] } {
+  const keptDraft = unstored.get(key);
+  const keptReturned = unstoredReturned.get(key);
+  let stored: Stored | null = null;
+  if (store && (keptDraft === undefined || keptReturned === undefined)) {
+    try {
+      stored = parse(store.getItem(PREFIX + key));
+    } catch {
+      stored = null;
+    }
+  }
+  const draft = keptDraft !== undefined ? keptDraft : (stored?.text ?? '');
+  if (keptReturned !== undefined) return { draft, seen: [...keptReturned] };
   const ids: string[] = [];
   const pushUnique = (list: readonly string[] | undefined) => {
     if (!list) return;
     for (const id of list) if (!ids.includes(id)) ids.push(id);
   };
-  try {
-    pushUnique(parse(store.getItem(PREFIX + key))?.returned);
-    // Also read legacy separate `codealong.returned.*` entries written by earlier builds.
-    const raw = store.getItem(RETURNED + key);
-    if (raw) {
-      const v: unknown = JSON.parse(raw);
-      if (typeof v === 'object' && v !== null && Array.isArray((v as ReturnedRecord).ids)) {
-        pushUnique((v as ReturnedRecord).ids.filter((id): id is string => typeof id === 'string'));
+  pushUnique(stored?.returned);
+  // Only honor a legacy separate `codealong.returned.*` receipt when a non-empty stored draft
+  // exists alongside it: an earlier build whose draft write failed while the smaller receipt
+  // succeeded left an orphan receipt with no draft, and ignoring it keeps the server copy recoverable.
+  if (store && stored && stored.text.trim()) {
+    try {
+      const raw = store.getItem(RETURNED + key);
+      if (raw) {
+        const v: unknown = JSON.parse(raw);
+        if (typeof v === 'object' && v !== null && Array.isArray((v as ReturnedRecord).ids)) {
+          pushUnique((v as ReturnedRecord).ids.filter((id): id is string => typeof id === 'string'));
+        }
       }
+    } catch {
+      // Not one of ours.
     }
-  } catch {
-    // Not one of ours.
   }
-  return ids;
+  return { draft, seen: ids };
 }
 
 /** Puts unsent queued prompts (`Session.returnedQueued`) back into the session's reply box once
- *  per message id, without stealing focus or clobbering anything already typed there. Commits
- *  both the merged draft text and its returned-id receipt in a single `setItem` so a partial
- *  storage failure can neither acknowledge an unsaved draft nor duplicate a prompt on reload.
+ *  per message id, without stealing focus or clobbering anything already typed there. Reads text
+ *  and receipts from a single snapshot and commits both in a single `setItem` so a partial storage
+ *  failure or split read can neither acknowledge an unsaved draft nor duplicate a prompt.
  *  Returns the ids durably saved in storage so the caller can acknowledge them to the server. */
 export function returnQueued(key: string, items: readonly { id: string; text: string }[], store: DraftStorage | null = storage(), now = Date.now()): string[] {
   if (items.length === 0) {
     if (unstoredReturned.has(key)) unstoredReturned.delete(key);
     return [];
   }
-  const seen = readReturned(key, store);
+  const { draft, seen } = readSnapshot(key, store);
   const seenSet = new Set(seen);
   const fresh = items.filter((m) => !seenSet.has(m.id));
   const active = new Set(items.map((m) => m.id));
   const retired = seen.filter((id) => !active.has(id)).slice(-RETURNED_CAP);
   const nextIds = [...retired, ...items.map((m) => m.id)];
-  const draft = readDraft(key, store);
   const toAdd = fresh.map((m) => m.text).filter((t) => t.trim());
   const nextText = toAdd.length > 0 ? (draft.trim() ? `${draft.trimEnd()}\n\n${toAdd.join('\n\n')}` : toAdd.join('\n\n')) : draft;
 

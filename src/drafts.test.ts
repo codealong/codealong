@@ -215,6 +215,69 @@ describe('drafts', () => {
     expect(freshWindow.readDraft(key2, backing)).toBe('Once only');
   });
 
+  it('ignores orphan legacy receipts on upgrade, reads once per snapshot, and persists fallback receipts on edit', async () => {
+    // 1. Orphan legacy `codealong.returned.*` without a saved draft (old build failed draft write
+    //    but saved the smaller receipt): upgrade must restore the prompt from the server rather
+    //    than acknowledging an empty draft.
+    const legacyStore = memoryStorage();
+    const legacyKey = 'antigravity:antigravity:legacy-orphan';
+    legacyStore.setItem('codealong.returned.' + legacyKey, JSON.stringify({ ids: ['q-old'], at: Date.now() }));
+    expect(returnQueued(legacyKey, [{ id: 'q-old', text: 'Lost on old build' }], legacyStore)).toEqual(['q-old']);
+    expect(readDraft(legacyKey, legacyStore)).toBe('Lost on old build');
+
+    // When a real non-empty legacy draft DID exist alongside the legacy receipt, keep it without duplicating.
+    const legacyOkKey = 'antigravity:antigravity:legacy-ok';
+    legacyStore.setItem('codealong.draft.' + legacyOkKey, JSON.stringify({ text: 'Already saved', at: Date.now() }));
+    legacyStore.setItem('codealong.returned.' + legacyOkKey, JSON.stringify({ ids: ['q-ok'], at: Date.now() }));
+    expect(returnQueued(legacyOkKey, [{ id: 'q-ok', text: 'Already saved' }], legacyStore)).toEqual(['q-ok']);
+    expect(readDraft(legacyOkKey, legacyStore)).toBe('Already saved');
+
+    // 2. Single-snapshot read: `returnQueued` reads `codealong.draft.*` at most once so a racing
+    //    window cannot split receipts from draft text and duplicate the prompt.
+    const snapStore = memoryStorage();
+    const snapKey = 'antigravity:antigravity:snap';
+    let draftReads = 0;
+    const countedStore: DraftStorage = {
+      get length() { return snapStore.length; },
+      key: (i) => snapStore.key(i),
+      getItem: (k) => {
+        if (k === 'codealong.draft.' + snapKey) draftReads += 1;
+        return snapStore.getItem(k);
+      },
+      setItem: (k, v) => snapStore.setItem(k, v),
+      removeItem: (k) => snapStore.removeItem(k),
+    };
+    expect(returnQueued(snapKey, [{ id: 'q-snap', text: 'Single read' }], countedStore)).toEqual(['q-snap']);
+    expect(draftReads).toBe(1);
+    expect(readDraft(snapKey, snapStore)).toBe('Single read');
+
+    // 3. After a failed restoration write, a subsequent composer edit that succeeds must persist
+    //    the in-memory fallback receipt with the edited draft so reloading does not re-append it.
+    const editBacking = memoryStorage();
+    const editKey = 'antigravity:antigravity:edit-after-quota';
+    let allowWrite = false;
+    const flakyStore: DraftStorage = {
+      get length() { return editBacking.length; },
+      key: (i) => editBacking.key(i),
+      getItem: (k) => editBacking.getItem(k),
+      setItem: (k, v) => {
+        if (!allowWrite) throw new Error('QuotaExceededError');
+        editBacking.setItem(k, v);
+      },
+      removeItem: (k) => editBacking.removeItem(k),
+    };
+    expect(returnQueued(editKey, [{ id: 'q-edit', text: 'Original prompt' }], flakyStore)).toEqual([]);
+    expect(readDraft(editKey, flakyStore)).toBe('Original prompt');
+    allowWrite = true;
+    writeDraft(editKey, 'Edited prompt', flakyStore);
+
+    vi.resetModules();
+    const reloaded = await import('./drafts');
+    expect(reloaded.readDraft(editKey, editBacking)).toBe('Edited prompt');
+    expect(reloaded.returnQueued(editKey, [{ id: 'q-edit', text: 'Original prompt' }], editBacking)).toEqual(['q-edit']);
+    expect(reloaded.readDraft(editKey, editBacking)).toBe('Edited prompt');
+  });
+
   it('hears another window change a session’s draft', () => {
     const k = 'codealong.draft.claude:claude:a';
     expect(draftChange('claude:claude:a', { key: k, newValue: JSON.stringify({ text: 'more', at: 1 }) })).toBe('more');

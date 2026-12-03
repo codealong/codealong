@@ -293,15 +293,12 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         // `delete_held` clears `loaded` while keeping `held = true`, so a retry still closes the
         // session in the adapter instead of dropping it locally while the adapter holds it.
         let close = if h.held { st.agents.get(&account).filter(|a| !a.client.is_closed() && a.can("close")).cloned() } else { None };
-        if close.is_some() {
-            // Taken out of the process under the same lock a send or delete takes, so nothing
-            // races into the session while `session/close` is in flight.
-            if let Some(h) = st.sessions.get_mut(key) {
-                h.loaded = false;
-                h.deleting = true;
-            }
-        } else {
-            st.sessions.remove(key);
+        // Keep the session reserved (`deleting = true`) across both `session/close` and
+        // `unremember_in` so a failed `hosted.json` removal can be retried cleanly without
+        // letting `switch_place` launch the session elsewhere while `hosted.json` still claims it.
+        if let Some(h) = st.sessions.get_mut(key) {
+            h.loaded = false;
+            h.deleting = true;
         }
         (close, account, id, hosted_file)
     };
@@ -312,13 +309,19 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
             notify(Change::Board);
             return Err(e);
         }
-        state().sessions.remove(key);
+        set(key, |h| h.held = false);
     }
 
     if let Some(path) = hosted_file {
         let _sync = lock_turn_sync();
-        let _ = store::noted(&path, unremember_in(&path, harness, &account, &id));
+        if let Err(e) = store::noted(&path, unremember_in(&path, harness, &account, &id)) {
+            drop(_sync);
+            set(key, |h| h.deleting = false);
+            notify(Change::Board);
+            return Err(e);
+        }
     }
+    state().sessions.remove(key);
     notify(Change::Board);
     Ok(true)
 }
@@ -748,6 +751,45 @@ mod tests {
 
         state().sessions.remove(&q_key);
         state().sessions.remove(&r_key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn release_keeps_session_reserved_on_unremember_failure_and_allows_retry() {
+        let dir = store::test_dir("acp-release-unremember-fail");
+        let hosted_path = dir.join("hosted.json");
+        let account = "test-release-unremember-fail";
+        let key = key_of(Harness::Claude, account, "s-retry");
+        std::fs::write(&hosted_path, "{corrupt json").unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s-retry".into(),
+                cwd: "/w".into(),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        // Unreadable hosted.json must fail `release` and leave the session in memory (not deleting)
+        // so `switch_place` does not launch a duplicate elsewhere and retry can succeed.
+        assert!(release(&key, Harness::Claude).is_err());
+        {
+            let st = state();
+            let h = st.sessions.get(&key).expect("session must stay reserved after unremember error");
+            assert!(!h.deleting);
+        }
+
+        // Once hosted.json is valid again, retrying `release` removes both disk and memory entries.
+        std::fs::write(&hosted_path, "[]").unwrap();
+        super::super::remember_in(&hosted_path, Remembered::new(Harness::Claude, account.into(), "s-retry".into(), "/w".into())).unwrap();
+        assert_eq!(release(&key, Harness::Claude).unwrap(), true);
+        assert!(!state().sessions.contains_key(&key));
+        let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert!(disk.is_empty());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

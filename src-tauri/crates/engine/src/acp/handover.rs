@@ -289,7 +289,13 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     queue: h.queue.clone(),
                     queued_items: h.queue.clone(),
                     starting_prompt: h.starting_prompt.as_ref().map(|sp| sp.msg.clone()),
-                    returned: h.returned.clone(),
+                    returned: {
+                        let mut r = h.returned.clone();
+                        if let Some(sp) = &h.starting_prompt {
+                            r.extend(sp.deferred_returned.iter().cloned());
+                        }
+                        r
+                    },
                     pending_model: h.pending_model.clone(),
                     pending_effort: h.pending_effort.clone(),
                     text: h.text.clone(),
@@ -426,7 +432,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
                                 queue: handed_queue,
-                                starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false }),
+                                starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() }),
                                 returned: s.returned,
                                 pending_model: s.pending_model,
                                 pending_effort: s.pending_effort,

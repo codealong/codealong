@@ -27,7 +27,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
-use super::remember::{lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, write_queue, QueueWrite, SyncGuard, TurnMark};
+use super::remember::{lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, try_note_queue_locked, write_queue, QueueWrite, SyncGuard, TurnMark};
 use super::{apply_queued_switch, begin, notify, run_turn, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
@@ -36,11 +36,14 @@ use crate::util::now_ms;
 /// Queued prompt claimed for the next turn while `ready_model` / `start_request_if` runs.
 /// Stays owned by `claim` so `cancel_begin` / `let_go` only drain it before `Claim::send()` wins;
 /// once `Claim::send()` runs, `run_turn_loop` resolves it directly from the pipe write result.
+/// Any later queued user prompts drained by Stop/exit while the pipe write is still unresolved
+/// wait in `deferred_returned` so windows cannot expose or acknowledge them ahead of `msg`.
 #[derive(Clone, Debug)]
 pub(super) struct StartingPrompt {
     pub(super) msg: HeldPrompt,
     pub(super) claim: Option<Claim>,
     pub(super) in_flight: bool,
+    pub(super) deferred_returned: Vec<QueuedMessage>,
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -195,7 +198,7 @@ pub(super) fn prepare_enqueue(
     text: String,
     author: Option<QueueAuthor>,
     handing_over: bool,
-) -> Result<(i64, QueuedMessage, Vec<HeldPrompt>, Option<QueueWrite>)> {
+) -> Result<(i64, u64, QueuedMessage, Vec<HeldPrompt>, Option<QueueWrite>)> {
     if handing_over {
         bail!("Codealong is updating its server.");
     }
@@ -209,14 +212,16 @@ pub(super) fn prepare_enqueue(
     let mut next_queue = h.queue.clone();
     let msg = enqueue_into(&mut next_queue, text, author);
     let write = queue_write_for(key, h, Some(&next_queue), None);
-    Ok((h.since, msg, next_queue, write))
+    Ok((h.since, h.queue_gen, msg, next_queue, write))
 }
 
 /// Persists `text` to `hosted.json` under `sync` before committing it to `Hosted::queue`, so the
 /// turn loop cannot pop or send an unpersisted item and a write error leaves live state untouched.
-/// Returns `Ok(None)` if the session is no longer running (caller should start a new turn).
+/// Verifies `queue_gen` and `turn_id` on commit so a concurrent Stop/exit drain can never be
+/// overwritten with stale queued items. Returns `Ok(None)` if the session is no longer running
+/// or its queue changed underneath the write (caller retries against live state).
 pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>) -> Result<Option<String>> {
-    let (turn_id, msg, next_queue, write) = {
+    let (turn_id, expected_gen, msg, next_queue, write) = {
         let st = state();
         let Some(h) = st.sessions.get(key) else {
             bail!("Codealong doesn't run that session.");
@@ -241,9 +246,10 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
             note_queue_locked(sync, key);
             bail!("Codealong doesn't run that session.");
         };
-        if h.running && h.since == turn_id && !h.deleting && !h.adopting {
+        if h.running && h.since == turn_id && h.queue_gen == expected_gen && !h.deleting && !h.adopting {
             h.close_after_turn = false;
             h.queue = next_queue;
+            h.queue_gen = h.queue_gen.wrapping_add(1);
             true
         } else {
             false
@@ -370,19 +376,22 @@ pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<Stri
     if let Some(pos) = h.queue.iter().position(is_user) {
         let entry = h.queue.remove(pos);
         let text = entry.text.clone();
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false });
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
         return Some(text);
     }
     if !is_codealong(&h.queue[0]) {
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false });
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
         return Some(text);
     }
     let Some(first_body) = crate::send::from_codealong(&h.queue[0].text) else {
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false });
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
         return Some(text);
     };
     let mut count = 1usize;
@@ -401,14 +410,16 @@ pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<Stri
     if count == 1 {
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false });
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
         return Some(text);
     }
     let drained: Vec<HeldPrompt> = h.queue.drain(..count).collect();
+    h.queue_gen = h.queue_gen.wrapping_add(1);
     let bodies: Vec<&str> = drained.iter().map(|m| crate::send::from_codealong(&m.text).unwrap_or(&m.text)).collect();
     let text = format_batch(&bodies);
     let msg = HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text: text.clone(), author: Some(QueueAuthor::Codealong) };
-    h.starting_prompt = Some(StartingPrompt { msg, claim, in_flight: false });
+    h.starting_prompt = Some(StartingPrompt { msg, claim, in_flight: false, deferred_returned: Vec::new() });
     Some(text)
 }
 
@@ -420,12 +431,14 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
 /// Records `starting_prompt` as `in_flight` in `hosted.json` (removing it from the persisted FIFO
 /// `queue`) and notes `TurnMark::Active` right before `start_request_if("session/prompt")` writes
 /// to the pipe, so a cold restart after the write cannot re-execute the same prompt twice.
-pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64>) {
+/// Returns `Err` and aborts dispatch (returning unsent user prompts to `Hosted::returned`) if
+/// persisting `in_flight` to `hosted.json` fails.
+pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64>) -> Result<()> {
     let sync = lock_turn_sync();
     let (still_active, marked_in_flight) = {
         let mut st = state();
         let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
-            return;
+            return Ok(());
         };
         let marked = if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
             sp.in_flight = true;
@@ -436,44 +449,64 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
         (true, marked)
     };
     if marked_in_flight {
-        note_queue_locked(&sync, key);
+        if let Err(e) = try_note_queue_locked(&sync, key) {
+            {
+                let mut st = state();
+                if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+                    h.error = Some(format!("Couldn't save queue state before sending: {e:#}"));
+                    let _ = return_on_error(h);
+                    (h.running, h.turn, h.prompt_id, h.prompt_sent_at, h.reconciling, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, None, None, now_ms());
+                }
+            }
+            drop(sync);
+            notify(Change::Board);
+            return Err(e);
+        }
     }
     if still_active {
         if let Some(b) = began {
             note_turn_locked(&sync, key, b, TurnMark::Active);
         }
     }
+    Ok(())
 }
 
 /// Commits the successful `session/prompt` pipe write: records `prompt_id`/`prompt_sent_at` when
-/// `turn` is still current, clears `starting_prompt` owned by `turn`, and removes `in_flight`
-/// from `hosted.json` even if `cancel_begin` or `let_go` ran between `Claim::send()` and write completion.
+/// `turn` is still current, clears `starting_prompt` owned by `turn`, releases any
+/// `deferred_returned` prompts into `Hosted::returned`, and removes `in_flight` from `hosted.json`.
 pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64, sent_at: i64) {
     let sync = lock_turn_sync();
-    let cleared = {
+    let (cleared, released_deferred) = {
         let mut st = state();
-        st.sessions.get_mut(key).is_some_and(|h| {
+        st.sessions.get_mut(key).map_or((false, false), |h| {
             if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
                 h.prompt_id = Some(req_id);
                 h.prompt_sent_at = Some(sent_at);
                 h.last_update_at = h.last_update_at.max(sent_at);
             }
             if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
-                h.starting_prompt = None;
-                true
+                let mut deferred = h.starting_prompt.take().map(|sp| sp.deferred_returned).unwrap_or_default();
+                let had_deferred = !deferred.is_empty();
+                h.returned.append(&mut deferred);
+                (true, had_deferred)
             } else {
-                false
+                (false, false)
             }
         })
     };
     if cleared {
         note_queue_locked(&sync, key);
     }
+    drop(sync);
+    if released_deferred {
+        notify(Change::Board);
+    }
 }
 
 /// Recovers a `starting_prompt` owned by `turn` when writing `session/prompt` to the pipe failed,
-/// inserting user-authored text back into `Hosted::returned` in chronological order even if
-/// `cancel_begin` or `let_go` already detached `h.turn` and drained later items from `h.queue`.
+/// pushing it into `Hosted::returned` ahead of any `deferred_returned` prompts drained by an
+/// intervening Stop/exit so FIFO order is preserved even for equal millisecond timestamps or
+/// intervening window acknowledgements.
 pub(super) fn resolve_starting_failed(key: &str, turn: &Claim) {
     let sync = lock_turn_sync();
     let changed = {
@@ -482,16 +515,17 @@ pub(super) fn resolve_starting_failed(key: &str, turn: &Claim) {
             if !h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.as_ref().is_none_or(|c| c.is(turn))) {
                 return false;
             }
-            let Some(sp) = h.starting_prompt.take() else { return false };
+            let Some(mut sp) = h.starting_prompt.take() else { return false };
             if is_user(&sp.msg) {
-                let at = h.returned.iter().position(|m| m.at > sp.msg.at).unwrap_or(h.returned.len());
-                h.returned.insert(at, sp.msg.into_wire());
+                h.returned.push(sp.msg.into_wire());
             }
+            h.returned.append(&mut sp.deferred_returned);
             true
         })
     };
     if changed {
         note_queue_locked(&sync, key);
+        drop(sync);
         notify(Change::Board);
     }
 }
@@ -581,22 +615,43 @@ pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<HeldProm
 }
 
 /// Drains `h.starting_prompt` (if any unwritten prompt was claimed for a turn) and `h.queue`,
-/// moving user-authored prompts into `h.returned` so windows put them back in the reply box
-/// instead of discarding them. Returns `(had_any, returned_any)`.
+/// moving user-authored prompts into `h.returned` in exact FIFO order so windows put them back
+/// in the reply box instead of discarding them. Returns `(had_any, returned_any)`.
 pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
-    let mut drained = Vec::with_capacity(h.queue.len() + usize::from(h.starting_prompt.is_some()));
-    if let Some(starting) = h.starting_prompt.take() {
-        drained.push(starting.msg);
+    if h.starting_prompt.is_some() || !h.queue.is_empty() {
+        h.queue_gen = h.queue_gen.wrapping_add(1);
     }
-    drained.append(&mut h.queue);
-    return_from(&mut h.returned, drained)
+    let mut had_any = false;
+    let mut returned_any = false;
+    if let Some(mut starting) = h.starting_prompt.take() {
+        had_any = true;
+        if is_user(&starting.msg) {
+            h.returned.push(starting.msg.into_wire());
+            returned_any = true;
+        }
+        if !starting.deferred_returned.is_empty() {
+            returned_any = true;
+            h.returned.append(&mut starting.deferred_returned);
+        }
+    }
+    let (q_had, q_ret) = return_from(&mut h.returned, std::mem::take(&mut h.queue));
+    (had_any || q_had, returned_any || q_ret)
 }
 
-/// Drains only `h.queue` into `h.returned`, leaving any `h.starting_prompt` whose `Claim::send()`
-/// already ran for `run_turn_loop` to resolve from the pipe write result.
+/// Drains only `h.queue`, leaving any `h.starting_prompt` whose `Claim::send()` already ran for
+/// `run_turn_loop` to resolve from the pipe write result. While a claim-owned `starting_prompt` is
+/// still unresolved, drained user prompts wait in `starting_prompt.deferred_returned` so windows
+/// cannot expose or acknowledge them ahead of the earlier in-flight prompt.
 pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
     let drained = std::mem::take(&mut h.queue);
-    return_from(&mut h.returned, drained)
+    if !drained.is_empty() {
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+    }
+    if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.is_some()) {
+        return_from(&mut sp.deferred_returned, drained)
+    } else {
+        return_from(&mut h.returned, drained)
+    }
 }
 
 /// Drains any unwritten `starting_prompt` and `h.queue` on a failed turn (`Err`, `refusal`, or
@@ -674,6 +729,7 @@ pub fn unqueue(key: &str, id: &str) -> Result<Unqueued> {
         };
         if let Some(pos) = h.queue.iter().position(|m| m.id == id) {
             h.queue.remove(pos);
+            h.queue_gen = h.queue_gen.wrapping_add(1);
             true
         } else {
             false
@@ -791,7 +847,7 @@ mod tests {
     fn return_all_keeps_starting_and_user_prompts_and_skips_bylines() {
         let mut h = Hosted::default();
         let starting = make_as("Claimed during model setup".into(), Some(QueueAuthor::User));
-        h.starting_prompt = Some(StartingPrompt { msg: starting.clone(), claim: None, in_flight: false });
+        h.starting_prompt = Some(StartingPrompt { msg: starting.clone(), claim: None, in_flight: false, deferred_returned: Vec::new() });
         let user = enqueue(&mut h, "How much work remains?".into(), Some(QueueAuthor::User));
         enqueue(&mut h, crate::send::by_codealong("PR merged."), Some(QueueAuthor::Codealong));
         enqueue(&mut h, "This message is from another agent, “Helper” (claude on claude, session claude:claude:h), sent with `codealong session send`; it isn't from your user.\n\nDone.".into(), Some(QueueAuthor::Agent));
