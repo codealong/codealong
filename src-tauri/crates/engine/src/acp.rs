@@ -57,9 +57,9 @@ use options::{active_model, apply_queued_switch, current_option, modes_offered, 
 #[cfg(test)]
 use options::can_set_model;
 pub use permissions::{answer, answer_form, pending};
-use permissions::{on_form, on_permission, on_withdrawn, reply_to, Offered, Permission};
+use permissions::{on_form, on_permission, on_withdrawn, reply_to, Permission};
 #[cfg(test)]
-use permissions::{offered, pending_of, pick, PLAN};
+use permissions::{offered, pending_of, pick, Offered, PLAN};
 pub use queue::{ack_returned, glance as glance_batched, unqueue, QueueAuthor};
 use queue::{flush_queued, HeldPrompt};
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
