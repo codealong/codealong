@@ -3089,11 +3089,15 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
         let acct = "test-agy-steer-auto-restore";
         let dir = store::test_dir(acct);
         let active = dir.join("active");
-        // When `FAIL_STEER` arrives while turn 1 is active, finish turn 1 cleanly with `end_turn`
-        // AND reject the steer with `-32603`; subsequent normal turns finish cleanly with `end_turn`.
+        let finish_prev = dir.join("finish_prev");
+        // When `FAIL_STEER` arrives while turn 1 is active, reject the steer with `-32603` first
+        // and settle turn 1 cleanly with `end_turn` once `finish_prev` appears (avoiding the
+        // protocol ambiguity where `$prev` `end_turn` arriving before `$id` `-32603` looks like
+        // supersession); subsequent normal turns finish cleanly with `end_turn`.
         let script = format!(
             r#"
 rejected=0
+parent=$$
 while IFS= read -r line; do
     printf '%s\n' "$line" >> "$1"
     id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
@@ -3101,12 +3105,13 @@ while IFS= read -r line; do
         *'"method":"session/prompt"'*FAIL_STEER*)
             if [ "$rejected" = "0" ]; then
                 rejected=1
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"steer rejected at turn end\"}}}}"
                 prev=$(cat '{active}' 2>/dev/null || true)
                 rm -f '{active}'
                 if [ -n "$prev" ]; then
-                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$prev,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+                    (while [ ! -f '{finish_prev}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                     if [ -f '{finish_prev}' ]; then echo "{{\"jsonrpc\":\"2.0\",\"id\":$prev,\"result\":{{\"stopReason\":\"end_turn\"}}}}"; fi) &
                 fi
-                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"steer rejected at turn end\"}}}}"
             else
                 echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
             fi
@@ -3122,6 +3127,7 @@ while IFS= read -r line; do
 done
 "#,
             active = active.display(),
+            finish_prev = finish_prev.display(),
         );
         let key = key_of(Harness::Antigravity, acct, "s1");
         let ag = stand_in(acct, &script, &dir);
@@ -3142,6 +3148,7 @@ done
 
         let err = steer_queued(&a, &key, &r1.id, None).unwrap_err().to_string();
         assert!(err.contains("steer rejected at turn end"), "{err}");
+        std::fs::write(&finish_prev, "go").unwrap();
         wait_until("clean turn end drains restored queue including automated message", 10, || !state().sessions[&key].running && state().sessions[&key].queue.is_empty());
 
         let lines = heard(&dir);
@@ -3151,6 +3158,43 @@ done
         let user_pos = lines.iter().position(|l| l.contains("User follow-up")).expect("User follow-up ran");
         let restored_r1_pos = lines.iter().rposition(|l| l.contains("FAIL_STEER review 1")).unwrap();
         assert!(user_pos < restored_r1_pos && restored_r1_pos <= second_review, "restored automated message kept its relative position after User follow-up and ahead of/with Review 2: {lines:?}");
+
+        // Also exercise the `!prev_still_pending` rollback branch deterministically: when the
+        // previous prompt settled cleanly (`PreviousSettled(Ok)`) while the steer was refused
+        // (`STEER_NEW_FAILED`), rollback must still restore the automated message in relative
+        // order and drain it via `TurnStart::Settled`.
+        let prev_turn = Claim::already_sent();
+        let (prep, r1_msg, after_ids) = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.running = true;
+            h.turn = Some(prev_turn);
+            h.prompt_id = Some(999);
+            let _ = queue::enqueue(h, "User 2".into(), Some(QueueAuthor::User));
+            let _ = queue::enqueue(h, crate::send::by_codealong("Auto settled 1"), Some(QueueAuthor::Codealong));
+            let _ = queue::enqueue(h, crate::send::by_codealong("Auto settled 2"), Some(QueueAuthor::Codealong));
+            let prep = prep_prompt_steer(h, ag.lease()).unwrap();
+            let after_ids = vec![h.queue[2].id.clone()];
+            let r1_msg = h.queue.remove(1);
+            h.steering = Some(SteerClaim::new(r1_msg.clone(), after_ids.clone()));
+            let sup = h.superseded.take().unwrap();
+            // Mark `STEER_NEW_FAILED` and queue `NewSettled(Refused)` ahead of `PreviousSettled(Ok)`
+            // so `finish_prompt_steer` deterministically enters `rollback` with `!prev_still_pending`.
+            prep.handoff_state.store(STEER_NEW_FAILED, Ordering::SeqCst);
+            let _ = sup.tx.send(SteerSignal::NewSettled(NewSteerOutcome::Refused(anyhow!("steer rejected at turn end"))));
+            let _ = sup.tx.send(SteerSignal::PreviousSettled(Ok(json!({ "stopReason": "end_turn" }))));
+            (prep, r1_msg, after_ids)
+        };
+        let text = r1_msg.text.clone();
+        let err = finish_prompt_steer(&key, &text, prep, Some((r1_msg, after_ids)), REQUEST_TIMEOUT, &dir, &dir).unwrap_err().to_string();
+        assert!(err.contains("stopping"), "{err}");
+        wait_until("Settled fallback drains restored automated message", 10, || !state().sessions[&key].running && state().sessions[&key].queue.is_empty());
+        let lines = heard(&dir);
+        let u2 = lines.iter().position(|l| l.contains("User 2")).expect("User 2 ran");
+        let a1 = lines.iter().position(|l| l.contains("Auto settled 1")).expect("Auto settled 1 restored and ran");
+        let a2 = lines.iter().position(|l| l.contains("Auto settled 2")).expect("Auto settled 2 ran");
+        assert!(u2 < a1 && a1 <= a2, "Settled fallback must preserve relative order: {lines:?}");
+
         cleanup(acct, &key, &dir);
     }
 
