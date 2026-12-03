@@ -155,8 +155,9 @@ pub fn plan(board: &Board, archived: &crate::archived::ArchivedIndex, cfg: &Conf
     };
     let branch_goes = branch.as_ref().is_some_and(|b| !listed.iter().any(|w| w.path != path && w.branch.as_ref() == Some(b)));
     // Count running sessions across both live lanes and `ArchivedIndex` (archived-but-live
-    // sessions are extracted off `board.lanes` on publish and must still hold their worktree).
-    let running = running_in(board, archived, lane_id, ending.map(|s| s.key.as_str()));
+    // sessions are extracted off `board.lanes` on publish and must still hold their worktree),
+    // including live sessions listed in another lane whose `cwd` or `own_worktree` sits in `path`.
+    let running = running_in(board, archived, lane_id, &path, ending.map(|s| s.key.as_str()));
     let git = checked.as_ref().ok().map(Facts::git);
     let merged = checked.as_ref().ok().and_then(|f| crate::github::merged_pr(&f.head));
     // A lock holds while the process that took it runs, the session being ended aside.
@@ -396,19 +397,46 @@ fn saved_from_connectors(path: &Path) -> Option<String> {
     }
 }
 
-/// How many sessions run in the worktree `lane_id` across live `board` lanes, extracted
-/// `archived` sessions, and live zero-turn sessions kept off the board, excluding `except`.
-fn running_in(board: &Board, archived: &crate::archived::ArchivedIndex, lane_id: &str, except: Option<&str>) -> usize {
-    let lane = board.lanes.iter().find(|l| l.id == lane_id && l.device.is_none());
-    let live_keys: std::collections::HashSet<&str> = lane
-        .into_iter()
-        .flat_map(|l| l.sessions.iter().filter(|s| s.visitor.is_none() && s.live && except != Some(s.key.as_str())).map(|s| s.key.as_str()))
-        .collect();
-    let arch = archived
+/// Whether `candidate` (a session's `cwd` or `own_worktree`) sits inside `worktree`, matching
+/// either raw paths or canonical paths across symlinks.
+fn path_in_worktree(candidate: &str, worktree: &Path, worktree_real: Option<&Path>) -> bool {
+    if candidate.is_empty() {
+        return false;
+    }
+    let p = Path::new(candidate);
+    if p == worktree || p.starts_with(worktree) {
+        return true;
+    }
+    worktree_real.is_some_and(|real| dunce::canonicalize(p).is_ok_and(|c| c == real || c.starts_with(real)))
+}
+
+/// How many sessions run in the worktree `lane_id` (`path`) across live `board` lanes, extracted
+/// `archived` sessions, and live zero-turn sessions kept off the board, excluding `except`. Also
+/// counts live sessions listed in another lane whose `cwd` or `own_worktree` sits inside `path`
+/// (e.g. a multi-repo session whose board lane moved to another repo while its process still runs
+/// in this worktree).
+fn running_in(board: &Board, archived: &crate::archived::ArchivedIndex, lane_id: &str, path: &Path, except: Option<&str>) -> usize {
+    let real = dunce::canonicalize(path).ok();
+    let holds = |l: &Lane, s: &Session| {
+        l.device.is_none()
+            && s.visitor.is_none()
+            && s.live
+            && except != Some(s.key.as_str())
+            && (l.id == lane_id
+                || path_in_worktree(&s.cwd, path, real.as_deref())
+                || s.own_worktree.as_deref().is_some_and(|w| path_in_worktree(w, path, real.as_deref())))
+    };
+    let mut live_keys: std::collections::HashSet<&str> = board
+        .lanes
         .iter()
-        .filter(|(l, s)| l.id == lane_id && s.visitor.is_none() && s.live && except != Some(s.key.as_str()) && !live_keys.contains(s.key.as_str()))
-        .count();
-    live_keys.len() + arch + archived.unlisted_running_in(lane_id)
+        .flat_map(|l| l.sessions.iter().filter(move |s| holds(l, s)).map(|s| s.key.as_str()))
+        .collect();
+    for (l, s) in archived.iter() {
+        if holds(l, s) {
+            live_keys.insert(s.key.as_str());
+        }
+    }
+    live_keys.len() + archived.unlisted_running_in(lane_id)
 }
 
 /// Reads the worktree again just before it goes: what the plan saw must still hold, the same
@@ -528,7 +556,7 @@ pub fn remove(
         &plan,
         &|| {
             let (board, archived) = snapshot();
-            running_in(&board, &archived, lane_id, except)
+            running_in(&board, &archived, lane_id, &plan.path, except)
         },
         &|| crate::reusable::load().ok().and_then(|s| s.get(lane_id)) == Some(true),
     );
@@ -1108,7 +1136,7 @@ mod tests {
         let empty = crate::archived::ArchivedIndex::default();
         let clean_plan = plan(&board, &empty, &cfg, wt.to_str().unwrap(), None).unwrap();
         assert_eq!(clean_plan.kept, None);
-        let recheck = carry_out(&clean_plan, &|| running_in(&board, &archived, wt.to_str().unwrap(), None), &|| false);
+        let recheck = carry_out(&clean_plan, &|| running_in(&board, &archived, wt.to_str().unwrap(), &wt, None), &|| false);
         assert_eq!(recheck, Err("live-arch stays: a session is running in it now.".into()));
         assert!(wt.exists());
 
@@ -1246,5 +1274,74 @@ mod tests {
         assert!(wt.exists(), "worktree must remain on disk while unprompted terminal runs");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A live session listed in another repo's lane (e.g. a multi-repo session that worked in
+    /// `atlas` while its process `cwd` or `own_worktree` is still `calm-lark`) must hold the
+    /// worktree in both `cleanup::plan` and `cleanup::remove`, whether live on the board or
+    /// extracted into `ArchivedIndex`.
+    #[test]
+    fn cross_lane_live_session_holds_worktree_in_plan_and_remove() {
+        let dir = crate::fixtures::scratch("cleanup-cross-lane");
+        let dir = dunce::canonicalize(&dir).unwrap();
+        let main = dir.join("infra");
+        let git = |args: &[&str]| procs::run("git", &[&["-C", main.to_str().unwrap()], args].concat(), None, Duration::from_secs(20)).unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(main.join(".gitignore"), ".codealong/\n").unwrap();
+        git(&["add", ".gitignore"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]);
+        let origin = dir.join("origin.git");
+        procs::run("git", &["init", "-q", "--bare", origin.to_str().unwrap()], None, Duration::from_secs(20)).unwrap();
+        git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&["push", "-q", "origin", "main"]);
+        let wt = main.join(".codealong/worktrees/calm-lark");
+        git(&["worktree", "add", "-q", "-b", "feat-batch", wt.to_str().unwrap(), "main"]);
+        let wt_str = wt.to_string_lossy().into_owned();
+        let other = dir.join("atlas");
+        std::fs::create_dir_all(&other).unwrap();
+        let other_str = other.to_string_lossy().into_owned();
+
+        let make_board = |other_session: Session| {
+            let wt_lane = Lane {
+                callsign: "calm-lark".into(),
+                origin: Origin::ClaudeApp,
+                branch: Some("feat-batch".into()),
+                git: Some(crate::git::status(&wt, Some("origin/main"))),
+                ..crate::fixtures::lane(&wt_str, vec![])
+            };
+            let other_lane = crate::fixtures::lane(&other_str, vec![other_session]);
+            let mut board = Board { lanes: vec![wt_lane, other_lane], ..Board::default() };
+            let archived = std::sync::Arc::new(crate::archived::ArchivedIndex::extract(&mut board));
+            (std::sync::Arc::new(board), archived)
+        };
+        let cfg = Config::default();
+
+        // 1. Live session listed in `atlas` whose `cwd` is inside `calm-lark`.
+        let by_cwd = Session { live: true, cwd: wt.join("sub").to_string_lossy().into_owned(), ..crate::fixtures::session("antigravity:ag:worker") };
+        let (board, archived) = make_board(by_cwd);
+        let p = plan(&board, &archived, &cfg, &wt_str, None).unwrap();
+        assert!(p.kept.as_deref().is_some_and(|w| w.contains("running")), "cwd holder keeps worktree: {p:?}");
+        let removed = remove(&|| (std::sync::Arc::clone(&board), std::sync::Arc::clone(&archived)), &cfg, &wt_str, None).unwrap();
+        assert!(removed.result.is_err(), "{:?}", removed.result);
+        assert!(wt.exists());
+
+        // 2. Live session listed in `atlas` whose `own_worktree` is `calm-lark` (archived too).
+        let by_own = Session {
+            live: true,
+            archived: true,
+            cwd: other_str.clone(),
+            own_worktree: Some(wt_str.clone()),
+            ..crate::fixtures::session("antigravity:ag:arch-worker")
+        };
+        let (board2, archived2) = make_board(by_own);
+        let p2 = plan(&board2, &archived2, &cfg, &wt_str, None).unwrap();
+        assert!(p2.kept.as_deref().is_some_and(|w| w.contains("running")), "archived own_worktree holder keeps worktree: {p2:?}");
+
+        // 3. Once the cross-lane session is no longer live, the worktree can be removed.
+        let stopped = Session { live: false, cwd: wt_str.clone(), own_worktree: Some(wt_str.clone()), ..crate::fixtures::session("antigravity:ag:worker") };
+        let (board3, archived3) = make_board(stopped);
+        let p3 = plan(&board3, &archived3, &cfg, &wt_str, None).unwrap();
+        assert_eq!(p3.kept, None);
     }
 }
