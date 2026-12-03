@@ -334,12 +334,24 @@ fn names_a_lock(file: &Path) -> bool {
 }
 
 /// Whether a process holds a lock on `file` exclusively, as cargo holds a build folder's: a
-/// shared lock of Codealong's own on it is refused. One that's had is given back at once, as the
-/// file closes, so a build that asks for the lock in that moment waits that long. Only a regular
-/// file is asked: opening a named pipe to read waits for something to write to it, and this runs
-/// on the engine's thread.
+/// shared lock of Codealong's own on it is refused. One that's had is given back at once with
+/// `unlock`, not left to closing the descriptor: a concurrent `fork` inherits the open file
+/// description until `exec` and would otherwise keep the shared `flock` alive past our return.
+/// Only a regular file is asked: opening a named pipe to read waits for something to write to it,
+/// and this runs on the engine's thread.
 pub fn held_exclusively(file: &Path) -> bool {
-    std::fs::metadata(file).is_ok_and(|m| m.is_file()) && std::fs::File::open(file).is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+    std::fs::metadata(file).is_ok_and(|m| m.is_file()) && std::fs::File::open(file).is_ok_and(|f| probe_exclusive_lock(&f))
+}
+
+fn probe_exclusive_lock(file: &std::fs::File) -> bool {
+    match file.try_lock_shared() {
+        Ok(()) => {
+            let _ = file.unlock();
+            false
+        }
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(_) => false,
+    }
 }
 
 /// What `ps` listed, as pid, parent, CPU and command line, leaving out a process whose CPU time it
@@ -923,7 +935,8 @@ mod tests {
     }
 
     /// A lock file is held exclusively while another open of it has the exclusive lock, not while
-    /// it's held shared or not at all; and asking leaves it as it was.
+    /// it's held shared or not at all; and asking leaves it as it was, even if a concurrent `fork`
+    /// duplicates the probe's open file description before `exec`.
     #[test]
     fn a_lock_held_exclusively_is_told_from_a_shared_one() {
         let dir = std::env::temp_dir().join(format!("codealong-lock-{}", std::process::id()));
@@ -940,7 +953,18 @@ mod tests {
         file.unlock().unwrap();
         // Codealong's own shared lock went with its look: the file can be had exclusively again.
         assert!(file.try_lock().is_ok());
+        file.unlock().unwrap();
+        // A duplicate of the probe's open file description (as a concurrent `fork` inherits until
+        // `exec`) keeps it open past dropping `probe`; only an explicit unlock releases the lock.
+        let probe = std::fs::File::open(&path).unwrap();
+        let inherited = probe.try_clone().unwrap();
+        assert!(!super::probe_exclusive_lock(&probe));
+        drop(probe);
+        assert!(file.try_lock().is_ok(), "shared lock must be unlocked even while a cloned fd lives");
+        file.unlock().unwrap();
+        drop(inherited);
         assert!(!super::held_exclusively(&dir.join("no-such.lock")));
+        drop(file);
         std::fs::remove_dir_all(&dir).ok();
     }
 
