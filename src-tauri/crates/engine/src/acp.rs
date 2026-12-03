@@ -750,7 +750,21 @@ fn prompt_blocks_in(text: &str, can_image: bool, images: &Path, files: &Path) ->
 }
 
 /// Starts a session in `cwd` on `prompt` and returns its key. The turn runs on; the board shows it.
+#[cfg(test)]
 pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> Result<String> {
+    start_as(a, cwd, prompt, model, effort, None)
+}
+
+/// Like `start`, recording the initial prompt's known `QueueAuthor` so automated starts (reviews,
+/// schedules, handoffs) don't leak into the user's reply box and user prompts keep user authorship.
+pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>) -> Result<String> {
+    start_inner(a, cwd, prompt, model, effort, author, #[cfg(test)] None)
+}
+
+fn start_inner(
+    a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>,
+    #[cfg(test)] remembered_file: Option<PathBuf>,
+) -> Result<String> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
     let ag = agent(a)?;
@@ -771,13 +785,22 @@ pub fn start(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effo
     };
     let key = key_of(harness, &a.name, &id);
     let cwd_s = cwd.to_string_lossy().into_owned();
-    remember(Remembered::new(harness, a.name.clone(), id.clone(), cwd_s.clone()));
-    let mut hosted = Hosted { account: a.name.clone(), id, cwd: cwd_s, loaded: true, held: true, no_model: no_model(&options, model), options, remembered: true, ..Default::default() };
+    let rec = Remembered::new(harness, a.name.clone(), id.clone(), cwd_s.clone());
+    let mut hosted = Hosted {
+        account: a.name.clone(), id, cwd: cwd_s, loaded: true, held: true, no_model: no_model(&options, model), options, remembered: true,
+        #[cfg(test)] remembered_file,
+        ..Default::default()
+    };
+    let was = (hosted.since, hosted.error.clone(), hosted.cut_off, hosted.not_cut_off);
     let turn = (!prompt.trim().is_empty()).then(|| begin(&mut hosted));
-    if let Some(turn) = &turn { queue::seed_hosted_starting(&mut hosted, turn, prompt, None); }
     state().sessions.insert(key.clone(), hosted);
+    remember_for(&key, rec);
     if let Some(turn) = turn {
-        run_turn(ag.into_arc(), key.clone(), prompt.to_string(), turn);
+        match queue::seed_starting_prompt(&key, &turn, prompt, author) {
+            Ok(true) => run_turn_as(ag.into_arc(), key.clone(), prompt.to_string(), author, turn),
+            Ok(false) => { drop(ag); retire_if_stale(&a.name); bail!("Stopped before it was sent."); }
+            Err(e) => { abandon(&key, &turn, was, &e); drop(ag); return Err(e); }
+        }
     } else {
         drop(ag);
         retire_if_stale(&a.name);
@@ -803,8 +826,8 @@ pub fn adopt_as(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Optio
 
 /// Like `adopt`, but on error also reports whether the session was already picked up or claimed by
 /// another send (`true`) so callers like `Claude::move_to_codealong` keep the target transcript.
-pub(crate) fn adopt_status(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> std::result::Result<String, (anyhow::Error, bool)> {
-    adopt_inner(a, id, cwd, prompt, model, effort, None, #[cfg(test)] None)
+pub(crate) fn adopt_status(a: &AccountCfg, id: &str, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<QueueAuthor>) -> std::result::Result<String, (anyhow::Error, bool)> {
+    adopt_inner(a, id, cwd, prompt, model, effort, author, #[cfg(test)] None)
 }
 
 fn adopt_inner(
@@ -862,12 +885,21 @@ fn adopt_inner(
     let no_model = no_model(&options, model);
     set(&key, |h| (h.options, h.no_model) = (options, no_model));
     if let Some(turn) = turn {
-        if !queue::seed_starting_prompt(&key, &turn, prompt, author) {
-            drop(ag); drop(_loading); retire_if_stale(&a.name);
-            return Err((anyhow!("Stopped before it was sent."), true));
+        match queue::seed_starting_prompt(&key, &turn, prompt, author) {
+            Ok(true) => {
+                drop(_loading);
+                run_turn_as(ag.into_arc(), key.clone(), prompt.to_string(), author, turn);
+            }
+            Ok(false) => {
+                drop(ag); drop(_loading); retire_if_stale(&a.name);
+                return Err((anyhow!("Stopped before it was sent."), true));
+            }
+            Err(e) => {
+                abandon(&key, &turn, was, &e);
+                drop(ag); drop(_loading);
+                return Err((e, true));
+            }
         }
-        drop(_loading);
-        run_turn_as(ag.into_arc(), key.clone(), prompt.to_string(), author, turn);
     } else {
         drop(_loading); drop(ag); retire_if_stale(&a.name);
     }
@@ -1159,11 +1191,23 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
     // `_loading` closes the worker if archiving deferred `close_after_turn` while `load` ran.
     // Otherwise seed `h.starting_prompt` before launching `run_turn_as` (preserving any existing
     // `HeldPrompt` from `send_held`) so follow-ups queued during `ready_model` persist `[A, B]`.
-    if !queue::seed_starting_prompt(key, &turn, text, author) {
-        drop(ag);
-        drop(_loading);
-        retire_if_stale(&a.name);
-        bail!("Stopped before it was sent.");
+    match queue::seed_starting_prompt(key, &turn, text, author) {
+        Ok(true) => {}
+        Ok(false) => {
+            drop(ag);
+            drop(_loading);
+            retire_if_stale(&a.name);
+            bail!("Stopped before it was sent.");
+        }
+        Err(e) => {
+            if cut_at.is_some() {
+                set(key, |h| h.claimed_cut = was_claimed);
+            }
+            abandon(key, &turn, was, &e);
+            drop(ag);
+            drop(_loading);
+            return Err(e);
+        }
     }
     drop(_loading);
     run_turn_as(ag.into_arc(), key.to_string(), text.to_string(), author, turn);
@@ -2632,7 +2676,7 @@ done"#,
         state().agents.insert(account.into(), ag);
 
         let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": app_home.to_string_lossy() })).unwrap();
-        let adopter = std::thread::spawn(move || adopt_status(&a, "s-sm-err", Path::new("/w"), "Run", None, None));
+        let adopter = std::thread::spawn(move || adopt_status(&a, "s-sm-err", Path::new("/w"), "Run", None, None, None));
         wait_until("start_mode set_config_option written", 10, || heard(&dir).iter().any(|l| l.contains("session/set_config_option")));
         assert!(state().sessions[&key].held, "load must record held immediately after session/resume");
 
@@ -5720,12 +5764,15 @@ done
             let dir = store::test_dir(&format!("acp-adopt-author-{label}"));
             let hosted_path = dir.join("hosted.json");
             let lock_path = dir.join("hosted.json.lock");
+            let in_ready_model = dir.join("in-ready-model");
             let gate_model = dir.join("gate-model");
-            // `session/resume` returns no model option while `model: Some("gemini-4-neon")` sets
-            // `no_model`, so `adopt_inner` returns `Ok(key)` and `run_turn_loop` blocks in
-            // `ready_model` waiting on `gate_model`.
+            // 1st `session/set_config_option` (during `tune` inside `adopt_inner`) answers
+            // immediately with no model; 2nd (inside `ready_model` on the worker thread) writes
+            // `in_ready_model` and blocks on `gate_model` so B queues and `hosted.json.lock` is
+            // blocked strictly before `commit_turn_start` / `session/prompt`.
             let script = format!(
-                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}}]}}}}";; *'"method":"session/set_config_option"'*'"configId":"mode"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}}]}}}}";; *'"method":"session/set_config_option"'*) while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{{\"value\":\"gemini-4-neon\"}}]}}]}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                r#"mode_calls=0; while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}}]}}}}";; *'"method":"session/set_config_option"'*'"configId":"mode"'*) mode_calls=$((mode_calls + 1)); if [ "$mode_calls" -ge 2 ]; then : > '{}'; while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}},{{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{{\"value\":\"gemini-4-neon\"}}]}}]}}}}"; else echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}}]}}}}"; fi;; *'"method":"session/set_config_option"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{{\"value\":\"gemini-4-neon\"}}]}}]}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                in_ready_model.display(),
                 gate_model.display()
             );
             let account = format!("test-adopt-author-{label}");
@@ -5736,7 +5783,7 @@ done
 
             let adopted_key = adopt_inner(&a, "s1", &dir, prompt, Some("gemini-4-neon"), None, author, Some(hosted_path.clone())).unwrap();
             assert_eq!(adopted_key, key);
-            wait_until("ready_model set_config_option sent", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/set_config_option""#)));
+            wait_until("worker reached ready_model second mode refresh", 10, || in_ready_model.exists());
             let s_b = send_as(&a, &key, "User follow-up B", None, Some(QueueAuthor::User)).unwrap();
             assert!(s_b.queued.is_some());
 
@@ -5745,8 +5792,168 @@ done
             std::fs::write(&gate_model, "go").unwrap();
             wait_until("adopted turn aborts cleanly", 10, || !state().sessions[&key].running && Arc::strong_count(&state().agents[&account]) == 1);
 
+            let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
+            assert!(prompts.is_empty(), "{label}: neither A nor B may reach adapter after forced commit failure: {prompts:?}");
             let h = state().sessions[&key].clone();
             assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), expected_returned, "{label}: wrong returned prompts");
+
+            state().sessions.remove(&key);
+            state().agents.remove(&account);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// When direct prompt A blocks in `session/resume` (`load`) and prompt B queues behind it
+    /// (writing `[B]` to `hosted.json`), A's `seed_starting_prompt` must persist `[A, B]` under
+    /// `TURN_SYNC` BEFORE acknowledging `"Sent."`, so a cold restart before dispatch recovers both.
+    #[test]
+    fn send_during_gated_resume_persists_direct_prompt_ahead_of_queued_before_dispatch() {
+        init(|_| {});
+        let dir = store::test_dir("acp-send-resume-persist");
+        let hosted_path = dir.join("hosted.json");
+        let in_resume = dir.join("in-resume");
+        let gate_resume = dir.join("gate-resume");
+        let in_ready_model = dir.join("in-ready-model");
+        let gate_model = dir.join("gate-model");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) : > '{}'; while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}}]}}}}";; *'"method":"session/set_config_option"'*) : > '{}'; while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}},{{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{{\"value\":\"gemini-4-neon\"}}]}}]}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            in_resume.display(),
+            gate_resume.display(),
+            in_ready_model.display(),
+            gate_model.display()
+        );
+        let account = "test-send-resume-persist";
+        let key = key_of(Harness::Antigravity, account, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, account.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        stand_in(account, &script, &dir);
+        *state().agents[account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+
+        let a1 = a.clone();
+        let k1 = key.clone();
+        let sender_a = std::thread::spawn(move || send_as(&a1, &k1, "Direct prompt A", None, Some(QueueAuthor::User)));
+        wait_until("session/resume started", 10, || in_resume.exists());
+
+        // B queues while A is still blocked inside `session/resume`, writing `[B]` to `hosted.json`.
+        let s_b = send_as(&a, &key, "Queued prompt B", None, Some(QueueAuthor::User)).unwrap();
+        assert!(s_b.queued.is_some());
+        let during_load: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(during_load[0].queue.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Queued prompt B"]);
+
+        // Let `session/resume` finish; A must persist `[A, B]` BEFORE returning `"Sent."` and
+        // before the worker finishes `ready_model` / dispatches `session/prompt`.
+        std::fs::write(&gate_resume, "go").unwrap();
+        let s_a = sender_a.join().unwrap().unwrap();
+        assert_eq!((s_a.message.as_str(), s_a.queued), ("Sent.", None));
+        wait_until("worker blocked in ready_model", 10, || in_ready_model.exists());
+
+        let prompts_before: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
+        assert!(prompts_before.is_empty(), "A must not have dispatched yet while gate_model is closed");
+        let reloaded = store::read_or_default::<Vec<Remembered>>(&hosted_path)[0].clone().into_hosted(now_ms());
+        assert_eq!(reloaded.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Direct prompt A", "Queued prompt B"], "cold restart right after Sent. and before dispatch must recover [A, B]");
+
+        std::fs::write(&gate_model, "go").unwrap();
+        wait_until("turns finish", 10, || !state().sessions[&key].running && Arc::strong_count(&state().agents[account]) == 1);
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When `hosted.json` is corrupt for a lone direct send (empty queue), `send_as` must return
+    /// the persistence error synchronously instead of falsely returning `"Sent."`, leave
+    /// `Hosted::returned` empty (caller keeps the draft), and write no `session/prompt`.
+    #[test]
+    fn direct_send_with_corrupt_hosted_json_returns_error_and_sends_nothing() {
+        init(|_| {});
+        let dir = store::test_dir("acp-direct-corrupt-hosted");
+        let hosted_path = dir.join("hosted.json");
+        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}";; esac; done"#;
+        let account = "test-direct-corrupt-hosted";
+        let key = key_of(Harness::Antigravity, account, "s1");
+        std::fs::write(&hosted_path, "{corrupt json").unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s1".into(),
+                cwd: "/w".into(),
+                loaded: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        stand_in(account, script, &dir);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+
+        let err = send_as(&a, &key, "Lone direct prompt", None, Some(QueueAuthor::User)).unwrap_err().to_string();
+        assert!(!err.is_empty());
+        let h = state().sessions[&key].clone();
+        assert!(!h.running);
+        assert!(h.starting_prompt.is_none());
+        assert!(h.returned.is_empty(), "caller received Err so prompt stays in box without duplicating into returned");
+        let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
+        assert!(prompts.is_empty(), "adapter must receive no session/prompt when send_as returned Err: {prompts:?}");
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Fresh starts (`start_inner`) and native account moves (`adopt_status`) honor explicit
+    /// `QueueAuthor`: stopping before dispatch keeps unbylined automated prompts (e.g. autoreview)
+    /// out of `Hosted::returned` while recovering user-authored prompts even if they retain a
+    /// Codealong byline.
+    #[test]
+    fn start_as_and_adopt_status_respect_explicit_author_on_stop_before_dispatch() {
+        init(|_| {});
+        let bylined_user = crate::send::by_codealong("User first prompt quoting Codealong");
+        for (origin, label, prompt, author, expected_returned) in [
+            ("start", "autoreview", "Review pull request #42 and check every file.", Some(QueueAuthor::Codealong), vec![]),
+            ("start", "bylined-user", bylined_user.as_str(), Some(QueueAuthor::User), vec![bylined_user.as_str()]),
+            ("move", "auto-move", "Continue on the new account.", Some(QueueAuthor::Codealong), vec![]),
+            ("move", "user-move", bylined_user.as_str(), Some(QueueAuthor::User), vec![bylined_user.as_str()]),
+        ] {
+            let dir = store::test_dir(&format!("acp-origin-author-{origin}-{label}"));
+            let hosted_path = dir.join("hosted.json");
+            let in_ready_model = dir.join("in-ready-model");
+            let gate_model = dir.join("gate-model");
+            let script = format!(
+                r#"mode_calls=0; while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/new"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"sessionId\":\"s1\",\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}}]}}}}";; *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}}]}}}}";; *'"method":"session/set_config_option"'*'"configId":"mode"'*) mode_calls=$((mode_calls + 1)); if [ "$mode_calls" -ge 2 ]; then : > '{}'; while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}},{{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{{\"value\":\"gemini-4-neon\"}}]}}]}}}}"; else echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"mode\",\"category\":\"mode\",\"currentValue\":\"default\",\"options\":[{{\"value\":\"default\"}}]}}]}}}}"; fi;; *'"method":"session/set_config_option"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{{\"value\":\"gemini-4-neon\"}}]}}]}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                in_ready_model.display(),
+                gate_model.display()
+            );
+            let account = format!("test-origin-author-{origin}-{label}");
+            stand_in(&account, &script, &dir);
+            *state().agents[&account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+            let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+
+            let key = if origin == "start" {
+                start_inner(&a, &dir, prompt, Some("gemini-4-neon"), None, author, Some(hosted_path.clone())).unwrap()
+            } else {
+                adopt_inner(&a, "s1", &dir, prompt, Some("gemini-4-neon"), None, author, Some(hosted_path.clone())).unwrap()
+            };
+            wait_until("worker blocked in ready_model", 10, || in_ready_model.exists());
+            cancel(&key).unwrap();
+            std::fs::write(&gate_model, "go").unwrap();
+            wait_until("stopped worker exits", 10, || !state().sessions[&key].running && Arc::strong_count(&state().agents[&account]) == 1);
+
+            let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
+            assert!(prompts.is_empty(), "{origin}/{label}: stopped prompt must not reach adapter: {prompts:?}");
+            let h = state().sessions[&key].clone();
+            assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), expected_returned, "{origin}/{label}: wrong returned prompts");
 
             state().sessions.remove(&key);
             state().agents.remove(&account);

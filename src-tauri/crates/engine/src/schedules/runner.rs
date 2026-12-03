@@ -1418,9 +1418,8 @@ fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule
     match step {
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
         Step::Start { spec } => {
-            let params = codealong_peer::api::params::Start { spec: spec.clone() };
-            let from = if cause.by_check { crate::actions::From::Device } else { crate::actions::From::Here };
-            match crate::actions::local(engine, &from, codealong_peer::api::START, &spec.lane_id, params).and_then(crate::actions::typed::<crate::start::Started>) {
+            let clean = StartSpec { from: None, helper: false, report: false, ..spec.clone() };
+            match crate::start::start_here_as(engine, &clean, Some(crate::acp::QueueAuthor::Codealong)).map_err(crate::util::words) {
                 Ok(started) => {
                     let said = format!("On {}{}", spec.account, spec.model.as_deref().map(|m| format!(", {m}")).unwrap_or_default());
                     if let (Some(key), true) = (&started.key, s.quiet) {

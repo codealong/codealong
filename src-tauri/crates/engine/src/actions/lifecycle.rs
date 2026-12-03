@@ -17,7 +17,8 @@ pub(super) fn start_pick(engine: &Handle, c: &Call) -> Result<Value, String> {
 
 /// Starts a session in a worktree here and links it to its todos.
 pub(super) fn start(engine: &Handle, c: &Call) -> Result<Value, String> {
-    to_value(crate::start::start_here(engine, &asked_by(spec_of(c.params)?, c.from)).map_err(words)?)
+    let author = crate::acp::QueueAuthor::from_sender(&sender_of(c.from));
+    to_value(crate::start::start_here_as(engine, &asked_by(spec_of(c.params)?, c.from), author).map_err(words)?)
 }
 
 /// The start as whoever asked may have it: only the `codealong` command names the session that

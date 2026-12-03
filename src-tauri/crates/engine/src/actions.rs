@@ -36,7 +36,7 @@ use session::*;
 pub use device::image_from;
 pub use lifecycle::end_after_turn;
 pub(crate) use lifecycle::{archive_moved, ensure_fork_not_blocked, hand_over, labels_follow};
-pub(crate) use prompts::sent_after;
+pub(crate) use prompts::{sender_of, sent_after};
 #[cfg(test)]
 pub(crate) use prompts::sent_after_with;
 

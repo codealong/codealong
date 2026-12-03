@@ -441,7 +441,7 @@ pub fn preview(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Plan
 
 /// Executes a move or handoff: native same-harness fast path when eligible, else generic handoff
 /// packet + full transcript file + target launch. Closes the source session when `!ask.keep`.
-pub fn execute(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Outcome> {
+pub(crate) fn execute_as(board: &Board, cfg: &Config, key: &str, ask: &Ask, prompt_author: Option<crate::acp::QueueAuthor>) -> Result<Outcome> {
     let (s, account, lane, cwd) = session_home(board, cfg, key)?;
     let target = resolve_target(cfg, s, &account, &ask.account)?;
 
@@ -449,7 +449,8 @@ pub fn execute(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Outc
         let home = crate::util::home();
         let place = native_place(s, target, ask.place, &home)?;
         let prompt = native_prompt(s, ask);
-        let started = start::move_to_with(board, cfg, key, &target.name, place, &prompt, ask.model.as_deref(), ask.effort.as_deref(), ask.keep)?;
+        let author = if !ask.prompt.trim().is_empty() { prompt_author } else { Some(crate::acp::QueueAuthor::Codealong) };
+        let started = start::move_to_with(board, cfg, key, &target.name, place, &prompt, ask.model.as_deref(), ask.effort.as_deref(), ask.keep, author)?;
         return Ok(Outcome {
             started,
             in_terminal: place == Place::Terminal,
@@ -504,7 +505,7 @@ pub fn execute(board: &Board, cfg: &Config, key: &str, ask: &Ask) -> Result<Outc
         report: false,
     };
 
-    let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec)?;
+    let (started, in_terminal, actual_place) = start::launch(board, cfg, &spec, Some(crate::acp::QueueAuthor::Codealong))?;
     if let Some(copy) = &started.key {
         let copy_claim = crate::send::note_waking(copy);
         if let Err(e) = crate::origins::write_handoff(copy, key, !ask.keep, Some(s.last_activity)) {
@@ -728,7 +729,7 @@ pub(crate) fn run_deferred_move(engine: &crate::engine::Handle, cfg: &Config, re
     };
     let was_pinned = board.pinned.iter().any(|k| k == &req.session);
     let seen_through = Some(s.last_activity);
-    let outcome = execute(&board, cfg, &req.session, &ask).map_err(words)?;
+    let outcome = execute_as(&board, cfg, &req.session, &ask, Some(crate::acp::QueueAuthor::Agent)).map_err(words)?;
     let after = engine.board();
     Ok(settle_deferred_launch(engine, cfg, &after, req, outcome, was_pinned, seen_through))
 }
@@ -811,7 +812,8 @@ fn run_move_or_handoff(engine: &crate::engine::Handle, cfg: &Config, key: &str, 
     let board = engine.board();
     let was_pinned = board.pinned.iter().any(|k| k == key);
     let seen_through = board.session(key).map(|(_, s)| s.last_activity);
-    let mut outcome = execute(&board, cfg, key, &ask).map_err(words)?;
+    let prompt_author = crate::acp::QueueAuthor::from_sender(&crate::actions::sender_of(from));
+    let mut outcome = execute_as(&board, cfg, key, &ask, prompt_author).map_err(words)?;
     if let Some(also) = stopped.said() {
         outcome.started.message = outcome.started.message.map(|m| format!("{m} {also}"));
     }

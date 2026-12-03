@@ -588,7 +588,7 @@ pub trait Adapter: Sync {
     /// The same, for a session hosted in Codealong (ACP): copies the full native transcript under
     /// `to` and adopts it into `to`'s ACP adapter on `model`, `effort`, and `prompt`. Returns the
     /// copy's key.
-    fn move_to_codealong(&self, _ctx: &Ctx, _session: &Session, _to: &AccountCfg, _cwd: &Path, _prompt: &str, _model: Option<&str>, _effort: Option<&str>) -> Result<String> {
+    fn move_to_codealong(&self, _ctx: &Ctx, _session: &Session, _to: &AccountCfg, _cwd: &Path, _prompt: &str, _model: Option<&str>, _effort: Option<&str>, _author: Option<crate::acp::QueueAuthor>) -> Result<String> {
         bail!("{} can't move a session to another account in Codealong.", self.harness().word())
     }
 

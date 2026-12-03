@@ -266,7 +266,7 @@ pub(super) fn talks(from: &From) -> Option<bool> {
 }
 
 /// Who a message is from, as send.rs tells the session.
-pub(super) fn sender_of(from: &From) -> send::Sender {
+pub(crate) fn sender_of(from: &From) -> send::Sender {
     match from {
         // What you type on your phone is yours too: a phone runs no agents that could have typed it.
         From::Here | From::Phone => send::Sender::You,
