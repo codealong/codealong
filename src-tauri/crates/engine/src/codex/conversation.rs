@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::rollout::{error_message, file_path_of, is_turn_event, prose_of};
+use super::rollout::{error_message, event_payload, file_path_of, is_turn_event, prompt_of, prose_of};
 use crate::transcript::{clip_input, clip_output, item, kept_whole, stopped, text_of, Image, Item, Page, IMAGES};
 use crate::util::{code, one_line, without_cd};
 
@@ -165,11 +165,70 @@ fn sent_images(v: &Value) -> Vec<Image> {
     parts.iter().filter(|p| p.get("type").and_then(Value::as_str) == Some("input_image")).filter_map(|p| Image::from_data_url(p.get("image_url")?.as_str()?)).collect()
 }
 
+/// A single JSONL line starting at `offset` in `path`, bounded so a corrupted offset can't
+/// allocate unboundedly.
+fn line_at(path: &Path, offset: u64) -> Option<String> {
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    f.seek(SeekFrom::Start(offset)).ok()?;
+    let mut line = String::new();
+    BufReader::new(f.take(1 << 20)).read_line(&mut line).ok()?;
+    Some(line)
+}
+
+/// Whether `it` is a `task_complete.error` note whose own turn already emitted a matching
+/// standalone `error` event earlier in `rollout`: suppressing it avoids showing the same failure
+/// twice across live `file_newer` polls or split `file_page` reads, while preserving distinct
+/// turns that happened to fail with identical text.
+fn is_duplicate_task_complete_error(rollout: &Path, it: &Item) -> bool {
+    let Some(line) = line_at(rollout, it.cursor) else { return false };
+    let Ok(v) = serde_json::from_str::<Value>(&line) else { return false };
+    if event_payload(&v).and_then(|p| p.get("type")).and_then(Value::as_str) != Some("task_complete") {
+        return false;
+    }
+    let mut matched = false;
+    crate::util::scan_lines_back(rollout, 0, it.cursor, |prev| {
+        if !prev.contains("\"event_msg\"") {
+            return false;
+        }
+        let markers = ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\"", "\"error\"", "\"user_message\"", "\"UserMessage\""];
+        if !markers.iter().any(|m| prev.contains(m)) {
+            return false;
+        }
+        let Ok(pv) = serde_json::from_str::<Value>(prev) else { return false };
+        if is_turn_event(&pv) || event_payload(&pv).and_then(prompt_of).is_some() {
+            return true;
+        }
+        if event_payload(&pv).and_then(|p| p.get("type")).and_then(Value::as_str) == Some("error")
+            && error_message(&pv).as_deref() == Some(it.text.as_str())
+        {
+            matched = true;
+            return true;
+        }
+        false
+    });
+    matched
+}
+
 /// A page with the images of the prompt it starts with: they're on the line before the prompt,
-/// which the page before this one has, or the read before this one took. Also collapses adjacent
-/// identical error notes when Codex records both an `error` event and `task_complete.error`.
+/// which the page before this one has, or the read before this one took. Also suppresses
+/// `task_complete.error` notes whose own turn already recorded the same standalone `error`
+/// earlier in the rollout, including across `file_newer` and `file_page` boundaries.
 pub fn with_images_before(rollout: &Path, mut page: Page) -> Page {
-    page.items.dedup_by(|b, a| a.kind == "note" && b.kind == "note" && a.failed && b.failed && a.text == b.text);
+    let before_len = page.items.len();
+    page.items.retain(|it| !(it.kind == "note" && it.failed && is_duplicate_task_complete_error(rollout, it)));
+    // A small `file_page` read (e.g. `limit = 1`) that landed solely on suppressed duplicates
+    // steps back so the caller still receives an item while earlier history remains.
+    if page.items.is_empty() && before_len > 0 {
+        if let Some(before) = page.before {
+            if let Ok(earlier) = crate::transcript::file_page(rollout, conversation_items, Some(before), before_len) {
+                let after = page.after;
+                let mut filled = with_images_before(rollout, earlier);
+                filled.after = after;
+                return filled;
+            }
+        }
+    }
     let Some(first) = page.items.first().filter(|it| it.kind == "you").map(|it| it.cursor) else { return page };
     let before = crate::transcript::file_page(rollout, conversation_items, Some(first), 1).ok().and_then(|p| p.items.into_iter().last());
     if let Some(images) = before.filter(|it| it.kind == IMAGES) {
@@ -292,12 +351,28 @@ mod tests {
         // Normal task_complete (no error, or error: null) produces no note.
         let ok = serde_json::json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done","error":null}});
         assert!(conversation_items(&ok, 101).is_empty());
-        // Standalone error event + repeated task_complete.error collapse to one note in a page.
+        // Standalone error event + repeated task_complete.error collapse to one note in a page,
+        // across a live `file_newer` poll, and across 1-item `file_page` history loads, while a
+        // second turn failing with the same error text is preserved.
         let dir = crate::fixtures::scratch("codex-turn-error-dedup");
         let path = dir.join("rollout.jsonl");
+        let started = serde_json::json!({"timestamp":"2026-12-03T00:47:06.000Z","type":"event_msg","payload":{"type":"task_started"}});
         let prompt = serde_json::json!({"timestamp":"2026-12-03T00:47:08.938Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"Update Codealong"}]}}});
         let standalone = serde_json::json!({"timestamp":"2026-12-03T00:47:10.500Z","type":"event_msg","payload":{"type":"error","message":"The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."}});
-        std::fs::write(&path, format!("{prompt}\n{standalone}\n{api_err}\n")).unwrap();
+
+        // 1. Live `file_newer` split: poll 1 sees standalone error, poll 2 sees task_complete.error.
+        std::fs::write(&path, format!("{started}\n{prompt}\n{standalone}\n")).unwrap();
+        let first = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, None, 20).unwrap());
+        assert_eq!(first.items.len(), 2);
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(f, "{api_err}").unwrap();
+        }
+        let newer = with_images_before(&path, crate::transcript::file_newer(&path, conversation_items, first.after).unwrap());
+        assert!(newer.items.is_empty(), "matching task_complete.error across file_newer boundary is suppressed: {:?}", newer.items);
+
+        // 2. Single-page read sees one note.
         let page = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, None, 20).unwrap());
         let rows: Vec<(&str, bool, &str)> = page.items.iter().map(|i| (i.kind, i.failed, i.text.as_str())).collect();
         assert_eq!(
@@ -305,6 +380,43 @@ mod tests {
             [
                 ("you", false, "Update Codealong"),
                 ("note", true, "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."),
+            ]
+        );
+
+        // 3. Split history pagination (1 item at a time) yields each item once with no empty page.
+        let p1 = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, None, 1).unwrap());
+        assert_eq!(p1.items.len(), 1);
+        assert_eq!((p1.items[0].kind, p1.items[0].failed), ("note", true));
+        let p2 = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, p1.before, 1).unwrap());
+        assert_eq!(p2.items.len(), 1);
+        assert_eq!((p2.items[0].kind, p2.items[0].text.as_str()), ("you", "Update Codealong"));
+        // Only the leading `task_started` metadata line remains before `prompt`.
+        let p3 = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, p2.before, 1).unwrap());
+        assert!(p3.items.is_empty() && p3.before.is_none());
+
+        // 4. Distinct turns with identical error text are both preserved.
+        let turn2_start = serde_json::json!({"timestamp":"2026-12-03T00:48:00.000Z","type":"event_msg","payload":{"type":"task_started"}});
+        let turn2_err = serde_json::json!({
+            "timestamp": "2026-12-03T00:48:01.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "task_complete",
+                "last_agent_message": null,
+                "error": { "message": "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account." }
+            }
+        });
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(f, "{turn2_start}\n{turn2_err}").unwrap();
+        }
+        let two_turns = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, None, 20).unwrap());
+        let notes: Vec<&str> = two_turns.items.iter().filter(|i| i.kind == "note").map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            notes,
+            [
+                "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.",
+                "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.",
             ]
         );
         std::fs::remove_dir_all(&dir).unwrap();
