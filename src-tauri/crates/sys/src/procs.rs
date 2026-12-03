@@ -794,6 +794,193 @@ fn drive_raw_with(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout
     }
 }
 
+/// Ownership and verified-descendant snapshot of a direct child process captured BEFORE its pipes
+/// are closed (e.g. an unreattached or retiring ACP adapter across a server `exec`), supporting
+/// graceful EOF retirement and pinned-PGID forced termination without PID-reuse hazards.
+pub struct ChildTree {
+    pid: u32,
+    is_child: bool,
+    own_group: bool,
+    descendants: Vec<crate::os::procs::VerifiedProc>,
+    descendants_incomplete: bool,
+}
+
+impl ChildTree {
+    /// Captures child ownership, process-group ownership, and verified live descendants (including
+    /// workers in another process group or session) BEFORE the caller closes the child's pipes.
+    pub fn snapshot(pid: u32, handed_own_group: bool) -> Self {
+        let me = std::process::id();
+        let is_child = pid > 1 && parent_and_name(pid).is_some_and(|(ppid, _)| ppid == me);
+        let own_group = pid > 1
+            && crate::os::procs::group_of(me) != Some(pid)
+            && is_child
+            && (handed_own_group || crate::os::procs::group_of(pid) == Some(pid));
+        let (descendants, descendants_incomplete) = if is_child {
+            match crate::os::procs::snapshot_descendants(pid) {
+                Some(list) => (list, false),
+                None => (Vec::new(), true),
+            }
+        } else {
+            (Vec::new(), true)
+        };
+        Self { pid, is_child, own_group, descendants, descendants_incomplete }
+    }
+
+    pub fn own_group(&self) -> bool {
+        self.own_group
+    }
+
+    #[cfg(any(test, feature = "in-tests"))]
+    #[doc(hidden)]
+    pub fn mark_incomplete(&mut self) {
+        self.descendants_incomplete = true;
+    }
+
+    fn merge_fresh_descendants(&mut self) {
+        if self.pid <= 1 || crate::os::procs::is_zombie(self.pid) {
+            return;
+        }
+        match crate::os::procs::snapshot_descendants(self.pid) {
+            Some(extra) => {
+                for proc in extra {
+                    if !self.descendants.contains(&proc) {
+                        self.descendants.push(proc);
+                    }
+                }
+            }
+            None => self.descendants_incomplete = true,
+        }
+    }
+
+    /// Waits up to `grace` after the caller closed pipes so an idle child can run EOF cleanup
+    /// (`dispose()`) and exit cleanly, then force-terminates any survivors via `terminate`.
+    pub fn retire_gracefully(mut self, grace: Duration) -> bool {
+        if self.pid == 0 {
+            return true;
+        }
+        if !self.is_child {
+            return false;
+        }
+        let until = Instant::now() + grace;
+        while Instant::now() < until {
+            self.descendants.retain(|&p| crate::os::procs::verified_alive(p));
+            match crate::os::procs::peek_child(self.pid) {
+                crate::os::procs::ChildState::Exited => {
+                    let group_empty = !self.own_group || crate::os::procs::other_group_members(self.pid, self.pid) == Some(false);
+                    if group_empty && self.descendants.is_empty() {
+                        let reaped = crate::os::procs::try_reap(self.pid);
+                        return self.own_group && !self.descendants_incomplete && reaped;
+                    }
+                }
+                crate::os::procs::ChildState::NotChild => return false,
+                crate::os::procs::ChildState::Running => {}
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        self.merge_fresh_descendants();
+        self.terminate()
+    }
+
+    /// Force-kills the child, its pinned owned process group, and every verified descendant,
+    /// keeping the leader un-reaped until PGID `pid` is verified empty. Returns `true` only once
+    /// the entire tree is confirmed gone and descendant verification was complete.
+    pub fn terminate(self) -> bool {
+        self.terminate_within(Duration::from_secs(2))
+    }
+
+    pub fn terminate_within(mut self, timeout: Duration) -> bool {
+        let pid = self.pid;
+        if pid == 0 {
+            return true;
+        }
+        if !self.is_child {
+            return false;
+        }
+        self.merge_fresh_descendants();
+        let kill_all = |tree: &Self, child_state: crate::os::procs::ChildState| -> bool {
+            let mut ok = true;
+            if tree.own_group && child_state != crate::os::procs::ChildState::NotChild {
+                if crate::os::procs::signal_group(pid, crate::os::procs::Signal::Kill).is_err() && crate::os::procs::group_alive(pid) {
+                    ok = false;
+                }
+            }
+            for &proc in &tree.descendants {
+                if crate::os::procs::verified_alive(proc) && !crate::os::procs::signal_verified(proc, crate::os::procs::Signal::Kill) && crate::os::procs::verified_alive(proc) {
+                    ok = false;
+                }
+            }
+            if child_state != crate::os::procs::ChildState::NotChild {
+                if crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_err() && pid_alive(pid) && !crate::os::procs::is_zombie(pid) {
+                    ok = false;
+                }
+            }
+            ok
+        };
+        let initial_state = crate::os::procs::peek_child(pid);
+        if initial_state == crate::os::procs::ChildState::NotChild {
+            for &proc in &self.descendants {
+                crate::os::procs::signal_verified(proc, crate::os::procs::Signal::Kill);
+            }
+            return false;
+        }
+        let kill_ok = kill_all(&self, initial_state);
+        let until = Instant::now() + timeout;
+        loop {
+            self.descendants.retain(|&p| crate::os::procs::verified_alive(p));
+            let child_state = crate::os::procs::peek_child(pid);
+            match child_state {
+                crate::os::procs::ChildState::Exited => {
+                    let group_empty = !self.own_group || crate::os::procs::other_group_members(pid, pid) == Some(false);
+                    if group_empty && self.descendants.is_empty() {
+                        let reaped = crate::os::procs::try_reap(pid);
+                        return self.own_group && !self.descendants_incomplete && kill_ok && reaped;
+                    }
+                }
+                crate::os::procs::ChildState::NotChild => return false,
+                crate::os::procs::ChildState::Running => {}
+            }
+            if Instant::now() >= until {
+                break;
+            }
+            let _ = kill_all(&self, child_state);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let own_group = self.own_group;
+        let mut survivors = self.descendants;
+        let _ = std::thread::Builder::new().name("child-tree-reaper".into()).spawn(move || {
+            loop {
+                survivors.retain(|&p| crate::os::procs::verified_alive(p));
+                let child_state = crate::os::procs::peek_child(pid);
+                if child_state == crate::os::procs::ChildState::NotChild {
+                    for &proc in &survivors {
+                        crate::os::procs::signal_verified(proc, crate::os::procs::Signal::Kill);
+                    }
+                    if survivors.is_empty() {
+                        return;
+                    }
+                } else {
+                    if own_group {
+                        let _ = crate::os::procs::signal_group(pid, crate::os::procs::Signal::Kill);
+                    }
+                    for &proc in &survivors {
+                        crate::os::procs::signal_verified(proc, crate::os::procs::Signal::Kill);
+                    }
+                    let _ = crate::os::procs::signal(pid, crate::os::procs::Signal::Kill);
+                    if child_state == crate::os::procs::ChildState::Exited
+                        && survivors.is_empty()
+                        && (!own_group || crate::os::procs::other_group_members(pid, pid) == Some(false))
+                        && crate::os::procs::try_reap(pid)
+                    {
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        false
+    }
+}
+
 /// Makes reads and writes on a pipe answer at once, with `WouldBlock` where they'd wait, where
 /// the OS can (os/procs).
 pub use crate::os::procs::nonblocking;

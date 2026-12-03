@@ -558,9 +558,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
             // across a deferred restart stays marked stale across another server hand-over too.
             told: ag.told.clone(),
             pid: client.pid,
-            own_group: client.pid > 1
-                && crate::os::procs::group_of(client.pid) == Some(client.pid)
-                && crate::os::procs::group_of(std::process::id()) != Some(client.pid),
+            own_group: client.own_group,
             caps: ag.caps.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             next_id: client.next_id,
             pending_ids: client.pending_ids,
@@ -925,67 +923,33 @@ fn flush_unreused_sync(pending: Vec<UnreusedSync>) {
 }
 
 /// Ownership snapshot of an unreattached adapter captured BEFORE its pipes are closed.
-struct TreeSnapshot {
-    is_child: bool,
-    own_group: bool,
+/// Applies a persisted recovery block to `h` when worker termination could not be verified (e.g.
+/// a legacy ungrouped reattached adapter or incomplete descendant verification): clears `cut_off`,
+/// records a monotonic `not_cut_off` + `unflushed_pause`, sets the recovery-block error, and
+/// returns `(block_id, block_at)` for persisting `TurnMark::Paused(block_at)`.
+pub(super) fn apply_recovery_block(h: &mut Hosted, now: i64) -> (i64, i64) {
+    let block_at = h.not_cut_off.unwrap_or(0).max(now).max(h.since).max(h.note_seq).max(h.cut_off.unwrap_or(0));
+    let block_id = (h.note_seq.max(h.since).max(h.cut_off.unwrap_or(0)) + 1).max(block_at);
+    (h.cut_off, h.cut_off_shown, h.claimed_cut, h.claimed_cut_turn, h.recovering_cut) = (None, None, None, None, None);
+    h.not_cut_off = Some(block_at);
+    h.note_seq = h.note_seq.max(block_id);
+    h.unflushed_pause = Some((block_id, block_at));
+    h.error = Some("Its previous agent is still running; couldn't stop it to recover.".into());
+    (block_id, block_at)
 }
 
-fn snapshot_adapter_tree(pid: u32, handed_own_group: bool) -> TreeSnapshot {
-    let me = std::process::id();
-    let is_child = pid > 1 && crate::procs::parent_and_name(pid).is_some_and(|(ppid, _)| ppid == me);
-    let own_group = pid > 1
-        && crate::os::procs::group_of(me) != Some(pid)
-        && is_child
-        && (handed_own_group || crate::os::procs::group_of(pid) == Some(pid));
-    TreeSnapshot { is_child, own_group }
+/// Ownership and verified-descendant snapshot of an unreattached adapter captured BEFORE its pipes
+/// are closed (`crate::procs::ChildTree`).
+fn snapshot_adapter_tree(pid: u32, handed_own_group: bool) -> crate::procs::ChildTree {
+    crate::procs::ChildTree::snapshot(pid, handed_own_group)
 }
 
-/// Terminates an unreattached adapter child and its owned process group captured BEFORE closing
-/// its pipes. Never relies on bounded `ps` / `procs::tree` listings (which can truncate or race
-/// with PID reuse): legacy ungrouped adapters (`!own_group`) have their direct child killed and
-/// reaped, then return `false` so automatic recovery is withheld when worker exit cannot be proved.
-fn terminate_unreattached(pid: u32, snap: TreeSnapshot) -> bool {
-    if pid == 0 {
-        return true;
-    }
-    if !snap.is_child {
-        return false;
-    }
-    if !snap.own_group {
-        let _ = crate::os::procs::signal(pid, crate::os::procs::Signal::Kill);
-        if !crate::os::procs::try_reap(pid) {
-            std::thread::spawn(move || crate::os::pty::reap(pid));
-        }
-        return false;
-    }
-    let mut kill_ok = true;
-    if crate::os::procs::signal_group(pid, crate::os::procs::Signal::Kill).is_err() && crate::os::procs::group_alive(pid) {
-        kill_ok = false;
-    }
-    if crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_err() && crate::procs::pid_alive(pid) {
-        kill_ok = false;
-    }
-    let until = Instant::now() + Duration::from_secs(2);
-    let mut reaped = crate::os::procs::try_reap(pid);
-    while Instant::now() < until {
-        if !reaped {
-            reaped = crate::os::procs::try_reap(pid);
-        }
-        if crate::os::procs::group_alive(pid) {
-            let _ = crate::os::procs::signal_group(pid, crate::os::procs::Signal::Kill);
-        }
-        let parent_gone = reaped || !crate::procs::pid_alive(pid);
-        let group_gone = !crate::os::procs::group_alive(pid);
-        if parent_gone && group_gone {
-            return kill_ok;
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    let parent_gone = reaped || crate::os::procs::try_reap(pid) || !crate::procs::pid_alive(pid);
-    if !reaped {
-        std::thread::spawn(move || crate::os::pty::reap(pid));
-    }
-    kill_ok && parent_gone && !crate::os::procs::group_alive(pid)
+fn retire_unreattached_gracefully(snap: crate::procs::ChildTree, grace: Duration) -> bool {
+    snap.retire_gracefully(grace)
+}
+
+fn terminate_unreattached(snap: crate::procs::ChildTree) -> bool {
+    snap.terminate()
 }
 
 /// Restores sessions whose handed adapter was retired or failed to re-attach, merging handed
@@ -1375,7 +1339,7 @@ pub(super) fn take_over_with(handed: Vec<Handed>, notify_ready: bool) -> usize {
     for mut h in handed {
         if h.stdin_fd < 0 || h.stdout_fd < 0 {
             let snap = snapshot_adapter_tree(h.pid, h.own_group);
-            let terminated = terminate_unreattached(h.pid, snap);
+            let terminated = terminate_unreattached(snap);
             h.close_fds();
             restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
             continue;
@@ -1393,8 +1357,8 @@ pub(super) fn take_over_with(handed: Vec<Handed>, notify_ready: bool) -> usize {
             if can_restart && !has_active_work(&h) {
                 eprintln!("ACP adapter for {} {reason} and is idle; letting it restart.", h.account);
                 let snap = snapshot_adapter_tree(h.pid, h.own_group);
-                let terminated = terminate_unreattached(h.pid, snap);
                 h.close_fds();
+                let terminated = retire_unreattached_gracefully(snap, RETIRE_GRACE);
                 restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
                 continue;
             }
@@ -1478,7 +1442,7 @@ pub(super) fn take_over_with(handed: Vec<Handed>, notify_ready: bool) -> usize {
             Ok(pair) => pair,
             Err(e) => {
                 eprintln!("Couldn't take ACP adapter for {} over: {e}", h.account);
-                let terminated = terminate_unreattached(h.pid, pre_snap);
+                let terminated = terminate_unreattached(pre_snap);
                 restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
                 continue;
             }
@@ -4005,8 +3969,8 @@ done
             std::mem::forget(unowned);
             assert!(wait_until(Duration::from_secs(5), || crate::os::procs::is_zombie(unowned_pid)));
             let unowned_snap = snapshot_adapter_tree(unowned_pid, false);
-            assert!(!unowned_snap.own_group);
-            assert!(!terminate_unreattached(unowned_pid, unowned_snap), "unowned zombie pid must withhold recovery");
+            assert!(!unowned_snap.own_group());
+            assert!(!terminate_unreattached(unowned_snap), "unowned zombie pid must withhold recovery");
             std::mem::forget(child);
 
             let handed = Handed {
@@ -4066,7 +4030,7 @@ done
             state().sessions.remove(&key_eof);
 
             // Without `own_group`, an already-exited parent cannot prove no worker survived.
-            let unverified = terminate_unreattached(pid, snapshot_adapter_tree(pid, false));
+            let unverified = terminate_unreattached(snapshot_adapter_tree(pid, false));
             assert!(!unverified, "unowned already-exited pid must withhold recovery");
         }
 
@@ -4563,6 +4527,380 @@ done
 
         for k in [key_blk, key_run, key_cut, key_rq, key_dirty] {
             state().sessions.remove(&k);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Covers PR #448 review findings in `acp/handover.rs`:
+    /// 2. Worker in a different process group (`set -m`) is captured via verified descendants before
+    ///    closing pipes and killed; incomplete descendant verification withholds recovery.
+    /// 3. Blocked session with an existing draft receiving a markless (`None`) or older `Done`
+    ///    `HandedRecoveredQueue` with `dispatch_idle_priority = true` preserves the draft, moves
+    ///    incoming queue prompts to `returned`, and never arms idle dispatch.
+    /// 4. `hand_over_matching` preserves `own_group = true` from `rpc::Handed` even after the leader
+    ///    already became an un-reaped zombie while a worker keeps stdout open.
+    /// 5. Reattached legacy ungrouped adapter (`own_group = false`) whose worker outlives the leader
+    ///    withholds automatic recovery with a persisted `TurnMark::Paused` block when stopped.
+    /// 9. Stale idle adapter retirement closes pipes first so `dispose()` runs on stdin EOF (writing
+    ///    an observable marker) before force-killing any survivors after `RETIRE_GRACE`.
+    #[test]
+    fn pr448_review_escaped_group_blocked_queue_zombie_own_group_ungrouped_reattach_and_graceful_stale_retire() {
+        let dir = crate::store::test_dir("acp-handover-448-fixes");
+
+        // 3. Blocked session with existing draft + markless / older-Done `HandedRecoveredQueue`
+        // carrying `dispatch_idle_priority: true`.
+        {
+            let acct = "test-448-markless-block";
+            let key = format!("antigravity:{acct}:s-blk");
+            let path = dir.join("hosted-markless.json");
+            let mut rec = super::super::Remembered::new(Harness::Antigravity, acct.into(), "s-blk".into(), "/w".into());
+            rec.turn = Some(1000);
+            super::super::remember_in(&path, rec).unwrap();
+            let mut pre = super::super::remember::load_remembered_in(&path, 1100).remove(0).into_hosted(1100);
+            pre.remembered_file = Some(path.clone());
+            state().sessions.insert(key.clone(), pre);
+            let sess = HandedSession {
+                key: key.clone(),
+                id: "s-blk".into(),
+                cwd: "/w".into(),
+                loaded: true,
+                held: true,
+                running: true,
+                autonomous_busy: false,
+                prompt_id: Some(1),
+                since: 1000,
+                note_seq: 1000,
+                permissions: Vec::new(),
+                queue: Vec::new(),
+                queued_items: Vec::new(),
+                priority_next: Vec::new(),
+                priority_next_ids: Vec::new(),
+                starting_prompt: None,
+                returned: vec![QueuedMessage { id: "draft-1".into(), text: "Existing draft".into(), at: 1050 }],
+                pending_model: None,
+                pending_effort: None,
+                text: String::new(),
+                tool: None,
+                error: None,
+                options: Value::Null,
+                no_model: None,
+                remembered: true,
+                remembered_file: Some(path.clone()),
+                cut_off: None,
+                not_cut_off: None,
+                cancelled: false,
+                steer_recovery: None,
+                unflushed_pause: None,
+                queue_dirty: false,
+            };
+            assert!(restore_unreused_sessions(acct, vec![sess], false));
+            assert!(state().sessions[&key].unflushed_pause.is_none(), "block flushed to disk");
+            assert!(state().sessions[&key].not_cut_off.is_some());
+
+            // Markless snapshot with `dispatch_idle_priority: true`.
+            let markless = HandedRecoveredQueue {
+                key: key.clone(),
+                account: acct.into(),
+                id: "s-blk".into(),
+                cwd: "/w".into(),
+                queue: vec![queue::make_as("Carryover prompt".into(), Some(queue::QueueAuthor::User))],
+                priority_next: Vec::new(),
+                priority_next_ids: Vec::new(),
+                returned: Vec::new(),
+                clear_turn_began: None,
+                pending_turn_mark: None,
+                pending_model: None,
+                pending_effort: None,
+                dispatch_idle_priority: true,
+            };
+            assert_eq!(take_over_recovered_queues_with(vec![markless], false), 1);
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(h.cut_off, None);
+                assert!(h.not_cut_off.is_some());
+                assert!(h.queue.is_empty() && h.priority_next.is_empty(), "blocked session must not restore runnable queue");
+                let texts: Vec<&str> = h.returned.iter().map(|m| m.text.as_str()).collect();
+                assert_eq!(texts, vec!["Existing draft", "Carryover prompt"], "existing draft must not be erased");
+            }
+            assert!(!has_active_idle_dispatch(&key), "blocked session must never schedule idle dispatch");
+
+            // Older `TurnMark::Done` snapshot with `dispatch_idle_priority: true`.
+            let older_done = HandedRecoveredQueue {
+                key: key.clone(),
+                account: acct.into(),
+                id: "s-blk".into(),
+                cwd: "/w".into(),
+                queue: vec![queue::make_as("Older done prompt".into(), Some(queue::QueueAuthor::User))],
+                priority_next: Vec::new(),
+                priority_next_ids: Vec::new(),
+                returned: Vec::new(),
+                clear_turn_began: Some(900),
+                pending_turn_mark: Some((900, TurnMark::Done)),
+                pending_model: None,
+                pending_effort: None,
+                dispatch_idle_priority: true,
+            };
+            assert_eq!(take_over_recovered_queues_with(vec![older_done], false), 1);
+            {
+                let h = &state().sessions[&key];
+                assert_eq!(h.cut_off, None);
+                assert!(h.not_cut_off.is_some());
+                assert!(h.queue.is_empty() && h.priority_next.is_empty());
+                let texts: Vec<&str> = h.returned.iter().map(|m| m.text.as_str()).collect();
+                assert_eq!(texts, vec!["Existing draft", "Carryover prompt", "Older done prompt"]);
+            }
+            assert!(!has_active_idle_dispatch(&key));
+            state().sessions.remove(&key);
+        }
+
+        if crate::os::procs::supports_pipe_handover() {
+            // 2. Worker in a different process group (`set -m`) captured before closing pipes and killed;
+            // incomplete descendant verification withholds recovery.
+            {
+                let acct = "test-448-escaped-pgrp";
+                let key = format!("antigravity:{acct}:s-esc");
+                let path = dir.join("hosted-esc.json");
+                let mut rec = super::super::Remembered::new(Harness::Antigravity, acct.into(), "s-esc".into(), "/w".into());
+                rec.turn = Some(1000);
+                super::super::remember_in(&path, rec).unwrap();
+
+                let wfile = dir.join("escaped-worker.pid");
+                let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+                crate::os::procs::own_group(&mut cmd);
+                cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).args([
+                    "-c",
+                    &format!("set -m; sleep 30 </dev/null >/dev/null 2>&1 & echo $! > '{}'; cat >/dev/null", wfile.display()),
+                ]);
+                let child = cmd.spawn().unwrap();
+                let pid = child.id();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    std::fs::read_to_string(&wfile).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
+                }));
+                let wpid: u32 = std::fs::read_to_string(&wfile).unwrap().trim().parse().unwrap();
+                assert_ne!(crate::os::procs::group_of(wpid), Some(pid), "worker must run in a different process group than leader");
+                std::mem::forget(child);
+
+                let handed = Handed {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    pid,
+                    own_group: true,
+                    caps: Value::Null,
+                    next_id: 2,
+                    pending_ids: vec![1],
+                    unread: Vec::new(),
+                    sessions: vec![HandedSession {
+                        key: key.clone(),
+                        id: "s-esc".into(),
+                        cwd: "/w".into(),
+                        loaded: true,
+                        held: true,
+                        running: true,
+                        autonomous_busy: false,
+                        prompt_id: Some(1),
+                        since: 1000,
+                        note_seq: 1000,
+                        permissions: Vec::new(),
+                        queue: Vec::new(),
+                        queued_items: Vec::new(),
+                        priority_next: Vec::new(),
+                        priority_next_ids: Vec::new(),
+                        starting_prompt: None,
+                        returned: Vec::new(),
+                        pending_model: None,
+                        pending_effort: None,
+                        text: String::new(),
+                        tool: None,
+                        error: None,
+                        options: Value::Null,
+                        no_model: None,
+                        remembered: true,
+                        remembered_file: Some(path.clone()),
+                        cut_off: None,
+                        not_cut_off: None,
+                        cancelled: false,
+                        steer_recovery: None,
+                        unflushed_pause: None,
+                        queue_dirty: false,
+                    }],
+                    stdin_fd: -1,
+                    stdout_fd: -1,
+                };
+                assert_eq!(take_over(vec![handed]), 0);
+                assert!(!crate::procs::pid_alive(wpid), "escaped worker {wpid} in another process group must be killed");
+                assert_eq!(state().sessions[&key].cut_off, Some(1000));
+                state().sessions.remove(&key);
+
+                // Incomplete descendant verification must withhold recovery (`false`).
+                let mut inc_cmd = Command::new(crate::procs::posix_tool("sh"));
+                crate::os::procs::own_group(&mut inc_cmd);
+                inc_cmd.args(["-c", "sleep 30"]);
+                let inc_child = inc_cmd.spawn().unwrap();
+                let inc_pid = inc_child.id();
+                std::mem::forget(inc_child);
+                let mut snap = snapshot_adapter_tree(inc_pid, true);
+                snap.mark_incomplete();
+                assert!(!terminate_unreattached(snap), "incomplete descendant verification must return false");
+                assert!(!crate::procs::pid_alive(inc_pid));
+            }
+
+            // 4. `hand_over_matching` preserves `own_group = true` from `rpc::Handed` even when the
+            // leader is already a zombie (macOS `getpgid` returns ESRCH) while a worker holds stdout.
+            {
+                let acct = "test-448-zombie-hand-over";
+                let wfile = dir.join("zombie-ho-worker.pid");
+                let ag = fake_adapter(acct, &format!("(sleep 30 </dev/null 2>/dev/null) & echo $! > '{}'; exit 0", wfile.display()));
+                let leader_pid = ag.client.pid();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    std::fs::read_to_string(&wfile).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
+                }));
+                let wpid: u32 = std::fs::read_to_string(&wfile).unwrap().trim().parse().unwrap();
+                assert!(wait_until(Duration::from_secs(5), || crate::os::procs::is_zombie(leader_pid)));
+                state().agents.insert(acct.into(), ag);
+
+                let mut handed = hand_over_matching(|a| a == acct);
+                assert_eq!(handed.len(), 1);
+                let mut h = handed.remove(0);
+                assert!(h.own_group, "hand_over_matching must carry own_group = true from rpc::Handed even after leader became a zombie");
+                let snap = snapshot_adapter_tree(h.pid, h.own_group);
+                assert!(snap.own_group());
+                h.close_fds();
+                assert!(terminate_unreattached(snap));
+                assert!(!crate::procs::pid_alive(wpid));
+                state().agents.remove(acct);
+            }
+
+            // 5. Reattached legacy ungrouped adapter (`own_group = false`) whose worker outlives the
+            // leader must withhold automatic recovery with a persisted `TurnMark::Paused` block.
+            {
+                let acct = "test-448-ungrouped-reattach";
+                let key = format!("antigravity:{acct}:s-ung");
+                let path = dir.join("hosted-ung.json");
+                let mut rec = super::super::Remembered::new(Harness::Antigravity, acct.into(), "s-ung".into(), "/w".into());
+                rec.turn = Some(2000);
+                super::super::remember_in(&path, rec).unwrap();
+
+                let wfile = dir.join("ung-reattach-worker.pid");
+                let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+                cmd.args(["-c", &format!("(sleep 30 </dev/null >/dev/null 2>&1) & echo $! > '{}'; cat >/dev/null", wfile.display())]);
+                let raw_client = crate::rpc::Client::spawn(cmd, crate::rpc::Stderr::Tail, crate::rpc::Wire::JsonRpc2, |_, _| {}).unwrap();
+                assert!(wait_until(Duration::from_secs(5), || {
+                    std::fs::read_to_string(&wfile).ok().and_then(|s| s.trim().parse::<u32>().ok()).is_some_and(crate::procs::pid_alive)
+                }));
+                let wpid: u32 = std::fs::read_to_string(&wfile).unwrap().trim().parse().unwrap();
+                let rpc_h = raw_client.hand_over().expect("ungrouped hand_over succeeds");
+                assert!(!rpc_h.own_group);
+                drop(raw_client);
+
+                let handed = Handed {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(client_capabilities()),
+                    pid: rpc_h.pid,
+                    own_group: rpc_h.own_group,
+                    caps: Value::Null,
+                    next_id: 2,
+                    pending_ids: vec![1],
+                    unread: Vec::new(),
+                    sessions: vec![HandedSession {
+                        key: key.clone(),
+                        id: "s-ung".into(),
+                        cwd: "/w".into(),
+                        loaded: true,
+                        held: true,
+                        running: true,
+                        autonomous_busy: false,
+                        prompt_id: Some(1),
+                        since: 2000,
+                        note_seq: 2000,
+                        permissions: Vec::new(),
+                        queue: Vec::new(),
+                        queued_items: Vec::new(),
+                        priority_next: Vec::new(),
+                        priority_next_ids: Vec::new(),
+                        starting_prompt: None,
+                        returned: Vec::new(),
+                        pending_model: None,
+                        pending_effort: None,
+                        text: String::new(),
+                        tool: None,
+                        error: None,
+                        options: Value::Null,
+                        no_model: None,
+                        remembered: true,
+                        remembered_file: Some(path.clone()),
+                        cut_off: None,
+                        not_cut_off: None,
+                        cancelled: false,
+                        steer_recovery: None,
+                        unflushed_pause: None,
+                        queue_dirty: false,
+                    }],
+                    stdin_fd: rpc_h.stdin_fd,
+                    stdout_fd: rpc_h.stdout_fd,
+                };
+                assert_eq!(take_over(vec![handed]), 1);
+                assert!(!state().agents[acct].client.workers_verified());
+
+                // Break the reattached ungrouped adapter by killing only its leader while its worker lives.
+                let _ = crate::os::procs::signal(rpc_h.pid, crate::os::procs::Signal::Kill);
+                assert!(wait_until(Duration::from_secs(5), || !state().agents.contains_key(acct) && !state().sessions[&key].running));
+                assert!(crate::procs::pid_alive(wpid), "worker outlived the ungrouped leader");
+                {
+                    let h = &state().sessions[&key];
+                    assert_eq!(h.cut_off, None, "unverified ungrouped stop must NOT set cut_off for automatic recovery");
+                    assert!(h.not_cut_off.is_some(), "unverified ungrouped stop must record recovery block");
+                    assert!(h.error.as_deref().is_some_and(|e| e.contains("still running")));
+                }
+                let disk = super::super::remember::load_remembered_in(&path, 2500);
+                assert_eq!(disk[0].turn, None, "disk must clear turn to prevent cold auto-recovery");
+                assert!(disk[0].paused_turn.is_some(), "disk must persist recovery block");
+                let _ = crate::os::procs::signal(wpid, crate::os::procs::Signal::Kill);
+                state().sessions.remove(&key);
+            }
+
+            // 9. Stale idle adapter retirement in `take_over` closes pipes FIRST so EOF cleanup
+            // (`dispose()`) runs before any forced kill; hung adapters are still killed after grace.
+            {
+                let acct = "test-448-stale-dispose";
+                let disposed_file = dir.join("disposed.txt");
+                let ag = fake_adapter(acct, &format!("cat >/dev/null; printf disposed > '{}'; exit 0", disposed_file.display()));
+                let pid = ag.client.pid();
+                let rpc_h = ag.client.hand_over().expect("hand_over succeeds");
+                drop(ag);
+                let stale = Handed {
+                    account: acct.into(),
+                    who: None,
+                    packages: None,
+                    told: Some(json!({ "old": true })),
+                    pid: rpc_h.pid,
+                    own_group: rpc_h.own_group,
+                    caps: Value::Null,
+                    next_id: rpc_h.next_id,
+                    pending_ids: Vec::new(),
+                    unread: rpc_h.unread,
+                    sessions: Vec::new(),
+                    stdin_fd: rpc_h.stdin_fd,
+                    stdout_fd: rpc_h.stdout_fd,
+                };
+                assert_eq!(take_over(vec![stale]), 0);
+                assert_eq!(std::fs::read_to_string(&disposed_file).ok().as_deref(), Some("disposed"), "stale idle adapter must receive stdin EOF and run dispose() before SIGKILL");
+                assert!(!crate::procs::pid_alive(pid));
+
+                // A stale idle adapter that ignores EOF is force-killed once grace expires.
+                let mut hung_cmd = Command::new(crate::procs::posix_tool("sh"));
+                crate::os::procs::own_group(&mut hung_cmd);
+                hung_cmd.args(["-c", "sleep 30"]);
+                let hung_child = hung_cmd.spawn().unwrap();
+                let hung_pid = hung_child.id();
+                std::mem::forget(hung_child);
+                let snap = snapshot_adapter_tree(hung_pid, true);
+                assert!(retire_unreattached_gracefully(snap, Duration::from_millis(80)));
+                assert!(!crate::procs::pid_alive(hung_pid));
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

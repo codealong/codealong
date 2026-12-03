@@ -252,6 +252,51 @@ pub(crate) fn trim_utf8_prefix(bytes: &[u8]) -> &[u8] {
     &bytes[drop..]
 }
 
+/// A process pinned by its PID and kernel start key (microseconds on macOS, ticks since boot on
+/// Linux, creation FILETIME on Windows) so later checks and signals never act on a recycled PID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VerifiedProc {
+    pub pid: u32,
+    pub start_key: u64,
+}
+
+/// Non-reaping state of a direct child process (`peek_child`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildState {
+    /// Still running.
+    Running,
+    /// Exited and waiting to be reaped (zombie, still pinning its PID and PGID on POSIX).
+    Exited,
+    /// Not a direct child of this process (already reaped or never ours).
+    NotChild,
+}
+
+/// Outcome of attempting to reap a grouped child (`Group::try_reap_child`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupReap {
+    /// Leader or group/descendant workers are still alive; keep `Owner::Child`.
+    Pending,
+    /// Leader and all owned group/descendant workers are confirmed gone and reaped.
+    Reaped,
+    /// Leader was reaped on Windows, where the Job Object's kernel handle keeps the group pinned.
+    #[cfg_attr(unix, allow(dead_code))]
+    GroupOnly,
+}
+
+/// Whether `proc` is still the same live (non-zombie) process instance.
+pub fn verified_alive(proc: VerifiedProc) -> bool {
+    proc.pid > 1 && proc_start_key(proc.pid) == Some(proc.start_key) && !is_zombie(proc.pid)
+}
+
+/// Sends `sig` to `proc` only after verifying its kernel start key still matches.
+pub fn signal_verified(proc: VerifiedProc, sig: Signal) -> bool {
+    if proc.pid > 1 && proc_start_key(proc.pid) == Some(proc.start_key) {
+        signal(proc.pid, sig).is_ok()
+    } else {
+        false
+    }
+}
+
 /// A TCP port one of your processes listens on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listener {

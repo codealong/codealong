@@ -23,6 +23,111 @@ pub fn proc_start_ms(pid: u32) -> Option<i64> {
     Some(info.pbi_start_tvsec as i64 * 1000 + info.pbi_start_tvusec as i64 / 1000)
 }
 
+/// Process start identity key (microseconds from `proc_bsdinfo`) for PID-reuse verification.
+pub fn proc_start_key(pid: u32) -> Option<u64> {
+    let info = bsd_info(pid)?;
+    Some((info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64))
+}
+
+/// Whether any process other than `exclude` currently belongs to process group `pgid`.
+/// Returns `None` if kernel enumeration fails or truncates so callers never treat an incomplete
+/// check as confirmed empty.
+pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
+    if pgid <= 1 {
+        return Some(false);
+    }
+    let mut cap = 64usize;
+    loop {
+        let mut pids = vec![0 as libc::pid_t; cap];
+        let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: `proc_listpgrppids` writes at most `bytes` into `pids` and returns bytes written (or -1).
+        let n = unsafe { libc::proc_listpgrppids(pgid as libc::pid_t, pids.as_mut_ptr() as *mut libc::c_void, bytes) };
+        if n < 0 {
+            return None;
+        }
+        if n == 0 {
+            return Some(false);
+        }
+        let full = pids[cap - 1] != 0 || (n as usize) >= pids.len() * std::mem::size_of::<libc::pid_t>();
+        if !full {
+            return Some(pids.iter().any(|&p| p > 0 && p as u32 != exclude));
+        }
+        if cap >= 4096 {
+            return None;
+        }
+        cap *= 2;
+    }
+}
+
+/// Captures verified live descendants of `root_pid` (including any that moved into a different
+/// process group or session via `setpgid`/`setsid`), checking parent-child links against kernel
+/// start keys. Returns `Some(vec![])` when `root_pid` is already a zombie (children already
+/// reparented), and `None` if enumeration fails or truncates while `root_pid` is live.
+pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
+    if root_pid <= 1 || is_zombie(root_pid) {
+        return Some(Vec::new());
+    }
+    let Some(root_start) = proc_start_key(root_pid) else {
+        return is_zombie(root_pid).then(Vec::new);
+    };
+    let mut seen = std::collections::HashSet::from([root_pid]);
+    let mut queue = vec![(root_pid, root_start)];
+    let mut out = Vec::new();
+    let mut idx = 0;
+    while idx < queue.len() {
+        let (parent_pid, parent_start) = queue[idx];
+        idx += 1;
+        let mut cap = 64usize;
+        let kids = loop {
+            let mut buf = vec![0 as libc::pid_t; cap];
+            let bytes = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+            // SAFETY: `proc_listchildpids` writes at most `bytes` into zeroed `buf`.
+            let n = unsafe { libc::proc_listchildpids(parent_pid as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes) };
+            if n < 0 {
+                if parent_pid != root_pid && (is_zombie(parent_pid) || !super::alive(parent_pid)) {
+                    break Vec::new();
+                }
+                return None;
+            }
+            let full = n > 0 && (buf[cap - 1] != 0 || (n as usize) >= buf.len() * std::mem::size_of::<libc::pid_t>());
+            if !full {
+                break buf;
+            }
+            if cap >= 4096 {
+                return None;
+            }
+            cap *= 2;
+        };
+        for &k in &kids {
+            if k <= 0 {
+                continue;
+            }
+            let kid = k as u32;
+            if !seen.insert(kid) {
+                continue;
+            }
+            if out.len() >= 1024 {
+                return None;
+            }
+            match bsd_info(kid) {
+                Some(info) => {
+                    if info.pbi_ppid == parent_pid && proc_start_key(parent_pid) == Some(parent_start) {
+                        let kid_start = (info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64);
+                        out.push(super::VerifiedProc { pid: kid, start_key: kid_start });
+                        queue.push((kid, kid_start));
+                    }
+                }
+                None => {
+                    if !is_zombie(kid) && super::alive(kid) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
 /// A process's parent, from the kernel; None once it's gone.
 pub fn parent_pid(pid: u32) -> Option<u32> {
     bsd_info(pid).map(|info| info.pbi_ppid).filter(|&p| p > 0)

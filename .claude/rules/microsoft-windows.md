@@ -77,9 +77,12 @@ the app's windows, not this. Paths are under `src-tauri/src/`.
   `bin\bash.exe` is a launcher that runs `usr\bin\bash.exe`; an `exec` there leaves that bash
   waiting as the program's parent (an adapter is three processes below the one Codealong started:
   acp.rs `runs`), while a background job (`sleep &`, fork then exec) is left with a parent that
-  has gone, so nothing climbs from a command an agent ran in Git Bash to its shell. Killing the
-  launcher leaves the bash and its program running: an adapter that doesn't leave when its input
-  closes outlives rpc.rs's kill (not settled; it wants the whole tree ended, or a job object).
+  has gone, so nothing climbs from a command an agent ran in Git Bash to its shell.
+  `rpc::Client::spawn_grouped` (used for ACP adapters) assigns the child to a Windows Job Object
+  (`os::procs::own_group` + `Group::attach_kill_on_close`, suspended until attached) with
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so abort, drop, and server exit terminate the launcher,
+  its bash, and every descendant under it (bounded hooks use `Group::attach` the same way for
+  timeouts).
 - Windows' process list is a snapshot kept a quarter of a second (`os/procs/windows.rs`
   `FRESH`): a process started or ended within it isn't seen yet.
 - A variable's name in another process's environment is read in capitals, as Windows matches
