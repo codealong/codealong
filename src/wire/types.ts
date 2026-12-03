@@ -18,7 +18,7 @@ command: string | null,
  * Where a new session on this account starts unless you pick another: `terminal`,
  * `background`, `claude-app`, `codex-app` or `codealong`. None leaves it to the usual place.
  */
-start?: Place | null, 
+start?: string | null, 
 /**
  * The command that runs this account's Agent Client Protocol adapter, for sessions
  * Codealong runs itself (acp.rs). None uses the one `codealong install` adds.
@@ -58,7 +58,7 @@ export type AccountInfo = { name: string, harness: Harness, home: string, comman
 /**
  * Where its sessions start unless you pick another (config.toml's `start`).
  */
-start?: Place | null, 
+start?: string | null, 
 /**
  * config.toml's `acp`, `monthly`, `per_token` and `usage_cap`, named as there: Settings saves the
  * accounts whole, so it hands back what it was given.

@@ -292,32 +292,71 @@ impl Client {
     /// Live or PID-owning archived sessions fetched from the server (`active_pid: true`) for
     /// caller identification (`find_me`, `account_check_here`) before boundary veiling runs.
     /// Follows `next_cursor` across every local page so an older server ignoring `activePid`
-    /// cannot drop a live archived orchestrator or caller past page 1.
+    /// cannot drop a live archived orchestrator or caller past page 1, and verifies `(rev,
+    /// archived_rev)` stayed unchanged across paging (retrying boundedly if it drifted).
     pub(super) fn active_archived_sessions(&mut self) -> Result<&[crate::archived::ArchivedEntry]> {
         self.raw_board()?;
         if self.active_archived.is_none() {
-            let has_archived = self.from_app && self.board.as_ref().is_some_and(|b| !b.archived_counts.is_empty());
             let mut entries = Vec::new();
-            if has_archived {
-                let mut cursor: Option<String> = None;
-                let mut seen_cursors: HashSet<String> = HashSet::new();
-                loop {
-                    let query = crate::archived::ArchivedQuery {
-                        active_pid: Some(true),
-                        devices: Some(vec!["local".into()]),
-                        cursor: cursor.clone(),
-                        limit: Some(crate::archived::MAX_LIMIT),
-                        ..Default::default()
-                    };
-                    let Some(page) = self.ask_archived_page(&query)? else {
+            if self.from_app {
+                let mut consistent = false;
+                for _attempt in 0..3 {
+                    let (before_rev, before_archived_rev, has_archived) = self
+                        .board
+                        .as_ref()
+                        .map(|b| (b.rev, b.archived_rev, !b.archived_counts.is_empty()))
+                        .unwrap_or((0, 0, false));
+                    if !has_archived {
+                        entries.clear();
+                        consistent = true;
                         break;
-                    };
-                    entries.extend(page.items.into_iter().filter(|e| e.session.live || e.session.pid.is_some()));
-                    match page.next_cursor {
-                        Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
-                        Some(_) => bail!("Codealong returned a repeating archive pagination cursor."),
-                        None => break,
                     }
+                    let mut attempt_entries = Vec::new();
+                    let mut cursor: Option<String> = None;
+                    let mut seen_cursors: HashSet<String> = HashSet::new();
+                    let mut server_answered = true;
+                    loop {
+                        let query = crate::archived::ArchivedQuery {
+                            active_pid: Some(true),
+                            devices: Some(vec!["local".into()]),
+                            cursor: cursor.clone(),
+                            limit: Some(crate::archived::MAX_LIMIT),
+                            ..Default::default()
+                        };
+                        let Some(page) = self.ask_archived_page(&query)? else {
+                            server_answered = false;
+                            break;
+                        };
+                        attempt_entries.extend(page.items.into_iter().filter(|e| e.session.live || e.session.pid.is_some()));
+                        match page.next_cursor {
+                            Some(next) if seen_cursors.insert(next.clone()) => cursor = Some(next),
+                            Some(_) => bail!("Codealong returned a repeating archive pagination cursor."),
+                            None => break,
+                        }
+                    }
+                    if !server_answered {
+                        entries.clear();
+                        consistent = true;
+                        break;
+                    }
+                    match self.ask_server(&Request::Board) {
+                        Some(Ok(v)) => {
+                            let mut after: Board = serde_json::from_value(v).context("reading the app's board")?;
+                            after.repo_settings = crate::teamfile::RepoSettings::sent(&after.repos, &after.team_files);
+                            if after.rev == before_rev && after.archived_rev == before_archived_rev {
+                                entries = attempt_entries;
+                                consistent = true;
+                                break;
+                            }
+                            self.board = Some(after);
+                            self.veiled = None;
+                        }
+                        Some(Err(e)) => bail!("{e}"),
+                        None => bail!("Codealong's server stopped answering while reading archived sessions."),
+                    }
+                }
+                if !consistent {
+                    bail!("Codealong's board kept changing while reading archived sessions; try again.");
                 }
             }
             self.active_archived = Some(entries);
@@ -1061,5 +1100,76 @@ mod tests {
         };
         let err = find_me_for(&mut c, u32::MAX, &[], Some("claude:claude:dead-arch"), 1_000).unwrap_err();
         assert!(err.to_string().contains("archive index unavailable"), "{err}");
+    }
+
+    #[test]
+    fn active_archived_sessions_retries_when_orchestrator_unarchives_mid_paging() {
+        let my_pid = std::process::id();
+        let chain = chain_of(my_pid);
+        let my_name = chain[0].1.as_str();
+        let parent_pid = chain.iter().skip(1).find(|(_, n)| n != my_name).expect("ancestor process").0;
+        let mut other = crate::fixtures::session("claude:claude:arch-1");
+        other.archived = true;
+        other.live = true;
+        other.pid = Some(100);
+        other.last_activity = 5_000;
+        let mut orch = crate::fixtures::session("claude:claude:orch-arch");
+        orch.archived = true;
+        orch.live = true;
+        orch.pid = Some(parent_pid);
+        orch.last_activity = 4_000;
+
+        let mut b1 = Board {
+            rev: 1,
+            archived_rev: 1,
+            lanes: vec![crate::fixtures::lane("/w", vec![other.clone(), orch.clone()])],
+            ..Board::default()
+        };
+        let a1 = crate::archived::ArchivedIndex::extract(&mut b1);
+
+        let mut orch_live = orch.clone();
+        orch_live.archived = false;
+        let mut b2 = Board {
+            rev: 2,
+            archived_rev: 2,
+            lanes: vec![crate::fixtures::lane("/w", vec![other, orch_live])],
+            ..Board::default()
+        };
+        let a2 = crate::archived::ArchivedIndex::extract(&mut b2);
+
+        let shifted = std::cell::Cell::new(false);
+        let mut c = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: None,
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: None,
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::Board => {
+                    let b = if shifted.get() { &b2 } else { &b1 };
+                    Some(Ok(serde_json::to_value(b).unwrap()))
+                }
+                Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    let page = if !shifted.get() {
+                        shifted.set(true);
+                        a1.query(&crate::archived::ArchivedQuery { limit: Some(1), ..q })
+                    } else {
+                        a2.query(&crate::archived::ArchivedQuery { limit: Some(1), ..q })
+                    };
+                    Some(Ok(serde_json::to_value(page).unwrap()))
+                }
+                _ => None,
+            })),
+        };
+        let (found, _) = find_me_for(&mut c, my_pid, &[], None, 1_000).unwrap();
+        assert_eq!(found.as_deref(), Some("claude:claude:orch-arch"));
     }
 }

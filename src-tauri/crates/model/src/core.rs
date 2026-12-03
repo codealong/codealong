@@ -84,7 +84,7 @@ pub struct AccountInfo {
     pub home: String,
     pub command: Option<String>,
     /// Where its sessions start unless you pick another (config.toml's `start`).
-    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<codealong_peer::api::Place>", optional = nullable))]
+    #[cfg_attr(feature = "ts-bindings", ts(optional = nullable))]
     pub start: Option<String>,
     /// config.toml's `acp`, `monthly`, `per_token` and `usage_cap`, named as there: Settings saves the
     /// accounts whole, so it hands back what it was given.
