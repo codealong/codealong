@@ -4,7 +4,8 @@
 //! board (a PR merges, a PR's checks fail, a todo is ready), or only when it's fired, by
 //! `codealong schedule fire` from a script or Run now in the Schedules view. And what it does
 //! (`Run`): start a new session each time; keep one session going, its first run starting it
-//! and the rest sent to it (its thread); or send to a session that's already there. A new
+//! and the rest sent to it (its thread); send to a session that's already there; or run a shell
+//! command directly, with no agent session. A new
 //! session starts on an account, a routing group or Auto, picked again at each run, as a start
 //! from the quick panel is.
 //!
@@ -329,6 +330,11 @@ pub struct Run {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
     pub prompt: String,
+    /// For `To::Command`: the shell command run through your login shell in its folder, with no
+    /// agent session.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub command: String,
     /// For `To::Thread`: once its session started this long ago (`1d`, `12h`), the next run
     /// starts a new one, so a session kept going for weeks doesn't carry all of them. Empty
     /// for never.
@@ -349,6 +355,8 @@ pub enum To {
     Thread,
     /// A session that's already there (`Run::session`).
     Session,
+    /// A shell command, with no agent session (`Run::command`).
+    Command,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -560,6 +568,8 @@ pub enum Outcome {
     Sent,
     /// A session that had stopped went on with it.
     Resumed,
+    /// Its command ran and succeeded (`To::Command`).
+    Ran,
     /// Waiting for its session's turn to end.
     Queued,
     Skipped,
@@ -800,10 +810,12 @@ pub fn checked(s: &Schedule, cfg: &Config, at: Option<i64>, zone: &dyn Zone) -> 
     let run = &s.run;
     match run.to {
         To::Session if run.session.trim().is_empty() => return Err("Pick the session it sends to.".into()),
+        To::Command if run.command.trim().is_empty() => return Err("Say what command it runs.".into()),
+        To::Command => {}
         _ if run.prompt.trim().is_empty() => return Err("Say what it's told.".into()),
         _ => {}
     }
-    if run.to != To::Session {
+    if matches!(run.to, To::New | To::Thread) {
         let account = run.account.trim();
         if !account.is_empty() && account != "auto" && !crate::config::valid_reviewer(cfg, account) {
             return Err(format!("{account} isn't one of the accounts or routing groups."));
@@ -942,6 +954,15 @@ pub fn does_words(s: &Schedule, board: &Board) -> String {
             Some((_, s)) => format!("Sends to “{}”", s.title),
             None => format!("Sends to a session that's gone, so a new one starts {}", place()),
         },
+        To::Command => {
+            let cmd = crate::util::one_line(&run.command, 60);
+            let folder = run.folder.trim();
+            if folder.is_empty() {
+                format!("Runs `{cmd}`")
+            } else {
+                format!("Runs `{cmd}` in {}", crate::util::file_name(&crate::util::expand(folder)))
+            }
+        }
     }
 }
 
@@ -965,7 +986,7 @@ pub fn own_sessions(file: &File, runs: &Runs, board: &Board) -> BTreeMap<String,
     let claimed: std::collections::HashSet<String> = if runs.of.values().any(|t| t.runs.iter().any(|r| r.pending.is_some())) { claimed() } else { Default::default() };
     file.schedules
         .iter()
-        .filter(|s| s.run.to != To::Session)
+        .filter(|s| matches!(s.run.to, To::New | To::Thread))
         .filter_map(|s| {
             let t = runs.of.get(&s.id)?;
             let noted = t.runs.iter().filter(|r| r.outcome == Outcome::Started).filter_map(|r| r.session.clone().or_else(|| runner::shown(board, r.pending.as_ref()?, &claimed)));
@@ -984,7 +1005,7 @@ pub fn own_sessions(file: &File, runs: &Runs, board: &Board) -> BTreeMap<String,
 /// session of it, which that one may not be able to give it.
 pub fn asks_emblem(item: &Item, own: &[String], board: &Board, cfg: &Config, now: i64, zone: &dyn Zone) -> bool {
     let s = &item.schedule;
-    if item.finished.is_some() {
+    if item.finished.is_some() || !matches!(s.run.to, To::New | To::Thread) {
         return false;
     }
     !own.is_empty() || (!s.paused && (!s.runs_on.shared() || machines::line(s, &board.machines, machines::able(s, board, cfg, zone).is_ok(), now).first().is_some_and(|seat| seat.me)))
@@ -1989,5 +2010,27 @@ mod tests {
         assert_eq!(s.overlap, Overlap::Skip);
         assert_eq!(file.find("triage").map(|s| s.id.as_str()), Some("s-1"));
         assert!(file.find("other").is_none());
+    }
+
+    #[test]
+    fn checks_and_describes_a_command_schedule() {
+        let cfg = Config::default();
+        let mut s = Schedule {
+            id: "s-cmd".into(),
+            name: "Prune".into(),
+            when: When::Time { rule: "daily 9:00".into() },
+            run: Run { to: To::Command, command: "python3 prune.py".into(), ..Run::default() },
+            ..Schedule::default()
+        };
+        assert!(check(&s, &cfg, 0, &rule::Local).is_ok());
+        assert_eq!(does_words(&s, &Board::default()), "Runs `python3 prune.py`");
+        s.run.folder = "/Users/me/projects/web".into();
+        assert_eq!(does_words(&s, &Board::default()), "Runs `python3 prune.py` in web");
+        // Doesn't ask for a session emblem.
+        let item = Item { schedule: s.clone(), ..Item::default() };
+        assert!(!asks_emblem(&item, &[], &Board::default(), &cfg, 0, &rule::Local));
+        // Empty command is rejected; prompt isn't required.
+        s.run.command = "   ".into();
+        assert_eq!(check(&s, &cfg, 0, &rule::Local).unwrap_err(), "Say what command it runs.");
     }
 }

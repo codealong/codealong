@@ -2312,8 +2312,8 @@ the harnesses' own their order. On one line, as it starts, a row is the schedule
 runs, with what it does and when it runs next at the line's end; on two, those are on a line of
 their own.
 The panel beside a schedule says when it runs on its first line, and when next at the start of the
-strip over it, and has its prompt, the session it keeps going, and its latest runs, each with why it ran and how it went (started, sent,
-went on, waiting, skipped, missed, failed) and its session a click away. Run now, Pause and Edit
+strip over it, and has its prompt (or command), the session it keeps going, and its latest runs, each with why it ran and how it went (started, sent,
+went on, ran, waiting, skipped, missed, failed) and its session a click away. Run now, Pause and Edit
 are on the strip over it (*The strip over every panel*); its right-click menu has those, Copy
 schedule ID and Delete schedule. A session a
 run started says *From the schedule* and its name over its title, a click from the schedule.
@@ -2375,7 +2375,11 @@ project or account, the latest first and those in the schedule's worktree before
 it makes its worktree the schedule's, where its watch and *Only if* run; when that session has
 gone from the board by the time a run comes, a new one takes its place, in the schedule's worktree
 on the account the session was on, told where that session's conversation is (where its harness
-still keeps it), and the later runs go to the new one. A new session starts in
+still keeps it), and the later runs go to the new one; *Run command* runs a shell command directly
+through your login shell in its worktree (or your home folder), with no agent session and no
+usage spent, keeping up to 30 minutes for slow scripts and noting its output (or error) in the
+schedule's runs. It's told `CODEALONG_SCHEDULE`, `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and
+`CODEALONG_FINDINGS` when a watch, event, *Only if* check or `schedule fire` triggered it. A new session starts in
 the worktree picked (found by typing its name, branch, repo or project), else in a chat of its own, in a new worktree each time if you tick it, on Auto, a
 routing group or an account with its model and effort (the menu the reviewers' box has), picked
 again at each run, so a round-robin or alternate-harness group spreads the runs over its accounts;

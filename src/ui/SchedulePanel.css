@@ -142,6 +142,7 @@
 .ca-schedrun-said {
   font: var(--type-meta);
   color: var(--ink-3);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

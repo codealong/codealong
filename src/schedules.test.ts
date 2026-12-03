@@ -49,6 +49,8 @@ describe('schedules', () => {
     // Gone, a new session takes its place (runner.rs `in_place_of`), and the next runs go to that.
     expect(doesWords(item({ run: { ...item({}).run, to: 'session', session: 'gone' } }), title)).toBe('Sends to a session that’s gone, so a new one starts in northwind-app');
     expect(doesWords(item({ run: { ...item({}).run, to: 'session', session: 'gone' }, thread: 'claude:claude:a' }), title)).toBe('Sends to “Fix the header”');
+    expect(doesWords(item({ run: { ...item({}).run, to: 'command', command: 'python3 prune.py' } }), title)).toBe('Runs `python3 prune.py` in northwind-app');
+    expect(doesWords(item({ run: { ...item({}).run, to: 'command', folder: '', command: 'python3 prune.py' } }), title)).toBe('Runs `python3 prune.py`');
   });
 
   it('folds the finished ones apart, the latest to finish first', () => {

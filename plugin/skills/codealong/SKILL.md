@@ -400,7 +400,9 @@ Codealong schedule rather than a loop or cron of your harness's own: it lasts pa
 its runs pick an account with room each time, and your user sees it and every run in the app's
 Schedules view. `codealong schedule add "<name>" --at "weekdays 9:00" --prompt "<what to do>"`
 starts a new session each time; `--thread` keeps one going (once its session is archived, by
-Mark as done or `session done`, the next run starts a new one); `--to me` sends each run to you.
+Mark as done or `session done`, the next run starts a new one); `--to me` sends each run to you;
+`--command "<shell command>"` runs a shell command directly with no agent session (good for
+housekeeping scripts that don't need an agent; output and errors are logged in `schedule show`).
 A follow-up on your own work ("check back tomorrow", "once the deploy is out, do this") is
 `--to me`: the run comes back to this session, which knows the work, so a line or two of prompt
 will do (a session that's gone by then has a new one take its place, told where its conversation

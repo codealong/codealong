@@ -126,7 +126,10 @@ pub const TABLET: &str = "tablet";
 /// forks without it. `SCHEDULES_ONCE` says a machine keeps a shared schedule's `once` and
 /// `finishedAt` (the engine's schedules/mod.rs `Schedule`), so it stops one after its first run: a
 /// machine that doesn't say it is sent none that runs once, and told any copy it had is gone
-/// (`schedules::for_older`), since a build from before drops them and runs it on every trigger.
+/// (`schedules::for_peer`), since a build from before drops them and runs it on every trigger.
+/// `SCHEDULES_COMMAND` says a machine runs command-only schedules (`To::Command`, `Outcome::Ran`):
+/// one from before can't read `to: "command"`, so it is sent none and told any copy it had before
+/// the switch is gone (`schedules::for_peer`).
 /// `SESSIONS`
 /// says its copy of a feed takes a changed lane with only the sessions that changed in it and
 /// every session's key in order (`FeedMsg::keys`); a device that doesn't say it gets the whole
@@ -149,8 +152,9 @@ pub const SIDE_FROM: &str = "side-from";
 pub const SIDE_FORK: &str = "side-fork";
 pub const SESSIONS: &str = "sessions";
 pub const SCHEDULES_ONCE: &str = "schedules-once";
+pub const SCHEDULES_COMMAND: &str = "schedules-command";
 pub const ARCHIVED: &str = "archived";
-pub const KNOWS: [&str; 15] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE, ARCHIVED];
+pub const KNOWS: [&str; 16] = [HAVE, WATCH, CURSOR, ASIDE, PRS, PR_DRAFTS, EMBLEM_PICTURES, PEER_ITEMS, SCHEDULES, SIDES, SIDE_FROM, SIDE_FORK, SESSIONS, SCHEDULES_ONCE, SCHEDULES_COMMAND, ARCHIVED];
 
 /// Whether a device of this kind only watches.
 pub fn watches(kind: Option<&str>) -> bool {

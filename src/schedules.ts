@@ -13,6 +13,7 @@ export const OUTCOME_WORD: Record<ScheduleOutcome, string> = {
   started: 'Started',
   sent: 'Sent',
   resumed: 'Went on',
+  ran: 'Ran',
   queued: 'Waiting',
   skipped: 'Skipped',
   missed: 'Missed',
@@ -23,6 +24,7 @@ export const OUTCOME_ICON: Record<ScheduleOutcome, string> = {
   started: 'player-play',
   sent: 'send',
   resumed: 'player-play',
+  ran: 'check',
   queued: 'hourglass',
   skipped: 'arrow-back-up',
   missed: 'moon',
@@ -92,6 +94,11 @@ export function doesWords(s: Pick<ScheduleItem, 'run' | 'runsIn' | 'thread'>, se
       // Gone, it went on as a copy, or a new session took its place (runner.rs `in_place_of`).
       const title = sessionTitle(r.session) ?? (s.thread ? sessionTitle(s.thread) : null);
       return title ? `Sends to “${title}”` : `Sends to a session that’s gone, so a new one starts in ${name}`;
+    }
+    case 'command': {
+      const cmd = (r.command ?? '').trim().replace(/\s+/g, ' ');
+      const short = cmd.length > 50 ? `${cmd.slice(0, 49).trimEnd()}…` : cmd;
+      return folder ? `Runs \`${short}\` in ${name}` : `Runs \`${short}\``;
     }
   }
 }

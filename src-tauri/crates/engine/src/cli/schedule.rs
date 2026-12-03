@@ -62,7 +62,7 @@ pub(super) enum ScheduleCmd {
     List,
     /// One schedule in full, with its latest runs: when, why, how each went, and the session it started or sent to.
     Show { schedule: String },
-    /// A new schedule. Say when it runs (--at, --watch, --on or --when-fired) and what it's told (--prompt). Made by an agent, what it sends goes as Codealong's, not as your user's, and its sessions are the agent's own (`Started by`). Prints it.
+    /// A new schedule. Say when it runs (--at, --watch, --on or --when-fired) and what it does (--prompt for an agent session, or --command for a shell command with no session). Made by an agent, what it sends goes as Codealong's, not as your user's, and its sessions are the agent's own (`Started by`). Prints it.
     Add(ScheduleAddArgs),
     /// Change a schedule in place: it keeps its id, its runs and its notes, which removing it and adding it again would lose. It takes what `schedule add` does, and only what's given changes: --at, --watch, --on or --when-fired says anew when it runs, --every or --value changes its watch, and --repo, --mine or --label its event; told to run at other times or on something else, it goes on as a new one would, from now. A yes-or-no option is turned off with `=no` (`--quiet=no`), a text one taken off with an empty value (`--only-if ""`). Prints it.
     Edit(ScheduleEditArgs),
@@ -138,6 +138,9 @@ pub(super) struct ScheduleOptions {
     /// The prompt from a file, or from stdin with `-`.
     #[arg(long, conflicts_with = "prompt")]
     pub(super) prompt_file: Option<String>,
+    /// Run this shell command through your login shell in the schedule's worktree (or your home folder), with no agent session. Gets `CODEALONG_SCHEDULE`, `CODEALONG_STATE_DIR`, `CODEALONG_SINCE`, and `CODEALONG_FINDINGS` (when triggered by a watch, event, check or fire).
+    #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["prompt", "prompt_file", "thread", "to", "fresh_after", "new_worktree", "account", "model", "effort", "place", "quiet", "notes", "allow_overlap"])]
+    pub(super) command: Option<String>,
     /// Keep one session going: the first run starts it, and each later one is sent to it (once its turn ends, if it's at work), going on out of sight with it if it stopped. Once its session is archived (Mark as done, `session done`), the next run starts a new one. `--thread=no` starts a new session each run.
     #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no, conflicts_with = "to")]
     pub(super) thread: Option<bool>,
@@ -308,7 +311,11 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
             if let Some(check) = &item.check {
                 println!("Its watch: {} ({})", check.said, ago(now - check.at));
             }
-            println!("Prompt: {}", item.schedule.run.prompt.trim());
+            if item.schedule.run.to == schedules::To::Command {
+                println!("Command: {}", item.schedule.run.command.trim());
+            } else {
+                println!("Prompt: {}", item.schedule.run.prompt.trim());
+            }
             for r in &item.runs {
                 let session = r.session.as_deref().map(|k| format!(" · {k}")).unwrap_or_default();
                 let on = r.machine.as_deref().map(|m| format!(" · on {m}")).unwrap_or_default();
@@ -619,10 +626,19 @@ fn with_options(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOp
         _ if o.repo.is_some() || o.label.is_some() || o.mine.is_some() => bail!("--repo, --mine and --label are for a schedule that runs on an event (--on)."),
         _ => {}
     }
+    let had_prompt = o.prompt.is_some() || o.prompt_file.is_some();
     if let Some(prompt) = read_text(o.prompt, o.prompt_file)? {
         s.run.prompt = prompt;
     }
     let was_to = s.run.to;
+    if let Some(cmd) = o.command {
+        s.run.to = To::Command;
+        s.run.command = cmd;
+        s.run.session.clear();
+        s.run.worktree = false;
+    } else if was_to == To::Command && had_prompt && o.to.is_none() && o.thread.is_none() {
+        s.run.to = To::New;
+    }
     match (o.to.as_deref().map(str::trim), o.thread) {
         (Some("me"), _) => match find_me(c)?.0 {
             Some(me) => (s.run.to, s.run.session) = (To::Session, me),
@@ -650,20 +666,24 @@ fn with_options(c: &mut Client, mut s: crate::schedules::Schedule, o: ScheduleOp
     if o.chat {
         (s.run.folder, s.run.worktree) = (String::new(), false);
     } else if let Some(worktree) = o.worktree {
-        let dir = dunce::canonicalize(expand(&worktree)).unwrap_or_else(|_| expand(&worktree));
-        s.run.folder = match lane_for_path(c.board()?, &dir) {
-            Some(lane) => lane.path.clone(),
-            None if s.run.to == To::Session => String::new(),
-            None => bail!("{} isn't in a worktree Codealong knows. Give one with --worktree, or --chat for no project.", tilde(&dir)),
-        };
-    } else if was_to == To::Session && s.run.to != To::Session && s.run.folder.is_empty() {
-        // One that sent to a session outside any worktree would start chats from now on.
+        if worktree.trim().is_empty() && s.run.to == To::Command {
+            (s.run.folder, s.run.worktree) = (String::new(), false);
+        } else {
+            let dir = dunce::canonicalize(expand(&worktree)).unwrap_or_else(|_| expand(&worktree));
+            s.run.folder = match lane_for_path(c.board()?, &dir) {
+                Some(lane) => lane.path.clone(),
+                None if s.run.to == To::Session || (s.run.to == To::Command && worktree == ".") => String::new(),
+                None => bail!("{} isn't in a worktree Codealong knows. Give one with --worktree, or --chat for no project.", tilde(&dir)),
+            };
+        }
+    } else if matches!(was_to, To::Session | To::Command) && matches!(s.run.to, To::New | To::Thread) && s.run.folder.is_empty() {
+        // One that ran outside any worktree would start chats from now on.
         bail!("Say where its sessions start: --worktree <path>, or --chat for no project.");
     }
     if let Some(fresh) = o.new_worktree {
         s.run.worktree = fresh;
     }
-    if s.run.worktree && s.run.folder.is_empty() && s.run.to != To::Session {
+    if s.run.worktree && s.run.folder.is_empty() && matches!(s.run.to, To::New | To::Thread) {
         bail!("A chat has no repo to make a worktree of: give --worktree too.");
     }
     if let Some(account) = o.account {
@@ -816,5 +836,15 @@ mod tests {
         // Add's options read as they did, before its name too.
         let Ok(Cmd::Schedule { cmd: ScheduleCmd::Add(a) }) = parse(&["add", "--quiet", "triage", "--at", "weekdays 9:00", "--thread", "--prompt", "-x"]) else { panic!() };
         assert_eq!((a.name.as_str(), a.options.quiet, a.options.thread, a.options.prompt.as_deref()), ("triage", Some(true), Some(true), Some("-x")));
+
+        // Command-only schedule: add, edit in place, clear folder, switch back to prompt, and reject conflicting agent flags.
+        let cmd = with(&daily, &["--command", "python3 prune.py"]).unwrap();
+        assert_eq!((cmd.run.to, cmd.run.command.as_str(), cmd.run.session.as_str(), cmd.run.worktree), (To::Command, "python3 prune.py", "", false));
+        let home_cmd = with(&cmd, &["--worktree", ""]).unwrap();
+        assert_eq!(home_cmd.run.folder, "");
+        let back = with(&cmd, &["--prompt", "Now use an agent"]).unwrap();
+        assert_eq!((back.run.to, back.run.prompt.as_str()), (To::New, "Now use an agent"));
+        assert!(parse(&["add", "cleanup", "--at", "daily 9:00", "--command", "echo ok", "--prompt", "hi"]).is_err());
+        assert!(parse(&["add", "cleanup", "--at", "daily 9:00", "--command", "echo ok", "--quiet"]).is_err());
     }
 }

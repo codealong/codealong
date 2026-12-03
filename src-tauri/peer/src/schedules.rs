@@ -29,16 +29,22 @@ impl Shared {
     }
 }
 
-/// What a machine that doesn't keep `once` (`proto::SCHEDULES_ONCE`) is sent of `shared`: the
-/// schedules that run once left out, and said gone as of just before their latest change, so a
-/// copy it took before one was made to run once goes (a copy goes when it's older than that). Just
-/// before, so the change itself is newer than the word it went: a machine that hears the word back
-/// from it still takes the change in, and drops the word once it has (schedules/machines.rs
-/// `merged`).
-pub fn for_older(shared: &Shared) -> Shared {
-    let once = |x: &SharedSchedule| x.schedule.get("once").and_then(serde_json::Value::as_bool) == Some(true);
-    let mut out = Shared { list: shared.list.iter().filter(|x| !once(x)).cloned().collect(), gone: shared.gone.clone() };
-    for x in shared.list.iter().filter(|x| once(x)) {
+/// What a machine that lacks newer schedule capabilities (`proto::SCHEDULES_ONCE`,
+/// `proto::SCHEDULES_COMMAND`) is sent of `shared`: any schedule it can't read or hold is left out
+/// and said gone as of just before its latest change, so a copy it took before the switch goes (a
+/// copy goes when it's older than that). Just before, so the change itself is newer than the word
+/// it went: a machine that hears the word back from it still takes the change in, and drops the
+/// word once it has (schedules/machines.rs `merged`).
+pub fn for_peer(shared: &Shared, knows_once: bool, knows_command: bool) -> Shared {
+    if knows_once && knows_command {
+        return shared.clone();
+    }
+    let drop = |x: &SharedSchedule| {
+        (!knows_once && x.schedule.get("once").and_then(serde_json::Value::as_bool) == Some(true))
+            || (!knows_command && x.schedule.get("run").and_then(|r| r.get("to")).and_then(serde_json::Value::as_str) == Some("command"))
+    };
+    let mut out = Shared { list: shared.list.iter().filter(|x| !drop(x)).cloned().collect(), gone: shared.gone.clone() };
+    for x in shared.list.iter().filter(|x| drop(x)) {
         let at = x.schedule.get("updatedAt").and_then(serde_json::Value::as_i64).unwrap_or_default() - 1;
         match out.gone.iter_mut().find(|g| g.id == x.id) {
             Some(g) => g.at = g.at.max(at),
@@ -46,6 +52,12 @@ pub fn for_older(shared: &Shared) -> Shared {
         }
     }
     out
+}
+
+/// What a machine that doesn't keep `once` (`proto::SCHEDULES_ONCE`) or command-only schedules
+/// (`proto::SCHEDULES_COMMAND`) is sent of `shared`.
+pub fn for_older(shared: &Shared) -> Shared {
+    for_peer(shared, false, false)
 }
 
 /// One schedule, as the machine that sends it has it.
@@ -142,6 +154,24 @@ mod tests {
         assert_eq!(sent.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["s-1"]);
         // Its copy from before, older than the change that made it run once, goes.
         assert_eq!(sent.gone, vec![Gone { id: "s-3".into(), at: 10 }, Gone { id: "s-2".into(), at: 89 }]);
+    }
+
+    #[test]
+    fn a_machine_that_doesnt_know_commands_gets_no_command_schedule() {
+        let copy = |id: &str, schedule: serde_json::Value| SharedSchedule { id: id.into(), schedule, able: true, ..SharedSchedule::default() };
+        let shared = Shared {
+            list: vec![
+                copy("s-1", serde_json::json!({ "id": "s-1", "once": true, "updatedAt": 50 })),
+                copy("s-2", serde_json::json!({ "id": "s-2", "run": { "to": "command", "command": "echo hi" }, "updatedAt": 90 })),
+            ],
+            gone: Vec::new(),
+        };
+        let without_cmd = for_peer(&shared, true, false);
+        assert_eq!(without_cmd.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["s-1"]);
+        assert_eq!(without_cmd.gone, vec![Gone { id: "s-2".into(), at: 89 }]);
+        let with_both = for_peer(&shared, true, true);
+        assert_eq!(with_both.list.len(), 2);
+        assert!(with_both.gone.is_empty());
     }
 
     #[test]

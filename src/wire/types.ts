@@ -4557,7 +4557,7 @@ start?: boolean | null, };
 
 export type ScheduleOpResult = Schedule | { removed: string, } | ScheduleFired | { schedule: Schedule, added: boolean, };
 
-export type ScheduleOutcome = "started" | "sent" | "resumed" | "queued" | "skipped" | "missed" | "failed";
+export type ScheduleOutcome = "started" | "sent" | "resumed" | "ran" | "queued" | "skipped" | "missed" | "failed";
 
 export type ScheduleOverlap = "skip" | "allow";
 
@@ -4601,6 +4601,11 @@ account: string, model?: string | null, effort?: string | null,
  */
 place?: Place | null, prompt: string, 
 /**
+ * For `To::Command`: the shell command run through your login shell in its folder, with no
+ * agent session.
+ */
+command?: string, 
+/**
  * For `To::Thread`: once its session started this long ago (`1d`, `12h`), the next run
  * starts a new one, so a session kept going for weeks doesn't carry all of them. Empty
  * for never.
@@ -4643,7 +4648,7 @@ export type ScheduleRunsOn = { "kind": "this" } | { "kind": "one", prefer?: stri
 
 export type ScheduleTimes = { words: string, next: Array<number>, problem?: string, };
 
-export type ScheduleTo = "new" | "thread" | "session";
+export type ScheduleTo = "new" | "thread" | "session" | "command";
 
 export type ScheduleWatchMode = "lines" | "value";
 

@@ -42,6 +42,7 @@ const TOS: { id: Schedule['run']['to']; label: string; title: string }[] = [
   { id: 'new', label: 'New session', title: 'A new session each time' },
   { id: 'thread', label: 'One session', title: 'The first run starts a session, and each later run is sent to it' },
   { id: 'session', label: 'A session', title: 'Each run is sent to a session that’s already there' },
+  { id: 'command', label: 'Run command', title: 'Runs a shell command through your login shell, with no agent session' },
 ];
 
 const RUNS_ON: { id: ScheduleRunsOn['kind']; label: string; title: string }[] = [
@@ -120,7 +121,10 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
   // Where it is: a worktree, by repo as the quick panel lists them, or none (a chat of its own,
   // or for a schedule that sends, your home folder); one saved that's no longer on the board stays.
   const worktreeSections = useMemo((): PickerSection[] => {
-    const none = run.to === 'session' ? { id: '', text: 'no worktree home folder', label: 'No worktree', detail: 'Its commands run in your home folder', lead: <Icon name="home" size={12} /> } : chatOption('');
+    const none =
+      run.to === 'session' || run.to === 'command'
+        ? { id: '', text: 'no worktree home folder', label: run.to === 'command' ? 'Home folder' : 'No worktree', detail: run.to === 'command' ? 'Runs in your home folder' : 'Its commands run in your home folder', lead: <Icon name="home" size={12} /> }
+        : chatOption('');
     const gone = run.folder && !worktrees.some((l) => l.path === run.folder) ? [{ key: 'gone', options: [{ id: run.folder, text: run.folder, label: tildePath(run.folder), detail: 'Not on the board', lead: <Icon name="folder" size={12} /> }] }] : [];
     const groups = laneGroups(worktrees, board.pinnedWorktrees ?? []);
     return [{ key: 'none', options: [none] }, ...gone, ...laneSections(groups, (l) => l.path)];
@@ -189,12 +193,12 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
 
   const worktreeField = (
     <FieldPicker
-      name={run.to === 'session' ? 'The worktree it’s in: its project lists it, and its commands run there' : 'Where it starts'}
+      name={run.to === 'session' ? 'The worktree it’s in: its project lists it, and its commands run there' : run.to === 'command' ? 'Where the command runs' : 'Where it starts'}
       prefix="In"
       sections={worktreeSections}
       value={run.folder}
       said={worktree ? { label: `${worktree.project} · ${worktree.origin === 'main' ? `${worktree.callsign} (main checkout)` : worktree.callsign}`, detail: laneBranch(worktree) } : undefined}
-      none="Pick a worktree"
+      none={run.to === 'command' ? 'Home folder' : 'Pick a worktree'}
       placeholder="Worktree, branch, repo or project"
       onPick={(folder) => setRun({ folder })}
     />
@@ -310,7 +314,13 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
             <Seg label="Does" options={TOS} value={run.to} onPick={(to) => setRun({ to })} />
           </div>
         )}
-        {run.to === 'session' ? (
+        {run.to === 'command' ? (
+          <div className="ca-field">
+            {worktreeField}
+            <textarea aria-label="The command it runs" rows={3} placeholder="python3 scripts/cleanup.py" value={run.command ?? ''} spellCheck={false} onChange={(e) => setRun({ command: e.target.value })} />
+            <small>Runs through your login shell with no agent session. Gets CODEALONG_SCHEDULE, CODEALONG_STATE_DIR, CODEALONG_SINCE and CODEALONG_FINDINGS (when triggered by a watch, event, check or fire).</small>
+          </div>
+        ) : run.to === 'session' ? (
           <>
             <FieldPicker
               name="The session it sends to"
@@ -379,14 +389,18 @@ export function ScheduleDialog({ schedule, board, devices, now, onClose, onSaved
         <div className="ca-field">
           <span>Options</span>
           <div className="ca-scheddlg-checks">
-            <label className="ca-check" title="Its sessions don’t wait on you when they end their turn: only when they need you">
-              <CheckBox checked={draft.quiet} onChange={(quiet) => setDraft({ ...draft, quiet })} />
-              <span>Quiet</span>
-            </label>
-            <label className="ca-check" title="Each run is told of a notes file to read first and add to, so a new session still knows what the last ones found">
-              <CheckBox checked={draft.notes} onChange={(notes) => setDraft({ ...draft, notes })} />
-              <span>Keep notes between runs</span>
-            </label>
+            {run.to !== 'command' && (
+              <>
+                <label className="ca-check" title="Its sessions don’t wait on you when they end their turn: only when they need you">
+                  <CheckBox checked={draft.quiet} onChange={(quiet) => setDraft({ ...draft, quiet })} />
+                  <span>Quiet</span>
+                </label>
+                <label className="ca-check" title="Each run is told of a notes file to read first and add to, so a new session still knows what the last ones found">
+                  <CheckBox checked={draft.notes} onChange={(notes) => setDraft({ ...draft, notes })} />
+                  <span>Keep notes between runs</span>
+                </label>
+              </>
+            )}
             {draft.orchestrates && (
               <>
                 <label className="ca-check" title="It may message sessions (codealong session send). It never merges, reviews or approves a PR, or removes a worktree.">

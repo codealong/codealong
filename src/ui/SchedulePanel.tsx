@@ -36,15 +36,18 @@ export interface SchedulePanelProps {
 function settingsWords(s: ScheduleItem): string[] {
   const out: string[] = [];
   const r = s.run;
-  if (r.to !== 'session') {
+  if (r.to === 'command') {
+    const folder = (s.runsIn ?? r.folder).trim();
+    out.push(folder ? `Runs in ${tildePath(folder)} through your login shell.` : 'Runs in your home folder through your login shell.');
+  } else if (r.to !== 'session') {
     const on = [r.account.trim() || 'Auto', r.model, r.effort].filter(Boolean).join(', ');
     out.push(`On ${on}, ${r.place ? `in ${r.place.replace('-', ' ')}` : 'out of sight'}${r.worktree ? ', in a new worktree each time' : ''}.`);
   }
   if (r.to === 'thread' && r.freshAfter.trim()) out.push(`A new session once its session is ${r.freshAfter.trim()} old.`);
   if (r.to === 'session') out.push('If that session is gone, a new one starts in its place, told where its conversation is.');
   if (s.once) out.push('Stops after its first run. Run now doesn’t count.');
-  if (s.quiet) out.push('Its sessions are quiet: they wait on you only when they need you.');
-  if (s.notes) out.push('Each run reads and adds to its notes.');
+  if (r.to !== 'command' && s.quiet) out.push('Its sessions are quiet: they wait on you only when they need you.');
+  if (r.to !== 'command' && s.notes) out.push('Each run reads and adds to its notes.');
   if (r.to === 'new') out.push(s.overlap === 'allow' ? 'Starts another while the last run still works.' : 'Skips a run while the last one still works or waits on you.');
   out.push(s.catchUp === 'once' ? 'A time missed while the machine slept or Codealong was closed runs once when it’s back.' : 'A time missed while the machine slept or Codealong was closed is skipped.');
   if (s.perDay) out.push(`At most ${s.perDay} run${s.perDay === 1 ? '' : 's'} a day.`);
@@ -218,7 +221,9 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, onRun, onPa
 
       <section className="ca-insp-sec">
         <h4 className="ca-label">Does</h4>
-        {s.run.to === 'session' ? (
+        {s.run.to === 'command' ? (
+          <p className="ca-schedinsp-line">Runs a shell command, with no agent session.</p>
+        ) : s.run.to === 'session' ? (
           target ? sessionButton(target, 'Sends to') : thread ? null : <p className="ca-schedinsp-line">Sends to a session that’s no longer on the board, so its next run starts a new one in its place.</p>
         ) : (
           <p className="ca-schedinsp-line">{s.run.to === 'thread' ? 'Keeps one session going: the first run starts it, and the rest are sent to it. Once it’s archived (Mark as done), the next run starts a new one.' : 'Starts a new session each time.'}</p>
@@ -229,7 +234,7 @@ export function SchedulePanel({ item, now, sessionOf, onShowSession, onRun, onPa
             <li key={w}>{w}</li>
           ))}
         </ul>
-        <div className="ca-schedinsp-prompt">{s.run.prompt}</div>
+        {s.run.to === 'command' ? <code className="ca-schedinsp-code">{s.run.command}</code> : <div className="ca-schedinsp-prompt">{s.run.prompt}</div>}
       </section>
 
       {s.queued && (
