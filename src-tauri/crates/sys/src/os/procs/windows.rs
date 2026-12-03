@@ -539,7 +539,6 @@ pub fn write_within(
     tick: Duration,
     give_up: &(dyn Fn() -> bool + Sync),
 ) -> std::result::Result<super::Wrote, (std::io::Error, bool)> {
-    use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{channel, RecvTimeoutError};
     use windows_sys::Win32::System::IO::CancelIoEx;

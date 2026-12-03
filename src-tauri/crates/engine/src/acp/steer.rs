@@ -25,7 +25,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
 use super::handover::AgentLease;
-use super::queue::HeldPrompt;
+use super::queue::{HeldPrompt, QueueAuthor};
 use super::remember::{lock_turn_sync, note_queue_locked, queue_write_for, queue_write_for_opts, try_note_queue, write_queue};
 use super::{
     check_not_handing_over, mark_autonomous, note_queue, notify, prompt_blocks_in, queue, retire_if_stale, send_held, set, state, Agent, Change, Claim, Hosted,
@@ -226,7 +226,7 @@ pub(super) fn wait_pending_rollbacks(timeout: Duration) {
 mod prompt;
 
 pub(super) use prompt::{flush_steer_recovery, notify_superseded, snapshot_recovery, take_superseded_held, HandoffRecovery, SteerHandoff, SteerRecoverySnapshot, SupersededWait};
-use prompt::{finish_prompt_steer, live_anchors, prep_prompt_steer, PromptSteerPrep, PromptSteerResult};
+use prompt::{finish_prompt_steer, finish_prompt_steer_as, live_anchors, prep_prompt_steer, PromptSteerPrep, PromptSteerResult};
 #[cfg(test)]
 use prompt::{finish_prompt_steer_after_write, HandoffState, SteerSignal};
 
@@ -500,7 +500,7 @@ fn send_steer_guarded(
     }
 }
 
-fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: Duration, images: &Path, files: &Path) -> Result<Option<crate::send::Sent>> {
+fn steer_direct(key: &str, text: &str, author: Option<QueueAuthor>, require_prompt_required: bool, timeout: Duration, images: &Path, files: &Path) -> Result<Option<crate::send::Sent>> {
     check_not_handing_over()?;
     enum Ready {
         Extension(AgentLease, String, Option<Claim>, Option<u64>, u64, bool),
@@ -556,7 +556,7 @@ fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: D
                 })),
             }
         }
-        Ready::Prompt(prep) => match finish_prompt_steer(key, text, prep, None, timeout, images, files)? {
+        Ready::Prompt(prep) => match finish_prompt_steer_as(key, text, author, prep, None, timeout, images, files)? {
             PromptSteerResult::Steered(s) => Ok(Some(crate::send::sent(s.message))),
             PromptSteerResult::FallbackToSend => Ok(None),
             PromptSteerResult::Uncertain(msg) => Ok(Some(crate::send::Sent { uncertain: true, ..crate::send::sent(msg) })),
@@ -569,7 +569,7 @@ fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: D
 /// it as its next prompt instead. Used for Codex aside answers (`actions/aside.rs`), which accept
 /// `startedNewTurn` too.
 pub fn steer(key: &str, text: &str) -> Result<Option<String>> {
-    Ok(steer_direct(key, text, false, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir())?.map(|s| s.message))
+    Ok(steer_direct(key, text, None, false, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir())?.map(|s| s.message))
 }
 
 /// Puts `text` into the turn a hosted session is taking (Send now from the reply box, `send.rs`),
@@ -577,8 +577,8 @@ pub fn steer(key: &str, text: &str) -> Result<Option<String>> {
 /// untracked detached turn over queued follow-ups. Returns `Sent { uncertain: true }` on post-write
 /// timeout so the reply box does not restore the draft for duplicate retry, and errors instead of
 /// falling through if the running turn was stopped while steering was in flight.
-pub fn steer_now(key: &str, text: &str) -> Result<Option<crate::send::Sent>> {
-    steer_direct(key, text, true, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir())
+pub fn steer_now(key: &str, text: &str, author: Option<QueueAuthor>) -> Result<Option<crate::send::Sent>> {
+    steer_direct(key, text, author, true, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir())
 }
 
 /// Sends a message Codealong holds in `Hosted::queue` (`id`) into the running turn now via
@@ -1603,7 +1603,7 @@ mod tests {
             assert!(Instant::now() < deadline, "withholding adapter did not start");
             std::thread::sleep(Duration::from_millis(20));
         }
-        let sent = steer_direct(&key2, "maybe delivered", true, Duration::from_millis(250), &dir2, &dir2).unwrap().unwrap();
+        let sent = steer_direct(&key2, "maybe delivered", Some(QueueAuthor::User), true, Duration::from_millis(250), &dir2, &dir2).unwrap().unwrap();
         assert!(sent.uncertain, "post-write timeout must return Sent {{ uncertain: true }}: {sent:?}");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !saw2.exists() {
@@ -1706,7 +1706,7 @@ mod tests {
         let png: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89";
         let shot = crate::attachments::keep_in(&images, &files, png, "shot.png").unwrap();
         let text = format!("Look at this\n![image]({})", shot.path);
-        let said = steer_direct(&key, &text, true, REQUEST_TIMEOUT, &images, &files).unwrap().unwrap();
+        let said = steer_direct(&key, &text, Some(QueueAuthor::User), true, REQUEST_TIMEOUT, &images, &files).unwrap().unwrap();
         assert_eq!(said.message, "Sent into the turn it's taking.");
         let lines = heard(&dir);
         assert_eq!(lines.len(), 1);
@@ -4122,7 +4122,7 @@ done
         wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
         let first_prompt_id = state().sessions[&key].prompt_id.unwrap();
 
-        let sent = steer_direct(&key, "reply box slow steer", true, Duration::from_millis(200), &dir, &dir)
+        let sent = steer_direct(&key, "reply box slow steer", Some(QueueAuthor::User), true, Duration::from_millis(200), &dir, &dir)
             .unwrap()
             .expect("reply-box timeout must return Sent { uncertain: true } instead of Err or None");
         assert!(sent.uncertain, "must mark reply-box timeout uncertain so draft is not restored immediately: {sent:?}");
@@ -4361,31 +4361,54 @@ done
             let _ = queue::enqueue(h, "Recover across lock".into(), Some(QueueAuthor::User));
             let prep = prep_prompt_steer(h, ag.lease()).unwrap();
             let msg = h.queue.remove(0);
-            h.steering = Some(SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
+            h.steering = Some(SteerClaim::written(msg.clone(), Vec::new(), Vec::new()));
             (prep, msg)
         };
-        let prev_turn = prep.prev_turn.clone();
-        // Spawn a helper that calls `notify_superseded` once the steer RPC is written, simulating
-        // settlement recorded under `recovery` right as the timeout fires.
-        let key_bg = key.clone();
-        let saw_bg = saw_steer.clone();
-        let bg = std::thread::spawn(move || {
-            wait_until("steer written", 10, || saw_bg.exists());
+        // Write the steer RPC and start its waiter thread first, then deterministically record
+        // `prev_settled` under `recovery` (without sending on `tx`) BEFORE calling
+        // `finish_prompt_steer_after_write` with an already-expired deadline. Zero timing race!
+        let (req_id, rx) = prep
+            .ag
+            .client
+            .start_request_if("session/prompt", json!({ "sessionId": prep.session_id, "prompt": [{ "type": "text", "text": msg.text }] }), None, || true)
+            .unwrap()
+            .unwrap();
+        {
             let mut st = state();
-            if let Some(h) = st.sessions.get_mut(&key_bg) {
-                // Record `prev_settled` directly and clear `superseded` WITHOUT sending on `tx`,
-                // forcing `finish_prompt_steer` to hit `recv_timeout` -> `Err(Timeout)` and
-                // observe `rec.prev_settled` under the shared `recovery` lock!
-                if let Some(s) = h.superseded.take() {
-                    let mut rec = s.recovery.lock().unwrap();
-                    rec.prev_settled = Some(Ok(json!({ "stopReason": "end_turn" })));
-                }
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.prompt_id = Some(req_id);
+            let mut rec = prep.recovery.lock().unwrap();
+            rec.steer_id = Some(msg.id.clone());
+            rec.queued = Some((msg.clone(), Vec::new(), Vec::new()));
+        }
+        run_turn_loop(
+            prep.ag.0.clone(),
+            key.clone(),
+            Some(TurnStart::Resumed(
+                prep.new_turn.clone(),
+                req_id,
+                rx,
+                prep.prev_since,
+                Some(SteerHandoff {
+                    key: key.clone(),
+                    prev_turn: prep.prev_turn.clone(),
+                    prev_prompt_id: prep.prev_prompt_id,
+                    new_turn: prep.new_turn.clone(),
+                    prev_steer_recovery: None,
+                    recovery: prep.recovery.clone(),
+                    tx: prep.signal_tx.clone(),
+                }),
+            )),
+        );
+        wait_until("steer written", 10, || saw_steer.exists());
+        {
+            let mut st = state();
+            if let Some(s) = st.sessions.get_mut(&key).unwrap().superseded.take() {
+                s.recovery.lock().unwrap().prev_settled = Some(Ok(json!({ "stopReason": "end_turn" })));
             }
-        });
-
-        let text = msg.text.clone();
-        let res = finish_prompt_steer(&key, &text, prep, Some((msg, Vec::new(), Vec::new())), Duration::from_millis(300), &dir, &dir).unwrap();
-        bg.join().unwrap();
+        }
+        let expired = Instant::now().checked_sub(Duration::from_millis(10)).unwrap_or_else(Instant::now);
+        let res = finish_prompt_steer_after_write(&key, prep, true, expired).unwrap();
         assert!(matches!(res, PromptSteerResult::Steered(_)), "must observe prev_settled under lock instead of timing out: {res:?}");
         // Releasing `-32603` now must recover and re-run the prompt cleanly!
         std::fs::write(&reject_gate, "go").unwrap();
@@ -4393,7 +4416,7 @@ done
         assert_eq!(state().sessions[&key].error, None);
         let sends = heard(&dir).into_iter().filter(|l| l.contains("Recover across lock")).count();
         assert_eq!(sends, 2, "prompt must be recovered and run after lock-synchronized handoff");
-        let _ = (first_prompt_id, prev_turn);
+        let _ = first_prompt_id;
         cleanup(acct, &key, &dir);
     }
 
@@ -4504,7 +4527,7 @@ done
 
         send(&a, &key, "turn 1", None).unwrap();
         wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
-        let _qa = send(&a, &key, "Draft A", None).unwrap().queued.unwrap();
+        let qa = send(&a, &key, "Draft A", None).unwrap().queued.unwrap();
         let qb = send(&a, &key, "Draft B", None).unwrap().queued.unwrap();
         let _qc = send(&a, &key, "Draft C", None).unwrap().queued.unwrap();
 
@@ -4512,19 +4535,21 @@ done
         steer_queued(&a, &key, &qb, None).unwrap();
         assert!(state().sessions[&key].steering.is_none());
 
-        // Press Stop before B's rejection arrives: A and C stay deferred in `steer_recovery` so a
-        // window cannot acknowledge C ahead of B before B resolves.
+        // Press Stop before B's rejection arrives: A and C stay deferred in `steer_recovery` so an
+        // open `SessionReply` cannot acknowledge C ahead of B's delayed rejection.
         super::super::cancel(&key).unwrap();
         {
             let st = state();
             assert!(st.sessions[&key].returned.is_empty(), "A and C must stay deferred until B resolves: {:?}", st.sessions[&key].returned);
         }
+        let _ = qa;
 
-        // Now release B's `-32603` rejection: B must insert before C in `h.returned` -> [A, B, C].
+        // Now release B's `-32603` rejection: A, B, and C flush in exact [Draft A, Draft B, Draft C]
+        // FIFO order.
         std::fs::write(&reject_gate, "go").unwrap();
-        wait_until("turn finishes with B restored before C", 10, || !state().sessions[&key].running);
-        let returned: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
-        assert_eq!(returned, vec!["Draft A", "Draft B", "Draft C"], "B must restore ahead of surviving C in h.returned");
+        wait_until("turn finishes with A, B, and C flushed in order", 10, || !state().sessions[&key].running);
+        let after_reject: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(after_reject, vec!["Draft A", "Draft B", "Draft C"], "reply box draft order must stay FIFO across Stop and delayed rejection");
         cleanup(acct, &key, &dir);
     }
 
@@ -5229,6 +5254,276 @@ done
         wait_until("delayed rejection resolves and exposes [Draft A, Draft B]", 10, || !state().sessions[&key].running);
         let returned: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
         assert_eq!(returned, vec!["Draft A", "Draft B"], "Stop between clean handoff and delayed rejection must preserve [A, B]");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn consecutive_steers_recover_earlier_rejected_prompt_without_disturbing_newer_claim() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-agy-consecutive-steer-reject-b";
+        let dir = store::test_dir(acct);
+        let active = dir.join("active");
+        let b_id_file = dir.join("b_id");
+        let saw_c = dir.join("saw_c");
+        let reject_b = dir.join("reject_b");
+        let finish_c = dir.join("finish_c");
+        // Turn 1 -> steer B (Turn 1 ends cleanly; B stays open until `reject_b` sends `-32603`) ->
+        // steer C starts while B is still open (`saw_c`) -> `reject_b` sends `-32603` for B ->
+        // `finish_c` ends C cleanly.
+        let script = format!(
+            r#"
+parent=$$
+count=0
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            count=$((count + 1))
+            if [ "$count" -eq 1 ]; then
+                printf '%s' "$id" > '{active}'
+            elif [ "$count" -eq 2 ]; then
+                prev=$(cat '{active}')
+                rm -f '{active}'
+                printf '%s' "$id" > '{b_id_file}'
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$prev,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+                (
+                    while [ ! -f '{reject_b}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                    if [ -f '{reject_b}' ]; then
+                        echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"steer B rejected\"}}}}"
+                    fi
+                ) &
+            elif [ "$count" -eq 3 ]; then
+                : > '{saw_c}'
+                (
+                    while [ ! -f '{finish_c}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                    if [ -f '{finish_c}' ]; then
+                        echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+                    fi
+                ) &
+            else
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            fi
+            ;;
+    esac
+done
+"#,
+            active = active.display(),
+            b_id_file = b_id_file.display(),
+            saw_c = saw_c.display(),
+            reject_b = reject_b.display(),
+            finish_c = finish_c.display(),
+        );
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        state().sessions.insert(key.clone(), Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, ..Default::default() });
+        let a = account(acct, "antigravity");
+
+        send(&a, &key, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+
+        // Steer B from the reply box: Turn 1 returns `end_turn`, so B reports success while B's RPC stays open.
+        let sent_b = steer_direct(&key, "Direct steer B", Some(QueueAuthor::User), true, REQUEST_TIMEOUT, &dir, &dir)
+            .unwrap()
+            .expect("steer B succeeded");
+        assert!(!sent_b.uncertain);
+
+        // Start steer C on a background thread while B is still open, then release B's `-32603`
+        // rejection only once C has written its prompt and installed its claim.
+        let key_c = key.clone();
+        let dir_c = dir.clone();
+        let steer_c = std::thread::spawn(move || steer_direct(&key_c, "Direct steer C", Some(QueueAuthor::User), true, REQUEST_TIMEOUT, &dir_c, &dir_c));
+        wait_until("steer C installed claim and wrote prompt", 10, || saw_c.exists());
+
+        std::fs::write(&reject_b, "go").unwrap();
+        let sent_c = steer_c.join().unwrap().unwrap().expect("steer C must complete without being disturbed by B's rejection");
+        assert!(!sent_c.uncertain, "C must receive B's clean prev_outcome instead of failing: {sent_c:?}");
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.running, "C must still own the running turn");
+            let returned: Vec<&str> = h.returned.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(returned, vec!["Direct steer B"], "rejected B must be recovered once without disturbing C");
+        }
+
+        std::fs::write(&finish_c, "go").unwrap();
+        wait_until("steer C finishes cleanly", 10, || !state().sessions[&key].running);
+        assert_eq!(state().sessions[&key].error, None);
+        let returned: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(returned, vec!["Direct steer B"], "B must stay recovered exactly once");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn rejected_direct_draft_after_refusal_stays_out_of_runnable_queue_during_pending_model_switch() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-agy-direct-reject-refusal-switch";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let active = dir.join("active");
+        let reject_gate = dir.join("reject_gate");
+        let saw_switch = dir.join("saw_switch");
+        let release_switch = dir.join("release_switch");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            : > '{saw_switch}'
+            while [ ! -f '{release_switch}' ]; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            if [ -f '{active}' ]; then
+                prev=$(cat '{active}')
+                rm -f '{active}'
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$prev,\"result\":{{\"stopReason\":\"refusal\"}}}}"
+                (
+                    while [ ! -f '{reject_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                    if [ -f '{reject_gate}' ]; then
+                        echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"direct rejected\"}}}}"
+                    fi
+                ) &
+            else
+                printf '%s' "$id" > '{active}'
+            fi
+            ;;
+    esac
+done
+"#,
+            active = active.display(),
+            reject_gate = reject_gate.display(),
+            saw_switch = saw_switch.display(),
+            release_switch = release_switch.display(),
+        );
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                options: json!([{ "id": "model", "category": "model", "currentValue": "m1", "options": [{ "value": "m1", "name": "M1" }, { "value": "m2", "name": "M2" }] }]),
+                ..Default::default()
+            },
+        );
+        let a = account(acct, "antigravity");
+
+        send(&a, &key, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+        let _qa = send(&a, &key, "Queued draft A", None).unwrap().queued.unwrap();
+        // Queue a pending model switch so `run_turn_loop` pauses in `apply_queued_switch` AFTER
+        // `on_settled` returns and BEFORE `finish_turn_fields` runs.
+        state().sessions.get_mut(&key).unwrap().pending_model = Some("m2".into());
+
+        let sent = steer_direct(&key, "Direct draft B", Some(QueueAuthor::User), true, REQUEST_TIMEOUT, &dir, &dir)
+            .unwrap()
+            .expect("direct steer settled with uncertain");
+        assert!(sent.uncertain, "refusal stopReason must report uncertain until new prompt settles");
+
+        // Release `-32603`: `on_settled` must persist `TurnMark::Done` + returned drafts (with an
+        // EMPTY runnable queue) BEFORE `apply_queued_switch` delays final cleanup.
+        std::fs::write(&reject_gate, "go").unwrap();
+        wait_until("pending model switch entered after on_settled", 10, || saw_switch.exists());
+
+        let rows = load_remembered_in(&hosted_path, 5000);
+        let row = rows.into_iter().find(|r| r.account == acct && r.id == "s1").expect("remembered row");
+        assert_eq!(row.turn, None, "failed turn marker must be cleared atomically with returned drafts");
+        assert!(row.queue.is_empty(), "rejected direct draft and waiting queue must not stay in runnable queue: {:?}", row.queue);
+        let disk_returned: Vec<&str> = row.returned.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(disk_returned, vec!["Queued draft A", "Direct draft B"]);
+        let recovered = row.into_hosted(5000);
+        assert_eq!(recovered.cut_off, None, "cold restart during pending switch must not mark failed turn cut off");
+        assert!(recovered.queue.is_empty(), "cold restart must not make failed-turn drafts runnable");
+        let rec_returned: Vec<&str> = recovered.returned.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(rec_returned, vec!["Queued draft A", "Direct draft B"]);
+
+        std::fs::write(&release_switch, "go").unwrap();
+        wait_until("turn finishes after model switch", 10, || !state().sessions[&key].running);
+        assert!(state().sessions[&key].error.as_deref().is_some_and(|e| e.starts_with("The agent refused.")));
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn rejected_non_user_direct_steer_does_not_return_to_user_reply_box() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-agy-non-user-direct-steer";
+        let dir = store::test_dir(acct);
+        let active = dir.join("active");
+        let saw_steer = dir.join("saw_steer");
+        let reject_gate = dir.join("reject_gate");
+        let gate = dir.join("gate");
+        let script = format!(
+            r#"
+parent=$$
+(
+    while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+    cur=$(cat '{active}' 2>/dev/null || true)
+    if [ -n "$cur" ] && [ -f '{gate}' ]; then
+        echo "{{\"jsonrpc\":\"2.0\",\"id\":$cur,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+    fi
+) &
+watcher=$!
+trap 'kill $watcher 2>/dev/null || true' EXIT
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            if [ -f '{active}' ]; then
+                : > '{saw_steer}'
+                (
+                    while [ ! -f '{reject_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                    if [ -f '{reject_gate}' ]; then
+                        echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"agent steer rejected\"}}}}"
+                    fi
+                ) &
+            else
+                printf '%s' "$id" > '{active}'
+            fi
+            ;;
+    esac
+done
+"#,
+            active = active.display(),
+            saw_steer = saw_steer.display(),
+            reject_gate = reject_gate.display(),
+            gate = gate.display(),
+        );
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        state().sessions.insert(key.clone(), Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, ..Default::default() });
+        let a = account(acct, "antigravity");
+
+        send(&a, &key, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+        let first_prompt_id = state().sessions[&key].prompt_id.unwrap();
+
+        let agent_author = QueueAuthor::from_sender(&crate::send::Sender::Agent(Some("other:s2".into())));
+        assert_eq!(agent_author, Some(QueueAuthor::Agent));
+        let sent = steer_direct(&key, "Message from another agent", agent_author, true, Duration::from_millis(200), &dir, &dir)
+            .unwrap()
+            .expect("timed-out agent steer returns uncertain");
+        assert!(sent.uncertain);
+        wait_until("adapter saw agent steer", 10, || saw_steer.exists());
+
+        std::fs::write(&reject_gate, "go").unwrap();
+        wait_until("turn 1 regains ownership after rejected agent steer", 10, || state().sessions[&key].prompt_id == Some(first_prompt_id));
+        assert!(state().sessions[&key].returned.is_empty(), "rejected non-user steer must NOT be placed in the user's reply box");
+
+        std::fs::write(&gate, "go").unwrap();
+        wait_until("turn 1 finishes cleanly", 10, || !state().sessions[&key].running);
+        assert!(state().sessions[&key].returned.is_empty());
         cleanup(acct, &key, &dir);
     }
 }
