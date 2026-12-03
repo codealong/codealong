@@ -3439,45 +3439,57 @@ mod tests {
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         let arrived = Arc::new(AtomicUsize::new(0));
         let dir_b = std::env::temp_dir().join(format!("codealong-peers-recon-b-{}", std::process::id()));
+        let dir_b2 = std::env::temp_dir().join(format!("codealong-peers-recon-b2-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir_b);
+        let _ = std::fs::remove_dir_all(&dir_b2);
         std::fs::create_dir_all(&dir_b).unwrap();
-        let gate_b = gate.clone();
-        let arr_b = arrived.clone();
+        std::fs::create_dir_all(&dir_b2).unwrap();
         let mut b_board_val = Board {
             lanes: vec![lane("/p/b", vec![Session { archived: true, title: "Slow".into(), last_activity: 1_000, ..session("claude:claude:slow", Status::Stopped) }])],
             ..Board::default()
         };
         let b_idx = Arc::new(crate::archived::ArchivedIndex::extract(&mut b_board_val));
         let b_board = Arc::new(Mutex::new(b_board_val));
-        let bb = b_board.clone();
-        let b_peers = Peers::new(
-            dir_b.clone(),
-            Hooks {
-                snapshot: Box::new(move || (Arc::new(bb.lock().unwrap().clone()), b_idx.clone())),
-                answer: Box::new(move |method, _, _| {
-                    if method == codealong_peer::api::ARCHIVED_SESSIONS {
-                        arr_b.fetch_add(1, Ordering::SeqCst);
-                        let (l, cv) = &*gate_b;
-                        let mut g = l.lock().unwrap();
-                        while !*g { g = cv.wait(g).unwrap(); }
-                        return Ok(serde_json::to_value(crate::archived::ArchivedPage::default()).unwrap());
-                    }
-                    Ok(Value::Null)
-                }),
-                emit: Box::new(|_| {}),
-                side: Box::new(|_| {}),
-            },
-        );
-        b_peers.0.set_key(SecretKey::generate());
-        b_peers.configure(&DevicesCfg { enabled: true, name: "Mini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
-        b_peers.0.lock().my_user = Some("sam@example.com".into());
-        let b = Device { peers: b_peers, board: b_board, views: Arc::default(), asked: Arc::default(), sides: Arc::default(), dir: dir_b };
+        let b_secret = SecretKey::generate();
+        let make_b = |dir: PathBuf, secret: SecretKey| {
+            let gate_b = gate.clone();
+            let arr_b = arrived.clone();
+            let bb = b_board.clone();
+            let bi = b_idx.clone();
+            let b_peers = Peers::new(
+                dir.clone(),
+                Hooks {
+                    snapshot: Box::new(move || (Arc::new(bb.lock().unwrap().clone()), bi.clone())),
+                    answer: Box::new(move |method, _, _| {
+                        if method == codealong_peer::api::ARCHIVED_SESSIONS {
+                            arr_b.fetch_add(1, Ordering::SeqCst);
+                            let (l, cv) = &*gate_b;
+                            let mut g = l.lock().unwrap();
+                            while !*g { g = cv.wait(g).unwrap(); }
+                            return Ok(serde_json::to_value(crate::archived::ArchivedPage::default()).unwrap());
+                        }
+                        Ok(Value::Null)
+                    }),
+                    emit: Box::new(|_| {}),
+                    side: Box::new(|_| {}),
+                },
+            );
+            b_peers.0.set_key(secret);
+            b_peers.configure(&DevicesCfg { enabled: true, name: "Mini".into(), remote_control: true, tailscale: false, iroh: false, ..Default::default() });
+            b_peers.0.lock().my_user = Some("sam@example.com".into());
+            Device { peers: b_peers, board: b_board.clone(), views: Arc::default(), asked: Arc::default(), sides: Arc::default(), dir }
+        };
+        let b = make_b(dir_b, b_secret.clone());
         let a = device("Book", vec![]);
         join(&a, &b);
         link(&a, &b);
         until("b replica synced", || a.peers.0.lock().replicas.get(&key_of(&b)).is_some_and(|c| c.replica.archived_on_demand));
 
-        // 1. Saturate ARCHIVED_RPC_MAX requests in flight, then reconnect to replace the serial.
+        // 1. Saturate ARCHIVED_RPC_MAX requests in flight, then attach a second connection with
+        //    Mini's key while `b` keeps the old socket open so `a` deterministically hits the
+        //    connection-replacement path (`retire_pending` -> "Mini reconnected.") before EOF.
+        let _ = std::fs::copy(linked_path(&b.dir), linked_path(&dir_b2));
+        let b2 = make_b(dir_b2, b_secret);
         let q = crate::archived::ArchivedQuery::default();
         let mut threads = Vec::new();
         for _ in 0..ARCHIVED_RPC_MAX {
@@ -3486,7 +3498,7 @@ mod tests {
             threads.push(std::thread::spawn(move || p.archived_sessions(&qc)));
         }
         until("all ARCHIVED_RPC_MAX in flight", || arrived.load(Ordering::SeqCst) == ARCHIVED_RPC_MAX);
-        join(&a, &b);
+        join(&a, &b2);
         for t in threads {
             let err = t.join().unwrap().unwrap_err();
             assert!(err.contains("reconnected"), "expected prompt reconnect failure: {err}");
@@ -3524,6 +3536,7 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&a.dir);
         let _ = std::fs::remove_dir_all(&b.dir);
+        let _ = std::fs::remove_dir_all(&b2.dir);
     }
 
     #[test]
