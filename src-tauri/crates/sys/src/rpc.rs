@@ -326,11 +326,18 @@ enum HandOverState {
 struct HandOverSlot {
     state: Mutex<HandOverState>,
     cv: Condvar,
+    #[cfg(test)]
+    before_accept_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl HandOverSlot {
     fn new() -> Self {
-        Self { state: Mutex::new(HandOverState::Idle), cv: Condvar::new() }
+        Self {
+            state: Mutex::new(HandOverState::Idle),
+            cv: Condvar::new(),
+            #[cfg(test)]
+            before_accept_hook: Mutex::new(None),
+        }
     }
 }
 
@@ -395,12 +402,38 @@ fn spawn_reader(
     std::thread::spawn(move || {
         let mut buf = initial;
         let mut chunk = [0u8; 8192];
-        let mut dispatch = |raw: &[u8]| {
+        let mut dispatch = |raw: &[u8]| -> bool {
             let trimmed = raw.strip_suffix(b"\r").unwrap_or(raw);
             let text = String::from_utf8_lossy(trimmed);
-            let Ok(msg) = serde_json::from_str::<Value>(&text) else { return };
-            match reader.asker(&msg) {
-                Some(waiter) => {
+            let Ok(msg) = serde_json::from_str::<Value>(&text) else { return false };
+            #[cfg(test)]
+            if let Some(hook) = lock(&reader.hand_over_slot.before_accept_hook).take() {
+                hook();
+            }
+            enum Accepted {
+                Stopped,
+                Answer(Waiter),
+                Event,
+            }
+            // Synchronize reply acceptance (`asker`) with `stop_reader`'s `StopRequested` under
+            // `hand_over_slot.state` so an in-progress line that passed the outer loop check
+            // before stalling cannot accept a reply after `StopRequested` is armed.
+            let accepted = {
+                let mut slot = lock(&reader.hand_over_slot.state);
+                if matches!(*slot, HandOverState::StopRequested) {
+                    *slot = HandOverState::Committed;
+                    reader.hand_over_slot.cv.notify_all();
+                    Accepted::Stopped
+                } else {
+                    match reader.asker(&msg) {
+                        Some(waiter) => Accepted::Answer(waiter),
+                        None => Accepted::Event,
+                    }
+                }
+            };
+            match accepted {
+                Accepted::Stopped => return true,
+                Accepted::Answer(waiter) => {
                     let ans = match msg.get("error") {
                         Some(e) => Err(Failure::Refused(e.clone())),
                         None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
@@ -410,8 +443,9 @@ fn spawn_reader(
                     }
                     let _ = waiter.tx.send(ans);
                 }
-                None => on(&reader, Heard::Line(&msg)),
+                Accepted::Event => on(&reader, Heard::Line(&msg)),
             }
+            false
         };
         let stop_now = || {
             if !reader.handing_over.load(Ordering::SeqCst) {
@@ -431,7 +465,9 @@ fn spawn_reader(
                     break 'read true;
                 }
                 let line: Vec<u8> = buf.drain(..=nl).collect();
-                dispatch(&line[..line.len() - 1]);
+                if dispatch(&line[..line.len() - 1]) {
+                    break 'read true;
+                }
             }
             if stop_now() {
                 break 'read true;
@@ -484,10 +520,10 @@ fn spawn_reader(
                     if stop_now() {
                         break 'read true;
                     }
-                    if !buf.is_empty() {
-                        dispatch(&buf);
-                        buf.clear();
+                    if !buf.is_empty() && dispatch(&buf) {
+                        break 'read true;
                     }
+                    buf.clear();
                     break 'read false;
                 }
                 Ok(n) => buf.extend_from_slice(&chunk[..n]),
@@ -498,9 +534,14 @@ fn spawn_reader(
         if handed {
             return;
         }
-        // Wake any handover waiter immediately if EOF raced with `Client::hand_over`.
+        // Wake any handover waiter immediately if EOF raced with `Client::hand_over` or `stop_reader`.
         {
             let mut slot = lock(&reader.hand_over_slot.state);
+            if matches!(*slot, HandOverState::StopRequested) {
+                *slot = HandOverState::Committed;
+                reader.hand_over_slot.cv.notify_all();
+                return;
+            }
             *slot = HandOverState::Closed;
             reader.hand_over_slot.cv.notify_all();
         }
@@ -794,8 +835,9 @@ impl Client {
                 *slot = HandOverState::Closed;
                 return true;
             }
-            HandOverState::Paused(stdout, _unread) => {
+            HandOverState::Paused(stdout, _unread) | HandOverState::Resume(stdout, _unread) => {
                 *slot = HandOverState::Committed;
+                self.handing_over.store(true, Ordering::SeqCst);
                 self.ending.store(true, Ordering::SeqCst);
                 self.hand_over_slot.cv.notify_all();
                 drop(slot);
@@ -1748,6 +1790,102 @@ mod tests {
         assert!(client.stop_reader(Duration::from_secs(5)), "stop_reader must confirm reader stopped once callback returns");
         assert!(!hook_fired.load(Ordering::SeqCst), "armed stop_reader must never dispatch queued refusal after slow callback");
         assert!(rx.try_recv().is_err(), "stopped reader must not deliver refusal to waiter");
+        client.end_gracefully(Duration::from_millis(200));
+    }
+
+    #[test]
+    fn stop_reader_consumes_resume_while_reader_parked_and_never_dispatches_refusal() {
+        let script = r#"read req; id=${req#*\"id\":}; id=${id%%,*}; printf '{"id":%s,"error":{"code":-32603,"message":"refused"}}\n' "$id"; cat >/dev/null"#;
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", script]);
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::Bare, |_, _| {}).unwrap();
+
+        // Pause the reader exactly as `hand_over_within` does right before aborting into `Resume`.
+        {
+            let mut slot = lock(&client.hand_over_slot.state);
+            *slot = HandOverState::Requested;
+            client.handing_over.store(true, Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !matches!(*slot, HandOverState::Paused(_, _)) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                assert!(!left.is_zero(), "reader should park in Paused");
+                slot = client.hand_over_slot.cv.wait_timeout(slot, left.min(TICK)).unwrap().0;
+            }
+            // Transition `Paused -> Resume` WITHOUT notifying the parked reader yet, modeling the
+            // window right after `hand_over_within` aborts (e.g. `dup` failure) and before the
+            // reader thread wakes up.
+            let HandOverState::Paused(stdout, unread) = std::mem::replace(&mut *slot, HandOverState::Idle) else { unreachable!() };
+            *slot = HandOverState::Resume(stdout, unread);
+        }
+
+        // Now send a request whose child immediately replies with `-32603` refusal.
+        let hook_fired = Arc::new(AtomicBool::new(false));
+        let hook_fired_c = hook_fired.clone();
+        let (_req_id, rx) = client
+            .try_start_request_if_watched(
+                "_session/steering",
+                json!({}),
+                Some(Instant::now() + Duration::from_secs(5)),
+                Box::new(move |_| {
+                    hook_fired_c.store(true, Ordering::SeqCst);
+                }),
+                || true,
+            )
+            .unwrap()
+            .unwrap();
+
+        // `stop_reader` must consume `Resume` into `Committed` permanently instead of returning
+        // false and letting the reader resume to accept the refusal.
+        assert!(client.stop_reader(Duration::from_secs(5)), "stop_reader must consume Resume into Committed");
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!hook_fired.load(Ordering::SeqCst), "reader stopped from Resume must never dispatch refusal");
+        assert!(rx.try_recv().is_err(), "stopped reader must not deliver refusal to waiter");
+        client.end_gracefully(Duration::from_millis(200));
+    }
+
+    #[test]
+    fn stop_reader_blocks_in_progress_reply_acceptance_after_timeout() {
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let script = r#"read req; id=${req#*\"id\":}; id=${id%%,*}; printf '{"id":%s,"error":{"code":-32603,"message":"refused"}}\n' "$id"; cat >/dev/null"#;
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", script]);
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::Bare, |_, _| {}).unwrap();
+
+        // Park the reader AFTER the outer `stop_now()` check and JSON parse, right BEFORE reply
+        // acceptance (`asker`).
+        *lock(&client.hand_over_slot.before_accept_hook) = Some(Box::new(move || {
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv();
+        }));
+
+        let hook_fired = Arc::new(AtomicBool::new(false));
+        let hook_fired_c = hook_fired.clone();
+        let (req_id, rx) = client
+            .try_start_request_if_watched(
+                "_session/steering",
+                json!({}),
+                Some(Instant::now() + Duration::from_secs(5)),
+                Box::new(move |_| {
+                    hook_fired_c.store(true, Ordering::SeqCst);
+                }),
+                || true,
+            )
+            .unwrap()
+            .unwrap();
+
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("reader reached in-progress reply parse");
+        // `stop_reader` times out while the reader is stalled mid-line, leaving `StopRequested`
+        // armed and `req_id` still pending.
+        assert!(!client.stop_reader(Duration::from_millis(30)));
+        assert!(client.pending_ids().contains(&req_id), "request must still be pending while reader is stalled before acceptance");
+
+        // Release the stalled reader: synchronized acceptance sees `StopRequested`, transitions to
+        // `Committed`, and exits WITHOUT calling `asker` or firing `on_answer`.
+        let _ = release_tx.send(());
+        assert!(client.stop_reader(Duration::from_secs(5)), "reader must commit stop immediately upon resuming");
+        assert!(!hook_fired.load(Ordering::SeqCst), "in-progress reply must never be accepted after StopRequested was armed");
+        assert!(rx.try_recv().is_err(), "stopped reader must not deliver stalled reply to waiter");
         client.end_gracefully(Duration::from_millis(200));
     }
 }

@@ -130,7 +130,7 @@ fn queue_seq(id: &str) -> u64 {
 
 /// How a hosted turn stands in `hosted.json`: actively working, restoring an earlier cut after a
 /// proven zero-byte recovery write, paused/cancelled at `at`, or finished.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum TurnMark {
     Active,
     RestoreActive { expected: i64, restore: i64 },
@@ -235,12 +235,64 @@ pub(super) fn has_unflushed_queues() -> bool {
     !unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
+pub(super) fn has_unflushed_queue(key: &str) -> bool {
+    unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).contains_key(key)
+}
+
 pub(super) fn snapshot_unflushed_queues(pick: impl Fn(&str) -> bool) -> Vec<super::handover::HandedRecoveredQueue> {
     unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).values().filter(|q| pick(&q.account)).cloned().collect()
 }
 
-fn pending_clear_turn_began(key: &str) -> Option<i64> {
-    unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).get(key).and_then(|q| q.clear_turn_began)
+fn pending_turn_mark(key: &str) -> Option<(i64, TurnMark)> {
+    unflushed_queues()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(key)
+        .and_then(|q| q.pending_turn_mark.or_else(|| q.clear_turn_began.map(|b| (b, TurnMark::Done))))
+}
+
+/// Marks `key` in `UNFLUSHED_QUEUES` with `dispatch_idle_priority = true` so a skipped-adapter
+/// `PromptRequired` on an already-ended idle turn (`turn: None` on disk) is carried across `exec`
+/// and dispatched once on the replacement server even when the `hosted.json` write succeeded.
+pub(super) fn mark_idle_priority_dispatch(key: &str) {
+    let existing_mark = pending_turn_mark(key);
+    let snap = {
+        let st = state();
+        st.sessions.get(key).map(|h| {
+            let mut q = match queue_write_for(key, h, None, None) {
+                Some(w) => super::handover::HandedRecoveredQueue::from_queue_write(key, h.account.clone(), h.id.clone(), h.cwd.clone(), &w, existing_mark),
+                None => {
+                    let mut all_q = h.priority_next.clone();
+                    for m in &h.queue {
+                        if !all_q.iter().any(|e| e.id == m.id) {
+                            all_q.push(m.clone());
+                        }
+                    }
+                    super::handover::HandedRecoveredQueue {
+                        key: key.to_string(),
+                        account: h.account.clone(),
+                        id: h.id.clone(),
+                        cwd: h.cwd.clone(),
+                        queue: all_q,
+                        priority_next: Vec::new(),
+                        priority_next_ids: h.priority_next.iter().map(|m| m.id.clone()).collect(),
+                        returned: h.returned.clone(),
+                        clear_turn_began: match existing_mark {
+                            Some((b, TurnMark::Done)) => Some(b),
+                            _ => None,
+                        },
+                        pending_turn_mark: existing_mark,
+                        dispatch_idle_priority: true,
+                    }
+                }
+            };
+            q.dispatch_idle_priority = true;
+            q
+        })
+    };
+    if let Some(q) = snap {
+        record_unflushed_queue(q);
+    }
 }
 
 pub(super) struct SyncGuard {
@@ -541,8 +593,8 @@ pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Resul
     if let Some(res) = run_write_queue_hook(&w.path) {
         return res;
     }
-    let pending_clear = pending_clear_turn_began(key).map(|b| (b, TurnMark::Done));
-    let res = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, pending_clear, w.recovering_cut));
+    let pending_mark = pending_turn_mark(key);
+    let res = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, pending_mark, w.recovering_cut));
     if res.is_ok() {
         clear_unflushed_queue(key);
     }
@@ -563,7 +615,8 @@ pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, ac
 /// Atomically persists the session's current queue/returned state together with a `TurnMark` in
 /// one checked `hosted.json` update under `TURN_SYNC`, releasing `state()` before any disk I/O
 /// (used e.g. when Stop cancels a turn before dispatch). Records any failed write in
-/// `UNFLUSHED_QUEUES` (using the full `queue_write_for` snapshot) and clears it once a write succeeds.
+/// `UNFLUSHED_QUEUES` (using the full `queue_write_for` snapshot and full `TurnMark`) and clears
+/// it once a write succeeds.
 pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) -> Result<()> {
     let prepared = state().sessions.get(key).and_then(|h| {
         queue_write_for(key, h, None, None).map(|w| (h.account.clone(), h.id.clone(), h.cwd.clone(), w))
@@ -575,7 +628,7 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
         clear_unflushed_queue(key);
         return Ok(());
     };
-    let effective_turn_mark = turn_mark.or_else(|| pending_clear_turn_began(key).map(|b| (b, TurnMark::Done)));
+    let effective_turn_mark = turn_mark.or_else(|| pending_turn_mark(key));
     let recovering_cut = if turn_mark.is_some() { None } else { w.recovering_cut };
     #[cfg(test)]
     let hooked = run_write_queue_hook(&w.path);
@@ -588,11 +641,7 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
     match &res {
         Ok(()) => clear_unflushed_queue(key),
         Err(_) => {
-            let clear_turn_began = match effective_turn_mark {
-                Some((began, TurnMark::Done)) => Some(began),
-                _ => None,
-            };
-            record_unflushed_queue(super::handover::HandedRecoveredQueue::from_queue_write(key, account, id, cwd, &w, clear_turn_began));
+            record_unflushed_queue(super::handover::HandedRecoveredQueue::from_queue_write(key, account, id, cwd, &w, effective_turn_mark));
         }
     }
     res

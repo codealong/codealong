@@ -395,7 +395,7 @@ impl SteerHandoff {
         match raw {
             Ok(v) => {
                 if let Some(g) = self.rollback_guard.as_ref() {
-                    g.mark_finishing(FlightOutcome::Delivered);
+                    g.mark_finishing(FlightOutcome::Delivered(Some(v.clone())));
                 }
                 let st_now = {
                     let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
@@ -412,105 +412,65 @@ impl SteerHandoff {
                     drop(self.rollback_guard);
                     return None;
                 }
-                if st_now == HandoffState::Pending {
-                    let guard = self.rollback_guard.take();
-                    let sync = lock_turn_sync();
-                    let flushed = {
-                        let mut st = state();
-                        let had_disk = recovery_had_disk_returned(&self.recovery);
-                        let steer_id = {
-                            let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
-                            rec.queued = None;
-                            rec.direct = None;
-                            rec.prev_outcome = None;
-                            rec.steer_id.clone()
-                        };
-                        st.sessions.get_mut(&self.key).is_some_and(|h| {
-                            clear_matching_recovery(h, &self.new_turn);
-                            flush_matching_steering(h, steer_id.as_deref(), None) | flush_recovery_chain_deferred(h, &self.recovery) || had_disk
-                        })
-                    };
-                    if flushed {
-                        note_queue_locked(&sync, &self.key);
-                        drop(sync);
-                        notify(Change::Board);
-                    } else {
-                        drop(sync);
-                    }
-                    let _ = self.tx.send(SteerSignal::NewSettled(NewSteerOutcome::Ok(guard)));
-                } else if st_now == HandoffState::TimedOut {
-                    let sync = lock_turn_sync();
-                    let cleared = {
-                        let mut st = state();
-                        let had_disk = recovery_had_disk_returned(&self.recovery);
-                        let (transitioned, steer_id, deferred) = {
-                            let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
-                            let def = std::mem::take(&mut rec.deferred_returned);
-                            rec.queued = None;
-                            rec.direct = None;
-                            rec.prev_outcome = None;
-                            if rec.state == HandoffState::TimedOut {
-                                rec.state = HandoffState::HandedOff;
-                                (true, rec.steer_id.clone(), def)
-                            } else {
-                                (false, rec.steer_id.clone(), def)
-                            }
-                        };
-                        if let Some(h) = st.sessions.get_mut(&self.key) {
-                            clear_matching_recovery(h, &self.new_turn);
-                            let mut changed = had_disk;
-                            if transitioned {
-                                if h.superseded.as_ref().is_some_and(|s| s.matches(&self.prev_turn, self.prev_prompt_id)) {
-                                    h.superseded = None;
-                                }
-                                flush_matching_steering(h, steer_id.as_deref(), None);
-                                flush_recovery_chain_deferred(h, &self.recovery);
-                                changed = true;
-                            } else {
-                                changed |= flush_matching_steering(h, steer_id.as_deref(), None) | flush_recovery_chain_deferred(h, &self.recovery);
-                            }
-                            if !deferred.is_empty() {
-                                merge_steering_returned(&mut h.returned, None, &[], &[], &deferred);
-                                changed = true;
-                            }
-                            changed
+                #[cfg(test)]
+                run_on_settled_before_lock_hook(&self.key);
+                let guard = self.rollback_guard.take();
+                let sync = lock_turn_sync();
+                let (fallback_settled, changed) = {
+                    let mut st = state();
+                    let had_disk = recovery_had_disk_returned(&self.recovery);
+                    let (fallback, transitioned, steer_id, deferred) = {
+                        let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
+                        if rec.state == HandoffState::FallbackSettled {
+                            (true, false, None, Vec::new())
                         } else {
-                            false
+                            let def = if st_now == HandoffState::TimedOut { std::mem::take(&mut rec.deferred_returned) } else { Vec::new() };
+                            rec.queued = None;
+                            rec.direct = None;
+                            rec.prev_outcome = None;
+                            let trans = st_now == HandoffState::TimedOut && rec.state == HandoffState::TimedOut;
+                            if trans {
+                                rec.state = HandoffState::HandedOff;
+                            }
+                            (false, trans, rec.steer_id.clone(), def)
                         }
                     };
-                    if cleared {
-                        note_queue_locked(&sync, &self.key);
-                        drop(sync);
-                        notify(Change::Board);
+                    if fallback {
+                        (true, false)
+                    } else if let Some(h) = st.sessions.get_mut(&self.key) {
+                        clear_matching_recovery(h, &self.new_turn);
+                        let mut changed = had_disk | flush_matching_steering(h, steer_id.as_deref(), None) | flush_recovery_chain_deferred(h, &self.recovery);
+                        if transitioned {
+                            if h.superseded.as_ref().is_some_and(|s| s.matches(&self.prev_turn, self.prev_prompt_id)) {
+                                h.superseded = None;
+                            }
+                            changed = true;
+                        }
+                        if !deferred.is_empty() {
+                            merge_steering_returned(&mut h.returned, None, &[], &[], &deferred);
+                            changed = true;
+                        }
+                        (false, changed)
                     } else {
-                        drop(sync);
+                        (false, false)
                     }
-                    drop(self.rollback_guard);
+                };
+                if fallback_settled {
+                    drop(sync);
+                    drop(guard);
+                    return None;
+                }
+                if changed {
+                    note_queue_locked(&sync, &self.key);
+                    drop(sync);
+                    notify(Change::Board);
                 } else {
-                    let sync = lock_turn_sync();
-                    let flushed = {
-                        let mut st = state();
-                        let had_disk = recovery_had_disk_returned(&self.recovery);
-                        let steer_id = {
-                            let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
-                            rec.queued = None;
-                            rec.direct = None;
-                            rec.prev_outcome = None;
-                            rec.steer_id.clone()
-                        };
-                        st.sessions.get_mut(&self.key).is_some_and(|h| {
-                            clear_matching_recovery(h, &self.new_turn);
-                            flush_matching_steering(h, steer_id.as_deref(), None) | flush_recovery_chain_deferred(h, &self.recovery) || had_disk
-                        })
-                    };
-                    if flushed {
-                        note_queue_locked(&sync, &self.key);
-                        drop(sync);
-                        notify(Change::Board);
-                    } else {
-                        drop(sync);
-                    }
-                    drop(self.rollback_guard);
+                    drop(sync);
+                }
+                if st_now == HandoffState::Pending {
+                    let _ = self.tx.send(SteerSignal::NewSettled(NewSteerOutcome::Ok(guard)));
+                } else {
+                    drop(guard);
                 }
                 Some(Ok(v))
             }
@@ -554,6 +514,8 @@ impl SteerHandoff {
                     let _ = self.tx.send(SteerSignal::NewSettled(outcome));
                     return None;
                 }
+                #[cfg(test)]
+                run_on_settled_before_lock_hook(&self.key);
                 if st_now == HandoffState::TimedOut {
                     // Delayed settlement after timeout: synchronize with `notify_superseded` under
                     // `state()` -> `recovery` so Thread 1 and Thread 2 cannot race on `TimedOut`.
@@ -573,19 +535,7 @@ impl SteerHandoff {
                             let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
                             if rec.state == HandoffState::TimedOut {
                                 rec.state = HandoffState::NewFailed;
-                                (
-                                    Some((
-                                        rec.queued.take(),
-                                        rec.direct.take(),
-                                        std::mem::take(&mut rec.direct_before_ids),
-                                        rec.steer_id.clone(),
-                                        rec.superseded,
-                                        rec.prev_cancel_gen,
-                                        rec.prev_outcome.take(),
-                                        std::mem::take(&mut rec.deferred_returned),
-                                    )),
-                                    HandoffState::NewFailed,
-                                )
+                                (Some((rec.queued.take(), rec.direct.take(), std::mem::take(&mut rec.direct_before_ids), rec.steer_id.clone(), rec.superseded, rec.prev_cancel_gen, rec.prev_outcome.take(), std::mem::take(&mut rec.deferred_returned))), HandoffState::NewFailed)
                             } else {
                                 (None, rec.state)
                             }
@@ -604,43 +554,15 @@ impl SteerHandoff {
                                     h.turn = Some(self.prev_turn.clone());
                                     h.prompt_id = Some(self.prev_prompt_id);
                                     h.steer_recovery = self.prev_steer_recovery.clone();
-                                    recover_delayed_steer(
-                                        h,
-                                        is_refused && !superseded,
-                                        queued,
-                                        direct,
-                                        &direct_before_ids,
-                                        steer_id.as_deref(),
-                                        rec_deferred,
-                                        &self.prev_turn,
-                                        prev_cancel_gen,
-                                        true,
-                                        self.prev_steer_recovery.as_ref().map(|(_, r)| r),
-                                    );
+                                    recover_delayed_steer(h, is_refused && !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &self.prev_turn, prev_cancel_gen, true, self.prev_steer_recovery.as_ref().map(|(_, r)| r));
                                     TimedOutAction::RestoredPrev
                                 } else if still_ours && prev_outcome.is_some() {
                                     let outcome = prev_outcome.unwrap();
                                     let prev_clean = outcome.is_clean();
                                     let prev_res = outcome.into_result();
-                                    let done_turn_mark = if !prev_clean {
-                                        failed_turn_mark(h, &self.new_turn, &prev_res, ag.client.is_closed(), h.since, crate::util::now_ms())
-                                    } else {
-                                        None
-                                    };
+                                    let done_turn_mark = if !prev_clean { failed_turn_mark(h, &self.new_turn, &prev_res, ag.client.is_closed(), h.since, crate::util::now_ms()) } else { None };
                                     h.superseded = None;
-                                    recover_delayed_steer(
-                                        h,
-                                        is_refused && !superseded,
-                                        queued,
-                                        direct,
-                                        &direct_before_ids,
-                                        steer_id.as_deref(),
-                                        rec_deferred,
-                                        &self.new_turn,
-                                        prev_cancel_gen,
-                                        prev_clean,
-                                        None,
-                                    );
+                                    recover_delayed_steer(h, is_refused && !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &self.new_turn, prev_cancel_gen, prev_clean, None);
                                     TimedOutAction::SettlePrev(prev_res, done_turn_mark)
                                 } else if is_refused && prev_outcome.is_some() {
                                     let outcome = prev_outcome.unwrap();
@@ -678,6 +600,11 @@ impl SteerHandoff {
                             return Some(prev_res);
                         }
                         TimedOutAction::None(flushed_exit, next_state) => {
+                            if next_state == HandoffState::FallbackSettled {
+                                drop(sync);
+                                drop(rollback_guard);
+                                return None;
+                            }
                             if flushed_exit {
                                 note_queue_locked(&sync, &self.key);
                                 drop(sync);
@@ -697,24 +624,19 @@ impl SteerHandoff {
                     // still recover our rejected prompt once without disturbing the newer steer's
                     // claim and return `prev_outcome` so `notify_superseded` forwards it cleanly.
                     let sync = lock_turn_sync();
-                    let (settled_prev, done_turn_mark, flushed_exit) = {
+                    let (fallback_settled, settled_prev, done_turn_mark, flushed_exit) = {
                         let mut st = state();
-                        let recovered = {
+                        let (fallback, recovered) = {
                             let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
-                            rec.prev_outcome.take().map(|prev| {
-                                (
-                                    prev,
-                                    rec.queued.take(),
-                                    rec.direct.take(),
-                                    std::mem::take(&mut rec.direct_before_ids),
-                                    rec.steer_id.clone(),
-                                    rec.superseded,
-                                    rec.prev_cancel_gen,
-                                    std::mem::take(&mut rec.deferred_returned),
-                                )
-                            })
+                            if rec.state == HandoffState::FallbackSettled {
+                                (true, None)
+                            } else {
+                                (false, rec.prev_outcome.take().map(|prev| (prev, rec.queued.take(), rec.direct.take(), std::mem::take(&mut rec.direct_before_ids), rec.steer_id.clone(), rec.superseded, rec.prev_cancel_gen, std::mem::take(&mut rec.deferred_returned))))
+                            }
                         };
-                        if let Some((prev_outcome, queued, direct, direct_before_ids, steer_id, rec_superseded, prev_cancel_gen, rec_deferred)) = recovered {
+                        if fallback {
+                            (true, None, None, false)
+                        } else if let Some((prev_outcome, queued, direct, direct_before_ids, steer_id, rec_superseded, prev_cancel_gen, rec_deferred)) = recovered {
                             if let Some(h) = st.sessions.get_mut(&self.key) {
                                 clear_matching_recovery(h, &self.new_turn);
                                 let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&self.new_turn));
@@ -722,36 +644,25 @@ impl SteerHandoff {
                                 let superseded = rec_superseded || live_claim_superseded(h, steer_id.as_deref());
                                 if still_ours {
                                     let prev_res = prev_outcome.into_result();
-                                    let done_turn_mark = if !prev_clean {
-                                        failed_turn_mark(h, &self.new_turn, &prev_res, ag.client.is_closed(), h.since, crate::util::now_ms())
-                                    } else {
-                                        None
-                                    };
-                                    recover_delayed_steer(
-                                        h,
-                                        !superseded,
-                                        queued,
-                                        direct,
-                                        &direct_before_ids,
-                                        steer_id.as_deref(),
-                                        rec_deferred,
-                                        &self.new_turn,
-                                        prev_cancel_gen,
-                                        prev_clean,
-                                        None,
-                                    );
-                                    (Some(prev_res), done_turn_mark, false)
+                                    let done_turn_mark = if !prev_clean { failed_turn_mark(h, &self.new_turn, &prev_res, ag.client.is_closed(), h.since, crate::util::now_ms()) } else { None };
+                                    recover_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &self.new_turn, prev_cancel_gen, prev_clean, None);
+                                    (false, Some(prev_res), done_turn_mark, false)
                                 } else {
                                     recover_superseded_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, prev_cancel_gen, prev_clean, &self.recovery);
-                                    (Some(prev_outcome.into_result()), None, false)
+                                    (false, Some(prev_outcome.into_result()), None, false)
                                 }
                             } else {
-                                (None, None, false)
+                                (false, None, None, false)
                             }
                         } else {
-                            (None, None, false)
+                            (false, None, None, false)
                         }
                     };
+                    if fallback_settled {
+                        drop(sync);
+                        drop(rollback_guard);
+                        return None;
+                    }
                     if let Some(prev_res) = settled_prev {
                         persist_queue_and_turn_or_mark_unflushed(&sync, &self.key, done_turn_mark);
                         drop(sync);
@@ -768,14 +679,20 @@ impl SteerHandoff {
                     }
                 }
                 let sync = lock_turn_sync();
-                let flushed = {
+                let (fallback_settled, flushed) = {
                     let mut st = state();
                     let had_disk = recovery_had_disk_returned(&self.recovery);
-                    let (steer_id, deferred) = {
+                    let (fallback, steer_id, deferred) = {
                         let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
-                        (rec.steer_id.clone(), std::mem::take(&mut rec.deferred_returned))
+                        if rec.state == HandoffState::FallbackSettled {
+                            (true, None, Vec::new())
+                        } else {
+                            (false, rec.steer_id.clone(), std::mem::take(&mut rec.deferred_returned))
+                        }
                     };
-                    if let Some(h) = st.sessions.get_mut(&self.key) {
+                    if fallback {
+                        (true, false)
+                    } else if let Some(h) = st.sessions.get_mut(&self.key) {
                         let cleared = clear_matching_recovery(h, &self.new_turn);
                         let mut changed = flush_matching_steering(h, steer_id.as_deref(), None) | flush_recovery_chain_deferred(h, &self.recovery) || (cleared && had_disk);
                         if !deferred.is_empty() {
@@ -783,11 +700,16 @@ impl SteerHandoff {
                             merge_steering_returned(&mut h.returned, None, &[], &[], &deferred);
                             changed |= h.returned.len() != before;
                         }
-                        changed
+                        (false, changed)
                     } else {
-                        false
+                        (false, false)
                     }
                 };
+                if fallback_settled {
+                    drop(sync);
+                    drop(rollback_guard);
+                    return None;
+                }
                 if flushed {
                     note_queue_locked(&sync, &self.key);
                     drop(sync);
@@ -801,6 +723,11 @@ impl SteerHandoff {
         }
     }
 }
+
+#[cfg(test)]
+use tests::run_on_settled_before_lock_hook;
+#[cfg(test)]
+pub(in crate::acp) use tests::set_on_settled_before_lock_hook;
 
 /// Whether `msg` is an automated own-PR review that has already been superseded by a newer review
 /// for the same PR currently sitting in `h.steering`, an unsuperseded `h.steer_recovery` (excluding
@@ -1080,25 +1007,32 @@ pub(in crate::acp) fn notify_superseded(h: &mut Hosted, turn: &Claim, req_id: Op
 }
 
 /// Fallback recovery run under `TURN_SYNC` -> `state()` by `persist_timed_out_rollbacks` when a
-/// prompt-steer refusal arrived after `h.steering` transferred into `h.steer_recovery` (or for a
-/// direct prompt steer) and its waiter stalled past `ROLLBACK_DRAIN_WAIT`. Applies the same
-/// previous-outcome, supersession, Stop, and ordering rules as `SteerHandoff::on_settled`,
-/// restores `prev_recovery` + previous turn ownership when the superseded turn is still pending,
-/// marks `HandoffState::FallbackSettled` so a late waiter returns `None` instead of failing the
-/// turn, and returns `Some(began)` when an unsuccessful previous turn should also clear `TurnMark::Done`.
-pub(in crate::acp) fn recover_timed_out_handoff(h: &mut Hosted, new_turn: &Claim, rec: &Arc<Mutex<HandoffRecovery>>) -> Option<i64> {
+/// prompt-steer refusal arrived while its live `h.steering` claim and/or `HandoffRecovery` was
+/// still attached (including direct steers and pre-transfer queued steers) and its waiter stalled
+/// past `ROLLBACK_DRAIN_WAIT`. Settles the attached recovery and any live `h.steering` claim
+/// together, consumes both `prev_outcome` and `prev_settled`, restores `prev_recovery` + previous
+/// turn ownership when the superseded turn is still pending, marks `HandoffState::FallbackSettled`
+/// so a late waiter returns `None` instead of failing the turn, and returns `Some(began)` when an
+/// unsuccessful previous turn should also clear `TurnMark::Done`.
+pub(in crate::acp) fn recover_timed_out_handoff(
+    h: &mut Hosted,
+    new_turn: &Claim,
+    rec: &Arc<Mutex<HandoffRecovery>>,
+    fallback_steer_id: Option<&str>,
+) -> Option<i64> {
     let taken = {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
         if r.state == HandoffState::FallbackSettled {
             return None;
         }
         r.state = HandoffState::FallbackSettled;
+        let prev_outcome = r.prev_outcome.take().or_else(|| r.prev_settled.take().map(|res| SettledOutcome::from_result(&res)));
         (
-            r.prev_outcome.take(),
+            prev_outcome,
             r.queued.take(),
             r.direct.take(),
             std::mem::take(&mut r.direct_before_ids),
-            r.steer_id.clone(),
+            r.steer_id.clone().or_else(|| fallback_steer_id.map(str::to_string)),
             r.superseded,
             r.prev_cancel_gen,
             std::mem::take(&mut r.deferred_returned),
@@ -1106,11 +1040,30 @@ pub(in crate::acp) fn recover_timed_out_handoff(h: &mut Hosted, new_turn: &Claim
             r.prev_recovery.take(),
         )
     };
-    let (prev_outcome, queued, direct, direct_before_ids, steer_id, rec_superseded, prev_cancel_gen, rec_deferred, prev_prompt, prev_steer_recovery) = taken;
+    let (prev_outcome, mut queued, direct, direct_before_ids, steer_id, rec_superseded, prev_cancel_gen, mut rec_deferred, prev_prompt, prev_steer_recovery) = taken;
+    let mut claim_superseded = false;
+    if queued.is_none() {
+        let matches_live = match (steer_id.as_deref(), h.steering.as_ref()) {
+            (Some(id), Some(sc)) => sc.msg.id == id,
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        if matches_live {
+            if let Some(sc) = h.steering.take() {
+                claim_superseded = sc.superseded;
+                for d in sc.deferred_returned {
+                    if !rec_deferred.iter().any(|e| e.id == d.id) {
+                        rec_deferred.push(d);
+                    }
+                }
+                queued = Some((sc.msg, sc.before_ids, sc.after_ids));
+            }
+        }
+    }
     clear_matching_recovery(h, new_turn);
     let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(new_turn));
     let prev_still_pending = prev_prompt.as_ref().is_some_and(|(pt, pid)| h.superseded.as_ref().is_some_and(|s| s.matches(pt, *pid)));
-    let superseded = rec_superseded || live_claim_superseded(h, steer_id.as_deref());
+    let superseded = rec_superseded || claim_superseded || live_claim_superseded(h, steer_id.as_deref());
     let prev_clean = prev_outcome.as_ref().is_none_or(SettledOutcome::is_clean);
     if still_ours && prev_still_pending {
         let (prev_turn, prev_prompt_id) = prev_prompt.unwrap();
@@ -1124,13 +1077,14 @@ pub(in crate::acp) fn recover_timed_out_handoff(h: &mut Hosted, new_turn: &Claim
         h.steer_recovery = prev_steer_recovery;
         recover_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &prev_turn, prev_cancel_gen, true, reinstated_rec.as_ref());
     } else if still_ours {
+        h.superseded = None;
         recover_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, new_turn, prev_cancel_gen, prev_clean, None);
         if !prev_clean {
             let began = h.since;
-            h.running = false;
-            h.turn = None;
-            h.prompt_id = None;
-            queue::return_on_error(h);
+            let now = crate::util::now_ms();
+            let prev_res = prev_outcome.unwrap().into_result();
+            let _ = super::super::finish_turn_fields(h, new_turn, &prev_res, false, Some(began), None, now);
+            (h.running, h.turn, h.since) = (false, None, now);
             return Some(began);
         }
     } else {
@@ -1140,24 +1094,45 @@ pub(in crate::acp) fn recover_timed_out_handoff(h: &mut Hosted, new_turn: &Claim
 }
 
 /// Fallback finalization run under `TURN_SYNC` -> `state()` when a prompt-steer replacement
-/// succeeded (`Ok`) on the wire and its waiter stalled past `ROLLBACK_DRAIN_WAIT`: clears the
-/// delivered recovery/claim so a cold restart does not re-offer the delivered draft, and marks
-/// `HandoffState::FallbackSettled` so a late waiter is a clean no-op.
-pub(in crate::acp) fn settle_timed_out_delivered_handoff(h: &mut Hosted, new_turn: &Claim, rec: &Arc<Mutex<HandoffRecovery>>) {
-    let steer_id = {
+/// succeeded (`Ok(v)`) on the wire and its waiter stalled past `ROLLBACK_DRAIN_WAIT`: clears the
+/// delivered recovery/claim so a cold restart does not re-offer the delivered draft, marks
+/// `HandoffState::FallbackSettled` so a late waiter is a clean no-op, and when `new_turn` still
+/// owns the running turn, runs `finish_turn_fields` with `Ok(v)` (handling `stopReason` like
+/// `"max_tokens"` / `"refusal"` / `"cancelled"` and returning `Some(began)` for `TurnMark::Done`).
+pub(in crate::acp) fn settle_timed_out_delivered_handoff(
+    h: &mut Hosted,
+    new_turn: &Claim,
+    rec: &Arc<Mutex<HandoffRecovery>>,
+    result: Option<&Value>,
+) -> Option<i64> {
+    let (steer_id, deferred) = {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
         if r.state == HandoffState::FallbackSettled {
-            return;
+            return None;
         }
         r.state = HandoffState::FallbackSettled;
         r.queued = None;
         r.direct = None;
         r.prev_outcome = None;
-        r.steer_id.clone()
+        r.prev_settled = None;
+        (r.steer_id.clone(), std::mem::take(&mut r.deferred_returned))
     };
     clear_matching_recovery(h, new_turn);
     flush_matching_steering(h, steer_id.as_deref(), None);
     flush_recovery_chain_deferred(h, rec);
+    if !deferred.is_empty() {
+        merge_steering_returned(&mut h.returned, None, &[], &[], &deferred);
+    }
+    if let Some(v) = result {
+        if h.running && h.turn.as_ref().is_some_and(|t| t.is(new_turn)) {
+            let began = h.since;
+            let now = crate::util::now_ms();
+            let _ = super::super::finish_turn_fields(h, new_turn, &Ok(v.clone()), false, Some(began), None, now);
+            (h.running, h.turn, h.superseded, h.since) = (false, None, None, now);
+            return Some(began);
+        }
+    }
+    None
 }
 
 fn clear_matching_recovery(h: &mut Hosted, claim: &Claim) -> bool {
@@ -1271,6 +1246,9 @@ fn rollback_prompt_steer_locked(
     let mut failed_persist = false;
     {
         let mut st = state();
+        if prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).state == HandoffState::FallbackSettled {
+            return Err(err);
+        }
         if let Some(h) = st.sessions.get_mut(key) {
             clear_matching_recovery(h, &prep.new_turn);
             let rec_deferred = std::mem::take(&mut prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).deferred_returned);
@@ -1612,27 +1590,44 @@ pub(in crate::acp) fn finish_prompt_steer_after_write(
         }
     }
 
-    let (steer_id, prev_rec) = {
+    let (fallback_settled, steer_id, prev_rec) = {
         let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
-        (rec.steer_id.clone(), rec.prev_recovery.take())
-    };
-    let mut need_persist = had_queued;
-    {
-        let mut st = state();
-        if let Some(h) = st.sessions.get_mut(key) {
-            if let Some((_, prev_rec)) = prev_rec {
-                let prev_had_disk = recovery_had_disk_returned(&prev_rec);
-                need_persist |= flush_recovery_chain_deferred(h, &prev_rec) || prev_had_disk;
-            }
-            if clean_handoff && had_queued {
-                need_persist |= transfer_steering_to_recovery(h, &prep.recovery, steer_id.as_deref());
-            } else {
-                need_persist |= flush_matching_steering(h, steer_id.as_deref(), None);
-            }
-            if h.superseded.as_ref().is_some_and(|s| s.matches(&prep.prev_turn, prep.prev_prompt_id)) {
-                h.superseded = None;
-            }
+        if rec.state == HandoffState::FallbackSettled {
+            (true, None, None)
+        } else {
+            (false, rec.steer_id.clone(), rec.prev_recovery.take())
         }
+    };
+    if fallback_settled {
+        drop(_settled_guard);
+        return Ok(PromptSteerResult::Uncertain("Couldn't confirm Send now (server restarted during handoff).".into()));
+    }
+    let mut need_persist = had_queued;
+    let fallback_under_lock = {
+        let mut st = state();
+        if prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).state == HandoffState::FallbackSettled {
+            true
+        } else {
+            if let Some(h) = st.sessions.get_mut(key) {
+                if let Some((_, prev_rec)) = prev_rec {
+                    let prev_had_disk = recovery_had_disk_returned(&prev_rec);
+                    need_persist |= flush_recovery_chain_deferred(h, &prev_rec) || prev_had_disk;
+                }
+                if clean_handoff && had_queued {
+                    need_persist |= transfer_steering_to_recovery(h, &prep.recovery, steer_id.as_deref());
+                } else {
+                    need_persist |= flush_matching_steering(h, steer_id.as_deref(), None);
+                }
+                if h.superseded.as_ref().is_some_and(|s| s.matches(&prep.prev_turn, prep.prev_prompt_id)) {
+                    h.superseded = None;
+                }
+            }
+            false
+        }
+    };
+    if fallback_under_lock {
+        drop(_settled_guard);
+        return Ok(PromptSteerResult::Uncertain("Couldn't confirm Send now (server restarted during handoff).".into()));
     }
     let warn = if need_persist { persist_after_delivery(key) } else { None };
     drop(_settled_guard);
@@ -1750,7 +1745,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
             Some(deadline),
             Box::new(move |ans| {
                 let outcome = match ans {
-                    Ok(_) => FlightOutcome::Delivered,
+                    Ok(v) => FlightOutcome::Delivered(Some(v.clone())),
                     Err(rpc::Failure::Refused(_)) => FlightOutcome::NotDelivered,
                     Err(_) => FlightOutcome::Uncertain,
                 };
@@ -1978,5 +1973,35 @@ pub(in crate::acp) fn finish_prompt_steer_as(
         )),
     );
     finish_prompt_steer_after_write(key, prep, had_queued, deadline)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static ON_SETTLED_BEFORE_LOCK_HOOKS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Box<dyn FnOnce() + Send>>>> =
+        std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+    /// Installs a one-shot test hook keyed by session key that runs inside `SteerHandoff::on_settled`
+    /// right after its initial `rec.state` read and before acquiring `TURN_SYNC`, so tests can
+    /// deterministically park a waiter across a concurrent `persist_timed_out_rollbacks`.
+    pub(in crate::acp) fn set_on_settled_before_lock_hook(key: impl Into<String>, hook: Option<Box<dyn FnOnce() + Send>>) {
+        let mut map = ON_SETTLED_BEFORE_LOCK_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+        match hook {
+            Some(f) => {
+                map.insert(key.into(), f);
+            }
+            None => {
+                map.remove(&key.into());
+            }
+        }
+    }
+
+    pub(super) fn run_on_settled_before_lock_hook(key: &str) {
+        let hook = ON_SETTLED_BEFORE_LOCK_HOOKS.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+        if let Some(f) = hook {
+            f();
+        }
+    }
 }
 
