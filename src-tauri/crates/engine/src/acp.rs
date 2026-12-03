@@ -491,7 +491,7 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
         };
         if let Some(dead) = to_abort { dead.client.abort(); continue; }
         if let Some(lease) = lease { if stale_fallback { try_background_upgrade(); } return Ok(Some(lease)); }
-        if !changed.is_empty() { for key in changed { note_queue(&key); } notify(Change::Board); }
+        if !changed.is_empty() { for key in changed { remember::persist_queue_or_mark_unflushed(&key); } notify(Change::Board); }
         return Ok(None);
     }
 }
@@ -520,7 +520,7 @@ fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
                 (Ok(lease), ended, changed)
             }
         };
-        for key in changed { note_queue(&key); }
+        for key in changed { remember::persist_queue_or_mark_unflushed(&key); }
         if ended { notify(Change::Board); }
         return kept;
     }
@@ -596,7 +596,7 @@ fn stopped(account: &str, link: &rpc::Link) {
         }
         let_go(&mut st, account)
     };
-    for key in changed { note_queue(&key); }
+    for key in changed { remember::persist_queue_or_mark_unflushed(&key); }
     notify(Change::Board);
 }
 
@@ -619,7 +619,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
         h.autonomous_at = 0;
         let waiting = !h.permissions.is_empty();
         let mut stopped_before_send = false;
-        let mut queue_changed = steer::flush_steer_recovery(h);
+        let mut queue_changed = h.unflushed_queue | steer::flush_steer_recovery(h);
         let timed_out_steer_id = if h.running {
             let now = now_ms();
             if let Some(turn) = h.turn.take() {
@@ -632,7 +632,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
                         h.claimed_cut_turn = None;
                         h.carry_on_aborted = true;
                     }
-                } else if !waiting && !turn.is_cancelled() {
+                } else if !waiting && !turn.is_cancelled() && !remember::has_pending_clear_turn(key, h.since) {
                     h.recovering_cut = None;
                     (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (Some(h.since), None, None, None, None);
                 } else {
@@ -1530,8 +1530,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let stop_reason = r.as_ref().ok().and_then(|v| v.get("stopReason")).and_then(Value::as_str);
     if stop_reason == Some("cancelled") { turn.mark_cancelled(); }
     let failed_outcome = r.is_err() || matches!(stop_reason, Some("refusal" | "max_tokens" | "cancelled"));
-    let had_unflushed = std::mem::take(&mut h.unflushed_queue);
-    let queue_changed = had_unflushed | steer::flush_steer_recovery(h) | (failed_outcome && queue::return_on_error(h));
+    let queue_changed = h.unflushed_queue | steer::flush_steer_recovery(h) | (failed_outcome && queue::return_on_error(h));
     (cut_mid_work, paused_cut, queue_changed)
 }
 fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
@@ -1622,6 +1621,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             // If the server is handing adapters over right as this turn's response arrived, finish
             // recording this turn's result and leave any queued switches/prompts for the new server.
             if HANDING_OVER.load(Ordering::SeqCst) {
+                let sync = lock_turn_sync();
                 let (cut_mid_work, paused_cut, ended_at, queue_changed) = {
                     let mut st = state();
                     let Some(h) = st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else { return };
@@ -1630,15 +1630,17 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     (h.running, h.turn, h.since) = (false, None, now);
                     (cut_mid_work, paused_cut, now, queue_changed)
                 };
-                if queue_changed { note_queue(&key); }
-                if let (false, Some(b)) = (cut_mid_work, began) {
-                    note_turn(&key, b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done });
+                let end_turn_mark = (!cut_mid_work).then_some(began).flatten().map(|b| (b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done }));
+                if queue_changed {
+                    remember::persist_queue_and_turn_or_mark_unflushed(&sync, &key, end_turn_mark);
+                } else if let Some((b, mark)) = end_turn_mark {
+                    note_turn_locked(&sync, &key, b, mark);
                 }
                 return;
             }
             // Apply any model/effort switches queued during the turn while `h.running` is still
             // true, before either starting the next queued prompt or returning to idle.
-            let mut pre_switch_queue_note = remember::drain_failed_before_switch(&key, &turn, &r, cut, began);
+            let mut pre_switch_queue_note: Option<&'static str> = None;
             let mut switch_err: Option<String> = None;
             let (sync, next, deferred_close, cut_mid_work, paused_cut, ended_at, queue_changed) = loop {
                 let pending = if cut {
@@ -1654,6 +1656,11 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     (h.pending_model.is_some() || h.pending_effort.is_some()).then(|| (h.pending_model.clone(), h.pending_effort.clone(), h.options.clone()))
                 };
                 if let Some((model, effort, options)) = pending {
+                    if let Some(note) = remember::drain_failed_before_switch(&key, &turn, &r, cut, began) {
+                        if pre_switch_queue_note.is_none() || note.contains("reply box") {
+                            pre_switch_queue_note = Some(note);
+                        }
+                    }
                     if let Some(e) = apply_queued_switch(&ag, &key, &id, model, effort, options) {
                         switch_err = Some(e);
                     }
@@ -1695,6 +1702,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 };
                 break (sync, next, deferred_close, cut_mid_work, paused_cut, now, queue_changed);
             };
+            let end_turn_mark = (!cut_mid_work).then_some(began).flatten().map(|b| (b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done }));
             if let Some((_, _, _, next_since)) = &next {
                 if !cut_mid_work && !paused_cut {
                     // Commit the next queued/priority turn as active right away so a crash before
@@ -1706,17 +1714,15 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     } else {
                         note_turn_locked(&sync, &key, *next_since, TurnMark::Active);
                     }
-                } else {
-                    if queue_changed { note_queue_locked(&sync, &key); }
-                    if let (false, Some(b)) = (cut_mid_work, began) {
-                        note_turn_locked(&sync, &key, b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done });
-                    }
+                } else if queue_changed {
+                    remember::persist_queue_and_turn_or_mark_unflushed(&sync, &key, end_turn_mark);
+                } else if let Some((b, mark)) = end_turn_mark {
+                    note_turn_locked(&sync, &key, b, mark);
                 }
-            } else {
-                if queue_changed { note_queue_locked(&sync, &key); }
-                if let (false, Some(b)) = (cut_mid_work, began) {
-                    note_turn_locked(&sync, &key, b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done });
-                }
+            } else if queue_changed {
+                remember::persist_queue_and_turn_or_mark_unflushed(&sync, &key, end_turn_mark);
+            } else if let Some((b, mark)) = end_turn_mark {
+                note_turn_locked(&sync, &key, b, mark);
             }
             drop(sync);
             notify(Change::Stream(Stream { key: key.clone(), text: String::new(), tool: None }));

@@ -7091,7 +7091,8 @@ done
             tx: tx_d,
             rollback_guard: None,
         };
-        let _ = handoff_d.on_settled(&ag, Err(rpc::Failure::Refused(json!({ "code": -32603, "message": "rejected" }))));
+        let settled = handoff_d.on_settled(&ag, Err(rpc::Failure::Refused(json!({ "code": -32603, "message": "rejected" })))).unwrap();
+        assert!(settled.is_ok());
         assert_eq!(
             state().sessions[&key].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
             vec!["Handed user draft", "Direct user draft"],
@@ -7246,8 +7247,36 @@ done
         }
         let reloaded = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
         let texts: Vec<&str> = reloaded.returned.iter().map(|m| m.text.as_str()).collect();
-        assert!(texts.contains(&"Uncertain Draft A"), "cold reload must still retain A's disk copy: {texts:?}");
-        assert!(texts.contains(&"Direct Steer B"), "cold reload must also keep rejected direct B: {texts:?}");
+        assert_eq!(texts, vec!["Uncertain Draft A", "Direct Steer B"], "cold reload must retain A then rejected direct B in order");
+
+        // Also verify the `!still_ours` branch: when a newer steer C has already superseded B2
+        // (chain C -> B2 -> A), timing out B2 must NOT sever B2's `prev_recovery` link to A so
+        // `snapshot_recovery_chain_returned` walking from C still preserves A on disk.
+        rec_a.lock().unwrap().deferred_returned.clear();
+        let direct_c = queue::make_as("Direct Steer C".into(), Some(QueueAuthor::User));
+        let prep_b2 = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.returned.clear();
+            prep_prompt_steer_direct(h, ag.lease(), queue::make_as("Direct Steer B2".into(), Some(QueueAuthor::User))).unwrap()
+        };
+        let _prep_c = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.prompt_id = Some(88);
+            prep_prompt_steer_direct(h, ag.lease(), direct_c).unwrap()
+        };
+        let guard_b2 = RollbackGuard::new(acct, &key, None, Some(turn_a), 0);
+        guard_b2.attach_recovery(prep_b2.new_turn, prep_b2.recovery);
+        guard_b2.handle().on_reader_answer(FlightOutcome::NotDelivered);
+        let sync = lock_turn_sync();
+        persist_timed_out_rollbacks(&sync, |n| n == acct);
+        drop(sync);
+        drop(guard_b2);
+        let reloaded_chain = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        let chain_texts: Vec<&str> = reloaded_chain.returned.iter().map(|m| m.text.as_str()).collect();
+        assert!(chain_texts.contains(&"Uncertain Draft A"), "superseded fallback must keep prev_recovery chain linked for disk snapshot: {chain_texts:?}");
+        assert!(chain_texts.contains(&"Direct Steer B2"), "superseded fallback must also keep rejected B2 on disk: {chain_texts:?}");
         cleanup(acct, &key, &dir);
     }
 
@@ -7597,59 +7626,6 @@ done
     }
 
     #[test]
-    fn rejected_direct_steer_ignores_unrelated_superseded_queued_claim() {
-        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
-        let acct = "test-agy-direct-ignores-unrelated-superseded";
-        let dir = store::test_dir(acct);
-        let key = key_of(Harness::Antigravity, acct, "s1");
-        let ag = stand_in(acct, "while IFS= read -r _; do :; done", &dir);
-        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
-        let turn_b = Claim::already_sent();
-        let turn_c = Claim::already_sent();
-        let unrelated_review = queue::make_as(crate::send::by_codealong("Unrelated PR review"), Some(QueueAuthor::Codealong));
-        let mut sc = SteerClaim::written(unrelated_review, Vec::new(), Vec::new());
-        sc.superseded = true;
-        state().sessions.insert(
-            key.clone(),
-            Hosted {
-                account: acct.into(),
-                id: "s1".into(),
-                cwd: dir.to_string_lossy().into_owned(),
-                loaded: true,
-                running: true,
-                turn: Some(turn_c),
-                prompt_id: Some(99),
-                since: 1000,
-                steering: Some(sc),
-                ..Default::default()
-            },
-        );
-        let rec_b = Arc::new(Mutex::new(HandoffRecovery {
-            state: HandoffState::HandedOff,
-            direct: Some(queue::make_as("User direct draft B".into(), Some(QueueAuthor::User))),
-            steer_id: None,
-            prev_outcome: Some(prompt::SettledOutcome::Ok(json!({ "stopReason": "end_turn" }))),
-            ..Default::default()
-        }));
-        let (tx, _rx) = mpsc::channel();
-        let handoff = SteerHandoff {
-            key: key.clone(),
-            prev_turn: turn_b.clone(),
-            prev_prompt_id: 1,
-            new_turn: turn_b,
-            prev_steer_recovery: None,
-            recovery: rec_b,
-            tx,
-            rollback_guard: None,
-        };
-        let settled = handoff.on_settled(&ag, Err(rpc::Failure::Refused(json!({"code": -32603, "message": "B rejected"})))).unwrap();
-        assert!(settled.is_ok());
-        let returned: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
-        assert_eq!(returned, vec!["User direct draft B"], "unrelated superseded claim must not suppress direct user draft");
-        cleanup(acct, &key, &dir);
-    }
-
-    #[test]
     fn timed_out_newer_review_r2_rejected_before_r1_restores_r2_once() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
         let acct = "test-agy-r2-timeout-rejected-before-r1";
@@ -7916,6 +7892,7 @@ done
         state().sessions.get_mut(&key).unwrap().remembered_file = Some(hosted_path.clone());
         std::fs::write(&release_switch, "go").unwrap();
         wait_until("turn finishes and flushes retried queue", 10, || !state().sessions[&key].running);
+        let _sync = lock_turn_sync();
 
         let rows = load_remembered_in(&hosted_path, 5000);
         let row = rows.into_iter().find(|r| r.account == acct && r.id == "s1").expect("remembered row");
@@ -7923,6 +7900,7 @@ done
         assert!(row.queue.is_empty(), "retry must clear runnable queue on disk: {:?}", row.queue);
         let disk_returned: Vec<&str> = row.returned.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(disk_returned, vec!["Queued A", "Queued B"]);
+        drop(_sync);
         cleanup(acct, &key, &dir);
     }
 
@@ -7975,12 +7953,14 @@ done
         assert!(state().sessions[&key].returned.is_empty());
         std::fs::write(&reject_gate, "go").unwrap();
         wait_until("turn finishes with [Priority A, Direct B]", 10, || !state().sessions[&key].running);
+        let _sync = lock_turn_sync();
         let live: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
         assert_eq!(live, vec!["Priority A", "Direct B"], "live order must keep priority_next A ahead of direct B");
         let rows = load_remembered_in(&hosted_path, 5000);
         let row = rows.into_iter().find(|r| r.account == acct && r.id == "s1").expect("remembered row");
         let disk: Vec<&str> = row.returned.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(disk, vec!["Priority A", "Direct B"], "persisted order must keep priority_next A ahead of direct B");
+        drop(_sync);
         cleanup(acct, &key, &dir);
     }
 
@@ -8013,23 +7993,33 @@ done
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
             let prep = prep_prompt_steer_direct(h, ag.lease(), queue::make_as("Direct B".into(), Some(QueueAuthor::User))).unwrap();
-            // Simulate adapter exiting mid-work (reader wakes both waiters before `stopped()` runs).
+            // Simulate adapter exiting mid-work (reader wakes both waiters before `stopped()` runs):
+            // detach `ag` from `st.agents` before `abort()` so `stopped()` cannot race ahead and
+            // clear `still_ours` before `rollback_prompt_steer` runs.
             h.superseded = None;
+            st.agents.remove(acct);
             prep
         };
         ag.client.abort();
         wait_until("adapter client closed", 10, || ag.client.is_closed());
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn)), "rollback must still own the turn so failed_turn_mark is exercised");
+        }
 
         // Rollback runs with `prev_settled = Err(adapter stopped)` while `still_ours` is still true:
         // it MUST leave the active turn marker on disk so a cold restart offers Carry on.
         let _ = prompt::rollback_prompt_steer(&key, &prep, anyhow!("adapter stopped"), Some(Err(anyhow!("adapter stopped"))), None, false).unwrap_err();
         wait_until("settled cut turn finishes", 10, || !state().sessions[&key].running);
+        let _sync = lock_turn_sync();
 
         let rows = load_remembered_in(&hosted_path, 5000);
         let row = rows.into_iter().find(|r| r.account == acct && r.id == "s1").expect("remembered row");
         assert!(row.turn.is_some(), "mid-work adapter exit must preserve active turn marker on disk for Carry on");
         let recovered = row.into_hosted(5000);
         assert!(recovered.cut_off.is_some(), "cold restart after adapter exit must still offer Carry on");
+        drop(_sync);
         cleanup(acct, &key, &dir);
     }
 
@@ -9126,5 +9116,224 @@ done
         assert!(after[0].queue.is_empty());
         drop(ag);
         cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn late_queued_switch_after_failed_turn_still_checkpoints_before_model_rpc() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-agy-late-switch-checkpoints-failed-turn";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let refusal_gate = dir.join("refusal_gate");
+        let saw_switch = dir.join("saw_switch");
+        let release_switch = dir.join("release_switch");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            : > '{saw_switch}'
+            while [ ! -f '{release_switch}' ]; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            (
+                while [ ! -f '{refusal_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                if [ -f '{refusal_gate}' ]; then
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"refusal\"}}}}"
+                fi
+            ) &
+            ;;
+    esac
+done
+"#,
+            refusal_gate = refusal_gate.display(),
+            saw_switch = saw_switch.display(),
+            release_switch = release_switch.display(),
+        );
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                options: json!([{ "id": "model", "category": "model", "currentValue": "m1", "options": [{ "value": "m1", "name": "M1" }, { "value": "m2", "name": "M2" }] }]),
+                ..Default::default()
+            },
+        );
+        let a = account(acct, "antigravity");
+
+        send(&a, &key, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+        let _qa = send(&a, &key, "Queued A", None).unwrap().queued.unwrap();
+
+        // Hold `TURN_SYNC` with `pending_model == None`, then release Turn 1's refusal so
+        // `run_turn_loop` enters the switch loop with no switch pending and blocks at
+        // `lock_turn_sync()`. Queue `pending_model` while `sync` is held, then drop `sync`:
+        // the loop re-checks, selects the switch, and MUST checkpoint the failed turn BEFORE
+        // sending the model RPC.
+        let sync = lock_turn_sync();
+        std::fs::write(&refusal_gate, "go").unwrap();
+        wait_until("turn 1 settled and cleared prompt_id", 10, || state().sessions[&key].prompt_id.is_none());
+        state().sessions.get_mut(&key).unwrap().pending_model = Some("m2".into());
+        drop(sync);
+
+        wait_until("late model switch RPC entered", 10, || saw_switch.exists());
+        let rows = load_remembered_in(&hosted_path, 5000);
+        let row = rows.into_iter().find(|r| r.account == acct && r.id == "s1").expect("remembered row");
+        assert_eq!(row.turn, None, "late-queued switch must still clear active turn marker before model RPC");
+        assert!(row.queue.is_empty(), "late-queued switch must still drain runnable queue before model RPC: {:?}", row.queue);
+        let disk_returned: Vec<&str> = row.returned.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(disk_returned, vec!["Queued A"]);
+
+        std::fs::write(&release_switch, "go").unwrap();
+        wait_until("turn finishes after late switch", 10, || !state().sessions[&key].running);
+        let _sync = lock_turn_sync();
+        drop(_sync);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn second_write_failure_and_adapter_exit_during_switch_retain_and_retry_unflushed_queue() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Exercises both paths after a failed pre-switch checkpoint write:
+        // - `exit_during_switch == false`: a second write failure at turn end retains
+        //   `unflushed_queue` and `UNFLUSHED_QUEUES` until a subsequent checked atomic write succeeds.
+        // - `exit_during_switch == true`: adapter exit during the blocked model switch routes
+        //   through `stopped()` -> `let_go()`, retries the flush atomically, and keeps `cut_off == None`.
+        for exit_during_switch in [false, true] {
+            let suffix = if exit_during_switch { "exit" } else { "second-fail" };
+            let acct = format!("test-agy-unflushed-retry-{suffix}");
+            let dir = store::test_dir(&acct);
+            let hosted_path = dir.join("hosted.json");
+            let unwritable_path = dir.join("missing-parent").join("hosted.json");
+            let blocker = dir.join("missing-parent");
+            std::fs::write(&blocker, "file-not-dir").unwrap();
+            let refusal_gate = dir.join("refusal_gate");
+            let saw_switch = dir.join("saw_switch");
+            let release_switch = dir.join("release_switch");
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            : > '{saw_switch}'
+            while [ ! -f '{release_switch}' ]; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            (
+                while [ ! -f '{refusal_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                if [ -f '{refusal_gate}' ]; then
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"refusal\"}}}}"
+                fi
+            ) &
+            ;;
+    esac
+done
+"#,
+                refusal_gate = refusal_gate.display(),
+                saw_switch = saw_switch.display(),
+                release_switch = release_switch.display(),
+            );
+            let key = key_of(Harness::Antigravity, &acct, "s1");
+            let ag = stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    options: json!([{ "id": "model", "category": "model", "currentValue": "m1", "options": [{ "value": "m1", "name": "M1" }, { "value": "m2", "name": "M2" }] }]),
+                    ..Default::default()
+                },
+            );
+            let a = account(&acct, "antigravity");
+
+            send(&a, &key, "turn 1", None).unwrap();
+            wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+            let _qa = send(&a, &key, "Queued A", None).unwrap().queued.unwrap();
+            let _qb = send(&a, &key, "Queued B", None).unwrap().queued.unwrap();
+
+            // Queue a model switch and make the pre-switch checkpoint write fail, then release
+            // Turn 1's refusal so the real `run_turn_loop` fails its pre-switch save and enters
+            // `apply_queued_switch` with `h.unflushed_queue == true` and live `h.queue` empty.
+            {
+                let mut st = state();
+                let h = st.sessions.get_mut(&key).unwrap();
+                h.pending_model = Some("m2".into());
+                h.remembered_file = Some(unwritable_path);
+            }
+            std::fs::write(&refusal_gate, "go").unwrap();
+            wait_until("pending model switch entered", 10, || saw_switch.exists());
+            assert!(state().sessions[&key].unflushed_queue);
+            assert!(state().sessions[&key].queue.is_empty());
+
+            if exit_during_switch {
+                // Restore disk, then kill the adapter while blocked in `apply_queued_switch`:
+                // `stopped()` -> `let_go()` must retry flushing the pending queue + `TurnMark::Done`
+                // and NOT mark the already-failed turn as `cut_off`.
+                state().sessions.get_mut(&key).unwrap().remembered_file = Some(hosted_path.clone());
+                ag.client.abort();
+                wait_until("adapter exit finishes session and flushes queue", 10, || {
+                    let st = state();
+                    !st.agents.contains_key(&acct) && !st.sessions[&key].running && !st.sessions[&key].unflushed_queue
+                });
+                let _sync = lock_turn_sync();
+                let st = state();
+                let h = &st.sessions[&key];
+                assert!(!h.unflushed_queue, "let_go retry must clear unflushed_queue after successful save");
+                assert_eq!(h.cut_off, None, "already-failed turn crashing during switch must not set cut_off");
+                drop(st);
+                let rows = load_remembered_in(&hosted_path, 5000);
+                let row = rows.into_iter().find(|r| r.account == acct && r.id == "s1").expect("remembered row");
+                assert_eq!(row.turn, None, "let_go retry must clear active turn marker on disk");
+                assert!(row.queue.is_empty(), "let_go retry must clear runnable queue on disk: {:?}", row.queue);
+                let disk_returned: Vec<&str> = row.returned.iter().map(|m| m.text.as_str()).collect();
+                assert_eq!(disk_returned, vec!["Queued A", "Queued B"]);
+                drop(_sync);
+            } else {
+                // Keep disk unwritable through turn end: the second failure must retain
+                // `unflushed_queue == true` and `UNFLUSHED_QUEUES` until a later save succeeds!
+                std::fs::write(&release_switch, "go").unwrap();
+                wait_until("turn finishes with second write failure", 10, || !state().sessions[&key].running);
+                {
+                    let _sync = lock_turn_sync();
+                    assert!(state().sessions[&key].unflushed_queue, "second write failure must retain unflushed_queue");
+                    let carried = super::super::remember::snapshot_unflushed_queues(|n| n == acct);
+                    assert_eq!(carried.len(), 1, "second write failure must keep UNFLUSHED_QUEUES entry");
+                    assert!(carried[0].clear_turn_began.is_some(), "UNFLUSHED_QUEUES must keep pending TurnMark::Done");
+                }
+                // Now repair disk and run the checked flush: clears both flags and updates disk atomically.
+                state().sessions.get_mut(&key).unwrap().remembered_file = Some(hosted_path.clone());
+                super::super::remember::persist_queue_or_mark_unflushed(&key);
+                assert!(!state().sessions[&key].unflushed_queue, "successful save must clear unflushed_queue");
+                assert!(super::super::remember::snapshot_unflushed_queues(|n| n == acct).is_empty());
+                let rows = load_remembered_in(&hosted_path, 5000);
+                let row = rows.into_iter().find(|r| r.account == acct && r.id == "s1").expect("remembered row");
+                assert_eq!(row.turn, None, "deferred flush must clear active turn marker on disk");
+                assert!(row.queue.is_empty(), "deferred flush must clear runnable queue on disk: {:?}", row.queue);
+                let disk_returned: Vec<&str> = row.returned.iter().map(|m| m.text.as_str()).collect();
+                assert_eq!(disk_returned, vec!["Queued A", "Queued B"]);
+            }
+            cleanup(&acct, &key, &dir);
+        }
     }
 }

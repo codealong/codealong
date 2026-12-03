@@ -295,6 +295,10 @@ pub(super) fn mark_idle_priority_dispatch(key: &str) {
     }
 }
 
+pub(super) fn has_pending_clear_turn(key: &str, began: i64) -> bool {
+    matches!(pending_turn_mark(key), Some((b, TurnMark::Done)) if b == began)
+}
+
 pub(super) struct SyncGuard {
     _guard: std::sync::MutexGuard<'static, ()>,
 }
@@ -608,6 +612,9 @@ pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, ac
     let res = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, active_turn.map(|b| (b, TurnMark::Active)), None));
     if res.is_ok() {
         clear_unflushed_queue(key);
+        if let Some(h) = state().sessions.get_mut(key) {
+            h.unflushed_queue = false;
+        }
     }
     res
 }
@@ -670,8 +677,8 @@ pub(super) fn failed_turn_mark(h: &Hosted, turn: &super::Claim, r: &Result<serde
 }
 
 /// Persists `key`'s queue and optional turn mark under `sync`; if saving to `hosted.json` fails,
-/// sets `h.unflushed_queue = true` so `finish_turn_fields` retries persisting when the turn ends
-/// even if the live queue has already been drained.
+/// sets `h.unflushed_queue = true` so later turn-end or adapter-exit paths retry persisting until
+/// a checked atomic save succeeds.
 pub(super) fn persist_queue_and_turn_or_mark_unflushed(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) {
     if try_note_queue_and_turn_locked(sync, key, turn_mark).is_err() {
         if let Some(h) = state().sessions.get_mut(key) {
@@ -682,22 +689,24 @@ pub(super) fn persist_queue_and_turn_or_mark_unflushed(sync: &SyncGuard, key: &s
     }
 }
 
-/// Drains waiting drafts and persists `TurnMark::Done` before `apply_queued_switch` when a non-cut
-/// failed turn has a pending model/effort switch, so a restart during the switch never replays
-/// failed-turn drafts regardless of RPC waiter ordering. Returns any error-note suffix for `h.error`.
+/// Acquires `TURN_SYNC` and runs `persist_queue_and_turn_or_mark_unflushed` with no explicit turn
+/// mark (retrying any pending `TurnMark::Done` recorded in `UNFLUSHED_QUEUES`).
+pub(super) fn persist_queue_or_mark_unflushed(key: &str) {
+    let sync = lock_turn_sync();
+    persist_queue_and_turn_or_mark_unflushed(&sync, key, None);
+}
+
+/// Drains waiting drafts and persists `TurnMark::Done` right before `apply_queued_switch` when a
+/// non-cut failed turn selects a pending model/effort switch, so a restart during the switch never
+/// replays failed-turn drafts regardless of RPC waiter or switch-enqueue ordering. Returns any
+/// error-note suffix for `h.error`.
 pub(super) fn drain_failed_before_switch(key: &str, turn: &super::Claim, r: &Result<serde_json::Value>, cut: bool, began: Option<i64>) -> Option<&'static str> {
     let stop_reason = r.as_ref().ok().and_then(|v| v.get("stopReason")).and_then(serde_json::Value::as_str);
     if cut || !(r.is_err() || matches!(stop_reason, Some("refusal" | "max_tokens" | "cancelled"))) {
         return None;
     }
-    let needs = state().sessions.get(key).is_some_and(|h| {
-        h.turn.as_ref().is_some_and(|t| t.is(turn)) && (h.pending_model.is_some() || h.pending_effort.is_some())
-    });
-    if !needs {
-        return None;
-    }
     let sync = lock_turn_sync();
-    let drained = {
+    let Some(drained) = ({
         let mut st = state();
         st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))).map(|h| {
             if stop_reason == Some("cancelled") {
@@ -706,16 +715,16 @@ pub(super) fn drain_failed_before_switch(key: &str, turn: &super::Claim, r: &Res
             let _ = super::steer::flush_steer_recovery(h);
             super::queue::return_all(h)
         })
+    }) else {
+        return None;
     };
     persist_queue_and_turn_or_mark_unflushed(&sync, key, began.map(|b| (b, TurnMark::Done)));
     drop(sync);
     super::notify(super::Change::Board);
-    drained.and_then(|(had_any, returned)| {
-        had_any.then_some(if returned {
-            " What was sent while it ran wasn't sent and was put back in the reply box."
-        } else {
-            " What was sent while it ran wasn't sent: send it again if it's still wanted."
-        })
+    drained.0.then_some(if drained.1 {
+        " What was sent while it ran wasn't sent and was put back in the reply box."
+    } else {
+        " What was sent while it ran wasn't sent: send it again if it's still wanted."
     })
 }
 
