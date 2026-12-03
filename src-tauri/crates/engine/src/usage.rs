@@ -202,9 +202,17 @@ mod tests {
 
     #[test]
     fn describe_normalizes_account_start_place() {
-        let padded = AccountCfg { start: Some(" terminal ".into()), ..account("claude") };
-        assert_eq!(describe(&padded).start.as_deref(), Some("terminal"));
-        let bogus = AccountCfg { start: Some("nowhere".into()), ..account("claude") };
-        assert_eq!(describe(&bogus).start, None);
+        // Use a temporary home and a non-discovered harness so `describe_in` never touches the
+        // developer's `~/.claude`, PATH/login-shell probes, or macOS login keychain.
+        let home = crate::store::test_dir("usage-describe-start");
+        let base = AccountCfg {
+            harness: "test".into(),
+            home: home.join("acct").to_string_lossy().into_owned(),
+            ..account("test")
+        };
+        let padded = AccountCfg { start: Some(" terminal ".into()), ..base.clone() };
+        assert_eq!(describe_in(&padded, &home).start.as_deref(), Some("terminal"));
+        let bogus = AccountCfg { start: Some("nowhere".into()), ..base };
+        assert_eq!(describe_in(&bogus, &home).start.as_deref(), Some("nowhere"));
     }
 }

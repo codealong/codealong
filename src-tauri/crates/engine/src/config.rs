@@ -836,9 +836,13 @@ impl AccountCfg {
         self.command.as_deref().unwrap_or(&self.name)
     }
     /// Canonical wire value for `start` (`Place::word`), trimming valid whitespace-padded words
-    /// like `" terminal "` and dropping unrecognized values so the wire payload matches `Place`.
+    /// like `" terminal "` while preserving unrecognized values so unrelated Settings or Accounts
+    /// saves surface a validation error instead of silently erasing the user's `start` line.
     pub fn canonical_start(&self) -> Option<String> {
-        self.start.as_deref().and_then(codealong_peer::api::Place::from_word).map(|p| p.word().to_string())
+        self.start.as_deref().map(|s| {
+            codealong_peer::api::Place::from_word(s)
+                .map_or_else(|| s.to_string(), |p| p.word().to_string())
+        })
     }
     /// Refuses an account that's turned off (`disabled`): asked by whatever starts something on
     /// one.
@@ -2972,10 +2976,17 @@ harness = \"codex\"
 home = \"~/.codex\"
 start = \"not-a-place\"
 ";
-        let view = view_of(text, "~/.config/codealong/config.toml");
+        let mut view = view_of(text, "~/.config/codealong/config.toml");
         assert!(view.error.is_none());
         assert_eq!(view.config.accounts[0].start.as_deref(), Some("terminal"));
-        assert_eq!(view.config.accounts[1].start.as_deref(), None);
+        assert_eq!(view.config.accounts[1].start.as_deref(), Some("not-a-place"));
+        // Changing an unrelated setting and round-tripping through `with_config` / validation must
+        // preserve the unrecognized `start` value and reject saving instead of silently erasing it.
+        view.config.appearance.zoom = 110;
+        let rewritten = with_config(text, &view.config).unwrap();
+        assert!(rewritten.contains("start = \"terminal\""), "{rewritten}");
+        assert!(rewritten.contains("start = \"not-a-place\""), "{rewritten}");
+        assert!(parse_with(&rewritten, |_| &[]).is_err());
         // Validation still accepts whitespace-padded valid places and rejects unknown ones.
         let valid_only = "\
 [[accounts]]
