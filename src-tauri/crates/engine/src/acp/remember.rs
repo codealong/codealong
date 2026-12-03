@@ -399,13 +399,22 @@ fn queue_write_inner(
             super::steer::merge_steering_returned(&mut returned, None, &sc.after_ids, &sc.deferred_returned);
         }
     }
+    // Don't seed an active `turn` before `session/prompt` has actually been dispatched (e.g.
+    // while `seed_starting_prompt` or `enqueue_running` writes during `load`/`ready_model`),
+    // or a cold reload before `commit_turn_start` will invent a bogus cut-off turn and hold the
+    // unstarted prompt in `queue` instead of returning it to the composer.
+    let pre_dispatch = extra_starting.is_some()
+        || h.starting_prompt.as_ref().is_some_and(|sp| !sp.in_flight)
+        || (h.prompt_id.is_none() && h.turn.as_ref().is_some_and(|t| !t.is_sent()));
     let seed = release::harness_of(key).map(|harness| {
         let mut r = Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone());
         if h.running {
             let cancelled = h.turn.as_ref().is_some_and(Claim::is_cancelled);
             let active = !cancelled && h.permissions.iter().all(|p| p.answering);
             if active {
-                r.turn = Some(h.since);
+                if !pre_dispatch {
+                    r.turn = Some(h.since);
+                }
             } else {
                 // Preserve `cancel_begin`'s reserved monotonic note id (`h.note_seq`) so the
                 // finishing prompt's `TurnMark::Done(h.since)` does not clear the user's Stop.

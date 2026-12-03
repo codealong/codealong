@@ -1676,7 +1676,7 @@ fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Opti
 /// Starts a session on this device and links it to its todos through the engine: a window's
 /// start, another device's, and `codealong start` with the app up (server.rs).
 pub fn start_here(engine: &Handle, spec: &StartSpec) -> Result<Started> {
-    start_here_as(engine, spec, None)
+    start_here_as(engine, spec, crate::acp::QueueAuthor::for_start(spec))
 }
 pub(crate) fn start_here_as(engine: &Handle, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>) -> Result<Started> {
     let cfg = config::current()?;

@@ -335,6 +335,29 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
     Ok(true)
 }
 
+/// Tears down a brand-new `acp::start` session that failed before returning its key (e.g.
+/// `seed_starting_prompt` couldn't write `hosted.json`): removes it from `state().sessions`,
+/// closes or deletes it in the adapter, and removes any persisted row so worktree rollback never
+/// runs out from under a live session.
+pub(super) fn rollback_fresh(ag: &Agent, harness: Harness, key: &str) {
+    let removed = state().sessions.remove(key).map(|h| {
+        let path = h.remembered.then(|| hosted_file_of(&h)).flatten();
+        (h.account, h.id, path)
+    });
+    if let Some((account, id, path)) = removed {
+        if ag.can("close") {
+            let _ = send_close(ag, &id);
+        } else if ag.can("delete") {
+            let _ = ag.request("session/delete", json!({ "sessionId": id }), Some(REQUEST_TIMEOUT));
+        }
+        if let Some(path) = path {
+            let _sync = lock_turn_sync();
+            let _ = unremember_in(&path, harness, &account, &id);
+        }
+        notify(Change::Board);
+    }
+}
+
 /// Removes a session from `hosted.json`, under the file's lock, leaving every other entry intact.
 /// Lets `store::change` distinguish a missing file (`NotFound`) from permission/metadata errors so
 /// an untraversable parent directory fails instead of looking missing.
