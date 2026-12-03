@@ -28,23 +28,12 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
     bsd_info(pid).map(|info| info.pbi_ppid).filter(|&p| p > 0)
 }
 
-/// A process's entry in the kernel's process table (`sysctl` KERN_PROC_PID), which `ps` reads
-/// too, for any process: `proc_pidinfo` refuses other users', such as the root `login` between
-/// a Ghostty tab's shell and Ghostty. Asking starts no process and reads nothing of the
-/// process's own, so it answers at once however busy the Mac is: `ps`, asked the same on a Mac
-/// that had stalled, took minutes, and a send waiting on it gave up on the session's terminal.
-/// None once it's gone.
-pub(crate) fn listed(pid: u32) -> Option<Listed> {
-    // `struct kinfo_proc` (sys/sysctl.h) is 648 bytes on 64-bit macOS; these are the offsets of
-    // the fields read, from the SDK's layout. `p_pid` is checked, so a layout that changed reads
-    // as nothing rather than as nonsense.
+/// Raw `struct kinfo_proc` (648 bytes on 64-bit macOS) from `sysctl` KERN_PROC_PID, verifying
+/// `p_pid` matches `pid`. Returns `Some` for live AND zombie processes alike (unlike
+/// `proc_pidinfo(PROC_PIDTBSDINFO)`, which fails on zombies).
+fn kinfo_proc(pid: u32) -> Option<[u8; 648]> {
     const SIZE: usize = 648;
     const P_PID: usize = 40;
-    const P_COMM: usize = 243;
-    const COMM_LEN: usize = 17;
-    const E_PPID: usize = 560;
-    const E_TDEV: usize = 572;
-    const E_TPGID: usize = 576;
     let mut buf = [0u64; SIZE / 8];
     let mut len: libc::size_t = SIZE;
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid as libc::c_int];
@@ -53,12 +42,34 @@ pub(crate) fn listed(pid: u32) -> Option<Listed> {
     if r != 0 || len != SIZE {
         return None;
     }
-    // SAFETY: the bytes of the buffer just filled.
-    let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, SIZE) };
+    let mut out = [0u8; SIZE];
+    // SAFETY: `buf` is `SIZE` initialized bytes.
+    unsafe { std::ptr::copy_nonoverlapping(buf.as_ptr() as *const u8, out.as_mut_ptr(), SIZE) };
+    let got_pid = i32::from_ne_bytes([out[P_PID], out[P_PID + 1], out[P_PID + 2], out[P_PID + 3]]);
+    (got_pid == pid as i32).then_some(out)
+}
+
+/// Whether `pid` has exited and is waiting to be reaped (zombie, `SZOMB == 5` in `sys/proc.h`).
+pub fn is_zombie(pid: u32) -> bool {
+    const P_STAT: usize = 36;
+    const SZOMB: u8 = 5;
+    kinfo_proc(pid).is_some_and(|bytes| bytes[P_STAT] == SZOMB)
+}
+
+/// A process's entry in the kernel's process table (`sysctl` KERN_PROC_PID), which `ps` reads
+/// too, for any process: `proc_pidinfo` refuses other users', such as the root `login` between
+/// a Ghostty tab's shell and Ghostty. Asking starts no process and reads nothing of the
+/// process's own, so it answers at once however busy the Mac is: `ps`, asked the same on a Mac
+/// that had stalled, took minutes, and a send waiting on it gave up on the session's terminal.
+/// None once it's gone.
+pub(crate) fn listed(pid: u32) -> Option<Listed> {
+    const P_COMM: usize = 243;
+    const COMM_LEN: usize = 17;
+    const E_PPID: usize = 560;
+    const E_TDEV: usize = 572;
+    const E_TPGID: usize = 576;
+    let bytes = kinfo_proc(pid)?;
     let int = |at: usize| i32::from_ne_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-    if int(P_PID) != pid as i32 {
-        return None;
-    }
     let comm = &bytes[P_COMM..P_COMM + COMM_LEN];
     let name = String::from_utf8_lossy(&comm[..comm.iter().position(|&b| b == 0).unwrap_or(COMM_LEN)]).into_owned();
     Some(Listed { ppid: int(E_PPID) as u32, name, tdev: int(E_TDEV) as u32, tpgid: int(E_TPGID) })

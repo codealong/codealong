@@ -213,7 +213,9 @@ pub(in crate::acp) fn snapshot_recovery_chain_returned(rec: &Arc<Mutex<HandoffRe
 
 /// Merges any surviving user-authored selected prompt (`queued`, when unsuperseded and the
 /// previous turn outcome was unsuccessful) and `deferred_returned` drafts from a handed-over
-/// `SteerRecoverySnapshot` into `returned` using its saved ordering anchors.
+/// `SteerRecoverySnapshot` into `returned` using its saved ordering anchors. Strips any
+/// compatibility copies of `snap.deferred_returned` already present in `returned` before merging
+/// so an unanchored selected prompt lands ahead of its later deferred drafts (`[A, B]`).
 pub(in crate::acp) fn merge_snapshot_returned(snap: &SteerRecoverySnapshot, returned: &mut Vec<QueuedMessage>) {
     let uncertain_queued = if !snap.superseded && snap.prev_outcome.as_ref().is_some_and(|p| !p.is_clean()) {
         snap.queued.as_ref()
@@ -221,6 +223,9 @@ pub(in crate::acp) fn merge_snapshot_returned(snap: &SteerRecoverySnapshot, retu
         None
     };
     if let Some((msg, before, after)) = uncertain_queued {
+        if !snap.deferred_returned.is_empty() {
+            returned.retain(|m| !snap.deferred_returned.iter().any(|d| d.id == m.id));
+        }
         merge_steering_returned(returned, Some(msg), before, after, &snap.deferred_returned);
     } else if !snap.deferred_returned.is_empty() {
         merge_steering_returned(returned, None, &[], &[], &snap.deferred_returned);
