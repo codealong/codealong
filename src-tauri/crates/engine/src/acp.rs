@@ -810,7 +810,7 @@ fn start_inner(
     };
     if !prompt.trim().is_empty() {
         let turn = begin(&mut hosted);
-        let sp = queue::StartingPrompt { msg: queue::make_as(prompt.to_string(), author), claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() };
+        let sp = queue::StartingPrompt::new(queue::make_as(prompt.to_string(), author), Some(turn.clone()));
         // Keep the fresh session provisional until `hosted.json` persists the row and initial
         // prompt under `TURN_SYNC`, so Stop/follow-up sends cannot race with rollback.
         let sync = lock_turn_sync();
