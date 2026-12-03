@@ -338,8 +338,8 @@ pub(super) fn queue_write_for_opts(
 
 /// Like `queue_write_for`, prepending a tentative unwritten `extra_starting` prompt ahead of
 /// `h.queue` so `seed_starting_prompt` can persist it to `hosted.json` before mutating `state()`.
-pub(super) fn queue_write_with_starting(key: &str, h: &Hosted, extra_starting: Option<&HeldPrompt>) -> Option<QueueWrite> {
-    queue_write_inner(key, h, None, None, None, false, extra_starting)
+pub(super) fn queue_write_with_starting(key: &str, h: &Hosted, extra_starting: Option<&HeldPrompt>, omit_steering: bool) -> Option<QueueWrite> {
+    queue_write_inner(key, h, None, None, None, omit_steering, extra_starting)
 }
 
 fn queue_write_inner(
@@ -358,7 +358,7 @@ fn queue_write_inner(
     let base_queue = next_queue.unwrap_or(&h.queue);
     let base_priority = next_priority.unwrap_or(&h.priority_next);
     let steering = (!omit_steering).then_some(h.steering.as_ref()).flatten();
-    let unwritten_steer = steering.filter(|s| !s.written).map(|s| &s.msg);
+    let unwritten_steer = steering.filter(|s| !s.written && !s.superseded).map(|s| &s.msg);
     let mut queue = Vec::with_capacity(
         base_queue.len()
             + base_priority.len()
@@ -416,10 +416,18 @@ fn queue_write_inner(
         }
     }
     if let Some(sc) = steering {
-        super::steer::merge_steering_returned(&mut returned, sc.written.then_some(&sc.msg), &sc.before_ids, &sc.after_ids, &sc.deferred_returned);
+        super::steer::merge_steering_returned(&mut returned, (sc.written && !sc.superseded).then_some(&sc.msg), &sc.before_ids, &sc.after_ids, &sc.deferred_returned);
     } else if omit_steering {
         if let Some(sc) = &h.steering {
             super::steer::merge_steering_returned(&mut returned, None, &sc.before_ids, &sc.after_ids, &sc.deferred_returned);
+        }
+    }
+    if let Some((_, rec)) = &h.steer_recovery {
+        let r = rec.lock().unwrap_or_else(|e| e.into_inner());
+        for d in &r.deferred_returned {
+            if !returned.iter().any(|m| m.id == d.id) {
+                returned.push(d.clone());
+            }
         }
     }
     // Don't seed an active `turn` before `session/prompt` has actually been dispatched (e.g.

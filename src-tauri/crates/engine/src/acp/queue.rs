@@ -180,10 +180,12 @@ pub(super) fn make_as(text: String, author: Option<QueueAuthor>) -> HeldPrompt {
 
 /// Inserts `entry` into `queue` according to priority and dedupe rules:
 /// - User prompts insert ahead of non-user messages (FIFO among user prompts).
-/// - Own-PR reviews for a PR that already has a queued review replace the older review in place.
+/// - Own-PR reviews for a PR that already has a queued review replace the older review in place,
+///   returning its replaced ID so in-flight steering anchors follow the replacement slot.
 /// - Other messages append at the back.
-fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> QueuedMessage {
+fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> (QueuedMessage, Option<String>) {
     let wire = entry.to_wire();
+    let mut replaced_id = None;
     if is_user(&entry) {
         if let Some(pos) = queue.iter().position(|m| !is_user(m)) {
             queue.insert(pos, entry);
@@ -192,6 +194,7 @@ fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> QueuedM
         }
     } else if let Some(pr_key) = review_pr_key(&entry) {
         if let Some(pos) = queue.iter().position(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
+            replaced_id = Some(queue[pos].id.clone());
             queue[pos] = entry;
             let mut idx = 0;
             queue.retain(|item| {
@@ -205,24 +208,31 @@ fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> QueuedM
     } else {
         queue.push(entry);
     }
-    wire
+    (wire, replaced_id)
 }
 
-/// Captures stable slot keys (each item's ID plus any own-PR review URL key) so `restore_relative`
-/// keeps matching a predecessor/successor slot even if an in-place review replacement swaps its ID.
-pub(super) fn slot_keys(items: &[HeldPrompt]) -> Vec<String> {
-    let mut keys = Vec::with_capacity(items.len());
-    for m in items {
-        keys.push(m.id.clone());
-        if let Some(pr_key) = review_pr_key(m) {
-            keys.push(pr_key);
+/// Rewrites `old_id` -> `new_id` inside any in-flight steer's `before_ids` / `after_ids` when an
+/// existing queued own-PR review is replaced in place, preserving slot identity without matching
+/// freshly appended reviews for the same PR after a removal.
+fn rename_steer_anchor(h: &mut Hosted, old_id: &str, new_id: &str) {
+    let rewrite = |ids: &mut [String]| {
+        for id in ids {
+            if id == old_id {
+                *id = new_id.to_string();
+            }
+        }
+    };
+    if let Some(sc) = h.steering.as_mut() {
+        rewrite(&mut sc.before_ids);
+        rewrite(&mut sc.after_ids);
+    }
+    if let Some((_, rec)) = &h.steer_recovery {
+        let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, ref mut before_ids, ref mut after_ids)) = r.queued {
+            rewrite(before_ids);
+            rewrite(after_ids);
         }
     }
-    keys
-}
-
-fn matches_slot(m: &HeldPrompt, keys: &[String]) -> bool {
-    keys.iter().any(|k| k == &m.id) || review_pr_key(m).is_some_and(|pr| keys.iter().any(|k| k == &pr))
 }
 
 fn mark_steering_superseded(h: &mut Hosted, new_pr_key: Option<&str>) {
@@ -230,6 +240,12 @@ fn mark_steering_superseded(h: &mut Hosted, new_pr_key: Option<&str>) {
     if let Some(sc) = h.steering.as_mut() {
         if review_pr_key(&sc.msg).as_deref() == Some(pr_key) {
             sc.superseded = true;
+        }
+    }
+    if let Some((_, rec)) = &h.steer_recovery {
+        let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
+        if r.queued.as_ref().is_some_and(|(msg, _, _)| review_pr_key(msg).as_deref() == Some(pr_key)) {
+            r.superseded = true;
         }
     }
 }
@@ -258,7 +274,7 @@ fn prepare_enqueue_entry(
     entry: HeldPrompt,
     handing_over: bool,
     omit_steering: bool,
-) -> Result<(i64, u64, QueuedMessage, Vec<HeldPrompt>, Option<QueueWrite>)> {
+) -> Result<(i64, u64, QueuedMessage, Vec<HeldPrompt>, Option<String>, Option<QueueWrite>)> {
     if handing_over {
         bail!("Codealong is updating its server.");
     }
@@ -269,10 +285,12 @@ fn prepare_enqueue_entry(
     if h.adopting {
         bail!("It's still being picked up in Codealong: send again in a moment.");
     }
+    let supersedes_steering = !omit_steering
+        && review_pr_key(&entry).is_some_and(|pr| h.steering.as_ref().is_some_and(|sc| review_pr_key(&sc.msg).as_deref() == Some(pr.as_str())));
     let mut next_queue = h.queue.clone();
-    let msg = enqueue_entry_into(&mut next_queue, entry);
-    let write = queue_write_for_opts(key, h, Some(&next_queue), None, None, omit_steering);
-    Ok((h.since, h.queue_gen, msg, next_queue, write))
+    let (msg, replaced_id) = enqueue_entry_into(&mut next_queue, entry);
+    let write = queue_write_for_opts(key, h, Some(&next_queue), None, None, omit_steering || supersedes_steering);
+    Ok((h.since, h.queue_gen, msg, next_queue, replaced_id, write))
 }
 
 /// Validates and prepares an enqueue against a running session under `st`, refusing while a
@@ -286,7 +304,8 @@ pub(super) fn prepare_enqueue(
     author: Option<QueueAuthor>,
     handing_over: bool,
 ) -> Result<(i64, u64, QueuedMessage, Vec<HeldPrompt>, Option<QueueWrite>)> {
-    prepare_enqueue_entry(st, key, make_as(text, author), handing_over, false)
+    let (since, gen, msg, next_queue, _, write) = prepare_enqueue_entry(st, key, make_as(text, author), handing_over, false)?;
+    Ok((since, gen, msg, next_queue, write))
 }
 
 /// Persists `text` (or an already-held `HeldPrompt` being transferred from `h.steering`) to
@@ -301,11 +320,16 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
     let entry = held.cloned().unwrap_or_else(|| make_as(text, author));
     let new_pr_key = review_pr_key(&entry);
     let clear_steering = held.is_some();
-    let (turn_id, expected_gen, msg, next_queue, write) = {
-        let st = state();
-        let Some(h) = st.sessions.get(key) else {
+    let (turn_id, expected_gen, msg, next_queue, replaced_id, write) = {
+        let mut st = state();
+        let Some(h) = st.sessions.get_mut(key) else {
             bail!("Codealong doesn't run that session.");
         };
+        if clear_steering && super::steer::take_superseded_held(h) {
+            drop(st);
+            note_queue_locked(sync, key);
+            bail!("A newer review for that pull request already replaced it.");
+        }
         if !h.running {
             return Ok(None);
         }
@@ -326,6 +350,11 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
             note_queue_locked(sync, key);
             bail!("Codealong doesn't run that session.");
         };
+        if clear_steering && super::steer::take_superseded_held(h) {
+            drop(st);
+            note_queue_locked(sync, key);
+            bail!("A newer review for that pull request already replaced it.");
+        }
         if h.running && h.since == turn_id && h.queue_gen == expected_gen && !h.deleting && !h.adopting {
             h.close_after_turn = false;
             h.queue = next_queue;
@@ -334,6 +363,9 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
                 super::steer::flush_steering_returned(h, None);
             } else {
                 mark_steering_superseded(h, new_pr_key.as_deref());
+                if let Some(old_id) = replaced_id.as_deref() {
+                    rename_steer_anchor(h, old_id, &msg.id);
+                }
             }
             true
         } else {
@@ -352,8 +384,11 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
 pub(super) fn enqueue(h: &mut Hosted, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
     let entry = make_as(text, author);
     let new_pr_key = review_pr_key(&entry);
-    let wire = enqueue_entry_into(&mut h.queue, entry);
+    let (wire, replaced_id) = enqueue_entry_into(&mut h.queue, entry);
     mark_steering_superseded(h, new_pr_key.as_deref());
+    if let Some(old_id) = replaced_id.as_deref() {
+        rename_steer_anchor(h, old_id, &wire.id);
+    }
     wire
 }
 
@@ -543,7 +578,11 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
             return Ok(false);
         };
         let new_sp = (track_prompt && h.starting_prompt.is_none()).then(|| StartingPrompt::new(make_as(text.to_string(), author), Some(turn.clone())));
-        let write = queue_write_with_starting(key, h, new_sp.as_ref().map(|s| &s.msg));
+        let supersedes_steering = new_sp
+            .as_ref()
+            .and_then(|s| review_pr_key(&s.msg))
+            .is_some_and(|pr| h.steering.as_ref().is_some_and(|sc| review_pr_key(&sc.msg).as_deref() == Some(pr.as_str())));
+        let write = queue_write_with_starting(key, h, new_sp.as_ref().map(|s| &s.msg), supersedes_steering);
         (new_sp, write)
     };
     if let Some(w) = write.as_ref() {
@@ -859,12 +898,12 @@ pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, bef
     };
     let pos = queue[lo..hi]
         .iter()
-        .position(|m| matches_slot(m, after_ids))
+        .position(|m| after_ids.iter().any(|id| id == &m.id))
         .map(|rel| lo + rel)
         .or_else(|| {
             queue[lo..hi]
                 .iter()
-                .rposition(|m| matches_slot(m, before_ids))
+                .rposition(|m| before_ids.iter().any(|id| id == &m.id))
                 .map(|rel| lo + rel + 1)
         })
         .unwrap_or(lo);
@@ -873,9 +912,10 @@ pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, bef
 
 /// Drains `h.starting_prompt` (if any unwritten prompt was claimed for a turn), `h.priority_next`,
 /// and `h.queue`, moving user-authored prompts into `h.returned` in exact FIFO order so windows
-/// put them back in the reply box instead of discarding them. While `h.steering` is in flight,
-/// later user prompts wait in `steering.deferred_returned` so Stop cannot expose them ahead of
-/// the steered prompt. Returns `(had_any, returned_any)`.
+/// put them back in the reply box instead of discarding them. While `h.steering` (or post-handoff
+/// `h.steer_recovery` awaiting a replacement `session/prompt` result) is still unresolved, later
+/// user prompts wait in `deferred_returned` so Stop cannot expose them ahead of the steered prompt.
+/// Returns `(had_any, returned_any)`.
 pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
     if h.starting_prompt.is_some() || !h.priority_next.is_empty() || !h.queue.is_empty() {
         h.queue_gen = h.queue_gen.wrapping_add(1);
@@ -885,7 +925,21 @@ pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
     let starting = h.starting_prompt.take();
     let mut drained = std::mem::take(&mut h.priority_next);
     drained.append(&mut h.queue);
-    let target = if let Some(sc) = h.steering.as_mut() { &mut sc.deferred_returned } else { &mut h.returned };
+    let mut rec_guard = if h.steering.is_none() {
+        h.steer_recovery.as_ref().and_then(|(_, rec)| {
+            let g = rec.lock().unwrap_or_else(|e| e.into_inner());
+            g.queued.is_some().then_some(g)
+        })
+    } else {
+        None
+    };
+    let target = if let Some(sc) = h.steering.as_mut() {
+        &mut sc.deferred_returned
+    } else if let Some(rec) = rec_guard.as_mut() {
+        &mut rec.deferred_returned
+    } else {
+        &mut h.returned
+    };
     if let Some(mut sp) = starting {
         had_any = true;
         if is_user(&sp.msg) {
@@ -903,8 +957,9 @@ pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
 
 /// Drains `h.priority_next` and `h.queue`, leaving any `h.starting_prompt` whose `Claim::send()`
 /// already ran for `run_turn_loop` to resolve from the pipe write result. While a claim-owned
-/// `starting_prompt` or in-flight `steering` is still unresolved, drained user prompts wait in
-/// `deferred_returned` so windows cannot expose or acknowledge them ahead of the earlier prompt.
+/// `starting_prompt`, in-flight `steering`, or post-handoff `steer_recovery` is still unresolved,
+/// drained user prompts wait in `deferred_returned` so windows cannot expose or acknowledge them
+/// ahead of the earlier prompt.
 pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
     let mut drained = std::mem::take(&mut h.priority_next);
     drained.append(&mut h.queue);
@@ -913,6 +968,17 @@ pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
     }
     if let Some(sc) = h.steering.as_mut() {
         return_from(&mut sc.deferred_returned, drained)
+    } else if let Some((_, rec)) = h.steer_recovery.as_ref() {
+        let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
+        if r.queued.is_some() {
+            return return_from(&mut r.deferred_returned, drained);
+        }
+        drop(r);
+        if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.is_some()) {
+            return_from(&mut sp.deferred_returned, drained)
+        } else {
+            return_from(&mut h.returned, drained)
+        }
     } else if let Some(sp) = h.starting_prompt.as_mut().filter(|sp| sp.claim.is_some()) {
         return_from(&mut sp.deferred_returned, drained)
     } else {

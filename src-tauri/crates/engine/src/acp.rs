@@ -630,6 +630,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
         h.autonomous_at = 0;
         let waiting = !h.permissions.is_empty();
         let mut stopped_before_send = false;
+        let mut queue_changed = steer::flush_steer_recovery(h);
         let timed_out_steer_id = if h.running {
             let now = now_ms();
             if let Some(turn) = h.turn.take() {
@@ -651,16 +652,15 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
                 }
             }
             let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
-            (h.prompt_id, h.steer_recovery, h.running) = (None, None, false);
+            (h.prompt_id, h.running) = (None, false);
             h.since = now;
             h.error = Some("Its agent stopped.".into());
             timed_out
         } else {
-            h.steer_recovery = None;
             h.superseded.take().and_then(|s| s.timed_out_steer_id())
         };
         h.permissions.clear();
-        let mut queue_changed = if stopped_before_send {
+        queue_changed |= if stopped_before_send {
             queue::return_all(h).0
         } else {
             // `turn.stop()` failed so `run_turn_loop` already passed `Claim::send()`: leave a
@@ -864,7 +864,7 @@ fn start_inner_with_timeout(
     // `reserve_fresh` tombstone so no concurrent adopt/send/cancel can race with setup or rollback.
     let sync = lock_turn_sync();
     let persisted = match &turn_and_sp {
-        Some((_, sp)) => remember::queue_write_with_starting(&key, &hosted, Some(&sp.msg)).as_ref().map_or(Ok(()), |w| remember::write_queue(&sync, &key, w)),
+        Some((_, sp)) => remember::queue_write_with_starting(&key, &hosted, Some(&sp.msg), false).as_ref().map_or(Ok(()), |w| remember::write_queue(&sync, &key, w)),
         None => hosted_file_of(&hosted).map_or(Ok(()), |p| crate::store::noted(&p, remember_in(&p, Remembered::new(harness, a.name.clone(), id.clone(), cwd_s.clone())))),
     };
     if let Err(e) = persisted {
@@ -1145,6 +1145,7 @@ enum Begin {
     Start(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), (Option<i64>, Option<i64>), Option<i64>, Claim),
     Queue,
     AlreadyGoing,
+    Superseded,
 }
 
 /// Sends a prompt to a session Codealong runs. Says what happened, and when queued behind a
@@ -1195,6 +1196,7 @@ fn send_begin_under_lock(
     if held.as_ref().is_some_and(|(_, cancel_gen)| h.cancel_gen != *cancel_gen) {
         bail!("Its turn was stopped, so nothing was sent.");
     }
+    if held.is_some() && steer::take_superseded_held(h) { return Ok(Begin::Superseded); }
     if let Some(at) = cut_at {
         // Match the current unrecovered cut by exact identity: either `h.cut_off` (turn start),
         // `h.cut_off_shown` (the `s.last_activity` `overlay_at` published for this cut), or
@@ -1269,6 +1271,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
                 break (id, cwd, loaded, was, was_claimed, was_shown, turn);
             }
             Begin::AlreadyGoing => return Ok(CarriedOn::AlreadyGoing),
+            Begin::Superseded => { note_queue_locked(&sync, key); drop(sync); notify(Change::Board); bail!("A newer review for that pull request already replaced it."); }
             Begin::Queue => {}
         }
         if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| m))? {
@@ -1517,7 +1520,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let (cut_mid_work, paused_cut) = (cut && h.permissions.is_empty() && !turn.is_cancelled(), cut && !(h.permissions.is_empty() && !turn.is_cancelled()));
     if cut_mid_work { (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (began, None, None, None, None); } else if paused_cut { h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now))); }
     if cut { (h.pending_model, h.pending_effort) = (None, None); }
-    (h.prompt_id, h.tool, h.recovering_cut, h.steer_recovery, h.carry_on_aborted, h.unflushed_pause) = (None, None, None, None, false, None);
+    (h.prompt_id, h.tool, h.recovering_cut, h.carry_on_aborted, h.unflushed_pause) = (None, None, None, false, None);
     h.permissions.clear();
     h.text.clear();
     h.error = match r {
@@ -1537,7 +1540,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let stop_reason = r.as_ref().ok().and_then(|v| v.get("stopReason")).and_then(Value::as_str);
     if stop_reason == Some("cancelled") { turn.mark_cancelled(); }
     let failed_outcome = r.is_err() || matches!(stop_reason, Some("refusal" | "max_tokens" | "cancelled"));
-    let queue_changed = failed_outcome && queue::return_on_error(h);
+    let queue_changed = steer::flush_steer_recovery(h) | (failed_outcome && queue::return_on_error(h));
     (cut_mid_work, paused_cut, queue_changed)
 }
 fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
