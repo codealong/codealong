@@ -264,6 +264,13 @@ pub fn own_group(cmd: &mut std::process::Command) {
     cmd.process_group(0);
 }
 
+/// Starts `cmd` apart from this process, so it outlives it: in a process group of its own, which
+/// what ends this app doesn't reach (launchd, ending an app's job, ends the job's group with it).
+pub fn detach(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+}
+
 /// Tracks a child started with `own_group` so a timeout or abort kills every process in its group
 /// AND any verified descendants that moved into another process group/session. Keeps the leader
 /// un-reaped until every other member of PGID `pid` has exited so the kernel never recycles PGID

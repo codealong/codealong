@@ -253,6 +253,7 @@ export interface AppCommands {
   start_from_quick: { args: { spec: StartSpec }; result: Started };
   start_server_fresh: { args: Record<string, never>; result: void };
   start_session: { args: { spec: StartSpec }; result: Started };
+  switch_build: { args: Record<string, never>; result: void };
   switch_session_place: { args: { key: string; place: Place }; result: Sent };
   take_opened_link: { args: Record<string, never>; result: string | null };
   talk: { args: { on: boolean; drop?: number | null }; result: number | null };

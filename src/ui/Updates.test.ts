@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { UpdateView } from '../types';
-import { checkedSays, devUpdateWords, untilChecked, updateSays } from './Updates';
+import { checkedSays, devUpdateWords, heldBuild, switchWords, untilChecked, updateSays } from './Updates';
 
 // The app's side of updates, as a test drives it: a change it pushes, and the moment it's heard.
 let push: ((view: UpdateView) => void) | null = null;
@@ -17,6 +17,7 @@ vi.mock('../api', () => ({
   updateStatus: vi.fn(() => Promise.resolve(stands)),
   checkForUpdates: vi.fn(),
   restartToUpdate: vi.fn(),
+  switchBuild: vi.fn(),
   askAgent: vi.fn(),
 }));
 
@@ -69,5 +70,23 @@ describe('a development build behind origin/main', () => {
   it('offers Update in the sidebar, counting what’s new', () => {
     expect(devUpdateWords(behind)).toEqual({ label: 'Update: 3 new commits', title: 'origin/main has 3 new commits since this build of Codealong Dev (1a2b3c4d): an agent pulls them and relaunches it' });
     expect(devUpdateWords({ ...behind, commits: 1 }).label).toBe('Update: 1 new commit');
+  });
+});
+
+describe('a development build with a newer one kept aside', () => {
+  const held = { bundle: '/t/held/Codealong Dev.app', commit: '9f8e7d6c5b4a', clean: true, script: '/Users/me/projects/codealong/scripts/relaunch.sh', heldAt: 0 };
+  const behind = { built: '1a2b3c4d5e6f', commits: 3, source: '/Users/me/projects/codealong', laneId: null, checkedAt: 0 };
+
+  it('offers Switch ahead of Update, and only in a development build', () => {
+    expect(heldBuild({ current: '0.5.0', state: 'off', held, behind })).toEqual(held);
+    expect(heldBuild({ current: '0.5.0', state: 'off', behind })).toBeNull();
+    expect(heldBuild({ current: '0.5.0', state: 'upToDate', checkedAt: 0 })).toBeNull();
+    expect(switchWords(held).label).toBe('New build ready · Switch');
+    expect(switchWords(held).title).toContain('from 9f8e7d6c and kept it aside');
+    expect(switchWords({ ...held, clean: false }).title).toContain('from 9f8e7d6c with uncommitted changes');
+  });
+
+  it('says in Settings what waits and what Switch does', () => {
+    expect(updateSays({ current: '0.5.0', state: 'off', held, behind }, 0)).toBe('This is a development build. A relaunch built a newer one, from 9f8e7d6c, and kept it aside: Switch quits Codealong and opens it.');
   });
 });

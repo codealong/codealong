@@ -95,8 +95,8 @@ dark, cropped to what changed), and the pull request template filled in.
    tests). With others building it can take many minutes; the app is relaunched once the script
    prints `Relaunched`, not before (`Relaunched already` when the running app was built from a
    later commit that has yours: nothing to rebuild; `Not relaunched` when the new copy didn't take
-   over from the running one, which it names). A push after yours is its own session's to
-   relaunch.
+   over from the running one, which it names; `Held` when Hold new builds keeps it for the
+   user to switch to). A push after yours is its own session's to relaunch.
 5. Once it has landed and the relaunch is done (it builds from your worktree), remove the
    worktree you made and its branch without asking, from the main checkout: `git worktree
    remove ../codealong-<topic>`, then `git branch -d <topic>`. Git refuses a worktree with

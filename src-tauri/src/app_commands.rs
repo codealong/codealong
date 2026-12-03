@@ -938,6 +938,13 @@ async fn restart_to_update(app: tauri::AppHandle) -> Result<(), String> {
     blocking(move || updates::restart(&app)).await?
 }
 
+/// Switches to the build relaunch.sh kept aside while Hold new builds is on (held.rs): starts
+/// `relaunch.sh --switch`, which quits this app a moment later and opens that build.
+#[tauri::command]
+async fn switch_build() -> Result<(), String> {
+    blocking(crate::held::switch).await?
+}
+
 /// Whether the app opens when you log in, as the system has it (os/login): Settings › General.
 #[tauri::command]
 async fn open_at_login(app: tauri::AppHandle) -> Result<os::login::AtLogin, String> {
@@ -1250,7 +1257,7 @@ async fn read_markdown(path: String, asked: Option<bool>) -> Result<sentfiles::M
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, update_status, check_for_updates, restart_to_update, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
+        $($then)*![open_project_window, get_board, open_target, open_config, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, update_status, check_for_updates, restart_to_update, switch_build, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
     };
 }
 
@@ -1499,6 +1506,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(update_status() -> updates::View),
         app_cmd!(check_for_updates() -> ()),
         app_cmd!(restart_to_update() -> ()),
+        app_cmd!(switch_build() -> ()),
         app_cmd!(open_at_login() -> os::login::AtLogin),
         app_cmd!(set_open_at_login(on: bool) -> os::login::AtLogin),
         app_cmd!(terminal_awake(terminal: String) -> Option<bool>),

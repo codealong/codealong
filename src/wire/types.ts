@@ -2321,6 +2321,28 @@ export type Hearing = { session: string, who?: string, text?: string, gone?: boo
 
 export type HearingStatus = { status: EarStatus, apps: Array<EarApp>, calendar: CalendarStatus, };
 
+export type HeldBuild = { 
+/**
+ * The bundle that waits, in the shared build folder's held/.
+ */
+bundle: string, 
+/**
+ * The commit it was built from.
+ */
+commit: string, 
+/**
+ * Whether the checkout had no uncommitted changes, so the build is that commit and no more.
+ */
+clean: boolean, 
+/**
+ * The main checkout's relaunch.sh, which a Switch runs: the worktree that built it may be gone.
+ */
+script: string, 
+/**
+ * When it was kept aside, in ms.
+ */
+heldAt: number, };
+
 export type Helper = { 
 /**
  * The session whose agent started it, by its key: the one its origin names.
@@ -6677,14 +6699,26 @@ export type UpdateView = { current: string,
 /**
  * In a development build, what origin/main has that it hasn't, once there's any.
  */
-behind?: UpdateBehind, } & ({ "state": "off" } | { "state": "idle" } | { "state": "checking" } | { "state": "upToDate", checkedAt: number, } | { "state": "installing", version: string, } | { "state": "ready", version: string, notes: string | null, inPlace: boolean, } | { "state": "failed", error: string, at: number, });
+behind?: UpdateBehind, 
+/**
+ * In a development build, a newer build relaunch.sh kept aside for you to switch to, while
+ * Hold new builds is on (held.rs).
+ */
+held?: HeldBuild, } & ({ "state": "off" } | { "state": "idle" } | { "state": "checking" } | { "state": "upToDate", checkedAt: number, } | { "state": "installing", version: string, } | { "state": "ready", version: string, notes: string | null, inPlace: boolean, } | { "state": "failed", error: string, at: number, });
 
 export type UpdatesCfg = { 
 /**
  * Look for a newer release now and then, and put it in place for the next launch. Asking
  * (the app menu's Check for updates…) works either way.
  */
-check: boolean, };
+check: boolean, 
+/**
+ * Codealong Dev only: while the app is open, scripts/relaunch.sh builds a new copy but
+ * leaves it aside rather than quitting the app for it, and the app offers to switch to it
+ * (held.rs). A switch that changes the engine hands the server over in place, which takes
+ * seconds on a quiet Mac and has taken minutes on one short of memory (2026-12-03).
+ */
+hold: boolean, };
 
 export type Usage = { account: string, harness: Harness, 
 /**

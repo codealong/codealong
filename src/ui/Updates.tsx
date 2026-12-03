@@ -1,12 +1,13 @@
 // Automatic updates in the windows (src-tauri/src/updates.rs): the sidebar's Restart to update,
-// once a newer version is in place, or in Codealong Dev its Update, once origin/main has commits
-// the build hasn't; and the Updates field in Settings › General.
+// once a newer version is in place, or in Codealong Dev its Switch, once a relaunch kept a new build
+// aside (held.rs), or its Update, once origin/main has commits the build hasn't; and the Updates
+// field in Settings › General.
 import { useEffect, useState } from 'react';
 import { devUpdateTask } from '../agentTasks';
-import { askAgent, checkForUpdates, onUpdateStatus, restartToUpdate, updateStatus, windowLabel, windowToast } from '../api';
+import { askAgent, checkForUpdates, onUpdateStatus, restartToUpdate, switchBuild, updateStatus, windowLabel, windowToast } from '../api';
 import { agoPhrase } from '../format';
 import { errorText } from '../report';
-import type { Config, DevBehind, UpdateView } from '../types';
+import type { Config, DevBehind, HeldBuild, UpdateView } from '../types';
 import { Button, CheckBox, Icon } from './primitives';
 
 /** Where updates stand, kept current; `null` until the app has said (and outside it). */
@@ -40,22 +41,64 @@ function devBehind(view: UpdateView | null): DevBehind | null {
   return view?.state === 'off' ? (view.behind ?? null) : null;
 }
 
+/** The build a relaunch kept aside for a development build to switch to (held.rs). */
+export function heldBuild(view: UpdateView | null): HeldBuild | null {
+  return view?.state === 'off' ? (view.held ?? null) : null;
+}
+
+/** What the sidebar's Switch says, and its tooltip. */
+export function switchWords(held: HeldBuild): { label: string; title: string } {
+  const from = `${held.commit.slice(0, 8)}${held.clean ? '' : ' with uncommitted changes'}`;
+  return {
+    label: 'New build ready · Switch',
+    title: `A relaunch built Codealong Dev from ${from} and kept it aside (Hold new builds): Switch quits Codealong and opens it. When its engine changed, Codealong's server switches over too, which can take minutes on a busy Mac.`,
+  };
+}
+
+/** A toast in this window, when there's one to show it in. */
+function toastHere(text: string) {
+  const here = windowLabel();
+  // A toast that can't be shown has nowhere else to go; the button is still there to try again.
+  if (here) windowToast(here, text).catch(() => {});
+}
+
 /** Restart to update, and a toast in this window when the update it kept couldn't go in: a
  *  password asked for and not given (updates.rs `restart`). */
 function restart() {
-  restartToUpdate().catch((e: unknown) => {
-    const here = windowLabel();
-    // A toast that can't be shown has nowhere else to go; the button is still there to try again.
-    if (here) windowToast(here, errorText(e)).catch(() => {});
-  });
+  restartToUpdate().catch((e: unknown) => toastHere(errorText(e)));
+}
+
+/** Switch to the build kept aside: the app is quit a moment later, or once a build under way
+ *  elsewhere lets relaunch.sh go on, so a toast says what's coming. */
+function switchToHeld() {
+  switchBuild().then(
+    () => toastHere('Switching: Codealong quits and opens the new build in a moment.'),
+    (e: unknown) => toastHere(errorText(e)),
+  );
 }
 
 /** Above the foot of the sidebar: Restart to update once a newer version is in place (the next
  *  launch runs it anyway; this is for now) or downloaded (which waits for this), or in Codealong
- *  Dev, Update once origin/main has commits the build hasn't, which opens the quick panel on a
- *  session that pulls them and relaunches it (agentTasks.ts `devUpdateTask`). */
+ *  Dev, Switch once a relaunch kept a new build aside (held.rs), else Update once origin/main has
+ *  commits the build hasn't, which opens the quick panel on a session that pulls them and
+ *  relaunches it (agentTasks.ts `devUpdateTask`). */
 export function SidebarUpdate({ compact }: { compact?: boolean }) {
   const view = useUpdates();
+  const held = heldBuild(view);
+  if (held) {
+    const { label, title } = switchWords(held);
+    return compact ? (
+      <button type="button" className="ca-rail-btn is-update" aria-label={label} title={title} onClick={switchToHeld}>
+        <Icon name="refresh" size={18} />
+        <span className="ca-rail-badge is-ink" aria-hidden="true" />
+      </button>
+    ) : (
+      <button type="button" className="ca-side-update" title={title} onClick={switchToHeld}>
+        <Icon name="refresh" size={14} />
+        <span>{label}</span>
+      </button>
+    );
+  }
   const behind = devBehind(view);
   if (behind) {
     const { label, title } = devUpdateWords(behind);
@@ -94,6 +137,7 @@ export function SidebarUpdate({ compact }: { compact?: boolean }) {
 export function updateSays(view: UpdateView, now: number): string {
   switch (view.state) {
     case 'off':
+      if (view.held) return `This is a development build. A relaunch built a newer one, from ${view.held.commit.slice(0, 8)}${view.held.clean ? '' : ' with uncommitted changes'}, and kept it aside: Switch quits Codealong and opens it.`;
       return view.behind
         ? `This is a development build, from ${view.behind.built.slice(0, 8)}. origin/main has ${view.behind.commits === 1 ? '1 commit' : `${view.behind.commits} commits`} since: Update has an agent pull them and relaunch it.`
         : 'This is a development build, which never updates itself.';
@@ -147,7 +191,13 @@ export function checkedSays(view: UpdateView, now: number): string {
   }
 }
 
-/** Settings › General: this copy's version, how updates stand, and whether to look by itself. */
+/** `[updates]` as the settings have it, or as a file without the table reads. */
+function updatesOf(cfg: Config): NonNullable<Config['updates']> {
+  return cfg.updates ?? { check: true, hold: false };
+}
+
+/** Settings › General: this copy's version, how updates stand, whether to look by itself, and in
+ *  Codealong Dev whether a relaunch holds its new build for Switch. */
 export function UpdatesFields({ cfg, onSave, now }: { cfg: Config; onSave: (next: Config) => void; now: number }) {
   const view = useUpdates();
   if (!view) return null;
@@ -161,6 +211,10 @@ export function UpdatesFields({ cfg, onSave, now }: { cfg: Config; onSave: (next
           {view.state === 'ready' ? (
             <Button size="sm" icon="refresh" onClick={restart}>
               Restart to update
+            </Button>
+          ) : view.state === 'off' && view.held ? (
+            <Button size="sm" icon="refresh" title={switchWords(view.held).title} onClick={switchToHeld}>
+              Switch
             </Button>
           ) : view.state === 'off' && view.behind ? (
             <Button size="sm" icon="refresh" title={devUpdateWords(view.behind).title} onClick={() => void askAgent(devUpdateTask(view.behind as DevBehind))}>
@@ -177,10 +231,17 @@ export function UpdatesFields({ cfg, onSave, now }: { cfg: Config; onSave: (next
         <small role="status">{updateSays(view, now)}</small>
       </div>
       <label className="ca-field ca-settings-check">
-        <CheckBox checked={cfg.updates?.check ?? true} onChange={(on) => onSave({ ...cfg, updates: { check: on } })} />
+        <CheckBox checked={cfg.updates?.check ?? true} onChange={(on) => onSave({ ...cfg, updates: { ...updatesOf(cfg), check: on } })} />
         <span>Look for updates by itself</span>
         <small>A newer version is put in place for the next launch, and the sidebar offers to restart. The app menu's Check for updates… works either way. A check tells codealong.com this copy's version and platform, which is how copies in use are counted; your IP address isn't kept.</small>
       </label>
+      {view.state === 'off' && (
+        <label className="ca-field ca-settings-check">
+          <CheckBox checked={cfg.updates?.hold ?? false} onChange={(on) => onSave({ ...cfg, updates: { ...updatesOf(cfg), hold: on } })} />
+          <span>Hold new builds</span>
+          <small>While Codealong is open, a relaunch (scripts/relaunch.sh) builds the new copy but leaves this one running, and the sidebar offers New build ready · Switch for when it suits you. A build that changed the engine switches Codealong's server over as it opens, which can take minutes on a machine short of memory.</small>
+        </label>
+      )}
     </>
   );
 }

@@ -98,12 +98,19 @@ pub struct View {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub behind: Option<Behind>,
+    /// In a development build, a newer build relaunch.sh kept aside for you to switch to, while
+    /// Hold new builds is on (held.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub held: Option<crate::held::Held>,
 }
 
 #[derive(Default)]
 pub struct Updates {
     status: Mutex<Option<Status>>,
     behind: Mutex<Option<Behind>>,
+    /// A build relaunch.sh kept aside for a development build to switch to (held.rs).
+    kept_build: Mutex<Option<crate::held::Held>>,
     /// When the last check finished, by the clock (ms), for the next one's turn.
     last_check: Mutex<i64>,
     menu: Mutex<Option<MenuItem<Wry>>>,
@@ -156,7 +163,22 @@ pub fn view(app: &AppHandle) -> View {
     let updates = app.state::<Updates>();
     let status = updates.status.lock().unwrap().clone().unwrap_or(Status::Off);
     let behind = updates.behind.lock().unwrap().clone();
-    View { current: app.package_info().version.to_string(), status, behind }
+    let held = updates.kept_build.lock().unwrap().clone();
+    View { current: app.package_info().version.to_string(), status, behind, held }
+}
+
+/// What relaunch.sh keeps aside for this build to switch to, as held.rs finds it, for the windows.
+pub fn set_held(app: &AppHandle, held: Option<crate::held::Held>) {
+    let Some(updates) = app.try_state::<Updates>() else { return };
+    let changed = {
+        let mut now = updates.kept_build.lock().unwrap();
+        let changed = *now != held;
+        *now = held;
+        changed
+    };
+    if changed {
+        let _ = app.emit("update-status", view(app));
+    }
 }
 
 /// The commit a development build was built from: relaunch.sh sets `CODEALONG_COMMIT` when the
@@ -655,15 +677,19 @@ mod tests {
 
     #[test]
     fn a_status_says_its_state_to_the_windows() {
-        let ready = View { current: "0.2.0".into(), status: Status::Ready { version: "0.3.0".into(), notes: Some("Faster".into()), in_place: false }, behind: None };
+        let ready = View { current: "0.2.0".into(), status: Status::Ready { version: "0.3.0".into(), notes: Some("Faster".into()), in_place: false }, behind: None, held: None };
         assert_eq!(serde_json::to_value(ready).unwrap(), serde_json::json!({"current": "0.2.0", "state": "ready", "version": "0.3.0", "notes": "Faster", "inPlace": false}));
-        let checked = View { current: "0.2.0".into(), status: Status::UpToDate { checked_at: 5 }, behind: None };
+        let checked = View { current: "0.2.0".into(), status: Status::UpToDate { checked_at: 5 }, behind: None, held: None };
         assert_eq!(serde_json::to_value(checked).unwrap(), serde_json::json!({"current": "0.2.0", "state": "upToDate", "checkedAt": 5}));
-        let off = View { current: "0.2.0".into(), status: Status::Off, behind: None };
+        let off = View { current: "0.2.0".into(), status: Status::Off, behind: None, held: None };
         assert_eq!(serde_json::to_value(off).unwrap(), serde_json::json!({"current": "0.2.0", "state": "off"}));
         // A development build origin/main has moved past.
         let behind = Behind { built: "1a2b3c4d".into(), commits: 3, source: "/Users/me/projects/codealong".into(), lane_id: Some("/Users/me/projects/codealong".into()), checked_at: 7 };
-        let off = View { current: "0.2.0".into(), status: Status::Off, behind: Some(behind) };
+        let off = View { current: "0.2.0".into(), status: Status::Off, behind: Some(behind), held: None };
         assert_eq!(serde_json::to_value(off).unwrap(), serde_json::json!({"current": "0.2.0", "state": "off", "behind": {"built": "1a2b3c4d", "commits": 3, "source": "/Users/me/projects/codealong", "laneId": "/Users/me/projects/codealong", "checkedAt": 7}}));
+        // One with a newer build kept aside to switch to (held.rs).
+        let held = crate::held::Held { bundle: "/t/held/Codealong Dev.app".into(), commit: "9f8e7d6c".into(), clean: true, script: "/Users/me/projects/codealong/scripts/relaunch.sh".into(), held_at: 9 };
+        let off = View { current: "0.2.0".into(), status: Status::Off, behind: None, held: Some(held) };
+        assert_eq!(serde_json::to_value(off).unwrap(), serde_json::json!({"current": "0.2.0", "state": "off", "held": {"bundle": "/t/held/Codealong Dev.app", "commit": "9f8e7d6c", "clean": true, "script": "/Users/me/projects/codealong/scripts/relaunch.sh", "heldAt": 9}}));
     }
 }

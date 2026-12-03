@@ -105,6 +105,9 @@ struct StatusOut {
     command_link: Option<String>,
     /// Where the skill is installed, per account.
     skills: Vec<SkillStatus>,
+    /// `[updates] hold`: scripts/relaunch.sh asks the build it made, and leaves it aside while
+    /// the app is open when this is on.
+    hold_builds: bool,
 }
 
 #[derive(Serialize)]
@@ -145,6 +148,7 @@ pub(super) fn status(c: &mut Client, json: bool) -> Result<()> {
                 .map(|s| SkillStatus { account: s.name, path: s.path, installed: s.installed, current: s.current, edited: s.edited, plugin: s.plugin })
                 .collect()
         },
+        hold_builds: cfg.updates.hold,
     };
     if json {
         return print_json(&out);
@@ -358,6 +362,20 @@ pub(super) fn install(c: &mut Client, a: &InstallArgs, json: bool) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// scripts/relaunch.sh reads `holdBuilds` from the build it made, by that name.
+    #[test]
+    fn status_says_whether_new_builds_are_held_as_relaunch_reads_it() {
+        let out = |hold_builds| StatusOut { app_running: false, app: None, socket: String::new(), version: String::new(), data_dir: String::new(), config: String::new(), todos: String::new(), accounts: 0, config_error: None, command_link: None, skills: vec![], hold_builds };
+        assert_eq!(serde_json::to_value(out(true)).unwrap()["holdBuilds"], true);
+        assert_eq!(serde_json::to_value(out(false)).unwrap()["holdBuilds"], false);
+        assert!(scripts_relaunch().contains("holdBuilds"), "relaunch.sh reads the field by another name");
+    }
+
+    fn scripts_relaunch() -> String {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/relaunch.sh");
+        std::fs::read_to_string(&script).unwrap_or_else(|e| panic!("{}: {e}", script.display()))
+    }
 
     #[test]
     fn status_says_a_claude_accounts_plugin() {
