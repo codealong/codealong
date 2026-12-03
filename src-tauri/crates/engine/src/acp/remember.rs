@@ -415,10 +415,10 @@ fn queue_write_inner(
         }
     }
     if let Some(sc) = steering {
-        super::steer::merge_steering_returned(&mut returned, sc.written.then_some(&sc.msg), &sc.after_ids, &sc.deferred_returned);
+        super::steer::merge_steering_returned(&mut returned, sc.written.then_some(&sc.msg), &sc.before_ids, &sc.after_ids, &sc.deferred_returned);
     } else if omit_steering {
         if let Some(sc) = &h.steering {
-            super::steer::merge_steering_returned(&mut returned, None, &sc.after_ids, &sc.deferred_returned);
+            super::steer::merge_steering_returned(&mut returned, None, &sc.before_ids, &sc.after_ids, &sc.deferred_returned);
         }
     }
     // Don't seed an active `turn` before `session/prompt` has actually been dispatched (e.g.
