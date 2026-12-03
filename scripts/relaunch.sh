@@ -75,14 +75,20 @@ if [ -x "$installed/Contents/MacOS/codealong" ] && pgrep -f "$running" >/dev/nul
   fi
 fi
 if [ -n "$was" ] && clean && git merge-base --is-ancestor HEAD "$was" 2>/dev/null && pgrep -f "$running" >/dev/null; then
+  # Named before the catch-up, which can take the main checkout past what the app runs.
+  had="$(git rev-parse --short HEAD)"
   scripts/catch-up-main.sh
   at=""
   [ "$was" != "$(git rev-parse origin/main 2>/dev/null)" ] || at=" (origin/main)"
-  echo "Relaunched already: Codealong Dev runs $(git rev-parse --short "$was")$at, which has this checkout's $(git rev-parse --short HEAD), so nothing was built or reopened"
+  echo "Relaunched already: Codealong Dev runs $(git rev-parse --short "$was")$at, which has this checkout's $had, so nothing was built or reopened"
   exit 0
 fi
+# The commit the build is from, which the last line names. By then HEAD may have moved on: in the
+# main checkout, another session's catch-up during the build, or this script's own at the end, as
+# commits land meanwhile.
+from="$(git rev-parse HEAD)"
 built=""
-clean && built="$(git rev-parse HEAD)"
+clean && built="$from"
 
 # The UI is built with vite alone, in a few seconds: checking its types is npm run typecheck's job,
 # and the tsc in npm run build took half a minute of every relaunch. The commit goes into the app,
@@ -215,15 +221,15 @@ if [ -n "$took" ] && [ -n "$built" ]; then echo "$built" >"$launched"; else rm -
 # origin/main, and whether uncommitted changes went into the build.
 if ! fetch; then
   where="couldn't fetch origin/main to compare"
-elif [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+elif [ "$from" = "$(git rev-parse origin/main)" ]; then
   where="origin/main"
-elif git merge-base --is-ancestor HEAD origin/main; then
-  n="$(git rev-list --count HEAD..origin/main)"
+elif git merge-base --is-ancestor "$from" origin/main; then
+  n="$(git rev-list --count "$from"..origin/main)"
   where="$n commit$([ "$n" = 1 ] || echo s) behind origin/main"
 else
   where="not in origin/main"
 fi
-clean || where="$where, with uncommitted changes"
+[ -n "$built" ] || where="$where, with uncommitted changes"
 # The shared build directory grows by gigabytes a day, so once a day a relaunch prunes what no
 # build has used for days, in the background (prune-target.sh; its last run's line is in prune.log).
 if [ -z "$(find "$target/pruned" -mtime -1 2>/dev/null)" ]; then
@@ -236,7 +242,7 @@ if [ -z "$took" ]; then
   running_now="nothing"
   # It may have gone since; the line is printed all the same.
   [ -z "$holder" ] || running_now="pid $holder ($(ps -o command= -p "$holder" 2>/dev/null | cut -c1-120 || true))"
-  echo "Not relaunched: Codealong Dev from $(git rev-parse --short HEAD) was opened, but after waiting for it $running_now answered as Codealong. lsappinfo list shows what macOS has open."
+  echo "Not relaunched: Codealong Dev from $(git rev-parse --short "$from") was opened, but after waiting for it $running_now answered as Codealong. lsappinfo list shows what macOS has open."
   exit 1
 fi
-echo "Relaunched Codealong Dev from $(git rev-parse --short HEAD) ($where)"
+echo "Relaunched Codealong Dev from $(git rev-parse --short "$from") ($where)"
