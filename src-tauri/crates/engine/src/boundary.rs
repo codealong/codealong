@@ -153,6 +153,7 @@ pub fn veil(s: &mut Session) {
     s.agents = s.agents.iter().map(|_| String::new()).collect();
     s.tasks.clear();
     s.chrome = None;
+    s.browser_tabs.clear();
     s.artifacts.clear();
     s.queued.clear();
     s.returned_queued.clear();
@@ -313,6 +314,17 @@ mod tests {
             profile_dir: Some("Profile 1".into()),
             at: 123,
         });
+        s.browser_tabs.push(crate::model::BrowserTab {
+            browser: crate::model::TabBrowser::Chrome,
+            tab_id: Some("1".into()),
+            window_id: None,
+            url: "https://internal.example.com/secret-tab".into(),
+            title: "Confidential tab".into(),
+            profile: Some("Work".into()),
+            profile_dir: Some("Profile 1".into()),
+            open: true,
+            at: 123,
+        });
         s.artifacts.push(crate::model::Artifact {
             url: "https://internal.example.com/report/99".into(),
             title: "Confidential report".into(),
@@ -324,6 +336,7 @@ mod tests {
         veil(&mut s);
         assert_eq!((s.excerpt.as_deref(), s.reply_tail.as_deref(), s.headline.as_str(), s.status), (None, None, "Atlas billing export", crate::model::Status::Needs));
         assert!(s.chrome.is_none());
+        assert!(s.browser_tabs.is_empty());
         assert!(s.artifacts.is_empty());
         assert!(s.api_error.as_ref().is_some_and(|e| e.at == 125 && e.said.is_empty()));
         assert!(s.signed_out.as_ref().is_some_and(|e| e.at == 126 && e.said.is_empty()));

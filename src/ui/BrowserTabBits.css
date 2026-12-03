@@ -1,0 +1,48 @@
+/* Linked browser tabs a session drove (BrowserTabBits.tsx), in its header. */
+
+/* Open tabs use the quiet teal tint (distinct from green PRs/previews, berry artifacts, and blue
+   unread/insight chips); closed tabs kept only to reopen use the outlined treatment PreviewChip
+   uses when its server isn't running. Under the pointer either keeps its color and rings itself. */
+.ca-chip.ca-tabchip {
+  min-width: 0;
+  max-width: 240px;
+  font: var(--type-caption-strong);
+}
+.ca-tabchip > .ca-icon {
+  flex: none;
+}
+.ca-chip.ca-tabchip.is-open {
+  background: var(--suggest-tint);
+  color: var(--suggest);
+}
+.ca-tabchip.is-open .ca-icon {
+  color: var(--suggest);
+}
+.ca-chip.ca-tabchip.is-closed {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-3);
+}
+.ca-chip.ca-tabchip.ca-chip--button:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent);
+}
+.ca-chip.ca-tabchip.ca-chip--button:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+.ca-tabchip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ca-tabchip-profile {
+  flex: none;
+  opacity: 0.72;
+  font: var(--type-meta);
+}
+.ca-tabchip-why {
+  flex: 1 1 100%;
+  min-width: 0;
+  color: var(--ink-3);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}

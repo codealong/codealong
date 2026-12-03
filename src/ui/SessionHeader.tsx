@@ -59,6 +59,7 @@ import type { Board, DeviceView, Label, Lane, Pr, Session, SessionSpent, SideGla
 import { closedWord, isOpen, newId, nextColor, panelTodos, STATUS_WORD as TODO_WORD } from '../todos';
 import { ArtifactChip } from './ArtifactBits';
 import { BackgroundChip, BackgroundList } from './BackgroundBits';
+import { BrowserTabChip, tabLabel } from './BrowserTabBits';
 import { DeviceBadge } from './DeviceBadge';
 import { InsightChips } from './InsightBits';
 import { OtherOwnerChips, PeerTalkChips, TodoOwnerTag } from './PeerTalkBits';
@@ -473,12 +474,14 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
   const [allTodos, setAllTodos] = useState(false);
   const [allKin, setAllKin] = useState(false);
   const [allArtifacts, setAllArtifacts] = useState(false);
+  const [allTabs, setAllTabs] = useState(false);
   const [allTasks, setAllTasks] = useState(false);
   // Its place leads with its project's org avatar where the window says the project, in the
   // folder's stead, as a worktree's chip does: the two side by side said the same thing twice.
   const avatar = useProjectAvatar(lane.project);
   const placeIcon = <ProjectIcon src={avatar} size={12} fallback />;
   const artifacts = s.artifacts ?? [];
+  const browserTabs = s.browserTabs ?? [];
   const tasksShown = allTasks && (s.tasks?.length ?? 0) > 0;
   // The latest started first: it's the one shown, and the rest open under it in the order they
   // started, so the list holds still as they work.
@@ -739,6 +742,10 @@ export function SessionHeader({ lane, session: s, apps, now, onOpen, onShowLane,
           <ArtifactChip key={a.url} artifact={a} now={now} />
         ))}
         {!allArtifacts && artifacts.length > CHIPS_SHOWN && <MoreChips names={artifacts.slice(CHIPS_SHOWN).map((a) => a.title)} onShow={() => setAllArtifacts(true)} />}
+        {(allTabs ? browserTabs : browserTabs.slice(0, CHIPS_SHOWN)).map((t, i) => (
+          <BrowserTabChip key={`${t.browser}:${t.tabId ?? t.url}:${i}`} tab={t} now={now} remote={!!device} onOpen={() => onOpen(`s|${s.key}|tab|${i}`)} />
+        ))}
+        {!allTabs && browserTabs.length > CHIPS_SHOWN && <MoreChips names={browserTabs.slice(CHIPS_SHOWN).map(tabLabel)} onShow={() => setAllTabs(true)} />}
         <BackgroundChip session={s} now={now} open={tasksShown} onToggle={() => setAllTasks(!tasksShown)} />
         <PreviewChip preview={lane.preview} now={now} onOpen={() => onOpen('l|preview')} />
         <InsightChips session={s} />

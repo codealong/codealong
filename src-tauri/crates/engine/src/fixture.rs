@@ -380,6 +380,30 @@ fn sessions(c: &Cast) -> Vec<Session> {
         // A PR in each state it can be in, each with the session that made it.
         Session {
             chrome: Some(ChromeTabs { tabs: vec![412, 413], url: "http://localhost:5173/welcome".into(), title: "Welcome to Northwind".into(), profile: Some("Work".into()), profile_dir: Some("Profile 1".into()), at: c.ago(300) }),
+            browser_tabs: vec![
+                BrowserTab {
+                    browser: TabBrowser::Chrome,
+                    tab_id: Some("412".into()),
+                    window_id: None,
+                    url: "http://localhost:5173/welcome".into(),
+                    title: "Welcome to Northwind".into(),
+                    profile: Some("Work".into()),
+                    profile_dir: Some("Profile 1".into()),
+                    open: true,
+                    at: c.ago(300),
+                },
+                BrowserTab {
+                    browser: TabBrowser::Chrome,
+                    tab_id: Some("413".into()),
+                    window_id: None,
+                    url: "https://admin.northwind.test/users".into(),
+                    title: "Northwind Admin · Users".into(),
+                    profile: Some("Work".into()),
+                    profile_dir: Some("Profile 1".into()),
+                    open: true,
+                    at: c.ago(301),
+                },
+            ],
             artifacts: vec![Artifact { url: "https://claude.ai/artifact/northwind-onboarding".into(), title: "Onboarding copy".into(), note: Some("Updated · version 3".into()), at: c.ago(310) }],
             ..opus(said(c.session("claude", "onboarding-copy", ONBOARDING, "Rewrite the onboarding copy", Status::Idle, 300, 290), "Opened the PR."))
         },
@@ -1034,7 +1058,7 @@ mod tests {
         let any = |f: fn(&Session) -> bool| all().any(f);
         assert!(any(|s| s.surface == Surface::App) && any(|s| s.hosted) && any(|s| s.attach_command.is_some()) && any(|s| !s.live));
         assert!(any(|s| s.archived) && any(|s| s.helper.is_some()) && any(|s| s.headless) && any(|s| s.snoozed_until.is_some()) && any(|s| s.raised.is_some()));
-        assert!(any(|s| s.limit.is_some()) && any(|s| s.cut_off.is_some()) && any(|s| s.chrome.is_some()) && any(|s| !s.artifacts.is_empty()) && any(|s| s.finished.is_some()));
+        assert!(any(|s| s.limit.is_some()) && any(|s| s.cut_off.is_some()) && any(|s| s.chrome.is_some()) && any(|s| !s.browser_tabs.is_empty()) && any(|s| !s.artifacts.is_empty()) && any(|s| s.finished.is_some()));
         assert!(b.lanes.iter().flat_map(|l| &l.sessions).any(|s| s.visitor.is_some()), "a session that worked in another worktree");
         // A PR in each state on its worktree, and ones that wait on your review in two projects.
         let states: Vec<PrState> = lanes.iter().filter_map(|l| l.pr.as_ref().map(|p| p.state)).collect();

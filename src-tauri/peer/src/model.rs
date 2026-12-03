@@ -464,6 +464,10 @@ pub struct Session {
     /// The Chrome tabs it drives through Claude in Chrome (chrometabs.rs), to bring back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chrome: Option<ChromeTabs>,
+    /// Browser tabs this session is working in or opened (Claude in Chrome), shown as chips in
+    /// its header to jump to a tab or reopen its page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub browser_tabs: Vec<BrowserTab>,
     /// Its last turn ended on its account's usage limit, and nothing has been said since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<SessionLimit>,
@@ -922,6 +926,7 @@ impl Session {
             pin: None,
             earlier: false,
             chrome: None,
+            browser_tabs: Vec::new(),
             limit: None,
             connection_lost: None,
             api_error: None,
@@ -1278,6 +1283,45 @@ pub struct ChromeTabs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_dir: Option<String>,
     /// When it last used Chrome.
+    pub at: i64,
+}
+
+/// Which browser owns a linked `BrowserTab`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum TabBrowser {
+    #[default]
+    Chrome,
+}
+
+/// A browser tab a session is working in or opened (Claude in Chrome), shown as a chip in the
+/// session's header to focus that tab or reopen its page.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ts-bindings", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserTab {
+    pub browser: TabBrowser,
+    /// Tab identifier for targeting this tab when focusing: Chrome's numeric `tabId` (as a
+    /// decimal string, while open).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<String>,
+    /// Browser window ID when known, matching Chromium AppleScript's `id of window`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_id: Option<i64>,
+    pub url: String,
+    pub title: String,
+    /// Browser profile name when that browser has more than one profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Browser profile folder (`Default`, `Profile 12`), used to reopen the page if closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_dir: Option<String>,
+    /// True while the tab is known to be open (vs closed and kept only to reopen its URL).
+    #[serde(default)]
+    pub open: bool,
+    /// When this tab was last used or updated (ms).
+    #[serde(default)]
     pub at: i64,
 }
 

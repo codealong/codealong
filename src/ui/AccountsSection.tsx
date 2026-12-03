@@ -597,7 +597,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
         <div className="ca-field">
           <span>Browser profile</span>
           <ChromeProfileSelect value={draft.chromeProfile} profiles={profiles} none="None: the default browser" onChange={(chromeProfile) => setDraft({ ...draft, chromeProfile })} />
-          <small>The pages its sessions make, such as Claude’s artifacts, open in this profile: pick the one signed in to this account. A right-click on a link offers every profile.</small>
+          <small>The pages its sessions make open in this profile, and Claude in Chrome selects it automatically when the extension is signed in there. A right-click on a link offers every profile.</small>
         </div>
       )}
       {!draft.original && skillBox(draft.harness === 'claude' ? 'Install the Codealong plugin' : 'Install the Codealong skill')}

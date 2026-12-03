@@ -26,7 +26,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::chrome;
-use crate::model::ChromeTabs;
+use crate::model::{BrowserTab, ChromeTabs, TabBrowser};
 
 /// Text a transcript line has when it's worth decoding here: a call to one of Claude in Chrome's
 /// tools, or what its results say. Other tools' output can say the same (a search of these very
@@ -92,10 +92,58 @@ impl Use {
             at: self.at,
         })
     }
+    /// Unified browser tabs for a session's header chips: each live tab in its tab group
+    /// (active tab first, hiding blank/new-tab placeholders when real pages exist), or the last
+    /// visited web page marked closed (`open: false`) once the group's tabs have closed.
+    pub fn browser_tabs(&self, profiles: &[chrome::Profile]) -> Vec<BrowserTab> {
+        let profile = self
+            .profile
+            .as_ref()
+            .and_then(|dir| profiles.iter().find(|p| &p.dir == dir))
+            .filter(|_| profiles.len() > 1)
+            .map(|p| p.name.clone());
+        if !self.tabs.is_empty() {
+            let has_real = self.tabs.iter().any(|t| !is_blank(&t.url));
+            return self
+                .tabs
+                .iter()
+                .filter(|t| !has_real || !is_blank(&t.url))
+                .map(|t| BrowserTab {
+                    browser: TabBrowser::Chrome,
+                    tab_id: Some(t.id.to_string()),
+                    window_id: None,
+                    url: t.url.clone(),
+                    title: t.title.clone(),
+                    profile: profile.clone(),
+                    profile_dir: self.profile.clone(),
+                    open: true,
+                    at: self.at,
+                })
+                .collect();
+        }
+        let Some(page) = self.page.as_ref().filter(|p| is_web(&p.url)) else {
+            return Vec::new();
+        };
+        vec![BrowserTab {
+            browser: TabBrowser::Chrome,
+            tab_id: None,
+            window_id: None,
+            url: page.url.clone(),
+            title: page.title.clone(),
+            profile,
+            profile_dir: self.profile.clone(),
+            open: false,
+            at: self.at,
+        }]
+    }
 }
 
 fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
+}
+
+fn is_blank(url: &str) -> bool {
+    url.is_empty() || url == "about:blank" || url == "chrome://newtab/" || url == "chrome://newtab"
 }
 
 /// Folds lines a session just wrote into `u`; says whether they changed anything. Most
@@ -286,6 +334,18 @@ impl Clues {
         for (_, i, p) in files {
             if let Ok(bytes) = std::fs::read(&p) {
                 s.take(&bytes, i);
+                for (k, typ, v) in decode_leveldb_file(&p, &bytes) {
+                    if typ != 1 {
+                        continue;
+                    }
+                    if k == b"bridgeDeviceId" {
+                        if let Some(id) = uuid_in(&v) {
+                            s.devices.insert(id, i);
+                        }
+                    } else if k == b"tabGroups" {
+                        s.take(&v, i);
+                    }
+                }
             }
         }
         s
@@ -368,6 +428,312 @@ fn open_history(path: &Path) -> Option<Connection> {
     crate::harness::open_database(path)
 }
 
+/// Claude in Chrome's bridge identity stored in a Chrome profile's extension storage
+/// (`Local Extension Settings/<ext>`): `device_id` matches `chromeExtension.pairedDeviceId` in
+/// Claude Code's state file and `CLAUDE_CHROME_PAIRED_DEVICE_ID`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BridgeDevice {
+    pub device_id: String,
+    pub display_name: Option<String>,
+}
+
+/// Reads the Claude in Chrome `bridgeDeviceId` and display name for Chrome profile folder `dir`
+/// (`Default`, `Profile 12`, …) under `root`, or `None` when the extension isn't set up there.
+pub fn profile_bridge_device_in(root: &Path, dir: &str) -> Option<BridgeDevice> {
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
+    for ext in EXTENSIONS {
+        let Ok(entries) = std::fs::read_dir(root.join(dir).join("Local Extension Settings").join(ext)) else { continue };
+        for e in entries.flatten() {
+            let p = e.path();
+            if matches!(p.extension().and_then(|x| x.to_str()), Some("log" | "ldb")) {
+                let at = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                files.push((at, p));
+            }
+        }
+    }
+    files.sort();
+    let mut device_id: Option<String> = None;
+    let mut display_name: Option<String> = None;
+    let mut default_name: Option<String> = None;
+    for (_, p) in files {
+        let Ok(bytes) = std::fs::read(&p) else { continue };
+        let entries = decode_leveldb_file(&p, &bytes);
+        if entries.is_empty() {
+            // Raw fallback for synthetic/uncompressed files that don't carry a full SSTable footer.
+            for at in memchr::memmem::find_iter(&bytes, b"bridgeDeviceId") {
+                let after = &bytes[at + 14..bytes.len().min(at + 14 + 48)];
+                if let Some(id) = uuid_in(after) {
+                    device_id = Some(id);
+                }
+            }
+            continue;
+        }
+        for (k, typ, v) in entries {
+            match k.as_slice() {
+                b"bridgeDeviceId" => {
+                    device_id = if typ == 1 { uuid_in(&v) } else { None };
+                }
+                b"bridgeDisplayName" => {
+                    display_name = if typ == 1 { parse_json_str(&v) } else { None };
+                }
+                b"bridgeDefaultDisplayName" => {
+                    default_name = if typ == 1 { parse_json_str(&v) } else { None };
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(BridgeDevice { device_id: device_id?, display_name: display_name.or(default_name) })
+}
+
+fn parse_json_str(b: &[u8]) -> Option<String> {
+    let s = std::str::from_utf8(b).ok()?.trim();
+    if let Ok(Value::String(decoded)) = serde_json::from_str::<Value>(s) {
+        let t = decoded.trim();
+        return (!t.is_empty()).then(|| t.to_string());
+    }
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+/// Decodes key/value records `(user_key, value_type, value)` (`1` = Put, `0` = Delete) from a
+/// LevelDB `.ldb` SSTable or `.log` WAL file. Returns empty on corrupt or unframed files.
+fn decode_leveldb_file(path: &Path, bytes: &[u8]) -> Vec<(Vec<u8>, u8, Vec<u8>)> {
+    match path.extension().and_then(|x| x.to_str()) {
+        Some("ldb") => decode_ldb_entries(bytes),
+        Some("log") => decode_log_entries(bytes),
+        _ => Vec::new(),
+    }
+}
+
+fn read_varint(src: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut val = 0u64;
+    let mut shift = 0u32;
+    while *pos < src.len() && shift < 64 {
+        let b = src[*pos];
+        *pos += 1;
+        val |= u64::from(b & 0x7f) << shift;
+        if b & 0x80 == 0 {
+            return Some(val);
+        }
+        shift += 7;
+    }
+    None
+}
+
+/// Minimal Snappy block decompressor for LevelDB `.ldb` data/index blocks.
+fn snappy_decompress(src: &[u8]) -> Option<Vec<u8>> {
+    const MAX_BLOCK: usize = 16 * 1024 * 1024;
+    let mut i = 0;
+    let ulen = usize::try_from(read_varint(src, &mut i)?).ok()?;
+    if ulen > MAX_BLOCK {
+        return None;
+    }
+    let mut out = Vec::with_capacity(ulen.min(64 * 1024));
+    while i < src.len() {
+        let tag = src[i];
+        i += 1;
+        match tag & 3 {
+            0 => {
+                let len = match (tag >> 2) as usize {
+                    l if l < 60 => l + 1,
+                    l => {
+                        let n = l - 59;
+                        if i + n > src.len() {
+                            return None;
+                        }
+                        let mut v = 0usize;
+                        for k in 0..n {
+                            v |= usize::from(src[i + k]) << (k * 8);
+                        }
+                        i += n;
+                        v.checked_add(1)?
+                    }
+                };
+                if i + len > src.len() || out.len() + len > ulen {
+                    return None;
+                }
+                out.extend_from_slice(&src[i..i + len]);
+                i += len;
+            }
+            t => {
+                let (len, off) = match t {
+                    1 => {
+                        let b = *src.get(i)?;
+                        i += 1;
+                        ((((tag >> 2) & 7) as usize) + 4, ((usize::from(tag & 0xe0)) << 3) | usize::from(b))
+                    }
+                    2 => {
+                        let lo = *src.get(i)?;
+                        let hi = *src.get(i + 1)?;
+                        i += 2;
+                        (((tag >> 2) as usize) + 1, usize::from(u16::from_le_bytes([lo, hi])))
+                    }
+                    _ => {
+                        let bytes: [u8; 4] = src.get(i..i + 4)?.try_into().ok()?;
+                        i += 4;
+                        (((tag >> 2) as usize) + 1, usize::try_from(u32::from_le_bytes(bytes)).ok()?)
+                    }
+                };
+                if off == 0 || off > out.len() || out.len() + len > ulen {
+                    return None;
+                }
+                for _ in 0..len {
+                    let b = out[out.len() - off];
+                    out.push(b);
+                }
+            }
+        }
+    }
+    (out.len() == ulen).then_some(out)
+}
+
+fn decode_ldb_block(data: &[u8], off: usize, sz: usize) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+    let raw = data.get(off..off.checked_add(sz)?)?;
+    let ctype = *data.get(off + sz)?;
+    let owned;
+    let blk: &[u8] = match ctype {
+        0 => raw,
+        1 => {
+            owned = snappy_decompress(raw)?;
+            &owned
+        }
+        _ => return None,
+    };
+    if blk.len() < 4 {
+        return None;
+    }
+    let n_restarts = u32::from_le_bytes(blk[blk.len() - 4..].try_into().ok()?) as usize;
+    let end = blk.len().checked_sub(4)?.checked_sub(n_restarts.checked_mul(4)?)?;
+    let mut p = 0;
+    let mut key = Vec::new();
+    let mut rows = Vec::new();
+    while p < end {
+        let shared = usize::try_from(read_varint(blk, &mut p)?).ok()?;
+        let non_shared = usize::try_from(read_varint(blk, &mut p)?).ok()?;
+        let vlen = usize::try_from(read_varint(blk, &mut p)?).ok()?;
+        if shared > key.len() || p + non_shared + vlen > end {
+            return None;
+        }
+        key.truncate(shared);
+        key.extend_from_slice(&blk[p..p + non_shared]);
+        p += non_shared;
+        let val = blk[p..p + vlen].to_vec();
+        p += vlen;
+        rows.push((key.clone(), val));
+    }
+    Some(rows)
+}
+
+fn decode_ldb_entries(data: &[u8]) -> Vec<(Vec<u8>, u8, Vec<u8>)> {
+    const MAGIC: &[u8; 8] = b"\x57\xfb\x80\x8b\x24\x75\x47\xdb";
+    if data.len() < 48 || &data[data.len() - 8..] != MAGIC {
+        return Vec::new();
+    }
+    let footer = &data[data.len() - 48..data.len() - 8];
+    let mut pos = 0;
+    let (Some(_), Some(_), Some(idx_off), Some(idx_sz)) = (
+        read_varint(footer, &mut pos),
+        read_varint(footer, &mut pos),
+        read_varint(footer, &mut pos).and_then(|v| usize::try_from(v).ok()),
+        read_varint(footer, &mut pos).and_then(|v| usize::try_from(v).ok()),
+    ) else {
+        return Vec::new();
+    };
+    let Some(index_rows) = decode_ldb_block(data, idx_off, idx_sz) else { return Vec::new() };
+    let mut out = Vec::new();
+    for (_, handle) in index_rows {
+        let mut hp = 0;
+        let (Some(off), Some(sz)) = (
+            read_varint(&handle, &mut hp).and_then(|v| usize::try_from(v).ok()),
+            read_varint(&handle, &mut hp).and_then(|v| usize::try_from(v).ok()),
+        ) else {
+            continue;
+        };
+        let Some(rows) = decode_ldb_block(data, off, sz) else { continue };
+        for (k, v) in rows {
+            if k.len() >= 8 {
+                let typ = k[k.len() - 8];
+                out.push((k[..k.len() - 8].to_vec(), typ, v));
+            }
+        }
+    }
+    out
+}
+
+fn decode_log_entries(data: &[u8]) -> Vec<(Vec<u8>, u8, Vec<u8>)> {
+    const BLOCK: usize = 32 * 1024;
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    let mut in_frag = false;
+    let mut block_start = 0;
+    while block_start < data.len() {
+        let block = &data[block_start..(block_start + BLOCK).min(data.len())];
+        let mut p = 0;
+        while p + 7 <= block.len() {
+            let len = u16::from_le_bytes([block[p + 4], block[p + 5]]) as usize;
+            let rtype = block[p + 6];
+            if len == 0 && rtype == 0 {
+                break;
+            }
+            if p + 7 + len > block.len() {
+                break;
+            }
+            let payload = &block[p + 7..p + 7 + len];
+            p += 7 + len;
+            match rtype {
+                1 => {
+                    cur.clear();
+                    in_frag = false;
+                    decode_write_batch(payload, &mut out);
+                }
+                2 => {
+                    cur.clear();
+                    cur.extend_from_slice(payload);
+                    in_frag = true;
+                }
+                3 if in_frag => cur.extend_from_slice(payload),
+                4 if in_frag => {
+                    cur.extend_from_slice(payload);
+                    decode_write_batch(&cur, &mut out);
+                    cur.clear();
+                    in_frag = false;
+                }
+                _ => {
+                    cur.clear();
+                    in_frag = false;
+                }
+            }
+        }
+        block_start += BLOCK;
+    }
+    out
+}
+
+fn decode_write_batch(batch: &[u8], out: &mut Vec<(Vec<u8>, u8, Vec<u8>)>) {
+    if batch.len() < 12 {
+        return;
+    }
+    let count = u32::from_le_bytes(batch[8..12].try_into().unwrap_or([0; 4])) as usize;
+    let mut p = 12;
+    for _ in 0..count {
+        let Some(&typ) = batch.get(p) else { break };
+        p += 1;
+        let Some(klen) = read_varint(batch, &mut p).and_then(|v| usize::try_from(v).ok()) else { break };
+        let Some(key) = batch.get(p..p.saturating_add(klen)) else { break };
+        p += klen;
+        match typ {
+            1 => {
+                let Some(vlen) = read_varint(batch, &mut p).and_then(|v| usize::try_from(v).ok()) else { break };
+                let Some(val) = batch.get(p..p.saturating_add(vlen)) else { break };
+                p += vlen;
+                out.push((key.to_vec(), 1, val.to_vec()));
+            }
+            0 => out.push((key.to_vec(), 0, Vec::new())),
+            _ => break,
+        }
+    }
+}
+
 /// The first UUID in `b`, lowercase as the extension writes them.
 fn uuid_in(b: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(b);
@@ -412,6 +778,96 @@ const SHOW_TAB: &str = r#"on run argv
 	end tell
 	return ""
 end run"#;
+
+/// AppleScript for focusing an already-open tab in a Chromium browser (`com.google.Chrome` or
+/// `at.studio.AsideBrowser`) by URL: checks `wantWin` (when non-empty) first, then every window,
+/// trying exact URL first and fragment/trailing-slash normalized URL second. Uses a literal
+/// bundle id so AppleScript resolves Chromium's scripting dictionary at compile time.
+fn show_url_script(bundle_id: &str) -> String {
+    format!(
+        r##"on stripBase(u)
+	set t to u as text
+	set AppleScript's text item delimiters to "#"
+	set t to text item 1 of t
+	set AppleScript's text item delimiters to ""
+	if (length of t) > 1 and (character -1 of t) is "/" then set t to text 1 thru -2 of t
+	return t
+end stripBase
+on run argv
+	if application id "{bundle_id}" is not running then return ""
+	set wantWin to item 1 of argv
+	set wantUrl to item 2 of argv
+	set wantBase to my stripBase(wantUrl)
+	tell application id "{bundle_id}"
+		set wins to every window
+		set winOrder to {{}}
+		if wantWin is not "" then
+			repeat with w in wins
+				if ((id of w) as text) is wantWin then set end of winOrder to w
+			end repeat
+		end if
+		repeat with w in wins
+			if wantWin is "" or ((id of w) as text) is not wantWin then set end of winOrder to w
+		end repeat
+		repeat with pass from 1 to 2
+			repeat with w in winOrder
+				set ts to every tab of w
+				repeat with i from 1 to count of ts
+					set u to URL of item i of ts
+					set matched to (u is wantUrl)
+					if not matched and pass is 2 then set matched to (my stripBase(u) is wantBase)
+					if matched then
+						try
+							if minimized of w then set minimized of w to false
+						end try
+						set active tab index of w to i
+						set index of w to 1
+						activate
+						return "ok"
+					end if
+				end repeat
+			end repeat
+		end repeat
+	end tell
+	return ""
+end run"##
+    )
+}
+
+/// Brings a single linked browser tab (`BrowserTab`) forward in Chrome, falling back to
+/// matching an already-open tab by URL or reopening its web URL in that tab's Chrome profile.
+pub fn show_browser_tab(tab: &BrowserTab) -> Result<()> {
+    let TabBrowser::Chrome = tab.browser;
+    if crate::os::is_macos() {
+        // For live Chrome tabs, try exact tabId first (survives URL navigations within the tab).
+        if tab.open {
+            if let Some(tid) = tab.tab_id.as_deref().filter(|id| id.parse::<i64>().is_ok()) {
+                if !crate::launch::osascript_in("Chrome", SHOW_TAB, &[tid])?.trim().is_empty() {
+                    return Ok(());
+                }
+            }
+        }
+        // Otherwise match an already-open tab by windowId + URL (then any window) before reopening.
+        if !tab.url.trim().is_empty() {
+            let wid = tab.window_id.map(|w| w.to_string()).unwrap_or_default();
+            let script = show_url_script("com.google.Chrome");
+            if crate::launch::osascript_in("Chrome", &script, &[wid.as_str(), tab.url.as_str()]).is_ok_and(|out| out.trim() == "ok") {
+                return Ok(());
+            }
+        }
+    }
+    if !is_web(&tab.url) {
+        return Err(anyhow!("That Chrome tab is closed, and it has no web page to open again."));
+    }
+    let profile = tab
+        .profile_dir
+        .as_ref()
+        .and_then(|dir| chrome::profiles_of(chrome::Browser::Chrome).into_iter().find(|p| &p.dir == dir));
+    match profile {
+        Some(p) => chrome::open(&tab.url, &p),
+        None => chrome::open_page_in(&tab.url, chrome::Browser::Chrome),
+    }
+}
 
 /// Brings a session's Chrome tab forward, in its window and tab group. When none of its tabs is
 /// open any more (closed, or Chrome restarted and gave them new ids), its last page opens again
@@ -561,5 +1017,169 @@ mod tests {
         assert_eq!(u.for_board(&profiles).unwrap().profile.as_deref(), Some("spruce.example"));
         // With one profile there's no need to say which.
         assert_eq!(u.for_board(&profiles[1..]).unwrap().profile, None);
+    }
+
+    #[test]
+    fn browser_tabs_maps_live_group_and_closed_fallback() {
+        let profiles = vec![
+            chrome::Profile { id: "Dev".into(), name: "Dev".into(), dir: "Profile 3".into(), email: None, browser: chrome::Browser::Chrome },
+            chrome::Profile { id: "Work".into(), name: "Work".into(), dir: "Profile 12".into(), email: None, browser: chrome::Browser::Chrome },
+        ];
+        let u = Use {
+            tabs: vec![
+                Tab { id: 12, title: "Users".into(), url: "https://admin.google.com/ac/users".into() },
+                Tab { id: 11, title: "New Tab".into(), url: "chrome://newtab/".into() },
+                Tab { id: 13, title: "Docs".into(), url: "https://docs.example.com".into() },
+            ],
+            page: Some(Tab { id: 12, title: "Users".into(), url: "https://admin.google.com/ac/users".into() }),
+            profile: Some("Profile 12".into()),
+            at: 1_790_000_000_000,
+            ..Default::default()
+        };
+        let tabs = u.browser_tabs(&profiles);
+        // Blank new-tab placeholders are filtered when real pages exist; order preserves active tab first.
+        assert_eq!(tabs.len(), 2);
+        assert_eq!((tabs[0].browser, tabs[0].tab_id.as_deref(), tabs[0].open, tabs[0].profile.as_deref()), (TabBrowser::Chrome, Some("12"), true, Some("Work")));
+        assert_eq!(tabs[1].url, "https://docs.example.com");
+
+        // Once tabs close, last web page remains as a closed tab to reopen.
+        let closed = Use { tabs: Vec::new(), ..u };
+        let reopened = closed.browser_tabs(&profiles);
+        assert_eq!(reopened.len(), 1);
+        assert_eq!((reopened[0].open, reopened[0].tab_id.as_deref(), reopened[0].url.as_str()), (false, None, "https://admin.google.com/ac/users"));
+    }
+
+    /// Encodes a minimal uncompressed LevelDB SSTable (`.ldb`) with prefix compression, matching
+    /// Chrome's real `Local Extension Settings` storage where `bridgeDeviceId` shares the
+    /// `bridgeDe` prefix with `bridgeDefaultDisplayName`.
+    fn make_ldb(entries: &[(&[u8], u8, &[u8])]) -> Vec<u8> {
+        fn put_varint(buf: &mut Vec<u8>, mut v: u64) {
+            loop {
+                let mut b = (v & 0x7f) as u8;
+                v >>= 7;
+                if v != 0 {
+                    b |= 0x80;
+                }
+                buf.push(b);
+                if v == 0 {
+                    break;
+                }
+            }
+        }
+        fn make_block(rows: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+            let mut blk = Vec::new();
+            let mut prev: Vec<u8> = Vec::new();
+            for (k, v) in rows {
+                let shared = prev.iter().zip(k.iter()).take_while(|(a, b)| a == b).count();
+                put_varint(&mut blk, shared as u64);
+                put_varint(&mut blk, (k.len() - shared) as u64);
+                put_varint(&mut blk, v.len() as u64);
+                blk.extend_from_slice(&k[shared..]);
+                blk.extend_from_slice(v);
+                prev = k.clone();
+            }
+            blk.extend_from_slice(&0u32.to_le_bytes()); // restart[0] = 0
+            blk.extend_from_slice(&1u32.to_le_bytes()); // num_restarts = 1
+            blk
+        }
+        let data_rows: Vec<(Vec<u8>, Vec<u8>)> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (k, typ, v))| {
+                let mut ik = k.to_vec();
+                ik.push(*typ);
+                ik.extend_from_slice(&((i as u64 + 1) << 8).to_le_bytes()[1..8]);
+                (ik, v.to_vec())
+            })
+            .collect();
+        let data_blk = make_block(&data_rows);
+        let mut out = Vec::new();
+        out.extend_from_slice(&data_blk);
+        out.push(0); // compression = none
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc placeholder
+        let mut handle = Vec::new();
+        put_varint(&mut handle, 0);
+        put_varint(&mut handle, data_blk.len() as u64);
+        let idx_off = out.len();
+        let idx_blk = make_block(&[(data_rows.last().unwrap().0.clone(), handle)]);
+        out.extend_from_slice(&idx_blk);
+        out.push(0);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        let mut footer = Vec::new();
+        put_varint(&mut footer, 0);
+        put_varint(&mut footer, 0);
+        put_varint(&mut footer, idx_off as u64);
+        put_varint(&mut footer, idx_blk.len() as u64);
+        footer.resize(40, 0);
+        footer.extend_from_slice(b"\x57\xfb\x80\x8b\x24\x75\x47\xdb");
+        out.extend_from_slice(&footer);
+        out
+    }
+
+    #[test]
+    fn decodes_prefix_compressed_ldb_and_snappy_blocks_for_bridge_device_id() {
+        let root = crate::fixtures::scratch("chrometabs-ldb");
+        let dir = root.join("Profile 12").join("Local Extension Settings").join(EXTENSIONS[0]);
+        std::fs::create_dir_all(&dir).unwrap();
+        // `bridgeDefaultDisplayName` precedes `bridgeDeviceId`, causing LevelDB to prefix-compress
+        // `bridgeDeviceId` down to `viceId` (shared prefix `bridgeDe`).
+        let ldb = make_ldb(&[
+            (b"bridgeDefaultDisplayName", 1, br#""Gordon's MacBook Pro""#),
+            (b"bridgeDeviceId", 1, br#""f6e8a9f0-9db8-4c38-a9f7-3a5c73433240""#),
+            (b"bridgeDisplayName", 1, br#""Main work""#),
+        ]);
+        // Verify raw bytes really don't contain the literal "bridgeDeviceId" string.
+        assert!(memchr::memmem::find(&ldb, b"bridgeDeviceId").is_none());
+        std::fs::write(dir.join("000141.ldb"), &ldb).unwrap();
+
+        let dev = profile_bridge_device_in(&root, "Profile 12").unwrap();
+        assert_eq!(dev.device_id, "f6e8a9f0-9db8-4c38-a9f7-3a5c73433240");
+        assert_eq!(dev.display_name.as_deref(), Some("Main work"));
+
+        // Clues also maps that device ID to Profile 12.
+        let mut clues = Clues::read_in(&root, &["Profile 12".to_string()]);
+        let u = Use { device: Some("f6e8a9f0-9db8-4c38-a9f7-3a5c73433240".into()), ..Default::default() };
+        assert_eq!(clues.profile_of(&u).as_deref(), Some("Profile 12"));
+
+        // Verify Snappy literal + copy decompression round-trip.
+        // Encodes "hello hello!" (12 bytes): literal "hello " (6 bytes, tag=(5<<2)=20), copy len=5 off=6 (tag=(1<<2)|1=5, off=6), literal "!" (1 byte, tag=0).
+        let snappy = [12u8, 20, b'h', b'e', b'l', b'l', b'o', b' ', 5, 6, 0, b'!'];
+        assert_eq!(snappy_decompress(&snappy).as_deref(), Some(&b"hello hello!"[..]));
+    }
+
+    #[test]
+    fn show_browser_tab_focuses_chrome_by_id_then_url_fallback() {
+        use crate::launch::stage::{play, Sent, Setup};
+        let chrome_tab = BrowserTab {
+            browser: TabBrowser::Chrome,
+            tab_id: Some("412".into()),
+            window_id: None,
+            url: "http://localhost:5173/welcome".into(),
+            title: "Welcome".into(),
+            profile: Some("Work".into()),
+            profile_dir: Some("Profile 1".into()),
+            open: true,
+            at: 2,
+        };
+        // Open tab focuses by numeric tabId directly.
+        let hit_id = crate::os::as_if(crate::os::Os::MacOs, || {
+            play(Setup::default(), |s: &Sent| if s.what.starts_with("script#") { Ok("412\n".into()) } else { Ok(String::new()) }, || {
+                show_browser_tab(&chrome_tab)
+            })
+        });
+        hit_id.got.unwrap();
+        assert_eq!(hit_id.log.len(), 1);
+        assert!(hit_id.log[0].contains("412"));
+
+        // Closed/stale tabId falls back to focusing an already-open tab by URL before reopening.
+        let closed_tab = BrowserTab { open: false, tab_id: None, ..chrome_tab };
+        let hit_url = crate::os::as_if(crate::os::Os::MacOs, || {
+            play(Setup::default(), |s: &Sent| if s.what.starts_with("script#") { Ok("ok\n".into()) } else { Ok(String::new()) }, || {
+                show_browser_tab(&closed_tab)
+            })
+        });
+        hit_url.got.unwrap();
+        assert_eq!(hit_url.log.len(), 1);
+        assert!(hit_url.log[0].contains("http://localhost:5173/welcome"));
     }
 }

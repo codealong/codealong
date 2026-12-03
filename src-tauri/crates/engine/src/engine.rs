@@ -1452,6 +1452,10 @@ impl Engine {
         if !self.passing && !crate::os::in_tests() {
             config::running_on(&self.cfg);
             crate::install::follow_live_replies(self.cfg.sessions.live_replies);
+            let accounts = self.cfg.accounts.clone();
+            let _ = std::thread::Builder::new().name("codealong-chrome-pair".into()).spawn(move || {
+                harness::sync_chrome_profiles(&accounts);
+            });
         }
         self.previews.chrome_profiles = self.cfg.projects.iter().filter_map(|p| Some((p.name.clone(), p.chrome_profile.clone()?))).collect();
         perf::set_enabled(self.cfg.debug.perf_log);

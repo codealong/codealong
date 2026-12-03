@@ -2977,7 +2977,7 @@ profile signed in to it, in its Edit form (**Browser profile**) or as `chrome_pr
 `[[accounts]]` table, by the name Chrome or Aside's profile picker shows (`aside:<name>` for Aside),
 the account signed in to it, or its folder. A page one of its sessions made then opens there, signed in to see it, wherever
 its link is clicked: its chip in the session's header, the list under it, the line under the call
-that made it, or the page's link in a reply (as Claude Code links what it published, or as the Claude app links one you look at or comment on). With more than one account having made the same page,
+that made it, or the page's link in a reply (as Claude Code links what it published, or as the Claude app links one you look at or comment on). For a Claude Code account pointing at a Chrome profile with the Claude in Chrome extension installed, Codealong also pairs that account's Claude state (`chromeExtension.pairedDeviceId`) to that profile's bridge device ID so Claude in Chrome selects it automatically. With more than one account having made the same page,
 the session that last did something with it and whose account names a profile decides. Without
 one, its pages open in the default browser (`[apps] browser`, or the system default) as any link does. The card says where its pages open,
 and a profile that browser doesn't have opens them in the default browser (`codealong --snapshot --link
@@ -4785,14 +4785,15 @@ looked at, and only on this device.
 
 ### Chrome tabs
 
-A Claude Code session that drove Chrome through Claude in Chrome has Show in Chrome in its
-right-click menu and its panel's Open menu, naming the Chrome profile when Chrome has more than one.
-It selects the session's own tab in whichever window has it, which shows its tab group, and brings
-that window forward. Once its tabs are gone, the item reads Reopen <site> in Chrome and opens the
-session's last page again in that profile. The tabs come from the session's transcript (each of the
-extension's results lists the session's tab group); the profile from the extension's storage in each
-profile, which records its tab groups, or from each profile's History for a group it no longer
-remembers.
+A Claude Code session that drove Chrome through Claude in Chrome lists its linked tabs as clickable
+chips in its conversation header (the active tab first, with `+N` for overflow, and a right-click
+menu to copy or open in another profile) as well as Show in Chrome in its right-click menu and its
+panel's Open menu, naming the Chrome profile when Chrome has more than one. Clicking a tab chip
+selects that specific tab in whichever window has it, bringing that window forward, or reopens its
+page in that profile once closed (shown outlined). The tabs come from the session's transcript (each
+of the extension's results lists the session's tab group); the profile from the extension's storage
+in each profile, which records its tab groups and `bridgeDeviceId`, or from each profile's History
+for a group it no longer remembers.
 
 ### On Linux
 
