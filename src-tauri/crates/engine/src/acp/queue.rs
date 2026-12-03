@@ -742,10 +742,11 @@ pub(super) fn resolve_starting_failed_zero_byte_recovery(key: &str, turn: &Claim
 /// into `Hosted::returned`, and removes `in_flight` from `hosted.json`.
 pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64) {
     let sync = lock_turn_sync();
-    let (cleared, released_deferred) = {
+    let (still_owned, cleared, released_deferred) = {
         let mut st = state();
-        st.sessions.get_mut(key).map_or((false, false), |h| {
-            if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+        st.sessions.get_mut(key).map_or((false, false, false), |h| {
+            let still_owned = h.turn.as_ref().is_some_and(|t| t.is(turn));
+            if still_owned {
                 h.prompt_id = Some(req_id);
                 h.recovering_cut = None;
             }
@@ -753,13 +754,13 @@ pub(super) fn resolve_starting_sent(key: &str, turn: &Claim, req_id: u64) {
                 let mut deferred = h.starting_prompt.take().map(|sp| sp.deferred_returned).unwrap_or_default();
                 let had_deferred = !deferred.is_empty();
                 h.returned.append(&mut deferred);
-                (true, had_deferred)
+                (still_owned, true, had_deferred)
             } else {
-                (false, false)
+                (still_owned, false, false)
             }
         })
     };
-    if cleared {
+    if cleared && super::remember::try_note_queue_locked(&sync, key).is_err() && !still_owned {
         note_queue_locked(&sync, key);
     }
     drop(sync);

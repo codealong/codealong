@@ -458,10 +458,8 @@ mod prompt;
 
 pub(super) use prompt::{
     flush_steer_recovery, merge_snapshot_returned, notify_superseded, snapshot_has_returned, snapshot_recovery, snapshot_recovery_chain_returned, take_superseded_held, visit_recovery_chain,
-    HandoffRecovery, SteerHandoff, SteerRecoverySnapshot, SupersededWait,
+    HandoffRecovery, SettledOutcome, SteerHandoff, SteerRecoverySnapshot, SupersededWait,
 };
-#[cfg(test)]
-pub(super) use prompt::SettledOutcome;
 use prompt::{finish_prompt_steer, finish_prompt_steer_as, live_anchors, mark_recovery_superseded_by, prep_prompt_steer, prep_prompt_steer_direct, PromptSteerPrep, PromptSteerResult};
 #[cfg(test)]
 use prompt::{finish_prompt_steer_after_write, HandoffState, NewSteerOutcome, SteerSignal};
@@ -538,6 +536,23 @@ fn turn_stopped_or_failed(orig: &Option<Claim>, orig_cancel_gen: u64, h: &Hosted
 /// stopped nor failed and either is still running or ended cleanly during server handover (leaving
 /// `h.queue` for the replacement server), or flushes `msg` into `h.returned` in original order.
 /// Only acts when `h.steering` still holds `msg.id` so a late error cannot clobber a newer steer.
+/// Drains any remaining `priority_next`/`queue` items from the same stopped/cancelled turn into
+/// `h.steering.deferred_returned` before flushing `msg` into `h.returned` with its saved anchors,
+/// so an extension steering reply handled before `run_turn_loop` finishes draining preserves FIFO order.
+fn flush_stopped_steer(h: &mut Hosted, orig_turn: &Option<Claim>, msg: &HeldPrompt) {
+    if same_turn(orig_turn, &h.turn) && (!h.priority_next.is_empty() || !h.queue.is_empty()) {
+        let mut drained = std::mem::take(&mut h.priority_next);
+        drained.append(&mut h.queue);
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+        if let Some(sc) = h.steering.as_mut() {
+            queue::return_from(&mut sc.deferred_returned, drained);
+        } else {
+            queue::return_from(&mut h.returned, drained);
+        }
+    }
+    flush_steering_returned(h, Some(msg));
+}
+
 fn rollback_steer_claim(h: &mut Hosted, msg: HeldPrompt, before_ids: &[String], after_ids: &[String], orig_turn: &Option<Claim>, orig_cancel_gen: u64, handing_over: bool) {
     if !h.steering.as_ref().is_some_and(|sc| sc.msg.id == msg.id) {
         return;
@@ -549,7 +564,7 @@ fn rollback_steer_claim(h: &mut Hosted, msg: HeldPrompt, before_ids: &[String], 
         flush_steering_returned(h, None);
         queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
     } else {
-        flush_steering_returned(h, Some(&msg));
+        flush_stopped_steer(h, orig_turn, &msg);
     }
     h.queue_gen = h.queue_gen.wrapping_add(1);
 }
@@ -567,7 +582,7 @@ fn commit_priority_next(h: &mut Hosted, msg: HeldPrompt, orig_turn: &Option<Clai
         PriorityCommit::Superseded
     } else if turn_stopped_or_failed(orig_turn, orig_cancel_gen, h) {
         let returned = queue::is_user(&msg);
-        flush_steering_returned(h, Some(&msg));
+        flush_stopped_steer(h, orig_turn, &msg);
         h.queue_gen = h.queue_gen.wrapping_add(1);
         PriorityCommit::Stopped(returned)
     } else {
@@ -1184,7 +1199,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                         Next::Restored("A newer review for that pull request already replaced it.")
                     } else if turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
                         let returned = queue::is_user(&msg);
-                        flush_steering_returned(h, Some(&msg));
+                        flush_stopped_steer(h, &orig_turn, &msg);
                         Next::Stopped(returned)
                     } else if !h.running {
                         // Flip `written = false` so `hosted.json` keeps `msg` recoverable while
@@ -10036,7 +10051,7 @@ done
     }
 
     #[test]
-    fn adapter_cancelled_turn_preserves_cancellation_for_delayed_extension_prompt_required() {
+    fn adapter_cancelled_turn_preserves_cancellation_and_fifo_for_delayed_extension_prompt_required() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
         let acct = "test-ext-adapter-cancelled-prompt-required";
         let dir = store::test_dir(acct);
@@ -10045,8 +10060,8 @@ done
         let cancel_gate = dir.join("cancel_gate");
         // Adapter holds Turn 1's `session/prompt`, receives `_session/steering`, replies
         // `stopReason: "cancelled"` for Turn 1 when `cancel_gate` appears (adapter-originated
-        // cancellation without user Stop), then replies `promptRequired` to `_session/steering`
-        // once `steer_gate` appears.
+        // cancellation without user Stop), then replies `{"outcome":"promptRequired"}` once
+        // `steer_gate` appears.
         let script = format!(
             r#"
 parent=$$
@@ -10067,7 +10082,7 @@ while IFS= read -r line; do
             (
                 while [ ! -f '{steer_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
                 if [ -f '{steer_gate}' ]; then
-                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"status\":\"promptRequired\"}}}}"
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"promptRequired\"}}}}"
                 fi
             ) &
             ;;
@@ -10084,30 +10099,45 @@ done
         state().sessions.insert(key.clone(), Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, ..Default::default() });
         let a = account(acct, "claude");
 
+        // Hold `run_turn_loop` right after `finish_request` returns so the worker cannot drain
+        // `h.queue` before `_session/steering`'s `promptRequired` reply is processed.
+        let (worker_tx, worker_rx) = mpsc::channel();
+        super::super::remember::pause_after_prompt(&key, worker_rx);
+
         send(&a, &key, "turn 1", None).unwrap();
         wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
-        let q_id = send(&a, &key, "Steered follow-up", None).unwrap().queued.unwrap();
+        let _qa = send(&a, &key, "Draft A", None).unwrap().queued.unwrap();
+        let qb = send(&a, &key, "Steered B", None).unwrap().queued.unwrap();
 
         let a_bg = a.clone();
         let key_bg = key.clone();
-        let q_bg = q_id.clone();
+        let q_bg = qb.clone();
         let steer_t = std::thread::spawn(move || steer_queued(&a_bg, &key_bg, &q_bg, None));
         wait_until("adapter saw extension steer", 10, || saw_steer.exists());
 
-        // Adapter reports `stopReason: "cancelled"` on Turn 1 -> Turn 1 finishes while preserving
-        // `Claim::is_cancelled() == true` alongside `Claim::is_settled() == true`.
+        // Adapter reports `stopReason: "cancelled"` on Turn 1 -> reader marks BOTH `CANCELLED` and
+        // `SETTLED` while `run_turn_loop` stays paused before draining `Draft A`.
         std::fs::write(&cancel_gate, "go").unwrap();
-        wait_until("cancelled turn finishes", 10, || !state().sessions[&key].running);
+        wait_until("reader marked turn cancelled and settled", 10, || {
+            state().sessions[&key].turn.as_ref().is_some_and(|t| t.is_cancelled() && t.is_settled())
+        });
 
-        // Now release delayed `promptRequired`: extension steer must see the cancelled claim,
-        // return the draft to `h.returned`, and MUST NOT send a second `session/prompt`.
+        // Release `{"outcome":"promptRequired"}` while the worker is still paused: `steer_queued`
+        // must see the cancelled claim, return the stopped-turn error, drain `Draft A` ahead of
+        // `Steered B` (`[Draft A, Steered B]`), and NOT start a second `session/prompt`.
         std::fs::write(&steer_gate, "go").unwrap();
-        let _ = steer_t.join().unwrap();
+        let err = steer_t.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("stopped"), "promptRequired after cancelled turn must return stopped-turn error: {err}");
+        let mid_returned: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(mid_returned, vec!["Draft A", "Steered B"], "flushing cancelled steer before worker drains must keep [A, B] FIFO order");
 
+        // Now release the worker and verify final state keeps `[Draft A, Steered B]` and 1 prompt.
+        let _ = worker_tx.send(());
+        wait_until("cancelled turn finishes", 10, || !state().sessions[&key].running);
         let prompt_count = heard(&dir).iter().filter(|l| l.contains(r#""method":"session/prompt""#)).count();
         assert_eq!(prompt_count, 1, "delayed promptRequired after adapter-cancelled turn must not send a second prompt");
         let returned: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
-        assert_eq!(returned, vec!["Steered follow-up"]);
+        assert_eq!(returned, vec!["Draft A", "Steered B"]);
         cleanup(acct, &key, &dir);
     }
 
@@ -10115,9 +10145,10 @@ done
     fn reader_end_turn_then_eof_and_rollback_restore_mark_claim_settled_before_let_go() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
 
-        // Part A: adapter replies `end_turn` and immediately exits (EOF) while NO turn worker runs
-        // `finish_request` -> the stdout reader's `AnswerHook` marks `Claim` settled BEFORE EOF
-        // invokes `stopped()` -> `let_go()`, preventing false `cut_off` and clearing disk `turn`.
+        // Part A: drive through real `send` -> `run_turn_loop` with the turn worker gated after
+        // `finish_request` so it cannot reach line 1615 while the adapter replies `end_turn` and
+        // immediately exits (EOF). `run_turn_loop`'s production `AnswerHook` marks `Claim` settled
+        // on the reader thread BEFORE EOF calls `stopped()` -> `let_go()` -> `persist_let_go()`.
         let acct = "test-reader-end-turn-then-eof";
         let dir = store::test_dir(acct);
         let hosted_path = dir.join("hosted.json");
@@ -10134,12 +10165,7 @@ while IFS= read -r line; do
 done
 "#;
         let key = key_of(Harness::Antigravity, acct, "s1");
-        let ag = stand_in(acct, script, &dir);
-        let mut rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
-        rem.turn = Some(1000);
-        remember_in(&hosted_path, rem).unwrap();
-
-        let turn = Claim::default();
+        let _ag = stand_in(acct, script, &dir);
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -10147,41 +10173,32 @@ done
                 id: "s1".into(),
                 cwd: dir.to_string_lossy().into_owned(),
                 loaded: true,
-                running: true,
-                turn: Some(turn.clone()),
-                since: 1000,
                 remembered: true,
                 remembered_file: Some(hosted_path.clone()),
                 ..Default::default()
             },
         );
-        let turn_hook = turn.clone();
-        let (req_id, _rx) = ag
-            .client
-            .try_start_request_if_watched(
-                "session/prompt",
-                json!({ "sessionId": "s1", "prompt": [] }),
-                None,
-                Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)),
-                || turn.send(),
-            )
-            .unwrap()
-            .unwrap();
-        state().sessions.get_mut(&key).unwrap().prompt_id = Some(req_id);
+        let a = account(acct, "antigravity");
+        let (worker_tx, worker_rx) = mpsc::channel();
+        super::super::remember::pause_after_prompt(&key, worker_rx);
 
-        // Intentionally never poll `_rx` (simulating a delayed turn worker): `stopped()` -> `let_go()`
-        // runs on EOF right after `end_turn`, must see `turn.is_settled()`, and must NOT set `cut_off`.
-        wait_until("reader processed end_turn then EOF via let_go", 10, || {
+        send(&a, &key, "turn 1", None).unwrap();
+
+        // Wait until `let_go` detached the session AND `persist_let_go` cleared disk `turn: None`
+        // while the turn worker is STILL paused before line 1615.
+        wait_until("reader processed end_turn then EOF and persisted Done", 10, || {
             let st = state();
-            !st.agents.contains_key(acct) && !st.sessions[&key].running
+            let detached = !st.agents.contains_key(acct) && !st.sessions[&key].running;
+            drop(st);
+            if !detached {
+                return false;
+            }
+            let _sync = lock_turn_sync();
+            load_remembered_in(&hosted_path, 5000).first().is_some_and(|r| r.turn.is_none())
         });
-        let _sync = lock_turn_sync();
-        assert!(turn.is_settled(), "reader answer hook must mark Claim settled before EOF");
         assert_eq!(state().sessions[&key].cut_off, None, "completed turn exiting on EOF before worker runs must not set cut_off");
         assert!(state().sessions[&key].not_cut_off.is_some());
-        let rows = load_remembered_in(&hosted_path, 5000);
-        assert_eq!(rows[0].turn, None, "persist_let_go must clear disk turn marker for reader-settled turn");
-        drop(_sync);
+        let _ = worker_tx.send(());
         cleanup(acct, &key, &dir);
 
         // Part B: `rollback_prompt_steer` restoring an already-finished previous turn marks
@@ -10217,6 +10234,273 @@ done
         assert!(prev_turn.is_settled(), "rollback_prompt_steer must mark restored finished claim settled immediately");
         wait_until("settled turn finishes", 10, || !state().sessions[&key2].running);
         cleanup(acct2, &key2, &dir2);
+    }
+
+    #[test]
+    fn refusal_followed_by_eof_with_worker_winning_does_not_mark_cut_off() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-refusal-then-eof-worker-wins";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let gate = dir.join("gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"refused\"}}}}"
+            exit 0
+            ;;
+    esac
+done
+"#,
+            gate = gate.display(),
+        );
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let _ag = stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let a = account(acct, "antigravity");
+
+        send(&a, &key, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+        let _qa = send(&a, &key, "Queued A", None).unwrap().queued.unwrap();
+
+        // Remove `ag` from `state().agents` before releasing the refusal + EOF so `stopped()`
+        // cannot beat `run_turn_loop`: the worker wins finalization while `ag.client.is_closed()`.
+        state().agents.remove(acct);
+        std::fs::write(&gate, "go").unwrap();
+        wait_until("worker finishes refused turn after EOF", 10, || !state().sessions[&key].running);
+        let _sync = lock_turn_sync();
+        assert_eq!(state().sessions[&key].cut_off, None, "JSON-RPC refusal followed by EOF must not record cut_off when worker wins");
+        let rows = load_remembered_in(&hosted_path, 5000);
+        assert_eq!(rows[0].turn, None, "refusal followed by EOF must clear active turn marker on disk");
+        assert_eq!(rows[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Queued A"]);
+        drop(_sync);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn resolve_starting_sent_after_persist_let_go_retries_transient_write_failure() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-resolve-after-let-go-retries";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let turn = Claim::default();
+        assert!(turn.send());
+        let starting = queue::make_as("Delivered prompt".into(), Some(QueueAuthor::User));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(turn.clone()),
+                since: 1000,
+                starting_prompt: Some(queue::StartingPrompt::new(starting, Some(turn.clone()))),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        queue::mark_starting_in_flight(&key, &turn, Some(1000), None).unwrap();
+
+        // Opposite lock order: `let_go` + `persist_let_go` run and release `TURN_SYNC` BEFORE
+        // `resolve_starting_sent` acquires it (still leaving `in_flight` on disk in `returned`).
+        let detached = {
+            let mut st = state();
+            super::super::let_go(&mut st, acct)
+        };
+        super::super::remember::persist_let_go(detached);
+        assert_eq!(
+            load_remembered_in(&hosted_path, 5000)[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            vec!["Delivered prompt"],
+        );
+
+        // Now `resolve_starting_sent` runs after `turn` already detached, hits a one-shot transient
+        // write failure, and MUST retry immediately so the delivered prompt is cleared from disk!
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow!("one-shot failure after let_go"))))));
+        queue::resolve_starting_sent(&key, &turn, 42);
+        let _sync = lock_turn_sync();
+        assert!(!super::super::remember::has_unflushed_queue(&key));
+        assert!(load_remembered_in(&hosted_path, 5000)[0].returned.is_empty(), "detached resolve_starting_sent must retry and clear delivered prompt on disk");
+        drop(_sync);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn steer_refused_then_eof_sets_settled_only_when_predecessor_already_settled() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+
+        // Part A: live steer `-32603` + EOF when predecessor ALREADY settled vs STILL pending.
+        for prev_already_settled in [true, false] {
+            let suffix = if prev_already_settled { "settled-prev" } else { "pending-prev" };
+            let acct = format!("test-live-steer-refused-eof-{suffix}");
+            let dir = store::test_dir(&acct);
+            let hosted_path = dir.join("hosted.json");
+            let active = dir.join("active");
+            let script = format!(
+                r#"
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            if [ -f '{active}' ]; then
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"rejected\"}}}}"
+                exit 0
+            else
+                printf '%s' "$id" > '{active}'
+            fi
+            ;;
+    esac
+done
+"#,
+                active = active.display(),
+            );
+            let key = key_of(Harness::Antigravity, &acct, "s1");
+            let ag = stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.clone(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                },
+            );
+            let a = account(&acct, "antigravity");
+            send(&a, &key, "turn 1", None).unwrap();
+            wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+
+            let prep = {
+                let mut st = state();
+                let h = st.sessions.get_mut(&key).unwrap();
+                if prev_already_settled {
+                    h.turn.as_ref().unwrap().mark_settled();
+                }
+                prep_prompt_steer_direct(h, ag.lease(), queue::make_as("Direct B".into(), Some(QueueAuthor::User))).unwrap()
+            };
+            let new_turn = prep.new_turn.clone();
+            let dir_bg = dir.clone();
+            let key_bg = key.clone();
+            let t = std::thread::spawn(move || finish_prompt_steer(&key_bg, "Direct B", prep, None, Duration::from_secs(5), &dir_bg, &dir_bg));
+            wait_until("adapter exited after refusing steer", 10, || !state().agents.contains_key(&acct) && !state().sessions[&key].running);
+            let _ = t.join();
+            if prev_already_settled {
+                assert!(new_turn.is_settled(), "refused steer + EOF with already-settled predecessor must mark new_turn settled");
+                assert_eq!(state().sessions[&key].cut_off, None, "refused steer + EOF with settled predecessor must not set cut_off");
+            } else {
+                assert!(!new_turn.is_settled(), "refused steer + EOF with still-pending predecessor must keep cut-off behavior");
+                assert!(state().sessions[&key].cut_off.is_some(), "still-pending predecessor must retain cut_off on EOF");
+            }
+            cleanup(&acct, &key, &dir);
+        }
+
+        // Part B: resumed steer (`take_over` via `from_handed_watched`) with `snap.prev_outcome = end_turn`
+        // receiving `-32603` + EOF before `resume_turn` runs must mark `turn` settled and avoid `cut_off`.
+        if crate::os::procs::supports_pipe_handover() {
+            let acct = "test-resumed-steer-refused-eof";
+            let dir = store::test_dir(acct);
+            let hosted_path = dir.join("hosted.json");
+            let gate = dir.join("gate");
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            (
+                while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                if [ -f '{gate}' ]; then
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"resumed refused\"}}}}"
+                    kill -TERM "$parent" 2>/dev/null || true
+                fi
+            ) &
+            ;;
+    esac
+done
+"#,
+                gate = gate.display(),
+            );
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let ag = stand_in(acct, &script, &dir);
+            *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+            let turn = Claim::already_sent();
+            let (req_id, _rx) = ag.client.try_start_request_if("session/prompt", json!({ "sessionId": "s1", "prompt": [] }), None, || true).unwrap().unwrap();
+            let rec = Arc::new(Mutex::new(HandoffRecovery {
+                state: HandoffState::HandedOff,
+                direct: Some(queue::make_as("Resumed direct B".into(), Some(QueueAuthor::User))),
+                prev_outcome: Some(prompt::SettledOutcome::Ok(json!({ "stopReason": "end_turn" }))),
+                ..Default::default()
+            }));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    running: true,
+                    turn: Some(turn.clone()),
+                    prompt_id: Some(req_id),
+                    since: 1000,
+                    steer_recovery: Some((turn, rec)),
+                    remembered: true,
+                    remembered_file: Some(hosted_path.clone()),
+                    ..Default::default()
+                },
+            );
+            note_queue(&key);
+            let mut rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+            rem.turn = Some(1000);
+            remember_in(&hosted_path, rem).unwrap();
+
+            let (handed, _) = super::super::handover::hand_over_with(|n| n == acct);
+            assert_eq!(handed.len(), 1);
+            state().sessions.remove(&key);
+            let (worker_tx, worker_rx) = mpsc::channel();
+            super::super::remember::pause_after_prompt(&key, worker_rx);
+            assert_eq!(super::super::handover::take_over(handed), 1);
+
+            std::fs::write(&gate, "go").unwrap();
+            wait_until("resumed steer refused + EOF detached via let_go and cleared turn", 10, || {
+                let st = state();
+                let detached = !st.agents.contains_key(acct) && !st.sessions[&key].running;
+                drop(st);
+                if !detached {
+                    return false;
+                }
+                let _sync = lock_turn_sync();
+                load_remembered_in(&hosted_path, 5000).first().is_some_and(|r| r.turn.is_none())
+            });
+            assert_eq!(state().sessions[&key].cut_off, None, "resumed steer -32603 + EOF with known prev_outcome must not set cut_off");
+            let _ = worker_tx.send(());
+            cleanup(acct, &key, &dir);
+        }
     }
 
     #[test]

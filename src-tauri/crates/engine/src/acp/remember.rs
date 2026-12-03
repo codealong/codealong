@@ -604,6 +604,19 @@ fn run_write_queue_hook(path: &Path) -> Option<Result<()>> {
     hook.and_then(|mut f| f())
 }
 
+#[cfg(test)]
+static PAUSE_AFTER_PROMPT: OnceLock<Mutex<HashMap<String, std::sync::mpsc::Receiver<()>>>> = OnceLock::new();
+
+#[cfg(test)]
+pub(super) fn pause_after_prompt(key: &str, rx: std::sync::mpsc::Receiver<()>) {
+    PAUSE_AFTER_PROMPT.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().insert(key.to_string(), rx);
+}
+
+#[cfg(test)]
+pub(super) fn take_pause_after_prompt(key: &str) -> Option<std::sync::mpsc::Receiver<()>> {
+    PAUSE_AFTER_PROMPT.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap().remove(key)
+}
+
 pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Result<()> {
     #[cfg(test)]
     if let Some(res) = run_write_queue_hook(&w.path) {
