@@ -587,14 +587,17 @@ started it hears (`codealong session wait` says so too), rather than having fini
 
 #### Cut off
 
-A Claude Code or Codex session whose turn stopped partway because what ran it ended (its terminal
+A Claude Code, Codex, or Codealong-hosted session whose turn stopped partway because what ran it ended (its terminal
 closed or quit, Codealong or the Mac restarted, it was killed) says so (Cut off), and waits on you until you've
 seen it; a session that had finished its turn when that happened lost nothing, and is just stopped.
 Its panel has Carry on, and Move… where it can move to another account or agent, as a session at its usage
-limit has. Carry on resumes it where its account's sessions last went on from here, else
-in Codealong (or a terminal where In Codealong isn't offered), and tells it to carry on, checking first what its last step did, since a command it
-ran may have been stopped partway. Resume in, in its menu, says Carry on in and does the same
-anywhere it can go on; sending it something resumes it with what you send. A Claude Code session is
+limit has. For a session Codealong runs itself, Carry on continues it in Codealong on the device
+that hosts it (regardless of the account's last resume place); for any other, Carry on resumes it
+where its account's sessions last went on from here, else in Codealong (or a terminal where In
+Codealong isn't offered). Either way it tells the session to carry on, checking first what its last
+step did, since a command it ran may have been stopped partway. Resume in, in its menu, says Carry
+on in and does the same anywhere an unhosted session can go on; sending it something resumes it
+with what you send. A Claude Code session is
 read so in a terminal or a background job (its transcript ends partway through a turn, with no
 process running it); a Codex thread when its turn is open and no Codex process has it loaded, or
 when the Codex app stopped its turn as it quit (the Mac shutting down or restarting, an update),

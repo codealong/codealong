@@ -698,6 +698,23 @@ describe('sendAhead', () => {
     expect(readDraft('s')).toBe('First\n\nSecond\n\nTyped since');
   });
 
+  it('restores queued toDraft replies in order when an earlier toDraft: false send fails', async () => {
+    let fail: (e: Error) => void = () => {};
+    api.sendToSession.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const s = session('s', 'idle');
+    const first = sendAhead(s, 'No-draft prompt', { toDraft: false });
+    const second = sendAhead(s, 'First reply');
+    const third = sendAhead(s, 'Second reply');
+    writeDraft('s', 'Typed since');
+    await vi.waitFor(() => expect(api.sendToSession).toHaveBeenCalledTimes(1));
+    fail(new Error('Account is turned off.'));
+    await expect(first).rejects.toThrow('Account is turned off.');
+    await expect(second).rejects.toThrow('Account is turned off.');
+    await expect(third).rejects.toThrow('Account is turned off.');
+    expect(api.sendToSession).toHaveBeenCalledTimes(1);
+    expect(readDraft('s')).toBe('First reply\n\nSecond reply\n\nTyped since');
+  });
+
   it('sends messages to one session one after another', async () => {
     const order: string[] = [];
     api.sendToSession.mockImplementation(async (_key: string, text: string) => {
