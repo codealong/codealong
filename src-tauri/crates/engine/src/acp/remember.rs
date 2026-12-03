@@ -104,11 +104,17 @@ impl Remembered {
             queue::normalize(&mut queue);
             (priority_next, queue)
         } else {
+            // Merge `priority_next` + `queue` into any pre-existing `returned` entries (such as a
+            // steered later draft persisted in `returned` while earlier drafts stayed in `queue`)
+            // without ever reordering entries that already sit in `priority_next`/`queue` order.
+            let mut min_pos = 0;
             for entry in priority_next.into_iter().chain(queue) {
                 if queue::is_user(&entry) && !returned.iter().any(|r| r.id == entry.id) {
                     let key_e = (entry.at, queue_seq(&entry.id));
-                    let pos = returned.iter().position(|m| (m.at, queue_seq(&m.id)) > key_e).unwrap_or(returned.len());
+                    let offset = returned[min_pos..].iter().position(|m| (m.at, queue_seq(&m.id)) > key_e).unwrap_or(returned.len() - min_pos);
+                    let pos = min_pos + offset;
                     returned.insert(pos, entry.into_wire());
+                    min_pos = pos + 1;
                 }
             }
             (Vec::new(), Vec::new())
