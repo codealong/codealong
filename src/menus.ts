@@ -404,12 +404,6 @@ export interface AccountMoves {
   run: (to: string, opts?: MoveOptions) => void;
 }
 
-/** What Carry on sends a Codealong-hosted session whose turn was cut off partway: the same prompt
- *  `start::CARRY_ON` sends on resume and `reconnect.rs` sends after a restart, so the transcript
- *  recognizes it as a Carry on (`reconnect::glance`). */
-export const CARRY_ON =
-  'Your last turn was cut off partway: what was running you ended (its terminal closed, Codealong or the machine restarted, or it was killed). If the call you were making then says your user rejected it or interrupted you, that was the cut, not them. Check what your last step did, since a command it ran may have been stopped, then carry on where you left off.';
-
 /** What Try again sends a session whose turn an API error ended, as yours (`tryAgain`): it says
  *  why, whether or not the harness hands its agent the error. */
 export const TRY_AGAIN = 'Your last turn ended on an API error. Try again, carrying on where you left off.';
@@ -496,24 +490,20 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
   const resumeTo = here && !s.live && !s.hosted && s.surface === 'cli' ? resumePlaces(s) : [];
   const cutOff = s.cutOff != null && s.status !== 'working';
   const carryHow = carriesOn(s);
-  const carryOnHosted = () =>
-    said(
-      `Carrying on ${s.title}…`,
-      sendAhead(s, CARRY_ON, { toDraft: false }).then((sent) => (sentWorthSaying(sent) ? sent.message : null)),
-    );
   const tryAgain = () => {
     const to = goesOnIn(s);
     if (to) rememberResumed(s.account, to.place);
     const resume = to && { place: to.place, model: null, effort: null };
     return said(`Trying ${s.title} again…`, sendAhead(s, TRY_AGAIN, { resume }).then((sent) => (sentWorthSaying(sent) ? sent.message : null)));
   };
-  const resume = (to: StartAccount['places'][number]) =>
-    busy(`Resuming ${s.title}…`, resumeSession(s.key, { place: to.place, model: null, effort: null }))
+  const resumeAt = (place: StartPlace, remember: boolean) =>
+    busy(`Resuming ${s.title}…`, resumeSession(s.key, { place, model: null, effort: null }))
       .then((sent) => {
-        rememberResumed(s.account, to.place);
+        if (remember) rememberResumed(s.account, place);
         report.info(sent.message);
       })
       .catch((e: unknown) => report.error(errorText(e)));
+  const resume = (to: StartAccount['places'][number]) => resumeAt(to.place, true);
   const placeSwitch = here ? switchPlacesFor(s, accountOf(startAccountsNow(), s)) : null;
   const runInTo = placeSwitch ? placeSwitch.places.filter((p) => p.place !== placeSwitch.current) : [];
   const runIn = (to: StartAccount['places'][number]) =>
@@ -633,7 +623,7 @@ export function sessionActions(lane: Lane, s: Session, can: SessionCan): Session
     carryOn: carryHow
       ? {
           label: 'Carry on',
-          run: () => void (carryHow.kind === 'send' ? carryOnHosted() : resume(carryHow.to)),
+          run: () => void resumeAt(carryHow.place, carryHow.remember),
         }
       : undefined,
     // Sent as the box sends it, shown in the conversation at once; what happened is said only
@@ -767,17 +757,18 @@ export function carryOnIn(places: StartAccount['places'], last: StartPlace | und
   return places.find((p) => p.place === last) ?? places.find((p) => p.place === 'codealong') ?? places.find((p) => p.place === 'terminal') ?? places[0];
 }
 
-type CarryOn = { kind: 'resume'; to: StartAccount['places'][number] } | { kind: 'send' };
+type CarryOn = { place: StartPlace; remember: boolean };
 
-/** How Carry on resumes `s`, for a session whose turn was cut off and that isn't running:
- *  a Codealong-hosted session is sent `CARRY_ON` where it lives (acp.rs picks it back up), and
- *  one of this Mac's others goes on where `goesOnIn` resumes it (start.rs `resume`, told to carry
- *  on when resumed with nothing to say). Undefined for any other. */
+/** Where Carry on resumes `s`, for a session whose turn was cut off and that isn't running:
+ *  a Codealong-hosted session continues in Codealong on the host device without changing where
+ *  the account's unhosted sessions resume; one of this Mac's others goes on where `goesOnIn`
+ *  resumes it. Both call `resumeSession` with no prompt so the host claims the cut and sends
+ *  `start::CARRY_ON` once. Undefined for any other. */
 function carriesOn(s: Session): CarryOn | undefined {
   if (s.cutOff == null || s.status === 'working' || s.live || s.movedTo) return undefined;
-  if (s.hosted) return { kind: 'send' };
+  if (s.hosted) return { place: 'codealong', remember: false };
   const to = goesOnIn(s);
-  return to ? { kind: 'resume', to } : undefined;
+  return to ? { place: to.place, remember: true } : undefined;
 }
 
 /** Where `s`, one of this Mac's that isn't running, goes on when it's resumed on something: one of
@@ -1000,14 +991,11 @@ export function sessionsActions(picked: { lane: Lane; session: Session }[], can:
       `Carrying on ${count(carryOn.length, 'session')}…`,
       oneByOne(
         carryOn.map((c) => c.s),
-        (s, i) => {
-          const how = carryOn[i].how;
-          if (how.kind === 'send') return sendAhead(s, CARRY_ON, { toDraft: false });
-          return resumeSession(s.key, { place: how.to.place, model: null, effort: null }).then((sent) => {
-            rememberResumed(s.account, how.to.place);
+        (s, i) =>
+          resumeSession(s.key, { place: carryOn[i].how.place, model: null, effort: null }).then((sent) => {
+            if (carryOn[i].how.remember) rememberResumed(s.account, carryOn[i].how.place);
             return sent;
-          });
-        },
+          }),
       ),
     ).then((out) => {
       // One its app only opened, with the prompt to paste there (claude/app.rs `InApp`), isn't

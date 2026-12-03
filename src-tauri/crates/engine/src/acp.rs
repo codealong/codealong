@@ -212,6 +212,9 @@ struct Hosted {
     /// process ends leaving its harness's record open (e.g. a Codex rollout), `overlay` clears
     /// only that turn's inferred `cut_off`, preserving any later genuine cut-off.
     not_cut_off: Option<i64>,
+    /// Cut-off timestamp last claimed by `carry_on`, so a concurrent or stale second Carry on
+    /// for the same cut never queues or starts a duplicate recovery turn.
+    claimed_cut: Option<i64>,
 }
 
 /// A turn's claim on its prompt, from when the turn begins (`begin`), or takes the next prompt
@@ -997,6 +1000,21 @@ pub fn has_turn(key: &str) -> bool {
     })
 }
 
+/// Result of claiming and carrying on a cut-off hosted session (`carry_on`).
+#[derive(Debug)]
+pub enum CarriedOn {
+    Sent(crate::send::Sent),
+    /// Another caller already started, loaded, or moved past this cut — nothing was queued.
+    AlreadyGoing,
+}
+
+#[derive(Debug)]
+enum Begin {
+    Start(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), Option<i64>, Claim),
+    Queue,
+    AlreadyGoing,
+}
+
 /// Sends a prompt to a session Codealong runs. Says what happened, and when queued behind a
 /// running turn, the id `Session::queued` lists it under.
 pub fn send(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>) -> Result<crate::send::Sent> {
@@ -1017,15 +1035,23 @@ fn send_held(a: &AccountCfg, key: &str, msg: HeldPrompt, expected_cancel_gen: u6
     send_inner(a, key, &text, fallback, author, Some((msg, expected_cancel_gen)))
 }
 
-/// Checks `handing_over` and live state under `state()` before starting an idle turn or
-/// signaling that the caller should enqueue behind the running turn (`Ok(None)`).
+/// Atomically claims a cut-off turn (`cut_at`) on a hosted session and starts carrying it on,
+/// without ever queueing behind an already-running turn.
+pub fn carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, cut_at: i64) -> Result<CarriedOn> {
+    send_or_carry_on(a, key, text, fallback, None, None, Some(cut_at))
+}
+
+/// Checks `handing_over` and live state under `state()` before starting an idle turn, signaling
+/// that the caller should enqueue behind the running turn (`Begin::Queue`), or declining a
+/// stale/concurrent Carry on (`Begin::AlreadyGoing`).
 fn send_begin_under_lock(
     st: &mut State,
     a: &AccountCfg,
     key: &str,
     handing_over: bool,
     held: &mut Option<(HeldPrompt, u64)>,
-) -> Result<Option<(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), Claim)>> {
+    cut_at: Option<i64>,
+) -> Result<Begin> {
     if handing_over {
         bail!("Codealong is updating its server.");
     }
@@ -1037,49 +1063,73 @@ fn send_begin_under_lock(
     if held.as_ref().is_some_and(|(_, cancel_gen)| h.cancel_gen != *cancel_gen) {
         bail!("Its turn was stopped, so nothing was sent.");
     }
+    if let Some(at) = cut_at {
+        if h.running || h.loading > 0 || (h.loaded && alive) {
+            return Ok(Begin::AlreadyGoing);
+        }
+        if h.cut_off.is_none() && (h.not_cut_off.is_some_and(|p| p >= at) || h.since > at || h.claimed_cut == Some(at)) {
+            return Ok(Begin::AlreadyGoing);
+        }
+    }
     // One not running in its adapter now is picked up again, which nothing does on an
     // account turned off; a running one still takes what's sent.
     if !(h.loaded && alive) {
         a.ensure_on()?;
     }
     if h.running {
-        return Ok(None);
+        return Ok(Begin::Queue);
     }
     let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
+    let was_claimed = h.claimed_cut;
     let turn = begin(h);
     if let Some((msg, _)) = held.take() {
         let deferred_returned = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
         h.starting_prompt = Some(queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false, deferred_returned });
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
+    if let Some(at) = cut_at {
+        h.claimed_cut = Some(at);
+    }
     let already_loaded = h.loaded && alive;
     if !already_loaded {
         h.loading += 1;
     }
-    Ok(Some((h.id.clone(), h.cwd.clone(), already_loaded, was, turn)))
+    Ok(Begin::Start(h.id.clone(), h.cwd.clone(), already_loaded, was, was_claimed, turn))
 }
 
-fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>) -> Result<crate::send::Sent> {
+fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, held: Option<(HeldPrompt, u64)>) -> Result<crate::send::Sent> {
+    match send_or_carry_on(a, key, text, fallback, author, held, None)? {
+        CarriedOn::Sent(s) => Ok(s),
+        CarriedOn::AlreadyGoing => unreachable!("normal sends queue instead of returning AlreadyGoing"),
+    }
+}
+
+fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>, cut_at: Option<i64>) -> Result<CarriedOn> {
     in_app()?;
     retire_if_stale(&a.name);
     // Whether a turn is running or this one begins is decided under one lock, before the session
-    // is picked up in the process: two sends at once start one turn, the other queued behind it.
+    // is picked up in the process: two sends at once start one turn, the other queued behind it
+    // (or declined for `carry_on`, which never queues a duplicate recovery prompt).
     // Queued sends persist to `hosted.json` under `TURN_SYNC` before committing into `h.queue`,
     // so turn completion cannot pop an unpersisted prompt and write failures leave live state intact.
-    let (id, cwd, loaded, was, turn) = loop {
+    let (id, cwd, loaded, was, was_claimed, turn) = loop {
         let sync = lock_turn_sync();
         let begun = {
             let mut guard = state();
-            send_begin_under_lock(&mut guard, a, key, HANDING_OVER.load(Ordering::SeqCst), &mut held)?
+            send_begin_under_lock(&mut guard, a, key, HANDING_OVER.load(Ordering::SeqCst), &mut held, cut_at)?
         };
-        if let Some(b) = begun {
-            note_queue_locked(&sync, key);
-            break b;
+        match begun {
+            Begin::Start(id, cwd, loaded, was, was_claimed, turn) => {
+                note_queue_locked(&sync, key);
+                break (id, cwd, loaded, was, was_claimed, turn);
+            }
+            Begin::AlreadyGoing => return Ok(CarriedOn::AlreadyGoing),
+            Begin::Queue => {}
         }
         if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| m))? {
             drop(sync);
             notify(Change::Board);
-            return Ok(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) });
+            return Ok(CarriedOn::Sent(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) }));
         }
     };
     notify(Change::Board);
@@ -1087,6 +1137,9 @@ fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, au
     let ag = match if loaded { agent(a) } else { resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))) } {
         Ok(ag) => ag,
         Err(e) => {
+            if cut_at.is_some() {
+                set(key, |h| h.claimed_cut = was_claimed);
+            }
             abandon(key, &turn, was, &e);
             return Err(e);
         }
@@ -1101,7 +1154,7 @@ fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, au
     }
     drop(_loading);
     run_turn_as(ag.into_arc(), key.to_string(), text.to_string(), author, turn);
-    Ok(crate::send::sent("Sent.".into()))
+    Ok(CarriedOn::Sent(crate::send::sent("Sent.".into())))
 }
 
 /// Folder to resume a hosted session in: its own while on disk, else its lane's (`fallback`).
@@ -5549,7 +5602,7 @@ done
         {
             let mut st = State::default();
             st.sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, ..Default::default() });
-            let err = send_begin_under_lock(&mut st, &a, &key, true, &mut None).unwrap_err().to_string();
+            let err = send_begin_under_lock(&mut st, &a, &key, true, &mut None, None).unwrap_err().to_string();
             assert!(err.contains("updating its server"), "{err}");
             assert!(!st.sessions[&key].running);
             assert!(st.sessions[&key].turn.is_none());
@@ -5618,5 +5671,114 @@ done
         assert_eq!((failed.status, failed.excerpt.as_deref()), (Status::Error, Some("Quota exceeded")));
 
         state().sessions.remove(&key);
+    }
+
+    /// Manual Carry on (`start::resume` for `Place::Codealong`) and automatic restart recovery
+    /// (`reconnect::send_now` -> `send::tell_cut_off`) claim the same cut atomically via
+    /// `carry_on`: whichever loses while the turn is running (or arrives later with a stale board)
+    /// leaves `h.queue` empty instead of queueing a duplicate `CARRY_ON`, and a failed pickup
+    /// restores the cut so a retry can still claim it.
+    #[test]
+    fn carry_on_claims_a_cut_once_across_manual_and_automatic_recovery() {
+        init(|_| {});
+        let dir = store::test_dir("acp-carry-on-claim");
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let work_s = work.to_string_lossy().into_owned();
+        let account = "test-carry-on-claim";
+        let key = key_of(Harness::Antigravity, account, "s-cut");
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+        let cfg = crate::config::Config { accounts: vec![a.clone()], ..Default::default() };
+        let cut_at = 5_000;
+        let stale_board = || {
+            let mut s = crate::fixtures::session(&key);
+            s.harness = Harness::Antigravity;
+            s.account = account.into();
+            s.hosted = true;
+            s.live = false;
+            s.status = Status::Error;
+            s.cut_off = Some(cut_at);
+            s.cwd = work_s.clone();
+            crate::model::Board { lanes: vec![crate::fixtures::lane(&work_s, vec![s])], ..Default::default() }
+        };
+
+        // 1. A failed pickup restores `cut_off` and `claimed_cut`, so a retry still claims the cut.
+        state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s-cut".into(), cwd: work_s.clone(), since: 500, cut_off: Some(cut_at), ..Default::default() });
+        stand_in(account, r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#, &dir);
+        assert!(carry_on(&a, &key, crate::start::CARRY_ON, Some(&work), cut_at).is_err());
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert_eq!((h.running, h.cut_off, h.claimed_cut), (false, Some(cut_at), None));
+        }
+
+        // 2. Automatic recovery claims the cut while the prompt stays in flight; a manual
+        //    `start::resume` against the stale board snapshot is refused and leaves `h.queue` empty.
+        let gate = dir.join("release");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; *'"method":"session/prompt"'*) while [ ! -f "{}" ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            gate.display()
+        );
+        let ag = stand_in(account, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+
+        let auto = carry_on(&a, &key, &crate::send::by_codealong(crate::start::CARRY_ON), Some(&work), cut_at).unwrap();
+        assert!(matches!(auto, CarriedOn::Sent(_)));
+        wait_until("first carry-on prompt reached adapter", 10, || heard(&dir).iter().any(|m| m.contains("\"method\":\"session/prompt\"")));
+
+        let err = crate::start::resume(
+            &stale_board(),
+            &cfg,
+            &key,
+            &crate::start::ResumeIn { place: crate::start::Place::Codealong, model: None, effort: None },
+            "",
+            &crate::send::Sender::You,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("running already"), "{err}");
+        assert!(state().sessions[&key].queue.is_empty(), "stale manual Carry on must not queue behind running recovery");
+
+        // Let the first recovery turn finish, then unload the session: a stale Carry on for the
+        // same `cut_at` is STILL declined and never starts a second turn.
+        std::fs::write(&gate, "go").unwrap();
+        wait_until("first carry-on turn finished", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
+        state().sessions.get_mut(&key).unwrap().loaded = false;
+        let late = carry_on(&a, &key, crate::start::CARRY_ON, Some(&work), cut_at).unwrap();
+        assert!(matches!(late, CarriedOn::AlreadyGoing));
+        let prompts: Vec<_> = heard(&dir).into_iter().filter(|m| m.contains("\"method\":\"session/prompt\"")).collect();
+        assert_eq!(prompts.len(), 1, "only the first recovery prompt should reach the adapter: {prompts:?}");
+
+        // 3. Reverse race: a new cut where manual `start::resume` wins first; automatic recovery's
+        //    `carry_on` sees it's already going and leaves `h.queue` empty.
+        let _ = std::fs::remove_file(&gate);
+        let cut_at_2 = cut_at + 10_000;
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.loaded = false;
+            h.cut_off = Some(cut_at_2);
+        }
+        let mut board2 = stale_board();
+        board2.lanes[0].sessions[0].cut_off = Some(cut_at_2);
+        let manual = crate::start::resume(
+            &board2,
+            &cfg,
+            &key,
+            &crate::start::ResumeIn { place: crate::start::Place::Codealong, model: None, effort: None },
+            "",
+            &crate::send::Sender::You,
+        )
+        .unwrap();
+        assert!(manual.sent.message.contains("Carrying on"), "{}", manual.sent.message);
+        let auto2 = carry_on(&a, &key, &crate::send::by_codealong(crate::start::CARRY_ON), Some(&work), cut_at_2).unwrap();
+        assert!(matches!(auto2, CarriedOn::AlreadyGoing));
+        assert!(state().sessions[&key].queue.is_empty(), "automatic Carry on must not queue behind manual Carry on");
+
+        std::fs::write(&gate, "go").unwrap();
+        wait_until("second carry-on turn finished", 10, || state().sessions.get(&key).is_some_and(|h| !h.running));
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

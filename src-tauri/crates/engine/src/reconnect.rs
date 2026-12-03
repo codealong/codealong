@@ -364,7 +364,10 @@ pub fn send_now(engine: &Handle, continuer: &Mutex<Continuer>, due: Due) {
             if job.address.is_some_and(|a| !*reached.entry(a).or_insert_with(|| reachable(a))) {
                 return Ok(Went::Offline);
             }
-            crate::send::tell(engine, &job.session, job.why.message()).map(|_| Went::Sent).map_err(|e| format!("{e:#}"))
+            match job.why {
+                Why::CutOff => crate::send::tell_cut_off(engine, &job.session, job.at).map(|_| Went::Sent).map_err(|e| format!("{e:#}")),
+                _ => crate::send::tell(engine, &job.session, job.why.message()).map(|_| Went::Sent).map_err(|e| format!("{e:#}")),
+            }
         }))
         .unwrap_or_else(|_| Err("telling it stopped partway".to_string()));
         let again = continuer.lock().unwrap_or_else(|e| e.into_inner()).told(&job, *went.as_ref().unwrap_or(&Went::Failed), crate::util::now_ms());

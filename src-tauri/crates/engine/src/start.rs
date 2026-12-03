@@ -1387,6 +1387,11 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
     if let Some((_, s)) = board.session(key).filter(|(_, s)| !s.live) {
         crate::send::ensure_may_resume(sender, &s.title)?;
     }
+    if how.place == Place::Codealong && prompt.trim().is_empty() {
+        if let Some(resumed) = crate::send::carry_on_hosted(board, cfg, key)? {
+            return Ok(resumed);
+        }
+    }
     let (s, account, _, cwd) = to_fork(board, cfg, key)?;
     let title = format!("“{}”", s.title);
     if s.live {

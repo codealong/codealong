@@ -150,6 +150,52 @@ pub fn tell(engine: &crate::engine::Handle, key: &str, text: &str) -> Result<Sen
     send_here(engine, key, text, Sender::Codealong, false)
 }
 
+/// Tells a cut-off session to carry on after a restart (`reconnect.rs` `Why::CutOff`). For a
+/// hosted session, claims the cut atomically (`acp::carry_on`) so a concurrent manual Carry on
+/// or user reply never queues a second prompt behind the running turn; returns `Ok(false)` when
+/// another caller already claimed or moved past `cut_at`.
+pub fn tell_cut_off(engine: &crate::engine::Handle, key: &str, cut_at: i64) -> Result<bool> {
+    let cfg = crate::config::current()?;
+    let board = engine.board();
+    ensure_not_moved(&crate::origins::current(), &board, key)?;
+    if let Some((lane, session)) = board.session(key).filter(|(_, s)| s.hosted) {
+        ensure_not_flagged(&cfg, session, &Sender::Codealong)?;
+        let account = crate::harness::account_of(&cfg, session)
+            .ok_or_else(|| anyhow!("There's no account named {} in config.toml.", session.account))?;
+        let text = by_codealong(crate::start::CARRY_ON);
+        return match crate::acp::carry_on(&account, key, &text, Some(Path::new(&lane.path)), cut_at)? {
+            crate::acp::CarriedOn::Sent(_) => Ok(true),
+            crate::acp::CarriedOn::AlreadyGoing => Ok(false),
+        };
+    }
+    send_here(engine, key, crate::start::CARRY_ON, Sender::Codealong, false).map(|_| true)
+}
+
+/// Carries on a cut-off Codealong-hosted session (`start::resume` for `Place::Codealong` with
+/// an empty prompt), claiming its cut atomically on the ACP host (`acp::carry_on`). Returns
+/// `Ok(None)` when `key` isn't a hosted session on `board`.
+pub fn carry_on_hosted(board: &Board, cfg: &Config, key: &str) -> Result<Option<crate::start::Resumed>> {
+    let Some((lane, s)) = board.session(key).filter(|(_, s)| s.hosted) else {
+        return Ok(None);
+    };
+    let title = quoted(&s.title);
+    if s.live || s.status == Status::Working {
+        bail!("{title} is running already; send it a message instead.");
+    }
+    let Some(cut_at) = s.cut_off else {
+        bail!("{title} isn't cut off any more.");
+    };
+    let account = crate::harness::account_of(cfg, s)
+        .ok_or_else(|| anyhow!("There's no account named {} in config.toml.", s.account))?;
+    match crate::acp::carry_on(&account, key, crate::start::CARRY_ON, Some(Path::new(&lane.path)), cut_at)? {
+        crate::acp::CarriedOn::Sent(_) => Ok(Some(crate::start::Resumed {
+            key: Some(key.to_string()),
+            sent: sent(format!("Carrying on {title} in Codealong.")),
+        })),
+        crate::acp::CarriedOn::AlreadyGoing => bail!("{title} is running already; send it a message instead."),
+    }
+}
+
 /// The line past Codealong's own (`by_codealong`) that what it tells a session by itself starts
 /// with where it resumed the session to tell it (`tell_waking`).
 pub const RESUMED_TO_TELL: &str = "You had stopped, and Codealong resumed you to tell you this.";

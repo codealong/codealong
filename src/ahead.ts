@@ -502,7 +502,7 @@ export function answerAhead(s: Session, id: string, answer: 'allow' | 'deny' | '
 }
 
 /** Messages in this window not yet gone, by session, in the order they were sent. */
-const queued = new Map<string, { id: string; text: string; failed: unknown }[]>();
+const queued = new Map<string, { id: string; text: string; toDraft: boolean; failed: unknown }[]>();
 /** Each session's last message on its way: the next one waits for it. */
 const tails = new Map<string, Promise<unknown>>();
 
@@ -527,7 +527,7 @@ export function sendAhead(s: Session, text: string, { toDraft = true, now = fals
   const key = s.key;
   const a = made({ kind: 'send', key, text, working: s.status === 'working' || stuckMidTurn(s), starts });
   put(a, true);
-  const mine = { id: a.id, text, failed: undefined as unknown };
+  const mine = { id: a.id, text, toDraft, failed: undefined as unknown };
   queued.set(key, [...(queued.get(key) ?? []), mine]);
   const leave = () => {
     const left = (queued.get(key) ?? []).filter((q) => q !== mine);
@@ -562,8 +562,8 @@ export function sendAhead(s: Session, text: string, { toDraft = true, now = fals
         const list = queued.get(key) ?? [];
         const later = list.slice(list.indexOf(mine) + 1);
         for (const q of later) q.failed = e;
-        const texts = [mine, ...later].map((q) => q.text);
-        if (toDraft) restoreDraft(key, [...texts, readDraft(key)].filter((t) => t.trim()).join('\n\n'));
+        const texts = [mine, ...later].filter((q) => q.toDraft).map((q) => q.text);
+        if (texts.length > 0) restoreDraft(key, [...texts, readDraft(key)].filter((t) => t.trim()).join('\n\n'));
         for (const q of [mine, ...later]) drop(q.id, true);
       }
       leave();
