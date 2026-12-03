@@ -910,8 +910,7 @@ fn run(inner: Arc<Inner>, wire: Wire, expect: PublicKey, secret: Option<String>,
     let mut reader = BufReader::with_capacity(64 * 1024, reader);
     set_timeout(Some(HANDSHAKE_TIMEOUT));
     let my_nonce = proto::nonce();
-    // A device that only watches runs no schedules, so it isn't sent the ones your machines share.
-    let knows = proto::KNOWS.into_iter().filter(|k| *k != proto::SCHEDULES).map(String::from).collect();
+    let knows = watcher_knows();
     let _ = tx.send(Msg::Hello { v: VERSION, key: inner.hex.clone(), name: inner.name.clone(), app: inner.app.clone(), nonce: my_nonce.clone(), kind: Some(inner.kind.clone()), knows });
     let shook = (|| -> std::result::Result<(String, String, Vec<String>), String> {
         let Ok(Some(Msg::Hello { v, key, name, app, nonce, knows, .. })) = proto::read_msg(&mut reader) else { return Err("The other device didn't say hello.".into()) };
@@ -1128,6 +1127,14 @@ fn write_json<T: Serialize>(path: &Path, v: &T) {
     }
 }
 
+/// Capabilities a watching client (`Client`, iOS/iPadOS) advertises in `Msg::Hello`.
+/// A device that only watches runs no schedules and does not yet query archives on demand, so it
+/// opts out of `proto::SCHEDULES` and `proto::ARCHIVED` and continues receiving archived rows
+/// inline on `FeedMsg::lanes`.
+fn watcher_knows() -> Vec<String> {
+    proto::KNOWS.into_iter().filter(|k| *k != proto::SCHEDULES && *k != proto::ARCHIVED).map(String::from).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1185,5 +1192,13 @@ mod tests {
         sides.forget("7-1");
         sides.take(api::Side { closed: true, running: false, ..side(&["Because it is."]) });
         assert!(sides.closing.is_empty());
+    }
+
+    #[test]
+    fn watching_client_opts_out_of_schedules_and_on_demand_archived() {
+        let knows = watcher_knows();
+        assert!(!knows.iter().any(|k| k == proto::SCHEDULES));
+        assert!(!knows.iter().any(|k| k == proto::ARCHIVED));
+        assert!(knows.iter().any(|k| k == proto::PRS));
     }
 }

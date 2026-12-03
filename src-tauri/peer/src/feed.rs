@@ -94,6 +94,10 @@ pub struct FeedMsg {
     /// `proto::ARCHIVED`. Never set for older peers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived_on_demand: bool,
+    /// Monotonic revision of the sender's archived index (`Board::archived_rev`), sent to peers
+    /// advertising `proto::ARCHIVED` so metadata edits (rename/relabel) invalidate loaded lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_rev: Option<u64>,
 }
 
 /// How this build reads a feed's lanes. A lane or a session that gains a field another device shows
@@ -112,8 +116,8 @@ pub struct FeedMsg {
 /// 30: `SessionInsight::waits_by_jev`; 31: `Session::peers`; 32: `Session::backdrop`, since taken out; 33:
 /// `Session::snoozed_for_room`; 34: `Session::moved_to`; 35: `Session::snoozed_wake` and
 /// `SessionInsight::snooze_for`; 36: `FeedMsg::archived_counts` and `FeedMsg::archived_on_demand`;
-/// 37: `Session::returned_queued`.
-pub const READS: u32 = 37;
+/// 37: `Session::returned_queued`; 38: `FeedMsg::archived_rev`.
+pub const READS: u32 = 38;
 
 /// What this device knows of a linked device's board, kept up to date by its feeds, and kept on disk
 /// so a device that's asleep still shows as it was when last seen.
@@ -141,6 +145,9 @@ pub struct Replica {
     /// `api::ARCHIVED_SESSIONS`.
     #[serde(default)]
     pub archived_on_demand: bool,
+    /// Last `archived_rev` reported by the sender (`proto::ARCHIVED`).
+    #[serde(default)]
+    pub archived_rev: u64,
     /// How the build that read its last whole feed reads them (`READS`); 0 from builds before the
     /// stamp.
     #[serde(default)]
@@ -170,6 +177,7 @@ impl Replica {
         if !knows.iter().any(|k| k == crate::proto::ARCHIVED) {
             self.archived_counts.clear();
             self.archived_on_demand = false;
+            self.archived_rev = 0;
         }
     }
 
@@ -211,6 +219,9 @@ impl Replica {
         }
         if let Some(counts) = msg.archived_counts {
             self.archived_counts = counts;
+        }
+        if let Some(rev) = msg.archived_rev {
+            self.archived_rev = rev;
         }
         if !msg.gone.is_empty() {
             let gone: HashSet<&String> = msg.gone.iter().collect();

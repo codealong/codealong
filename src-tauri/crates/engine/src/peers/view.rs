@@ -120,6 +120,15 @@ pub struct DeviceView {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
     pub archived_on_demand: bool,
+    /// Monotonic revision of this device's archived index (`proto::ARCHIVED`), bumped on archive
+    /// metadata edits (rename/relabel) even when counts stay unchanged.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    #[cfg_attr(feature = "ts-bindings", ts(as = "Option<_>", optional))]
+    pub archived_rev: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 /// A project as another device names it, with its repos as config.toml names them
@@ -276,6 +285,7 @@ impl Inner {
                 projects: cached.map(|c| projects_there(&c.replica.lanes)).unwrap_or_default(),
                 archived_counts: cached.map(|c| peerfeed::archived_counts_for_windows(&c.replica, |lane| project_here(lane, &st.projects, &st.repos_here))).unwrap_or_default(),
                 archived_on_demand: cached.is_some_and(|c| c.replica.archived_on_demand),
+                archived_rev: cached.map(|c| c.replica.archived_rev).unwrap_or(0),
             }
         };
         let devices = st.linked.iter().filter(|l| !l.watches()).map(view_of).collect();
