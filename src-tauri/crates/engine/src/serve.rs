@@ -584,28 +584,40 @@ fn hand_over_waits(waited: Duration, exec: Exec) -> bool {
 /// as surely as giving up on it did. So a start that finds no server answering and a list of what
 /// one hands over in `support`, written within `EXEC_WAIT`, waits as the app that asked would
 /// have (`exec_waits`, from the list's writing), and the server once it answers, through
-/// `answer`. With the run lock held the server is in its exec; with it free, either the exec just
-/// ended and the new build is starting, or it failed and left its list, so the wait is only what
-/// a new build has to answer.
-fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<Status>) -> Option<Status> {
+/// `answer`, `since` saying how long it has waited. With the run lock held the server is in its
+/// exec; with it free, either the exec just ended and the new build is starting, or it failed
+/// and left its list, so the wait is only what a new build has to answer. The lock is looked at
+/// again every `LOCK_LOOKS` while the list stays, as a server whose exec fails, or that's killed
+/// in it, lets go of the lock as it goes and leaves its list. A look takes the lock for a moment
+/// when it's free, and only just after the list was seen there: until the new build takes the
+/// list (`take_handover`, before anything else it does), it hasn't tried for the lock.
+fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<Status>, mut since: impl FnMut() -> Duration) -> Option<Status> {
     let list = support.join("handover").join(HANDOVER_LIST);
     let written = std::fs::metadata(&list).and_then(|m| m.modified()).ok()?;
     let age = std::time::SystemTime::now().duration_since(written).unwrap_or_default();
     let mut exec = exec_found(age, run_lock(support).is_err())?;
     eprintln!("Codealong's server is becoming a new build, its list of what it hands over written {} s ago: waiting for it rather than starting another.", age.as_secs());
-    let began = Instant::now();
+    let mut looked = age;
     loop {
         if let Some(s) = answer() {
             return Some(s);
         }
-        let waited = age + began.elapsed();
-        exec = exec.look(waited, in_exec(&list, written));
+        let waited = age + since();
+        let mut there = in_exec(&list, written);
+        if there && exec == Exec::In && waited.saturating_sub(looked) >= LOCK_LOOKS {
+            looked = waited;
+            there = run_lock(support).is_err();
+        }
+        exec = exec.look(waited, there);
         if !exec_waits(waited, exec) {
             return None;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// How often a start waiting out another's exec (`wait_out_exec`) looks at the run lock again.
+const LOCK_LOOKS: Duration = Duration::from_secs(2);
 
 /// What a start finding no server answering takes a list of what one hands over, written `age`
 /// ago, with the run lock `held` or not, to say of its exec: None when it's past waiting for.
@@ -729,7 +741,11 @@ pub fn ensure_held(own: bool, since: Option<i64>) -> Result<(Status, store::Lock
 }
 
 fn ensure_under(own: bool, since: Option<i64>) -> Result<Status, String> {
-    match running().or_else(|| wait_out_exec(&config::support_dir(), || running_within(Duration::from_secs(2)))) {
+    let waiting_out_exec = || {
+        let began = Instant::now();
+        wait_out_exec(&config::support_dir(), || running_within(Duration::from_secs(2)), move || began.elapsed())
+    };
+    match running().or_else(waiting_out_exec) {
         Some(s) if !is_server(&s) || !own || ours(&s) => return Ok(s),
         Some(s) if since.is_some_and(|me| s.views.iter().any(|v| v.since > me)) => return Err(GIVE_WAY.into()),
         Some(s) => {
@@ -1166,13 +1182,37 @@ mod tests {
             asked.set(asked.get() + 1);
             (asked.get() == 3).then(|| Status { pid: 7, ..Default::default() })
         };
-        assert!(wait_out_exec(&support, answer).is_none(), "no list");
+        assert!(wait_out_exec(&support, answer, || Duration::ZERO).is_none(), "no list");
         assert_eq!(asked.get(), 0);
         std::fs::create_dir_all(support.join("handover")).unwrap();
         std::fs::write(support.join("handover").join(HANDOVER_LIST), b"{}").unwrap();
-        assert_eq!(wait_out_exec(&support, answer).map(|s| s.pid), Some(7));
+        assert_eq!(wait_out_exec(&support, answer, || Duration::ZERO).map(|s| s.pid), Some(7));
         assert_eq!(asked.get(), 3, "asked until it answered");
         drop(held);
+    }
+
+    /// A server whose exec fails, or that's killed in it, while a later start waits for it lets
+    /// go of the run lock and leaves its list: the start waits only what a new build would have
+    /// to answer, then starts one, as with no hand-over, rather than for all of `EXEC_WAIT` with
+    /// every other start waiting behind it.
+    #[test]
+    fn a_later_start_stops_waiting_once_the_server_in_its_exec_is_gone() {
+        let support = crate::fixtures::scratch("exec-gone");
+        let held = std::cell::RefCell::new(Some(run_lock(&support).unwrap()));
+        std::fs::create_dir_all(support.join("handover")).unwrap();
+        std::fs::write(support.join("handover").join(HANDOVER_LIST), b"{}").unwrap();
+        let looks = std::cell::Cell::new(0u32);
+        // The server goes at the first look; a made-up clock moves five seconds a look.
+        let answer = || {
+            held.borrow_mut().take();
+            looks.set(looks.get() + 1);
+            None
+        };
+        let since = || Duration::from_secs(5) * looks.get();
+        assert!(wait_out_exec(&support, answer, since).is_none());
+        let waited = since();
+        assert!(waited >= START_WAIT && waited <= START_WAIT + LOCK_LOOKS + Duration::from_secs(10), "gave up {waited:?} in, past what a new build has to answer and well before EXEC_WAIT");
+        assert!(support.join("handover").join(HANDOVER_LIST).exists(), "the list left as it was");
     }
 
     /// The list of what a server hands over says it's in its exec only while it's there and was
