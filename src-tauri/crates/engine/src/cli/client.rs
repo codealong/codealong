@@ -80,6 +80,8 @@ pub(super) struct Client {
     pub(super) verbose: bool,
     pub(super) cfg: Option<std::sync::Arc<Config>>,
     pub(super) board: Option<Board>,
+    /// Live zero-turn occupancy counts per lane read alongside a fallback `light_snapshot`.
+    pub(super) unlisted_running: std::collections::BTreeMap<String, usize>,
     /// The board is the app's, not a light one read from the files.
     pub(super) from_app: bool,
     /// The server was still reading when this command found it, or this command started it: the
@@ -130,6 +132,7 @@ impl Client {
             verbose,
             cfg: None,
             board: None,
+            unlisted_running: Default::default(),
             from_app: false,
             started,
             said: false,
@@ -182,6 +185,7 @@ impl Client {
             verbose: false,
             cfg: Some(cfg_arc),
             board: None,
+            unlisted_running: Default::default(),
             from_app: false,
             started: false,
             said: false,
@@ -257,20 +261,27 @@ impl Client {
         if self.board.is_none() {
             // An app that answered before and doesn't now is restarting: the board is a light one
             // until it's back.
-            let (board, from_app) = match self.app.is_some() {
+            let (board, from_app, unlisted_running) = match self.app.is_some() {
                 true => match self.ask_server(&Request::Board) {
                     Some(Ok(v)) => {
                         let mut board: Board = serde_json::from_value(v).context("reading the app's board")?;
                         // Not sent, but made of what is: how a PR's settings go for its repo.
                         board.repo_settings = crate::teamfile::RepoSettings::sent(&board.repos, &board.team_files);
-                        (board, true)
+                        (board, true, Default::default())
                     }
                     Some(Err(e)) => bail!("{e}"),
-                    None => (engine::light_snapshot(), false),
+                    None => {
+                        let (board, unlisted) = engine::light_snapshot_with_occupancy();
+                        (board, false, unlisted)
+                    }
                 },
-                false => (engine::light_snapshot(), false),
+                false => {
+                    let (board, unlisted) = engine::light_snapshot_with_occupancy();
+                    (board, false, unlisted)
+                }
             };
             self.board = Some(board);
+            self.unlisted_running = unlisted_running;
             self.from_app = from_app;
             self.veiled = None;
             self.active_archived = None;
@@ -657,7 +668,8 @@ impl Client {
                 None => bail!("The app stopped answering."),
             }
         }
-        let engine = engine::Handle::over(self.board()?.clone());
+        let board = self.board()?.clone();
+        let engine = engine::Handle::over_with_occupancy(board, self.unlisted_running.clone());
         actions::local(&engine, &actions::From::Command(from), name, key, params).map_err(|e| anyhow!(e))
     }
 
@@ -723,7 +735,7 @@ mod tests {
         let member = Session { account: "claude-work".into(), excerpt: Some("SELECT * FROM customers".into()), ..crate::fixtures::session("claude:claude-work:k1") };
         let outside = Session { excerpt: Some("Fixing the parser".into()), ..crate::fixtures::session("claude:claude:k2") };
         let board = Board { lanes: vec![lane("/work/atlas", vec![member, outside])], ..Board::default() };
-        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
+        let client = |me: Option<&str>| Client { app: None, verbose: false, cfg: Some(std::sync::Arc::new(boundary_cfg())), board: Some(board.clone()), unlisted_running: Default::default(), from_app: false, started: false, said: false, me: Some((me.map(String::from), me.map(|_| "process"))), active_archived: None, elsewhere: None, veiled: None, mock_ask: None };
         let mut c = client(Some("claude:claude:k2"));
         let b = c.board().unwrap();
         let excerpts: Vec<Option<&str>> = b.lanes[0].sessions.iter().map(|s| s.excerpt.as_deref()).collect();
@@ -847,5 +859,60 @@ mod tests {
         assert!(hits.contains_key("claude:test:s0999"), "CLI search over server must retain matches up to 1,000");
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    /// When no server answers (`app: None`), `Client::act` passes the `unlisted_running` counts
+    /// captured alongside `light_snapshot` into `Handle::over_with_occupancy` so `WORKTREE_REMOVE`
+    /// refuses to delete a clean, unlocked worktree with a live zero-turn terminal.
+    #[test]
+    fn no_server_client_worktree_remove_preserves_unlisted_running() {
+        let dir = std::env::temp_dir().join(format!("codealong-cli-unlisted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dunce::canonicalize(&dir).unwrap();
+
+        let main = dir.join("clover");
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |args: &[&str]| crate::procs::run("git", &[&["-C", main.to_str().unwrap()], args].concat(), None, std::time::Duration::from_secs(20)).unwrap();
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "clover@example.test"]);
+        git(&["config", "user.name", "Clover Test"]);
+        std::fs::write(main.join("README.md"), "hello\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&["commit", "-m", "initial"]);
+
+        let wt = dir.join("clover-scratch");
+        git(&["worktree", "add", "-b", "worktree-clover-scratch", wt.to_str().unwrap()]);
+        let wt = dunce::canonicalize(&wt).unwrap();
+        let wt_str = wt.to_string_lossy().into_owned();
+
+        let mut wt_lane = lane(&wt_str, vec![]);
+        wt_lane.origin = crate::model::Origin::ClaudeApp;
+        wt_lane.branch = Some("worktree-clover-scratch".into());
+        let board = Board { lanes: vec![wt_lane], ..Board::default() };
+
+        let mut c = Client {
+            app: None,
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: Some(board),
+            unlisted_running: std::collections::BTreeMap::from([(wt_str.clone(), 1)]),
+            from_app: false,
+            started: false,
+            said: false,
+            me: Some((None, None)),
+            active_archived: None,
+            elsewhere: None,
+            veiled: None,
+            mock_ask: None,
+        };
+
+        let v = c.act(api::WORKTREE_REMOVE, &wt_str, api::params::Remove { dry_run: false, ..Default::default() }, None).unwrap();
+        let removal: api::Removal = serde_json::from_value(v).unwrap();
+        assert!(!removal.removed, "must refuse removing occupied worktree: {removal:?}");
+        assert!(removal.message.contains("running"), "expected running reason, got {:?}", removal.message);
+        assert!(wt.exists(), "worktree must remain on disk");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
