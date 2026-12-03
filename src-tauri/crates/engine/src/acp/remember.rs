@@ -312,29 +312,32 @@ pub(super) struct QueueWrite {
     pub(super) returned: Vec<QueuedMessage>,
 }
 
-/// Builds a `QueueWrite` from `h`, optionally substituting tentative `next_queue` / `next_returned`
-/// slices (and optionally omitting `h.steering` when a tentative commit atomically clears it) so
-/// callers can persist to `hosted.json` before exposing a mutation in `state()`.
+/// Builds a `QueueWrite` from `h`, optionally substituting tentative `next_queue` /
+/// `next_priority` / `next_returned` slices (and optionally omitting `h.steering` when a tentative
+/// commit atomically clears it) so callers can persist to `hosted.json` before exposing a mutation
+/// in `state()`.
 pub(super) fn queue_write_for_opts(
     key: &str,
     h: &Hosted,
     next_queue: Option<&[HeldPrompt]>,
+    next_priority: Option<&[HeldPrompt]>,
     next_returned: Option<&[QueuedMessage]>,
     omit_steering: bool,
 ) -> Option<QueueWrite> {
-    queue_write_inner(key, h, next_queue, next_returned, omit_steering, None)
+    queue_write_inner(key, h, next_queue, next_priority, next_returned, omit_steering, None)
 }
 
 /// Like `queue_write_for`, prepending a tentative unwritten `extra_starting` prompt ahead of
 /// `h.queue` so `seed_starting_prompt` can persist it to `hosted.json` before mutating `state()`.
 pub(super) fn queue_write_with_starting(key: &str, h: &Hosted, extra_starting: Option<&HeldPrompt>) -> Option<QueueWrite> {
-    queue_write_inner(key, h, None, None, false, extra_starting)
+    queue_write_inner(key, h, None, None, None, false, extra_starting)
 }
 
 fn queue_write_inner(
     key: &str,
     h: &Hosted,
     next_queue: Option<&[HeldPrompt]>,
+    next_priority: Option<&[HeldPrompt]>,
     next_returned: Option<&[QueuedMessage]>,
     omit_steering: bool,
     extra_starting: Option<&HeldPrompt>,
@@ -344,11 +347,12 @@ fn queue_write_inner(
     }
     let path = hosted_file_of(h)?;
     let base_queue = next_queue.unwrap_or(&h.queue);
+    let base_priority = next_priority.unwrap_or(&h.priority_next);
     let steering = (!omit_steering).then_some(h.steering.as_ref()).flatten();
     let unwritten_steer = steering.filter(|s| !s.written).map(|s| &s.msg);
     let mut queue = Vec::with_capacity(
         base_queue.len()
-            + h.priority_next.len()
+            + base_priority.len()
             + usize::from(unwritten_steer.is_some())
             + usize::from(extra_starting.is_some() || h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight)),
     );
@@ -366,7 +370,7 @@ fn queue_write_inner(
     }
     // Keep `priority_next` in the backward-readable disk `queue` ahead of `base_queue` and record
     // its IDs separately in `priority_next_ids` so cold rollback to older builds never drops it.
-    for p in &h.priority_next {
+    for p in base_priority {
         if !queue.iter().any(|m| m.id == p.id) {
             queue.push(p.clone());
         }
@@ -376,7 +380,7 @@ fn queue_write_inner(
             queue.push(m.clone());
         }
     }
-    let priority_next_ids: Vec<String> = h.priority_next.iter().map(|m| m.id.clone()).collect();
+    let priority_next_ids: Vec<String> = base_priority.iter().map(|m| m.id.clone()).collect();
     let mut returned = next_returned.map_or_else(|| h.returned.clone(), <[QueuedMessage]>::to_vec);
     // Persist an uncertain `in_flight` user prompt ONLY in disk `returned` (leaving `in_flight`
     // None on disk), ahead of any `deferred_returned` prompts: both pre-`d08a89973` builds (which
@@ -419,10 +423,41 @@ fn queue_write_inner(
 }
 
 pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPrompt]>, next_returned: Option<&[QueuedMessage]>) -> Option<QueueWrite> {
-    queue_write_for_opts(key, h, next_queue, next_returned, false)
+    queue_write_for_opts(key, h, next_queue, None, next_returned, false)
+}
+
+#[cfg(test)]
+pub(super) type WriteQueueHook = Box<dyn FnMut() -> Option<Result<()>> + Send>;
+
+#[cfg(test)]
+static WRITE_QUEUE_HOOKS: std::sync::LazyLock<Mutex<std::collections::HashMap<PathBuf, WriteQueueHook>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// Installs a one-shot test hook keyed by `hosted.json` path to deterministically pause or fail a
+/// specific `write_queue` call without affecting parallel tests.
+#[cfg(test)]
+pub(super) fn set_write_queue_hook(path: PathBuf, hook: Option<WriteQueueHook>) {
+    let mut map = WRITE_QUEUE_HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+    match hook {
+        Some(f) => {
+            map.insert(path, f);
+        }
+        None => {
+            map.remove(&path);
+        }
+    }
 }
 
 pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Result<()> {
+    #[cfg(test)]
+    {
+        let hook = WRITE_QUEUE_HOOKS.lock().unwrap_or_else(|e| e.into_inner()).remove(&w.path);
+        if let Some(mut f) = hook {
+            if let Some(res) = f() {
+                return res;
+            }
+        }
+    }
     store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, None))
 }
 

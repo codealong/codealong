@@ -237,7 +237,7 @@ fn prepare_enqueue_entry(
     }
     let mut next_queue = h.queue.clone();
     let msg = enqueue_entry_into(&mut next_queue, entry);
-    let write = queue_write_for_opts(key, h, Some(&next_queue), None, omit_steering);
+    let write = queue_write_for_opts(key, h, Some(&next_queue), None, None, omit_steering);
     Ok((h.since, h.queue_gen, msg, next_queue, write))
 }
 
@@ -738,10 +738,20 @@ pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<HeldProm
     (had_any, returned_any)
 }
 
-/// Restores `msg` into `queue` ahead of the first surviving entry whose id was originally after
-/// `msg` (`after_ids`), clamped to preserve the user-before-automated queue invariant even when
-/// earlier entries have already drained.
-pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, after_ids: &[String]) {
+/// Restores `msg` into `queue` at its original relative position using the surviving IDs that sat
+/// before (`before_ids`) and after (`after_ids`) it when claimed, clamped to preserve the
+/// user-before-automated queue invariant:
+/// - If a newer own-PR review for the same PR URL is already in `queue`, drops the stale `msg` so
+///   the newer review stands instead of dispatching both.
+/// - Places `msg` ahead of the first surviving entry in `after_ids` (if any), else immediately
+///   after the last surviving entry in `before_ids` (if any), else at the start of its tier (`lo`)
+///   so entries enqueued while `msg` was in flight stay behind `msg` in FIFO order.
+pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, before_ids: &[String], after_ids: &[String]) {
+    if let Some(pr_key) = review_pr_key(&msg) {
+        if queue.iter().any(|m| review_pr_key(m).as_deref() == Some(pr_key.as_str())) {
+            return;
+        }
+    }
     let user = is_user(&msg);
     let (lo, hi) = if user {
         (0, queue.iter().position(|m| !is_user(m)).unwrap_or(queue.len()))
@@ -751,7 +761,14 @@ pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, aft
     let pos = queue[lo..hi]
         .iter()
         .position(|m| after_ids.iter().any(|id| id == &m.id))
-        .map_or(hi, |rel| lo + rel);
+        .map(|rel| lo + rel)
+        .or_else(|| {
+            queue[lo..hi]
+                .iter()
+                .rposition(|m| before_ids.iter().any(|id| id == &m.id))
+                .map(|rel| lo + rel + 1)
+        })
+        .unwrap_or(lo);
     queue.insert(pos, msg);
 }
 

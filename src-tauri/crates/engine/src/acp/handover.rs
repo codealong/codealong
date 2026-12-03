@@ -193,7 +193,7 @@ pub fn hand_over() -> Vec<Handed> {
     hand_over_matching(|_| true)
 }
 
-fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
+pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
     let candidates: Vec<(String, Arc<Agent>)> = {
         let st = state();
         st.agents.iter().filter(|(name, ag)| pick(name) && !ag.client.is_closed()).map(|(name, ag)| (name.clone(), ag.clone())).collect()
