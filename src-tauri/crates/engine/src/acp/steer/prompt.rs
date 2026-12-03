@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use super::super::handover::AgentLease;
 use super::super::queue::{HeldPrompt, QueueAuthor};
-use super::super::remember::{failed_turn_mark, lock_turn_sync, note_queue_locked, persist_queue_and_turn_or_mark_unflushed, queue_write_for, queue_write_for_opts, write_queue};
+use super::super::remember::{failed_turn_mark, lock_turn_sync, note_queue_and_turn_locked, note_queue_locked, queue_write_for, queue_write_for_opts, write_queue};
 use super::super::{notify, prompt_blocks_in, queue, retire_if_stale, run_turn_loop, state, Agent, Change, Claim, Hosted, TurnMark, TurnStart, HANDING_OVER};
 use super::{flush_matching_steering, flush_steering_returned, merge_steering_returned, persist_after_delivery, turn_stopped_or_failed, FlightOutcome, RollbackGuard, Steered};
 use crate::model::QueuedMessage;
@@ -598,7 +598,7 @@ impl SteerHandoff {
                             return None;
                         }
                         TimedOutAction::SettlePrev(prev_res, done_turn_mark) => {
-                            persist_queue_and_turn_or_mark_unflushed(&sync, &self.key, done_turn_mark);
+                            note_queue_and_turn_locked(&sync, &self.key, done_turn_mark);
                             drop(sync);
                             drop(rollback_guard);
                             notify(Change::Board);
@@ -669,7 +669,7 @@ impl SteerHandoff {
                         return None;
                     }
                     if let Some(prev_res) = settled_prev {
-                        persist_queue_and_turn_or_mark_unflushed(&sync, &self.key, done_turn_mark);
+                        note_queue_and_turn_locked(&sync, &self.key, done_turn_mark);
                         drop(sync);
                         drop(rollback_guard);
                         notify(Change::Board);
@@ -757,28 +757,19 @@ fn review_superseded_in_flight(h: &Hosted, msg: &HeldPrompt, ignore_rec: Option<
     false
 }
 
-/// Nearest older recovery in `rec`'s `prev_recovery` chain whose steer is still unresolved.
 fn nearest_unresolved_predecessor(rec: &Arc<Mutex<HandoffRecovery>>) -> Option<Arc<Mutex<HandoffRecovery>>> {
     let mut cur = rec.lock().unwrap_or_else(|e| e.into_inner()).prev_recovery.as_ref().map(|(_, p)| p.clone());
     while let Some(node) = cur {
-        let (unresolved, next) = {
-            let r = node.lock().unwrap_or_else(|e| e.into_inner());
-            (!matches!(r.state, HandoffState::NewFailed | HandoffState::FallbackSettled) && (r.queued.is_some() || r.direct.as_ref().is_some_and(queue::is_user)), r.prev_recovery.as_ref().map(|(_, p)| p.clone()))
-        };
-        if unresolved { return Some(node); }
+        let (ok, next) = { let r = node.lock().unwrap_or_else(|e| e.into_inner()); (!matches!(r.state, HandoffState::NewFailed | HandoffState::FallbackSettled) && (r.queued.is_some() || r.direct.as_ref().is_some_and(queue::is_user)), r.prev_recovery.as_ref().map(|(_, p)| p.clone())) };
+        if ok { return Some(node); }
         cur = next;
     }
     None
 }
-
-/// Merges drafts into `target.deferred_returned` while `target` holds an unresolved steer, else `h.returned`.
 fn merge_into_returned_or_target(h: &mut Hosted, target: Option<&Arc<Mutex<HandoffRecovery>>>, msg: Option<&HeldPrompt>, before_ids: &[String], after_ids: &[String], deferred: &[QueuedMessage]) {
     if let Some(rec) = target {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
-        if r.queued.is_some() || r.direct.as_ref().is_some_and(queue::is_user) {
-            merge_steering_returned(&mut r.deferred_returned, msg, before_ids, after_ids, deferred);
-            return;
-        }
+        if r.queued.is_some() || r.direct.as_ref().is_some_and(queue::is_user) { merge_steering_returned(&mut r.deferred_returned, msg, before_ids, after_ids, deferred); return; }
     }
     merge_steering_returned(&mut h.returned, msg, before_ids, after_ids, deferred);
 }
@@ -1380,6 +1371,7 @@ fn rollback_prompt_steer_locked(
                     h.turn = Some(prep.prev_turn.clone());
                     h.prompt_id = None;
                     if let Some(r) = prev_res {
+                        prep.prev_turn.mark_settled_from_result(&r, r.is_err() && prep.ag.client.is_closed());
                         settle_prev = Some((prep.ag.0.clone(), prep.prev_turn.clone(), prep.prev_since, r));
                     } else {
                         h.running = false;
@@ -1406,7 +1398,7 @@ fn rollback_prompt_steer_locked(
         }
     }
     if failed_persist {
-        persist_queue_and_turn_or_mark_unflushed(&sync, key, done_turn_mark);
+        note_queue_and_turn_locked(&sync, key, done_turn_mark);
     } else {
         note_queue_locked(&sync, key);
     }
@@ -1761,11 +1753,13 @@ pub(in crate::acp) fn finish_prompt_steer_as(
     let started = if preflight_ok {
         let queued_id = queued.as_ref().map(|(msg, _, _)| msg.id.as_str());
         let handle = rollback_guard.handle();
+        let new_turn_hook = prep.new_turn.clone();
         prep.ag.client.try_start_request_if_watched(
             "session/prompt",
             json!({ "sessionId": prep.session_id, "prompt": prompt }),
             Some(deadline),
             Box::new(move |ans| {
+                if ans.is_ok() { new_turn_hook.mark_settled_from_answer(ans); }
                 let outcome = match ans {
                     Ok(v) => FlightOutcome::Delivered(Some(v.clone())),
                     Err(rpc::Failure::Refused(_)) => FlightOutcome::NotDelivered,

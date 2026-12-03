@@ -535,7 +535,7 @@ fn queue_write_inner(
     // unstarted prompt in `queue` instead of returning it to the composer.
     let pre_dispatch = extra_starting.is_some()
         || h.starting_prompt.as_ref().is_some_and(|sp| !sp.in_flight)
-        || (h.prompt_id.is_none() && h.turn.as_ref().is_some_and(|t| !t.is_sent()));
+        || (h.prompt_id.is_none() && h.turn.as_ref().is_some_and(|t| !t.is_sent() || t.is_settled()));
     let recovering_cut = if h.running && pre_dispatch && !h.turn.as_ref().is_some_and(Claim::is_cancelled) && h.permissions.iter().all(|p| p.answering) {
         h.recovering_cut
     } else {
@@ -634,6 +634,23 @@ pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, ac
     res
 }
 
+fn mark_turn_id(began: i64, mark: TurnMark) -> i64 {
+    match mark {
+        TurnMark::RestoreActive { expected, .. } => expected.max(began),
+        _ => began,
+    }
+}
+
+/// Reconciles an incoming `turn_mark` against any previously unflushed `pending` turn mark so a
+/// delayed flush from an older detached turn never overwrites or clears a newer turn's marker.
+fn reconcile_turn_mark(turn_mark: Option<(i64, TurnMark)>, pending: Option<(i64, TurnMark)>) -> Option<(i64, TurnMark)> {
+    match (turn_mark, pending) {
+        (Some((b1, m1)), Some((b2, m2))) if mark_turn_id(b2, m2) > mark_turn_id(b1, m1) => Some((b2, m2)),
+        (Some(m), _) => Some(m),
+        (None, p) => p,
+    }
+}
+
 /// Atomically persists the session's current queue/returned state together with a `TurnMark` in
 /// one checked `hosted.json` update under `TURN_SYNC`, releasing `state()` before any disk I/O
 /// (used e.g. when Stop cancels a turn before dispatch). Records any failed write in
@@ -650,7 +667,7 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
         clear_unflushed_queue(key);
         return Ok(());
     };
-    let effective_turn_mark = turn_mark.or_else(|| pending_turn_mark(key));
+    let effective_turn_mark = reconcile_turn_mark(turn_mark, pending_turn_mark(key));
     let recovering_cut = if turn_mark.is_some() { None } else { w.recovering_cut };
     #[cfg(test)]
     let hooked = run_write_queue_hook(&w.path);
@@ -708,25 +725,16 @@ pub(super) fn failed_turn_mark(h: &Hosted, turn: &super::Claim, r: &Result<serde
     }
 }
 
-/// Persists `key`'s queue and optional turn mark under `sync`; `try_note_queue_and_turn_locked`
-/// keeps both `UNFLUSHED_QUEUES` and `h.unflushed_queue` updated until a checked atomic save succeeds.
-pub(super) fn persist_queue_and_turn_or_mark_unflushed(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) {
-    let _ = try_note_queue_and_turn_locked(sync, key, turn_mark);
-}
-
-/// Acquires `TURN_SYNC` and runs `persist_queue_and_turn_or_mark_unflushed` with no explicit turn
-/// mark (retrying any pending `TurnMark` recorded in `UNFLUSHED_QUEUES`).
-#[cfg(test)]
-pub(super) fn persist_queue_or_mark_unflushed(key: &str) {
-    let sync = lock_turn_sync();
-    persist_queue_and_turn_or_mark_unflushed(&sync, key, None);
-}
-
-/// Flushes queue/returned changes and any already-settled turn markers produced by `let_go`.
-pub(super) fn persist_let_go(changed: Vec<(String, Option<i64>)>) {
-    for (key, settled_began) in changed {
+/// Flushes queue/returned changes and settled turn markers for sessions detached by `let_go`,
+/// rechecking `UNFLUSHED_QUEUES` under `TURN_SYNC` so an exit during an in-flight post-dispatch
+/// write still retries once that write finishes and records any failure.
+pub(super) fn persist_let_go(detached: Vec<(String, Option<i64>, bool)>) {
+    for (key, settled_began, queue_changed) in detached {
         let sync = lock_turn_sync();
-        persist_queue_and_turn_or_mark_unflushed(&sync, &key, settled_began.map(|b| (b, TurnMark::Done)));
+        let needs_flush = queue_changed || settled_began.is_some() || has_unflushed_queue(&key) || state().sessions.get(&key).is_some_and(|h| h.unflushed_queue);
+        if needs_flush {
+            note_queue_and_turn_locked(&sync, &key, settled_began.map(|b| (b, TurnMark::Done)));
+        }
     }
 }
 
@@ -735,7 +743,7 @@ pub(super) fn persist_let_go(changed: Vec<(String, Option<i64>)>) {
 pub(super) fn persist_turn_end(sync: &SyncGuard, key: &str, queue_changed: bool, cut_mid_work: bool, paused_cut: bool, began: Option<i64>, ended_at: i64) {
     let end_turn_mark = (!cut_mid_work).then_some(began).flatten().map(|b| (b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done }));
     if queue_changed || has_unflushed_queue(key) {
-        persist_queue_and_turn_or_mark_unflushed(sync, key, end_turn_mark);
+        note_queue_and_turn_locked(sync, key, end_turn_mark);
     } else if let Some((b, mark)) = end_turn_mark {
         note_turn_locked(sync, key, b, mark);
     }
@@ -763,7 +771,7 @@ pub(super) fn drain_failed_before_switch(key: &str, turn: &super::Claim, r: &Res
     }) else {
         return None;
     };
-    persist_queue_and_turn_or_mark_unflushed(&sync, key, began.map(|b| (b, TurnMark::Done)));
+    note_queue_and_turn_locked(&sync, key, began.map(|b| (b, TurnMark::Done)));
     drop(sync);
     super::notify(super::Change::Board);
     drained.0.then_some(if drained.1 {

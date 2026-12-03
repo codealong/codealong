@@ -1663,24 +1663,34 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         // `steer_recovery` BEFORE starting the stdout reader so buffered or fast `-32603` replies
         // record `known_non_delivered = true` synchronously with zero gap.
         let mut recovery_guards: HashMap<u64, super::steer::RollbackGuard> = HashMap::new();
+        let mut resumed_turns: HashMap<u64, Claim> = HashMap::new();
         let mut answer_hooks: HashMap<u64, rpc::AnswerHook> = HashMap::new();
         for s in &h.sessions {
-            if let (true, Some(req_id), Some(snap)) = (s.running, s.prompt_id, s.steer_recovery.as_ref()) {
-                let msg_id = snap.queued.as_ref().map(|(m, _, _)| m.id.clone());
-                let guard = super::steer::RollbackGuard::new(&h.account, &s.key, msg_id, None, 0);
-                let handle = guard.handle();
-                answer_hooks.insert(
-                    req_id,
-                    Box::new(move |ans| {
-                        let outcome = match ans {
-                            Ok(v) => super::steer::FlightOutcome::Delivered(Some(v.clone())),
-                            Err(rpc::Failure::Refused(_)) => super::steer::FlightOutcome::NotDelivered,
-                            Err(_) => super::steer::FlightOutcome::Uncertain,
-                        };
-                        handle.on_reader_answer(outcome);
-                    }),
-                );
-                recovery_guards.insert(req_id, guard);
+            if let (true, Some(req_id)) = (s.running, s.prompt_id) {
+                let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
+                resumed_turns.insert(req_id, turn.clone());
+                if let Some(snap) = s.steer_recovery.as_ref() {
+                    let msg_id = snap.queued.as_ref().map(|(m, _, _)| m.id.clone());
+                    let guard = super::steer::RollbackGuard::new(&h.account, &s.key, msg_id, None, 0);
+                    let handle = guard.handle();
+                    answer_hooks.insert(
+                        req_id,
+                        Box::new(move |ans| {
+                            if ans.is_ok() {
+                                turn.mark_settled_from_answer(ans);
+                            }
+                            let outcome = match ans {
+                                Ok(v) => super::steer::FlightOutcome::Delivered(Some(v.clone())),
+                                Err(rpc::Failure::Refused(_)) => super::steer::FlightOutcome::NotDelivered,
+                                Err(_) => super::steer::FlightOutcome::Uncertain,
+                            };
+                            handle.on_reader_answer(outcome);
+                        }),
+                    );
+                    recovery_guards.insert(req_id, guard);
+                } else {
+                    answer_hooks.insert(req_id, Box::new(move |ans| turn.mark_settled_from_answer(ans)));
+                }
             }
         }
         // Snapshot process ownership BEFORE `from_handed_watched` can close the fds on error so a
@@ -1737,7 +1747,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                     let waiting = !s.permissions.is_empty();
                     let suppressed = waiting || s.cancelled;
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
-                        let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
+                        let turn = resumed_turns.remove(&req_id).unwrap_or_else(|| if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() });
                         let mut live_returned = s.returned;
                         let (handoff, steer_recovery) = match s.steer_recovery {
                             Some(snap) => {
