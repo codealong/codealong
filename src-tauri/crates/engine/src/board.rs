@@ -602,6 +602,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
             }
         }
     }
+    let mut extra_running: Vec<usize> = vec![0; seeds.len()];
     for mut s in sessions {
         let active = review_fallback.active_repo(&s).is_some();
         let target = match session_seed(seeds, &index, &s) {
@@ -610,6 +611,18 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
                 rescued.insert(s.key.clone());
             }),
         };
+        let cwd_lane = (!s.cwd.is_empty()).then(|| index.best(Path::new(&s.cwd))).flatten();
+        // A live session listed in another lane still holds the worktree its process runs in
+        // (`cwd`) or owns (`own_worktree`), so that worktree's cleanup check sees it.
+        if s.live {
+            let own_lane = s.own_worktree.as_deref().and_then(|w| index.best(Path::new(w)));
+            if let Some(j) = cwd_lane.filter(|&j| Some(j) != target) {
+                extra_running[j] += 1;
+            }
+            if let Some(k) = own_lane.filter(|&k| Some(k) != target && Some(k) != cwd_lane) {
+                extra_running[k] += 1;
+            }
+        }
         if let Some(i) = target {
             if active {
                 active_reviews.insert(s.key.clone());
@@ -618,7 +631,7 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
             // worktree with `cd`, or a review whose worktree was removed while it ran) records
             // its folder's branch, not the one it works on, so it goes by its lane's, as whatever
             // reads a session's branch does when there's none.
-            if index.best(Path::new(&s.cwd)) != Some(i) {
+            if cwd_lane != Some(i) {
                 s.folder_branch = s.branch.take();
             }
             by_lane[i].push(s);
@@ -651,9 +664,10 @@ pub fn compose_with_occupancy(inp: Inputs, hooks: &HarnessHooks, unlisted_live: 
     for (lane_idx, ((seed, sessions), guests)) in seeds.iter().zip(by_lane).zip(guests).enumerate() {
         let g = git.get(&seed.path).cloned();
         let reuse_on = reusable(seed, marks);
-        // Counted before the list is cut, archived and unlisted live zero-turn ones too:
-        // archiving or hiding a zero-turn terminal doesn't vacate its worktree.
-        let running = sessions.iter().filter(|s| s.live).count() + unlisted_running[lane_idx];
+        // Counted before the list is cut, archived, cross-lane cwd/own_worktree holders and
+        // unlisted live zero-turn ones too: archiving, working across repos, or hiding a zero-turn
+        // terminal doesn't vacate its worktree.
+        let running = sessions.iter().filter(|s| s.live).count() + extra_running[lane_idx] + unlisted_running[lane_idx];
         // Archived sessions stay in the lane's list, last, and out of its status. In a reusable
         // worktree so do the ones from before its latest work, ahead of the archived ones; and
         // helpers and headless runs that don't need you, ahead of those (`Session::unattended`).
@@ -2166,5 +2180,63 @@ mod tests {
         assert_eq!(b_pending.session("codex:codex:pending-new").map(|(l, _)| l.id.as_str()), Some("/Users/me/projects/northwind-app"));
         assert!(b_pending.session("codex:codex:pending-unrelated").is_none(), "non-review session on same account must not be rescued");
         assert!(b_pending.session("codex:codex:pending-old").is_none());
+    }
+
+    /// A live session placed in another repo's lane (`work` points to `atlas`) whose `cwd`
+    /// still sits in `calm-lark` must count as running in `calm-lark` so `calm-lark`'s
+    /// `lane.cleanup` reports it cannot be removed.
+    #[test]
+    fn cross_lane_live_cwd_blocks_worktree_cleanup_on_board() {
+        let wt_str = "/Users/me/projects/infra/.codealong/worktrees/calm-lark";
+        let other_str = "/Users/me/projects/atlas";
+        let mut wt_seed = seed(wt_str, "feat-batch");
+        wt_seed.origin = Origin::ClaudeApp;
+        wt_seed.callsign = "calm-lark".into();
+        let other_seed = seed(other_str, "main");
+        let seeds = [wt_seed, other_seed];
+        let git = HashMap::from([(PathBuf::from(wt_str), GitInfo { unpushed: Some(0), ..Default::default() })]);
+        let worker = Session {
+            live: true,
+            cwd: wt_str.into(),
+            work: vec![other_str.into()],
+            status: Status::Working,
+            last_activity: NOW,
+            last_prompt_at: NOW,
+            ..crate::fixtures::session("antigravity:ag:worker")
+        };
+        let b = compose(Inputs {
+            now: NOW,
+            apps: &AppNames::default(),
+            seeds: &seeds,
+            sessions: vec![worker],
+            visitors: &HashMap::new(),
+            git: &git,
+            prs: &HashMap::new(),
+            requested: &HashMap::new(),
+            made: &HashMap::new(),
+            project_order: &["Spruce".into()],
+            notices: vec![],
+            loading: false,
+            github_at: None,
+            pinned: &[],
+            github_login: None,
+            pr_links: &PrLinks::default(),
+            previews: &Previews::default(),
+            reusable: &HashMap::new(),
+            review_snoozes: &[],
+            session_settings: &Default::default(),
+            auto_reviews: (&Default::default(), &Default::default(), &Default::default()),
+            machines: &Default::default(),
+            at_merged: &HashSet::new(),
+            working_elsewhere: &BTreeSet::new(),
+            repo_names: &HashMap::new(),
+        });
+        let wt_lane = b.lanes.iter().find(|l| l.path == wt_str).unwrap();
+        assert!(wt_lane.sessions.is_empty(), "worker is listed in atlas lane");
+        assert!(
+            wt_lane.cleanup.as_ref().is_some_and(|c| !c.ok && c.why.contains("running")),
+            "cross-lane live cwd must block board cleanup: {:?}",
+            wt_lane.cleanup
+        );
     }
 }

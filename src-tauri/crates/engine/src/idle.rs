@@ -532,20 +532,27 @@ fn ending_for_in(
 }
 
 /// Whether another session works in the worktree its harness made for `s` (`own_worktree`, found
-/// by its path, as cleanup.rs `after_end` finds it, links and all: `s` may be listed where it
-/// worked last), not one that only visits it: one that runs, archived or not, or one whose work
-/// isn't over though it doesn't run (an app's thread between turns, waiting on you).
+/// by its path, as cleanup.rs `after_end` finds it, links and all: `s` or the peer may be listed
+/// where it worked last), not one that only visits it: one that runs, archived or not, or one
+/// whose work isn't over though it doesn't run (an app's thread between turns, waiting on you).
 fn shares_its_worktree(board: &Board, archived: &crate::archived::ArchivedIndex, s: &Session) -> bool {
     let Some(own) = s.own_worktree.as_deref().map(Path::new) else { return false };
     let real = dunce::canonicalize(own).ok();
-    let holds = |l: &Lane| l.device.is_none() && (Path::new(&l.path) == own || real.as_deref().is_some_and(|r| dunce::canonicalize(&l.path).is_ok_and(|p| p == r)));
-    board
-        .lanes
-        .iter()
-        .filter(|l| holds(l))
-        .flat_map(|l| &l.sessions)
-        .chain(archived.iter().filter(|(l, _)| holds(l)).map(|(_, o)| o))
-        .any(|o| o.key != s.key && o.visitor.is_none() && (o.live || (!o.archived && o.unfinished())))
+    let in_own = |p: &str| {
+        !p.is_empty() && {
+            let path = Path::new(p);
+            path == own || path.starts_with(own) || real.as_deref().is_some_and(|r| dunce::canonicalize(path).is_ok_and(|c| c == r || c.starts_with(r)))
+        }
+    };
+    let holds_lane = |l: &Lane| l.device.is_none() && (Path::new(&l.path) == own || real.as_deref().is_some_and(|r| dunce::canonicalize(&l.path).is_ok_and(|p| p == r)));
+    let holds = |l: &Lane, o: &Session| {
+        l.device.is_none()
+            && o.key != s.key
+            && o.visitor.is_none()
+            && (o.live || (!o.archived && o.unfinished()))
+            && (holds_lane(l) || in_own(&o.cwd) || o.own_worktree.as_deref().is_some_and(&in_own))
+    };
+    board.lanes.iter().any(|l| l.sessions.iter().any(|o| holds(l, o))) || archived.iter().any(|(l, o)| holds(l, o))
 }
 
 /// Whether being done with `s` types its harness's exit command rather than hanging it up: it
@@ -1337,6 +1344,23 @@ mod tests {
         let wt_archived = crate::archived::ArchivedIndex::extract(&mut wt_board);
         assert!(wt_board.session("wt-arch").is_none());
         assert_eq!(ending_in(&wt_board, &wt_archived, &own, false), Ok(Ending::Terminal(1)));
+
+        // Cross-lane peer: a live session listed in another repo's lane whose `cwd` is still
+        // inside `own.own_worktree` also shares the worktree and must prevent `Ending::Exit`.
+        let cross_lane_peer = Session {
+            live: true,
+            cwd: "/work/.claude/worktrees/brave-otter/sub".into(),
+            ..session("cross-peer", 3, Status::Working, 0)
+        };
+        let cross_board = Board {
+            lanes: vec![
+                crate::fixtures::lane("/work", vec![own.clone()]),
+                crate::fixtures::lane("/work/.claude/worktrees/brave-otter", vec![]),
+                crate::fixtures::lane("/other/atlas", vec![cross_lane_peer]),
+            ],
+            ..Board::default()
+        };
+        assert_eq!(ending_in(&cross_board, &crate::archived::ArchivedIndex::default(), &own, false), Ok(Ending::Terminal(1)));
     }
 
     /// What would close or be archived on this Mac now, doing nothing:

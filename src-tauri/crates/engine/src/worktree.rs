@@ -381,7 +381,9 @@ pub fn is_tracked(path: &str) -> bool {
 }
 
 /// Attaches `Session::own_worktree` to any session without one whose `cwd` sits inside a worktree
-/// Codealong created, so Mark as done cleans it up through `cleanup::after_end`.
+/// Codealong created, so Mark as done cleans it up through `cleanup::after_end`. Automatic PR
+/// review helpers (`Helper::pr`) are skipped: they start with `worktree: false` inside the PR's
+/// existing worktree and never own it.
 pub fn attach_own(sessions: &mut [Session]) {
     let tracked = tracked_paths();
     attach_own_from(sessions, &tracked);
@@ -390,7 +392,7 @@ pub fn attach_own(sessions: &mut [Session]) {
 fn attach_own_from(sessions: &mut [Session], tracked: &[PathBuf]) {
     let tracked_set: HashSet<&Path> = tracked.iter().map(PathBuf::as_path).collect();
     for s in sessions {
-        if s.own_worktree.is_some() {
+        if s.own_worktree.is_some() || s.helper.as_ref().is_some_and(|h| h.pr.is_some()) {
             continue;
         }
         let cwd = Path::new(&s.cwd);
@@ -563,14 +565,23 @@ mod tests {
         s3.own_worktree = Some("/r/app/.claude/worktrees/existing".into());
         let mut s4 = session("antigravity:ag:4");
         s4.cwd = "/r/app".into();
+        let mut s5 = session("codex:cx:5");
+        s5.cwd = "/r/app/.codealong/worktrees/calm-otter".into();
+        s5.helper = Some(crate::model::Helper { pr: Some("acme/app#499".into()), ..Default::default() });
+        let mut s6 = session("codex:cx:6");
+        s6.cwd = "/tmp/hook-wt".into();
+        s6.helper = Some(crate::model::Helper { pr: Some("acme/app#499".into()), ..Default::default() });
 
-        let mut sessions = vec![s1, s2, s3, s4];
+        let mut sessions = vec![s1, s2, s3, s4, s5, s6];
         attach_own_from(&mut sessions, &[wt2.clone()]);
         assert_eq!(sessions[0].own_worktree.as_deref(), Some(wt1.to_str().unwrap()));
         assert_eq!(sessions[1].own_worktree.as_deref(), Some("/tmp/hook-wt"));
         // Existing own_worktree is never overwritten.
         assert_eq!(sessions[2].own_worktree.as_deref(), Some("/r/app/.claude/worktrees/existing"));
         assert_eq!(sessions[3].own_worktree, None);
+        // PR review helpers run inside the PR's worktree (`worktree: false`) and never own it.
+        assert_eq!(sessions[4].own_worktree, None);
+        assert_eq!(sessions[5].own_worktree, None);
     }
 
     #[test]

@@ -464,9 +464,9 @@ impl Engine {
     /// come after both, over whatever a turn is doing; and a usage limit, a lost connection and a
     /// sign-in turned down are read off where all of that left the session.
     fn laid_over(&self, built: Vec<Session>, now: i64, usage: &[Usage], sides: &std::collections::BTreeMap<String, Vec<crate::side::Glance>>, listenings: &std::collections::BTreeMap<String, crate::listen::Glance>) -> Vec<Session> {
-        let mut sessions = with_terminals(built);
-        crate::worktree::attach_own(&mut sessions);
+        let sessions = with_terminals(built);
         let mut sessions = self.with_origins(sessions);
+        crate::worktree::attach_own(&mut sessions);
         let ps = self.processes.as_deref().map_or(&[][..], |l| l.lines.as_slice());
         let all_accounts = harness::all_accounts(&self.cfg);
         crate::aside::child::link(&mut sessions, &all_accounts, ps, &self.aside_links, &self.seen, &self.helper_origins);
@@ -771,5 +771,47 @@ mod tests {
         assert_eq!(find("claude:claude:nw").orchestrator.as_ref().and_then(|o| o.project.as_deref()), Some("Northwind"));
         assert_eq!(find("claude:claude:at").title, "Orchestrator");
         assert_eq!(find("claude:claude:at").orchestrator.as_ref().and_then(|o| o.project.as_deref()), Some("Atlas"));
+    }
+
+    /// Automatic PR review sessions run inside the PR author's `.codealong/worktrees/` worktree
+    /// without owning it: `laid_over` must tag `helper.pr` before `worktree::attach_own` runs so
+    /// finishing the review on merge does not remove the author's worktree.
+    #[test]
+    fn laid_over_does_not_attach_own_worktree_to_pr_review_helper() {
+        use super::*;
+        use crate::autoreview::{Part, Round, Tracked};
+        use crate::model::{PartState, ReviewStage};
+        const NOW: i64 = 1_800_000_000_000;
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let wt = "/r/app/.codealong/worktrees/calm-lark";
+        let review_key = "codex:codex:rev-42";
+        let worker_key = "antigravity:antigravity:worker-42";
+        e.reviews.prs.insert(
+            "acme/app#42".into(),
+            Tracked {
+                sessions: std::collections::BTreeMap::from([("codex".into(), review_key.into())]),
+                rounds: vec![Round {
+                    head: "1111111".into(),
+                    stage: ReviewStage::Kept,
+                    at: NOW - 60_000,
+                    ended_at: Some(NOW - 30_000),
+                    comment: None,
+                    note: None,
+                    parts: vec![Part { state: PartState::Done, ..Part::asked("codex", Some(review_key.into()), None, NOW - 60_000) }],
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                }],
+            },
+        );
+        let review = Session { cwd: wt.into(), ..Session::new(Harness::Codex, "codex", "rev-42") };
+        let worker = Session { cwd: wt.into(), ..Session::new(Harness::Antigravity, "antigravity", "worker-42") };
+        let out = e.laid_over(vec![review, worker], NOW, &[], &Default::default(), &Default::default());
+        let find = |k: &str| out.iter().find(|s| s.key == k).unwrap();
+        assert_eq!(find(review_key).helper.as_ref().and_then(|h| h.pr.as_deref()), Some("acme/app#42"));
+        assert_eq!(find(review_key).own_worktree, None, "PR review helper must not own author's worktree");
+        assert_eq!(find(worker_key).own_worktree.as_deref(), Some(wt), "author session keeps own_worktree");
     }
 }
