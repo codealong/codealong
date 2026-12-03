@@ -112,6 +112,10 @@ impl Engine {
     }
 
     pub(super) fn compose(&self) -> Board {
+        self.compose_with_occupancy().0
+    }
+
+    pub(super) fn compose_with_occupancy(&self) -> (Board, std::collections::BTreeMap<String, usize>) {
         let now = now_ms();
         let apps = AppNames {
             terminal: launch::terminal_name(&self.cfg.apps.terminal),
@@ -133,6 +137,7 @@ impl Engine {
         let merged = self.github.merged_heads();
         let at_merged: HashSet<PathBuf> = self.heads_now().into_iter().filter(|(_, head)| merged.contains(head)).map(|(path, _)| path).collect();
         let unlisted_live = self.live_unlisted(now);
+        let unlisted_running = board::unlisted_running_by_lane(&self.seeds, &unlisted_live);
         let mut board = board::compose_with_occupancy(board::Inputs {
             now,
             apps: &apps,
@@ -261,7 +266,7 @@ impl Engine {
         board.schedules_problem = self.schedules_problem.clone();
         // Once the board has its worktrees, its todos, the day and `[queue]`.
         board.todo_queue = crate::barfeed::todo_queue(&board);
-        board
+        (board, unlisted_running)
     }
 
     /// The usage of each account that isn't turned off: one turned off has no place in the bar.
@@ -285,12 +290,12 @@ impl Engine {
     pub(super) fn publish(&mut self) {
         let t = Instant::now();
         self.store_warnings = crate::store::problems(&config::support_dir());
-        let mut board = self.compose();
+        let (mut board, mut unlisted_running) = self.compose_with_occupancy();
         // Rare, so the board is composed again rather than patched. Before the todos' starts take
         // their sessions, so that a helper whose start an app made is known for one and isn't
         // taken (`todos::SessionRef::helper`).
         if self.link_origins(&board) {
-            board = self.compose();
+            (board, unlisted_running) = self.compose_with_occupancy();
         }
         if self.link_pending(&board) {
             board.todos = todos::awake_at(self.todos.todos.clone(), board.generated_at);
@@ -310,12 +315,12 @@ impl Engine {
         // Rare too: a session or PR snoozed until an event (room back, CI finished, PR activity,
         // turn ended) whose event has happened.
         if self.wake_events(&board) {
-            board = self.compose();
+            (board, unlisted_running) = self.compose_with_occupancy();
         }
         self.jev_look(&board);
         // Rare too: a schedule's emblem coming, or a session of it showing.
         if self.look_emblems(&board) {
-            board = self.compose();
+            (board, unlisted_running) = self.compose_with_occupancy();
         }
         let composed = t.elapsed();
         self.dirty = false;
@@ -326,7 +331,6 @@ impl Engine {
         // Compute the new archive index without installing it yet so `board` and `archived` swap
         // atomically under one write lock below.
         let mut archived = crate::archived::ArchivedIndex::extract(&mut board);
-        let unlisted_running = board::unlisted_running_by_lane(&self.seeds, &self.live_unlisted(board.generated_at));
         archived.set_unlisted_running(unlisted_running);
         let archived_hash = archived.hash();
         let archived_changed = archived_hash != self.last_archived_hash;

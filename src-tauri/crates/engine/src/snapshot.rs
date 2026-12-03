@@ -798,9 +798,9 @@ fn print_table(board: &model::Board) {
 }
 
 /// The board the modes act on: read now, with git but without GitHub or usage, and no engine
-/// behind it.
+/// behind it, preserving live unlisted occupancy for worktree cleanup guards.
 fn board_now() -> engine::Handle {
-    engine::Handle::over(engine::snapshot(false, false))
+    engine::snapshot_handle(false, false)
 }
 
 /// One of the app's actions on a session of this device, over a board read now. It's asked as

@@ -216,10 +216,18 @@ impl Handle {
     /// for the engine is taken and dropped, so whoever waits for the board that shows a change
     /// hears at once that none will, as a window does from an engine too busy to say.
     pub fn over(board: Board) -> Handle {
+        Self::over_with_occupancy(board, std::collections::BTreeMap::new())
+    }
+
+    /// Like [`Handle::over`], preserving live zero-turn occupancy counts per lane so one-shot
+    /// local actions (`codealong worktree remove` without a server, `--snapshot --remove-worktree`)
+    /// keep the live-session guard against deleting an occupied worktree.
+    pub fn over_with_occupancy(board: Board, unlisted_running: std::collections::BTreeMap<String, usize>) -> Handle {
         let (tx, rx) = channel();
         std::thread::spawn(move || for _ in rx {});
-        let archived = Arc::new(crate::archived::ArchivedIndex::from_board(&board));
-        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived }));
+        let mut archived = crate::archived::ArchivedIndex::from_board(&board);
+        archived.set_unlisted_running(unlisted_running);
+        let published = Arc::new(RwLock::new(Published { board: Arc::new(board), archived: Arc::new(archived) }));
         Handle {
             tx,
             published,
