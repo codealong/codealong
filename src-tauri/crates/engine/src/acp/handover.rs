@@ -35,6 +35,10 @@ const CONTROL_WAIT: Duration = Duration::from_secs(2);
 /// as the reader was stopping to finish recording its turn result in memory.
 const TURN_SETTLE_WAIT: Duration = Duration::from_millis(500);
 
+/// How long `hand_over` waits for in-flight steering rollbacks / priority-queue writes to finish
+/// persisting `hosted.json` after skipping an account so `exec` never cuts off recovery.
+const ROLLBACK_DRAIN_WAIT: Duration = Duration::from_secs(5);
+
 /// One session's in-memory state carried across a server `exec`.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct HandedSession {
@@ -196,11 +200,17 @@ fn has_control_in_flight(st: &State, account: &str, ag: &Agent) -> bool {
 
 /// Hands every live ACP adapter process and its loaded/held sessions to the next server build
 /// (`serve.rs::hand_over`). Sets `HANDING_OVER` so no new turns or control RPCs begin meanwhile,
-/// and drains `TURN_SYNC` before returning so any in-flight queue write or steering rollback
-/// finishes persisting `hosted.json` before `exec` even if `CONTROL_WAIT` skipped its adapter.
+/// then drains outstanding steering rollbacks and `TURN_SYNC` before returning so any in-flight
+/// queue write or refusal rollback finishes persisting `hosted.json` before `exec` even if
+/// `CONTROL_WAIT` skipped its adapter.
 pub fn hand_over() -> Vec<Handed> {
     HANDING_OVER.store(true, Ordering::SeqCst);
-    let handed = hand_over_matching(|_| true);
+    hand_over_with(|_| true)
+}
+
+pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
+    let handed = hand_over_matching(pick);
+    super::steer::wait_pending_rollbacks(ROLLBACK_DRAIN_WAIT);
     let _ = super::remember::lock_turn_sync();
     handed
 }
@@ -664,7 +674,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             }
                             None => (None, None),
                         };
-                        let persist_queue = !handed_queue.is_empty() || !priority_next.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some();
+                        let persist_queue = !handed_queue.is_empty() || !priority_next.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some() || steer_recovery.is_some();
                         st.sessions.insert(
                             s.key.clone(),
                             Hosted {
@@ -720,12 +730,19 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         }
                         all_queued.extend(priority_next);
                         all_queued.extend(handed_queue);
+                        let mut base_returned = s.returned;
+                        if let Some(rec) = s.steer_recovery {
+                            for d in rec.deferred_returned {
+                                if !base_returned.iter().any(|m| m.id == d.id) {
+                                    base_returned.push(d);
+                                }
+                            }
+                        }
                         let (queue, returned) = if suppressed {
-                            let mut returned = s.returned;
-                            queue::return_from(&mut returned, all_queued);
-                            (Vec::new(), returned)
+                            queue::return_from(&mut base_returned, all_queued);
+                            (Vec::new(), base_returned)
                         } else {
-                            (all_queued, s.returned)
+                            (all_queued, base_returned)
                         };
                         if !queue.is_empty() || !returned.is_empty() {
                             to_note_queue.push(s.key.clone());
