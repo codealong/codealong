@@ -27,7 +27,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
-use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, write_queue, QueueWrite, SyncGuard, TurnMark};
+use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, write_queue, QueueWrite, SyncGuard, TurnMark};
 use super::{apply_queued_switch, begin, notify, release, run_turn, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
@@ -158,12 +158,11 @@ pub(super) fn make_as(text: String, author: Option<QueueAuthor>) -> HeldPrompt {
     HeldPrompt { id: format!("acp-q-{at}-{seq}"), at, text, author }
 }
 
-/// Inserts `text` into `queue` with optional known `author` according to priority and dedupe rules:
+/// Inserts `entry` into `queue` according to priority and dedupe rules:
 /// - User prompts insert ahead of non-user messages (FIFO among user prompts).
 /// - Own-PR reviews for a PR that already has a queued review replace the older review in place.
 /// - Other messages append at the back.
-pub(super) fn enqueue_into(queue: &mut Vec<HeldPrompt>, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
-    let entry = make_as(text, author);
+fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> QueuedMessage {
     let wire = entry.to_wire();
     if is_user(&entry) {
         if let Some(pos) = queue.iter().position(|m| !is_user(m)) {
@@ -189,15 +188,36 @@ pub(super) fn enqueue_into(queue: &mut Vec<HeldPrompt>, text: String, author: Op
     wire
 }
 
-/// Validates and prepares an enqueue against a running session under `st`, refusing while a
-/// server hand-over is under way and returning the tentative `next_queue` without mutating
-/// `h.queue` until `hosted.json` persistence succeeds.
-pub(super) fn prepare_enqueue(
+/// Inserts `text` into `queue` with optional known `author` according to priority and dedupe rules.
+#[cfg(test)]
+pub(super) fn enqueue_into(queue: &mut Vec<HeldPrompt>, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
+    enqueue_entry_into(queue, make_as(text, author))
+}
+
+/// Reconstructs `Hosted::priority_next` from a legacy `priority` list plus `priority_ids`
+/// referencing entries inside `queue`, removing every priority ID from `queue` so no prompt is
+/// ever duplicated across the two lists.
+pub(super) fn split_priority_next(mut priority: Vec<HeldPrompt>, priority_ids: &[String], queue: &mut Vec<HeldPrompt>) -> Vec<HeldPrompt> {
+    for id in priority_ids {
+        if priority.iter().any(|p| p.id == *id) {
+            continue;
+        }
+        if let Some(pos) = queue.iter().position(|m| m.id == *id) {
+            priority.push(queue.remove(pos));
+        }
+    }
+    if !priority.is_empty() {
+        queue.retain(|m| !priority.iter().any(|p| p.id == m.id));
+    }
+    priority
+}
+
+fn prepare_enqueue_entry(
     st: &State,
     key: &str,
-    text: String,
-    author: Option<QueueAuthor>,
+    entry: HeldPrompt,
     handing_over: bool,
+    omit_steering: bool,
 ) -> Result<(i64, u64, QueuedMessage, Vec<HeldPrompt>, Option<QueueWrite>)> {
     if handing_over {
         bail!("Codealong is updating its server.");
@@ -210,17 +230,36 @@ pub(super) fn prepare_enqueue(
         bail!("It's still being picked up in Codealong: send again in a moment.");
     }
     let mut next_queue = h.queue.clone();
-    let msg = enqueue_into(&mut next_queue, text, author);
-    let write = queue_write_for(key, h, Some(&next_queue), None);
+    let msg = enqueue_entry_into(&mut next_queue, entry);
+    let write = queue_write_for_opts(key, h, Some(&next_queue), None, omit_steering);
     Ok((h.since, h.queue_gen, msg, next_queue, write))
 }
 
-/// Persists `text` to `hosted.json` under `sync` before committing it to `Hosted::queue`, so the
-/// turn loop cannot pop or send an unpersisted item and a write error leaves live state untouched.
+/// Validates and prepares an enqueue against a running session under `st`, refusing while a
+/// server hand-over is under way and returning the tentative `next_queue` without mutating
+/// `h.queue` until `hosted.json` persistence succeeds.
+#[cfg(test)]
+pub(super) fn prepare_enqueue(
+    st: &State,
+    key: &str,
+    text: String,
+    author: Option<QueueAuthor>,
+    handing_over: bool,
+) -> Result<(i64, u64, QueuedMessage, Vec<HeldPrompt>, Option<QueueWrite>)> {
+    prepare_enqueue_entry(st, key, make_as(text, author), handing_over, false)
+}
+
+/// Persists `text` (or an already-held `HeldPrompt` being transferred from `h.steering`) to
+/// `hosted.json` under `sync` before committing it to `Hosted::queue`, so the turn loop cannot pop
+/// or send an unpersisted item and a write error leaves live state untouched. When `held` is
+/// `Some`, preserves its original ID and clears `h.steering` atomically in the same checked write
+/// and commit lock so a crash can never leave two runnable copies on disk.
 /// Verifies `queue_gen` and `turn_id` on commit so a concurrent Stop/exit drain can never be
 /// overwritten with stale queued items. Returns `Ok(None)` if the session is no longer running
 /// or its queue changed underneath the write (caller retries against live state).
-pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>) -> Result<Option<String>> {
+pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>, held: Option<&HeldPrompt>) -> Result<Option<String>> {
+    let entry = held.cloned().unwrap_or_else(|| make_as(text, author));
+    let clear_steering = held.is_some();
     let (turn_id, expected_gen, msg, next_queue, write) = {
         let st = state();
         let Some(h) = st.sessions.get(key) else {
@@ -229,7 +268,7 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
         if !h.running {
             return Ok(None);
         }
-        prepare_enqueue(&st, key, text, author, HANDING_OVER.load(Ordering::SeqCst))?
+        prepare_enqueue_entry(&st, key, entry, HANDING_OVER.load(Ordering::SeqCst), clear_steering)?
     };
     if let Some(w) = write.as_ref() {
         write_queue(sync, key, w)?;
@@ -250,6 +289,9 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
             h.close_after_turn = false;
             h.queue = next_queue;
             h.queue_gen = h.queue_gen.wrapping_add(1);
+            if clear_steering {
+                super::steer::flush_steering_returned(h, None);
+            }
             true
         } else {
             false
@@ -669,26 +711,22 @@ pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
     }
     let mut had_any = false;
     let mut returned_any = false;
-    let mut drained = Vec::new();
-    if let Some(mut starting) = h.starting_prompt.take() {
+    let starting = h.starting_prompt.take();
+    let mut drained = std::mem::take(&mut h.priority_next);
+    drained.append(&mut h.queue);
+    let target = if let Some(sc) = h.steering.as_mut() { &mut sc.deferred_returned } else { &mut h.returned };
+    if let Some(mut sp) = starting {
         had_any = true;
-        drained.push(starting.msg);
-        if !starting.deferred_returned.is_empty() {
+        if is_user(&sp.msg) {
+            target.push(sp.msg.into_wire());
             returned_any = true;
-            if let Some(sc) = h.steering.as_mut() {
-                sc.deferred_returned.append(&mut starting.deferred_returned);
-            } else {
-                h.returned.append(&mut starting.deferred_returned);
-            }
+        }
+        if !sp.deferred_returned.is_empty() {
+            target.append(&mut sp.deferred_returned);
+            returned_any = true;
         }
     }
-    drained.append(&mut h.priority_next);
-    drained.append(&mut h.queue);
-    let (q_had, q_ret) = if let Some(sc) = h.steering.as_mut() {
-        return_from(&mut sc.deferred_returned, drained)
-    } else {
-        return_from(&mut h.returned, drained)
-    };
+    let (q_had, q_ret) = return_from(target, drained);
     (had_any || q_had, returned_any || q_ret)
 }
 
@@ -1234,5 +1272,21 @@ mod tests {
             assert!(glance(&malformed).is_none(), "expected None for count {bad}");
             assert_eq!(crate::glance::of(&malformed).about, crate::glance::About::Other);
         }
+    }
+
+    #[test]
+    fn return_all_preserves_order_of_starting_prompt_deferred_returned_and_queue() {
+        let a = make_as("First A".into(), Some(QueueAuthor::User));
+        let b = make_as("Deferred B".into(), Some(QueueAuthor::User)).into_wire();
+        let c = make_as("Queued C".into(), Some(QueueAuthor::User));
+        let mut h = Hosted {
+            starting_prompt: Some(StartingPrompt { msg: a.clone(), claim: None, in_flight: false, deferred_returned: vec![b.clone()] }),
+            queue: vec![c.clone()],
+            ..Default::default()
+        };
+        let (had, ret) = return_all(&mut h);
+        assert!(had && ret);
+        assert!(h.starting_prompt.is_none() && h.queue.is_empty());
+        assert_eq!(h.returned, vec![a.into_wire(), b, c.into_wire()]);
     }
 }

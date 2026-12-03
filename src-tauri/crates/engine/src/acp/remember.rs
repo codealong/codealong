@@ -34,10 +34,16 @@ pub(super) struct Remembered {
     /// Prompts queued behind a running turn, kept across crashes so they aren't lost (`note_queue`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) queue: Vec<HeldPrompt>,
-    /// Prompts explicitly claimed via Send now after a settling turn returned `promptRequired`,
-    /// preserved separately across cold recovery so they still run first and alone.
+    /// Legacy field kept for deserializing rows written by PR #382; always written empty now so
+    /// every runnable prompt stays in `queue` for cold-rollback compatibility and priority is
+    /// carried by `priority_next_ids`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) priority_next: Vec<HeldPrompt>,
+    /// IDs within `queue` explicitly claimed via Send now after a settling turn returned
+    /// `promptRequired`, reconstructed into `Hosted::priority_next` on cold recovery while older
+    /// builds still read every runnable prompt from `queue` without losing or duplicating it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) priority_next_ids: Vec<String>,
     /// A queued prompt committed right before `session/prompt` was written to the adapter pipe.
     /// On a cold restart where this is still present, delivery to the adapter is uncertain: it
     /// returns to the reply box (if user-authored) instead of auto-re-executing in `queue`.
@@ -50,7 +56,7 @@ pub(super) struct Remembered {
 
 impl Remembered {
     pub(super) fn new(harness: Harness, account: String, id: String, cwd: String) -> Self {
-        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), priority_next: Vec::new(), in_flight: None, returned: Vec::new() }
+        Self { harness, account, id, cwd, turn: None, paused_turn: None, paused_at: None, tracks_pause: true, queue: Vec::new(), priority_next: Vec::new(), priority_next_ids: Vec::new(), in_flight: None, returned: Vec::new() }
     }
 
     fn needs_migration(&self) -> bool {
@@ -92,15 +98,17 @@ impl Remembered {
         // If a turn was cut off, keep queued prompts behind it so `reconnect` (or manual Carry on)
         // runs them in order once the resumed turn finishes; if no turn was running, return any
         // leftover user-authored queued prompts to the reply box instead of leaving them stranded.
+        let mut queue = self.queue;
+        let priority_next = queue::split_priority_next(self.priority_next, &self.priority_next_ids, &mut queue);
         let (priority_next, queue) = if self.turn.is_some() {
-            let priority_next = self.priority_next;
-            let mut queue = self.queue;
-            queue.retain(|m| !priority_next.iter().any(|p| p.id == m.id));
             queue::normalize(&mut queue);
             (priority_next, queue)
         } else {
-            queue::return_from(&mut returned, self.priority_next);
-            queue::return_from(&mut returned, self.queue);
+            for entry in priority_next.into_iter().chain(queue) {
+                if queue::is_user(&entry) && !returned.iter().any(|r| r.id == entry.id) {
+                    returned.push(entry.into_wire());
+                }
+            }
             (Vec::new(), Vec::new())
         };
         Hosted { account: self.account, id: self.id, cwd: self.cwd, note_seq, queue, priority_next, returned, remembered: true, cut_off: self.turn, not_cut_off: self.paused_at, ..Default::default() }
@@ -299,22 +307,31 @@ pub(super) struct QueueWrite {
     pub(super) path: PathBuf,
     pub(super) seed: Option<Remembered>,
     pub(super) queue: Vec<HeldPrompt>,
-    pub(super) priority_next: Vec<HeldPrompt>,
+    pub(super) priority_next_ids: Vec<String>,
     pub(super) in_flight: Option<HeldPrompt>,
     pub(super) returned: Vec<QueuedMessage>,
 }
 
 /// Builds a `QueueWrite` from `h`, optionally substituting tentative `next_queue` / `next_returned`
-/// slices so callers can persist to `hosted.json` before exposing a mutation in `state()`.
-pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPrompt]>, next_returned: Option<&[QueuedMessage]>) -> Option<QueueWrite> {
+/// slices (and optionally omitting `h.steering` when a tentative commit atomically clears it) so
+/// callers can persist to `hosted.json` before exposing a mutation in `state()`.
+pub(super) fn queue_write_for_opts(
+    key: &str,
+    h: &Hosted,
+    next_queue: Option<&[HeldPrompt]>,
+    next_returned: Option<&[QueuedMessage]>,
+    omit_steering: bool,
+) -> Option<QueueWrite> {
     if !h.remembered {
         return None;
     }
     let path = hosted_file_of(h)?;
     let base_queue = next_queue.unwrap_or(&h.queue);
-    let unwritten_steer = h.steering.as_ref().filter(|s| !s.written).map(|s| &s.msg);
+    let steering = (!omit_steering).then_some(h.steering.as_ref()).flatten();
+    let unwritten_steer = steering.filter(|s| !s.written).map(|s| &s.msg);
     let mut queue = Vec::with_capacity(
         base_queue.len()
+            + h.priority_next.len()
             + usize::from(unwritten_steer.is_some())
             + usize::from(h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight)),
     );
@@ -326,8 +343,19 @@ pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPr
     if let Some(msg) = unwritten_steer {
         queue.push(msg.clone());
     }
-    queue.extend(base_queue.iter().cloned());
-    let priority_next = h.priority_next.clone();
+    // Keep `priority_next` in the backward-readable disk `queue` ahead of `base_queue` and record
+    // its IDs separately in `priority_next_ids` so cold rollback to older builds never drops it.
+    for p in &h.priority_next {
+        if !queue.iter().any(|m| m.id == p.id) {
+            queue.push(p.clone());
+        }
+    }
+    for m in base_queue {
+        if !queue.iter().any(|e| e.id == m.id) {
+            queue.push(m.clone());
+        }
+    }
+    let priority_next_ids: Vec<String> = h.priority_next.iter().map(|m| m.id.clone()).collect();
     let mut returned = next_returned.map_or_else(|| h.returned.clone(), <[QueuedMessage]>::to_vec);
     // Persist an uncertain `in_flight` user prompt ONLY in disk `returned` (leaving `in_flight`
     // None on disk), ahead of any `deferred_returned` prompts: both pre-`d08a89973` builds (which
@@ -343,14 +371,11 @@ pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPr
             }
         }
     }
-    if let Some(sc) = &h.steering {
-        if sc.written && queue::is_user(&sc.msg) && !returned.iter().any(|m| m.id == sc.msg.id) {
-            returned.push(sc.msg.to_wire());
-        }
-        for d in &sc.deferred_returned {
-            if !returned.iter().any(|m| m.id == d.id) {
-                returned.push(d.clone());
-            }
+    if let Some(sc) = steering {
+        super::steer::merge_steering_returned(&mut returned, sc.written.then_some(&sc.msg), &sc.after_ids, &sc.deferred_returned);
+    } else if omit_steering {
+        if let Some(sc) = &h.steering {
+            super::steer::merge_steering_returned(&mut returned, None, &sc.after_ids, &sc.deferred_returned);
         }
     }
     let seed = release::harness_of(key).map(|harness| {
@@ -369,18 +394,22 @@ pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPr
         }
         r
     });
-    Some(QueueWrite { path, seed, queue, priority_next, in_flight: None, returned })
+    Some(QueueWrite { path, seed, queue, priority_next_ids, in_flight: None, returned })
+}
+
+pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPrompt]>, next_returned: Option<&[QueuedMessage]>) -> Option<QueueWrite> {
+    queue_write_for_opts(key, h, next_queue, next_returned, false)
 }
 
 pub(super) fn write_queue(_sync: &SyncGuard, key: &str, w: &QueueWrite) -> Result<()> {
-    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next, w.in_flight.as_ref(), &w.returned, None))
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, None))
 }
 
 /// Atomically commits both a queue transition (moving an in-flight prompt out of `queue` into
 /// transient `returned`) AND `TurnMark::Active` in a single checked `store::change` before
 /// `session/prompt` is written to the adapter pipe.
 pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, active_turn: Option<i64>) -> Result<()> {
-    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next, w.in_flight.as_ref(), &w.returned, active_turn))
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, active_turn))
 }
 
 pub(super) fn try_note_queue_locked(sync: &SyncGuard, key: &str) -> Result<()> {
@@ -413,7 +442,7 @@ fn note_queue_in(
     key: &str,
     seed: Option<&Remembered>,
     queue: &[HeldPrompt],
-    priority_next: &[HeldPrompt],
+    priority_next_ids: &[String],
     in_flight: Option<&HeldPrompt>,
     returned: &[QueuedMessage],
     active_turn: Option<i64>,
@@ -422,9 +451,10 @@ fn note_queue_in(
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
         if let Some(r) = all.iter_mut().find(|r| key_of(r.harness, &r.account, &r.id) == key) {
             let mut changed = false;
-            if r.queue != queue || r.priority_next != priority_next || r.in_flight.as_ref() != in_flight || r.returned != returned {
+            if r.queue != queue || !r.priority_next.is_empty() || r.priority_next_ids != priority_next_ids || r.in_flight.as_ref() != in_flight || r.returned != returned {
                 r.queue = queue.to_vec();
-                r.priority_next = priority_next.to_vec();
+                r.priority_next.clear();
+                r.priority_next_ids = priority_next_ids.to_vec();
                 r.in_flight = in_flight.cloned();
                 r.returned = returned.to_vec();
                 changed = true;
@@ -434,13 +464,14 @@ fn note_queue_in(
             }
             return changed;
         }
-        if queue.is_empty() && priority_next.is_empty() && in_flight.is_none() && returned.is_empty() && active_turn.is_none() {
+        if queue.is_empty() && priority_next_ids.is_empty() && in_flight.is_none() && returned.is_empty() && active_turn.is_none() {
             return false;
         }
         if let Some(base) = seed {
             let mut r = base.clone();
             r.queue = queue.to_vec();
-            r.priority_next = priority_next.to_vec();
+            r.priority_next.clear();
+            r.priority_next_ids = priority_next_ids.to_vec();
             r.in_flight = in_flight.cloned();
             r.returned = returned.to_vec();
             if let Some(began) = active_turn {
@@ -679,6 +710,70 @@ mod tests {
         assert_eq!(c_reloaded.cut_off, None);
         assert_eq!(c_reloaded.not_cut_off, Some(1050));
         state().sessions.remove(&cancel_key);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn priority_next_round_trips_with_cold_rollback_compat_and_deduped_idle_recovery() {
+        let dir = store::test_dir("acp-remember-priority-next");
+        let path = dir.join("hosted.json");
+        let key = key_of(Harness::Claude, "claude", "s-prio");
+        let prio_review = HeldPrompt {
+            id: "acp-q-100-1".into(),
+            at: 100,
+            text: crate::send::by_codealong("Selected review"),
+            author: Some(queue::QueueAuthor::Codealong),
+        };
+        let user_waiting = HeldPrompt { id: "acp-q-100-2".into(), at: 101, text: "User waiting".into(), author: Some(queue::QueueAuthor::User) };
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: "claude".into(),
+                id: "s-prio".into(),
+                cwd: "/w".into(),
+                running: true,
+                since: 1000,
+                priority_next: vec![prio_review.clone()],
+                queue: vec![user_waiting.clone()],
+                remembered: true,
+                remembered_file: Some(path.clone()),
+                ..Default::default()
+            },
+        );
+        try_note_queue(&key).unwrap();
+        state().sessions.remove(&key);
+
+        // Cold rollback check: older build ignoring `priority_next_ids` reads every runnable
+        // prompt from `queue` without losing `prio_review`.
+        #[derive(Deserialize)]
+        struct OldRemembered {
+            queue: Vec<HeldPrompt>,
+        }
+        let raw = std::fs::read(&path).unwrap();
+        let old: Vec<OldRemembered> = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(old[0].queue, vec![prio_review.clone(), user_waiting.clone()]);
+
+        // Current build active recovery reconstructs `priority_next` separately so `prio_review`
+        // runs first and alone ahead of `user_waiting`.
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        assert!(saved[0].priority_next.is_empty());
+        assert_eq!(saved[0].priority_next_ids, vec![prio_review.id.clone()]);
+        let active = saved[0].clone().into_hosted(2000);
+        assert_eq!(active.priority_next, vec![prio_review]);
+        assert_eq!(active.queue, vec![user_waiting]);
+
+        // Idle cold recovery with a user prompt in `priority_next` returns it exactly once (even
+        // if a legacy file also lists the ID in `priority_next` or `returned`).
+        let user_prio = HeldPrompt { id: "acp-q-200-1".into(), at: 200, text: "User priority".into(), author: Some(queue::QueueAuthor::User) };
+        let user_other = HeldPrompt { id: "acp-q-200-2".into(), at: 201, text: "User second".into(), author: Some(queue::QueueAuthor::User) };
+        let mut idle_row = Remembered::new(Harness::Claude, "claude".into(), "s-idle".into(), "/w".into());
+        idle_row.queue = vec![user_prio.clone(), user_other.clone()];
+        idle_row.priority_next = vec![user_prio.clone()];
+        idle_row.priority_next_ids = vec![user_prio.id.clone()];
+        let idle = idle_row.into_hosted(2000);
+        assert!(idle.priority_next.is_empty() && idle.queue.is_empty());
+        assert_eq!(idle.returned, vec![user_prio.into_wire(), user_other.into_wire()]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
