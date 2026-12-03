@@ -1311,7 +1311,7 @@ fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, au
         bail!("Stopped before it was sent.");
     }
     drop(_loading);
-    run_turn(ag.into_arc(), key.to_string(), text.to_string(), turn);
+    run_turn_as(ag.into_arc(), key.to_string(), text.to_string(), author, turn);
     Ok(crate::send::sent("Sent.".into()))
 }
 
@@ -1477,12 +1477,15 @@ fn abandon(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>, Opti
 /// here. Each is noted in hosted.json while it runs (`note_turn`), and one whose process ends
 /// under it is cut off, left noted.
 enum TurnStart {
-    Prompt(String, Claim),
+    Prompt(String, Option<QueueAuthor>, Claim),
     Resumed(Claim, u64, Receiver<rpc::Answer>, i64, Option<steer::SteerHandoff>),
     Settled(Claim, i64, Result<Value>),
 }
 fn run_turn(ag: Arc<Agent>, key: String, text: String, turn: Claim) {
-    run_turn_loop(ag, key, Some(TurnStart::Prompt(text, turn)));
+    run_turn_as(ag, key, text, None, turn);
+}
+fn run_turn_as(ag: Arc<Agent>, key: String, text: String, author: Option<QueueAuthor>, turn: Claim) {
+    run_turn_loop(ag, key, Some(TurnStart::Prompt(text, author, turn)));
 }
 /// Resumes waiting on an in-flight `session/prompt` handed over from the previous server build
 /// (`acp/handover.rs`), then runs any queued switches and prompts as `run_turn` does.
@@ -1537,7 +1540,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 TurnStart::Settled(turn, began, result) => {
                     (state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default(), turn, Some(began), None, result)
                 }
-                TurnStart::Prompt(text, turn) => {
+                TurnStart::Prompt(text, author, turn) => {
                     let (id, began) = {
                         let st = state();
                         let h = st.sessions.get(&key);
@@ -1548,7 +1551,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     // and `TurnMark::Active` before writing `session/prompt` to the pipe. If saving
                     // `in_flight` to `hosted.json` fails, abort before writing to the adapter so the
                     // prompt cannot run now and also re-run from disk after a restart.
-                    if queue::mark_starting_in_flight(&key, &turn, began).is_err() {
+                    if queue::mark_starting_in_flight(&key, &turn, began, Some((&text, author))).is_err() {
                         drop(ag);
                         retire_if_stale(&account);
                         return;
@@ -1651,7 +1654,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     h.since = next_note_id(h, now);
                     (h.cut_off, h.not_cut_off) = (None, None);
                     h.turn = Some(next_claim.clone());
-                    (Some((text, next_claim)), None)
+                    (Some((text, None, next_claim)), None)
                 } else {
                     (h.running, h.turn, h.since) = (false, None, now);
                     let should_close = std::mem::take(&mut h.close_after_turn);
@@ -1670,8 +1673,8 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             notify(Change::Stream(Stream { key: key.clone(), text: String::new(), tool: None }));
             notify(Change::Board);
             match next {
-                Some((text, next_claim)) => {
-                    entry = Some(TurnStart::Prompt(text, next_claim));
+                Some((text, author, next_claim)) => {
+                    entry = Some(TurnStart::Prompt(text, author, next_claim));
                 }
                 None => {
                     drop(ag);
@@ -5654,7 +5657,7 @@ done
             );
 
             // Atomically commit both the queue transition and `TurnMark::Active` right before `Claim::send()`.
-            queue::mark_starting_in_flight(&key, &turn, Some(1000)).unwrap();
+            queue::mark_starting_in_flight(&key, &turn, Some(1000), None).unwrap();
             assert!(turn.send());
             let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
             assert_eq!(disk[0].turn, Some(1000), "turn start must atomically commit TurnMark::Active");
@@ -5780,6 +5783,65 @@ done
             state().agents.remove(&account);
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// When a direct send (`send_as` -> `run_turn_as`) waits in `ready_model`, a second prompt B
+    /// queues behind it, and `commit_turn_start` fails on unwritable `hosted.json`, aborting
+    /// dispatch must preserve BOTH the user-authored direct prompt A and queued prompt B in FIFO
+    /// order in `Hosted::returned` instead of dropping A.
+    #[test]
+    fn failed_turn_start_commit_preserves_direct_send_ahead_of_queued_prompt() {
+        init(|_| {});
+        let dir = store::test_dir("acp-direct-send-commit-fail");
+        let hosted_path = dir.join("hosted.json");
+        let gate_model = dir.join("gate-model");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/set_config_option"'*) while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[{{\"id\":\"model\",\"category\":\"model\",\"currentValue\":\"gemini-4-neon\",\"options\":[{{\"value\":\"gemini-4-neon\"}}]}}]}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            gate_model.display()
+        );
+        let account = "test-direct-send-commit-fail";
+        let key = key_of(Harness::Antigravity, account, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, account.into(), "s1".into(), "/w".into())).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s1".into(),
+                cwd: "/w".into(),
+                loaded: true,
+                options: json!([{ "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }] }]),
+                no_model: Some(NoModel { asked: Some("gemini-4-neon".into()) }),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        stand_in(account, &script, &dir);
+        let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
+
+        // Direct send A reports "Sent." while its worker blocks in `ready_model`.
+        let s_a = send_as(&a, &key, "Direct prompt A", None, Some(QueueAuthor::User)).unwrap();
+        assert_eq!((s_a.message.as_str(), s_a.queued), ("Sent.", None));
+        wait_until("ready_model set_config_option sent", 10, || heard(&dir).iter().any(|l| l.contains(r#""method":"session/set_config_option""#)));
+        // Prompt B queues behind A while `hosted.json` is still writable.
+        let s_b = send_as(&a, &key, "Queued prompt B", None, Some(QueueAuthor::User)).unwrap();
+        assert!(s_b.queued.is_some());
+
+        // Corrupt `hosted.json` before `ready_model` completes so `commit_turn_start` fails.
+        std::fs::write(&hosted_path, "{corrupt json").unwrap();
+        std::fs::write(&gate_model, "go").unwrap();
+        wait_until("direct turn aborts cleanly", 10, || !state().sessions[&key].running && Arc::strong_count(&state().agents[account]) == 1);
+
+        let prompts: Vec<String> = heard(&dir).iter().filter_map(|l| serde_json::from_str::<Value>(l).unwrap().pointer("/params/prompt/0/text").and_then(Value::as_str).map(String::from)).collect();
+        assert!(prompts.is_empty(), "neither A nor B should reach adapter when turn-start commit fails: {prompts:?}");
+        let h = state().sessions[&key].clone();
+        assert!(h.queue.is_empty());
+        assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Direct prompt A", "Queued prompt B"], "both direct send A and queued prompt B must be recoverable in FIFO order");
+        assert!(h.error.as_deref().is_some_and(|e| e.contains("put back in the reply box")));
+
+        state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `cancel_begin` on a sent turn leaves `running` and `since` unchanged while bumping

@@ -438,9 +438,10 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
 /// Atomically commits both the `starting_prompt` queue transition (moving it out of persisted
 /// FIFO `queue` into rollback-safe transient `returned`) and `TurnMark::Active` in one checked
 /// `store::change` before `start_request_if("session/prompt")` writes to the pipe. Returns `Err`
-/// and aborts dispatch (returning unsent user prompts and running any deferred `close_after_turn`)
-/// if persisting the turn start fails while queue durability is required.
-pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64>) -> Result<()> {
+/// and aborts dispatch (returning any unsent user-authored `direct` or `starting_prompt` ahead of
+/// `h.queue`, and running any deferred `close_after_turn`) if persisting the turn start fails
+/// while queue durability is required.
+pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64>, direct: Option<(&str, Option<QueueAuthor>)>) -> Result<()> {
     let sync = lock_turn_sync();
     let (write, must_succeed) = {
         let mut st = state();
@@ -453,7 +454,7 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
         } else {
             false
         };
-        let must = marked || !h.queue.is_empty();
+        let must = marked || !h.priority_next.is_empty() || !h.queue.is_empty();
         (queue_write_for(key, h, None, None), must)
     };
     if let Some(w) = write.as_ref() {
@@ -464,6 +465,14 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
                     if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
                         let account = h.account.clone();
                         h.error = Some(format!("Couldn't save queue state before sending: {e:#}"));
+                        // For a direct send (`send_inner` -> `run_turn`) aborted because items
+                        // queued behind it during `load`/`ready_model`, seed `starting_prompt`
+                        // from the direct prompt so `return_on_error` recovers A ahead of B.
+                        if h.starting_prompt.is_none() {
+                            if let Some((text, author)) = direct {
+                                h.starting_prompt = Some(StartingPrompt { msg: make_as(text.to_string(), author), claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() });
+                            }
+                        }
                         let _ = return_on_error(h);
                         (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, now_ms());
                         let should_close = std::mem::take(&mut h.close_after_turn);

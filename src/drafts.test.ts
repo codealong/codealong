@@ -286,49 +286,81 @@ describe('drafts', () => {
     expect(reloaded.readDraft(editKey, editBacking)).toBe('Edited prompt');
   });
 
-  it('serializes overlapping cross-window returnQueuedLocked batches against shared storage', async () => {
-    const shared = memoryStorage();
+  it('serializes overlapping cross-window returnQueuedLocked batches under the per-session lock', async () => {
+    // Storage stub that simulates another window committing `[A, B]` between this window's
+    // `getItem` and `setItem` whenever the per-session lock is NOT held.
+    function racingStore(key: string, isLockHeld: () => boolean) {
+      const backing = memoryStorage();
+      let injected = false;
+      let readWhileHeld = false;
+      let wroteWhileHeld = false;
+      const store: DraftStorage = {
+        get length() { return backing.length; },
+        key: (i) => backing.key(i),
+        getItem: (k) => {
+          const val = backing.getItem(k);
+          if (k === 'codealong.draft.' + key) {
+            if (isLockHeld()) readWhileHeld = true;
+            else if (!injected) {
+              // Without the lock held, another window slips in `[A, B]` after our read and before our write.
+              injected = true;
+              backing.setItem(k, JSON.stringify({ text: 'Prompt A\n\nPrompt B', at: 101, returned: ['a', 'b'] }));
+            }
+          }
+          return val;
+        },
+        setItem: (k, v) => {
+          if (k === 'codealong.draft.' + key && isLockHeld()) wroteWhileHeld = true;
+          backing.setItem(k, v);
+        },
+        removeItem: (k) => backing.removeItem(k),
+      };
+      return { backing, store, stats: () => ({ injected, readWhileHeld, wroteWhileHeld }) };
+    }
+
+    // Negative control: unlocked `returnQueued` lets Window 2 slip between read and write, and Window 1 clobbers B.
+    const unlockedKey = 'antigravity:antigravity:unlocked-race';
+    const unlocked = racingStore(unlockedKey, () => false);
+    expect(returnQueued(unlockedKey, [{ id: 'a', text: 'Prompt A' }], unlocked.store, 100)).toEqual(['a']);
+    expect(unlocked.stats().injected).toBe(true);
+    expect(readDraft(unlockedKey, unlocked.backing)).toBe('Prompt A');
+
+    // Locked `returnQueuedLocked` acquires `codealong.draft.<key>`, holds it across read + write
+    // (blocking any intervening write), and serializes overlapping `[A]` and `[A, B]` calls.
+    const held = new Set<string>();
+    const requested: string[] = [];
     const tails = new Map<string, Promise<unknown>>();
     const sharedLocks: DraftLockManager = {
       request: <T>(name: string, cb: () => T | Promise<T>): Promise<T> => {
+        requested.push(name);
         const prev = tails.get(name) ?? Promise.resolve();
         const next = prev.then(async () => {
-          // Yield a microtask so overlapping callers definitely contend on the lock.
-          await Promise.resolve();
-          return cb();
+          expect(held.has(name)).toBe(false);
+          held.add(name);
+          try {
+            await Promise.resolve();
+            return await cb();
+          } finally {
+            held.delete(name);
+          }
         });
         tails.set(name, next.then(() => undefined, () => undefined));
         return next;
       },
     };
 
-    // Window 1 starts for `[A]` while Window 2 starts for `[A, B]` (and vice versa): neither can
-    // overwrite the other's merged draft, so B is never lost after acknowledgement.
-    const k1 = 'antigravity:antigravity:overlap-1';
+    const k1 = 'antigravity:antigravity:locked-race';
+    const locked = racingStore(k1, () => held.has('codealong.draft.' + k1));
     const [ack1, ack2] = await Promise.all([
-      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }], shared, 100, sharedLocks),
-      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }, { id: 'b', text: 'Prompt B' }], shared, 101, sharedLocks),
+      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }], locked.store, 100, sharedLocks),
+      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }, { id: 'b', text: 'Prompt B' }], locked.store, 101, sharedLocks),
     ]);
+    expect(requested).toEqual(['codealong.draft.' + k1, 'codealong.draft.' + k1]);
+    expect(locked.stats()).toEqual({ injected: false, readWhileHeld: true, wroteWhileHeld: true });
+    expect(held.size).toBe(0);
     expect(ack1).toEqual(['a']);
     expect(ack2).toEqual(['a', 'b']);
-    expect(readDraft(k1, shared)).toBe('Prompt A\n\nPrompt B');
-
-    const k2 = 'antigravity:antigravity:overlap-2';
-    const [ack3, ack4] = await Promise.all([
-      returnQueuedLocked(k2, [{ id: 'a', text: 'Prompt A' }, { id: 'b', text: 'Prompt B' }], shared, 100, sharedLocks),
-      returnQueuedLocked(k2, [{ id: 'a', text: 'Prompt A' }], shared, 101, sharedLocks),
-    ]);
-    expect(ack3).toEqual(['a', 'b']);
-    expect(ack4).toEqual(['a']);
-    expect(readDraft(k2, shared)).toBe('Prompt A\n\nPrompt B');
-
-    // Also verifies disjoint overlapping batches `[A]` and `[B]` both survive.
-    const k3 = 'antigravity:antigravity:overlap-3';
-    await Promise.all([
-      returnQueuedLocked(k3, [{ id: 'a', text: 'Prompt A' }], shared, 100, sharedLocks),
-      returnQueuedLocked(k3, [{ id: 'b', text: 'Prompt B' }], shared, 101, sharedLocks),
-    ]);
-    expect(readDraft(k3, shared)).toBe('Prompt A\n\nPrompt B');
+    expect(readDraft(k1, locked.backing)).toBe('Prompt A\n\nPrompt B');
   });
 
   it('hears another window change a session’s draft', () => {
