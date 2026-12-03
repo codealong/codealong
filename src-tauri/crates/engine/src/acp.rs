@@ -596,11 +596,7 @@ fn current(st: &State, account: &str, link: &rpc::Link) -> bool {
 fn stopped(account: &str, link: &rpc::Link) {
     if !current(&state(), account, link) { return; }
     if !link.is_terminated() { link.abort(); }
-    let changed = {
-        let mut st = state();
-        if !current(&st, account, link) { return; }
-        let_go(&mut st, account)
-    };
+    let changed = { let mut st = state(); if !current(&st, account, link) { return; } let_go(&mut st, account) };
     remember::persist_let_go(changed);
     notify(Change::Board);
 }
