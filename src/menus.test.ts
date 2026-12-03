@@ -585,8 +585,7 @@ describe('what each window can do to a session', () => {
     'a session a conversation links, in the waiting window': { of: ['waiting', 'waitingNamed'], without: ['left', 'failed'] },
     'the notch’s card': { of: ['notch', 'card'] },
     'a session the notch’s card names': { of: ['notchNamed', 'card'], without: ['ownTerminal'] },
-    // Peek.tsx `putBack`: only from a window the session is kept in.
-    'the peek’s card': { of: ['peek', 'card'], without: ['putBack'] },
+    'the peek’s card': { of: ['peek', 'card'] },
     'a kept session’s window': { of: ['peek', 'card'] },
     'a session the peek’s card names': { of: ['peekNamed', 'card'], without: ['ownTerminal'] },
   };
@@ -613,7 +612,6 @@ describe('what each window can do to a session', () => {
     keys: ['main', 'card'],
     answering: ['card'],
     heading: ['bar'],
-    putBack: ['peek'],
     windows: ['main'],
     newSession: ['main'],
     todos: ['main'],
@@ -638,7 +636,6 @@ describe('what each window can do to a session', () => {
     answering: false,
     heading: true,
     reveal: noop,
-    putBack: noop,
     windows: new Set(),
     reply: noop,
     editors: { apps, icons: {} },
@@ -704,8 +701,7 @@ describe('what each window can do to a session', () => {
       'the notch’s card': ['New terminal', 'Open in main window', 'Labels ›', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…'],
       'a session the notch’s card names': ['Open in main window', 'Labels ›', 'Pin session', 'Pin to desktop', 'Merge #7 and done…'],
       'the peek’s card': ['New terminal', 'Open in main window', 'Labels ›', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…'],
-      // Kept on the desktop, it goes back to the main window in place of showing there.
-      'a kept session’s window': ['New terminal', 'Put back in main window', 'Labels ›', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…'],
+      'a kept session’s window': ['New terminal', 'Open in main window', 'Labels ›', 'Rename…', 'Pin session', 'Pin to desktop', 'Merge #7 and done…'],
       'a session the peek’s card names': ['Open in main window', 'Labels ›', 'Pin session', 'Pin to desktop', 'Merge #7 and done…'],
     });
   });

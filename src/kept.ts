@@ -1,8 +1,7 @@
 // The sessions kept in windows of their own (kept.rs): popped out of the main window's panel, or
 // kept from the peek or the notch. A window that shows sessions in panels follows which they are,
-// read once and then heard as one pops out or closes, and shows a kept one's place, with the ways
-// to its window and back, rather than a second copy of its conversation and box
-// (SessionPanel.tsx `KeptAway`).
+// read once and then heard as one pops out or closes, so its pop-out button and menu offer Show
+// its window while one is open.
 
 import { useSyncExternalStore } from 'react';
 import { onSessionWindows, sessionWindows } from './api';

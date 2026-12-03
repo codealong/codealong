@@ -26,13 +26,12 @@
 // or a row's menu shows it with its name ready to change.
 //
 // The main window's panel pops the session out into a window of its own (its header's button, or
-// Open in its own window in its menu): the window the peek's Keep makes (kept.rs). While it's out
-// the panel keeps its strip, its header and the terminal it runs in (a card doesn't show that
-// one), and says where its conversation went, with the ways to its window and back (`KeptAway`),
-// as the drawer does for a terminal popped out.
+// Open in its own window in its menu): the window the peek's Keep makes (kept.rs). The panel
+// stays as it was, showing the conversation, box and drawer in both places; its header button and
+// menu offer Show its window while one is open.
 
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { runCommand, sessionPutBack, sessionWindow } from '../api';
+import { runCommand } from '../api';
 import { below, showContextMenu, type MenuAction, type MenuGroup, type MenuSpec } from '../contextMenu';
 import { shortOf } from '../devices';
 import { useKeptSessions } from '../kept';
@@ -60,7 +59,6 @@ import { LiveStrip } from './Listening';
 import { useListening } from '../listening';
 import type { FindAsk } from './ThreadFind';
 import { keysSaid } from '../platform';
-import { errorText } from '../report';
 
 /** Working through what waits on you: the next after this one. */
 export interface Queue {
@@ -106,7 +104,7 @@ export interface Hotkeys {
 /** How the one before went: sent, or why it didn't go. */
 export type Notice = { text: string; error: boolean };
 
-export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' | 'compact' | 'accountBelow' | 'inMain' | 'onMove' | 'onPopOut'> {
+export interface SessionPanelProps extends Omit<SessionHeaderProps, 'seenAbove' | 'compact' | 'accountBelow' | 'inMain' | 'onMove' | 'onPopOut' | 'poppedOut'> {
   /** A panel in the main window, or a card of its own (the bar's peek, the waiting
    *  window), where a right-click anywhere but the box gives the session's menu. */
   variant?: 'panel' | 'card';
@@ -502,32 +500,6 @@ export function QueueStrip({ queue, notice, hotkeys, session, actions, onSeen, b
   );
 }
 
-/** Where a session kept in a window of its own was, in the main window's panel: what it is, and
- *  the ways to its window and back, as the drawer has them for a terminal popped out. */
-function KeptAway({ sessionKey }: { sessionKey: string }) {
-  const [error, setError] = useState<string | null>(null);
-  const onError = (e: unknown) => setError(errorText(e));
-  return (
-    <section className="ca-sessinsp-away" aria-label="Its conversation">
-      <Icon name="picture-in-picture-on" size={20} />
-      <p className="ca-sessinsp-away-said">It’s in a window of its own.</p>
-      <div className="ca-sessinsp-away-acts">
-        <Button size="sm" variant="ghost" onClick={() => void sessionWindow(sessionKey, true).catch(onError)}>
-          Show its window
-        </Button>
-        <Button size="sm" onClick={() => void sessionPutBack(sessionKey).catch(onError)}>
-          Put it back here
-        </Button>
-      </div>
-      {error && (
-        <p className="ca-sessinsp-away-failed" role="status">
-          {error}
-        </p>
-      )}
-    </section>
-  );
-}
-
 export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, autoFocus, keys, onSending, onSent, onFailed, onAnswered, onDone, onLoaded, onThreadMenu, find, dialog, terminals, ...header }: SessionPanelProps) {
   const { lane, session: s, apps, now, onOpen, onMenu, device, renaming } = header;
   const listening = useListening(s.key);
@@ -582,16 +554,15 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
   const view = useSessionView(key);
   const inTerminal = !!home && view === 'terminal';
   const toBox = () => document.querySelector<HTMLTextAreaElement>(`[data-shows-session="${CSS.escape(key)}"] .ca-composer-field textarea`)?.focus();
-  // Kept in a window of its own (kept.rs), its conversation, box and drawer are there, and the
-  // main window's panel says so in their place; a card is such a window, or shows one only for a
-  // moment. The terminal it runs in stays here, where alone it's shown.
-  const away = useKeptSessions(variant === 'panel').has(key);
-  const popOut = variant === 'panel' && !away ? header.actions?.window?.run : undefined;
+  // Kept in a window of its own (kept.rs), the panel stays as it was, and its pop-out button shows
+  // that its window is open and brings it forward on a click.
+  const poppedOut = useKeptSessions(variant === 'panel').has(key);
+  const popOut = variant === 'panel' ? header.actions?.window?.run : undefined;
   const body = (
-    <FileTerminalSession.Provider value={folder !== null && terminals && !away ? key : null}>
+    <FileTerminalSession.Provider value={folder !== null && terminals ? key : null}>
           {/* The way back goes on the strip where there's one, else over the header. */}
           <QueueStrip queue={queue} notice={notice} hotkeys={hotkeys} session={s} actions={header.actions} onSeen={header.onSeen} back={hotkeys ? header.back : undefined} />
-          <SessionHeader {...header} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onMove={moves && (() => ask(null))} onPopOut={popOut} />
+          <SessionHeader {...header} back={hotkeys ? undefined : header.back} seenAbove={!!hotkeys} compact={variant === 'card'} accountBelow={replies} inMain={variant === 'panel'} onMove={moves && (() => ask(null))} onPopOut={popOut} poppedOut={poppedOut} />
           {home && <SessionViewSwitch sessionKey={key} home={home} view={view} />}
           {inTerminal && home && (
             <SessionTerminal
@@ -604,8 +575,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               }}
             />
           )}
-          {!inTerminal && away && <KeptAway sessionKey={key} />}
-          {!inTerminal && !away && <SessionThread
+          {!inTerminal && <SessionThread
             key={s.key}
             session={s}
             now={now}
@@ -627,8 +597,8 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               ) : null
             }
           />}
-          {!inTerminal && !away && listening && <LiveStrip sessionKey={s.key} listening={listening} />}
-          {inTerminal || away ? null : device && !device.online ? (
+          {!inTerminal && listening && <LiveStrip sessionKey={s.key} listening={listening} />}
+          {inTerminal ? null : device && !device.online ? (
             <p className="ca-sessinsp-remote" role="status">
               {device.name} isn't connected, so nothing can reach this session from here right now.
             </p>
@@ -658,7 +628,7 @@ export function SessionPanel({ variant = 'panel', zoom, queue, notice, hotkeys, 
               above={copy ? <MovedNote to={copy} onShow={header.onShowSession} /> : <SnoozeSuggestion session={s} snooze={header.actions?.snooze} now={now} />}
             />
           )}
-          {folder !== null && terminals && !away && (
+          {folder !== null && terminals && (
             <TerminalDrawer
               session={s}
               folder={folder}

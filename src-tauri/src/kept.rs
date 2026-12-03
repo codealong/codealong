@@ -17,9 +17,9 @@
 //! nothing to the copy: its page ends the copy first when that's what you asked for.
 //!
 //! A session's panel in the main window pops out the same way (`pop_session`), into the window
-//! the peek's Keep makes, beside the window it left. Every window hears which sessions are kept
-//! (`session-windows`), and the main window's panel shows a kept session's place, with the ways to
-//! its window and back (`put_back_session`), rather than a second copy of its conversation and box.
+//! the peek's Keep makes, beside the window that asked. Every window hears which sessions are kept
+//! (`session-windows`), so the panel's pop-out button and menu offer Show its window while one is
+//! open; the panel itself stays as it was.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -324,15 +324,6 @@ pub fn pop_session(app: &AppHandle, key: String, from: Option<Rect>, keys: bool)
     open(app, label, Kind::Session);
     tell_sessions(app);
     Ok(())
-}
-
-/// Puts a session kept in a window of its own back: its window closes, and the main window's
-/// panel shows it again.
-pub fn put_back_session(app: &AppHandle, key: &str) {
-    let label = app.try_state::<State>().and_then(|s| s.inner.lock().ok().and_then(|i| i.label_of(key, false)));
-    if let Some(label) = label {
-        close(app, &label);
-    }
 }
 
 /// The sessions kept in windows of their own.

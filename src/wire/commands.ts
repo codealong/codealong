@@ -237,7 +237,6 @@ export interface AppCommands {
   sent_files: { args: { paths: Array<string> }; result: Array<SentState> };
   server_wait: { args: Record<string, never>; result: ServerWait | null };
   session_at: { args: { key: string }; result: SessionAt | null };
-  session_put_back: { args: { key: string; reveal?: JsonValue | null }; result: void };
   session_window: { args: { key: string; keys?: boolean | null }; result: void };
   session_windows: { args: Record<string, never>; result: Array<string> };
   set_bar_mode: { args: { mode: BarMode }; result: void };
