@@ -436,6 +436,11 @@ fn queue_write_inner(
             if active {
                 if !pre_dispatch {
                     r.turn = Some(h.since);
+                } else if let Some(cut) = h.recovering_cut {
+                    // Reconstructing a missing row during pre-dispatch `carry_on`: keep the
+                    // original cut marker so cold reload before dispatch preserves recovery and
+                    // any queued follow-ups instead of returning them to the composer.
+                    r.turn = Some(cut);
                 }
             } else {
                 // Preserve `cancel_begin`'s reserved monotonic note id (`h.note_seq`) so the
@@ -443,6 +448,8 @@ fn queue_write_inner(
                 r.paused_turn = Some(if cancelled { h.note_seq.max(h.since) } else { h.since });
                 r.paused_at = Some(h.not_cut_off.unwrap_or_else(now_ms));
             }
+        } else if let Some(cut) = h.cut_off {
+            r.turn = Some(cut);
         }
         r
     });
@@ -547,7 +554,8 @@ fn note_queue_in(
             }
             return changed;
         }
-        if queue.is_empty() && priority_next_ids.is_empty() && in_flight.is_none() && returned.is_empty() && active_turn.is_none() {
+        let seed_has_turn = seed.is_some_and(|s| s.turn.is_some() || s.paused_turn.is_some());
+        if queue.is_empty() && priority_next_ids.is_empty() && in_flight.is_none() && returned.is_empty() && active_turn.is_none() && !seed_has_turn {
             return false;
         }
         if let Some(base) = seed {

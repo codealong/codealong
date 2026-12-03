@@ -335,27 +335,64 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
     Ok(true)
 }
 
-/// Tears down a brand-new `acp::start` session that failed before returning its key (e.g.
-/// `seed_starting_prompt` couldn't write `hosted.json`): removes it from `state().sessions`,
-/// closes or deletes it in the adapter, and removes any persisted row so worktree rollback never
-/// runs out from under a live session.
-pub(super) fn rollback_fresh(ag: &Agent, harness: Harness, key: &str) {
-    let removed = state().sessions.remove(key).map(|h| {
-        let path = h.remembered.then(|| hosted_file_of(&h)).flatten();
-        (h.account, h.id, path)
-    });
-    if let Some((account, id, path)) = removed {
-        if ag.can("close") {
-            let _ = send_close(ag, &id);
-        } else if ag.can("delete") {
-            let _ = ag.request("session/delete", json!({ "sessionId": id }), Some(REQUEST_TIMEOUT));
+/// Tears down a provisional `acp::start` session created by `session/new` when setup (`start_mode`,
+/// `tune`, or initial `hosted.json` persistence) fails before returning its key. Returns `true`
+/// only when the adapter no longer holds the session or its on-disk lock so `start_at` may roll
+/// back a newly created worktree. Otherwise keeps ownership tracked and retryable in
+/// `state().sessions` (and never touches a key already claimed by another turn) and returns `false`.
+pub(super) fn teardown_fresh(
+    ag: &Agent,
+    harness: Harness,
+    account: &str,
+    id: &str,
+    cwd: &str,
+    options: serde_json::Value,
+    model: Option<&str>,
+    #[cfg(test)] remembered_file: Option<std::path::PathBuf>,
+) -> bool {
+    let key = key_of(harness, account, id);
+    if state().sessions.contains_key(&key) {
+        return false;
+    }
+    if ag.client.is_closed() {
+        return true;
+    }
+    let holds_lock = crate::harness::adapter(harness).acp_holds_lock_after_close();
+    let close_attempted = !holds_lock && ag.can("close");
+    if close_attempted && send_close(ag, id).is_ok() {
+        return true;
+    }
+    // Keep ownership tracked in `state().sessions` so retries (`close`/`release`) can finish
+    // teardown and `start_at` preserves any new worktree while the adapter still holds the session.
+    let inserted = {
+        let mut st = state();
+        if st.sessions.contains_key(&key) {
+            false
+        } else {
+            st.sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: account.to_string(),
+                    id: id.to_string(),
+                    cwd: cwd.to_string(),
+                    loaded: !close_attempted,
+                    held: true,
+                    no_model: super::no_model(&options, model),
+                    options,
+                    remembered: true,
+                    #[cfg(test)]
+                    remembered_file,
+                    ..Default::default()
+                },
+            );
+            true
         }
-        if let Some(path) = path {
-            let _sync = lock_turn_sync();
-            let _ = unremember_in(&path, harness, &account, &id);
-        }
+    };
+    if inserted {
+        super::remember_for(&key, Remembered::new(harness, account.to_string(), id.to_string(), cwd.to_string()));
         notify(Change::Board);
     }
+    false
 }
 
 /// Removes a session from `hosted.json`, under the file's lock, leaving every other entry intact.
