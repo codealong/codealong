@@ -291,7 +291,7 @@ impl SteerHandoff {
                                     }
                                     h.turn = Some(self.prev_turn.clone());
                                     h.prompt_id = Some(self.prev_prompt_id);
-                                    if is_refused {
+                                    if is_refused && !h.steering.as_ref().is_some_and(|sc| sc.superseded) {
                                         if let Some((msg, before_ids, after_ids)) = queued {
                                             h.queue_gen = h.queue_gen.wrapping_add(1);
                                             if turn_stopped_or_failed(&Some(self.prev_turn), prev_cancel_gen, h) {
@@ -338,13 +338,15 @@ impl SteerHandoff {
                         let updated = {
                             let mut st = state();
                             if let Some(h) = st.sessions.get_mut(&self.key).filter(|h| h.running && h.turn.as_ref().is_some_and(|t| t.is(&self.new_turn))) {
-                                if let Some((msg, before_ids, after_ids)) = queued {
+                                if h.steering.as_ref().is_some_and(|sc| sc.superseded) {
+                                    flush_steering_returned(h, None);
+                                } else if let Some((msg, before_ids, after_ids)) = queued {
                                     h.queue_gen = h.queue_gen.wrapping_add(1);
                                     if turn_stopped_or_failed(&Some(self.new_turn.clone()), prev_cancel_gen, h) {
                                         if h.steering.is_some() {
                                             flush_steering_returned(h, Some(&msg));
                                         } else {
-                                            merge_steering_returned(&mut h.returned, Some(&msg), &after_ids, &[]);
+                                            merge_steering_returned(&mut h.returned, Some(&msg), &before_ids, &after_ids, &[]);
                                         }
                                     } else {
                                         flush_steering_returned(h, None);
@@ -409,15 +411,24 @@ pub(super) fn notify_superseded(h: &mut Hosted, turn: &Claim, req_id: Option<u64
 pub(super) struct SteerClaim {
     pub(super) msg: HeldPrompt,
     pub(super) written: bool,
-    /// Queue IDs that sat after `msg` when claimed, so Stop and recovery snapshots merge `msg`
-    /// back at its original relative position among `deferred_returned`.
+    /// Set by `queue::enqueue_running` if a newer own-PR review for the same PR URL enters
+    /// `h.queue` while this older review's steering RPC is in flight, so neither rollback nor
+    /// `promptRequired` promotion can resurrect the stale review.
+    pub(super) superseded: bool,
+    /// Stable slot keys (`id` plus any PR review URL) that sat before/after `msg` when claimed,
+    /// so Stop, recovery snapshots, and rollback merge `msg` back at its original relative position.
+    pub(super) before_ids: Vec<String>,
     pub(super) after_ids: Vec<String>,
     pub(super) deferred_returned: Vec<QueuedMessage>,
 }
 
 impl SteerClaim {
-    pub(super) fn new(msg: HeldPrompt, after_ids: Vec<String>) -> Self {
-        Self { msg, written: false, after_ids, deferred_returned: Vec::new() }
+    pub(super) fn new(msg: HeldPrompt, before_ids: Vec<String>, after_ids: Vec<String>) -> Self {
+        Self { msg, written: false, superseded: false, before_ids, after_ids, deferred_returned: Vec::new() }
+    }
+
+    fn written(msg: HeldPrompt, before_ids: Vec<String>, after_ids: Vec<String>) -> Self {
+        Self { msg, written: true, superseded: false, before_ids, after_ids, deferred_returned: Vec::new() }
     }
 }
 
@@ -456,12 +467,14 @@ fn turn_stopped_or_failed(orig: &Option<Claim>, orig_cancel_gen: u64, h: &Hosted
     orig.as_ref().is_some_and(|c| c.is_cancelled() || c.stopped()) || h.cancel_gen != orig_cancel_gen || h.cancelling > 0 || h.error.is_some() || h.deleting
 }
 
-/// Undoes a pending steering/priority claim on write failure: restores `msg` into `h.queue` at its
-/// original relative position whenever the turn was neither stopped nor failed and either is still
-/// running or ended cleanly during server handover (leaving `h.queue` for the replacement server);
-/// otherwise flushes `msg` into `h.returned` in original order.
+/// Undoes a pending steering/priority claim on write failure: drops stale superseded reviews,
+/// restores `msg` into `h.queue` at its original relative position whenever the turn was neither
+/// stopped nor failed and either is still running or ended cleanly during server handover (leaving
+/// `h.queue` for the replacement server), or flushes `msg` into `h.returned` in original order.
 fn rollback_steer_claim(h: &mut Hosted, msg: HeldPrompt, before_ids: &[String], after_ids: &[String], orig_turn: &Option<Claim>, orig_cancel_gen: u64, handing_over: bool) {
-    if !turn_stopped_or_failed(orig_turn, orig_cancel_gen, h) && (h.running || handing_over) {
+    if h.steering.as_ref().is_some_and(|sc| sc.superseded) {
+        flush_steering_returned(h, None);
+    } else if !turn_stopped_or_failed(orig_turn, orig_cancel_gen, h) && (h.running || handing_over) {
         flush_steering_returned(h, None);
         queue::restore_relative(&mut h.queue, msg, before_ids, after_ids);
     } else {
@@ -519,13 +532,23 @@ fn persist_after_delivery(key: &str) -> Option<String> {
 }
 
 /// Merges `deferred` (and an optional unsent/uncertain user `msg`, placed ahead of the first
-/// surviving item whose ID is in `after_ids`) into `target`, preserving original queue order
-/// without duplicating IDs already present in `target`.
-pub(super) fn merge_steering_returned(target: &mut Vec<QueuedMessage>, msg: Option<&HeldPrompt>, after_ids: &[String], deferred: &[QueuedMessage]) {
+/// surviving item in `after_ids`, else after the last surviving item in `before_ids`, else at `0`
+/// so prompts enqueued while `msg` was in flight stay behind it) into `target` without duplicates.
+pub(super) fn merge_steering_returned(
+    target: &mut Vec<QueuedMessage>,
+    msg: Option<&HeldPrompt>,
+    before_ids: &[String],
+    after_ids: &[String],
+    deferred: &[QueuedMessage],
+) {
     let mut batch: Vec<QueuedMessage> = deferred.iter().filter(|d| !target.iter().any(|r| r.id == d.id)).cloned().collect();
     if let Some(m) = msg.filter(|m| queue::is_user(m)) {
         if !target.iter().any(|r| r.id == m.id) && !batch.iter().any(|r| r.id == m.id) {
-            let pos = batch.iter().position(|d| after_ids.iter().any(|id| id == &d.id)).unwrap_or(batch.len());
+            let pos = batch
+                .iter()
+                .position(|d| after_ids.iter().any(|id| id == &d.id))
+                .or_else(|| batch.iter().rposition(|d| before_ids.iter().any(|id| id == &d.id)).map(|i| i + 1))
+                .unwrap_or(0);
             batch.insert(pos, m.to_wire());
         }
     }
@@ -536,8 +559,8 @@ pub(super) fn merge_steering_returned(target: &mut Vec<QueuedMessage>, msg: Opti
 /// `returned_user` (if the steered prompt itself was not delivered and is user-authored) at its
 /// original relative position among the deferred entries.
 pub(super) fn flush_steering_returned(h: &mut Hosted, returned_user: Option<&HeldPrompt>) {
-    let (after_ids, deferred) = h.steering.take().map(|sc| (sc.after_ids, sc.deferred_returned)).unwrap_or_default();
-    merge_steering_returned(&mut h.returned, returned_user, &after_ids, &deferred);
+    let (before_ids, after_ids, deferred) = h.steering.take().map(|sc| (sc.before_ids, sc.after_ids, sc.deferred_returned)).unwrap_or_default();
+    merge_steering_returned(&mut h.returned, returned_user, &before_ids, &after_ids, &deferred);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -670,6 +693,236 @@ enum PromptSteerResult {
     Uncertain(String),
 }
 
+fn rollback_prompt_steer(
+    key: &str,
+    prep: &PromptSteerPrep,
+    err: anyhow::Error,
+    prev_settled: Option<Result<Value>>,
+    queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>,
+    uncertain: bool,
+) -> Result<PromptSteerResult> {
+    rollback_prompt_steer_locked(lock_turn_sync(), key, prep, err, prev_settled, queued, uncertain)
+}
+
+fn rollback_prompt_steer_locked(
+    sync: super::remember::SyncGuard,
+    key: &str,
+    prep: &PromptSteerPrep,
+    err: anyhow::Error,
+    prev_settled: Option<Result<Value>>,
+    queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>,
+    uncertain: bool,
+) -> Result<PromptSteerResult> {
+    let mut settle_prev: Option<(Arc<Agent>, Claim, i64, Result<Value>)> = None;
+    {
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key) {
+            let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn));
+            let prev_still_pending = h.superseded.as_ref().is_some_and(|s| s.matches(&prep.prev_turn, prep.prev_prompt_id));
+            if prev_still_pending {
+                h.superseded = None;
+            }
+            let superseded_review = h.steering.as_ref().is_some_and(|sc| sc.superseded);
+            if still_ours {
+                if prep.new_turn.is_cancelled() {
+                    prep.prev_turn.mark_cancelled();
+                }
+                let stopped = turn_stopped_or_failed(&Some(prep.prev_turn.clone()), prep.prev_cancel_gen, h);
+                if prev_still_pending {
+                    h.turn = Some(prep.prev_turn.clone());
+                    h.prompt_id = Some(prep.prev_prompt_id);
+                    if uncertain || superseded_review {
+                        flush_steering_returned(h, None);
+                    } else if let Some((msg, before_ids, after_ids)) = queued {
+                        h.queue_gen = h.queue_gen.wrapping_add(1);
+                        if stopped {
+                            flush_steering_returned(h, Some(&msg));
+                        } else {
+                            flush_steering_returned(h, None);
+                            queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
+                        }
+                    } else {
+                        flush_steering_returned(h, None);
+                    }
+                } else {
+                    let prev_res = prev_settled.or_else(|| {
+                        while let Ok(sig) = prep.signal_rx.try_recv() {
+                            if let SteerSignal::PreviousSettled(r) = sig {
+                                return Some(r);
+                            }
+                        }
+                        None
+                    });
+                    if uncertain || superseded_review {
+                        flush_steering_returned(h, None);
+                    } else if let Some((msg, before_ids, after_ids)) = queued {
+                        h.queue_gen = h.queue_gen.wrapping_add(1);
+                        if stopped {
+                            flush_steering_returned(h, Some(&msg));
+                        } else {
+                            // Restore the selected prompt's ID, author, and relative queue
+                            // position (whether user or automated) before normal turn-end
+                            // settlement runs so clean turn ends never drop automated messages
+                            // and failed turns return drafts in FIFO order.
+                            flush_steering_returned(h, None);
+                            queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
+                        }
+                    } else {
+                        flush_steering_returned(h, None);
+                    }
+                    h.turn = Some(prep.prev_turn.clone());
+                    h.prompt_id = None;
+                    if let Some(r) = prev_res {
+                        settle_prev = Some((prep.ag.0.clone(), prep.prev_turn.clone(), prep.prev_since, r));
+                    } else {
+                        h.running = false;
+                        h.turn = None;
+                    }
+                }
+            } else {
+                if queued.is_some() {
+                    h.queue_gen = h.queue_gen.wrapping_add(1);
+                }
+                if uncertain || superseded_review {
+                    flush_steering_returned(h, None);
+                } else if let Some((msg, _, _)) = queued {
+                    flush_steering_returned(h, Some(&msg));
+                } else {
+                    flush_steering_returned(h, None);
+                }
+            }
+        }
+    }
+    note_queue_locked(&sync, key);
+    drop(sync);
+    notify(Change::Board);
+    if let Some((ag, turn, began, r)) = settle_prev {
+        run_turn_loop(ag, key.to_string(), Some(TurnStart::Settled(turn, began, r)));
+    }
+    if uncertain {
+        Ok(PromptSteerResult::Uncertain(format!("{err:#}")))
+    } else {
+        Err(err)
+    }
+}
+
+fn finish_prompt_steer_after_write(
+    key: &str,
+    prep: PromptSteerPrep,
+    had_queued: bool,
+    deadline: Instant,
+) -> Result<PromptSteerResult> {
+    let take_queued = || prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).queued.take();
+    let recv_new_err = |mut prev_settled: Option<Result<Value>>| -> (anyhow::Error, bool, Option<Result<Value>>) {
+        let wait_until = Instant::now() + Duration::from_secs(1);
+        loop {
+            let left = wait_until.saturating_duration_since(Instant::now());
+            match prep.signal_rx.recv_timeout(left) {
+                Ok(SteerSignal::NewSettled(NewSteerOutcome::Refused(e))) => return (e, false, prev_settled),
+                Ok(SteerSignal::NewSettled(NewSteerOutcome::Uncertain(e))) => {
+                    return (anyhow!("Couldn't confirm Send now ({e:#}): it may have already reached the agent."), true, prev_settled);
+                }
+                Ok(SteerSignal::PreviousSettled(r)) => prev_settled = Some(r),
+                _ => return (anyhow!("The agent didn't take it into the turn."), false, prev_settled),
+            }
+        }
+    };
+
+    let wait_left = deadline.saturating_duration_since(Instant::now());
+    match prep.signal_rx.recv_timeout(wait_left) {
+        Ok(SteerSignal::PreviousSettled(Ok(v))) => {
+            let failed_first = {
+                let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
+                if is_clean_stop(&Ok(v.clone())) {
+                    rec.prev_clean = Some(v.clone());
+                }
+                matches!(prep.handoff_state.compare_exchange(STEER_PENDING, STEER_HANDED_OFF, Ordering::SeqCst, Ordering::SeqCst), Err(STEER_NEW_FAILED))
+            };
+            if failed_first {
+                let (e, uncertain, prev_res) = recv_new_err(Some(Ok(v)));
+                return rollback_prompt_steer(key, &prep, e, prev_res, take_queued(), uncertain);
+            }
+        }
+        Ok(SteerSignal::PreviousSettled(Err(prev_err))) => {
+            // Previous prompt errored (e.g. adapter exited with both requests outstanding): never
+            // claim delivery succeeded. Wait briefly to see whether the new prompt also failed.
+            let wait_until = Instant::now() + Duration::from_secs(1);
+            loop {
+                let left = wait_until.saturating_duration_since(Instant::now());
+                match prep.signal_rx.recv_timeout(left) {
+                    Ok(SteerSignal::NewSettled(NewSteerOutcome::Ok)) => break,
+                    Ok(SteerSignal::NewSettled(NewSteerOutcome::Refused(e))) => return rollback_prompt_steer(key, &prep, e, Some(Err(prev_err)), take_queued(), false),
+                    Ok(SteerSignal::NewSettled(NewSteerOutcome::Uncertain(e))) => {
+                        return rollback_prompt_steer(
+                            key,
+                            &prep,
+                            anyhow!("Couldn't confirm Send now ({e:#}): it may have already reached the agent."),
+                            Some(Err(prev_err)),
+                            take_queued(),
+                            true,
+                        );
+                    }
+                    _ => {
+                        if matches!(prep.handoff_state.compare_exchange(STEER_PENDING, STEER_HANDED_OFF, Ordering::SeqCst, Ordering::SeqCst), Err(STEER_NEW_FAILED)) {
+                            let (e, uncertain, prev_res) = recv_new_err(Some(Err(prev_err)));
+                            return rollback_prompt_steer(key, &prep, e, prev_res, take_queued(), uncertain);
+                        }
+                        {
+                            let mut st = state();
+                            if let Some(h) = st.sessions.get_mut(key) {
+                                flush_steering_returned(h, None);
+                            }
+                        }
+                        let _ = persist_after_delivery(key);
+                        notify(Change::Board);
+                        return Ok(PromptSteerResult::Uncertain(format!("Couldn't confirm Send now ({prev_err:#}): it may have already reached the agent.")));
+                    }
+                }
+            }
+        }
+        Ok(SteerSignal::NewSettled(NewSteerOutcome::Ok)) => {}
+        Ok(SteerSignal::NewSettled(NewSteerOutcome::Refused(e))) => return rollback_prompt_steer(key, &prep, e, None, take_queued(), false),
+        Ok(SteerSignal::NewSettled(NewSteerOutcome::Uncertain(e))) => {
+            return rollback_prompt_steer(key, &prep, anyhow!("Couldn't confirm Send now ({e:#}): it may have already reached the agent."), None, take_queued(), true);
+        }
+        Err(_) => {
+            match prep.handoff_state.compare_exchange(STEER_PENDING, STEER_TIMED_OUT, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => {
+                    // Keep `h.superseded` and `h.steering` (`written: true`, outside runnable
+                    // `queue` on disk and recoverable in `returned`) intact so turn ownership and
+                    // the prompt remain unresolved until either the original prompt settles
+                    // (delayed supersession) or the new prompt settles (delayed rejection restores
+                    // ownership and the rejected prompt).
+                    notify(Change::Board);
+                    return Ok(PromptSteerResult::Uncertain("Couldn't confirm Send now (timed out): it may have already reached the agent.".into()));
+                }
+                Err(STEER_NEW_FAILED) => {
+                    let (e, uncertain, prev_res) = recv_new_err(None);
+                    return rollback_prompt_steer(key, &prep, e, prev_res, take_queued(), uncertain);
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
+    {
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key) {
+            flush_steering_returned(h, None);
+            if h.superseded.as_ref().is_some_and(|s| s.matches(&prep.prev_turn, prep.prev_prompt_id)) {
+                h.superseded = None;
+            }
+        }
+    }
+    let warn = if had_queued { persist_after_delivery(key) } else { None };
+    notify(Change::Board);
+    let message = match warn {
+        Some(w) => format!("Sent into the turn it's taking (couldn't save queue state: {w})."),
+        None => "Sent into the turn it's taking.".into(),
+    };
+    Ok(PromptSteerResult::Steered(Steered { message, interrupted: true }))
+}
+
 fn finish_prompt_steer(
     key: &str,
     text: &str,
@@ -688,100 +941,6 @@ fn finish_prompt_steer(
     let _retire = RetireOnDrop(prep.ag.account.clone());
     let prep = prep;
     let deadline = Instant::now() + timeout;
-
-    let rollback = |err: anyhow::Error, prev_settled: Option<Result<Value>>, queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>, uncertain: bool| -> Result<PromptSteerResult> {
-        let mut settle_prev: Option<(Arc<Agent>, Claim, i64, Result<Value>)> = None;
-        let sync = lock_turn_sync();
-        {
-            let mut st = state();
-            if let Some(h) = st.sessions.get_mut(key) {
-                let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn));
-                let prev_still_pending = h.superseded.as_ref().is_some_and(|s| s.matches(&prep.prev_turn, prep.prev_prompt_id));
-                if prev_still_pending {
-                    h.superseded = None;
-                }
-                if still_ours {
-                    if prep.new_turn.is_cancelled() {
-                        prep.prev_turn.mark_cancelled();
-                    }
-                    let stopped = turn_stopped_or_failed(&Some(prep.prev_turn.clone()), prep.prev_cancel_gen, h);
-                    if prev_still_pending {
-                        h.turn = Some(prep.prev_turn.clone());
-                        h.prompt_id = Some(prep.prev_prompt_id);
-                        if uncertain {
-                            flush_steering_returned(h, None);
-                        } else if let Some((msg, before_ids, after_ids)) = queued {
-                            h.queue_gen = h.queue_gen.wrapping_add(1);
-                            if stopped {
-                                flush_steering_returned(h, Some(&msg));
-                            } else {
-                                flush_steering_returned(h, None);
-                                queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
-                            }
-                        } else {
-                            flush_steering_returned(h, None);
-                        }
-                    } else {
-                        let prev_res = prev_settled.or_else(|| {
-                            while let Ok(sig) = prep.signal_rx.try_recv() {
-                                if let SteerSignal::PreviousSettled(r) = sig {
-                                    return Some(r);
-                                }
-                            }
-                            None
-                        });
-                        if uncertain {
-                            flush_steering_returned(h, None);
-                        } else if let Some((msg, before_ids, after_ids)) = queued {
-                            h.queue_gen = h.queue_gen.wrapping_add(1);
-                            if stopped {
-                                flush_steering_returned(h, Some(&msg));
-                            } else {
-                                // Restore the selected prompt's ID, author, and relative queue
-                                // position (whether user or automated) before normal turn-end
-                                // settlement runs so clean turn ends never drop automated messages
-                                // and failed turns return drafts in FIFO order.
-                                flush_steering_returned(h, None);
-                                queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
-                            }
-                        } else {
-                            flush_steering_returned(h, None);
-                        }
-                        h.turn = Some(prep.prev_turn.clone());
-                        h.prompt_id = None;
-                        if let Some(r) = prev_res {
-                            settle_prev = Some((prep.ag.0.clone(), prep.prev_turn.clone(), prep.prev_since, r));
-                        } else {
-                            h.running = false;
-                            h.turn = None;
-                        }
-                    }
-                } else {
-                    if queued.is_some() {
-                        h.queue_gen = h.queue_gen.wrapping_add(1);
-                    }
-                    if uncertain {
-                        flush_steering_returned(h, None);
-                    } else if let Some((msg, _, _)) = queued {
-                        flush_steering_returned(h, Some(&msg));
-                    } else {
-                        flush_steering_returned(h, None);
-                    }
-                }
-            }
-        }
-        note_queue_locked(&sync, key);
-        drop(sync);
-        notify(Change::Board);
-        if let Some((ag, turn, began, r)) = settle_prev {
-            run_turn_loop(ag, key.to_string(), Some(TurnStart::Settled(turn, began, r)));
-        }
-        if uncertain {
-            Ok(PromptSteerResult::Uncertain(format!("{err:#}")))
-        } else {
-            Err(err)
-        }
-    };
 
     let prompt = prompt_blocks_in(text, prep.ag.can("image"), images, files);
 
@@ -827,8 +986,7 @@ fn finish_prompt_steer(
             Preflight::Ready(write) => {
                 if let Some(w) = write.as_ref() {
                     if let Err(e) = write_queue(&sync, key, w) {
-                        drop(sync);
-                        return rollback(anyhow!("Couldn't save queue state before sending: {e:#}"), None, queued, false);
+                        return rollback_prompt_steer_locked(sync, key, &prep, anyhow!("Couldn't save queue state before sending: {e:#}"), None, queued, false);
                     }
                 }
                 true
@@ -886,57 +1044,64 @@ fn finish_prompt_steer(
             }
             if prev_res.as_ref().is_some_and(is_clean_stop) && !prep.new_turn.is_cancelled() {
                 if let Some((ref msg, _, _)) = queued {
-                    let msg_id = msg.id.clone();
                     let mut settle_prev = None;
-                    let sync = lock_turn_sync();
-                    let prepared = {
-                        let mut st = state();
-                        st.sessions.get_mut(key).and_then(|h| {
-                            let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn));
-                            if still_ours && !turn_stopped_or_failed(&Some(prep.prev_turn.clone()), prep.prev_cancel_gen, h) {
-                                let mut next_priority = h.priority_next.clone();
-                                next_priority.push(msg.clone());
-                                h.priority_next.push(msg.clone());
-                                let write = queue_write_for_opts(key, h, None, Some(&next_priority), None, true);
-                                Some(write)
-                            } else {
-                                None
-                            }
-                        })
-                    };
-                    if let Some(write) = prepared {
-                        if let Some(w) = write.as_ref() {
-                            if let Err(e) = write_queue(&sync, key, w) {
-                                {
-                                    let mut st = state();
-                                    if let Some(h) = st.sessions.get_mut(key) {
-                                        if let Some(p) = h.priority_next.iter().position(|m| m.id == msg_id) {
-                                            h.priority_next.remove(p);
-                                        }
-                                    }
+                    let promoted = {
+                        let sync = lock_turn_sync();
+                        let tentative = {
+                            let st = state();
+                            st.sessions.get(key).and_then(|h| {
+                                let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn));
+                                let superseded = h.steering.as_ref().is_some_and(|sc| sc.superseded);
+                                if still_ours && !superseded && !turn_stopped_or_failed(&Some(prep.prev_turn.clone()), prep.prev_cancel_gen, h) {
+                                    let mut next_priority = h.priority_next.clone();
+                                    next_priority.push(msg.clone());
+                                    Some(queue_write_for_opts(key, h, None, Some(&next_priority), None, true))
+                                } else {
+                                    None
                                 }
-                                drop(sync);
-                                return rollback(anyhow!("Couldn't save queue state before sending: {e:#}"), prev_res, queued, false);
+                            })
+                        };
+                        if let Some(maybe_write) = tentative {
+                            if let Some(w) = maybe_write.as_ref() {
+                                if let Err(e) = write_queue(&sync, key, w) {
+                                    return rollback_prompt_steer_locked(sync, key, &prep, anyhow!("Couldn't save queue state for next turn: {e:#}"), prev_res, queued, false);
+                                }
                             }
-                        }
-                        {
-                            let mut st = state();
-                            if let Some(h) = st.sessions.get_mut(key) {
-                                flush_steering_returned(h, None);
-                                h.queue_gen = h.queue_gen.wrapping_add(1);
-                                h.turn = Some(prep.prev_turn.clone());
-                                h.prompt_id = None;
-                                settle_prev = prev_res.take().map(|res| (prep.ag.0.clone(), prep.prev_turn.clone(), prep.prev_since, res));
+                            let committed = {
+                                let mut st = state();
+                                if let Some(h) = st.sessions.get_mut(key) {
+                                    let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn));
+                                    let superseded = h.steering.as_ref().is_some_and(|sc| sc.superseded);
+                                    if still_ours && !superseded && !turn_stopped_or_failed(&Some(prep.prev_turn.clone()), prep.prev_cancel_gen, h) {
+                                        flush_steering_returned(h, None);
+                                        h.queue_gen = h.queue_gen.wrapping_add(1);
+                                        h.priority_next.push(msg.clone());
+                                        h.turn = Some(prep.prev_turn.clone());
+                                        h.prompt_id = None;
+                                        settle_prev = prev_res.take().map(|res| (prep.ag.0.clone(), prep.prev_turn.clone(), prep.prev_since, res));
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
+                                }
+                            };
+                            if !committed {
+                                note_queue_locked(&sync, key);
                             }
+                            committed
+                        } else {
+                            false
                         }
-                        drop(sync);
+                    };
+                    if promoted {
                         notify(Change::Board);
                         if let Some((ag, turn, began, res)) = settle_prev {
                             run_turn_loop(ag, key.to_string(), Some(TurnStart::Settled(turn, began, res)));
                         }
                         return Ok(PromptSteerResult::Steered(Steered { message: "Sent: its turn had just ended, so it goes next.".into(), interrupted: false }));
                     }
-                    drop(sync);
                 } else {
                     // Reply-box Send now: previous turn finished cleanly before write, so settle
                     // it and return `FallbackToSend` (`Ok(None)`) for `send.rs` to deliver once.
@@ -982,12 +1147,12 @@ fn finish_prompt_steer(
             } else {
                 "Its turn is already stopping."
             };
-            return rollback(anyhow!("{why}"), prev_res, queued, false);
+            return rollback_prompt_steer(key, &prep, anyhow!("{why}"), prev_res, queued, false);
         }
         Some(Err((e, wrote_any))) => {
             let err = prep.ag.failure("session/prompt", e);
             let msg = if wrote_any { anyhow!("Couldn't confirm Send now ({err:#}): it may have already reached the agent.") } else { err };
-            return rollback(msg, None, queued, wrote_any);
+            return rollback_prompt_steer(key, &prep, msg, None, queued, wrote_any);
         }
         Some(Ok(pair)) => pair,
     };
@@ -996,7 +1161,6 @@ fn finish_prompt_steer(
         let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
         rec.queued = queued;
     }
-    let take_queued = || prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).queued.take();
     {
         let mut st = state();
         if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn))) {
@@ -1022,108 +1186,7 @@ fn finish_prompt_steer(
             }),
         )),
     );
-
-    let recv_new_err = |mut prev_settled: Option<Result<Value>>| -> (anyhow::Error, bool, Option<Result<Value>>) {
-        let wait_until = Instant::now() + Duration::from_secs(1);
-        loop {
-            let left = wait_until.saturating_duration_since(Instant::now());
-            match prep.signal_rx.recv_timeout(left) {
-                Ok(SteerSignal::NewSettled(NewSteerOutcome::Refused(e))) => return (e, false, prev_settled),
-                Ok(SteerSignal::NewSettled(NewSteerOutcome::Uncertain(e))) => {
-                    return (anyhow!("Couldn't confirm Send now ({e:#}): it may have already reached the agent."), true, prev_settled);
-                }
-                Ok(SteerSignal::PreviousSettled(r)) => prev_settled = Some(r),
-                _ => return (anyhow!("The agent didn't take it into the turn."), false, prev_settled),
-            }
-        }
-    };
-
-    let wait_left = deadline.saturating_duration_since(Instant::now());
-    match prep.signal_rx.recv_timeout(wait_left) {
-        Ok(SteerSignal::PreviousSettled(Ok(v))) => {
-            let failed_first = {
-                let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
-                if is_clean_stop(&Ok(v.clone())) {
-                    rec.prev_clean = Some(v.clone());
-                }
-                matches!(prep.handoff_state.compare_exchange(STEER_PENDING, STEER_HANDED_OFF, Ordering::SeqCst, Ordering::SeqCst), Err(STEER_NEW_FAILED))
-            };
-            if failed_first {
-                let (e, uncertain, prev_res) = recv_new_err(Some(Ok(v)));
-                return rollback(e, prev_res, take_queued(), uncertain);
-            }
-        }
-        Ok(SteerSignal::PreviousSettled(Err(prev_err))) => {
-            // Previous prompt errored (e.g. adapter exited with both requests outstanding): never
-            // claim delivery succeeded. Wait briefly to see whether the new prompt also failed.
-            let wait_until = Instant::now() + Duration::from_secs(1);
-            loop {
-                let left = wait_until.saturating_duration_since(Instant::now());
-                match prep.signal_rx.recv_timeout(left) {
-                    Ok(SteerSignal::NewSettled(NewSteerOutcome::Ok)) => break,
-                    Ok(SteerSignal::NewSettled(NewSteerOutcome::Refused(e))) => return rollback(e, Some(Err(prev_err)), take_queued(), false),
-                    Ok(SteerSignal::NewSettled(NewSteerOutcome::Uncertain(e))) => {
-                        return rollback(anyhow!("Couldn't confirm Send now ({e:#}): it may have already reached the agent."), Some(Err(prev_err)), take_queued(), true);
-                    }
-                    _ => {
-                        if matches!(prep.handoff_state.compare_exchange(STEER_PENDING, STEER_HANDED_OFF, Ordering::SeqCst, Ordering::SeqCst), Err(STEER_NEW_FAILED)) {
-                            let (e, uncertain, prev_res) = recv_new_err(Some(Err(prev_err)));
-                            return rollback(e, prev_res, take_queued(), uncertain);
-                        }
-                        {
-                            let mut st = state();
-                            if let Some(h) = st.sessions.get_mut(key) {
-                                flush_steering_returned(h, None);
-                            }
-                        }
-                        let _ = persist_after_delivery(key);
-                        notify(Change::Board);
-                        return Ok(PromptSteerResult::Uncertain(format!("Couldn't confirm Send now ({prev_err:#}): it may have already reached the agent.")));
-                    }
-                }
-            }
-        }
-        Ok(SteerSignal::NewSettled(NewSteerOutcome::Ok)) => {}
-        Ok(SteerSignal::NewSettled(NewSteerOutcome::Refused(e))) => return rollback(e, None, take_queued(), false),
-        Ok(SteerSignal::NewSettled(NewSteerOutcome::Uncertain(e))) => {
-            return rollback(anyhow!("Couldn't confirm Send now ({e:#}): it may have already reached the agent."), None, take_queued(), true);
-        }
-        Err(_) => {
-            match prep.handoff_state.compare_exchange(STEER_PENDING, STEER_TIMED_OUT, Ordering::SeqCst, Ordering::SeqCst) {
-                Ok(_) => {
-                    // Keep `h.superseded` and `h.steering` (`written: true`, outside runnable
-                    // `queue` on disk and recoverable in `returned`) intact so turn ownership and
-                    // the prompt remain unresolved until either the original prompt settles
-                    // (delayed supersession) or the new prompt settles (delayed rejection restores
-                    // ownership and the rejected prompt).
-                    notify(Change::Board);
-                    return Ok(PromptSteerResult::Uncertain("Couldn't confirm Send now (timed out): it may have already reached the agent.".into()));
-                }
-                Err(STEER_NEW_FAILED) => {
-                    let (e, uncertain, prev_res) = recv_new_err(None);
-                    return rollback(e, prev_res, take_queued(), uncertain);
-                }
-                Err(_) => {}
-            }
-        }
-    }
-
-    {
-        let mut st = state();
-        if let Some(h) = st.sessions.get_mut(key) {
-            flush_steering_returned(h, None);
-            if h.superseded.as_ref().is_some_and(|s| s.matches(&prep.prev_turn, prep.prev_prompt_id)) {
-                h.superseded = None;
-            }
-        }
-    }
-    let warn = if had_queued { persist_after_delivery(key) } else { None };
-    notify(Change::Board);
-    let message = match warn {
-        Some(w) => format!("Sent into the turn it's taking (couldn't save queue state: {w})."),
-        None => "Sent into the turn it's taking.".into(),
-    };
-    Ok(PromptSteerResult::Steered(Steered { message, interrupted: true }))
+    finish_prompt_steer_after_write(key, prep, had_queued, deadline)
 }
 
 fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: Duration, images: &Path, files: &Path) -> Result<Option<crate::send::Sent>> {
@@ -1269,8 +1332,8 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
             let Some((ag, mode)) = ag.filter(|ag| !ag.client.is_closed()).and_then(|ag| steer_mode(&ag, true).map(|m| (ag, m))) else {
                 bail!("This agent doesn't take messages into a running turn.");
             };
-            let before_ids: Vec<String> = h.queue[..pos].iter().map(|m| m.id.clone()).collect();
-            let after_ids: Vec<String> = h.queue[pos + 1..].iter().map(|m| m.id.clone()).collect();
+            let before_ids = queue::slot_keys(&h.queue[..pos]);
+            let after_ids = queue::slot_keys(&h.queue[pos + 1..]);
             match mode {
                 SteerMode::Extension => {
                     let msg = h.queue.remove(pos);
@@ -1279,7 +1342,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     // Mark `written = true` and persist `hosted.json` BEFORE writing `_session/steering`
                     // so a crash after injection cannot replay the prompt from runnable `queue` while
                     // keeping user text recoverable in `returned`.
-                    h.steering = Some(SteerClaim { msg: msg.clone(), written: true, after_ids: after_ids.clone(), deferred_returned: Vec::new() });
+                    h.steering = Some(SteerClaim::written(msg.clone(), before_ids.clone(), after_ids.clone()));
                     let write = queue_write_for(key, h, None, None);
                     Claimed::Extension { ag, session_id: h.id.clone(), msg, before_ids, after_ids, orig_turn: h.turn.clone(), orig_prompt_id: h.prompt_id, orig_cancel_gen: h.cancel_gen, write }
                 }
@@ -1291,7 +1354,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                             h.close_after_turn = false;
                             // Keep `h.steering` visible to handover until `write_queue` finishes;
                             // commit to `h.priority_next` only after disk persistence succeeds.
-                            h.steering = Some(SteerClaim::new(msg.clone(), after_ids.clone()));
+                            h.steering = Some(SteerClaim::new(msg.clone(), before_ids.clone(), after_ids.clone()));
                             let mut next_priority = h.priority_next.clone();
                             next_priority.push(msg.clone());
                             let write = queue_write_for_opts(key, h, None, Some(&next_priority), None, true);
@@ -1303,7 +1366,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                         let prep = prep_prompt_steer(h, ag.lease()).ok_or_else(|| anyhow!("Its turn is still starting: try again in a moment."))?;
                         let msg = h.queue.remove(pos);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
-                        h.steering = Some(SteerClaim::new(msg.clone(), after_ids.clone()));
+                        h.steering = Some(SteerClaim::new(msg.clone(), before_ids.clone(), after_ids.clone()));
                         Claimed::Prompt { prep, msg, before_ids, after_ids }
                     }
                 }
@@ -1455,7 +1518,11 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     let Some(h) = st.sessions.get_mut(key) else {
                         bail!("Codealong doesn't run that session.");
                     };
-                    if turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
+                    if h.steering.as_ref().is_some_and(|sc| sc.superseded) {
+                        flush_steering_returned(h, None);
+                        h.queue_gen = h.queue_gen.wrapping_add(1);
+                        Next::Restored("A newer review for that pull request already replaced it.")
+                    } else if turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
                         let returned = queue::is_user(&msg);
                         flush_steering_returned(h, Some(&msg));
                         Next::Stopped(returned)
@@ -1506,29 +1573,43 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                                 bail!("Couldn't save queue state for next turn: {e:#}");
                             }
                         }
-                        let stopped = {
+                        enum CommitOutcome {
+                            Committed,
+                            Stopped(bool),
+                            Superseded,
+                        }
+                        let outcome = {
                             let mut st = state();
                             if let Some(h) = st.sessions.get_mut(key) {
-                                if turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
+                                if h.steering.as_ref().is_some_and(|sc| sc.superseded) {
+                                    flush_steering_returned(h, None);
+                                    h.queue_gen = h.queue_gen.wrapping_add(1);
+                                    CommitOutcome::Superseded
+                                } else if turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
                                     let returned = queue::is_user(&msg);
                                     flush_steering_returned(h, Some(&msg));
                                     h.queue_gen = h.queue_gen.wrapping_add(1);
-                                    Some(returned)
+                                    CommitOutcome::Stopped(returned)
                                 } else {
                                     flush_steering_returned(h, None);
                                     h.priority_next.push(msg.clone());
                                     h.queue_gen = h.queue_gen.wrapping_add(1);
-                                    None
+                                    CommitOutcome::Committed
                                 }
                             } else {
-                                None
+                                CommitOutcome::Committed
                             }
                         };
-                        if let Some(returned) = stopped {
-                            note_queue_locked(&sync, key);
-                            Next::Stopped(returned)
-                        } else {
-                            Next::PriorityNext(None)
+                        match outcome {
+                            CommitOutcome::Committed => Next::PriorityNext(None),
+                            CommitOutcome::Stopped(returned) => {
+                                note_queue_locked(&sync, key);
+                                Next::Stopped(returned)
+                            }
+                            CommitOutcome::Superseded => {
+                                note_queue_locked(&sync, key);
+                                Next::Restored("A newer review for that pull request already replaced it.")
+                            }
                         }
                     }
                     other => {
@@ -2266,7 +2347,7 @@ mod tests {
             let h = st.sessions.get_mut(&key).unwrap();
             h.remembered = true;
             h.remembered_file = Some(dir.join("hosted.json"));
-            h.steering = Some(SteerClaim::new(held.clone(), Vec::new()));
+            h.steering = Some(SteerClaim::new(held.clone(), Vec::new(), Vec::new()));
         }
         let w = queue_write_for(&key, &state().sessions[&key], None, None).unwrap();
         assert_eq!(w.queue, vec![held.clone()], "unwritten steering must stay persisted in hosted.json");
@@ -2728,7 +2809,7 @@ done
             let _ = queue::enqueue(h, "FAIL_STEER bad".into(), Some(QueueAuthor::User));
             let prep = prep_prompt_steer(h, ag.lease()).unwrap();
             let msg = h.queue.remove(0);
-            h.steering = Some(SteerClaim::new(msg.clone(), Vec::new()));
+            h.steering = Some(SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
             let sup = h.superseded.take().unwrap();
             let _ = sup.tx.send(SteerSignal::PreviousSettled(Ok(json!({ "stopReason": "end_turn" }))));
             prep.new_turn.mark_cancelled();
@@ -2765,7 +2846,7 @@ done
             h.since = 1000;
             // Another turn is already running while `h.steering` holds the unwritten prompt.
             h.running = true;
-            h.steering = Some(SteerClaim::new(orig.clone(), Vec::new()));
+            h.steering = Some(SteerClaim::new(orig.clone(), Vec::new(), Vec::new()));
         }
         let sent = send_held(&a, &key, orig.clone(), 0, None).unwrap();
         assert_eq!(sent.queued.as_deref(), Some(orig.id.as_str()), "must preserve original HeldPrompt ID");
@@ -3116,7 +3197,7 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
             let msg_a = h.queue.remove(0);
             assert_eq!(msg_a.id, qa);
             assert_eq!(after_ids, vec![qb.clone()]);
-            h.steering = Some(SteerClaim::new(msg_a.clone(), after_ids.clone()));
+            h.steering = Some(SteerClaim::new(msg_a.clone(), Vec::new(), after_ids.clone()));
             (prep, msg_a, after_ids)
         };
 
@@ -3317,6 +3398,9 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
         let hosted_path = dir.join("hosted.json");
         let saw = dir.join("saw");
         let gate = dir.join("gate");
+        // Keep turn 1's `session/prompt` open (so the session has a real pending `prompt_id` and
+        // is completely handover-eligible except for `h.steering`), and reply `promptRequired` to
+        // `_session/steering` once `gate` appears.
         let script = format!(
             r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"promptRequired\"}}}}";; esac; done"#,
             saw.display(),
@@ -3326,7 +3410,6 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
         let key = key_of(Harness::Claude, acct, "s1");
         let ag = stand_in(acct, &script, &dir);
         *ag.caps.lock().unwrap() = claude_steer_caps();
-        let orig_turn = Claim::already_sent();
         state().sessions.insert(
             key.clone(),
             Hosted {
@@ -3335,14 +3418,16 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
                 cwd: dir.to_string_lossy().into_owned(),
                 loaded: true,
                 held: true,
-                running: true,
-                turn: Some(orig_turn.clone()),
-                since: 1000,
                 remembered: true,
                 remembered_file: Some(hosted_path.clone()),
                 ..Default::default()
             },
         );
+        let a = account(acct, "claude");
+        send(&a, &key, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+        let orig_turn = state().sessions[&key].turn.clone();
+
         let (user_msg, review1, review2) = {
             let mut st = state();
             let h = st.sessions.get_mut(&key).unwrap();
@@ -3351,14 +3436,14 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
             let r2 = queue::enqueue(h, crate::send::by_codealong("Automated PR review 2"), Some(QueueAuthor::Codealong));
             (u, r1, r2)
         };
-        let a = account(acct, "claude");
         let key_bg = key.clone();
         let id_bg = review1.id.clone();
-        let t = std::thread::spawn(move || steer_queued(&a, &key_bg, &id_bg, None));
+        let a_bg = a.clone();
+        let t = std::thread::spawn(move || steer_queued(&a_bg, &key_bg, &id_bg, None));
         wait_until("pre-write persisted and adapter saw steer", 5, || saw.exists());
 
-        // Pause inside `write_queue` for the `Next::PriorityNext` commit so we can attempt a
-        // concurrent handover while the write is in flight, then fail the write.
+        // Pause inside `write_queue` for the `Next::PriorityNext` commit so a SINGLE concurrent
+        // `hand_over_matching` call runs while the write is in flight, then fail the write.
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         super::super::remember::set_write_queue_hook(
@@ -3372,26 +3457,28 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
         std::fs::write(&gate, "go").unwrap();
         entered_rx.recv_timeout(Duration::from_secs(5)).expect("entered PriorityNext write_queue");
 
-        // While the `PriorityNext` write is pending, `h.steering` must still block handover and
-        // `h.priority_next` must remain empty.
+        // While the `PriorityNext` write is pending, `h.steering` is the ONLY thing holding back
+        // handover (`running == true` with a real pending `prompt_id`), and `h.priority_next` is
+        // still empty. Spawn ONE concurrent `hand_over_matching` call that waits until rollback
+        // clears `h.steering` and then snapshots the session.
         assert!(state().sessions[&key].steering.is_some(), "steering claim must stay visible to handover during write_queue");
         assert!(state().sessions[&key].priority_next.is_empty(), "priority_next must not be mutated before write_queue succeeds");
-        assert!(super::super::handover::hand_over_matching(|a| a == acct).is_empty(), "handover must skip while PriorityNext write is pending");
+        let (ho_done_tx, ho_done_rx) = mpsc::channel();
+        let acct_ho = acct.to_string();
+        let ho_thread = std::thread::spawn(move || {
+            let handed = super::super::handover::hand_over_matching(|a| a == acct_ho);
+            let _ = ho_done_tx.send(());
+            handed
+        });
+        assert!(ho_done_rx.recv_timeout(Duration::from_millis(80)).is_err(), "handover must wait while PriorityNext write is pending");
 
-        // Fail the write and verify rollback clears `h.steering`, restores original queue order,
-        // and lets handover pass the original queue (with empty `priority_next_ids`) to the replacement.
+        // Fail the write -> rollback clears `h.steering`, restores original queue order, and that
+        // SAME concurrent `hand_over_matching` call immediately receives the original queue.
         let _ = release_tx.send(());
         let err = t.join().unwrap().unwrap_err().to_string();
         assert!(err.contains("disk failed during handover"), "{err}");
-        // Mark session idle (as after clean turn completion) so `hand_over_matching` can snapshot it.
-        {
-            let mut st = state();
-            let h = st.sessions.get_mut(&key).unwrap();
-            h.running = false;
-            h.turn = None;
-        }
-        let mut handed = super::super::handover::hand_over_matching(|a| a == acct);
-        assert_eq!(handed.len(), 1, "handover must succeed once rollback completes");
+        let mut handed = ho_thread.join().unwrap();
+        assert_eq!(handed.len(), 1, "single concurrent handover must succeed once rollback completes");
         let wire = serde_json::to_value(&handed[0]).unwrap();
         let sess = &wire["sessions"][0];
         assert!(sess.get("priority_next_ids").is_none(), "replacement must not receive priority_next_ids after failed write: {sess}");
@@ -3406,7 +3493,7 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
             }
         }
 
-        // Also verify clean turn end during `HANDING_OVER` (`running = false`, `handing_over = true`)
+        // Verify clean turn end during `HANDING_OVER` (`running = false`, `handing_over = true`)
         // restores an automated prompt into `h.queue` instead of discarding it.
         let mut clean_ho = Hosted {
             running: false,
@@ -3418,12 +3505,303 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
             ..Default::default()
         };
         let r1_held = queue::HeldPrompt { id: review1.id.clone(), at: review1.at, text: crate::send::by_codealong("Automated PR review 1"), author: Some(QueueAuthor::Codealong) };
-        clean_ho.steering = Some(SteerClaim::new(r1_held.clone(), vec![review2.id.clone()]));
-        rollback_steer_claim(&mut clean_ho, r1_held, &[user_msg.id.clone()], &[review2.id.clone()], &Some(orig_turn), 0, true);
+        clean_ho.steering = Some(SteerClaim::new(r1_held.clone(), vec![user_msg.id.clone()], vec![review2.id.clone()]));
+        rollback_steer_claim(&mut clean_ho, r1_held, &[user_msg.id.clone()], &[review2.id.clone()], &orig_turn, 0, true);
         assert!(clean_ho.steering.is_none());
         let ids: Vec<&str> = clean_ho.queue.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec![user_msg.id.as_str(), review1.id.as_str(), review2.id.as_str()], "clean handover turn end must keep automated prompt queued for replacement server");
 
+        // Verify adapter `stopReason == "cancelled"` without local Stop marks the claim cancelled
+        // so handover rollback puts a user draft in `returned` with nothing runnable left in `queue`.
+        let cancelled_turn = Claim::already_sent();
+        let mut cancelled_ho = Hosted { running: true, turn: Some(cancelled_turn.clone()), ..Default::default() };
+        let user_draft = queue::make_as("Draft during adapter cancel".into(), Some(QueueAuthor::User));
+        cancelled_ho.steering = Some(SteerClaim::new(user_draft.clone(), Vec::new(), Vec::new()));
+        super::super::finish_turn_fields(&mut cancelled_ho, &cancelled_turn, &Ok(json!({ "stopReason": "cancelled" })), false, Some(1000), None, 1100);
+        cancelled_ho.running = false;
+        cancelled_ho.turn = None;
+        assert!(cancelled_ho.error.is_none() && cancelled_ho.cancel_gen == 0);
+        rollback_steer_claim(&mut cancelled_ho, user_draft.clone(), &[], &[], &Some(cancelled_turn), 0, true);
+        assert!(cancelled_ho.queue.is_empty(), "adapter-cancelled turn must not leave runnable prompts for replacement server");
+        assert_eq!(cancelled_ho.returned, vec![user_draft.into_wire()]);
+
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn prompt_steer_prewrite_settled_priority_next_rolls_back_on_save_failure() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-agy-prewrite-prio-save-fail";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let active = dir.join("active");
+        let finish_gate = dir.join("finish_gate");
+        let script = format!(
+            r#"
+parent=$$
+(
+    while [ ! -f '{finish_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+    cur=$(cat '{active}' 2>/dev/null || true)
+    if [ -n "$cur" ] && [ -f '{finish_gate}' ]; then
+        rm -f '{active}'
+        echo "{{\"jsonrpc\":\"2.0\",\"id\":$cur,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+    fi
+) &
+watcher=$!
+trap 'kill $watcher 2>/dev/null || true' EXIT
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            if [ ! -f '{finish_gate}' ] && [ ! -f '{active}' ]; then
+                printf '%s' "$id" > '{active}'
+            else
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            fi
+            ;;
+    esac
+done
+"#,
+            active = active.display(),
+            finish_gate = finish_gate.display(),
+        );
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let a = account(acct, "antigravity");
+        send(&a, &key, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 10, || state().sessions[&key].prompt_id.is_some());
+        let first_prompt_id = state().sessions[&key].prompt_id.unwrap();
+
+        let (prep, r1_msg, before_ids, after_ids) = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            let _ = queue::enqueue(h, "User waiting".into(), Some(QueueAuthor::User));
+            let _ = queue::enqueue(h, crate::send::by_codealong("Selected review 1"), Some(QueueAuthor::Codealong));
+            let _ = queue::enqueue(h, crate::send::by_codealong("Review 2"), Some(QueueAuthor::Codealong));
+            let prep = prep_prompt_steer(h, ag.lease()).unwrap();
+            let before_ids = queue::slot_keys(&h.queue[..1]);
+            let after_ids = queue::slot_keys(&h.queue[2..]);
+            let r1_msg = h.queue.remove(1);
+            h.steering = Some(SteerClaim::written(r1_msg.clone(), before_ids.clone(), after_ids.clone()));
+            (prep, r1_msg, before_ids, after_ids)
+        };
+        // Settle turn 1 cleanly BEFORE `finish_prompt_steer` writes, so it enters the pre-write
+        // settled `priority_next` promotion branch; inject a one-shot save failure on that branch.
+        std::fs::write(&finish_gate, "go").unwrap();
+        wait_until("turn 1 settled cleanly", 10, || !ag.client.pending_ids().contains(&first_prompt_id) && state().sessions[&key].superseded.is_none());
+        super::super::remember::set_write_queue_hook(
+            hosted_path.clone(),
+            Some(Box::new(|| Some(Err(anyhow!("simulated prompt-steer prio write failure"))))),
+        );
+        let text = r1_msg.text.clone();
+        let err = finish_prompt_steer(&key, &text, prep, Some((r1_msg.clone(), before_ids, after_ids)), REQUEST_TIMEOUT, &dir, &dir).unwrap_err().to_string();
+        assert!(err.contains("Couldn't save queue state") && err.contains("simulated prompt-steer prio write failure"), "{err}");
+        assert!(state().sessions[&key].priority_next.is_empty(), "failed write must not leave prompt in priority_next");
+        wait_until("turn settles and drains restored queue", 10, || !state().sessions[&key].running && state().sessions[&key].queue.is_empty());
+        let lines = heard(&dir);
+        let r1_pos = lines.iter().position(|l| l.contains("Selected review 1")).expect("restored review ran");
+        let r2_pos = lines.iter().position(|l| l.contains("Review 2")).expect("Review 2 ran");
+        assert!(r1_pos < r2_pos || lines[r1_pos].find("Selected review 1").unwrap() < lines[r1_pos].find("Review 2").unwrap(), "order preserved: {lines:?}");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn superseded_steered_review_is_dropped_on_both_rollback_after_dequeue_and_prompt_required() {
+        let old_review_text = crate::send::by_codealong(
+            "Codex reviewed your pull request #99 “Fix steer” (https://github.com/codealong/codealong/pull/99) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [r1.md](files/a/r1.md).",
+        );
+        let new_review_text = crate::send::by_codealong(
+            "Codex reviewed your pull request #99 “Fix steer” (https://github.com/codealong/codealong/pull/99) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [r2.md](files/b/r2.md).",
+        );
+
+        // Case 1: newer review B enqueues AND is popped (`take_next`) before older review A fails;
+        // A must still be dropped because `SteerClaim::superseded` recorded the replacement.
+        let acct1 = "test-steer-superseded-after-dequeue";
+        let dir1 = store::test_dir(acct1);
+        let saw1 = dir1.join("saw");
+        let gate1 = dir1.join("gate");
+        let script1 = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"failed\"}}}}";; esac; done"#,
+            saw1.display(),
+            gate1.display(),
+        );
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let key1 = key_of(Harness::Claude, acct1, "s1");
+        let ag1 = stand_in(acct1, &script1, &dir1);
+        *ag1.caps.lock().unwrap() = claude_steer_caps();
+        state().sessions.insert(
+            key1.clone(),
+            Hosted { account: acct1.into(), id: "s1".into(), cwd: dir1.to_string_lossy().into_owned(), loaded: true, running: true, turn: Some(Claim::already_sent()), ..Default::default() },
+        );
+        let r_old1 = queue::enqueue(state().sessions.get_mut(&key1).unwrap(), old_review_text.clone(), Some(QueueAuthor::Codealong));
+        let a1 = account(acct1, "claude");
+        let key1_bg = key1.clone();
+        let id1_bg = r_old1.id.clone();
+        let t1 = std::thread::spawn(move || steer_queued(&a1, &key1_bg, &id1_bg, None));
+        wait_until("adapter saw steer for old review 1", 5, || saw1.exists());
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key1).unwrap();
+            let _ = queue::enqueue(h, new_review_text.clone(), Some(QueueAuthor::Codealong));
+            // Pop newer review B so it has already left `h.queue` when A rolls back.
+            let popped = queue::take_next(h).unwrap();
+            assert!(popped.contains("2222222"));
+            assert!(h.queue.is_empty());
+        }
+        std::fs::write(&gate1, "go").unwrap();
+        assert!(t1.join().unwrap().is_err());
+        assert!(state().sessions[&key1].queue.is_empty(), "stale superseded review must not be restored after newer review left queue");
+        cleanup(acct1, &key1, &dir1);
+
+        // Case 2: newer review B enqueues while older review A is in flight, then adapter replies
+        // `promptRequired`; A must NOT be promoted into `priority_next` alongside queued B.
+        let acct2 = "test-steer-superseded-prompt-required";
+        let dir2 = store::test_dir(acct2);
+        let saw2 = dir2.join("saw");
+        let gate2 = dir2.join("gate");
+        let script2 = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"promptRequired\"}}}}";; esac; done"#,
+            saw2.display(),
+            gate2.display(),
+        );
+        let key2 = key_of(Harness::Claude, acct2, "s1");
+        let ag2 = stand_in(acct2, &script2, &dir2);
+        *ag2.caps.lock().unwrap() = claude_steer_caps();
+        state().sessions.insert(
+            key2.clone(),
+            Hosted { account: acct2.into(), id: "s1".into(), cwd: dir2.to_string_lossy().into_owned(), loaded: true, running: true, turn: Some(Claim::already_sent()), ..Default::default() },
+        );
+        let r_old2 = queue::enqueue(state().sessions.get_mut(&key2).unwrap(), old_review_text, Some(QueueAuthor::Codealong));
+        let a2 = account(acct2, "claude");
+        let key2_bg = key2.clone();
+        let id2_bg = r_old2.id.clone();
+        let t2 = std::thread::spawn(move || steer_queued(&a2, &key2_bg, &id2_bg, None));
+        wait_until("adapter saw steer for old review 2", 5, || saw2.exists());
+        let r_new2 = queue::enqueue(state().sessions.get_mut(&key2).unwrap(), new_review_text, Some(QueueAuthor::Codealong));
+        std::fs::write(&gate2, "go").unwrap();
+        let err = t2.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("newer review"), "{err}");
+        {
+            let st = state();
+            let h = &st.sessions[&key2];
+            assert!(h.priority_next.is_empty(), "superseded review must not be promoted into priority_next");
+            assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![r_new2.id.as_str()]);
+        }
+        cleanup(acct2, &key2, &dir2);
+    }
+
+    #[test]
+    fn stop_while_steering_sole_user_draft_preserves_order_with_concurrent_enqueue() {
+        let acct = "test-stop-steer-sole-draft-order";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let saw = dir.join("saw");
+        let gate = dir.join("gate");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"promptRequired\"}}}}";; esac; done"#,
+            saw.display(),
+            gate.display(),
+        );
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let key = key_of(Harness::Claude, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = claude_steer_caps();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(Claim::already_sent()),
+                since: 1000,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        // A is the sole user draft when steered (`before_ids = []`, `after_ids = []`).
+        let qa = queue::enqueue(state().sessions.get_mut(&key).unwrap(), "Draft A".into(), Some(QueueAuthor::User));
+        let a = account(acct, "claude");
+        let key_bg = key.clone();
+        let id_bg = qa.id.clone();
+        let t = std::thread::spawn(move || steer_queued(&a, &key_bg, &id_bg, None));
+        wait_until("adapter saw steer for sole draft A", 5, || saw.exists());
+        // B enqueues while A's RPC is in flight, then Stop defers B.
+        let _qb = queue::enqueue(state().sessions.get_mut(&key).unwrap(), "Draft B".into(), Some(QueueAuthor::User));
+        cancel(&key).unwrap();
+
+        // Reloading `hosted.json` must already have `[Draft A, Draft B]` in exact FIFO order.
+        let saved = load_remembered_in(&hosted_path, 2000);
+        let disk_texts: Vec<&str> = saved[0].returned.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(disk_texts, vec!["Draft A", "Draft B"], "disk recovery snapshot must preserve [A, B]");
+
+        std::fs::write(&gate, "go").unwrap();
+        let err = t.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("stopped"), "{err}");
+        let live_texts: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(live_texts, vec!["Draft A", "Draft B"], "live returned drafts must preserve [A, B]");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn restore_relative_preserves_slot_after_in_place_review_replacement() {
+        let acct = "test-steer-rollback-review-slot";
+        let dir = store::test_dir(acct);
+        let saw = dir.join("saw");
+        let gate = dir.join("gate");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"failed\"}}}}";; esac; done"#,
+            saw.display(),
+            gate.display(),
+        );
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let key = key_of(Harness::Claude, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = claude_steer_caps();
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, running: true, turn: Some(Claim::already_sent()), ..Default::default() },
+        );
+        let review_a_old = crate::send::by_codealong(
+            "Codex reviewed your pull request #77 “Slot test” (https://github.com/codealong/codealong/pull/77) at 1111111, as gwen has another agent review the pull requests their sessions open. Its review is in [r1.md](files/a/r1.md).",
+        );
+        let review_a_new = crate::send::by_codealong(
+            "Codex reviewed your pull request #77 “Slot test” (https://github.com/codealong/codealong/pull/77) at 2222222, as gwen has another agent review the pull requests their sessions open. Its review is in [r2.md](files/b/r2.md).",
+        );
+        let (_ra_old, auto_b) = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            let ra = queue::enqueue(h, review_a_old, Some(QueueAuthor::Codealong));
+            let ab = queue::enqueue(h, crate::send::by_codealong("Automated B"), Some(QueueAuthor::Codealong));
+            (ra, ab)
+        };
+        let a = account(acct, "claude");
+        let key_bg = key.clone();
+        let id_bg = auto_b.id.clone();
+        let t = std::thread::spawn(move || steer_queued(&a, &key_bg, &id_bg, None));
+        wait_until("adapter saw steer for Automated B", 5, || saw.exists());
+        // Replace review A in place with a newer review for PR #77 (different ID, same PR URL).
+        let ra_new = queue::enqueue(state().sessions.get_mut(&key).unwrap(), review_a_new, Some(QueueAuthor::Codealong));
+        std::fs::write(&gate, "go").unwrap();
+        assert!(t.join().unwrap().is_err());
+        let ids: Vec<String> = state().sessions[&key].queue.iter().map(|m| m.id.clone()).collect();
+        assert_eq!(ids, vec![ra_new.id, auto_b.id], "rollback must keep replacement review A ahead of Automated B");
         cleanup(acct, &key, &dir);
     }
 
@@ -3648,45 +4026,118 @@ done
         let second_review = lines.iter().position(|l| l.contains("Review 2")).expect("Review 2 ran");
         let user_pos = lines.iter().position(|l| l.contains("User follow-up")).expect("User follow-up ran");
         let restored_r1_pos = lines.iter().rposition(|l| l.contains("FAIL_STEER review 1")).unwrap();
-        assert!(user_pos < restored_r1_pos && restored_r1_pos <= second_review, "restored automated message kept its relative position after User follow-up and ahead of/with Review 2: {lines:?}");
+        assert!(
+            user_pos < restored_r1_pos
+                && (restored_r1_pos < second_review || lines[restored_r1_pos].find("FAIL_STEER review 1").unwrap() < lines[restored_r1_pos].find("Review 2").unwrap()),
+            "restored automated message kept its relative position after User follow-up and ahead of Review 2: {lines:?}"
+        );
 
-        // Also exercise the `!prev_still_pending` rollback branch deterministically: when the
-        // previous prompt settled cleanly (`PreviousSettled(Ok)`) while the steer was refused
-        // (`STEER_NEW_FAILED`), rollback must still restore the automated message in relative
-        // order and drain it via `TurnStart::Settled`.
-        let prev_turn = Claim::already_sent();
+        // Also exercise the `PreviousSettled(Ok)` + `STEER_NEW_FAILED` -> `recv_new_err` ->
+        // `rollback_prompt_steer` handler with a REAL written steer rejected by the adapter:
+        // start a real turn, write the steer to the adapter so `SteerHandoff::on_settled` handles
+        // the real `-32603` rejection and sets `STEER_NEW_FAILED`, then deliver `PreviousSettled(Ok)`
+        // ahead of that real `NewSettled(Refused)` into `finish_prompt_steer_after_write`.
+        let acct2 = "test-agy-steer-prev-ok-new-failed";
+        let dir2 = store::test_dir(acct2);
+        let active2 = dir2.join("active");
+        let script2 = format!(
+            r#"
+rejected=0
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$1"
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*Auto\ settled\ 1*)
+            if [ "$rejected" = "0" ]; then
+                rejected=1
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"steer rejected at turn end\"}}}}"
+            else
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            fi
+            ;;
+        *'"method":"session/prompt"'*)
+            if [ "$rejected" = "0" ] && [ ! -f '{active}' ]; then
+                printf '%s' "$id" > '{active}'
+            else
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            fi
+            ;;
+    esac
+done
+"#,
+            active = active2.display(),
+        );
+        let key2 = key_of(Harness::Antigravity, acct2, "s1");
+        let ag2 = stand_in(acct2, &script2, &dir2);
+        *ag2.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        state().sessions.insert(key2.clone(), Hosted { account: acct2.into(), id: "s1".into(), cwd: dir2.to_string_lossy().into_owned(), loaded: true, ..Default::default() });
+        let a2 = account(acct2, "antigravity");
+        send(&a2, &key2, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded (part 2)", 10, || state().sessions[&key2].prompt_id.is_some());
         let (prep, r1_msg, before_ids, after_ids) = {
             let mut st = state();
-            let h = st.sessions.get_mut(&key).unwrap();
-            h.running = true;
-            h.turn = Some(prev_turn);
-            h.prompt_id = Some(999);
+            let h = st.sessions.get_mut(&key2).unwrap();
             let _ = queue::enqueue(h, "User 2".into(), Some(QueueAuthor::User));
             let _ = queue::enqueue(h, crate::send::by_codealong("Auto settled 1"), Some(QueueAuthor::Codealong));
             let _ = queue::enqueue(h, crate::send::by_codealong("Auto settled 2"), Some(QueueAuthor::Codealong));
-            let prep = prep_prompt_steer(h, ag.lease()).unwrap();
-            let before_ids = vec![h.queue[0].id.clone()];
-            let after_ids = vec![h.queue[2].id.clone()];
+            let prep = prep_prompt_steer(h, ag2.lease()).unwrap();
+            let before_ids = queue::slot_keys(&h.queue[..1]);
+            let after_ids = queue::slot_keys(&h.queue[2..]);
             let r1_msg = h.queue.remove(1);
-            h.steering = Some(SteerClaim::new(r1_msg.clone(), after_ids.clone()));
-            let sup = h.superseded.take().unwrap();
-            // Mark `STEER_NEW_FAILED` and queue `NewSettled(Refused)` ahead of `PreviousSettled(Ok)`
-            // so `finish_prompt_steer` deterministically enters `rollback` with `!prev_still_pending`.
-            prep.handoff_state.store(STEER_NEW_FAILED, Ordering::SeqCst);
-            let _ = sup.tx.send(SteerSignal::NewSettled(NewSteerOutcome::Refused(anyhow!("steer rejected at turn end"))));
-            let _ = sup.tx.send(SteerSignal::PreviousSettled(Ok(json!({ "stopReason": "end_turn" }))));
+            h.steering = Some(SteerClaim::written(r1_msg.clone(), before_ids.clone(), after_ids.clone()));
             (prep, r1_msg, before_ids, after_ids)
         };
-        let text = r1_msg.text.clone();
-        let err = finish_prompt_steer(&key, &text, prep, Some((r1_msg, before_ids, after_ids)), REQUEST_TIMEOUT, &dir, &dir).unwrap_err().to_string();
-        assert!(err.contains("stopping"), "{err}");
-        wait_until("Settled fallback drains restored automated message", 10, || !state().sessions[&key].running && state().sessions[&key].queue.is_empty());
-        let lines = heard(&dir);
+        // Write the steer for real and let `SteerHandoff::on_settled` handle the adapter's `-32603`
+        // rejection on a side channel, setting `prep.handoff_state = STEER_NEW_FAILED`.
+        prep.recovery.lock().unwrap().queued = Some((r1_msg.clone(), before_ids, after_ids));
+        let (side_tx, side_rx) = mpsc::channel();
+        let (req_id, rx) = prep
+            .ag
+            .client
+            .start_request_if("session/prompt", json!({ "sessionId": prep.session_id, "prompt": [{ "type": "text", "text": r1_msg.text }] }), None, || true)
+            .unwrap()
+            .unwrap();
+        state().sessions.get_mut(&key2).unwrap().prompt_id = Some(req_id);
+        run_turn_loop(
+            prep.ag.0.clone(),
+            key2.clone(),
+            Some(TurnStart::Resumed(
+                prep.new_turn.clone(),
+                req_id,
+                rx,
+                prep.prev_since,
+                Some(SteerHandoff {
+                    key: key2.clone(),
+                    prev_turn: prep.prev_turn.clone(),
+                    prev_prompt_id: prep.prev_prompt_id,
+                    new_turn: prep.new_turn.clone(),
+                    state: prep.handoff_state.clone(),
+                    recovery: prep.recovery.clone(),
+                    tx: side_tx,
+                }),
+            )),
+        );
+        let real_rejection = side_rx.recv_timeout(Duration::from_secs(5)).expect("adapter rejected written steer");
+        assert_eq!(prep.handoff_state.load(Ordering::SeqCst), STEER_NEW_FAILED);
+        // Now simulate `PreviousSettled(Ok)` arriving at `signal_rx` ahead of `real_rejection`,
+        // hitting the `PreviousSettled(Ok)` + `Err(STEER_NEW_FAILED)` -> `recv_new_err` branch.
+        let sup = state().sessions.get_mut(&key2).unwrap().superseded.take().unwrap();
+        let _ = sup.tx.send(SteerSignal::PreviousSettled(Ok(json!({ "stopReason": "end_turn" }))));
+        let _ = sup.tx.send(real_rejection);
+        let err = finish_prompt_steer_after_write(&key2, prep, true, Instant::now() + REQUEST_TIMEOUT)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("steer rejected at turn end"), "must surface adapter rejection from recv_new_err: {err}");
+        wait_until("Settled fallback drains restored automated message", 10, || !state().sessions[&key2].running && state().sessions[&key2].queue.is_empty());
+        let lines = heard(&dir2);
         let u2 = lines.iter().position(|l| l.contains("User 2")).expect("User 2 ran");
-        let a1 = lines.iter().position(|l| l.contains("Auto settled 1")).expect("Auto settled 1 restored and ran");
+        let a1 = lines.iter().rposition(|l| l.contains("Auto settled 1")).expect("Auto settled 1 restored and ran");
         let a2 = lines.iter().position(|l| l.contains("Auto settled 2")).expect("Auto settled 2 ran");
-        assert!(u2 < a1 && a1 <= a2, "Settled fallback must preserve relative order: {lines:?}");
-
+        assert!(
+            u2 < a1 && (a1 < a2 || lines[a1].find("Auto settled 1").unwrap() < lines[a1].find("Auto settled 2").unwrap()),
+            "Settled fallback must preserve intra-batch order (Auto settled 1 before Auto settled 2): {lines:?}"
+        );
+        cleanup(acct2, &key2, &dir2);
         cleanup(acct, &key, &dir);
     }
 
@@ -3741,7 +4192,7 @@ done
             let prep = prep_prompt_steer(h, ag.lease()).unwrap();
             let after_ids: Vec<String> = h.queue[1..].iter().map(|m| m.id.clone()).collect();
             let msg_a = h.queue.remove(0);
-            h.steering = Some(SteerClaim::new(msg_a.clone(), after_ids.clone()));
+            h.steering = Some(SteerClaim::new(msg_a.clone(), Vec::new(), after_ids.clone()));
             (prep, msg_a, after_ids)
         };
 
@@ -3880,7 +4331,7 @@ done
             let h = st.sessions.get_mut(&key).unwrap();
             let prep = prep_prompt_steer(h, ag.lease()).unwrap();
             let msg = h.queue.remove(0);
-            h.steering = Some(SteerClaim::new(msg.clone(), Vec::new()));
+            h.steering = Some(SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
             // Permission arrives during attachment prep before preflight commits `written = true`.
             h.permissions.push(super::super::Permission {
                 rpc: json!(1),
@@ -4175,7 +4626,7 @@ done
             let prep = prep_prompt_steer(h, ag.lease()).unwrap();
             let msg = h.queue.remove(1);
             assert_eq!(msg.id, r1.id);
-            h.steering = Some(SteerClaim::new(msg.clone(), Vec::new()));
+            h.steering = Some(SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
             h.remembered_file = Some(blocker.join("hosted.json"));
             (prep, msg)
         };
@@ -4243,7 +4694,7 @@ done
             // Select B (second draft) for steering: A stays in `queue`, B is written in `steering`.
             let b = h.queue.remove(1);
             assert_eq!(b.id, qb.id);
-            h.steering = Some(SteerClaim { msg: b, written: true, after_ids: Vec::new(), deferred_returned: Vec::new() });
+            h.steering = Some(SteerClaim { msg: b, written: true, superseded: false, before_ids: vec![qa.id.clone()], after_ids: Vec::new(), deferred_returned: Vec::new() });
             // A permission arrives, pausing the turn on disk.
             h.permissions.push(super::super::Permission {
                 rpc: json!(1),

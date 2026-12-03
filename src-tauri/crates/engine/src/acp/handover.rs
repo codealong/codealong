@@ -187,10 +187,14 @@ fn has_control_in_flight(st: &State, account: &str, ag: &Agent) -> bool {
 }
 
 /// Hands every live ACP adapter process and its loaded/held sessions to the next server build
-/// (`serve.rs::hand_over`). Sets `HANDING_OVER` so no new turns or control RPCs begin meanwhile.
+/// (`serve.rs::hand_over`). Sets `HANDING_OVER` so no new turns or control RPCs begin meanwhile,
+/// and drains `TURN_SYNC` before returning so any in-flight queue write or steering rollback
+/// finishes persisting `hosted.json` before `exec` even if `CONTROL_WAIT` skipped its adapter.
 pub fn hand_over() -> Vec<Handed> {
     HANDING_OVER.store(true, Ordering::SeqCst);
-    hand_over_matching(|_| true)
+    let handed = hand_over_matching(|_| true);
+    let _ = super::remember::lock_turn_sync();
+    handed
 }
 
 pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
@@ -1932,7 +1936,7 @@ done
                 loaded: true,
                 held: true,
                 running: false,
-                steering: Some(super::super::steer::SteerClaim::new(held.clone(), Vec::new())),
+                steering: Some(super::super::steer::SteerClaim::new(held.clone(), Vec::new(), Vec::new())),
                 ..Default::default()
             },
         );

@@ -208,10 +208,30 @@ fn enqueue_entry_into(queue: &mut Vec<HeldPrompt>, entry: HeldPrompt) -> QueuedM
     wire
 }
 
-/// Inserts `text` into `queue` with optional known `author` according to priority and dedupe rules.
-#[cfg(test)]
-pub(super) fn enqueue_into(queue: &mut Vec<HeldPrompt>, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
-    enqueue_entry_into(queue, make_as(text, author))
+/// Captures stable slot keys (each item's ID plus any own-PR review URL key) so `restore_relative`
+/// keeps matching a predecessor/successor slot even if an in-place review replacement swaps its ID.
+pub(super) fn slot_keys(items: &[HeldPrompt]) -> Vec<String> {
+    let mut keys = Vec::with_capacity(items.len());
+    for m in items {
+        keys.push(m.id.clone());
+        if let Some(pr_key) = review_pr_key(m) {
+            keys.push(pr_key);
+        }
+    }
+    keys
+}
+
+fn matches_slot(m: &HeldPrompt, keys: &[String]) -> bool {
+    keys.iter().any(|k| k == &m.id) || review_pr_key(m).is_some_and(|pr| keys.iter().any(|k| k == &pr))
+}
+
+fn mark_steering_superseded(h: &mut Hosted, new_pr_key: Option<&str>) {
+    let Some(pr_key) = new_pr_key else { return };
+    if let Some(sc) = h.steering.as_mut() {
+        if review_pr_key(&sc.msg).as_deref() == Some(pr_key) {
+            sc.superseded = true;
+        }
+    }
 }
 
 /// Reconstructs `Hosted::priority_next` from a legacy `priority` list plus `priority_ids`
@@ -279,6 +299,7 @@ pub(super) fn prepare_enqueue(
 /// or its queue changed underneath the write (caller retries against live state).
 pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author: Option<QueueAuthor>, held: Option<&HeldPrompt>) -> Result<Option<String>> {
     let entry = held.cloned().unwrap_or_else(|| make_as(text, author));
+    let new_pr_key = review_pr_key(&entry);
     let clear_steering = held.is_some();
     let (turn_id, expected_gen, msg, next_queue, write) = {
         let st = state();
@@ -311,6 +332,8 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
             h.queue_gen = h.queue_gen.wrapping_add(1);
             if clear_steering {
                 super::steer::flush_steering_returned(h, None);
+            } else {
+                mark_steering_superseded(h, new_pr_key.as_deref());
             }
             true
         } else {
@@ -327,7 +350,11 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
 /// Enqueues `text` into `h.queue` with optional known `author` and returns the queued wire message.
 #[cfg(test)]
 pub(super) fn enqueue(h: &mut Hosted, text: String, author: Option<QueueAuthor>) -> QueuedMessage {
-    enqueue_into(&mut h.queue, text, author)
+    let entry = make_as(text, author);
+    let new_pr_key = review_pr_key(&entry);
+    let wire = enqueue_entry_into(&mut h.queue, entry);
+    mark_steering_superseded(h, new_pr_key.as_deref());
+    wire
 }
 
 /// Normalizes a restored or handed-over queue: deduplicates same-PR own reviews (keeping the
@@ -528,6 +555,7 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
             false
         } else if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
             if let Some(sp) = new_sp {
+                mark_steering_superseded(h, review_pr_key(&sp.msg).as_deref());
                 if h.starting_prompt.is_none() {
                     h.starting_prompt = Some(sp);
                     h.queue_gen = h.queue_gen.wrapping_add(1);
@@ -783,12 +811,12 @@ pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, bef
     };
     let pos = queue[lo..hi]
         .iter()
-        .position(|m| after_ids.iter().any(|id| id == &m.id))
+        .position(|m| matches_slot(m, after_ids))
         .map(|rel| lo + rel)
         .or_else(|| {
             queue[lo..hi]
                 .iter()
-                .rposition(|m| before_ids.iter().any(|id| id == &m.id))
+                .rposition(|m| matches_slot(m, before_ids))
                 .map(|rel| lo + rel + 1)
         })
         .unwrap_or(lo);

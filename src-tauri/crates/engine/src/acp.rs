@@ -1454,6 +1454,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
         }
     }
     let stop_reason = r.as_ref().ok().and_then(|v| v.get("stopReason")).and_then(Value::as_str);
+    if stop_reason == Some("cancelled") { turn.mark_cancelled(); }
     let failed_outcome = r.is_err() || matches!(stop_reason, Some("refusal" | "max_tokens" | "cancelled"));
     let queue_changed = failed_outcome && queue::return_on_error(h);
     (cut_mid_work, paused_cut, queue_changed)
@@ -5761,7 +5762,7 @@ done
                 loaded: true,
                 options: json!([{ "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }] }]),
                 no_model: Some(NoModel { asked: Some("gemini-4-neon".into()) }),
-                steering: Some(steer::SteerClaim { msg: orig.clone(), written: false, deferred_returned: Vec::new(), after_ids: Vec::new() }),
+                steering: Some(steer::SteerClaim { msg: orig.clone(), written: false, superseded: false, before_ids: Vec::new(), deferred_returned: Vec::new(), after_ids: Vec::new() }),
                 remembered: true,
                 remembered_file: Some(hosted_path.clone()),
                 ..Default::default()
@@ -5802,7 +5803,7 @@ done
             h.since = 900;
             h.returned.clear();
             h.queue.clear();
-            h.steering = Some(steer::SteerClaim { msg: orig.clone(), written: false, deferred_returned: vec![deferred.clone()], after_ids: Vec::new() });
+            h.steering = Some(steer::SteerClaim { msg: orig.clone(), written: false, superseded: false, before_ids: Vec::new(), deferred_returned: vec![deferred.clone()], after_ids: Vec::new() });
         }
         let s_busy = send_held(&a, &key, orig.clone(), 0, None).unwrap();
         assert_eq!(s_busy.queued.as_deref(), Some("acp-q-orig-steer-1"));
