@@ -229,6 +229,9 @@ struct Hosted {
     /// Pause marker reserved by pre-dispatch Stop when `hosted.json` couldn't be written, kept so
     /// retrying Stop after repair flushes it.
     unflushed_pause: Option<(i64, i64)>,
+    /// Set when an early/pre-switch failed-turn persistence to `hosted.json` failed so
+    /// `finish_turn_fields` retries persisting the drained queue even when `h.queue` is already empty.
+    unflushed_queue: bool,
     /// Set when an acknowledged `carry_on` aborts pre-dispatch (e.g. `commit_turn_start` failure
     /// or adapter exit in `ready_model`), so `reconnect::Continuer` re-schedules a retry.
     carry_on_aborted: bool,
@@ -1526,7 +1529,8 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
     let stop_reason = r.as_ref().ok().and_then(|v| v.get("stopReason")).and_then(Value::as_str);
     if stop_reason == Some("cancelled") { turn.mark_cancelled(); }
     let failed_outcome = r.is_err() || matches!(stop_reason, Some("refusal" | "max_tokens" | "cancelled"));
-    let queue_changed = steer::flush_steer_recovery(h) | (failed_outcome && queue::return_on_error(h));
+    let had_unflushed = std::mem::take(&mut h.unflushed_queue);
+    let queue_changed = had_unflushed | steer::flush_steer_recovery(h) | (failed_outcome && queue::return_on_error(h));
     (cut_mid_work, paused_cut, queue_changed)
 }
 fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
@@ -1633,6 +1637,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             }
             // Apply any model/effort switches queued during the turn while `h.running` is still
             // true, before either starting the next queued prompt or returning to idle.
+            let mut pre_switch_queue_note = remember::drain_failed_before_switch(&key, &turn, &r, cut, began);
             let mut switch_err: Option<String> = None;
             let (sync, next, deferred_close, cut_mid_work, paused_cut, ended_at, queue_changed) = loop {
                 let pending = if cut {
@@ -1669,6 +1674,11 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 }
                 let now = now_ms();
                 let (cut_mid_work, paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
+                if let (Some(note), Some(e)) = (pre_switch_queue_note.take(), h.error.as_mut()) {
+                    if !e.ends_with(note) {
+                        e.push_str(note);
+                    }
+                }
                 let next_claim = Claim::default();
                 let (next, deferred_close) = if let Some(text) = queue::take_next_for(h, Some(next_claim.clone())) {
                     let next_since = next_note_id(h, now);

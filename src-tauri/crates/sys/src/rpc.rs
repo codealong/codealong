@@ -348,6 +348,8 @@ pub struct Link {
     ending: AtomicBool,
     handing_over: AtomicBool,
     hand_over_slot: HandOverSlot,
+    #[cfg(test)]
+    hand_over_resumes: std::sync::atomic::AtomicUsize,
 }
 
 /// A child process and the way to it. Dropping it kills the process and reaps it (unless handed
@@ -442,6 +444,8 @@ fn spawn_reader(
                             }
                             HandOverState::Resume(s, b) => {
                                 reader.handing_over.store(false, Ordering::SeqCst);
+                                #[cfg(test)]
+                                reader.hand_over_resumes.fetch_add(1, Ordering::SeqCst);
                                 reader.hand_over_slot.cv.notify_all();
                                 break Some((s, b));
                             }
@@ -542,6 +546,8 @@ impl Client {
             ending: AtomicBool::new(false),
             handing_over: AtomicBool::new(false),
             hand_over_slot: HandOverSlot::new(),
+            #[cfg(test)]
+            hand_over_resumes: std::sync::atomic::AtomicUsize::new(0),
         });
         // Ends when stderr does, which the reader below waits for.
         let said = stderr.map(|stderr| {
@@ -635,6 +641,8 @@ impl Client {
             ending: AtomicBool::new(false),
             handing_over: AtomicBool::new(false),
             hand_over_slot: HandOverSlot::new(),
+            #[cfg(test)]
+            hand_over_resumes: std::sync::atomic::AtomicUsize::new(0),
         });
         spawn_reader(link.clone(), stdout, unread, None, on);
         Ok((Client { link }, receivers))
@@ -1558,6 +1566,17 @@ mod tests {
         .unwrap();
         // Wait until the reader thread is inside the `ask` callback.
         entered_rx.recv_timeout(Duration::from_secs(5)).expect("reader entered callback");
+        assert_eq!(procs::supports_pipe_handover(), !crate::os::is_windows());
+        if !procs::supports_pipe_handover() {
+            // On Windows, `hand_over()` short-circuits immediately without pausing the reader;
+            // releasing the callback afterward still lets `link.respond` reach the child.
+            assert!(client.hand_over().is_none());
+            let _ = gate_tx.send(());
+            let got = got_rx.recv_timeout(Duration::from_secs(5)).expect("reader callback responded after skipped handover");
+            assert_eq!(got["params"]["result"], json!({ "ok": true }));
+            client.end(Duration::from_millis(200));
+            return;
+        }
         let link = client.link.clone();
         let releaser = std::thread::spawn(move || {
             let until = Instant::now() + Duration::from_secs(5);
@@ -1569,23 +1588,17 @@ mod tests {
         });
         let handed = client.hand_over();
         releaser.join().unwrap();
-        assert_eq!(procs::supports_pipe_handover(), !crate::os::is_windows());
-        if crate::os::is_windows() {
-            assert!(handed.is_none());
-            client.end(Duration::from_millis(200));
-        } else {
-            let mut handed = handed.expect("hand_over must succeed after reader callback responds");
-            // SAFETY: closing dup'd fds owned by this test.
-            unsafe {
-                crate::os::pty::close(handed.stdin_fd);
-                crate::os::pty::close(handed.stdout_fd);
-            }
-            handed.stdin_fd = -1;
-            handed.stdout_fd = -1;
-            let _ = crate::os::procs::signal(handed.pid, crate::os::procs::Signal::Kill);
-            let _ = crate::os::pty::reap(handed.pid);
-            let _ = got_rx.try_recv();
+        let mut handed = handed.expect("hand_over must succeed after reader callback responds");
+        // SAFETY: closing dup'd fds owned by this test.
+        unsafe {
+            crate::os::pty::close(handed.stdin_fd);
+            crate::os::pty::close(handed.stdout_fd);
         }
+        handed.stdin_fd = -1;
+        handed.stdout_fd = -1;
+        let _ = crate::os::procs::signal(handed.pid, crate::os::procs::Signal::Kill);
+        let _ = crate::os::pty::reap(handed.pid);
+        let _ = got_rx.try_recv();
     }
 
     #[test]
@@ -1618,8 +1631,15 @@ mod tests {
         let client = Arc::new(client);
         let client_ho = client.clone();
         let ho = std::thread::spawn(move || client_ho.hand_over_within(Duration::from_secs(10), false));
-        // Give handover a moment to pause the reader, observe busy stdin, and resume the reader.
-        std::thread::sleep(Duration::from_millis(80));
+        if procs::supports_pipe_handover() {
+            // Wait deterministically until handover paused the reader, saw busy stdin, and the
+            // reader processed `Resume` while `holder` still owns stdin.
+            let until = Instant::now() + Duration::from_secs(5);
+            while client.link.hand_over_resumes.load(Ordering::SeqCst) == 0 {
+                assert!(Instant::now() < until, "hand_over never paused and resumed stdout reader under stdin contention");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
 
         // Release the child's reply to `first` while stdin is STILL held busy and handover is waiting.
         std::fs::write(&reply_gate, "go").unwrap();
