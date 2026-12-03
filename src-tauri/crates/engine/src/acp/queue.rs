@@ -232,6 +232,7 @@ fn rename_steer_anchor(h: &mut Hosted, old_id: &str, new_id: &str) {
             rewrite(before_ids);
             rewrite(after_ids);
         }
+        rewrite(&mut r.direct_before_ids);
     }
 }
 
@@ -928,7 +929,7 @@ pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
     let mut rec_guard = if h.steering.is_none() {
         h.steer_recovery.as_ref().and_then(|(_, rec)| {
             let g = rec.lock().unwrap_or_else(|e| e.into_inner());
-            g.queued.is_some().then_some(g)
+            (g.queued.is_some() || g.direct.as_ref().is_some_and(is_user)).then_some(g)
         })
     } else {
         None
@@ -970,7 +971,7 @@ pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
         return_from(&mut sc.deferred_returned, drained)
     } else if let Some((_, rec)) = h.steer_recovery.as_ref() {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
-        if r.queued.is_some() {
+        if r.queued.is_some() || r.direct.as_ref().is_some_and(is_user) {
             return return_from(&mut r.deferred_returned, drained);
         }
         drop(r);

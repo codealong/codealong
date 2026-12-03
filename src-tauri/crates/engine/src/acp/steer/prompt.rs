@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 
 use super::super::handover::AgentLease;
 use super::super::queue::{HeldPrompt, QueueAuthor};
-use super::super::remember::{lock_turn_sync, note_queue_locked, queue_write_for, queue_write_for_opts, write_queue};
-use super::super::{notify, prompt_blocks_in, queue, retire_if_stale, run_turn_loop, state, Agent, Change, Claim, Hosted, TurnStart, HANDING_OVER};
+use super::super::remember::{lock_turn_sync, note_queue_and_turn_locked, note_queue_locked, queue_write_for, queue_write_for_opts, write_queue};
+use super::super::{notify, prompt_blocks_in, queue, retire_if_stale, run_turn_loop, state, Agent, Change, Claim, Hosted, TurnMark, TurnStart, HANDING_OVER};
 use super::{flush_matching_steering, flush_steering_returned, merge_steering_returned, persist_after_delivery, turn_stopped_or_failed, RollbackGuard, Steered};
 use crate::model::QueuedMessage;
 use crate::rpc;
@@ -72,6 +72,8 @@ impl SettledOutcome {
 pub(in crate::acp) struct SteerRecoverySnapshot {
     pub(in crate::acp) queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>,
     pub(in crate::acp) direct: Option<HeldPrompt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::acp) direct_before_ids: Vec<String>,
     pub(in crate::acp) prev_outcome: Option<SettledOutcome>,
     #[serde(default)]
     pub(in crate::acp) superseded: bool,
@@ -83,10 +85,13 @@ pub(in crate::acp) struct SteerRecoverySnapshot {
 pub(in crate::acp) struct HandoffRecovery {
     pub(in crate::acp) state: HandoffState,
     pub(in crate::acp) queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>,
-    /// Retained copy of a reply-box direct steer (`queued == None`) so if the UI clears the draft
-    /// after an uncertain or handed-off result and the adapter later explicitly rejects the steer,
-    /// the draft returns to `h.returned` exactly once.
+    /// Retained copy of a direct steer (`queued == None`, with its original sender's `QueueAuthor`)
+    /// so if the UI clears the draft after an uncertain or handed-off result and the adapter later
+    /// explicitly rejects the steer, a user-authored draft returns to `h.returned` exactly once.
     pub(in crate::acp) direct: Option<HeldPrompt>,
+    /// Queue item IDs that already sat in `h.queue` when a direct steer was sent, so Stop/rejection
+    /// merges a rejected direct steer after pre-existing drafts and ahead of later ones.
+    pub(in crate::acp) direct_before_ids: Vec<String>,
     /// ID of the `SteerClaim` owned by this prompt steer so timeout/exit cleanup only flushes its
     /// own claim and never touches a newer steer.
     pub(in crate::acp) steer_id: Option<String>,
@@ -99,17 +104,22 @@ pub(in crate::acp) struct HandoffRecovery {
     /// retained across handoff so a delayed `-32603` rejection recovers both the selected prompt
     /// and the previous turn's outcome.
     pub(in crate::acp) prev_outcome: Option<SettledOutcome>,
+    /// Prompts drained on Stop while this post-handoff steer is still unresolved; held out of
+    /// `h.returned` until the replacement `session/prompt` settles so an open `SessionReply`
+    /// cannot acknowledge later drafts ahead of a delayed `-32603` rejection.
     pub(in crate::acp) deferred_returned: Vec<QueuedMessage>,
 }
 
 /// Snapshots `rec` for `acp/handover.rs` when a prompt steer has already handed off and still
-/// needs recovery data in case the replacement RPC is later rejected after `exec`.
+/// needs recovery data (or deferred returned drafts) while the replacement RPC stays open.
 pub(in crate::acp) fn snapshot_recovery(rec: &Arc<Mutex<HandoffRecovery>>) -> Option<SteerRecoverySnapshot> {
     let r = rec.lock().unwrap_or_else(|e| e.into_inner());
-    if r.state == HandoffState::HandedOff && r.prev_outcome.is_some() && (r.queued.is_some() || r.direct.is_some() || !r.deferred_returned.is_empty()) {
+    let has_recovery = r.prev_outcome.is_some() && (r.queued.is_some() || r.direct.is_some());
+    if r.state == HandoffState::HandedOff && (has_recovery || !r.deferred_returned.is_empty()) {
         Some(SteerRecoverySnapshot {
             queued: r.queued.clone(),
             direct: r.direct.clone(),
+            direct_before_ids: r.direct_before_ids.clone(),
             prev_outcome: r.prev_outcome.clone(),
             superseded: r.superseded,
             deferred_returned: r.deferred_returned.clone(),
@@ -217,6 +227,7 @@ impl SteerHandoff {
             state: HandoffState::HandedOff,
             queued: snap.queued,
             direct: snap.direct,
+            direct_before_ids: snap.direct_before_ids,
             steer_id: None,
             superseded: snap.superseded,
             // Handed-over `Hosted` starts with `cancel_gen = 0` and carries prior Stop in `turn.is_cancelled()`.
@@ -258,32 +269,38 @@ impl SteerHandoff {
                 };
                 if st_now == HandoffState::Pending {
                     let _ = self.tx.send(SteerSignal::NewSettled(NewSteerOutcome::Ok));
-                    clear_recovery_if(&self.key, &self.new_turn);
+                    clear_and_flush_recovery(&self.key, &self.new_turn, &self.recovery);
                 } else if st_now == HandoffState::TimedOut {
                     let sync = lock_turn_sync();
                     let cleared = {
                         let mut st = state();
-                        let (transitioned, steer_id) = {
+                        let (transitioned, steer_id, deferred) = {
                             let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
+                            let def = std::mem::take(&mut rec.deferred_returned);
                             if rec.state == HandoffState::TimedOut {
                                 rec.state = HandoffState::HandedOff;
-                                (true, rec.steer_id.clone())
+                                (true, rec.steer_id.clone(), def)
                             } else {
-                                (false, rec.steer_id.clone())
+                                (false, rec.steer_id.clone(), def)
                             }
                         };
                         if let Some(h) = st.sessions.get_mut(&self.key) {
                             clear_matching_recovery(h, &self.new_turn);
+                            let mut changed = false;
                             if transitioned {
                                 if h.superseded.as_ref().is_some_and(|s| s.matches(&self.prev_turn, self.prev_prompt_id)) {
                                     h.superseded = None;
                                 }
                                 flush_matching_steering(h, steer_id.as_deref(), None);
-                                flush_recovery_deferred(h, &self.recovery);
-                                true
+                                changed = true;
                             } else {
-                                flush_matching_steering(h, steer_id.as_deref(), None) | flush_recovery_deferred(h, &self.recovery)
+                                changed |= flush_matching_steering(h, steer_id.as_deref(), None);
                             }
+                            if !deferred.is_empty() {
+                                merge_steering_returned(&mut h.returned, None, &[], &[], &deferred);
+                                changed = true;
+                            }
+                            changed
                         } else {
                             false
                         }
@@ -294,17 +311,7 @@ impl SteerHandoff {
                         notify(Change::Board);
                     }
                 } else {
-                    let sync = lock_turn_sync();
-                    let flushed = {
-                        let mut st = state();
-                        st.sessions.get_mut(&self.key).is_some_and(|h| {
-                            clear_matching_recovery(h, &self.new_turn);
-                            flush_recovery_deferred(h, &self.recovery)
-                        })
-                    };
-                    if flushed {
-                        note_queue_locked(&sync, &self.key);
-                    }
+                    clear_and_flush_recovery(&self.key, &self.new_turn, &self.recovery);
                 }
                 Some(Ok(v))
             }
@@ -340,7 +347,7 @@ impl SteerHandoff {
                     enum TimedOutAction {
                         None(bool, HandoffState),
                         RestoredPrev,
-                        SettlePrev(Result<Value>),
+                        SettlePrev(Result<Value>, Option<i64>),
                     }
                     let action = {
                         let mut st = state();
@@ -352,6 +359,7 @@ impl SteerHandoff {
                                     Some((
                                         rec.queued.take(),
                                         rec.direct.take(),
+                                        std::mem::take(&mut rec.direct_before_ids),
                                         rec.steer_id.clone(),
                                         rec.superseded,
                                         rec.prev_cancel_gen,
@@ -364,12 +372,12 @@ impl SteerHandoff {
                                 (None, rec.state)
                             }
                         };
-                        if let Some((queued, direct, steer_id, rec_superseded, prev_cancel_gen, prev_outcome, rec_deferred)) = taken {
+                        if let Some((queued, direct, direct_before_ids, steer_id, rec_superseded, prev_cancel_gen, prev_outcome, rec_deferred)) = taken {
                             if let Some(h) = st.sessions.get_mut(&self.key) {
                                 clear_matching_recovery(h, &self.new_turn);
                                 let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&self.new_turn));
                                 let prev_still_pending = h.superseded.as_ref().is_some_and(|s| s.matches(&self.prev_turn, self.prev_prompt_id));
-                                let superseded = rec_superseded || h.steering.as_ref().is_some_and(|sc| sc.superseded);
+                                let superseded = rec_superseded || h.steering.as_ref().is_some_and(|sc| steer_id.as_deref().is_none_or(|id| sc.msg.id == id) && sc.superseded);
                                 if still_ours && prev_still_pending {
                                     h.superseded = None;
                                     if self.new_turn.is_cancelled() {
@@ -378,13 +386,19 @@ impl SteerHandoff {
                                     h.turn = Some(self.prev_turn.clone());
                                     h.prompt_id = Some(self.prev_prompt_id);
                                     h.steer_recovery = self.prev_steer_recovery.clone();
-                                    recover_delayed_steer(h, is_refused && !superseded, queued, direct, steer_id.as_deref(), rec_deferred, &self.prev_turn, prev_cancel_gen, true);
+                                    recover_delayed_steer(h, is_refused && !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &self.prev_turn, prev_cancel_gen, true);
                                     TimedOutAction::RestoredPrev
                                 } else if still_ours && prev_outcome.is_some() {
                                     let outcome = prev_outcome.unwrap();
+                                    let prev_clean = outcome.is_clean();
+                                    let done_turn_began = (!prev_clean).then_some(h.since);
                                     h.superseded = None;
-                                    recover_delayed_steer(h, is_refused && !superseded, queued, direct, steer_id.as_deref(), rec_deferred, &self.new_turn, prev_cancel_gen, outcome.is_clean());
-                                    TimedOutAction::SettlePrev(outcome.into_result())
+                                    recover_delayed_steer(h, is_refused && !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &self.new_turn, prev_cancel_gen, prev_clean);
+                                    TimedOutAction::SettlePrev(outcome.into_result(), done_turn_began)
+                                } else if is_refused && prev_outcome.is_some() {
+                                    let outcome = prev_outcome.unwrap();
+                                    recover_superseded_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, prev_cancel_gen, outcome.is_clean());
+                                    TimedOutAction::SettlePrev(outcome.into_result(), None)
                                 } else {
                                     let flushed = flush_matching_steering(h, steer_id.as_deref(), None)
                                         | {
@@ -409,8 +423,12 @@ impl SteerHandoff {
                             notify(Change::Board);
                             return None;
                         }
-                        TimedOutAction::SettlePrev(prev_res) => {
-                            note_queue_locked(&sync, &self.key);
+                        TimedOutAction::SettlePrev(prev_res, done_turn_began) => {
+                            if let Some(began) = done_turn_began {
+                                note_queue_and_turn_locked(&sync, &self.key, Some((began, TurnMark::Done)));
+                            } else {
+                                note_queue_locked(&sync, &self.key);
+                            }
                             drop(sync);
                             drop(rollback_guard);
                             notify(Change::Board);
@@ -432,39 +450,54 @@ impl SteerHandoff {
                     // Explicit `-32603` rejection arrived after the previous prompt settled and won
                     // handoff (`end_turn`, `refusal`, `max_tokens`, `cancelled`, or `Err`): recover
                     // the rejected prompt (queued or direct) and settle the previous turn's actual
-                    // outcome so clean turn ends drain in order and failed turns return drafts.
+                    // outcome. When a second steer has already taken ownership (`!still_ours`),
+                    // still recover our rejected prompt once without disturbing the newer steer's
+                    // claim and return `prev_outcome` so `notify_superseded` forwards it cleanly.
                     let sync = lock_turn_sync();
-                    let (settled_prev, flushed_exit) = {
+                    let (settled_prev, done_turn_began, flushed_exit) = {
                         let mut st = state();
                         let recovered = {
                             let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
                             rec.prev_outcome.take().map(|prev| {
-                                (prev, rec.queued.take(), rec.direct.take(), rec.steer_id.clone(), rec.superseded, rec.prev_cancel_gen, std::mem::take(&mut rec.deferred_returned))
+                                (
+                                    prev,
+                                    rec.queued.take(),
+                                    rec.direct.take(),
+                                    std::mem::take(&mut rec.direct_before_ids),
+                                    rec.steer_id.clone(),
+                                    rec.superseded,
+                                    rec.prev_cancel_gen,
+                                    std::mem::take(&mut rec.deferred_returned),
+                                )
                             })
                         };
-                        if let Some((prev_outcome, queued, direct, steer_id, rec_superseded, prev_cancel_gen, rec_deferred)) = recovered {
+                        if let Some((prev_outcome, queued, direct, direct_before_ids, steer_id, rec_superseded, prev_cancel_gen, rec_deferred)) = recovered {
                             if let Some(h) = st.sessions.get_mut(&self.key) {
                                 clear_matching_recovery(h, &self.new_turn);
                                 let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(&self.new_turn));
+                                let prev_clean = prev_outcome.is_clean();
+                                let superseded = rec_superseded || h.steering.as_ref().is_some_and(|sc| steer_id.as_deref().is_none_or(|id| sc.msg.id == id) && sc.superseded);
                                 if still_ours {
-                                    let superseded = rec_superseded || h.steering.as_ref().is_some_and(|sc| sc.superseded);
-                                    recover_delayed_steer(h, !superseded, queued, direct, steer_id.as_deref(), rec_deferred, &self.new_turn, prev_cancel_gen, prev_outcome.is_clean());
-                                    (Some(prev_outcome.into_result()), false)
+                                    let done_turn_began = (!prev_clean).then_some(h.since);
+                                    recover_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &self.new_turn, prev_cancel_gen, prev_clean);
+                                    (Some(prev_outcome.into_result()), done_turn_began, false)
                                 } else {
-                                    let before = h.returned.len();
-                                    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
-                                    let flushed = flush_matching_steering(h, steer_id.as_deref(), None) || h.returned.len() != before;
-                                    (None, flushed)
+                                    recover_superseded_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, prev_cancel_gen, prev_clean);
+                                    (Some(prev_outcome.into_result()), None, false)
                                 }
                             } else {
-                                (None, false)
+                                (None, None, false)
                             }
                         } else {
-                            (None, false)
+                            (None, None, false)
                         }
                     };
                     if let Some(prev_res) = settled_prev {
-                        note_queue_locked(&sync, &self.key);
+                        if let Some(began) = done_turn_began {
+                            note_queue_and_turn_locked(&sync, &self.key, Some((began, TurnMark::Done)));
+                        } else {
+                            note_queue_locked(&sync, &self.key);
+                        }
                         drop(sync);
                         drop(rollback_guard);
                         notify(Change::Board);
@@ -481,10 +514,19 @@ impl SteerHandoff {
                 let sync = lock_turn_sync();
                 let flushed = {
                     let mut st = state();
-                    let steer_id = self.recovery.lock().unwrap_or_else(|e| e.into_inner()).steer_id.clone();
+                    let (steer_id, deferred) = {
+                        let mut rec = self.recovery.lock().unwrap_or_else(|e| e.into_inner());
+                        (rec.steer_id.clone(), std::mem::take(&mut rec.deferred_returned))
+                    };
                     if let Some(h) = st.sessions.get_mut(&self.key) {
                         clear_matching_recovery(h, &self.new_turn);
-                        flush_matching_steering(h, steer_id.as_deref(), None) | flush_recovery_deferred(h, &self.recovery)
+                        let mut changed = flush_matching_steering(h, steer_id.as_deref(), None);
+                        if !deferred.is_empty() {
+                            let before = h.returned.len();
+                            merge_steering_returned(&mut h.returned, None, &[], &[], &deferred);
+                            changed |= h.returned.len() != before;
+                        }
+                        changed
                     } else {
                         false
                     }
@@ -507,17 +549,63 @@ fn recover_delayed_steer(
     can_restore: bool,
     queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>,
     direct: Option<HeldPrompt>,
+    direct_before_ids: &[String],
     steer_id: Option<&str>,
     rec_deferred: Vec<QueuedMessage>,
     turn_for_stop: &Claim,
     prev_cancel_gen: u64,
     prev_clean: bool,
 ) {
+    let stopped = turn_stopped_or_failed(&Some(turn_for_stop.clone()), prev_cancel_gen, h);
+    if !prev_clean {
+        // Previous turn already failed (`refusal`, `max_tokens`, `cancelled`, or `Err`): keep
+        // rejected drafts OUT of runnable `h.queue` and drain waiting items directly into
+        // `h.returned` so a restart during any pending model switch never runs failed-turn drafts.
+        if can_restore {
+            if let Some((msg, before_ids, after_ids)) = queued {
+                let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
+                h.queue_gen = h.queue_gen.wrapping_add(1);
+                if stopped {
+                    append_deferred_to_steering(h, steer_id, &rec_deferred);
+                    if !flush_matching_steering(h, steer_id, Some(&msg)) {
+                        merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
+                    }
+                } else {
+                    flush_matching_steering(h, steer_id, None);
+                    queue::restore_relative(&mut h.queue, msg, &live_before, &live_after);
+                    let mut drained = std::mem::take(&mut h.priority_next);
+                    drained.append(&mut h.queue);
+                    queue::return_from(&mut h.returned, drained);
+                    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                }
+                return;
+            }
+            if let Some(msg) = direct {
+                h.queue_gen = h.queue_gen.wrapping_add(1);
+                flush_matching_steering(h, steer_id, None);
+                if !stopped {
+                    let mut drained = std::mem::take(&mut h.priority_next);
+                    drained.append(&mut h.queue);
+                    queue::return_from(&mut h.returned, drained);
+                }
+                merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &rec_deferred);
+                return;
+            }
+        }
+        flush_matching_steering(h, steer_id, None);
+        if !stopped {
+            let mut drained = std::mem::take(&mut h.priority_next);
+            drained.append(&mut h.queue);
+            queue::return_from(&mut h.returned, drained);
+        }
+        merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+        return;
+    }
     if can_restore {
         if let Some((msg, before_ids, after_ids)) = queued {
             let (live_before, live_after) = live_anchors(h, &before_ids, &after_ids);
             h.queue_gen = h.queue_gen.wrapping_add(1);
-            if turn_stopped_or_failed(&Some(turn_for_stop.clone()), prev_cancel_gen, h) {
+            if stopped {
                 append_deferred_to_steering(h, steer_id, &rec_deferred);
                 if !flush_matching_steering(h, steer_id, Some(&msg)) {
                     merge_steering_returned(&mut h.returned, Some(&msg), &live_before, &live_after, &rec_deferred);
@@ -531,18 +619,48 @@ fn recover_delayed_steer(
         }
         if let Some(msg) = direct {
             h.queue_gen = h.queue_gen.wrapping_add(1);
-            let stopped = turn_stopped_or_failed(&Some(turn_for_stop.clone()), prev_cancel_gen, h);
             flush_matching_steering(h, steer_id, None);
-            merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
-            if !stopped && !prev_clean && !h.queue.is_empty() {
-                h.queue.push(msg);
-            } else {
-                merge_steering_returned(&mut h.returned, Some(&msg), &[], &[], &[]);
-            }
+            merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &rec_deferred);
             return;
         }
     }
     flush_matching_steering(h, steer_id, None);
+    merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+}
+
+/// Recovers a delayed `-32603` rejected prompt after a newer steer (or Stop/exit) has already
+/// taken ownership (`!still_ours`), without touching the newer steer's claim.
+#[allow(clippy::too_many_arguments)]
+fn recover_superseded_delayed_steer(
+    h: &mut Hosted,
+    can_restore: bool,
+    queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>,
+    direct: Option<HeldPrompt>,
+    direct_before_ids: &[String],
+    steer_id: Option<&str>,
+    rec_deferred: Vec<QueuedMessage>,
+    prev_cancel_gen: u64,
+    prev_clean: bool,
+) {
+    flush_matching_steering(h, steer_id, None);
+    let session_stopped = !h.running || h.turn.as_ref().is_some_and(Claim::is_cancelled) || h.cancel_gen != prev_cancel_gen;
+    if can_restore {
+        if let Some((msg, before_ids, after_ids)) = queued {
+            h.queue_gen = h.queue_gen.wrapping_add(1);
+            if prev_clean && !session_stopped {
+                merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
+                queue::restore_relative(&mut h.queue, msg, &before_ids, &after_ids);
+            } else {
+                merge_steering_returned(&mut h.returned, Some(&msg), &before_ids, &after_ids, &rec_deferred);
+            }
+            return;
+        }
+        if let Some(msg) = direct {
+            h.queue_gen = h.queue_gen.wrapping_add(1);
+            merge_steering_returned(&mut h.returned, Some(&msg), direct_before_ids, &[], &rec_deferred);
+            return;
+        }
+    }
     merge_steering_returned(&mut h.returned, None, &[], &[], &rec_deferred);
 }
 
@@ -617,10 +735,21 @@ fn clear_matching_recovery(h: &mut Hosted, claim: &Claim) {
     }
 }
 
-fn clear_recovery_if(key: &str, claim: &Claim) {
-    let mut st = state();
-    if let Some(h) = st.sessions.get_mut(key) {
-        clear_matching_recovery(h, claim);
+fn clear_and_flush_recovery(key: &str, claim: &Claim, rec: &Arc<Mutex<HandoffRecovery>>) {
+    let sync = lock_turn_sync();
+    let flushed = {
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key) {
+            clear_matching_recovery(h, claim);
+            flush_recovery_deferred(h, rec)
+        } else {
+            false
+        }
+    };
+    if flushed {
+        note_queue_locked(&sync, key);
+        drop(sync);
+        notify(Change::Board);
     }
 }
 
@@ -993,6 +1122,20 @@ pub(in crate::acp) fn finish_prompt_steer(
     images: &Path,
     files: &Path,
 ) -> Result<PromptSteerResult> {
+    finish_prompt_steer_as(key, text, Some(QueueAuthor::User), prep, queued, timeout, images, files)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::acp) fn finish_prompt_steer_as(
+    key: &str,
+    text: &str,
+    direct_author: Option<QueueAuthor>,
+    prep: PromptSteerPrep,
+    queued: Option<(HeldPrompt, Vec<String>, Vec<String>)>,
+    timeout: Duration,
+    images: &Path,
+    files: &Path,
+) -> Result<PromptSteerResult> {
     struct RetireOnDrop(String);
     impl Drop for RetireOnDrop {
         fn drop(&mut self) {
@@ -1232,22 +1375,26 @@ pub(in crate::acp) fn finish_prompt_steer(
     };
     let had_queued = queued.is_some();
     let steer_id = queued.as_ref().map(|(msg, _, _)| msg.id.clone());
-    let direct = queued.is_none().then(|| queue::make_as(text.to_string(), Some(QueueAuthor::User)));
+    let direct = queued.is_none().then(|| queue::make_as(text.to_string(), direct_author));
     let queued = queued.map(|(msg, before_ids, after_ids)| {
         let (live_before, live_after) = state().sessions.get(key).map_or((before_ids.clone(), after_ids.clone()), |h| live_anchors(h, &before_ids, &after_ids));
         (msg, live_before, live_after)
     });
     {
+        let mut st = state();
+        let direct_before_ids = if direct.is_some() {
+            st.sessions.get(key).map(|h| h.queue.iter().map(|m| m.id.clone()).collect()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn))) {
+            h.prompt_id = Some(req_id);
+        }
         let mut rec = prep.recovery.lock().unwrap_or_else(|e| e.into_inner());
         rec.steer_id = steer_id;
         rec.queued = queued;
         rec.direct = direct;
-    }
-    {
-        let mut st = state();
-        if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn))) {
-            h.prompt_id = Some(req_id);
-        }
+        rec.direct_before_ids = direct_before_ids;
     }
     run_turn_loop(
         prep.ag.0.clone(),

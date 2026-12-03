@@ -255,6 +255,33 @@ impl StdinGate {
     }
 }
 
+/// Mutual-exclusion handshake between `Client::hand_over` and the stdout reader thread:
+/// - `hand_over` requests a pause WITHOUT holding stdin so any in-progress reader callback calling
+///   `link.respond` can finish first.
+/// - The reader parks in `Paused(stdout, unread)` until `hand_over` either commits (`Committed`,
+///   after acquiring stdin and dup'ing both pipes) or aborts (`Resume(stdout, unread)`, so the
+///   reader resumes its loop and never drops stdout or strands `waiting`).
+enum HandOverState {
+    Idle,
+    Requested,
+    Paused(File, Vec<u8>),
+    Committing,
+    Committed,
+    Resume(File, Vec<u8>),
+    Closed,
+}
+
+struct HandOverSlot {
+    state: Mutex<HandOverState>,
+    cv: Condvar,
+}
+
+impl HandOverSlot {
+    fn new() -> Self {
+        Self { state: Mutex::new(HandOverState::Idle), cv: Condvar::new() }
+    }
+}
+
 /// The way to a child: what writes to it. The function a client is started with gets one, to
 /// answer what the child asks.
 pub struct Link {
@@ -268,7 +295,7 @@ pub struct Link {
     tail: Arc<Mutex<VecDeque<String>>>,
     ending: AtomicBool,
     handing_over: AtomicBool,
-    handed_tx: Mutex<Option<Sender<(File, Vec<u8>)>>>,
+    hand_over_slot: HandOverSlot,
 }
 
 /// A child process and the way to it. Dropping it kills the process and reaps it (unless handed
@@ -324,9 +351,36 @@ fn spawn_reader(
                 dispatch(&line[..line.len() - 1]);
             }
             if reader.handing_over.load(Ordering::SeqCst) {
-                if let Some(tx) = lock(&reader.handed_tx).take() {
-                    let _ = tx.send((stdout, buf));
-                    break true;
+                let mut slot = lock(&reader.hand_over_slot.state);
+                if matches!(*slot, HandOverState::Requested) {
+                    *slot = HandOverState::Paused(stdout, std::mem::take(&mut buf));
+                    reader.hand_over_slot.cv.notify_all();
+                    let resumed = loop {
+                        match std::mem::replace(&mut *slot, HandOverState::Idle) {
+                            HandOverState::Committed => {
+                                *slot = HandOverState::Committed;
+                                break None;
+                            }
+                            HandOverState::Resume(s, b) => {
+                                reader.handing_over.store(false, Ordering::SeqCst);
+                                reader.hand_over_slot.cv.notify_all();
+                                break Some((s, b));
+                            }
+                            other => {
+                                *slot = other;
+                                slot = reader.hand_over_slot.cv.wait(slot).unwrap_or_else(|e| e.into_inner());
+                            }
+                        }
+                    };
+                    drop(slot);
+                    match resumed {
+                        Some((s, b)) => {
+                            stdout = s;
+                            buf = b;
+                            continue;
+                        }
+                        None => break true,
+                    }
                 }
             }
             if !procs::readable_within(&stdout, READ_TICK) {
@@ -348,8 +402,12 @@ fn spawn_reader(
         if handed {
             return;
         }
-        // Drop any handover waiter immediately if EOF raced with `Client::hand_over`.
-        lock(&reader.handed_tx).take();
+        // Wake any handover waiter immediately if EOF raced with `Client::hand_over`.
+        {
+            let mut slot = lock(&reader.hand_over_slot.state);
+            *slot = HandOverState::Closed;
+            reader.hand_over_slot.cv.notify_all();
+        }
         if let Some(said) = said {
             let _ = said.recv_timeout(LAST_WORDS);
         }
@@ -397,7 +455,7 @@ impl Client {
             tail: tail.clone(),
             ending: AtomicBool::new(false),
             handing_over: AtomicBool::new(false),
-            handed_tx: Mutex::new(None),
+            hand_over_slot: HandOverSlot::new(),
         });
         // Ends when stderr does, which the reader below waits for.
         let said = stderr.map(|stderr| {
@@ -468,52 +526,91 @@ impl Client {
             tail: Arc::new(Mutex::new(VecDeque::new())),
             ending: AtomicBool::new(false),
             handing_over: AtomicBool::new(false),
-            handed_tx: Mutex::new(None),
+            hand_over_slot: HandOverSlot::new(),
         });
         spawn_reader(link.clone(), stdout, unread, None, on);
         Ok((Client { link }, receivers))
     }
 
-    /// Freezes this client for a server hand-over: reserves stdin before stopping the stdout
-    /// reader (so a busy writer leaves the client running untouched), stops the stdout reader
-    /// without losing any partial line in its buffer, dups both pipes as close-on-exec
-    /// descriptors, and disarms `Drop` so the child keeps running across `exec`. Pending `waiting`
-    /// senders are left parked until `exec` replaces the process.
+    /// Freezes this client for a server hand-over: asks the stdout reader to pause (without holding
+    /// stdin so any in-progress reader callback calling `link.respond` can finish first), then
+    /// acquires stdin and dups both pipes as close-on-exec descriptors. If any step times out or
+    /// fails, the reader is resumed with its `(stdout, unread)` intact so no pending request is
+    /// ever stranded. On success, disarms `Drop` so the child keeps running across `exec` while
+    /// pending `waiting` senders stay parked until `exec` replaces the process.
     pub fn hand_over(&self) -> Option<Handed> {
+        self.hand_over_within(HAND_OVER_WAIT, false)
+    }
+
+    fn hand_over_within(&self, wait: Duration, abort_after_pause: bool) -> Option<Handed> {
         if self.is_closed() || self.ending.load(Ordering::SeqCst) {
             return None;
         }
-        // Acquire and dup stdin BEFORE stopping the stdout reader so a stuck writer cannot stop
-        // the reader and strand pending requests.
-        let mut stdin_guard = self.stdin.acquire(Some(Instant::now() + HAND_OVER_WAIT), &self.ending).ok()?;
-        let stdin_fd = procs::dup_pipe(stdin_guard.pipe_mut())?;
-        let (tx, rx) = channel();
-        *lock(&self.handed_tx) = Some(tx);
-        self.handing_over.store(true, Ordering::SeqCst);
-        let (stdout, unread) = match rx.recv_timeout(HAND_OVER_WAIT) {
-            Ok(pair) => pair,
-            Err(_) => {
-                self.handing_over.store(false, Ordering::SeqCst);
-                lock(&self.handed_tx).take();
-                // SAFETY: closing a dup'd descriptor we just made and aren't using.
-                unsafe { crate::os::pty::close(stdin_fd) };
+        let deadline = Instant::now() + wait;
+        let (stdout, unread) = {
+            let mut slot = lock(&self.hand_over_slot.state);
+            if !matches!(*slot, HandOverState::Idle) {
                 return None;
             }
-        };
-        let Some(stdout_fd) = procs::dup_pipe(&stdout) else {
-            // SAFETY: closing a dup'd descriptor we just made and aren't using.
-            unsafe { crate::os::pty::close(stdin_fd) };
-            // The stdout reader already exited: close the client and wake every waiter so
-            // `is_closed()` becomes true and deadline-free requests cannot hang.
-            stdin_guard.discard();
-            drop(stdin_guard);
-            drop(stdout);
-            finish(&self.link, Duration::ZERO);
-            let last = self.last_words();
-            let waiting = lock(&self.waiting).take();
-            for asker in waiting.into_iter().flat_map(HashMap::into_values) {
-                let _ = asker.send(Err(Failure::Closed(last.clone())));
+            *slot = HandOverState::Requested;
+            self.handing_over.store(true, Ordering::SeqCst);
+            loop {
+                match std::mem::replace(&mut *slot, HandOverState::Idle) {
+                    HandOverState::Paused(stdout, unread) => {
+                        if abort_after_pause {
+                            *slot = HandOverState::Resume(stdout, unread);
+                            self.hand_over_slot.cv.notify_all();
+                            return None;
+                        }
+                        *slot = HandOverState::Committing;
+                        break (stdout, unread);
+                    }
+                    HandOverState::Closed => {
+                        *slot = HandOverState::Closed;
+                        self.handing_over.store(false, Ordering::SeqCst);
+                        return None;
+                    }
+                    HandOverState::Requested => {
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        if left.is_zero() {
+                            // `*slot` is now `HandOverState::Idle`: mutually exclusive with the
+                            // reader transitioning `Requested -> Paused`.
+                            self.handing_over.store(false, Ordering::SeqCst);
+                            return None;
+                        }
+                        *slot = HandOverState::Requested;
+                        slot = self.hand_over_slot.cv.wait_timeout(slot, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
+                    }
+                    other => {
+                        *slot = other;
+                        self.handing_over.store(false, Ordering::SeqCst);
+                        return None;
+                    }
+                }
             }
+        };
+        let resume_reader = |stdout: File, unread: Vec<u8>| {
+            let mut slot = lock(&self.hand_over_slot.state);
+            *slot = HandOverState::Resume(stdout, unread);
+            self.hand_over_slot.cv.notify_all();
+        };
+        let Ok(mut stdin_guard) = self.stdin.acquire(Some(Instant::now() + wait), &self.ending) else {
+            resume_reader(stdout, unread);
+            return None;
+        };
+        let stdin_fd = procs::dup_pipe(stdin_guard.pipe_mut());
+        let stdout_fd = procs::dup_pipe(&stdout);
+        let (Some(stdin_fd), Some(stdout_fd)) = (stdin_fd, stdout_fd) else {
+            if let Some(fd) = stdin_fd {
+                // SAFETY: closing a dup'd descriptor we just made and aren't using.
+                unsafe { crate::os::pty::close(fd) };
+            }
+            if let Some(fd) = stdout_fd {
+                // SAFETY: closing a dup'd descriptor we just made and aren't using.
+                unsafe { crate::os::pty::close(fd) };
+            }
+            drop(stdin_guard);
+            resume_reader(stdout, unread);
             return None;
         };
         // No more writes from this process; the dup'd `stdin_fd` keeps the pipe open.
@@ -522,6 +619,11 @@ impl Client {
         drop(stdout);
         self.ending.store(true, Ordering::SeqCst);
         *lock(&self.child) = Owner::HandedOut;
+        {
+            let mut slot = lock(&self.hand_over_slot.state);
+            *slot = HandOverState::Committed;
+            self.hand_over_slot.cv.notify_all();
+        }
         let next_id = self.next.load(Ordering::SeqCst);
         let mut pending_ids: Vec<u64> = lock(&self.waiting).as_ref().map(|w| w.keys().copied().collect()).unwrap_or_default();
         pending_ids.sort_unstable();
@@ -751,13 +853,22 @@ mod tests {
     /// method, by its id. The lines written here have their keys in order, the id first.
     const ANSWER: &str = r#"answer() { id=${1#*\"id\":}; id=${id%%,*}; method=${1#*\"method\":\"}; method=${method%%\"*}; printf '{"id":%s,"result":{"method":"%s"}}\n' "$id" "$method"; }; "#;
 
+    /// Serializes `Command::spawn` inside `rpc::tests` so macOS's non-atomic `pipe()` + `FIOCLEX`
+    /// window in parallel tests cannot leak a stray read-end fd into an unrelated `sleep 600` child.
+    static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+    fn spawn_test_client(cmd: Command, stderr: Stderr, wire: Wire, on: impl FnMut(&Link, Heard<'_>) + Send + 'static) -> io::Result<Client> {
+        let _guard = SPAWN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        Client::spawn(cmd, stderr, wire, on)
+    }
+
     /// A child that runs `script` in `/bin/sh`, and what it wrote that wasn't an answer: each
     /// line, then `None` when its output ended, with its last stderr lines.
     fn child(script: &str, wire: Wire) -> (Client, Receiver<(Option<Value>, Vec<String>)>) {
         let mut cmd = Command::new(crate::procs::posix_tool("sh"));
         cmd.args(["-c", &format!("{ANSWER}{script}")]);
         let (tx, rx) = channel();
-        let client = Client::spawn(cmd, Stderr::Tail, wire, move |link, heard| match heard {
+        let client = spawn_test_client(cmd, Stderr::Tail, wire, move |link, heard| match heard {
             Heard::Line(v) => {
                 // What the child asks is answered from here, as acp.rs answers a permission
                 // request it can't place.
@@ -850,7 +961,7 @@ mod tests {
         let mut cmd = Command::new(crate::procs::posix_tool("cat"));
         cmd.arg("-u");
         let (tx, rx) = channel();
-        let client = Client::spawn(cmd, Stderr::Tail, Wire::Bare, move |_, heard| {
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::Bare, move |_, heard| {
             if let Heard::Line(v) = heard {
                 let _ = tx.send(v["method"].as_str().unwrap_or("").to_string());
             }
@@ -888,7 +999,7 @@ mod tests {
             let mut cmd = Command::new(crate::procs::posix_tool("cat"));
             cmd.arg("-u");
             let (tx, rx) = channel();
-            let client = Client::spawn(cmd, Stderr::Tail, wire, move |_, heard| {
+            let client = spawn_test_client(cmd, Stderr::Tail, wire, move |_, heard| {
                 if let Heard::Line(v) = heard {
                     let _ = tx.send(v.to_string());
                 }
@@ -1106,7 +1217,7 @@ mod tests {
         let mut cmd = Command::new(crate::procs::posix_tool("cat"));
         cmd.arg("-u");
         let (tx, rx) = channel();
-        let client = Client::spawn(cmd, Stderr::Tail, Wire::Bare, move |_, heard| {
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::Bare, move |_, heard| {
             if let Heard::Line(v) = heard {
                 let _ = tx.send(v.clone());
             }
@@ -1175,5 +1286,72 @@ mod tests {
         client.end(Duration::from_millis(200));
         assert!(matches!(first_rx.recv_timeout(Duration::from_secs(5)), Ok(Err(Failure::Closed(_)))));
         let _ = holder.join();
+    }
+
+    #[test]
+    fn hand_over_abort_after_reader_claims_transfer_resumes_reader_without_stranding_waiters() {
+        let (client, _rx) = child(r#"read one; answer "$one"; read two; answer "$two"; cat >/dev/null"#, Wire::Bare);
+        // Simulate timeout/abort firing right after the reader transitions `Requested -> Paused`.
+        assert!(client.hand_over_within(Duration::from_secs(2), true).is_none());
+        assert!(!client.is_closed(), "aborted hand_over must resume reader");
+        // The resumed reader still delivers answers to new requests cleanly.
+        assert_eq!(client.request("first", json!({}), SOON).unwrap(), json!({ "method": "first" }));
+        assert_eq!(client.request("second", json!({}), SOON).unwrap(), json!({ "method": "second" }));
+        client.end(Duration::from_millis(200));
+    }
+
+    #[test]
+    fn hand_over_lets_reader_callback_respond_before_freezing_stdin() {
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.arg("-c").arg(
+            r#"echo '{"id":7,"method":"ask","params":{}}'; read ans; echo "{\"method\":\"got\",\"params\":$ans}"; exec sleep 60"#,
+        );
+        let (entered_tx, entered_rx) = channel();
+        let (got_tx, got_rx) = channel();
+        let (gate_tx, gate_rx) = channel();
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::JsonRpc2, move |link, heard| {
+            if let Heard::Line(v) = heard {
+                if v.get("method").and_then(Value::as_str) == Some("ask") {
+                    let _ = entered_tx.send(());
+                    // Wait until `hand_over()` has started requesting reader pause before calling
+                    // `link.respond`, proving `hand_over` does not hold the stdin guard while
+                    // waiting for the reader callback.
+                    let _ = gate_rx.recv_timeout(Duration::from_secs(5));
+                    link.respond(&v["id"], json!({ "ok": true })).unwrap();
+                } else if v.get("method").and_then(Value::as_str) == Some("got") {
+                    let _ = got_tx.send(v.clone());
+                }
+            }
+        })
+        .unwrap();
+        // Wait until the reader thread is inside the `ask` callback.
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("reader entered callback");
+        let link = client.link.clone();
+        let releaser = std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !link.handing_over.load(Ordering::SeqCst) {
+                assert!(Instant::now() < until, "hand_over never requested reader pause");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = gate_tx.send(());
+        });
+        let handed = client.hand_over();
+        releaser.join().unwrap();
+        if crate::os::is_windows() {
+            assert!(handed.is_none());
+            client.end(Duration::from_millis(200));
+        } else {
+            let mut handed = handed.expect("hand_over must succeed after reader callback responds");
+            // SAFETY: closing dup'd fds owned by this test.
+            unsafe {
+                crate::os::pty::close(handed.stdin_fd);
+                crate::os::pty::close(handed.stdout_fd);
+            }
+            handed.stdin_fd = -1;
+            handed.stdout_fd = -1;
+            let _ = crate::os::procs::signal(handed.pid, crate::os::procs::Signal::Kill);
+            let _ = crate::os::pty::reap(handed.pid);
+            let _ = got_rx.try_recv();
+        }
     }
 }
