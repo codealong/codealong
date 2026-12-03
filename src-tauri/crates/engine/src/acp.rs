@@ -280,8 +280,9 @@ impl Claim {
         self.from_waiting(Self::STOPPED)
     }
 
-    fn mark_cancelled(&self) { let _ = self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| (v & !Self::SETTLED == Self::SENT).then_some(Self::CANCELLED | (v & Self::SETTLED))); }
-    fn mark_settled(&self) { let _ = self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| matches!(v & !Self::SETTLED, Self::SENT | Self::CANCELLED).then_some(v | Self::SETTLED)); }
+    fn cas(&self, f: impl Fn(u8) -> Option<u8>) { let mut v = self.0.load(Ordering::SeqCst); while let Some(n) = f(v) { match self.0.compare_exchange_weak(v, n, Ordering::SeqCst, Ordering::SeqCst) { Ok(_) => return, Err(x) => v = x } } }
+    fn mark_cancelled(&self) { self.cas(|v| (v & !Self::SETTLED == Self::SENT).then_some(Self::CANCELLED | (v & Self::SETTLED))); }
+    fn mark_settled(&self) { self.cas(|v| matches!(v & !Self::SETTLED, Self::SENT | Self::CANCELLED).then_some(v | Self::SETTLED)); }
     fn mark_settled_val(&self, v: Option<&Value>) {
         if v.and_then(|v| v.get("stopReason")).and_then(Value::as_str) == Some("cancelled") { self.mark_cancelled(); }
         self.mark_settled();
