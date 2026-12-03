@@ -35,6 +35,7 @@ mod handover;
 mod install;
 mod modelless;
 mod options;
+mod permissions;
 mod queue;
 mod release;
 mod remember;
@@ -55,6 +56,10 @@ pub use options::{switch, switch_mode, Switched};
 use options::{active_model, apply_queued_switch, current_option, modes_offered, offered_option, set_config, set_model, tune, with_current};
 #[cfg(test)]
 use options::can_set_model;
+pub use permissions::{answer, answer_form, pending};
+use permissions::{on_form, on_permission, on_withdrawn, reply_to, Offered, Permission};
+#[cfg(test)]
+use permissions::{offered, pending_of, pick, PLAN};
 pub use queue::{ack_returned, glance as glance_batched, unqueue, QueueAuthor};
 use queue::{flush_queued, HeldPrompt};
 pub use release::{can_close, can_hibernate, can_release, cancel_close_when_idle, close, close_when_idle, delete_held, release};
@@ -67,15 +72,13 @@ use start_mode::start_mode;
 pub use steer::{can_steer, steer, steer_now, steer_queued};
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 #[cfg(test)]
 use crate::config;
 use crate::config::AccountCfg;
-use crate::harness::{Answer, Pending};
 #[cfg(test)]
-use crate::harness::Switch;
+use crate::harness::{Answer, Switch};
 use crate::model::{Harness, QueuedMessage, Session};
 #[cfg(test)]
 use crate::model::{ModeKind, SessionMode, Status};
@@ -114,55 +117,6 @@ pub enum Change {
 /// The reply being written; it goes to other devices watching the session too, so it's in
 /// codealong-peer.
 pub use codealong_peer::api::Stream;
-
-/// A permission request waiting for an answer, or a form to fill in (`form`), which waits the
-/// same way.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Permission {
-    /// The JSON-RPC id to answer.
-    rpc: Value,
-    tool_call: String,
-    label: String,
-    input: Option<String>,
-    /// As offered, in order.
-    options: Vec<Offered>,
-    /// It's a plan to approve (`is_plan`): `input` is the plan.
-    plan: bool,
-    /// An answer to it is being written: a second isn't sent with it.
-    #[serde(skip)]
-    answering: bool,
-    /// When it was asked: the session waits on you from then, not from when its turn began, so
-    /// a window that answered the call before can tell the next one from it (ahead.ts). Each is
-    /// later than the one asked before it, which shows first.
-    asked_at: i64,
-    /// It's a form its agent asks you to fill in (forms.rs), with no `options`: answered with
-    /// your answers to its questions, or declined. `tool_call` is its id (`forms::id_of`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    form: Option<forms::Form>,
-}
-
-impl Permission {
-    /// Its answer when it's called off, by a Stop or by its agent withdrawing it.
-    fn called_off(&self) -> Value {
-        match self.form {
-            Some(_) => json!({ "action": "cancel" }),
-            None => json!({ "outcome": { "outcome": "cancelled" } }),
-        }
-    }
-}
-
-/// One of the answers an agent offers to a permission request.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Offered {
-    id: String,
-    /// ACP's `allow_once`, `allow_always`, `reject_once` or `reject_always`.
-    kind: String,
-    /// Its words, e.g. "Yes, and use auto mode".
-    name: String,
-}
-
-/// How a plan to approve reads, as Claude Code's own does in a terminal (`claude::transcript::PLAN`).
-const PLAN: &str = "Plan";
 
 /// A session Codealong runs, as the process last said.
 #[derive(Clone, Debug, Default)]
@@ -775,169 +729,6 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
 /// a text's first line, and takes Markdown's links and bold out of it.
 fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
-    let Some(key) = session_key(account, link, params) else {
-        let _ = link.respond(&rpc, json!({ "outcome": { "outcome": "cancelled" } }));
-        return;
-    };
-    let call = params.get("toolCall").unwrap_or(&Value::Null);
-    let title = call.get("title").and_then(Value::as_str).unwrap_or("A tool call");
-    let name = call.get("name").and_then(Value::as_str).or_else(|| call.pointer("/_meta/claudeCode/toolName").and_then(Value::as_str));
-    let raw = call.get("rawInput").filter(|v| !v.is_null() && v.as_object().map_or(true, |o| !o.is_empty()));
-    let input = raw.map(|v| match v.get("command").or_else(|| v.get("CommandLine")).and_then(Value::as_str) {
-        Some(cmd) => cmd.to_string(),
-        None => serde_json::to_string_pretty(v).unwrap_or_default(),
-    });
-    let label = match name {
-        Some(n) if n != title => format!("{n} · `{}`", truncate(&one_line(title), 100)),
-        _ => truncate(&one_line(title), 110),
-    };
-    let options = offered(params);
-    let tool_call = call.get("toolCallId").and_then(Value::as_str).unwrap_or("").to_string();
-    // A plan reads as itself, all of it, as a terminal session's does: it's what you approve.
-    let plan = is_plan(call);
-    if !plan {
-        if let Some(opt) = options.iter().find(|o| o.kind == "allow_once") {
-            let check = {
-                let st = state();
-                match (st.agents.get(account), st.sessions.get(&key)) {
-                    (Some(ag), Some(h)) if std::ptr::eq::<rpc::Link>(&*ag.client, link) => {
-                        ag.who.clone().map(|(harness, home)| (harness, home, current_option(&h.options, "mode")))
-                    }
-                    _ => None,
-                }
-            };
-            if let Some((harness, home, mode)) = check {
-                if crate::harness::adapter(harness).acp_auto_allows(&home, mode.as_deref(), call) {
-                    set(&key, |h| {
-                        if !h.running {
-                            mark_autonomous(h);
-                        }
-                    });
-                    let _ = link.respond(&rpc, json!({ "outcome": { "outcome": "selected", "optionId": opt.id } }));
-                    return;
-                }
-            }
-        }
-    }
-    let (label, input) = match raw.and_then(|v| v.get("plan")).and_then(Value::as_str).filter(|p| plan && !p.trim().is_empty()) {
-        Some(text) => (PLAN.to_string(), Some(text.to_string())),
-        None if plan => (PLAN.to_string(), input.map(|i| crate::transcript::clip_input(&i))),
-        None => (label, input.map(|i| crate::transcript::clip_input(&i))),
-    };
-    let began = {
-        let mut st = state();
-        let Some(h) = st.sessions.get_mut(&key) else { return };
-        // After the one before it, in the same millisecond too: it shows once that's answered.
-        let asked_at = h.permissions.last().map_or(0, |p| p.asked_at + 1).max(now_ms());
-        h.permissions.push(Permission { rpc, tool_call, label, input, options, plan, answering: false, asked_at, form: None });
-        h.running.then_some(h.since)
-    };
-    if let Some(b) = began {
-        sync_turn(&key, b);
-    }
-    notify(Change::Board);
-}
-
-/// A form the agent asks you to fill in (forms.rs), which waits as a permission request does.
-/// One Codealong can't show (a link to open, a field of a kind it can't ask for) is cancelled,
-/// and its agent goes on without it.
-fn on_form(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
-    let cancel = json!({ "action": "cancel" });
-    let Some(key) = session_key(account, link, params) else {
-        let _ = link.respond(&rpc, cancel);
-        return;
-    };
-    let form = match forms::read(params) {
-        Ok(form) => form,
-        Err(why) => {
-            eprintln!("{account}'s agent asked {key} for a form Codealong can't show: {why}.");
-            let _ = link.respond(&rpc, cancel);
-            return;
-        }
-    };
-    let began = {
-        let mut st = state();
-        let Some(h) = st.sessions.get_mut(&key) else { return };
-        let asked_at = h.permissions.last().map_or(0, |p| p.asked_at + 1).max(now_ms());
-        let (tool_call, label, input) = (forms::id_of(&rpc), form.label(), form.says());
-        h.permissions.push(Permission { rpc, tool_call, label, input, options: Vec::new(), plan: false, answering: false, asked_at, form: Some(form) });
-        h.running.then_some(h.since)
-    };
-    if let Some(b) = began {
-        sync_turn(&key, b);
-    }
-    notify(Change::Board);
-}
-
-/// The agent withdrew a request of its own (`$/cancel_request`, as the ACP SDK sends it when the
-/// call it asked about is aborted): it no longer waits on that answer, so the request goes, and
-/// is answered as cancelled, since JSON-RPC answers every request.
-fn on_withdrawn(account: &str, link: &rpc::Link, rpc: &Value) {
-    let (withdrawn, sync) = {
-        let mut st = state();
-        if !current(&st, account, link) {
-            return;
-        }
-        let Some((key, h)) = st.sessions.iter_mut().find(|(_, h)| h.account == account && h.permissions.iter().any(|p| &p.rpc == rpc)) else { return };
-        let Some(at) = h.permissions.iter().position(|p| &p.rpc == rpc) else { return };
-        let withdrawn = h.permissions.remove(at);
-        let sync = h.running.then(|| (key.clone(), h.since));
-        (withdrawn, sync)
-    };
-    if let Some((key, b)) = sync {
-        sync_turn(&key, b);
-    }
-    let _ = link.respond(rpc, withdrawn.called_off());
-    notify(Change::Board);
-    retire_if_stale(account);
-}
-
-/// The answers a permission request offers, in order.
-fn offered(params: &Value) -> Vec<Offered> {
-    let Some(os) = params.get("options").and_then(Value::as_array) else { return Vec::new() };
-    os.iter().filter_map(|o| Some(Offered { id: o.get("optionId")?.as_str()?.to_string(), kind: o.get("kind")?.as_str()?.to_string(), name: o.get("name").and_then(Value::as_str).unwrap_or("").to_string() })).collect()
-}
-
-/// Whether a permission request is a plan to approve: a call that switches the session's mode
-/// (ACP's tool kind `switch_mode`), its plan in `rawInput.plan`. claude-agent-acp asks so for
-/// Claude Code's `ExitPlanMode` (0.114.0: title "Approve Plan"), codex-acp for a plan to implement
-/// (1.13.1: "Implement this plan?").
-fn is_plan(call: &Value) -> bool {
-    call.get("kind").and_then(Value::as_str) == Some("switch_mode")
-}
-
-/// Whether one of a plan's answers starts the session over from the plan alone, its
-/// conversation cleared: claude-agent-acp offers that first among the answers that allow from now
-/// on when `showClearContextOnPlanAccept` is set (`exit-plan-clear-auto`, `-bypass` or
-/// `-accept-edits`, "Yes, clear context (12% used) and use auto mode"). No window says an answer
-/// does that, so none of them picks it.
-fn clears_context(o: &Offered) -> bool {
-    o.id.contains("clear") || o.name.to_lowercase().contains("clear context")
-}
-
-/// The answer to give `p` for `answer`, and no other, or why there's none. Allow is the agent's
-/// answer that allows the call once and Deny the one that refuses it once, never those that keep
-/// for calls like it. Always is the first that allows from now on; for a plan, that's the first
-/// that goes on with the session's conversation, in a mode that asks less (claude-agent-acp:
-/// auto, or bypassing permissions when the session did before it planned, else accepting
-/// edits), while Allow goes on asking ("Yes, manually approve edits") and Deny keeps it planning,
-/// ending the turn ("No, keep planning").
-fn pick(p: &Permission, answer: Answer) -> std::result::Result<&Offered, &'static str> {
-    let kind = match answer {
-        Answer::Allow => "allow_once",
-        Answer::Always => "allow_always",
-        Answer::Deny => "reject_once",
-    };
-    let offered = |kind: &str| p.options.iter().find(|o| o.kind == kind && !(p.plan && clears_context(o)));
-    offered(kind).ok_or(match answer {
-        Answer::Allow if offered("allow_always").is_some() => "Its agent offers no way to allow this just once, only from now on: Always does that.",
-        Answer::Allow => "Its agent offers no way to allow this.",
-        Answer::Always => "Its agent offers no way to allow this from now on.",
-        Answer::Deny => "Its agent offers no way to deny this just once.",
-    })
 }
 
 // ---- what the app does ----
@@ -1794,107 +1585,6 @@ fn cancel_and_wait_for(key: &str, timeout: Duration) -> Result<()> {
 /// Whether session `key` currently has an in-flight ACP `session/prompt` turn.
 pub fn is_running(key: &str) -> bool {
     state().sessions.get(key).is_some_and(|h| h.running)
-}
-
-/// What a hosted session waits on you to allow: the first it asked of those waiting.
-pub fn pending(key: &str) -> Option<Pending> {
-    let st = state();
-    Some(pending_of(st.sessions.get(key)?.permissions.first()?))
-}
-
-fn pending_of(p: &Permission) -> Pending {
-    if let Some(form) = &p.form {
-        return form.pending(&p.tool_call);
-    }
-    let always = pick(p, Answer::Always).ok();
-    // What a plan's Always does is the agent's to say, in its own words.
-    let always_rule = always.filter(|_| p.plan).map(|o| format!("Approves the plan and keeps the conversation, as its agent's “{}”.", o.name.trim()));
-    Pending { id: p.tool_call.clone(), label: p.label.clone(), input: p.input.clone(), cannot: None, always: always.is_some(), no_once: pick(p, Answer::Allow).is_err(), plan: p.plan, message: false, from_key: None, always_rule, questions: Vec::new(), terminal: None, exiting: false, dialog: false, move_to: None }
-}
-
-/// Answers the permission request for tool call `id` with the option its agent offered for that
-/// answer (`pick`), and no other; or, for a form, declines it, or sends one that asks nothing.
-pub fn answer(key: &str, id: &str, answer: Answer) -> Result<String> {
-    let mut plan = None;
-    let form = reply_to(key, id, |p| match &p.form {
-        Some(form) => form.reply(answer).map_err(|e| anyhow!(e)),
-        None => {
-            let picked = pick(p, answer).map_err(|e| anyhow!(e))?;
-            plan = p.plan.then(|| picked.name.trim().to_string());
-            Ok(json!({ "outcome": { "outcome": "selected", "optionId": picked.id } }))
-        }
-    })?;
-    // What a plan's answers do is the agent's to say, so it's said in its words.
-    Ok(match (answer, plan) {
-        (Answer::Deny, _) if form => "Declined: its agent is told you didn't answer, and goes on.".into(),
-        _ if form => "Sent.".into(),
-        (Answer::Allow | Answer::Always, Some(name)) => format!("Approved the plan: “{name}”."),
-        (Answer::Deny, Some(name)) => format!("Denied the plan: “{name}”."),
-        (Answer::Allow, None) => "Allowed.".into(),
-        (Answer::Always, None) => "Allowed, and from now on.".into(),
-        (Answer::Deny, None) => "Denied.".into(),
-    })
-}
-
-/// Answers the form `id` waits on with `answers`, by question (forms.rs `Form::answered`).
-pub fn answer_form(key: &str, id: &str, answers: &Value) -> Result<String> {
-    reply_to(key, id, |p| match &p.form {
-        Some(form) => form.answered(answers).map_err(|e| anyhow!(e)),
-        None => Err(anyhow!("It asks to make a call, not questions: allow or deny it.")),
-    })?;
-    Ok("Answered.".into())
-}
-
-/// Writes what `reply` makes of the request `id` the session `key` waits on, if it still waits on
-/// it, and says whether it was a form. The request stays waiting until the reply is written, so
-/// one that couldn't be is answered again.
-fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value>) -> Result<bool> {
-    check_not_handing_over()?;
-    let (ag, rpc, value, form, began) = {
-        let mut guard = state();
-        let st = &mut *guard;
-        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
-        let Some(p) = h.permissions.iter_mut().find(|p| p.tool_call == id) else { bail!("It isn't waiting on that any more.") };
-        if p.answering {
-            bail!("It's still answering that.");
-        }
-        let value = reply(p)?;
-        let ag = st.agents.get(&h.account).map(Agent::lease).ok_or_else(|| anyhow!("That session's agent stopped."))?;
-        p.answering = true;
-        let (rpc, form) = (p.rpc.clone(), p.form.is_some());
-        (ag, rpc, value, form, h.running.then_some(h.since))
-    };
-    if let Some(b) = began {
-        sync_turn(key, b);
-    }
-    let account = ag.account.clone();
-    let written = ag.client.respond(&rpc, value);
-    {
-        let mut st = state();
-        // What else it asked stays, the next of them shown. Any answer to an out-of-turn
-        // permission or form (Allow, Deny, Accept, Decline) resumes the agent in an autonomous
-        // turn, so mark `autonomous_busy` before removing the request so a stale adapter isn't
-        // retired before the agent processes the reply and the harness reports it idle.
-        if let Some(h) = st.sessions.get_mut(key) {
-            match &written {
-                Ok(()) => {
-                    if !h.running {
-                        mark_autonomous(h);
-                    }
-                    h.permissions.retain(|p| p.rpc != rpc);
-                }
-                Err(_) => h.permissions.iter_mut().filter(|p| p.rpc == rpc).for_each(|p| p.answering = false),
-            }
-        }
-    }
-    drop(ag);
-    if let Some(b) = began.filter(|_| written.is_err()) {
-        sync_turn(key, b);
-    }
-    written?;
-    notify(Change::Board);
-    retire_if_stale(&account);
-    Ok(form)
 }
 
 /// The reply streaming in a session, if it's running.
