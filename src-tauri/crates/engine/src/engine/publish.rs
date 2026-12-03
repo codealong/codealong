@@ -638,38 +638,121 @@ mod tests {
     #[test]
     fn publish_swaps_board_and_archived_atomically_and_invalidates_on_branch_change() {
         use super::*;
-        use crate::fixtures::{lane, session};
+        use crate::fixtures::session;
 
-        // Verify atomic unarchive transition + branch-only change invalidation on the Published slot.
+        // Drive the real `Engine::publish` pipeline in an isolated temporary home so `link_origins`,
+        // `ArchivedIndex::extract`, `archived_rev` invalidation, and atomic `Published` swaps are
+        // exercised end-to-end.
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-publish-atomic-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["engine::publish::tests::publish_swaps_board_and_archived_atomically_and_invalidates_on_branch_change", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(home(), std::path::PathBuf::from(own), "never the real home folder");
+
+        let archived_flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        struct StubReader {
+            cwd: String,
+            archived: Arc<std::sync::atomic::AtomicBool>,
+        }
+        impl crate::harness::Reader for StubReader {
+            fn harness(&self) -> Harness { Harness::Claude }
+            fn scan(&mut self, _: &[config::AccountCfg], _: &crate::harness::Look) {}
+            fn watch(&self, _: &config::AccountCfg) -> Vec<(PathBuf, bool)> { Vec::new() }
+            fn owns(&self, _: &config::AccountCfg, _: &Path) -> bool { false }
+            fn apply(&mut self, _: &config::AccountCfg, _: &[PathBuf], _: &crate::harness::Look) -> crate::harness::Applied {
+                crate::harness::Applied::default()
+            }
+            fn sessions(&self, _: &config::AccountCfg, _: &crate::harness::Look) -> Vec<Session> {
+                vec![Session {
+                    account: "claude".into(),
+                    cwd: self.cwd.clone(),
+                    archived: self.archived.load(std::sync::atomic::Ordering::SeqCst),
+                    title: "Old task".into(),
+                    ..session("claude:claude:1")
+                }]
+            }
+            fn cwds(&self) -> Vec<String> { vec![self.cwd.clone()] }
+        }
+
+        let work = home().join("north");
+        std::fs::create_dir_all(&work).unwrap();
+        let work_s = work.to_string_lossy().into_owned();
+
+        let mut cfg = config::Config::default();
+        cfg.accounts.push(config::AccountCfg {
+            name: "claude".into(),
+            harness: "claude".into(),
+            home: home().join("claude").to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+        config::write(&cfg).unwrap();
+
         let (tx, _rx) = channel();
         let slot: Arc<RwLock<Published>> = Arc::default();
         let handle = Handle { tx: tx.clone(), published: Arc::clone(&slot), terminal_use: None, in_memory: true };
-        let mut l1 = lane("/p/north", vec![Session { archived: true, title: "Old task".into(), ..session("claude:a:1") }]);
-        l1.branch = Some("feat/one".into());
-        let mut b1 = Board { lanes: vec![l1.clone()], ..Board::default() };
-        let a1 = Arc::new(crate::archived::ArchivedIndex::extract(&mut b1));
-        let rev1_hash = a1.hash();
-        *slot.write().unwrap() = Published { board: Arc::new(b1), archived: a1 };
+        let mut engine = Engine::new(Box::new(|_| {}), tx, slot);
+        engine.cfg = cfg;
+        engine.seeds = vec![board::LaneSeed {
+            path: work.clone(),
+            project: "Northwind".into(),
+            repo: "north".into(),
+            repo_slug: None,
+            head_owners: Vec::new(),
+            callsign: "north".into(),
+            origin: crate::model::Origin::Main,
+            branch: Some("feat/one".into()),
+            head: None,
+            default_branch: Some("main".into()),
+            elsewhere: false,
+            chats: false,
+            starts_chats: false,
+            exact: false,
+        }];
+        engine.readers = vec![Box::new(StubReader { cwd: work_s, archived: Arc::clone(&archived_flag) })];
 
-        // Branch-only update changes the archive hash and updates lane metadata served by `archived`.
-        let mut l2 = l1.clone();
-        l2.branch = Some("feat/two".into());
-        let mut b2 = Board { lanes: vec![l2], ..Board::default() };
-        let a2 = Arc::new(crate::archived::ArchivedIndex::extract(&mut b2));
-        assert_ne!(a2.hash(), rev1_hash);
-        assert_eq!(a2.get("claude:a:1").unwrap().0.branch.as_deref(), Some("feat/two"));
+        // 1. Initial publish extracts the archived session off `board` into `archived` and bumps `archived_rev`.
+        engine.publish();
+        let (b1, a1) = handle.snapshot();
+        assert!(b1.session("claude:claude:1").is_none() && a1.contains("claude:claude:1"));
+        assert_eq!(a1.get("claude:claude:1").unwrap().0.branch.as_deref(), Some("feat/one"));
+        let rev1 = b1.archived_rev;
+        assert!(rev1 >= 1);
 
-        // Unarchiving swaps board and archive together: `handle.snapshot()` sees the session in
-        // exactly one of live `board` or `archived`, never neither.
-        let (b_snap, a_snap) = handle.snapshot();
-        assert!(b_snap.session("claude:a:1").is_none() && a_snap.contains("claude:a:1"));
-        let mut l3 = l1;
-        l3.sessions[0].archived = false;
-        let mut b3 = Board { lanes: vec![l3], ..Board::default() };
-        let a3 = Arc::new(crate::archived::ArchivedIndex::extract(&mut b3));
-        *slot.write().unwrap() = Published { board: Arc::new(b3), archived: a3 };
-        let (b_after, a_after) = handle.snapshot();
-        assert!(b_after.session("claude:a:1").is_some() && !a_after.contains("claude:a:1"));
-        assert!(handle.find_session("claude:a:1").is_some());
+        // 2. Branch-only change updates the archived lane metadata and bumps `archived_rev` via `Engine::publish`.
+        engine.seeds[0].branch = Some("feat/two".into());
+        engine.publish();
+        let (b2, a2) = handle.snapshot();
+        assert_eq!(a2.get("claude:claude:1").unwrap().0.branch.as_deref(), Some("feat/two"));
+        assert!(b2.archived_rev > rev1, "branch change must bump archived_rev ({} -> {})", rev1, b2.archived_rev);
+
+        // 3. Unarchiving swaps board and archived atomically via `Engine::publish`.
+        archived_flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        engine.publish();
+        let (b3, a3) = handle.snapshot();
+        assert!(b3.session("claude:claude:1").is_some() && !a3.contains("claude:claude:1"));
+        assert!(b3.archived_rev > b2.archived_rev);
+        assert!(handle.find_session("claude:claude:1").is_some());
+
+        std::fs::write(home().join("ran"), "").unwrap();
     }
 }

@@ -60,13 +60,17 @@ fn loaded_within(within: std::time::Duration, mut ask: impl FnMut(std::time::Dur
     }
 }
 
-/// Sends `req` to Codealong's server and decodes its JSON reply into `T`.
-pub(super) fn ask_typed<T: DeserializeOwned>(req: &Request) -> Result<T> {
-    match server::ask(req) {
+fn decode_reply<T: DeserializeOwned>(reply: Option<Result<Value, String>>) -> Result<T> {
+    match reply {
         Some(Ok(v)) => serde_json::from_value(v).context("reading the app's reply"),
         Some(Err(e)) => bail!("{e}"),
         None => bail!("The app stopped answering."),
     }
+}
+
+/// Sends `req` to Codealong's server and decodes its JSON reply into `T`.
+pub(super) fn ask_typed<T: DeserializeOwned>(req: &Request) -> Result<T> {
+    decode_reply(server::ask(req))
 }
 
 /// Invokes a server call (`calls.rs`) and decodes its JSON reply into `T`.
@@ -214,11 +218,7 @@ impl Client {
     }
 
     pub(super) fn call_server_typed<T: DeserializeOwned>(&self, name: &str, args: Value) -> Result<T> {
-        match self.ask_server(&Request::call(name, args)) {
-            Some(Ok(v)) => serde_json::from_value(v).context("reading the app's reply"),
-            Some(Err(e)) => bail!("{e}"),
-            None => bail!("The app stopped answering."),
-        }
+        decode_reply(self.ask_server(&Request::call(name, args)))
     }
 
     pub(super) fn note(&mut self) {
@@ -308,12 +308,14 @@ impl Client {
 
     /// Whether `key` exists in the server's archive index, used by `find_me` to avoid treating a
     /// stale `CODEALONG_SESSION` pointing at an archived session as an unshown new session.
-    pub(super) fn raw_has_archived_key(&mut self, key: &str) -> bool {
+    /// Propagates server/decode errors so transient failures cannot turn a stale env var into an
+    /// accepted `environment` identity.
+    pub(super) fn raw_has_archived_key(&mut self, key: &str) -> Result<bool> {
         if !self.from_app || self.board.as_ref().is_none_or(|b| b.archived_counts.is_empty() || b.session(key).is_some()) {
-            return false;
+            return Ok(false);
         }
         let query = crate::archived::ArchivedQuery { keys: Some(vec![key.to_string()]), ..Default::default() };
-        self.ask_archived_page(&query).ok().flatten().is_some_and(|p| p.total > 0)
+        Ok(self.ask_archived_page(&query)?.is_some_and(|p| p.total > 0))
     }
 
     /// Cuts the sessions of a boundary group the session running this command isn't in to their
@@ -416,6 +418,36 @@ impl Client {
         };
         self.veil_archived(&mut page.items)?;
         Ok(page.items.into_iter().next().map(|e| (e.session, e.lane)))
+    }
+
+    /// Matches local archived sessions by exact key/id or prefix/short_id via `match_key` (scoped
+    /// strictly to this machine), falling back to paging local archived entries only when talking
+    /// to an older server that ignores `match_key`.
+    pub(super) fn archived_matching_local(&mut self, needle: &str) -> Result<Vec<(Session, Lane)>> {
+        if !self.from_app || crate::peerfeed::split_remote(needle).is_some() {
+            return Ok(Vec::new());
+        }
+        let has_archived = self.board()?.archived_counts.values().copied().sum::<usize>() > 0;
+        if !has_archived {
+            return Ok(Vec::new());
+        }
+        let query = crate::archived::ArchivedQuery {
+            match_key: Some(needle.to_string()),
+            devices: Some(vec!["local".into()]),
+            limit: Some(crate::archived::MAX_LIMIT),
+            ..Default::default()
+        };
+        let Some(mut page) = self.ask_archived_page(&query)? else {
+            return Ok(Vec::new());
+        };
+        if page.next_cursor.is_some() {
+            return self.all_archived_entries(crate::archived::ArchivedQuery {
+                devices: Some(vec!["local".into()]),
+                ..Default::default()
+            });
+        }
+        self.veil_archived(&mut page.items)?;
+        Ok(page.items.into_iter().map(|e| (e.session, e.lane)).collect())
     }
 
     /// Pages through every archived session matching `base` from the server, applying boundary
@@ -528,12 +560,6 @@ impl Client {
     pub(super) fn forget(&mut self) {
         self.board = None;
         self.elsewhere = None;
-    }
-
-    /// The board read again, for a decision that mustn't go by one read a while ago.
-    pub(super) fn fresh_board(&mut self) -> Result<&Board> {
-        self.board = None;
-        self.board()
     }
 
     /// Session key → a line of what was said, for sessions whose prompts and replies have
@@ -970,5 +996,51 @@ mod tests {
         assert!(wt.exists(), "worktree must remain on disk");
 
         std::fs::write(root.join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn decode_reply_handles_ok_invalid_json_err_and_none() {
+        assert_eq!(decode_reply::<u32>(Some(Ok(serde_json::json!(42)))).unwrap(), 42);
+        assert!(decode_reply::<u32>(Some(Ok(serde_json::json!("bad")))).is_err());
+        assert!(decode_reply::<u32>(Some(Err("boom".into()))).unwrap_err().to_string().contains("boom"));
+        assert!(decode_reply::<u32>(None).unwrap_err().to_string().contains("stopped answering"));
+    }
+
+    #[test]
+    fn raw_has_archived_key_propagates_rpc_errors_instead_of_accepting_stale_env_var() {
+        let mut b = Board {
+            lanes: vec![crate::fixtures::lane("/w", vec![Session { archived: true, ..crate::fixtures::session("claude:claude:dead-arch") }])],
+            ..Board::default()
+        };
+        let _ = crate::archived::ArchivedIndex::extract(&mut b);
+        let board_json = serde_json::to_value(&b).unwrap();
+        let mut c = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: None,
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: None,
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::Board => Some(Ok(board_json.clone())),
+                Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    if q.active_pid == Some(true) {
+                        Some(Ok(serde_json::to_value(crate::archived::ArchivedPage::default()).unwrap()))
+                    } else {
+                        Some(Err("archive index unavailable".into()))
+                    }
+                }
+                _ => None,
+            })),
+        };
+        let err = find_me_for(&mut c, u32::MAX, &[], Some("claude:claude:dead-arch"), 1_000).unwrap_err();
+        assert!(err.to_string().contains("archive index unavailable"), "{err}");
     }
 }

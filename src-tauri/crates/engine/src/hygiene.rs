@@ -640,21 +640,45 @@ pub fn stopped(left: &[u32]) -> String {
 }
 
 /// Merges active/PID-bearing archived entries (`ArchivedQuery { active_pid: Some(true) }`) back
-/// into `board.lanes` so both `hygiene::judge` and `hygiene::end` preserve live archived session
-/// PIDs (and their descendant dev servers) and judge quiet archived sessions after extraction.
+/// into `board.lanes` and folds every lane's latest archived activity into `lane.last_activity`
+/// (on this hygiene-only copy, never on the published live board) so `hygiene::judge` and
+/// `hygiene::end` preserve live archived PIDs and do not treat a worktree with recent stopped
+/// archived sessions as quiet.
 pub fn with_active_archived(mut board: Board, archived: Vec<crate::archived::ArchivedEntry>) -> Board {
     for entry in archived {
+        let at = entry.session.last_activity;
+        let active = entry.session.live || entry.session.pid.is_some();
         if let Some(lane) = board.lanes.iter_mut().find(|l| l.id == entry.lane.id) {
-            if !lane.sessions.iter().any(|s| s.key == entry.session.key) {
+            lane.last_activity = lane.last_activity.max(at);
+            if active && !lane.sessions.iter().any(|s| s.key == entry.session.key) {
                 lane.sessions.push(entry.session);
             }
-        } else {
+        } else if active {
             let mut lane = entry.lane;
+            lane.last_activity = lane.last_activity.max(at);
             lane.sessions = vec![entry.session];
             board.lanes.push(lane);
         }
     }
     board
+}
+
+/// Builds a hygiene-ready `Board` from one atomic `(Board, ArchivedIndex)` snapshot: folds every
+/// lane's latest archived `last_activity` (including stopped sessions with no PID) into
+/// `lane.last_activity` and merges live/PID-bearing archived sessions back into `board.lanes`.
+pub fn with_archived_snapshot(board: &Board, archived: &crate::archived::ArchivedIndex) -> Board {
+    let mut out = board.clone();
+    for lane in &mut out.lanes {
+        if let Some(&at) = archived.lane_last_activity().get(&lane.id) {
+            lane.last_activity = lane.last_activity.max(at);
+        }
+    }
+    let active_entries: Vec<crate::archived::ArchivedEntry> = archived
+        .iter()
+        .filter(|(_, s)| s.live || s.pid.is_some())
+        .map(|(lane, s)| crate::archived::ArchivedEntry { lane: lane.clone(), session: s.clone() })
+        .collect();
+    with_active_archived(out, active_entries)
 }
 
 /// PIDs of every live session on `board` plus all of their descendants in `kids`.
@@ -982,5 +1006,43 @@ mod tests {
         let kids = children_of(&procs);
         let live_pids = live_tree_pids(&hydrated, &kids);
         assert!(live_pids.contains(&500) && live_pids.contains(&501), "end's re-sweep must protect both 500 and child 501: {live_pids:?}");
+    }
+
+    #[test]
+    fn recent_stopped_archived_session_prevents_flagging_older_dev_server_in_linked_worktree() {
+        let stopped_recent = Session {
+            live: false,
+            archived: true,
+            pid: None,
+            status: Status::Stopped,
+            last_activity: NOW - H,
+            ..session("claude:a:stopped-recent")
+        };
+        let mut l = lane("/wt/recent", vec![stopped_recent]);
+        l.origin = Origin::Other;
+        l.last_activity = NOW - 48 * H;
+        let mut board = Board { lanes: vec![l], ..Board::default() };
+        let archived = crate::archived::ArchivedIndex::extract(&mut board);
+        assert!(board.lanes[0].sessions.is_empty());
+
+        let procs = [proc(601, 1, 48, "node /wt/recent/node_modules/.bin/vite")];
+        let cwd = |pid: u32| (pid == 601).then(|| "/wt/recent".to_string());
+        let listening = HashSet::from([601]);
+        let protected = HashSet::from([999]);
+
+        let hydrated = with_archived_snapshot(&board, &archived);
+        let found = judge(&Scene {
+            board: &hydrated,
+            procs: &procs,
+            now: NOW,
+            after_ms: 24 * H,
+            protected: &protected,
+            cwd: &cwd,
+            listening: &listening,
+            linked: &|l| l.contains("/wt/"),
+            wakes: &|_, _, _| None,
+        })
+        .found;
+        assert!(found.is_empty(), "recent stopped archived session must keep linked worktree active for hygiene: {found:?}");
     }
 }

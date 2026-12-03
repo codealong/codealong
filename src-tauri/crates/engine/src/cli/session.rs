@@ -565,7 +565,8 @@ struct ActOut {
 pub(super) fn session_act(c: &mut Client, key: &str, name: &str, params: impl Serialize, json: bool) -> Result<()> {
     let key = resolve_any_session(c, key)?;
     orchestrator_guard(c, name)?;
-    let got = c.act(name, &key, params, None)?;
+    let from = find_me(c)?.0;
+    let got = c.act(name, &key, params, from)?;
     let (said, copy) = match got {
         Value::String(s) => (Some(s), None),
         // A fork says what it started (`start::Started`).

@@ -234,8 +234,13 @@ pub fn refused_to(board: &Board, caller: &str, request: &str) -> Option<String> 
 }
 
 pub fn refused_to_in(board: &Board, archived: &crate::archived::ArchivedIndex, caller: &str, request: &str) -> Option<String> {
-    let theirs = board.session(caller).or_else(|| archived.get(caller)).and_then(|(_, s)| s.orchestrator.clone())?;
-    let may = load().ok().and_then(|f| f.schedules.into_iter().find(|s| s.id == theirs.schedule)).and_then(|s| s.orchestrates).unwrap_or_else(|| Orchestrates::of(theirs.project.as_deref()));
+    let (_, s) = board.session(caller).or_else(|| archived.get(caller))?;
+    refused_for_session(s, request)
+}
+
+pub fn refused_for_session(s: &crate::model::Session, request: &str) -> Option<String> {
+    let theirs = s.orchestrator.as_ref()?;
+    let may = load().ok().and_then(|f| f.schedules.into_iter().find(|sc| sc.id == theirs.schedule)).and_then(|sc| sc.orchestrates).unwrap_or_else(|| Orchestrates::of(theirs.project.as_deref()));
     refused(request, &may)
 }
 

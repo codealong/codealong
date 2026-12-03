@@ -413,10 +413,26 @@ pub(super) fn schedule(cmd: ScheduleCmd, c: &mut Client, json: bool) -> Result<(
 /// would tell it by: a start, a fork, removing a worktree.
 pub(super) fn orchestrator_guard(c: &mut Client, request: &str) -> Result<()> {
     let Some(me) = find_me(c)?.0 else { return Ok(()) };
-    match crate::schedules::orchestrate::refused_to(c.board()?, &me, request) {
-        Some(why) => bail!("{why}"),
-        None => Ok(()),
+    if let Some((_, s)) = c.board()?.session(&me) {
+        if let Some(why) = crate::schedules::orchestrate::refused_for_session(s, request) {
+            bail!("{why}");
+        }
+        return Ok(());
     }
+    if let Some(entry) = c.active_archived_sessions()?.iter().find(|e| e.session.key == me) {
+        if let Some(why) = crate::schedules::orchestrate::refused_for_session(&entry.session, request) {
+            bail!("{why}");
+        }
+        return Ok(());
+    }
+    if c.from_app {
+        if let Some((s, _)) = c.archived_by_key(&me)? {
+            if let Some(why) = crate::schedules::orchestrate::refused_for_session(&s, request) {
+                bail!("{why}");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// An orchestrator in a row of `orchestrator list`.

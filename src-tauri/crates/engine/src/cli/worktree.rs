@@ -174,7 +174,8 @@ struct RemovedOut {
 pub(super) fn worktree_remove(c: &mut Client, worktree: &str, dry_run: bool, json: bool) -> Result<()> {
     let id = resolve_worktree(c, worktree)?;
     orchestrator_guard(c, api::WORKTREE_REMOVE)?;
-    let answer = c.act(api::WORKTREE_REMOVE, &id, params::Remove { dry_run, ..Default::default() }, None)?;
+    let from = find_me(c)?.0;
+    let answer = c.act(api::WORKTREE_REMOVE, &id, params::Remove { dry_run, ..Default::default() }, from)?;
     let removal: api::Removal = serde_json::from_value(answer).context("The app's answer doesn't read")?;
     let stays = !removal.removed && !dry_run;
     if json {

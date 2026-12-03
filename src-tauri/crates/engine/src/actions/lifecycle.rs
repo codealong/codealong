@@ -171,8 +171,8 @@ pub(super) fn done(engine: &Handle, c: &Call) -> Result<Value, String> {
 pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &str, archive: bool) -> Result<Value, String> {
     use crate::agentdone::{may, wait_for_turn, Whose};
     let cfg = cfg()?;
-    let board = engine.board();
-    let (s, _) = harness::find(&board, &cfg, key).map_err(words)?;
+    let (board, archived_idx) = engine.snapshot();
+    let (s, _) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
     match may(&board, by, s)? {
         Whose::Own => {
             wait_for_turn(key, archive);
@@ -184,7 +184,7 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
             to_value(api::Done { done: false, message: message.into(), noted: false })
         }
         Whose::Started => {
-            let mine = by.and_then(|k| board.session(k)).map(|(_, me)| me.title.clone()).unwrap_or_else(|| "A session".into());
+            let mine = by.and_then(|k| board.session(k).or_else(|| archived_idx.get(k))).map(|(_, me)| me.title.clone()).unwrap_or_else(|| "A session".into());
             finish(engine, c, key, false, Chosen::default(), Some(&mine))
         }
     }
@@ -196,7 +196,7 @@ pub(super) fn done_for_agent(engine: &Handle, c: &Call, by: Option<&str>, key: &
 pub(super) fn finish(engine: &Handle, c: &Call, key: &str, stop: bool, helpers: Chosen, by: Option<&str>) -> Result<Value, String> {
     let cfg = cfg()?;
     let (board, archived_idx) = engine.snapshot();
-    let (s, account) = harness::find(&board, &cfg, key).map_err(words)?;
+    let (s, account) = harness::find_with(&board, &archived_idx, &cfg, key).map_err(words)?;
     let ends = match crate::idle::ending_in(&board, &archived_idx, s, stop) {
         // Helpers you chose to keep may work in the worktree its harness made for it, which its
         // own exit would remove when clean, though one finished its turn as you chose: it hangs

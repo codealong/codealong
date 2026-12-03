@@ -178,6 +178,14 @@ calls! {
         Ok(archived::merge_query_pages(&query, pages))
     }
 
+    /// Atomic hygiene board read from one published `(Board, ArchivedIndex)` generation: folds
+    /// per-lane latest archived activity (including stopped sessions) into `lane.last_activity`
+    /// and merges live/PID-bearing archived sessions back into `board.lanes`.
+    fn hygiene_board(c) -> Result<model::Board, String> {
+        let (board, archived) = c.engine.snapshot();
+        Ok(crate::hygiene::with_archived_snapshot(&board, &archived))
+    }
+
     /// What "Close idle sessions" would close, sessions quiet for `after_ms` or longer, and with
     /// `archive` what it would only archive (idle.rs).
     fn idle_sessions(c, after_ms: i64, archive: bool) -> Result<idle::Plan, String> {
