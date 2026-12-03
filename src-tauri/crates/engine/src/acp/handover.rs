@@ -1594,8 +1594,7 @@ mod tests {
     use std::process::Command;
 
     fn fake_adapter(account: &str, script: &str) -> Arc<Agent> {
-        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
-        cmd.args(["-c", script]);
+        let cmd = super::super::tests::stand_in_sh(script);
         let log = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
         let ag = super::super::connect(account, cmd, log).unwrap();
         *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
