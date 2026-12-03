@@ -4075,10 +4075,15 @@ done
                 "parent should exit on EOF (becoming an un-reaped zombie)"
             );
             assert!(crate::procs::pid_alive(worker_pid), "worker must survive parent EOF before take_over");
-            // Verify `!own_group` withholds recovery once the parent has already exited on EOF
-            // (zombie) because any worker may already have been reparented out of `tree(pid)`.
-            let unowned_snap = snapshot_adapter_tree(pid, false);
+            // Verify a child NOT in its own process group that already exited on EOF (zombie)
+            // cannot prove no worker survived and therefore withholds recovery.
+            let unowned = Command::new(crate::procs::posix_tool("sh")).args(["-c", "exit 0"]).spawn().unwrap();
+            let unowned_pid = unowned.id();
+            std::mem::forget(unowned);
+            assert!(wait_until(Duration::from_secs(5), || crate::os::procs::is_zombie(unowned_pid)));
+            let unowned_snap = snapshot_adapter_tree(unowned_pid, false);
             assert!(!unowned_snap.own_group && unowned_snap.descendants.is_none());
+            assert!(!terminate_unreattached(unowned_pid, unowned_snap), "unowned zombie pid must withhold recovery");
             std::mem::forget(child);
 
             let handed = Handed {
