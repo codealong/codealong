@@ -1215,6 +1215,31 @@ mod tests {
         assert!(support.join("handover").join(HANDOVER_LIST).exists(), "the list left as it was");
     }
 
+    /// While the server in its exec still holds the run lock, the looks at the lock keep a later
+    /// start waiting past what a new build has to answer: a slow exec that's alive is never
+    /// taken for one that's gone. Once it lets go, the start waits only that.
+    #[test]
+    fn a_later_start_waits_as_long_as_the_server_in_its_exec_holds_the_run_lock() {
+        let support = crate::fixtures::scratch("exec-held");
+        let held = std::cell::RefCell::new(Some(run_lock(&support).unwrap()));
+        std::fs::create_dir_all(support.join("handover")).unwrap();
+        std::fs::write(support.join("handover").join(HANDOVER_LIST), b"{}").unwrap();
+        let looks = std::cell::Cell::new(0u32);
+        let since = || Duration::from_secs(5) * looks.get();
+        // In its exec for 60 s, by a made-up clock five seconds a look, then gone.
+        let answer = || {
+            looks.set(looks.get() + 1);
+            if since() >= Duration::from_secs(60) {
+                held.borrow_mut().take();
+            }
+            None
+        };
+        assert!(wait_out_exec(&support, answer, since).is_none());
+        let waited = since();
+        let gone = Duration::from_secs(60);
+        assert!(waited >= gone + START_WAIT && waited <= gone + START_WAIT + LOCK_LOOKS + Duration::from_secs(5), "gave up {waited:?} in");
+    }
+
     /// The list of what a server hands over says it's in its exec only while it's there and was
     /// written since the server was asked: one left by an exec that failed before is no sign.
     #[test]
