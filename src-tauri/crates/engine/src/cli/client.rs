@@ -301,11 +301,14 @@ impl Client {
             if self.from_app {
                 let mut consistent = false;
                 for _attempt in 0..3 {
-                    let (before_rev, before_archived_rev, has_archived) = self
+                    let (loading, before_rev, before_archived_rev, has_archived) = self
                         .board
                         .as_ref()
-                        .map(|b| (b.rev, b.archived_rev, !b.archived_counts.is_empty()))
-                        .unwrap_or((0, 0, false));
+                        .map(|b| (b.loading, b.rev, b.archived_rev, !b.archived_counts.is_empty()))
+                        .unwrap_or((false, 0, 0, false));
+                    if loading {
+                        bail!("Codealong is still loading its board; try again in a moment.");
+                    }
                     if !has_archived {
                         entries.clear();
                         consistent = true;
@@ -342,6 +345,9 @@ impl Client {
                     match self.ask_server(&Request::Board) {
                         Some(Ok(v)) => {
                             let mut after: Board = serde_json::from_value(v).context("reading the app's board")?;
+                            if after.loading {
+                                bail!("Codealong restarted and is still loading its board; try again in a moment.");
+                            }
                             after.repo_settings = crate::teamfile::RepoSettings::sent(&after.repos, &after.team_files);
                             if after.rev == before_rev && after.archived_rev == before_archived_rev {
                                 entries = attempt_entries;
@@ -462,6 +468,16 @@ impl Client {
             return Ok(());
         }
         let reader = self.reader()?;
+        // If `reader()` triggered an `active_archived_sessions` retry that replaced `self.board`
+        // with a newer raw board (`self.veiled = None`), veil the replacement live board too
+        // before marking `self.veiled` populated so subsequent `board()` calls stay redacted.
+        if self.veiled.is_none() {
+            let mut keys = HashSet::new();
+            for lanes in [self.board.as_mut().map(|b| &mut b.lanes), self.elsewhere.as_mut()].into_iter().flatten() {
+                keys.extend(crate::boundary::veil_lanes(&cfg, reader.as_ref(), lanes));
+            }
+            self.veiled = Some(keys);
+        }
         let hidden = crate::boundary::veil_sessions(&cfg, reader.as_ref(), entries.iter_mut().map(|e| &mut e.session));
         self.veiled.get_or_insert_with(HashSet::new).extend(hidden);
         Ok(())
@@ -1171,5 +1187,103 @@ mod tests {
         };
         let (found, _) = find_me_for(&mut c, my_pid, &[], None, 1_000).unwrap();
         assert_eq!(found.as_deref(), Some("claude:claude:orch-arch"));
+    }
+
+    #[test]
+    fn active_archived_sessions_rejects_loading_board_and_veil_archived_re_veils_replacement_live_board() {
+        let my_pid = std::process::id();
+        let chain = chain_of(my_pid);
+        let my_name = chain[0].1.as_str();
+        let parent_pid = chain.iter().skip(1).find(|(_, n)| n != my_name).expect("ancestor process").0;
+
+        // 1. Ready board followed by a `loading: true` replacement (server restart mid-paging) must
+        //    fail closed instead of accepting empty archive counts as complete.
+        let mut s_arch = crate::fixtures::session("claude:claude:arch-a");
+        s_arch.archived = true;
+        s_arch.live = true;
+        s_arch.pid = Some(parent_pid);
+        let mut b_ready = Board { rev: 1, archived_rev: 1, lanes: vec![crate::fixtures::lane("/w", vec![s_arch])], ..Board::default() };
+        let a_ready = crate::archived::ArchivedIndex::extract(&mut b_ready);
+        let b_loading = Board { rev: 0, archived_rev: 0, loading: true, ..Board::default() };
+        let saw_first = std::cell::Cell::new(false);
+        let mut c_load = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(Config::default())),
+            board: None,
+            unlisted_running: Default::default(),
+            from_app: false,
+            started: false,
+            said: false,
+            me: None,
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::Board => {
+                    let b = if saw_first.replace(true) { &b_loading } else { &b_ready };
+                    Some(Ok(serde_json::to_value(b).unwrap()))
+                }
+                Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    Some(Ok(serde_json::to_value(a_ready.query(&q)).unwrap()))
+                }
+                _ => None,
+            })),
+        };
+        let err = c_load.active_archived_sessions().unwrap_err();
+        assert!(err.to_string().contains("loading"), "{err}");
+
+        // 2. When `veil_archived`'s `reader()` triggers an `active_archived_sessions` retry that
+        //    replaces `self.board` with a newer raw board, both archived AND replacement live
+        //    protected excerpts are veiled before `self.veiled` is set.
+        let mut cfg = Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        let live_secret = Session { account: "work".into(), excerpt: Some("LIVE SECRET".into()), ..crate::fixtures::session("claude:work:live-s") };
+        let arch_secret = Session { account: "work".into(), archived: true, excerpt: Some("ARCH SECRET".into()), ..crate::fixtures::session("claude:work:arch-s") };
+        let caller = Session { account: "personal".into(), archived: true, live: true, pid: Some(parent_pid), ..crate::fixtures::session("claude:personal:caller") };
+        let mut b1 = Board { rev: 1, archived_rev: 1, lanes: vec![crate::fixtures::lane("/w", vec![live_secret.clone(), arch_secret.clone(), caller.clone()])], ..Board::default() };
+        let a1 = crate::archived::ArchivedIndex::extract(&mut b1);
+        let mut b2 = Board { rev: 2, archived_rev: 2, lanes: vec![crate::fixtures::lane("/w", vec![live_secret, arch_secret.clone(), caller])], ..Board::default() };
+        let a2 = crate::archived::ArchivedIndex::extract(&mut b2);
+        let board_calls = std::cell::Cell::new(0usize);
+        let mut c = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(cfg)),
+            board: Some(b1.clone()),
+            unlisted_running: Default::default(),
+            from_app: true,
+            started: false,
+            said: false,
+            me: None,
+            veiled: Some(HashSet::new()),
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::Board => {
+                    let n = board_calls.get();
+                    board_calls.set(n + 1);
+                    Some(Ok(serde_json::to_value(if n == 0 { &b2 } else { &b2 }).unwrap()))
+                }
+                Request::Call { name, args, .. } if name == "archived_sessions" => {
+                    let q: crate::archived::ArchivedQuery = serde_json::from_value(args["query"].clone()).unwrap();
+                    let page = if board_calls.get() == 0 { a1.query(&q) } else { a2.query(&q) };
+                    Some(Ok(serde_json::to_value(page).unwrap()))
+                }
+                _ => None,
+            })),
+        };
+        let mut entries = vec![crate::archived::ArchivedEntry { lane: crate::fixtures::lane("/w", vec![]), session: arch_secret }];
+        c.veil_archived(&mut entries).unwrap();
+        assert_eq!(entries[0].session.excerpt, None, "archived secret must be veiled");
+        let after_board = c.board().unwrap();
+        let (_, live_after) = after_board.session("claude:work:live-s").unwrap();
+        assert_eq!(live_after.excerpt, None, "replacement live board secret must also be veiled");
     }
 }

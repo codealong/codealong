@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACCOUNT_HARNESSES, HARNESSES } from '../harness';
 import type { FoundAccount } from '../types';
-import { canSignIn, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, placeName, signedOutNote, startPlaceOf, startPlaces } from './AccountsSection';
+import { accountStartPlaces, canSignIn, chromeWords, commandOf, foundNote, missingCliNote, monthlyOf, placeName, signedOutNote, startPlaceOf, startPlaces } from './AccountsSection';
 
 describe('ACCOUNT_HARNESSES', () => {
   it('excludes Aside browser integration from coding-subscription accounts', () => {
@@ -62,6 +62,8 @@ describe('startPlaces', () => {
     expect(startPlaces('claude', '/Users/me/.claude/')).toEqual(['codealong', 'terminal', 'background', 'claude-app']);
     expect(startPlaces('claude', '~/.claude2')).toEqual(['codealong', 'terminal', 'background']);
     expect(startPlaces('codex', '~/.codex')).toEqual(['codealong', 'codex-app', 'terminal', 'background']);
+    expect(startPlaces('codex', '/home/me/.codex')).toEqual(['codealong', 'codex-app', 'terminal', 'background']);
+    expect(startPlaces('codex', 'C:\\Users\\me\\.codex')).toEqual(['codealong', 'codex-app', 'terminal', 'background']);
     expect(startPlaces('codex', '~/.codex2')).toEqual(['codealong', 'terminal', 'background']);
     expect(startPlaces('opencode', '~/.local/share/opencode')).toEqual(['codealong', 'terminal', 'background']);
     expect(startPlaces('antigravity', '~/.gemini/antigravity')).toEqual(['codealong', 'terminal', 'background']);
@@ -76,6 +78,10 @@ describe('startPlaces', () => {
     expect(startPlaceOf('cursor', '~/.cursor', 'background')).toBe('background');
     expect(placeName(startPlaceOf('cursor', '~/.cursor', 'nowhere') ?? startPlaces('cursor', '~/.cursor')[0], 'Ghostty')).toBe('Ghostty');
     expect(placeName(startPlaceOf('claude', '~/.claude2', 'claude-app') ?? startPlaces('claude', '~/.claude2')[0], 'Ghostty')).toBe('Codealong');
+    // Engine-reported `startPlaces` honors absolute default homes outside `/Users` (e.g. Linux `/home/me` or custom `$HOME`).
+    const customAllowed = accountStartPlaces({ harness: 'codex', home: '/srv/me/.codex', startPlaces: ['codealong', 'codex-app', 'terminal', 'background'] });
+    expect(startPlaceOf('codex', '/srv/me/.codex', 'codex-app', customAllowed)).toBe('codex-app');
+    expect(placeName(startPlaceOf('codex', '/srv/me/.codex', 'codex-app', customAllowed) ?? customAllowed[0], 'Ghostty')).toBe('Codex app');
   });
 });
 

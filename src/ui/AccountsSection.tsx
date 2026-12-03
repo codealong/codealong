@@ -120,7 +120,7 @@ function defaultsFor(harness: Harness, name: string): { home: string; command: s
  *  can start in the background: Claude Code's own service, or tmux with no window (a terminal
  *  behind your windows without it). */
 export function startPlaces(harness: Harness, home: string): StartPlace[] {
-  const main = (dir: string) => new RegExp(`^(~|/Users/[^/]+)/\\.${dir}/?$`).test(home.trim());
+  const main = (dir: string) => new RegExp(`^(~|/Users/[^/]+|/home/[^/]+|[A-Za-z]:[/\\\\]Users[/\\\\][^/\\\\]+)[/\\\\]\\.${dir}[/\\\\]?$`).test(home.trim());
   switch (harness) {
     case 'claude':
       return main('claude') ? ['codealong', 'terminal', 'background', 'claude-app'] : ['codealong', 'terminal', 'background'];
@@ -136,9 +136,13 @@ export function startPlaces(harness: Harness, home: string): StartPlace[] {
   }
 }
 
-export function startPlaceOf(harness: Harness, home: string, start: string | null | undefined): StartPlace | null {
+export function accountStartPlaces(a: Pick<AccountInfo, 'harness' | 'home' | 'startPlaces'>): StartPlace[] {
+  return a.startPlaces ? [...a.startPlaces] : startPlaces(a.harness, a.home);
+}
+
+export function startPlaceOf(harness: Harness, home: string, start: string | null | undefined, allowed?: readonly StartPlace[]): StartPlace | null {
   if (!start) return null;
-  const places = startPlaces(harness, home);
+  const places = allowed ?? startPlaces(harness, home);
   return places.includes(start as StartPlace) ? (start as StartPlace) : null;
 }
 
@@ -399,7 +403,7 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
       name: a.name,
       home: a.home,
       command: a.command ?? a.name,
-      start: startPlaceOf(a.harness, a.home, a.start),
+      start: startPlaceOf(a.harness, a.home, a.start, accountStartPlaces(a)),
       monthly: a.monthly != null ? String(a.monthly) : '',
       perToken: a.per_token ?? false,
       usageCap: a.usage_cap != null ? String(a.usage_cap) : '',
@@ -411,9 +415,10 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
 
   const submit = async () => {
     if (!draft || !accounts) return;
-    // A place the folder or harness no longer offers falls back to the usual one.
-    const start = draft.start && startPlaces(draft.harness, draft.home).includes(draft.start) ? draft.start : null;
     const was = accounts.find((a) => a.name === draft.original);
+    const places = was && was.harness === draft.harness && was.home.trim() === draft.home.trim() ? accountStartPlaces(was) : startPlaces(draft.harness, draft.home);
+    // A place the folder or harness no longer offers falls back to the usual one.
+    const start = draft.start && places.includes(draft.start) ? draft.start : null;
     const entry: AccountCfg = {
       name: draft.name.trim(),
       harness: draft.harness,
@@ -483,10 +488,14 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
     signIn(name).catch((e: unknown) => setError(String(e)));
   };
 
-  const draftPlaces = draft ? startPlaces(draft.harness, draft.home) : [];
   // The account being edited, as the engine describes it: a new one isn't read yet, so whether
   // its harness makes pages is known once it's added.
   const draftEdits = draft?.original ? accounts?.find((a) => a.name === draft.original) : undefined;
+  const draftPlaces = draft
+    ? draftEdits && draftEdits.harness === draft.harness && draftEdits.home.trim() === draft.home.trim()
+      ? accountStartPlaces(draftEdits)
+      : startPlaces(draft.harness, draft.home)
+    : [];
   const draftStart = draft?.start && draftPlaces.includes(draft.start) ? draft.start : null;
   const draftSources = draft && !draft.original ? copySources(draft.harness, accounts ?? []) : [];
 
@@ -670,10 +679,10 @@ export function AccountsSection({ focus, usage, training, mcp, terminal, now, on
               <dd className="ca-code">{a.home}</dd>
               <dt>Command</dt>
               <dd className="ca-code">{commandOf(a)}</dd>
-              {startPlaces(a.harness, a.home).length > 1 && (
+              {accountStartPlaces(a).length > 1 && (
                 <>
                   <dt>Starts in</dt>
-                  <dd>{placeName(startPlaceOf(a.harness, a.home, a.start) ?? startPlaces(a.harness, a.home)[0], terminal)}</dd>
+                  <dd>{placeName(startPlaceOf(a.harness, a.home, a.start, accountStartPlaces(a)) ?? accountStartPlaces(a)[0], terminal)}</dd>
                 </>
               )}
               {servers && (

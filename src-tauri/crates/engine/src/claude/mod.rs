@@ -234,7 +234,7 @@ impl crate::harness::Adapter for ClaudeCode {
     /// In Codealong by default; the Claude app runs the account in `~/.claude`.
     fn places(&self, account: &crate::config::AccountCfg, home: &Path) -> std::result::Result<Vec<crate::start::Place>, String> {
         use crate::start::Place;
-        Ok(if account.home_path() == home.join(".claude") {
+        Ok(if crate::util::expand_in(&account.home, home) == home.join(".claude") {
             vec![Place::Codealong, Place::Terminal, Place::Background, Place::ClaudeApp]
         } else {
             vec![Place::Codealong, Place::Terminal, Place::Background]
