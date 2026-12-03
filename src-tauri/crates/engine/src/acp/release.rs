@@ -319,17 +319,20 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         set(key, |h| h.held = false);
     }
 
-    if let Some(path) = hosted_file {
+    {
         let _sync = lock_turn_sync();
-        if let Err(e) = store::noted(&path, unremember_in(&path, harness, &account, &id)) {
-            drop(_sync);
-            set(key, |h| h.deleting = false);
-            notify(Change::Board);
-            retire_if_stale(&account);
-            return Err(e);
+        if let Some(path) = hosted_file {
+            if let Err(e) = store::noted(&path, unremember_in(&path, harness, &account, &id)) {
+                drop(_sync);
+                set(key, |h| h.deleting = false);
+                notify(Change::Board);
+                retire_if_stale(&account);
+                return Err(e);
+            }
         }
+        state().sessions.remove(key);
+        super::remember::clear_unflushed_queue(key);
     }
-    state().sessions.remove(key);
     notify(Change::Board);
     retire_if_stale(&account);
     Ok(true)

@@ -190,19 +190,31 @@ fn rollback_sync() -> &'static (Mutex<(u64, Vec<SteerFlight>)>, Condvar) {
 
 /// Confirmed or uncertain delivery disposition of an in-flight steering RPC, preserved through
 /// handover timeout fallback so neither a stalled waiter nor a delayed `Failure::Closed` callback
-/// loses confirmed injection (`Delivered`), next-turn priority (`PromptRequired`), or guaranteed
-/// non-delivery (`NotDelivered`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// loses confirmed injection (`Delivered`), prompt-steer turn results (`Delivered(Some(v))`),
+/// next-turn priority (`PromptRequired`), or guaranteed non-delivery (`NotDelivered`).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FlightOutcome {
     /// No reply yet, or stream closed / uncertain transport error.
     Uncertain,
-    /// Confirmed delivered (`injected` / `startedNewTurn`, or prompt-steer `Ok`).
-    Delivered,
+    /// Confirmed delivered (`injected` / `startedNewTurn` with `None`, or prompt-steer `Ok(v)`
+    /// carrying `Some(v)` so a timed-out handover fallback can run `finish_turn_fields` and write
+    /// `TurnMark::Done` including `stopReason: "max_tokens"` / `"refusal"` / `"cancelled"`).
+    Delivered(Option<Value>),
     /// `_session/steering` answered `promptRequired`: keep next-turn priority instead of falling
     /// back to middle-of-queue restoration.
     PromptRequired,
     /// Confirmed NOT delivered (`Refused`, `Failed`, `PreWriteAborted`, or zero-byte write error).
     NotDelivered,
+}
+
+impl FlightOutcome {
+    fn should_replace(&self, next: &FlightOutcome) -> bool {
+        if *next == FlightOutcome::Uncertain {
+            return *self == FlightOutcome::Uncertain;
+        }
+        // Never downgrade a `Delivered(Some(v))` (carrying the prompt result) to `Delivered(None)`.
+        !(matches!(self, FlightOutcome::Delivered(Some(_))) && matches!(next, FlightOutcome::Delivered(None)))
+    }
 }
 
 struct SteerFlight {
@@ -254,7 +266,7 @@ impl RollbackHandle {
             f.rpc = None;
             // Never let a delayed `Failure::Closed` (`Uncertain`) downgrade an already-recorded
             // definitive outcome (e.g. a writer-first zero-byte `NotDelivered` result).
-            if outcome != FlightOutcome::Uncertain || f.outcome == FlightOutcome::Uncertain {
+            if f.outcome.should_replace(&outcome) {
                 f.outcome = outcome;
             }
         }
@@ -315,7 +327,7 @@ impl RollbackGuard {
         let mut st = lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(f) = st.1.iter_mut().find(|f| f.id == self.0) {
             f.rpc = None;
-            if outcome != FlightOutcome::Uncertain || f.outcome == FlightOutcome::Uncertain {
+            if f.outcome.should_replace(&outcome) {
                 f.outcome = outcome;
             }
         }
@@ -368,11 +380,12 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
         let st = lock.lock().unwrap_or_else(|e| e.into_inner());
         st.1.iter()
             .filter(|f| pick(&f.account) && f.needs_drain())
-            .map(|f| (f.key.clone(), f.msg_id.clone(), f.outcome, f.orig_turn.clone(), f.orig_cancel_gen, f.recovery.clone()))
+            .map(|f| (f.key.clone(), f.msg_id.clone(), f.outcome.clone(), f.orig_turn.clone(), f.orig_cancel_gen, f.recovery.clone()))
             .collect()
     };
     let mut keys_order: Vec<String> = Vec::new();
     let mut done_turns: HashMap<String, Option<i64>> = HashMap::new();
+    let mut idle_priority_dispatch: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (key, msg_id, outcome, orig_turn, orig_cancel_gen, recovery) in pending {
         eprintln!("codealong: handover rollback drain timed out for {key} ({outcome:?}); flushing durable queue state before exec.");
         if !done_turns.contains_key(&key) {
@@ -382,12 +395,14 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
         let mut st = state();
         if let Some(h) = st.sessions.get_mut(&key) {
             match outcome {
-                FlightOutcome::Delivered => {
+                FlightOutcome::Delivered(ref result) => {
                     if let Some(ref id) = msg_id {
                         flush_matching_steering(h, Some(id), None);
                     }
                     if let Some((ref new_turn, ref rec)) = recovery {
-                        prompt::settle_timed_out_delivered_handoff(h, new_turn, rec);
+                        if let Some(began) = prompt::settle_timed_out_delivered_handoff(h, new_turn, rec, result.as_ref()) {
+                            done_turns.insert(key.clone(), Some(began));
+                        }
                     }
                 }
                 FlightOutcome::PromptRequired => {
@@ -396,22 +411,25 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
                         let before = sc.before_ids.clone();
                         let after = sc.after_ids.clone();
                         if !h.running || same_turn(&orig_turn, &h.turn) {
-                            let _ = commit_priority_next(h, msg, &orig_turn, orig_cancel_gen);
+                            let committed = commit_priority_next(h, msg, &orig_turn, orig_cancel_gen);
+                            if !h.running && h.cut_off.is_none() && matches!(committed, PriorityCommit::Committed) {
+                                idle_priority_dispatch.insert(key.clone());
+                            }
                         } else {
                             rollback_steer_claim(h, msg, &before, &after, &orig_turn, orig_cancel_gen, true);
                         }
                     }
                 }
                 FlightOutcome::NotDelivered => {
-                    if let Some(sc) = msg_id.as_ref().and_then(|id| h.steering.as_ref().filter(|sc| sc.msg.id == *id)) {
+                    if let Some((ref new_turn, ref rec)) = recovery {
+                        if let Some(began) = prompt::recover_timed_out_handoff(h, new_turn, rec, msg_id.as_deref()) {
+                            done_turns.insert(key.clone(), Some(began));
+                        }
+                    } else if let Some(sc) = msg_id.as_ref().and_then(|id| h.steering.as_ref().filter(|sc| sc.msg.id == *id)) {
                         let msg = sc.msg.clone();
                         let before = sc.before_ids.clone();
                         let after = sc.after_ids.clone();
                         rollback_steer_claim(h, msg, &before, &after, &orig_turn, orig_cancel_gen, true);
-                    } else if let Some((ref new_turn, ref rec)) = recovery {
-                        if let Some(began) = prompt::recover_timed_out_handoff(h, new_turn, rec) {
-                            done_turns.insert(key.clone(), Some(began));
-                        }
                     }
                 }
                 FlightOutcome::Uncertain => {}
@@ -426,6 +444,9 @@ pub(super) fn persist_timed_out_rollbacks(sync: &super::remember::SyncGuard, pic
         };
         if let Err(e) = persisted {
             eprintln!("codealong: couldn't persist timed-out steering recovery for {key} ({e:#}); carrying it in handover payload.");
+        }
+        if idle_priority_dispatch.contains(&key) {
+            super::remember::mark_idle_priority_dispatch(&key);
         }
     }
 }
@@ -725,7 +746,7 @@ fn send_steer_guarded(
             Box::new(move |ans| {
                 let outcome = match ans {
                     Ok(v) => match v.get("outcome").and_then(Value::as_str) {
-                        Some("injected" | "startedNewTurn") => FlightOutcome::Delivered,
+                        Some("injected" | "startedNewTurn") => FlightOutcome::Delivered(None),
                         Some("promptRequired") => FlightOutcome::PromptRequired,
                         _ => FlightOutcome::NotDelivered,
                     },
@@ -769,7 +790,7 @@ fn send_steer_guarded(
                 _ => SteerOutcome::Failed,
             };
             let flight_outcome = match outcome {
-                SteerOutcome::Injected | SteerOutcome::StartedNewTurn => FlightOutcome::Delivered,
+                SteerOutcome::Injected | SteerOutcome::StartedNewTurn => FlightOutcome::Delivered(None),
                 SteerOutcome::PromptRequired => FlightOutcome::PromptRequired,
                 SteerOutcome::Failed => FlightOutcome::NotDelivered,
             };
@@ -992,6 +1013,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     } else {
                         let prep = prep_prompt_steer(h, ag.lease()).ok_or_else(|| anyhow!("Its turn is still starting: try again in a moment."))?;
                         let msg = h.queue.remove(pos);
+                        prep.recovery.lock().unwrap_or_else(|e| e.into_inner()).steer_id = Some(msg.id.clone());
                         mark_recovery_superseded_by(prep.prev_steer_recovery.as_ref(), &msg);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
                         h.steering = Some(SteerClaim::new(msg.clone(), before_ids.clone(), after_ids.clone()));
@@ -1293,7 +1315,7 @@ mod tests {
     use std::sync::mpsc;
     use super::super::{run_turn_loop, TurnStart};
     use super::super::queue::QueueAuthor;
-    use super::super::remember::{load_remembered_in, queue_write_for, Remembered};
+    use super::super::remember::{load_remembered_in, queue_write_for, remember_in, Remembered};
     use super::super::tests::{heard, stand_in};
     use super::super::{begin, cancel, init_caps, key_of, queue, send, state, Hosted, STEERS, STEERS_PROMPT_REQUIRED};
     use super::*;
@@ -7329,7 +7351,7 @@ done
         assert_eq!(load_remembered_in(&hosted1, 2000)[0].returned.len(), 1, "pre-write snapshot holds written user draft in returned");
 
         let guard1 = RollbackGuard::new(acct1, &key1, Some(draft.id.clone()), Some(turn1), 0);
-        guard1.handle().on_reader_answer(FlightOutcome::Delivered);
+        guard1.handle().on_reader_answer(FlightOutcome::Delivered(None));
         let sync = lock_turn_sync();
         persist_timed_out_rollbacks(&sync, |n| n == acct1);
         drop(sync);
@@ -8051,6 +8073,578 @@ done
         wait_until("B rejection settles and exposes [Direct B, Queued D]", 10, || !state().sessions[&key].running);
         let returned: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
         assert_eq!(returned, vec!["Direct B", "Queued D"]);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn timed_out_delivered_max_tokens_finishes_turn_returns_followup_and_clears_turn_marker() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-fallback-delivered-max-tokens";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        let turn = Claim::already_sent();
+        let steered = queue::make_as("Delivered prompt".into(), Some(QueueAuthor::User));
+        let user_followup = queue::make_as("User follow-up after max_tokens".into(), Some(QueueAuthor::User));
+        let auto_followup = queue::make_as(crate::send::by_codealong("Auto follow-up after max_tokens"), Some(QueueAuthor::Codealong));
+        let rec = Arc::new(Mutex::new(HandoffRecovery {
+            state: HandoffState::HandedOff,
+            queued: Some((steered.clone(), Vec::new(), Vec::new())),
+            steer_id: Some(steered.id.clone()),
+            prev_outcome: Some(prompt::SettledOutcome::Ok(json!({ "stopReason": "end_turn" }))),
+            ..Default::default()
+        }));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let guard = RollbackGuard::new(acct, &key, Some(steered.id.clone()), Some(turn.clone()), 0);
+        guard.attach_recovery(turn.clone(), rec.clone());
+        let handle = guard.handle();
+        let handoff = SteerHandoff {
+            key: key.clone(),
+            prev_turn: Claim::already_sent(),
+            prev_prompt_id: 1,
+            new_turn: turn.clone(),
+            prev_steer_recovery: None,
+            recovery: rec.clone(),
+            tx,
+            rollback_guard: Some(guard),
+        };
+        let mut rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        rem.turn = Some(1000);
+        rem.queue = vec![user_followup.clone(), auto_followup.clone()];
+        remember_in(&hosted_path, rem).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(turn.clone()),
+                prompt_id: Some(2),
+                since: 1000,
+                queue: vec![user_followup.clone(), auto_followup.clone()],
+                steer_recovery: Some((turn.clone(), rec.clone())),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        // Reader received `Ok({"stopReason": "max_tokens"})`, but waiter stalled past rollback drain.
+        let reply = json!({ "stopReason": "max_tokens" });
+        handle.on_reader_answer(FlightOutcome::Delivered(Some(reply.clone())));
+        let sync = lock_turn_sync();
+        persist_timed_out_rollbacks(&sync, |n| n == acct);
+        drop(sync);
+
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(!h.running, "delivered max_tokens fallback must end the turn");
+            assert!(h.turn.is_none());
+            assert!(h.steer_recovery.is_none());
+            assert!(h.error.as_deref().is_some_and(|e| e.starts_with("The reply ran out of room.")), "unexpected error: {:?}", h.error);
+            assert!(h.queue.is_empty(), "failed-turn follow-ups must not remain runnable");
+            assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["User follow-up after max_tokens"]);
+        }
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(saved[0].turn, None, "delivered max_tokens fallback must clear active turn marker so exec does not trigger Carry on");
+        assert!(saved[0].queue.is_empty(), "disk queue must not retain failed-turn follow-ups");
+        assert_eq!(saved[0].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["User follow-up after max_tokens"]);
+
+        // Late waiter must return `None` instead of double-finishing the turn.
+        assert!(handoff.on_settled(&ag, Ok(reply)).is_none(), "late waiter must return None after FallbackSettled");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn refusal_waiter_parked_between_state_read_and_turn_sync_returns_none_after_fallback() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-waiter-parked-before-turn-sync";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        let turn = Claim::already_sent();
+        let review = queue::make_as(crate::send::by_codealong("Review must not be discarded by late waiter"), Some(QueueAuthor::Codealong));
+        let rec = Arc::new(Mutex::new(HandoffRecovery {
+            state: HandoffState::HandedOff,
+            queued: Some((review.clone(), Vec::new(), Vec::new())),
+            steer_id: Some(review.id.clone()),
+            prev_outcome: Some(prompt::SettledOutcome::Ok(json!({ "stopReason": "end_turn" }))),
+            ..Default::default()
+        }));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let guard = RollbackGuard::new(acct, &key, Some(review.id.clone()), Some(turn.clone()), 0);
+        guard.attach_recovery(turn.clone(), rec.clone());
+        let handle = guard.handle();
+        let handoff = SteerHandoff {
+            key: key.clone(),
+            prev_turn: Claim::already_sent(),
+            prev_prompt_id: 1,
+            new_turn: turn.clone(),
+            prev_steer_recovery: None,
+            recovery: rec.clone(),
+            tx,
+            rollback_guard: Some(guard),
+        };
+        let mut rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        rem.turn = Some(1000);
+        remember_in(&hosted_path, rem).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(turn.clone()),
+                prompt_id: Some(2),
+                since: 1000,
+                steer_recovery: Some((turn.clone(), rec.clone())),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        let (parked_tx, parked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        prompt::set_on_settled_before_lock_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                let _ = parked_tx.send(());
+                let _ = release_rx.recv();
+            })),
+        );
+        handle.on_reader_answer(FlightOutcome::NotDelivered);
+        let ag_bg = ag.clone();
+        let waiter = std::thread::spawn(move || handoff.on_settled(&ag_bg, Err(rpc::Failure::Refused(json!({ "code": -32603, "message": "refused" })))));
+
+        // Wait until the refusal waiter has read `HandedOff` and parked BEFORE acquiring `TURN_SYNC`.
+        parked_rx.recv_timeout(Duration::from_secs(5)).expect("waiter parked before TURN_SYNC");
+
+        // Fallback runs under `TURN_SYNC`, consumes `prev_outcome`, restores the automated review,
+        // and sets `FallbackSettled`.
+        let sync = lock_turn_sync();
+        persist_timed_out_rollbacks(&sync, |n| n == acct);
+        drop(sync);
+        assert_eq!(state().sessions[&key].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()]);
+
+        // Release the parked waiter: it must recheck `FallbackSettled` under `TURN_SYNC` and
+        // return `None` instead of falling through to `Some(Err(...))`.
+        let _ = release_tx.send(());
+        let late = waiter.join().unwrap();
+        assert!(late.is_none(), "waiter parked between initial state read and TURN_SYNC must return None after FallbackSettled");
+        assert_eq!(state().sessions[&key].queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![review.id.as_str()], "restored automated review must stay queued");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn idle_prompt_required_carries_across_exec_and_dispatches_automated_prompt_once() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-idle-prompt-required-exec-dispatch";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Claude, acct, "s1");
+        let orig_turn = Claim::already_sent();
+        let review = queue::make_as(crate::send::by_codealong("Automated Send now on already-ended turn"), Some(QueueAuthor::Codealong));
+
+        // Original turn already ended cleanly: `hosted.json` has `turn: None` and `!h.running`.
+        let mut rem = Remembered::new(Harness::Claude, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        rem.turn = None;
+        remember_in(&hosted_path, rem).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                running: false,
+                turn: None,
+                steering: Some(SteerClaim::written(review.clone(), Vec::new(), Vec::new())),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        let guard = RollbackGuard::new(acct, &key, Some(review.id.clone()), Some(orig_turn), 0);
+        guard.handle().on_reader_answer(FlightOutcome::PromptRequired);
+        let sync = lock_turn_sync();
+        persist_timed_out_rollbacks(&sync, |n| n == acct);
+        drop(sync);
+        drop(guard);
+
+        // Even though `hosted.json` write succeeded, `UNFLUSHED_QUEUES` must carry the idle
+        // priority dispatch across `exec` because `hosted.json` has `turn: None`.
+        let carried = super::super::remember::snapshot_unflushed_queues(|n| n == acct);
+        assert_eq!(carried.len(), 1);
+        assert!(carried[0].dispatch_idle_priority, "idle PromptRequired must carry dispatch_idle_priority across exec");
+        let wire = serde_json::to_string(&carried).unwrap();
+        let round_tripped: Vec<super::super::handover::HandedRecoveredQueue> = serde_json::from_str(&wire).unwrap();
+
+        // Cold recovery from `hosted.json` alone drops automated prompts when `turn: None`.
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        assert!(cold.priority_next.is_empty() && cold.queue.is_empty(), "Remembered::into_hosted drops idle automated prompts");
+        assert!(cold.returned.is_empty());
+
+        // Replacement server loads cold row, attaches replacement adapter, and applies carried
+        // recovered queues: must dispatch the automated prompt ONCE.
+        let log = dir.join("dispatched.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted { loaded: true, held: true, remembered_file: Some(hosted_path.clone()), ..cold },
+        );
+        super::super::remember::clear_unflushed_queue(&key);
+        assert_eq!(super::super::handover::take_over_recovered_queues(round_tripped), 1);
+
+        wait_until("replacement server dispatches automated priority prompt", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Automated Send now on already-ended turn"))
+        });
+        wait_until("dispatched turn finishes cleanly", 5, || !state().sessions[&key].running);
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 1, "carried idle priority prompt must dispatch exactly once");
+        assert!(super::super::remember::snapshot_unflushed_queues(|n| n == acct).is_empty(), "consumed idle dispatch must not re-carry");
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn queued_prompt_steer_with_live_claim_and_parked_prev_turn_restores_prev_turn_and_recovery() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-queued-prompt-steer-live-claim-prev";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        let mut rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        rem.turn = Some(1000);
+        remember_in(&hosted_path, rem).unwrap();
+
+        let prev_turn = Claim::already_sent();
+        let parked_a = queue::make_as("Parked steer A".into(), Some(QueueAuthor::User));
+        let rec_a = Arc::new(Mutex::new(HandoffRecovery {
+            state: HandoffState::HandedOff,
+            queued: Some((parked_a.clone(), Vec::new(), Vec::new())),
+            steer_id: Some(parked_a.id.clone()),
+            prev_outcome: Some(prompt::SettledOutcome::Ok(json!({ "stopReason": "end_turn" }))),
+            ..Default::default()
+        }));
+        let queued_b = queue::make_as("Queued prompt steer B".into(), Some(QueueAuthor::User));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(prev_turn.clone()),
+                prompt_id: Some(11),
+                since: 1000,
+                queue: vec![queued_b.clone()],
+                steer_recovery: Some((prev_turn.clone(), rec_a.clone())),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        // Claim queued prompt steer B: has BOTH live `h.steering` AND attached `HandoffRecovery`!
+        let prep_b = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            let prep = prep_prompt_steer(h, ag.lease()).unwrap();
+            let msg = h.queue.remove(0);
+            prep.recovery.lock().unwrap().steer_id = Some(msg.id.clone());
+            h.steering = Some(SteerClaim::written(msg, Vec::new(), Vec::new()));
+            prep
+        };
+        let guard_b = RollbackGuard::new(acct, &key, Some(queued_b.id.clone()), Some(prev_turn.clone()), 0);
+        guard_b.attach_recovery(prep_b.new_turn.clone(), prep_b.recovery.clone());
+        guard_b.handle().on_reader_answer(FlightOutcome::NotDelivered);
+
+        let sync = lock_turn_sync();
+        persist_timed_out_rollbacks(&sync, |n| n == acct);
+        drop(sync);
+        drop(guard_b);
+
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.turn.as_ref().is_some_and(|t| t.is(&prev_turn)), "queued prompt steer refusal must restore previous pending turn ownership");
+            assert_eq!(h.prompt_id, Some(11));
+            assert!(h.superseded.is_none());
+            assert!(h.steering.is_none());
+            assert!(h.steer_recovery.as_ref().is_some_and(|(c, r)| c.is(&prev_turn) && Arc::ptr_eq(r, &rec_a)), "parked prev_recovery must be restored");
+            assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![queued_b.id.as_str()]);
+            assert_eq!(prep_b.recovery.lock().unwrap().state, HandoffState::FallbackSettled);
+        }
+
+        // Second scenario: live queued prompt steer when the previous turn ALREADY failed
+        // (`prev_settled: max_tokens`): rejected queued prompt must NOT return to runnable queue.
+        let queued_c = queue::make_as("Queued prompt steer C after failure".into(), Some(QueueAuthor::User));
+        let prep_c = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.queue = vec![queued_c.clone()];
+            let prep = prep_prompt_steer(h, ag.lease()).unwrap();
+            let msg = h.queue.remove(0);
+            prep.recovery.lock().unwrap().steer_id = Some(msg.id.clone());
+            h.steering = Some(SteerClaim::written(msg, Vec::new(), Vec::new()));
+            notify_superseded(h, &prev_turn, Some(11), Ok(json!({ "stopReason": "max_tokens" })));
+            prep
+        };
+        let guard_c = RollbackGuard::new(acct, &key, Some(queued_c.id.clone()), Some(prev_turn.clone()), 0);
+        guard_c.attach_recovery(prep_c.new_turn.clone(), prep_c.recovery.clone());
+        guard_c.handle().on_reader_answer(FlightOutcome::NotDelivered);
+        let sync = lock_turn_sync();
+        persist_timed_out_rollbacks(&sync, |n| n == acct);
+        drop(sync);
+        drop(guard_c);
+
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(!h.running, "failed previous turn must end on queued prompt steer refusal");
+            assert!(h.queue.is_empty(), "rejected queued prompt must not return to runnable queue after max_tokens");
+            assert!(h.returned.iter().any(|m| m.id == queued_c.id), "rejected user prompt must move to returned");
+        }
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(saved[0].turn, None);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn direct_prompt_steer_refused_with_unconsumed_prev_settled_max_tokens_applies_failed_turn_policy() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-direct-prompt-steer-prev-settled-max-tokens";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        let ag = stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        *ag.caps.lock().unwrap() = json!({ STEER_PROMPT: true });
+        let mut rem = Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        rem.turn = Some(1000);
+        remember_in(&hosted_path, rem).unwrap();
+
+        let prev_turn = Claim::already_sent();
+        let queued_followup = queue::make_as("Queued follow-up".into(), Some(QueueAuthor::User));
+        let direct_msg = queue::make_as("Direct Send now".into(), Some(QueueAuthor::User));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(prev_turn.clone()),
+                prompt_id: Some(7),
+                since: 1000,
+                queue: vec![queued_followup.clone()],
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        // Prep direct prompt steer, then `notify_superseded` fires with `max_tokens` while
+        // handshake is still `Pending` (removing `h.superseded` and storing `rec.prev_settled`).
+        let prep = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            let p = prep_prompt_steer_direct(h, ag.lease(), direct_msg.clone()).unwrap();
+            notify_superseded(h, &prev_turn, Some(7), Ok(json!({ "stopReason": "max_tokens" })));
+            assert!(h.superseded.is_none());
+            p
+        };
+        let guard = RollbackGuard::new(acct, &key, None, Some(prev_turn), 0);
+        guard.attach_recovery(prep.new_turn.clone(), prep.recovery.clone());
+        guard.handle().on_reader_answer(FlightOutcome::NotDelivered);
+
+        let sync = lock_turn_sync();
+        persist_timed_out_rollbacks(&sync, |n| n == acct);
+        drop(sync);
+        drop(guard);
+
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(!h.running, "unconsumed prev_settled max_tokens must end the turn");
+            assert_eq!(h.error.as_deref(), Some("The reply ran out of room."));
+            assert!(h.queue.is_empty(), "queued follow-up must not remain runnable after max_tokens");
+            let returned_texts: Vec<&str> = h.returned.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(returned_texts, vec!["Queued follow-up", "Direct Send now"]);
+        }
+        let saved: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(saved[0].turn, None, "turn marker must clear on disk");
+        assert!(saved[0].queue.is_empty());
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn handed_running_session_with_failed_empty_cleanup_write_flushes_disk_returned_on_take_over() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-handed-live-dirty-empty-flush";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Claude, acct, "s1");
+        let ag = stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        let a = account(acct, "claude");
+        let mut rem = Remembered::new(Harness::Claude, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        let delivered_draft = queue::make_as("Already injected draft".into(), Some(QueueAuthor::User)).into_wire();
+        rem.returned = vec![delivered_draft.clone()];
+        remember_in(&hosted_path, rem).unwrap();
+
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        send(&a, &key, "turn 1", None).unwrap();
+        wait_until("turn 1 prompt_id recorded", 5, || state().sessions[&key].prompt_id.is_some());
+
+        // Write `delivered_draft` into `hosted.json` `returned` (modeling pre-write steering
+        // persistence during the active turn), then leave in-memory `h.returned` empty and fail
+        // the delivery-cleanup write.
+        let mut disk_rows: Vec<Remembered> = store::read_or_default(&hosted_path);
+        disk_rows[0].returned = vec![delivered_draft.clone()];
+        std::fs::write(&hosted_path, serde_json::to_vec(&disk_rows).unwrap()).unwrap();
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow!("disk full on cleanup"))))));
+        assert!(super::super::remember::try_note_queue(&key).is_err());
+        assert!(super::super::remember::has_unflushed_queue(&key));
+        let before: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(before[0].returned.len(), 1, "stale draft still sits on disk");
+
+        // Hand over the live running adapter: `recovered` excludes the live session, while
+        // `HandedSession.queue_dirty` carries the flush obligation across `exec`.
+        let (handed, recovered) = super::super::handover::hand_over_with(|n| n == acct);
+        assert_eq!(handed.len(), 1);
+        assert!(recovered.is_empty());
+
+        // Simulate fresh process after `exec` with repaired disk: `take_over` must force a
+        // checked write of the authoritative empty lists so `hosted.json` clears `returned`.
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
+        super::super::remember::clear_unflushed_queue(&key);
+        state().sessions.remove(&key);
+        assert_eq!(super::super::handover::take_over(handed), 1);
+
+        let after: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert!(after[0].returned.is_empty(), "take_over must flush dirty empty lists so cold start does not re-offer delivered draft");
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn failed_restore_active_write_carries_turn_mark_across_handover_and_restores_original_cut() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-failed-restore-active-handover";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Claude, acct, "s1");
+
+        // Disk holds the newer failed Carry-on attempt's active turn (`2000`), while in memory
+        // zero-byte recovery restored `cut_off = Some(1000)`.
+        let mut rem = Remembered::new(Harness::Claude, acct.into(), "s1".into(), dir.to_string_lossy().into_owned());
+        rem.turn = Some(2000);
+        remember_in(&hosted_path, rem).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                running: false,
+                cut_off: Some(1000),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        // Fail the `RestoreActive { expected: 2000, restore: 1000 }` write.
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow!("disk full on restore"))))));
+        {
+            let sync = lock_turn_sync();
+            let _ = try_note_queue_and_turn_locked(&sync, &key, Some((2000, TurnMark::RestoreActive { expected: 2000, restore: 1000 })));
+        }
+        let carried = super::super::remember::snapshot_unflushed_queues(|n| n == acct);
+        assert_eq!(carried.len(), 1);
+        assert_eq!(carried[0].pending_turn_mark, Some((2000, TurnMark::RestoreActive { expected: 2000, restore: 1000 })));
+        let wire = serde_json::to_string(&carried).unwrap();
+        let round_tripped: Vec<super::super::handover::HandedRecoveredQueue> = serde_json::from_str(&wire).unwrap();
+
+        // Simulate cold reload on the replacement server with repaired disk: disk still says `2000`.
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
+        super::super::remember::clear_unflushed_queue(&key);
+        let stale = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        assert_eq!(stale.cut_off, Some(2000));
+        state().sessions.insert(key.clone(), Hosted { remembered_file: Some(hosted_path.clone()), ..stale });
+
+        assert_eq!(super::super::handover::take_over_recovered_queues(round_tripped), 1);
+        assert_eq!(state().sessions[&key].cut_off, Some(1000), "takeover must restore original cut identity in memory");
+        let after: Vec<Remembered> = store::read_or_default(&hosted_path);
+        assert_eq!(after[0].turn, Some(1000), "takeover must retry TurnMark::RestoreActive on disk");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn release_clears_unflushed_queue_so_handover_does_not_recreate_released_session() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-release-clears-unflushed-queue";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Claude, acct, "s1");
+
+        remember_in(&hosted_path, Remembered::new(Harness::Claude, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                running: false,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        // Fail an empty delivery-cleanup write so `UNFLUSHED_QUEUES` records an empty snapshot.
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), Some(Box::new(|| Some(Err(anyhow!("disk full"))))));
+        assert!(super::super::remember::try_note_queue(&key).is_err());
+        assert!(super::super::remember::has_unflushed_queue(&key));
+
+        // Storage recovers and the user releases the session: must clear `UNFLUSHED_QUEUES` too.
+        super::super::remember::set_write_queue_hook(hosted_path.clone(), None);
+        assert!(super::super::release::release(&key, Harness::Claude).unwrap());
+        assert!(!super::super::remember::has_unflushed_queue(&key), "release must clear UNFLUSHED_QUEUES");
+
+        let (_handed, recovered) = super::super::handover::hand_over_with(|n| n == acct);
+        assert!(recovered.is_empty(), "handover must not carry or recreate a released session");
+        assert!(!state().sessions.contains_key(&key));
         cleanup(acct, &key, &dir);
     }
 }

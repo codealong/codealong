@@ -63,6 +63,10 @@ pub struct HandedRecoveredQueue {
     pub(super) returned: Vec<QueuedMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) clear_turn_began: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pending_turn_mark: Option<(i64, TurnMark)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) dispatch_idle_priority: bool,
 }
 
 impl HandedRecoveredQueue {
@@ -72,8 +76,12 @@ impl HandedRecoveredQueue {
         id: String,
         cwd: String,
         w: &super::remember::QueueWrite,
-        clear_turn_began: Option<i64>,
+        pending_turn_mark: Option<(i64, TurnMark)>,
     ) -> Self {
+        let clear_turn_began = match pending_turn_mark {
+            Some((began, TurnMark::Done)) => Some(began),
+            _ => None,
+        };
         Self {
             key: key.to_string(),
             account,
@@ -84,6 +92,8 @@ impl HandedRecoveredQueue {
             priority_next_ids: w.priority_next_ids.clone(),
             returned: w.returned.clone(),
             clear_turn_began,
+            pending_turn_mark,
+            dispatch_idle_priority: false,
         }
     }
 }
@@ -151,6 +161,11 @@ struct HandedSession {
     /// retained so retrying Stop after repair flushes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unflushed_pause: Option<(i64, i64)>,
+    /// True when the session had an unflushed `hosted.json` queue write (e.g. an empty list after
+    /// clearing a delivered draft) so `take_over` still forces a checked write even when every
+    /// carried queue/returned list is empty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    queue_dirty: bool,
 }
 
 /// Serializes `HandedSession::queue` as bare strings for rollback compatibility with pre-#331 builds.
@@ -319,7 +334,7 @@ pub fn hand_over() -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
 }
 
 pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
-    let handed = hand_over_matching(&pick);
+    let mut handed = hand_over_matching(&pick);
     let drain_deadline = Instant::now() + ROLLBACK_DRAIN_WAIT;
     let skipped: Vec<Arc<Agent>> = {
         let st = state();
@@ -337,30 +352,44 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
     if !drained || super::steer::has_pending_drain(&pick) {
         super::steer::persist_timed_out_rollbacks(&sync, &pick);
     }
-    let handed_live: HashSet<String> = handed.iter().flat_map(|h| h.sessions.iter().filter(|s| s.running).map(|s| s.key.clone())).collect();
+    let mut handed_live: HashSet<String> = HashSet::new();
+    for h in &mut handed {
+        for s in &mut h.sessions {
+            if super::remember::has_unflushed_queue(&s.key) {
+                s.queue_dirty = true;
+            }
+            if s.running {
+                handed_live.insert(s.key.clone());
+            }
+        }
+    }
     let recovered: Vec<HandedRecoveredQueue> = super::remember::snapshot_unflushed_queues(&pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
     (handed, recovered)
 }
 
-/// Applies `HandedRecoveredQueue` snapshots carried across `exec` when a steering rollback or
-/// queue persistence write couldn't flush `hosted.json` in the previous build, restoring them into
-/// `state()` and retrying a checked write to `hosted.json`. If `hosted.json` is still unwritable,
-/// the carried snapshot stays in `UNFLUSHED_QUEUES` so a subsequent handover carries it again.
+/// Applies `HandedRecoveredQueue` snapshots carried across `exec` when a steering rollback,
+/// queue/turn persistence write, or idle `PromptRequired` dispatch couldn't flush/run in the
+/// previous build, restoring them into `state()`, retrying a checked write to `hosted.json`, and
+/// arranging a one-shot dispatch for any carried idle priority prompt. If `hosted.json` is still
+/// unwritable, the carried snapshot stays in `UNFLUSHED_QUEUES` so a subsequent handover carries
+/// it again.
 pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize {
     if recovered.is_empty() {
         return 0;
     }
     let sync = super::remember::lock_turn_sync();
     let mut restored = 0;
+    let mut to_dispatch_idle: Vec<(String, String, u64)> = Vec::new();
     for r in recovered {
         let mut applied = false;
-        let mut clear_began = None;
+        let turn_mark = r.pending_turn_mark.or_else(|| r.clear_turn_began.map(|b| (b, TurnMark::Done)));
         let key = r.key.clone();
         let account = r.account.clone();
         let id = r.id.clone();
         let cwd = r.cwd.clone();
         let mut queue = r.queue.clone();
         let priority_next = queue::split_priority_next(r.priority_next.clone(), &r.priority_next_ids, &mut queue);
+        let mut dispatch_cancel_gen = None;
         {
             let mut st = state();
             let entry = st.sessions.entry(key.clone()).or_insert_with(|| Hosted {
@@ -374,26 +403,53 @@ pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize
                 entry.queue = queue;
                 entry.priority_next = priority_next;
                 entry.returned = r.returned.clone();
-                if let Some(began) = r.clear_turn_began {
-                    clear_began = Some(began);
-                    entry.cut_off = None;
+                match turn_mark {
+                    Some((_, TurnMark::Done)) => {
+                        entry.cut_off = None;
+                    }
+                    Some((_, TurnMark::RestoreActive { expected, restore })) => {
+                        if entry.cut_off.is_none_or(|c| c <= expected) {
+                            entry.cut_off = Some(restore);
+                        }
+                    }
+                    Some((began, TurnMark::Active)) => {
+                        if entry.cut_off.is_none_or(|c| c < began) {
+                            entry.cut_off = Some(began);
+                        }
+                    }
+                    Some((_, TurnMark::Paused(at))) => {
+                        entry.cut_off = None;
+                        entry.not_cut_off = Some(entry.not_cut_off.map_or(at, |w| w.max(at)));
+                    }
+                    None => {}
                 }
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
+                if r.dispatch_idle_priority && entry.cut_off.is_none() && entry.unflushed_pause.is_none() && !entry.priority_next.is_empty() {
+                    dispatch_cancel_gen = Some(entry.cancel_gen);
+                }
                 applied = true;
             }
         }
         if applied {
             restored += 1;
-            let persisted = match clear_began {
-                Some(began) => super::remember::try_note_queue_and_turn_locked(&sync, &key, Some((began, TurnMark::Done))),
+            let persisted = match turn_mark {
+                Some(mark) => super::remember::try_note_queue_and_turn_locked(&sync, &key, Some(mark)),
                 None => super::remember::try_note_queue_locked(&sync, &key),
             };
             if persisted.is_err() {
                 // `try_note_queue_*` already records the latest `QueueWrite` when `remembered`;
-                // ensure `r` is still retained even if the session wasn't marked remembered yet.
+                // ensure `r` is still retained even if the session wasn't marked remembered yet
+                // (without re-arming `dispatch_idle_priority` once handed off for dispatch).
                 if !super::remember::snapshot_unflushed_queues(|a| a == account).iter().any(|q| q.key == key) {
-                    super::remember::record_unflushed_queue(r);
+                    let mut kept = r;
+                    if dispatch_cancel_gen.is_some() {
+                        kept.dispatch_idle_priority = false;
+                    }
+                    super::remember::record_unflushed_queue(kept);
                 }
+            }
+            if let Some(cancel_gen) = dispatch_cancel_gen {
+                to_dispatch_idle.push((key, account, cancel_gen));
             }
         }
     }
@@ -401,7 +457,64 @@ pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize
     if restored > 0 {
         notify(Change::Board);
     }
+    for (key, account, cancel_gen) in to_dispatch_idle {
+        dispatch_recovered_idle_priority(key, account, cancel_gen);
+    }
     restored
+}
+
+/// Runs a one-shot idle priority prompt carried across `exec` for a skipped adapter whose original
+/// turn had already ended cleanly (`turn: None` on disk): flushes immediately on any alive adapter
+/// for `account`, or starts/resumes the account's adapter via `config::load()` + `send_held`.
+fn dispatch_recovered_idle_priority(key: String, account: String, expected_cancel_gen: u64) {
+    let existing = {
+        let st = state();
+        st.agents.get(&account).filter(|a| !a.client.is_closed()).cloned()
+    };
+    if let Some(ag) = existing {
+        queue::flush_queued(ag, key);
+        return;
+    }
+    let _ = std::thread::Builder::new().name("codealong-acp-idle-priority".into()).spawn(move || {
+        let acct_cfg = super::release::harness_of(&key)
+            .and_then(|harness| crate::config::load().ok().flatten().map(|cfg| (harness, cfg)))
+            .and_then(|(harness, cfg)| crate::harness::accounts_of(&cfg, harness).into_iter().find(|a| a.name == account));
+        let Some(acct_cfg) = acct_cfg else { return };
+        let claimed = {
+            let mut st = state();
+            st.sessions.get_mut(&key).and_then(|h| {
+                if h.running || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen || h.priority_next.is_empty() {
+                    return None;
+                }
+                let msg = h.priority_next.remove(0);
+                h.steering = Some(super::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
+                h.queue_gen = h.queue_gen.wrapping_add(1);
+                Some(msg)
+            })
+        };
+        let Some(msg) = claimed else { return };
+        if let Err(e) = super::send_held(&acct_cfg, &key, msg.clone(), expected_cancel_gen, None) {
+            eprintln!("codealong: couldn't dispatch recovered priority prompt for {key}: {e:#}");
+            let sync = super::remember::lock_turn_sync();
+            {
+                let mut st = state();
+                if let Some(h) = st.sessions.get_mut(&key) {
+                    let was_ours = h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id);
+                    if was_ours {
+                        let deferred = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
+                        if queue::is_user(&msg) && !h.returned.iter().any(|m| m.id == msg.id) {
+                            h.returned.push(msg.into_wire());
+                        }
+                        merge_returned(&mut h.returned, deferred);
+                        h.queue_gen = h.queue_gen.wrapping_add(1);
+                    }
+                }
+            }
+            super::remember::note_queue_locked(&sync, &key);
+            drop(sync);
+            notify(Change::Board);
+        }
+    });
 }
 
 pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
@@ -541,6 +654,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     cancelled: h.turn.as_ref().is_some_and(Claim::is_cancelled),
                     steer_recovery,
                     unflushed_pause: h.unflushed_pause,
+                    queue_dirty: super::remember::has_unflushed_queue(&key),
                 });
             }
             if ok && handed.pending_ids.iter().any(|id| !prompt_ids.contains(id)) {
@@ -1038,7 +1152,7 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
                 } else if let Some(stale_cut) = clear_stale_cut {
                     Some(UnreusedSync::Mark(key.clone(), stale_cut, TurnMark::Done, remembered))
                 } else {
-                    (!returned.is_empty() || !handed_queue.is_empty() || !priority_next.is_empty()).then(|| UnreusedSync::Queue(key.clone(), remembered))
+                    (s.queue_dirty || !returned.is_empty() || !handed_queue.is_empty() || !priority_next.is_empty()).then(|| UnreusedSync::Queue(key.clone(), remembered))
                 };
                 (handed_queue, priority_next, cut_off, not_cut_off, pending_pause, sync_item)
             };
@@ -1225,7 +1339,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                     req_id,
                     Box::new(move |ans| {
                         let outcome = match ans {
-                            Ok(_) => super::steer::FlightOutcome::Delivered,
+                            Ok(v) => super::steer::FlightOutcome::Delivered(Some(v.clone())),
                             Err(rpc::Failure::Refused(_)) => super::steer::FlightOutcome::NotDelivered,
                             Err(_) => super::steer::FlightOutcome::Uncertain,
                         };
@@ -1301,7 +1415,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             }
                             None => (None, None),
                         };
-                        let persist_queue = !handed_queue.is_empty() || !priority_next.is_empty() || !live_returned.is_empty() || s.starting_prompt.is_some() || steer_recovery.is_some();
+                        let persist_queue = s.queue_dirty || !handed_queue.is_empty() || !priority_next.is_empty() || !live_returned.is_empty() || s.starting_prompt.is_some() || steer_recovery.is_some();
                         st.sessions.insert(
                             s.key.clone(),
                             Hosted {
@@ -1372,7 +1486,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             } else {
                                 to_pause_turn.push((s.key.clone(), cancel_id, pause_at));
                             }
-                        } else if !queue.is_empty() || !returned.is_empty() {
+                        } else if s.queue_dirty || !queue.is_empty() || !returned.is_empty() {
                             to_note_queue.push(s.key.clone());
                         }
                         st.sessions.insert(
@@ -1413,7 +1527,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                     }
                 } else {
                     let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !priority_next.is_empty() || !handed_queue.is_empty();
-                    let persist_queue = !priority_next.is_empty() || !handed_queue.is_empty() || !s.returned.is_empty();
+                    let persist_queue = s.queue_dirty || !priority_next.is_empty() || !handed_queue.is_empty() || !s.returned.is_empty();
                     let pause = s.unflushed_pause;
                     let remembered = s.remembered;
                     let key = s.key.clone();
@@ -2484,6 +2598,7 @@ done
             cancelled: false,
             steer_recovery: None,
             unflushed_pause: None,
+            queue_dirty: false,
         };
         let bytes = serde_json::to_vec(&sample).unwrap();
 
@@ -2807,6 +2922,7 @@ done
             cancelled: false,
             steer_recovery: None,
             unflushed_pause: Some((2501, 2500)),
+            queue_dirty: false,
         })
         .unwrap();
         let decoded: HandedSession = serde_json::from_slice(&serialized).unwrap();
@@ -3103,6 +3219,7 @@ done
                     deferred_returned: vec![steer_draft.clone()],
                 }),
                 unflushed_pause: None,
+                queue_dirty: false,
             }],
             stdin_fd: -1,
             stdout_fd: -1,
@@ -3180,6 +3297,7 @@ done
                 deferred_returned: vec![deferred_later.clone()],
             }),
             unflushed_pause: None,
+            queue_dirty: false,
         };
         assert!(restore_unreused_sessions(account, vec![sess_steer], true));
         assert_eq!(
@@ -3256,6 +3374,7 @@ done
             cancelled: false,
             steer_recovery: None,
             unflushed_pause: None,
+            queue_dirty: false,
         };
         assert!(restore_unreused_sessions(acct_a, vec![sess_a], true));
         {
@@ -3310,6 +3429,7 @@ done
             cancelled: true,
             steer_recovery: None,
             unflushed_pause: None,
+            queue_dirty: false,
         };
         assert!(restore_unreused_sessions(acct_b, vec![sess_b], true));
         {
@@ -3384,6 +3504,7 @@ done
             cancelled: false,
             steer_recovery: None,
             unflushed_pause: None,
+            queue_dirty: false,
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c], true));
         let texts_c: Vec<String> = state().sessions[&key_c].returned.iter().map(|m| m.text.clone()).collect();
@@ -3432,6 +3553,7 @@ done
             cancelled: false,
             steer_recovery: None,
             unflushed_pause: None,
+            queue_dirty: false,
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c2], true));
         assert_eq!(state().sessions[&key_c2].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt 1", "Prompt 2"]);
@@ -3512,6 +3634,7 @@ done
                 cancelled: false,
                 steer_recovery: None,
                 unflushed_pause: None,
+                queue_dirty: false,
             };
             assert!(restore_unreused_sessions(acct_e, vec![sess_e], true));
             assert_eq!(state().sessions[&key_e].cut_off, None);
@@ -3558,6 +3681,7 @@ done
             cancelled: false,
             steer_recovery: None,
             unflushed_pause: None,
+            queue_dirty: false,
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f1], true));
         let disk_f1 = super::super::remember::load_remembered_in(&path_f1, 2600);
@@ -3607,6 +3731,7 @@ done
             cancelled: false,
             steer_recovery: None,
             unflushed_pause: None,
+            queue_dirty: false,
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f2], true));
         assert_eq!(state().sessions[&key_f2].unflushed_pause, Some((2501, 2500)), "failed flush of newer pause over older pause must retain unflushed_pause");
@@ -3657,6 +3782,7 @@ done
             cancelled: false,
             steer_recovery: None,
             unflushed_pause: None,
+            queue_dirty: false,
         };
         assert!(restore_unreused_sessions(acct_g, vec![sess_g], true));
         {
