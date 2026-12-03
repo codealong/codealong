@@ -52,9 +52,9 @@ export interface Rule {
   /** Repos by GitHub slug. */
   repos?: string[];
   accounts?: string[];
-  active?: Active;
+  active?: Active | null;
   /** Words its title has. */
-  text?: string;
+  text?: string | null;
 }
 
 /** How a column orders its cards: as you put them, by whose move it is, or the latest first. */

@@ -64,9 +64,14 @@ type TupleOk<W extends ReadonlyArray<unknown>, T extends ReadonlyArray<unknown>>
 export type FieldOk<W, T> =
   undefined extends W
     ? undefined extends T
-      // `skip_serializing_if = "Option::is_none"` omits the key rather than writing `null`,
-      // while ts-rs emits `?: T | null` for serde round-tripping; check the non-nullish core.
-      ? ValueOk<Exclude<W, undefined | null>, Exclude<T, undefined | null>>
+      // Preserve nullability when a key is optional: e.g. `PrItem['requestedBy']` is
+      // `string | null | undefined` and serializes `None` as `null`, so a caller omitting `null`
+      // would be unsafe.
+      ? null extends W
+        ? null extends T
+          ? ValueOk<Exclude<W, undefined | null>, Exclude<T, undefined | null>>
+          : { nullableInEngine: W; nonNullInWindows: T }
+        : ValueOk<Exclude<W, undefined>, Exclude<T, undefined | null>>
       : { optionalInEngine: W; requiredInWindows: T }
     : null extends W
       ? null extends T
