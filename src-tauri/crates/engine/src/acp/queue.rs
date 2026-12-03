@@ -27,7 +27,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
-use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, write_queue, QueueWrite, SyncGuard, TurnMark};
+use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, write_queue, QueueWrite, SyncGuard, TurnMark};
 use super::{apply_queued_switch, begin, notify, release, run_turn, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
@@ -483,30 +483,53 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
     take_next_for(h, None)
 }
 
-/// Builds a `StartingPrompt` for a newly started turn (`start`, `adopt_inner`, `send_inner`).
-pub(super) fn seed_hosted_starting(h: &mut Hosted, turn: &Claim, text: &str, author: Option<QueueAuthor>) {
-    if h.starting_prompt.is_none() {
-        h.starting_prompt = Some(StartingPrompt {
+/// Persists a direct turn's `starting_prompt` to `hosted.json` under `TURN_SYNC` before committing
+/// it to `Hosted::starting_prompt` and acknowledging the send (`send_inner`, `adopt_inner`,
+/// `start_inner`). Preserves any existing `starting_prompt` (e.g. `send_held`'s original
+/// `HeldPrompt` id) and ensures concurrent enqueues converge to `[A, B]` on disk. Returns
+/// `Ok(false)` if `turn` was already stopped, or `Err` if `hosted.json` cannot be written so the
+/// caller reports failure instead of falsely returning `"Sent."`.
+pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: Option<QueueAuthor>) -> Result<bool> {
+    let sync = lock_turn_sync();
+    let (new_sp, write) = {
+        let st = state();
+        if turn.stopped() {
+            return Ok(false);
+        }
+        let Some(h) = st.sessions.get(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
+            return Ok(false);
+        };
+        let new_sp = h.starting_prompt.is_none().then(|| StartingPrompt {
             msg: make_as(text.to_string(), author),
             claim: Some(turn.clone()),
             in_flight: false,
             deferred_returned: Vec::new(),
         });
+        let write = queue_write_with_starting(key, h, new_sp.as_ref().map(|s| &s.msg));
+        (new_sp, write)
+    };
+    if let Some(w) = write.as_ref() {
+        write_queue(&sync, key, w)?;
     }
-}
-
-/// Seeds `h.starting_prompt` once a direct turn (`send_inner`, `adopt_inner`) has committed to
-/// launching `run_turn_as`, keeping any existing `starting_prompt` (e.g. `send_held`'s original
-/// `HeldPrompt` id) intact. Returns `false` if `turn` was already stopped before seeding.
-pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: Option<QueueAuthor>) -> bool {
-    let mut st = state();
-    if turn.stopped() {
-        return false;
+    let committed = {
+        let mut st = state();
+        if turn.stopped() {
+            false
+        } else if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+            if h.starting_prompt.is_none() {
+                h.starting_prompt = new_sp;
+                h.queue_gen = h.queue_gen.wrapping_add(1);
+            }
+            true
+        } else {
+            false
+        }
+    };
+    if !committed {
+        note_queue_locked(&sync, key);
+        return Ok(false);
     }
-    if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
-        seed_hosted_starting(h, turn, text, author);
-    }
-    true
+    Ok(true)
 }
 
 /// Atomically commits both the `starting_prompt` queue transition (moving it out of persisted

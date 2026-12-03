@@ -608,12 +608,12 @@ fn start_hosted_in_dir(engine: &Handle, cfg: &Config, cwd: &Path, seat: &Seat, p
         adapter.before_start(acct, cwd);
     }
     let key = if let Some(mode) = seat.mode.as_deref() {
-        let k = crate::acp::start(acct, cwd, "", seat.model.as_deref(), seat.effort.as_deref())?;
+        let k = crate::acp::start_as(acct, cwd, "", seat.model.as_deref(), seat.effort.as_deref(), Some(crate::acp::QueueAuthor::Codealong))?;
         crate::acp::switch_mode(acct, &k, mode, None)?;
-        crate::acp::send(acct, &k, prompt, None)?;
+        crate::acp::send_as(acct, &k, prompt, None, Some(crate::acp::QueueAuthor::Codealong))?;
         k
     } else {
-        crate::acp::start(acct, cwd, prompt, seat.model.as_deref(), seat.effort.as_deref())?
+        crate::acp::start_as(acct, cwd, prompt, seat.model.as_deref(), seat.effort.as_deref(), Some(crate::acp::QueueAuthor::Codealong))?
     };
     if let Some(link) = origin {
         let spec = link.start_spec(cwd, seat, prompt);

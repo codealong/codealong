@@ -1214,7 +1214,7 @@ pub fn plan_now(cfg: &Config, account: &AccountCfg, place: Place, folder: &Path,
 /// terminal or the app, the way the account's harness starts one. Also returns whether the start
 /// actually opened a terminal tab (`opens_terminal`) and the actual `Place` it went to (after
 /// locked-screen fallback), so callers (`origins::started`, `handoff::execute`) know both.
-pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec) -> Result<(Started, bool, Place)> {
+pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>) -> Result<(Started, bool, Place)> {
     let lane = board.lanes.iter().find(|l| l.id == spec.lane_id).ok_or_else(|| anyhow!("That worktree just changed. Try again."))?;
     let account = cfg.accounts.iter().find(|a| a.name == spec.account).ok_or_else(|| anyhow!("There's no account named {}.", spec.account))?;
     account.ensure_on()?;
@@ -1224,13 +1224,13 @@ pub(crate) fn launch(board: &Board, cfg: &Config, spec: &StartSpec) -> Result<(S
         bail!(offered.err().unwrap_or_else(|| format!("{} can't start a session there.", account.name)));
     }
     let (place, instead) = place_now(account, spec.place, offered.as_deref().unwrap_or_default(), cfg)?;
-    let started = start_at(board, cfg, spec, lane, account, place)?;
+    let started = start_at(board, cfg, spec, lane, account, place, author)?;
     let in_terminal = opens_terminal(place, adapter_of(account).runs_in_background());
     Ok((Started { message: with_instead(started.message, instead), ..started }, in_terminal, place))
 }
 
-fn start(board: &Board, cfg: &Config, spec: &StartSpec) -> Result<(Started, bool)> {
-    let (started, in_terminal, _) = launch(board, cfg, spec)?;
+fn start(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>) -> Result<(Started, bool)> {
+    let (started, in_terminal, _) = launch(board, cfg, spec, author)?;
     Ok((started, in_terminal))
 }
 
@@ -1256,7 +1256,7 @@ fn with_instead(message: Option<String>, instead: Option<String>) -> Option<Stri
 }
 
 /// `start` at `place`, the place it goes now.
-fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account: &AccountCfg, place: Place) -> Result<Started> {
+fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account: &AccountCfg, place: Place, author: Option<crate::acp::QueueAuthor>) -> Result<Started> {
     // A session in no project gets a folder of its own among Codealong's chats, made once the
     // start is known to be good.
     let chat = lane.starts_chats.then(|| chat_folder_in(Path::new(&lane.path)));
@@ -1315,7 +1315,7 @@ fn start_at(board: &Board, cfg: &Config, spec: &StartSpec, lane: &Lane, account:
         Place::ClaudeApp | Place::CodexApp => {
             adapter.app_link(folder, &ask).ok_or_else(|| anyhow!("{} can't start a session there.", account.name)).and_then(|link| adapter.start_in_app(account, callsign, folder, &ask, &link))
         }
-        Place::Codealong => crate::acp::start(account, folder, &hosted_prompt(&ask), ask.model, ask.effort).map(|key| Started { key: Some(key), message: None }),
+        Place::Codealong => crate::acp::start_as(account, folder, &hosted_prompt(&ask), ask.model, ask.effort, author).map(|key| Started { key: Some(key), message: None }),
     };
     if launched.is_err() {
         if let Some(made) = &created {
@@ -1660,7 +1660,10 @@ fn linked(spec: &StartSpec, started: &Started, harness: &str, now: i64) -> Optio
 /// engine does for the app (`start_here`), and the `codealong` command writes todos.json itself
 /// when the app is closed.
 pub fn start_and_link(board: &Board, cfg: &Config, spec: &StartSpec, record: impl FnOnce(Linked) -> Result<()>) -> Result<Started> {
-    let (started, in_terminal) = start(board, cfg, spec)?;
+    start_and_link_as(board, cfg, spec, None, record)
+}
+fn start_and_link_as(board: &Board, cfg: &Config, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>, record: impl FnOnce(Linked) -> Result<()>) -> Result<Started> {
+    let (started, in_terminal) = start(board, cfg, spec, author)?;
     crate::origins::started(spec, started.key.as_deref(), in_terminal);
     // `start` found the account, or it would have failed.
     let harness = cfg.accounts.iter().find(|a| a.name == spec.account).map(|a| a.harness.as_str());
@@ -1673,8 +1676,11 @@ pub fn start_and_link(board: &Board, cfg: &Config, spec: &StartSpec, record: imp
 /// Starts a session on this device and links it to its todos through the engine: a window's
 /// start, another device's, and `codealong start` with the app up (server.rs).
 pub fn start_here(engine: &Handle, spec: &StartSpec) -> Result<Started> {
+    start_here_as(engine, spec, None)
+}
+pub(crate) fn start_here_as(engine: &Handle, spec: &StartSpec, author: Option<crate::acp::QueueAuthor>) -> Result<Started> {
     let cfg = config::current()?;
-    start_and_link(&engine.board(), &cfg, spec, |link| {
+    start_and_link_as(&engine.board(), &cfg, spec, author, |link| {
         engine.todo_started(link.ids, link.lane, link.session, link.pending);
         Ok(())
     })
@@ -1768,7 +1774,7 @@ pub fn fork_from(board: &Board, cfg: &Config, key: &str, cursor: u64, prompt: &s
 /// `move_to_codealong`) preserving the full transcript on disk, with optional `model`, `effort`,
 /// `prompt`, target `place`, and `keep` (leaves the source session open and unarchived).
 #[allow(clippy::too_many_arguments)]
-pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Place, prompt: &str, model: Option<&str>, effort: Option<&str>, keep: bool) -> Result<Started> {
+pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Place, prompt: &str, model: Option<&str>, effort: Option<&str>, keep: bool, author: Option<crate::acp::QueueAuthor>) -> Result<Started> {
     let (s, account, lane, cwd) = to_fork(board, cfg, key)?;
     let target = move_target(cfg, s, account, to)?;
     if !keep && crate::harness::turn_running(s) {
@@ -1791,7 +1797,7 @@ pub fn move_to_with(board: &Board, cfg: &Config, key: &str, to: &str, place: Pla
     let copy = match place {
         Place::Codealong => {
             adapter.before_start(target, &cwd);
-            let copy = adapter.move_to_codealong(&ctx, s, target, &cwd, prompt, model, effort)?;
+            let copy = adapter.move_to_codealong(&ctx, s, target, &cwd, prompt, model, effort, author)?;
             let copy_claim = crate::send::note_waking(&copy);
             note(&copy).map_err(|e| anyhow!("Its copy started in Codealong under {to} ({copy}), but the move couldn't be noted, so “{}” stays where it is: {e:#}", s.title))?;
             if let Some(c) = copy_claim {

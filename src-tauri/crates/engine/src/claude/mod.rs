@@ -583,12 +583,12 @@ impl crate::harness::Adapter for ClaudeCode {
     /// Copies the full `.jsonl` transcript into `to`'s `projects/` directory under a fresh session
     /// ID and adopts it into `to`'s `claude-agent-acp` process so Codealong-hosted Claude → Claude
     /// moves preserve the entire conversation losslessly (including model/effort switches).
-    fn move_to_codealong(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>) -> anyhow::Result<String> {
+    fn move_to_codealong(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session, to: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, effort: Option<&str>, author: Option<crate::acp::QueueAuthor>) -> anyhow::Result<String> {
         let src = self.newest_record(ctx, s)?;
         let new_id = crate::start::new_session_id();
         let adopt_cwd = transcript_cwd(&src).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or_else(|| cwd.to_path_buf());
         let dest = start::copy_transcript_for_account(&src, &to.home_path(), &new_id, move_name(s))?;
-        match crate::acp::adopt_status(to, &new_id, &adopt_cwd, prompt, model, effort) {
+        match crate::acp::adopt_status(to, &new_id, &adopt_cwd, prompt, model, effort, author) {
             Ok(key) => Ok(key),
             Err((e, adopted)) => {
                 // Only remove the copied transcript when pickup never succeeded; once `adopt`
@@ -2184,7 +2184,7 @@ done
         )
         .unwrap();
         let to_fail = AccountCfg { name: "claude-move-to-fail".into(), harness: "claude".into(), home: to_home.to_string_lossy().into_owned(), command: None, start: None, acp: Some(format!("sh '{}'", fail_script.display())), monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
-        let err = ClaudeCode.move_to_codealong(&ctx, &s, &to_fail, &work_dir, "Carry on", None, None).unwrap_err().to_string();
+        let err = ClaudeCode.move_to_codealong(&ctx, &s, &to_fail, &work_dir, "Carry on", None, None, Some(crate::acp::QueueAuthor::Codealong)).unwrap_err().to_string();
         assert!(err.contains("resume rejected"), "{err}");
         assert!(list_dests().is_empty(), "pre-pickup failure must delete copied transcript: {:?}", list_dests());
 
@@ -2221,7 +2221,7 @@ done
         let work_bg = work_dir.clone();
         let mover = std::thread::spawn(move || {
             let ctx = crate::harness::Ctx { account: &from_bg };
-            ClaudeCode.move_to_codealong(&ctx, &s_bg, &to_bg, &work_bg, "Initial prompt", None, None)
+            ClaudeCode.move_to_codealong(&ctx, &s_bg, &to_bg, &work_bg, "Initial prompt", None, None, Some(crate::acp::QueueAuthor::User))
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let new_id = loop {

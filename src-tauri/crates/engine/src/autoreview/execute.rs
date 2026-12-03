@@ -218,8 +218,7 @@ pub(super) fn ask(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, hea
         Ok(s) => s,
         Err(e) => return Part::failed(&seat.who, e, at),
     };
-    let params = codealong_peer::api::params::Start { spec: spec.clone() };
-    match crate::actions::local(engine, &crate::actions::From::Here, codealong_peer::api::START, &spec.lane_id, params).and_then(crate::actions::typed::<crate::start::Started>) {
+    match crate::start::start_here_as(engine, &spec, Some(crate::acp::QueueAuthor::Codealong)).map_err(crate::util::words) {
         Ok(started) => {
             if let Some(k) = &started.key {
                 link(engine, pr, k);

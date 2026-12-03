@@ -322,6 +322,23 @@ pub(super) fn queue_write_for_opts(
     next_returned: Option<&[QueuedMessage]>,
     omit_steering: bool,
 ) -> Option<QueueWrite> {
+    queue_write_inner(key, h, next_queue, next_returned, omit_steering, None)
+}
+
+/// Like `queue_write_for`, prepending a tentative unwritten `extra_starting` prompt ahead of
+/// `h.queue` so `seed_starting_prompt` can persist it to `hosted.json` before mutating `state()`.
+pub(super) fn queue_write_with_starting(key: &str, h: &Hosted, extra_starting: Option<&HeldPrompt>) -> Option<QueueWrite> {
+    queue_write_inner(key, h, None, None, false, extra_starting)
+}
+
+fn queue_write_inner(
+    key: &str,
+    h: &Hosted,
+    next_queue: Option<&[HeldPrompt]>,
+    next_returned: Option<&[QueuedMessage]>,
+    omit_steering: bool,
+    extra_starting: Option<&HeldPrompt>,
+) -> Option<QueueWrite> {
     if !h.remembered {
         return None;
     }
@@ -333,12 +350,14 @@ pub(super) fn queue_write_for_opts(
         base_queue.len()
             + h.priority_next.len()
             + usize::from(unwritten_steer.is_some())
-            + usize::from(h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight)),
+            + usize::from(extra_starting.is_some() || h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight)),
     );
     if let Some(sp) = &h.starting_prompt {
         if !sp.in_flight {
             queue.push(sp.msg.clone());
         }
+    } else if let Some(msg) = extra_starting {
+        queue.push(msg.clone());
     }
     if let Some(msg) = unwritten_steer {
         if !queue.iter().any(|m| m.id == msg.id) && !base_queue.iter().any(|m| m.id == msg.id) {
