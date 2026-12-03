@@ -57,6 +57,8 @@ struct HandedSession {
     queue: Vec<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     queued_items: Vec<HeldPrompt>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    priority_next: Vec<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     starting_prompt: Option<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -156,7 +158,7 @@ pub fn any_running() -> bool {
 fn has_control_in_flight(st: &State, account: &str, ag: &Agent) -> bool {
     let mut prompt_ids: HashSet<u64> = HashSet::new();
     for h in st.sessions.values().filter(|h| h.account == account) {
-        if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.permissions.iter().any(|p| p.answering) {
+        if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.permissions.iter().any(|p| p.answering) {
             return true;
         }
         if h.running {
@@ -253,7 +255,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
             let mut ok = true;
             let mut list = Vec::new();
             for (key, h) in st.sessions.iter().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
-                if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.permissions.iter().any(|p| p.answering) {
+                if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.permissions.iter().any(|p| p.answering) {
                     ok = false;
                     break;
                 }
@@ -281,6 +283,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     permissions: h.permissions.clone(),
                     queue: h.queue.clone(),
                     queued_items: h.queue.clone(),
+                    priority_next: h.priority_next.clone(),
                     starting_prompt: h.starting_prompt.as_ref().map(|sp| sp.msg.clone()),
                     returned: {
                         let mut r = h.returned.clone();
@@ -418,7 +421,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                     let suppressed = waiting || s.cancelled;
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
                         let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
-                        let persist_queue = !handed_queue.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some();
+                        let persist_queue = !handed_queue.is_empty() || !s.priority_next.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some();
                         st.sessions.insert(
                             s.key.clone(),
                             Hosted {
@@ -436,6 +439,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
                                 queue: handed_queue,
+                                priority_next: s.priority_next,
                                 starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() }),
                                 returned: s.returned,
                                 pending_model: s.pending_model,
@@ -466,10 +470,11 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         if suppressed {
                             to_pause_turn.push((s.key.clone(), s.since, now));
                         }
-                        let mut all_queued = Vec::with_capacity(handed_queue.len() + usize::from(s.starting_prompt.is_some()));
+                        let mut all_queued = Vec::with_capacity(handed_queue.len() + s.priority_next.len() + usize::from(s.starting_prompt.is_some()));
                         if let Some(starting) = s.starting_prompt {
                             all_queued.push(starting);
                         }
+                        all_queued.extend(s.priority_next);
                         all_queued.extend(handed_queue);
                         let (queue, returned) = if suppressed {
                             let mut returned = s.returned;
@@ -517,8 +522,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         );
                     }
                 } else {
-                    let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !handed_queue.is_empty();
-                    let persist_queue = !handed_queue.is_empty() || !s.returned.is_empty();
+                    let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !s.priority_next.is_empty() || !handed_queue.is_empty();
+                    let persist_queue = !s.priority_next.is_empty() || !handed_queue.is_empty() || !s.returned.is_empty();
                     let key = s.key.clone();
                     st.sessions.insert(
                         s.key,
@@ -537,6 +542,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             note_seq: s.note_seq.max(s.since),
                             permissions: s.permissions,
                             queue: handed_queue,
+                            priority_next: s.priority_next,
                             returned: s.returned,
                             pending_model: s.pending_model,
                             pending_effort: s.pending_effort,
@@ -1112,6 +1118,7 @@ done
             permissions: Vec::new(),
             queue: vec![q.clone()],
             queued_items: vec![q.clone()],
+            priority_next: Vec::new(),
             starting_prompt: None,
             returned: Vec::new(),
             pending_model: None,
@@ -1238,5 +1245,59 @@ done
         }
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hand_over_skips_while_steering_is_in_flight_and_preserves_priority_next() {
+        let account = "test-acp-handover-steer";
+        let key = format!("claude:{account}:s-steer");
+        let ag = fake_adapter(account, "cat >/dev/null");
+        let pid = ag.client.pid();
+        let held = super::super::queue::make_as("Steered prompt".into(), Some(super::super::queue::QueueAuthor::User));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s-steer".into(),
+                cwd: "/w".into(),
+                loaded: true,
+                held: true,
+                running: false,
+                steering: Some(super::super::steer::SteerClaim { msg: held.clone(), written: false }),
+                ..Default::default()
+            },
+        );
+        // While `steering` is in flight, `has_control_in_flight` blocks hand-over until it settles.
+        assert!(has_control_in_flight(&state(), account, &ag));
+
+        // Once moved to `priority_next` (e.g. after `promptRequired` on a settling turn),
+        // hand-over proceeds and transfers it intact ahead of normal queued items.
+        let prio = super::super::queue::make_as("Run me next alone".into(), Some(super::super::queue::QueueAuthor::Codealong));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.steering = None;
+            h.priority_next.push(prio.clone());
+            let _ = super::super::queue::enqueue(h, "User queued".into(), Some(super::super::queue::QueueAuthor::User));
+        }
+        assert!(!has_control_in_flight(&state(), account, &ag));
+        let handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        assert_eq!(handed[0].sessions[0].priority_next, vec![prio.clone()]);
+        let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
+        let bytes = serde_json::to_vec(&handed).unwrap();
+        let mut restored: Vec<Handed> = serde_json::from_slice(&bytes).unwrap();
+        restored[0].stdin_fd = stdin_fd;
+        restored[0].stdout_fd = stdout_fd;
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(restored), 1);
+        state().sessions.remove(&key);
+        if let Some(ag) = state().agents.remove(account) {
+            drop(ag);
+        }
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
     }
 }

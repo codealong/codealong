@@ -94,8 +94,12 @@ pub(super) fn steer(engine: &Handle, c: &Call) -> Result<Value, String> {
         let adapter = harness::adapter(s.harness);
         if crate::acp::hosts(key) {
             let fallback = board.session(key).map(|(l, _)| std::path::Path::new(&l.path));
-            let steer = || crate::acp::steer_queued(&account, key, &p.id, fallback);
-            let said = if adapter.steer_queued_stops() { stops::noted(Stop::SendNow, &s.key, &s.title, &stops::who(&board, c.from), steer) } else { steer() };
+            let steer = || crate::acp::steer_queued(&account, key, &p.id, fallback).map(|r| (r.message, r.interrupted));
+            let said = if adapter.steer_queued_stops() {
+                stops::noted_if(Stop::SendNow, &s.key, &s.title, &stops::who(&board, c.from), steer)
+            } else {
+                steer().map(|(msg, _)| msg)
+            };
             return said.map(Value::String).map_err(words);
         }
         if !harness::turn_running(s) {

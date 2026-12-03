@@ -144,7 +144,11 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   answer as `_meta.steering.supported` (checked 2026-10-13). Its `outcome` is `injected`,
   `failed`, or `startedNewTurn` when the turn had ended, a turn it starts itself whose end no
   answer reports, so `acp.rs` would show it done while it runs, and a queued prompt sent then
-  would start a turn over it. Its `thread/status/changed` comes as a `session_info_update` with
+  would start a turn over it; because 1.13.1 drops `_meta` in `parseSessionSteerParams` and
+  ignores `idleBehavior: "promptRequired"`, hosted Send now (`acp::can_steer`, `acp/steer.rs`) is
+  gated to adapters that honor `idleBehavior: "promptRequired"` (`claude-agent-acp`, which returns
+  `promptRequired` when no turn is in flight so Codealong can fall back cleanly without a detached
+  turn). Its `thread/status/changed` comes as a `session_info_update` with
   `_meta.codex.threadStatus`, which might mark that end (not checked). A `session/prompt` during a
   turn starts a new turn rather than steering.
 - `opencode acp` (built in) is a client of OpenCode's service; its ids are the `ses_…` rows.
