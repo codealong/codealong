@@ -13,7 +13,7 @@
 //! has an open turn, pending permission/form, or queued work and then retired cleanly without
 //! cutting any turn.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
@@ -38,6 +38,43 @@ const TURN_SETTLE_WAIT: Duration = Duration::from_millis(500);
 /// How long `hand_over` waits for in-flight steering rollbacks / priority-queue writes to finish
 /// persisting `hosted.json` after skipping an account so `exec` never cuts off recovery.
 const ROLLBACK_DRAIN_WAIT: Duration = Duration::from_secs(5);
+
+/// How long `hand_over` waits for a skipped adapter's stdout reader to stop before draining
+/// steering rollbacks, ensuring no reply can be accepted after the drain check returns.
+const READER_QUIESCE_WAIT: Duration = Duration::from_secs(1);
+
+/// Queue recovery snapshot carried across `exec` in `serve.rs::Handover` when a timed-out steering
+/// rollback couldn't persist to `hosted.json` before handover finished.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct HandedRecoveredQueue {
+    pub(super) key: String,
+    pub(super) account: String,
+    pub(super) id: String,
+    pub(super) cwd: String,
+    #[serde(default)]
+    pub(super) queue: Vec<HeldPrompt>,
+    #[serde(default)]
+    pub(super) priority_next: Vec<HeldPrompt>,
+    #[serde(default)]
+    pub(super) returned: Vec<QueuedMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) clear_turn_began: Option<i64>,
+}
+
+impl HandedRecoveredQueue {
+    pub(super) fn from_hosted(key: &str, h: &Hosted, clear_turn_began: Option<i64>) -> Self {
+        Self {
+            key: key.to_string(),
+            account: h.account.clone(),
+            id: h.id.clone(),
+            cwd: h.cwd.clone(),
+            queue: h.queue.clone(),
+            priority_next: h.priority_next.clone(),
+            returned: h.returned.clone(),
+            clear_turn_began,
+        }
+    }
+}
 
 /// One session's in-memory state carried across a server `exec`.
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -257,22 +294,81 @@ fn has_control_in_flight(st: &State, account: &str, ag: &Agent) -> bool {
 
 /// Hands every live ACP adapter process and its loaded/held sessions to the next server build
 /// (`serve.rs::hand_over`). Sets `HANDING_OVER` so no new turns or control RPCs begin meanwhile,
-/// then drains outstanding steering rollbacks and `TURN_SYNC` before returning so any in-flight
-/// queue write or refusal rollback finishes persisting `hosted.json` before `exec` even if
-/// `CONTROL_WAIT` skipped its adapter.
-pub fn hand_over() -> Vec<Handed> {
+/// stops skipped adapters' stdout readers so no new replies can be accepted after the drain check,
+/// then drains outstanding steering rollbacks and `TURN_SYNC` before returning. Any timed-out
+/// fallback recovery whose `hosted.json` write fails is returned in the second element so
+/// `serve.rs` carries it across `exec` in the handover payload.
+pub fn hand_over() -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
     HANDING_OVER.store(true, Ordering::SeqCst);
     hand_over_with(|_| true)
 }
 
-pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
+pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
     let handed = hand_over_matching(&pick);
+    let skipped: Vec<Arc<Agent>> = {
+        let st = state();
+        st.agents.iter().filter(|(name, _)| pick(name)).map(|(_, ag)| ag.clone()).collect()
+    };
+    for ag in skipped {
+        let _ = ag.client.stop_reader(READER_QUIESCE_WAIT);
+    }
     let drained = super::steer::wait_pending_rollbacks(ROLLBACK_DRAIN_WAIT, &pick);
     let sync = super::remember::lock_turn_sync();
-    if !drained {
-        super::steer::persist_timed_out_rollbacks(&sync, &pick);
+    let recovered = if !drained || super::steer::has_pending_drain(&pick) {
+        super::steer::persist_timed_out_rollbacks(&sync, &pick)
+    } else {
+        Vec::new()
+    };
+    (handed, recovered)
+}
+
+/// Applies `HandedRecoveredQueue` snapshots carried across `exec` when a timed-out steering
+/// rollback couldn't persist `hosted.json` in the previous build, restoring them into `state()`
+/// and re-persisting `hosted.json` on the new build.
+pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize {
+    if recovered.is_empty() {
+        return 0;
     }
-    handed
+    let sync = super::remember::lock_turn_sync();
+    let mut restored = 0;
+    for r in recovered {
+        let mut applied = false;
+        let mut clear_began = None;
+        {
+            let mut st = state();
+            let entry = st.sessions.entry(r.key.clone()).or_insert_with(|| Hosted {
+                account: r.account.clone(),
+                id: r.id.clone(),
+                cwd: r.cwd.clone(),
+                remembered: true,
+                ..Default::default()
+            });
+            if !entry.running {
+                entry.queue = r.queue;
+                entry.priority_next = r.priority_next;
+                entry.returned = r.returned;
+                if let Some(began) = r.clear_turn_began {
+                    clear_began = Some(began);
+                    entry.cut_off = None;
+                }
+                entry.queue_gen = entry.queue_gen.wrapping_add(1);
+                applied = true;
+            }
+        }
+        if applied {
+            restored += 1;
+            if let Some(began) = clear_began {
+                super::remember::note_queue_and_turn_locked(&sync, &r.key, Some((began, TurnMark::Done)));
+            } else {
+                super::remember::note_queue_locked(&sync, &r.key);
+            }
+        }
+    }
+    drop(sync);
+    if restored > 0 {
+        notify(Change::Board);
+    }
+    restored
 }
 
 pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
@@ -989,6 +1085,20 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             }
         }
         let of = h.account.clone();
+        // Pre-register `RollbackGuard` + reader `AnswerHook` for every resumed session with
+        // `steer_recovery` BEFORE starting the stdout reader so buffered or fast `-32603` replies
+        // record `known_non_delivered = true` synchronously with zero gap.
+        let mut recovery_guards: HashMap<u64, super::steer::RollbackGuard> = HashMap::new();
+        let mut answer_hooks: HashMap<u64, rpc::AnswerHook> = HashMap::new();
+        for s in &h.sessions {
+            if let (true, Some(req_id), Some(snap)) = (s.running, s.prompt_id, s.steer_recovery.as_ref()) {
+                let msg_id = snap.queued.as_ref().map(|(m, _, _)| m.id.clone());
+                let guard = super::steer::RollbackGuard::new(&h.account, &s.key, msg_id, None, 0);
+                let handle = guard.handle();
+                answer_hooks.insert(req_id, Box::new(move |ans| handle.on_reader_answer(matches!(ans, Err(rpc::Failure::Refused(_))))));
+                recovery_guards.insert(req_id, guard);
+            }
+        }
         // Gate the reader thread's callbacks until `ag` and its sessions are installed in `state()`
         // so a buffered `$/cancel_request` or update isn't dropped by `current()`.
         let ready = Arc::new((Mutex::new(false), Condvar::new()));
@@ -996,7 +1106,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         // SAFETY: `serve.rs::take_handover` received both fds from `HandOverSocket` and passed
         // exclusive ownership here.
         let restored = unsafe {
-            rpc::Client::from_handed(h.pid, h.stdin_fd, h.stdout_fd, h.next_id, &h.pending_ids, h.unread, rpc::Wire::JsonRpc2, move |link, heard| {
+            rpc::Client::from_handed_watched(h.pid, h.stdin_fd, h.stdout_fd, h.next_id, &h.pending_ids, h.unread, rpc::Wire::JsonRpc2, answer_hooks, move |link, heard| {
                 let (lock, cv) = &*gate;
                 let mut open = lock.lock().unwrap_or_else(|e| e.into_inner());
                 while !*open {
@@ -1048,7 +1158,10 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 if !snap.deferred_returned.is_empty() {
                                     live_returned.retain(|m| !snap.deferred_returned.iter().any(|d| d.id == m.id));
                                 }
-                                let (hnd, rec) = super::steer::SteerHandoff::from_handed(&s.key, &turn, snap, ag.clone(), req_id);
+                                let guard = recovery_guards
+                                    .remove(&req_id)
+                                    .unwrap_or_else(|| super::steer::RollbackGuard::new(&ag.account, &s.key, snap.queued.as_ref().map(|(m, _, _)| m.id.clone()), Some(turn.clone()), 0));
+                                let (hnd, rec) = super::steer::SteerHandoff::from_handed(&s.key, &turn, snap, ag.clone(), req_id, guard);
                                 (Some(hnd), Some((turn.clone(), rec)))
                             }
                             None => (None, None),

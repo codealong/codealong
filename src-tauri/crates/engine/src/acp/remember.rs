@@ -419,28 +419,14 @@ fn queue_write_inner(
             }
         }
     }
+    if let Some((_, rec)) = &h.steer_recovery {
+        super::steer::snapshot_recovery_chain_returned(rec, &mut returned);
+    }
     if let Some(sc) = steering {
         super::steer::merge_steering_returned(&mut returned, (sc.written && !sc.superseded).then_some(&sc.msg), &sc.before_ids, &sc.after_ids, &sc.deferred_returned);
     } else if omit_steering {
         if let Some(sc) = &h.steering {
             super::steer::merge_steering_returned(&mut returned, None, &sc.before_ids, &sc.after_ids, &sc.deferred_returned);
-        }
-    }
-    if let Some((_, rec)) = &h.steer_recovery {
-        let r = rec.lock().unwrap_or_else(|e| e.into_inner());
-        let uncertain_queued = if !r.superseded && r.prev_outcome.as_ref().is_some_and(|p| !p.is_clean()) {
-            r.queued.as_ref()
-        } else {
-            None
-        };
-        if let Some((msg, before, after)) = uncertain_queued {
-            super::steer::merge_steering_returned(&mut returned, Some(msg), before, after, &r.deferred_returned);
-        } else {
-            for d in &r.deferred_returned {
-                if !returned.iter().any(|m| m.id == d.id) {
-                    returned.push(d.clone());
-                }
-            }
         }
     }
     // Don't seed an active `turn` before `session/prompt` has actually been dispatched (e.g.

@@ -320,6 +320,16 @@ impl HandOverSlot {
     }
 }
 
+/// Synchronous callback invoked on the stdout reader thread right after a request's answer (or
+/// stream-close `Failure::Closed`) is removed from `waiting` and before the waiter wakes up.
+/// Must be fast and never acquire locks above leaf state.
+pub type AnswerHook = Box<dyn FnOnce(&Answer) + Send>;
+
+struct Waiter {
+    tx: Sender<Answer>,
+    on_answer: Option<AnswerHook>,
+}
+
 /// The way to a child: what writes to it. The function a client is started with gets one, to
 /// answer what the child asks.
 pub struct Link {
@@ -329,7 +339,7 @@ pub struct Link {
     child: Mutex<Owner>,
     next: AtomicU64,
     /// The requests waiting for an answer, by id. None once the child's output has ended.
-    waiting: Mutex<Option<HashMap<u64, Sender<Answer>>>>,
+    waiting: Mutex<Option<HashMap<u64, Waiter>>>,
     tail: Arc<Mutex<VecDeque<String>>>,
     ending: AtomicBool,
     handing_over: AtomicBool,
@@ -374,11 +384,15 @@ fn spawn_reader(
             let text = String::from_utf8_lossy(trimmed);
             let Ok(msg) = serde_json::from_str::<Value>(&text) else { return };
             match reader.asker(&msg) {
-                Some(asker) => {
-                    let _ = asker.send(match msg.get("error") {
+                Some(waiter) => {
+                    let ans = match msg.get("error") {
                         Some(e) => Err(Failure::Refused(e.clone())),
                         None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
-                    });
+                    };
+                    if let Some(cb) = waiter.on_answer {
+                        cb(&ans);
+                    }
+                    let _ = waiter.tx.send(ans);
                 }
                 None => on(&reader, Heard::Line(&msg)),
             }
@@ -453,8 +467,12 @@ fn spawn_reader(
         // Taken under the lock a request starts waiting under, so none waits from here on
         // for an answer that can't come.
         let waiting = lock(&reader.waiting).take();
-        for asker in waiting.into_iter().flat_map(HashMap::into_values) {
-            let _ = asker.send(Err(Failure::Closed(last.clone())));
+        for waiter in waiting.into_iter().flat_map(HashMap::into_values) {
+            let ans = Err(Failure::Closed(last.clone()));
+            if let Some(cb) = waiter.on_answer {
+                cb(&ans);
+            }
+            let _ = waiter.tx.send(ans);
         }
         on(&reader, Heard::Closed(&last));
     });
@@ -536,6 +554,28 @@ impl Client {
         wire: Wire,
         on: impl FnMut(&Link, Heard<'_>) + Send + 'static,
     ) -> io::Result<(Client, HashMap<u64, Receiver<Answer>>)> {
+        // SAFETY: caller upholds the same fd ownership contract.
+        unsafe { Self::from_handed_watched(pid, stdin_fd, stdout_fd, next_id, pending_ids, unread, wire, HashMap::new(), on) }
+    }
+
+    /// As `from_handed`, installing synchronous `AnswerHook` callbacks on selected `pending_ids`
+    /// before the stdout reader starts so buffered or early replies notify observers with zero gap.
+    ///
+    /// # Safety
+    ///
+    /// `stdin_fd` and `stdout_fd` are open pipe descriptors owned exclusively by the caller.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn from_handed_watched(
+        pid: u32,
+        stdin_fd: Fd,
+        stdout_fd: Fd,
+        next_id: u64,
+        pending_ids: &[u64],
+        unread: Vec<u8>,
+        wire: Wire,
+        mut hooks: HashMap<u64, AnswerHook>,
+        on: impl FnMut(&Link, Heard<'_>) + Send + 'static,
+    ) -> io::Result<(Client, HashMap<u64, Receiver<Answer>>)> {
         // SAFETY: caller guarantees unique ownership of both descriptors.
         let stdin = unsafe { procs::pipe_from_handed(stdin_fd) }?;
         let stdout = match unsafe { procs::pipe_from_handed(stdout_fd) } {
@@ -551,7 +591,7 @@ impl Client {
         let mut receivers = HashMap::with_capacity(pending_ids.len());
         for &id in pending_ids {
             let (tx, rx) = channel();
-            waiting.insert(id, tx);
+            waiting.insert(id, Waiter { tx, on_answer: hooks.remove(&id) });
             receivers.insert(id, rx);
         }
         let link = Arc::new(Link {
@@ -688,6 +728,53 @@ impl Client {
         Some(Handed { pid: self.pid, stdin_fd, stdout_fd, next_id, pending_ids, unread })
     }
 
+    /// Stops this client's stdout reader permanently ahead of `exec` for a skipped adapter that is
+    /// NOT being handed over, ensuring no new replies can be accepted after this call returns while
+    /// preserving any already-dispatched replies for rollback draining. Returns `true` once the
+    /// reader has stopped (or had already stopped / been handed over).
+    pub fn stop_reader(&self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        let mut slot = lock(&self.hand_over_slot.state);
+        match *slot {
+            HandOverState::Committed | HandOverState::Closed => return true,
+            HandOverState::Idle => {
+                *slot = HandOverState::Requested;
+                self.handing_over.store(true, Ordering::SeqCst);
+            }
+            _ => return false,
+        }
+        loop {
+            match std::mem::replace(&mut *slot, HandOverState::Idle) {
+                HandOverState::Paused(stdout, _unread) => {
+                    *slot = HandOverState::Committed;
+                    self.ending.store(true, Ordering::SeqCst);
+                    self.hand_over_slot.cv.notify_all();
+                    drop(slot);
+                    drop(stdout);
+                    return true;
+                }
+                HandOverState::Committed | HandOverState::Closed => {
+                    *slot = HandOverState::Committed;
+                    return true;
+                }
+                HandOverState::Requested => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        self.handing_over.store(false, Ordering::SeqCst);
+                        return false;
+                    }
+                    *slot = HandOverState::Requested;
+                    slot = self.hand_over_slot.cv.wait_timeout(slot, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                other => {
+                    *slot = other;
+                    self.handing_over.store(false, Ordering::SeqCst);
+                    return false;
+                }
+            }
+        }
+    }
+
     /// Ends the process gently: its input closes, which a process that reads until its input
     /// ends leaves on, and it's killed if it's still there after `grace` (mid-answer, say).
     pub fn end(self, grace: Duration) {
@@ -707,8 +794,12 @@ impl Client {
         finish(&self.link, Duration::ZERO);
         let last = self.last_words();
         let waiting = lock(&self.waiting).take();
-        for asker in waiting.into_iter().flat_map(HashMap::into_values) {
-            let _ = asker.send(Err(Failure::Closed(last.clone())));
+        for waiter in waiting.into_iter().flat_map(HashMap::into_values) {
+            let ans = Err(Failure::Closed(last.clone()));
+            if let Some(cb) = waiter.on_answer {
+                cb(&ans);
+            }
+            let _ = waiter.tx.send(ans);
         }
     }
 
@@ -848,10 +939,35 @@ impl Link {
     /// a guaranteed zero-byte failure (`wrote_any == false`, safe to restore) from a partial write
     /// (`wrote_any == true`, uncertain delivery).
     pub fn try_start_request_if(&self, method: &str, params: Value, deadline: Option<Instant>, wanted: impl FnOnce() -> bool) -> Option<std::result::Result<(u64, Receiver<Answer>), (Failure, bool)>> {
+        self.try_start_request_if_inner(method, params, deadline, None, wanted)
+    }
+
+    /// As `try_start_request_if`, attaching an `AnswerHook` that fires synchronously on the stdout
+    /// reader thread the instant this request's reply (or `Failure::Closed`) is removed from
+    /// `waiting`, before the waiter thread wakes up.
+    pub fn try_start_request_if_watched(
+        &self,
+        method: &str,
+        params: Value,
+        deadline: Option<Instant>,
+        on_answer: AnswerHook,
+        wanted: impl FnOnce() -> bool,
+    ) -> Option<std::result::Result<(u64, Receiver<Answer>), (Failure, bool)>> {
+        self.try_start_request_if_inner(method, params, deadline, Some(on_answer), wanted)
+    }
+
+    fn try_start_request_if_inner(
+        &self,
+        method: &str,
+        params: Value,
+        deadline: Option<Instant>,
+        on_answer: Option<AnswerHook>,
+        wanted: impl FnOnce() -> bool,
+    ) -> Option<std::result::Result<(u64, Receiver<Answer>), (Failure, bool)>> {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
-        let (asker, answer) = channel();
+        let (tx, answer) = channel();
         match lock(&self.waiting).as_mut() {
-            Some(waiting) => waiting.insert(id, asker),
+            Some(waiting) => waiting.insert(id, Waiter { tx, on_answer }),
             None => return Some(Err((Failure::Closed(self.last_words()), false))),
         };
         match self.write_if_tracked(&self.marked(request_line(id, method, params)), deadline, wanted) {
@@ -907,7 +1023,7 @@ impl Link {
 
     /// Who waits for `msg`, when it's the answer to a request made here: it has no method, and
     /// its id is one that's waiting.
-    fn asker(&self, msg: &Value) -> Option<Sender<Answer>> {
+    fn asker(&self, msg: &Value) -> Option<Waiter> {
         if msg.get("method").and_then(Value::as_str).is_some() {
             return None;
         }
