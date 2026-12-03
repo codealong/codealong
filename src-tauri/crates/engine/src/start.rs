@@ -1407,17 +1407,6 @@ pub fn resume(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &s
     Ok(Resumed { sent, ..resumed })
 }
 
-/// Authorship recorded when adopting a session into Codealong with a resume prompt:
-/// generated `CARRY_ON` text is always `QueueAuthor::Codealong`, while explicit prompts keep
-/// `sender`'s known authorship so user prompts retaining a Codealong byline aren't reclassified.
-fn resume_queue_author(carries_on: bool, sender: Option<&crate::send::Sender>) -> Option<crate::acp::QueueAuthor> {
-    if carries_on {
-        Some(crate::acp::QueueAuthor::Codealong)
-    } else {
-        sender.and_then(crate::acp::QueueAuthor::from_sender)
-    }
-}
-
 /// `resume` at `how.place`, the place it goes on in now, of the session as `to_fork` found it.
 fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &str, sender: Option<&crate::send::Sender>, (s, account, cwd): (&crate::model::Session, &AccountCfg, &Path)) -> Result<Resumed> {
     let title = format!("“{}”", s.title);
@@ -1472,8 +1461,7 @@ fn resume_at(board: &Board, cfg: &Config, key: &str, how: &ResumeIn, prompt: &st
             return Ok(Resumed { key: Some(key.to_string()), sent });
         }
         Place::Codealong => {
-            let author = resume_queue_author(carries_on, sender);
-            let hosted = crate::acp::adopt_as(account, &s.id, &cwd, &hosted_prompt(&ask), ask.model, ask.effort, author)?;
+            let hosted = crate::acp::adopt_as(account, &s.id, &cwd, &hosted_prompt(&ask), ask.model, ask.effort, crate::acp::QueueAuthor::for_resume(carries_on, sender))?;
             let then = if prompted { "it's on it" } else { "its panel here takes the next prompt" };
             (Some(hosted), format!("Codealong runs {title} now{on}: {then}."))
         }
@@ -3218,11 +3206,11 @@ mod tests {
     fn resume_queue_author_marks_carry_on_as_codealong_and_preserves_sender() {
         use crate::acp::QueueAuthor;
         use crate::send::Sender;
-        assert_eq!(resume_queue_author(true, Some(&Sender::You)), Some(QueueAuthor::Codealong));
-        assert_eq!(resume_queue_author(true, None), Some(QueueAuthor::Codealong));
-        assert_eq!(resume_queue_author(false, Some(&Sender::You)), Some(QueueAuthor::User));
-        assert_eq!(resume_queue_author(false, Some(&Sender::Codealong)), Some(QueueAuthor::Codealong));
-        assert_eq!(resume_queue_author(false, Some(&Sender::Elsewhere)), None);
-        assert_eq!(resume_queue_author(false, None), None);
+        assert_eq!(QueueAuthor::for_resume(true, Some(&Sender::You)), Some(QueueAuthor::Codealong));
+        assert_eq!(QueueAuthor::for_resume(true, None), Some(QueueAuthor::Codealong));
+        assert_eq!(QueueAuthor::for_resume(false, Some(&Sender::You)), Some(QueueAuthor::User));
+        assert_eq!(QueueAuthor::for_resume(false, Some(&Sender::Codealong)), Some(QueueAuthor::Codealong));
+        assert_eq!(QueueAuthor::for_resume(false, Some(&Sender::Elsewhere)), None);
+        assert_eq!(QueueAuthor::for_resume(false, None), None);
     }
 }

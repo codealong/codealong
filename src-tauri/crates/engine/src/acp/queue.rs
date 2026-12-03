@@ -80,6 +80,12 @@ impl QueueAuthor {
             crate::send::Sender::Agent(_) | crate::send::Sender::AgentFyi(_) | crate::send::Sender::Side(_) => Some(Self::Agent),
         }
     }
+
+    /// Authorship for a session adopted into Codealong via `start::resume`: generated `CARRY_ON`
+    /// text is always `Codealong`, while explicit prompts preserve `sender`'s known authorship.
+    pub fn for_resume(carries_on: bool, sender: Option<&crate::send::Sender>) -> Option<Self> {
+        if carries_on { Some(Self::Codealong) } else { sender.and_then(Self::from_sender) }
+    }
 }
 
 /// Internal queued prompt entry stored on `Hosted::queue`, `hosted.json`, and handover snapshots.
