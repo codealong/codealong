@@ -40,23 +40,43 @@ const CLAUDE_AGENT_ACP_NAME: &str = "@agentclientprotocol/claude-agent-acp";
 /// Minimum `claude-agent-acp` semver verified to honor `_meta.steering.idleBehavior =
 /// "promptRequired"` (v0.63.0 ignores `_meta` and starts a detached turn when idle).
 const CLAUDE_PROMPT_REQUIRED_MIN: (u64, u64, u64) = (0, 81, 2);
+/// Synthetic marker recording that `STEERS_PROMPT_REQUIRED` was validated by the version gate
+/// (or explicit `_meta.steering.promptRequired`), distinguishing it on handover from unchecked
+/// `STEERS_PROMPT_REQUIRED: true` cached by older builds.
+const STEERS_PROMPT_REQUIRED_VERIFIED: &str = "_steering_prompt_required_verified";
 
-/// Parses a `MAJOR.MINOR.PATCH` prefix (ignoring any `-pre` or `+build` suffix) and checks `>= min`.
+/// Strict SemVer 2.0.0 precedence check against a release tuple `min`:
+/// - Requires exactly three numeric components (`MAJOR.MINOR.PATCH`).
+/// - Rejects empty prerelease (`-`) or build (`+`) suffixes.
+/// - Treats a prerelease (`0.81.2-rc.1`) as lower precedence than its release (`0.81.2`), while
+///   build metadata (`0.81.2+build`) does not lower precedence.
 fn semver_at_least(version: &str, min: (u64, u64, u64)) -> bool {
-    let core = version.trim().trim_start_matches('v').split(['-', '+']).next().unwrap_or("");
+    let s = version.trim().trim_start_matches('v');
+    let before_build = match s.split_once('+') {
+        Some((head, build)) if !build.is_empty() => head,
+        Some(_) => return false,
+        None => s,
+    };
+    let (core, has_pre) = match before_build.split_once('-') {
+        Some((head, pre)) if !pre.is_empty() => (head, true),
+        Some(_) => return false,
+        None => (before_build, false),
+    };
     let mut parts = core.split('.');
-    let (Some(maj), Some(min_v), Some(pat)) = (
-        parts.next().and_then(|s| s.parse::<u64>().ok()),
-        parts.next().and_then(|s| s.parse::<u64>().ok()),
-        parts.next().and_then(|s| s.parse::<u64>().ok()),
+    let (Some(maj), Some(min_v), Some(pat), None) = (
+        parts.next().and_then(|p| p.parse::<u64>().ok()),
+        parts.next().and_then(|p| p.parse::<u64>().ok()),
+        parts.next().and_then(|p| p.parse::<u64>().ok()),
+        parts.next(),
     ) else {
         return false;
     };
-    (maj, min_v, pat) >= min
+    let tuple = (maj, min_v, pat);
+    tuple > min || (tuple == min && !has_pre)
 }
 
-/// Records synthetic steering capability flags (`STEERS`, `STEERS_PROMPT_REQUIRED`) on `caps`
-/// from an adapter's `initialize` response.
+/// Records synthetic steering capability flags (`STEERS`, `STEERS_PROMPT_REQUIRED`,
+/// `STEERS_PROMPT_REQUIRED_VERIFIED`) on `caps` from an adapter's `initialize` response.
 pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
     let steers = init.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true);
     let agent_name = init.pointer("/agentInfo/name").and_then(Value::as_str);
@@ -66,6 +86,7 @@ pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
     if !steers_prompt_required {
         if let Some(c) = caps.as_object_mut() {
             c.remove(STEERS_PROMPT_REQUIRED);
+            c.remove(STEERS_PROMPT_REQUIRED_VERIFIED);
         }
     }
     if steers {
@@ -76,16 +97,25 @@ pub(super) fn init_steering_caps(init: &Value, caps: &mut Value) {
             c.insert(STEERS.into(), Value::Bool(true));
             if steers_prompt_required {
                 c.insert(STEERS_PROMPT_REQUIRED.into(), Value::Bool(true));
+                c.insert(STEERS_PROMPT_REQUIRED_VERIFIED.into(), Value::Bool(true));
             }
         }
     }
 }
 
-/// Upgrades cached capabilities handed over from a previous server build that only recorded
-/// `STEERS`: if the handed-over adapter is a managed `claude-agent-acp` at a verified version
-/// (`>= 0.81.2`), adds `STEERS_PROMPT_REQUIRED` so hosted Send now survives the upgrade.
+/// Revalidates and upgrades cached steering capabilities handed over from an older server build:
+/// - Preserves flags already stamped `STEERS_PROMPT_REQUIRED_VERIFIED` by a version-gated build.
+/// - Strips unchecked legacy `STEERS_PROMPT_REQUIRED` flags (e.g. from PR #367 on Claude 0.63.0).
+/// - Grants `STEERS_PROMPT_REQUIRED` only when `STEERS` is true and the managed package stamp
+///   proves `claude-agent-acp >= 0.81.2`.
 pub(super) fn migrate_handed_caps(caps: &mut Value, packages: Option<&str>, harness: Option<Harness>, session_keys: &[&str]) {
-    if caps.get(STEERS).and_then(Value::as_bool) != Some(true) || caps.get(STEERS_PROMPT_REQUIRED).and_then(Value::as_bool) == Some(true) {
+    if caps.get(STEERS_PROMPT_REQUIRED_VERIFIED).and_then(Value::as_bool) == Some(true) {
+        return;
+    }
+    if let Some(c) = caps.as_object_mut() {
+        c.remove(STEERS_PROMPT_REQUIRED);
+    }
+    if caps.get(STEERS).and_then(Value::as_bool) != Some(true) {
         return;
     }
     let is_claude = harness == Some(Harness::Claude) || session_keys.iter().any(|k| k.starts_with("claude:"));
@@ -102,6 +132,7 @@ pub(super) fn migrate_handed_caps(caps: &mut Value, packages: Option<&str>, harn
     if verified_pkg {
         if let Some(c) = caps.as_object_mut() {
             c.insert(STEERS_PROMPT_REQUIRED.into(), Value::Bool(true));
+            c.insert(STEERS_PROMPT_REQUIRED_VERIFIED.into(), Value::Bool(true));
         }
     }
 }
@@ -207,6 +238,9 @@ pub(super) fn notify_superseded(h: &mut Hosted, req_id: Option<u64>, r: Result<V
 pub(super) struct SteerClaim {
     pub(super) msg: HeldPrompt,
     pub(super) written: bool,
+    /// Queue IDs that sat after `msg` when claimed, so Stop and recovery snapshots merge `msg`
+    /// back at its original relative position among `deferred_returned`.
+    pub(super) after_ids: Vec<String>,
     pub(super) deferred_returned: Vec<QueuedMessage>,
 }
 
@@ -241,8 +275,8 @@ fn same_turn(orig: &Option<Claim>, cur: &Option<Claim>) -> bool {
     }
 }
 
-fn turn_stopped_or_failed(orig: &Option<Claim>, h: &Hosted) -> bool {
-    orig.as_ref().is_some_and(|c| c.is_cancelled() || c.stopped()) || h.cancelling > 0 || h.error.is_some() || h.deleting
+fn turn_stopped_or_failed(orig: &Option<Claim>, orig_cancel_gen: u64, h: &Hosted) -> bool {
+    orig.as_ref().is_some_and(|c| c.is_cancelled() || c.stopped()) || h.cancel_gen != orig_cancel_gen || h.cancelling > 0 || h.error.is_some() || h.deleting
 }
 
 fn steer_mode(ag: &Agent, require_prompt_required: bool) -> Option<SteerMode> {
@@ -293,20 +327,26 @@ fn persist_after_delivery(key: &str) -> Option<String> {
     }
 }
 
-/// Clears `h.steering` and flushes any `deferred_returned` prompts into `h.returned` (after
-/// `prepend_user` if the steered prompt itself was not delivered and is user-authored).
-pub(super) fn flush_steering_returned(h: &mut Hosted, prepend_user: Option<&HeldPrompt>) {
-    let deferred = h.steering.take().map(|sc| sc.deferred_returned).unwrap_or_default();
-    if let Some(msg) = prepend_user.filter(|m| queue::is_user(m)) {
-        if !h.returned.iter().any(|r| r.id == msg.id) {
-            h.returned.push(msg.to_wire());
+/// Merges `deferred` (and an optional unsent/uncertain user `msg`, placed ahead of the first
+/// surviving item whose ID is in `after_ids`) into `target`, preserving original queue order
+/// without duplicating IDs already present in `target`.
+pub(super) fn merge_steering_returned(target: &mut Vec<QueuedMessage>, msg: Option<&HeldPrompt>, after_ids: &[String], deferred: &[QueuedMessage]) {
+    let mut batch: Vec<QueuedMessage> = deferred.iter().filter(|d| !target.iter().any(|r| r.id == d.id)).cloned().collect();
+    if let Some(m) = msg.filter(|m| queue::is_user(m)) {
+        if !target.iter().any(|r| r.id == m.id) && !batch.iter().any(|r| r.id == m.id) {
+            let pos = batch.iter().position(|d| after_ids.iter().any(|id| id == &d.id)).unwrap_or(batch.len());
+            batch.insert(pos, m.to_wire());
         }
     }
-    for d in deferred {
-        if !h.returned.iter().any(|r| r.id == d.id) {
-            h.returned.push(d);
-        }
-    }
+    target.append(&mut batch);
+}
+
+/// Clears `h.steering` and flushes any `deferred_returned` prompts into `h.returned`, placing
+/// `returned_user` (if the steered prompt itself was not delivered and is user-authored) at its
+/// original relative position among the deferred entries.
+pub(super) fn flush_steering_returned(h: &mut Hosted, returned_user: Option<&HeldPrompt>) {
+    let (after_ids, deferred) = h.steering.take().map(|sc| (sc.after_ids, sc.deferred_returned)).unwrap_or_default();
+    merge_steering_returned(&mut h.returned, returned_user, &after_ids, &deferred);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -317,6 +357,7 @@ fn send_steer_guarded(
     text: &str,
     orig_turn: &Option<Claim>,
     orig_prompt_id: Option<u64>,
+    orig_cancel_gen: u64,
     steer_id: Option<&str>,
     use_prompt_required: bool,
     timeout: Duration,
@@ -358,6 +399,7 @@ fn send_steer_guarded(
             && !h.deleting
             && !h.adopting
             && h.cancelling == 0
+            && h.cancel_gen == orig_cancel_gen
             && h.permissions.is_empty()
             && same_turn(orig_turn, &h.turn)
             && h.prompt_id == orig_prompt_id
@@ -395,6 +437,7 @@ struct PromptSteerPrep {
     prev_turn: Claim,
     prev_prompt_id: u64,
     prev_since: i64,
+    prev_cancel_gen: u64,
     new_turn: Claim,
     signal_tx: mpsc::Sender<SteerSignal>,
     signal_rx: mpsc::Receiver<SteerSignal>,
@@ -406,13 +449,14 @@ fn prep_prompt_steer(h: &mut Hosted, ag: AgentLease) -> Option<PromptSteerPrep> 
     let prev_prompt_id = h.prompt_id?;
     let prev_turn = h.turn.clone()?;
     let prev_since = h.since;
+    let prev_cancel_gen = h.cancel_gen;
     let new_turn = Claim::already_sent();
     let (signal_tx, signal_rx) = mpsc::channel();
     h.close_after_turn = false;
     h.superseded = Some((prev_prompt_id, signal_tx.clone()));
     h.turn = Some(new_turn.clone());
     h.prompt_id = None;
-    Some(PromptSteerPrep { ag, session_id: h.id.clone(), prev_turn, prev_prompt_id, prev_since, new_turn, signal_tx, signal_rx })
+    Some(PromptSteerPrep { ag, session_id: h.id.clone(), prev_turn, prev_prompt_id, prev_since, prev_cancel_gen, new_turn, signal_tx, signal_rx })
 }
 
 fn finish_prompt_steer(
@@ -452,7 +496,7 @@ fn finish_prompt_steer(
                         h.prompt_id = Some(prep.prev_prompt_id);
                         if let Some((msg, after_ids)) = queued {
                             h.queue_gen = h.queue_gen.wrapping_add(1);
-                            if !turn_stopped_or_failed(&Some(prep.prev_turn.clone()), h) {
+                            if !turn_stopped_or_failed(&Some(prep.prev_turn.clone()), prep.prev_cancel_gen, h) {
                                 flush_steering_returned(h, None);
                                 queue::restore_relative(&mut h.queue, msg, &after_ids);
                             } else {
@@ -516,7 +560,7 @@ fn finish_prompt_steer(
         let ok = !HANDING_OVER.load(Ordering::SeqCst)
             && !prep.new_turn.is_cancelled()
             && st.sessions.get(key).is_some_and(|h| {
-                h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn)) && h.cancelling == 0 && h.permissions.is_empty()
+                h.running && h.turn.as_ref().is_some_and(|t| t.is(&prep.new_turn)) && h.cancelling == 0 && h.cancel_gen == prep.prev_cancel_gen && h.permissions.is_empty()
             });
         if ok {
             if let Some(h) = st.sessions.get_mut(key) {
@@ -595,7 +639,7 @@ fn finish_prompt_steer(
 fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: Duration, images: &Path, files: &Path) -> Result<Option<crate::send::Sent>> {
     check_not_handing_over()?;
     enum Ready {
-        Extension(AgentLease, String, Option<Claim>, Option<u64>, bool),
+        Extension(AgentLease, String, Option<Claim>, Option<u64>, u64, bool),
         Prompt(PromptSteerPrep),
     }
     let ready = {
@@ -614,7 +658,7 @@ fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: D
         match steer_mode(&ag, require_prompt_required) {
             Some(SteerMode::Extension) => {
                 let use_pr = ag.can("steer_prompt_required");
-                Ready::Extension(ag.lease(), h.id.clone(), h.turn.clone(), h.prompt_id, use_pr)
+                Ready::Extension(ag.lease(), h.id.clone(), h.turn.clone(), h.prompt_id, h.cancel_gen, use_pr)
             }
             Some(SteerMode::Prompt) => {
                 let Some(prep) = prep_prompt_steer(h, ag.lease()) else { return Ok(None) };
@@ -624,9 +668,9 @@ fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: D
         }
     };
     match ready {
-        Ready::Extension(ag, id, orig_turn, orig_prompt_id, use_prompt_required) => {
+        Ready::Extension(ag, id, orig_turn, orig_prompt_id, orig_cancel_gen, use_prompt_required) => {
             let account = ag.account.clone();
-            let wire = send_steer_guarded(&ag, key, &id, text, &orig_turn, orig_prompt_id, None, use_prompt_required, timeout, images, files);
+            let wire = send_steer_guarded(&ag, key, &id, text, &orig_turn, orig_prompt_id, orig_cancel_gen, None, use_prompt_required, timeout, images, files);
             if matches!(wire, SteerWire::Outcome(SteerOutcome::StartedNewTurn)) {
                 set(key, mark_autonomous);
             }
@@ -635,13 +679,12 @@ fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: D
             match wire {
                 SteerWire::Outcome(SteerOutcome::Injected) => Ok(Some(crate::send::sent("Sent into the turn it's taking.".into()))),
                 SteerWire::Outcome(SteerOutcome::StartedNewTurn) => Ok(Some(crate::send::sent("Sent: its turn had just ended, so it starts another with it.".into()))),
-                SteerWire::Outcome(SteerOutcome::PromptRequired) | SteerWire::PreWriteAborted => {
-                    if require_prompt_required && state().sessions.get(key).is_some_and(|h| turn_stopped_or_failed(&orig_turn, h)) {
+                SteerWire::Outcome(SteerOutcome::PromptRequired | SteerOutcome::Failed) | SteerWire::PreWriteAborted => {
+                    if require_prompt_required && state().sessions.get(key).is_some_and(|h| turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h)) {
                         bail!("Its turn was stopped, so nothing was sent.");
                     }
                     Ok(None)
                 }
-                SteerWire::Outcome(SteerOutcome::Failed) => Ok(None),
                 SteerWire::Refused(e) => Err(e),
                 SteerWire::Uncertain(e) => Ok(Some(crate::send::Sent {
                     uncertain: true,
@@ -679,16 +722,25 @@ pub fn steer_queued(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>
 fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>, timeout: Duration, images: &Path, files: &Path) -> Result<Steered> {
     check_not_handing_over()?;
     enum Ready {
-        Extension { ag: AgentLease, session_id: String, msg: HeldPrompt, after_ids: Vec<String>, orig_turn: Option<Claim>, orig_prompt_id: Option<u64> },
+        Extension { ag: AgentLease, session_id: String, msg: HeldPrompt, after_ids: Vec<String>, orig_turn: Option<Claim>, orig_prompt_id: Option<u64>, orig_cancel_gen: u64 },
         Prompt { prep: PromptSteerPrep, msg: HeldPrompt, after_ids: Vec<String> },
         PriorityNext,
     }
     let ready = {
         let sync = lock_turn_sync();
         enum Claimed {
-            Extension { ag: Arc<Agent>, session_id: String, msg: HeldPrompt, after_ids: Vec<String>, orig_turn: Option<Claim>, orig_prompt_id: Option<u64>, write: Option<super::remember::QueueWrite> },
+            Extension {
+                ag: Arc<Agent>,
+                session_id: String,
+                msg: HeldPrompt,
+                after_ids: Vec<String>,
+                orig_turn: Option<Claim>,
+                orig_prompt_id: Option<u64>,
+                orig_cancel_gen: u64,
+                write: Option<super::remember::QueueWrite>,
+            },
             Prompt { prep: PromptSteerPrep, msg: HeldPrompt, after_ids: Vec<String> },
-            PriorityNext,
+            PriorityNext { msg_id: String, after_ids: Vec<String>, write: Option<super::remember::QueueWrite> },
         }
         let claimed = {
             let mut st = state();
@@ -731,18 +783,21 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     // Mark `written = true` and persist `hosted.json` BEFORE writing `_session/steering`
                     // so a crash after injection cannot replay the prompt from runnable `queue` while
                     // keeping user text recoverable in `returned`.
-                    h.steering = Some(SteerClaim { msg: msg.clone(), written: true, deferred_returned: Vec::new() });
+                    h.steering = Some(SteerClaim { msg: msg.clone(), written: true, after_ids: after_ids.clone(), deferred_returned: Vec::new() });
                     let write = queue_write_for(key, h, None, None);
-                    Claimed::Extension { ag, session_id: h.id.clone(), msg, after_ids, orig_turn: h.turn.clone(), orig_prompt_id: h.prompt_id, write }
+                    Claimed::Extension { ag, session_id: h.id.clone(), msg, after_ids, orig_turn: h.turn.clone(), orig_prompt_id: h.prompt_id, orig_cancel_gen: h.cancel_gen, write }
                 }
                 SteerMode::Prompt => {
                     if h.prompt_id.is_none() {
                         if h.turn.as_ref().is_some_and(Claim::is_sent) {
+                            let after_ids: Vec<String> = h.queue[pos + 1..].iter().map(|m| m.id.clone()).collect();
                             let msg = h.queue.remove(pos);
+                            let msg_id = msg.id.clone();
                             h.queue_gen = h.queue_gen.wrapping_add(1);
                             h.close_after_turn = false;
                             h.priority_next.push(msg);
-                            Claimed::PriorityNext
+                            let write = queue_write_for(key, h, None, None);
+                            Claimed::PriorityNext { msg_id, after_ids, write }
                         } else {
                             bail!("Its turn is still starting: try again in a moment.");
                         }
@@ -751,29 +806,45 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                         let after_ids: Vec<String> = h.queue[pos + 1..].iter().map(|m| m.id.clone()).collect();
                         let msg = h.queue.remove(pos);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
-                        h.steering = Some(SteerClaim { msg: msg.clone(), written: false, deferred_returned: Vec::new() });
+                        h.steering = Some(SteerClaim { msg: msg.clone(), written: false, after_ids: after_ids.clone(), deferred_returned: Vec::new() });
                         Claimed::Prompt { prep, msg, after_ids }
                     }
                 }
             }
         };
         match claimed {
-            Claimed::PriorityNext => {
-                note_queue_locked(&sync, key);
-                Ready::PriorityNext
-            }
-            Claimed::Prompt { prep, msg, after_ids } => Ready::Prompt { prep, msg, after_ids },
-            Claimed::Extension { ag, session_id, msg, after_ids, orig_turn, orig_prompt_id, write } => {
+            Claimed::PriorityNext { msg_id, after_ids, write } => {
                 if let Some(w) = write.as_ref() {
                     if let Err(e) = write_queue(&sync, key, w) {
                         {
                             let mut st = state();
                             if let Some(h) = st.sessions.get_mut(key) {
-                                flush_steering_returned(h, None);
-                                if h.running && !turn_stopped_or_failed(&orig_turn, h) {
+                                if let Some(p) = h.priority_next.iter().position(|m| m.id == msg_id) {
+                                    let msg = h.priority_next.remove(p);
                                     queue::restore_relative(&mut h.queue, msg, &after_ids);
-                                } else if queue::is_user(&msg) {
-                                    h.returned.push(msg.into_wire());
+                                    h.queue_gen = h.queue_gen.wrapping_add(1);
+                                }
+                            }
+                        }
+                        drop(sync);
+                        notify(Change::Board);
+                        bail!("Couldn't save queue state before sending: {e:#}");
+                    }
+                }
+                Ready::PriorityNext
+            }
+            Claimed::Prompt { prep, msg, after_ids } => Ready::Prompt { prep, msg, after_ids },
+            Claimed::Extension { ag, session_id, msg, after_ids, orig_turn, orig_prompt_id, orig_cancel_gen, write } => {
+                if let Some(w) = write.as_ref() {
+                    if let Err(e) = write_queue(&sync, key, w) {
+                        {
+                            let mut st = state();
+                            if let Some(h) = st.sessions.get_mut(key) {
+                                if h.running && !turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
+                                    flush_steering_returned(h, None);
+                                    queue::restore_relative(&mut h.queue, msg, &after_ids);
+                                } else {
+                                    flush_steering_returned(h, Some(&msg));
                                 }
                                 h.queue_gen = h.queue_gen.wrapping_add(1);
                             }
@@ -784,11 +855,11 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                         bail!("Couldn't save queue state before sending: {e:#}");
                     }
                 }
-                Ready::Extension { ag: ag.lease(), session_id, msg, after_ids, orig_turn, orig_prompt_id }
+                Ready::Extension { ag: ag.lease(), session_id, msg, after_ids, orig_turn, orig_prompt_id, orig_cancel_gen }
             }
         }
     };
-    let (ag, session_id, msg, after_ids, orig_turn, orig_prompt_id) = match ready {
+    let (ag, session_id, msg, after_ids, orig_turn, orig_prompt_id, orig_cancel_gen) = match ready {
         Ready::PriorityNext => {
             notify(Change::Board);
             return Ok(Steered { message: "Sent: its turn had just ended, so it goes next.".into(), interrupted: false });
@@ -797,7 +868,9 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
             let text = msg.text.clone();
             return finish_prompt_steer(key, &text, prep, Some((msg, after_ids)), timeout, images, files);
         }
-        Ready::Extension { ag, session_id, msg, after_ids, orig_turn, orig_prompt_id } => (ag, session_id, msg, after_ids, orig_turn, orig_prompt_id),
+        Ready::Extension { ag, session_id, msg, after_ids, orig_turn, orig_prompt_id, orig_cancel_gen } => {
+            (ag, session_id, msg, after_ids, orig_turn, orig_prompt_id, orig_cancel_gen)
+        }
     };
 
     let restore_non_delivered = |msg: HeldPrompt, after_ids: &[String], orig_turn: &Option<Claim>| {
@@ -806,7 +879,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
             let mut st = state();
             if let Some(h) = st.sessions.get_mut(key) {
                 h.queue_gen = h.queue_gen.wrapping_add(1);
-                if h.running && !turn_stopped_or_failed(orig_turn, h) {
+                if h.running && !turn_stopped_or_failed(orig_turn, orig_cancel_gen, h) {
                     flush_steering_returned(h, None);
                     queue::restore_relative(&mut h.queue, msg, after_ids);
                 } else {
@@ -820,7 +893,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
     };
 
     let account = ag.account.clone();
-    let wire = send_steer_guarded(&ag, key, &session_id, &msg.text, &orig_turn, orig_prompt_id, Some(&msg.id), true, timeout, images, files);
+    let wire = send_steer_guarded(&ag, key, &session_id, &msg.text, &orig_turn, orig_prompt_id, orig_cancel_gen, Some(&msg.id), true, timeout, images, files);
     if matches!(wire, SteerWire::Outcome(SteerOutcome::StartedNewTurn)) {
         set(key, mark_autonomous);
     }
@@ -859,7 +932,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
             enum Next {
                 Stopped(bool),
                 SendNow,
-                PriorityNext,
+                PriorityNext(Option<super::remember::QueueWrite>),
                 Restored(&'static str),
             }
             let next = {
@@ -869,7 +942,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     let Some(h) = st.sessions.get_mut(key) else {
                         bail!("Codealong doesn't run that session.");
                     };
-                    if turn_stopped_or_failed(&orig_turn, h) {
+                    if turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
                         let returned = queue::is_user(&msg);
                         flush_steering_returned(h, Some(&msg));
                         Next::Stopped(returned)
@@ -886,7 +959,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                         flush_steering_returned(h, None);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
                         h.priority_next.push(msg.clone());
-                        Next::PriorityNext
+                        Next::PriorityNext(queue_write_for(key, h, None, None))
                     } else {
                         flush_steering_returned(h, None);
                         h.queue_gen = h.queue_gen.wrapping_add(1);
@@ -901,8 +974,22 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                         Next::Restored(why)
                     }
                 };
-                note_queue_locked(&sync, key);
-                next
+                match next {
+                    Next::PriorityNext(write) => {
+                        if let Some(w) = write.as_ref() {
+                            if let Err(e) = write_queue(&sync, key, w) {
+                                drop(sync);
+                                notify(Change::Board);
+                                bail!("Couldn't save queue state for next turn: {e:#}");
+                            }
+                        }
+                        Next::PriorityNext(None)
+                    }
+                    other => {
+                        note_queue_locked(&sync, key);
+                        other
+                    }
+                }
             };
             match next {
                 Next::Stopped(returned) => {
@@ -912,7 +999,7 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     }
                     bail!("Its turn was stopped; it wasn't sent.");
                 }
-                Next::PriorityNext => {
+                Next::PriorityNext(_) => {
                     notify(Change::Board);
                     Ok(Steered { message: "Sent: its turn had just ended, so it goes next.".into(), interrupted: false })
                 }
@@ -920,13 +1007,13 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     notify(Change::Board);
                     bail!("{why}");
                 }
-                Next::SendNow => match send_held(a, key, msg.clone(), fallback) {
+                Next::SendNow => match send_held(a, key, msg.clone(), orig_cancel_gen, fallback) {
                     Ok(_) => Ok(Steered { message: "Sent: its turn had just ended, so it starts another with it.".into(), interrupted: false }),
                     Err(e) => {
                         // `send_held` transfers `h.steering` -> `h.starting_prompt` before loading,
                         // so `abandon` already recovered it if `load` failed; if `send_held` failed
-                        // before starting a turn (e.g. disabled account), `h.steering` is still
-                        // present and we recover it here.
+                        // before starting a turn (e.g. disabled account or intervening Stop),
+                        // `h.steering` is still present and we recover it here.
                         let still_held = state().sessions.get(key).is_some_and(|h| h.steering.is_some());
                         if still_held {
                             restore_non_delivered(msg, &after_ids, &orig_turn);
@@ -1024,11 +1111,32 @@ mod tests {
         let codex_caps = init_caps(&codex_init);
         let explicit_caps = init_caps(&explicit_init);
         assert_eq!(claude_caps.get(STEERS_PROMPT_REQUIRED), Some(&Value::Bool(true)));
+        assert_eq!(claude_caps.get(STEERS_PROMPT_REQUIRED_VERIFIED), Some(&Value::Bool(true)));
         assert_eq!(old_claude_caps.get(STEERS), Some(&Value::Bool(true)));
         assert_eq!(old_claude_caps.get(STEERS_PROMPT_REQUIRED), None, "v0.63.0 ignores idleBehavior and must not pass");
         assert_eq!(codex_caps.get(STEERS), Some(&Value::Bool(true)));
         assert_eq!(codex_caps.get(STEERS_PROMPT_REQUIRED), None);
         assert_eq!(explicit_caps.get(STEERS_PROMPT_REQUIRED), Some(&Value::Bool(true)));
+        assert_eq!(explicit_caps.get(STEERS_PROMPT_REQUIRED_VERIFIED), Some(&Value::Bool(true)));
+
+        // SemVer precedence & malformed-version rejection: `0.81.2-rc.1` and `0.81.2.1` must fail,
+        // while `0.81.2`, `0.81.2+build`, and `0.81.3-rc.1` pass.
+        for (ver, expected) in [
+            ("0.81.2", true),
+            ("v0.81.2+build.7", true),
+            ("0.81.3-rc.1", true),
+            ("0.81.2-rc.1", false),
+            ("0.81.2-rc.1+build.1", false),
+            ("0.81.2.1", false),
+            ("0.81.2+", false),
+            ("0.81.2-", false),
+        ] {
+            let caps = init_caps(&json!({
+                "agentInfo": { "name": CLAUDE_AGENT_ACP_NAME, "version": ver },
+                "_meta": { "steering": { "supported": true } }
+            }));
+            assert_eq!(caps.get(STEERS_PROMPT_REQUIRED) == Some(&Value::Bool(true)), expected, "version {ver}");
+        }
 
         // Codex with a second prompt waiting must not be steerable via hosted Send now, while aside `steer` still works.
         let acct = "test-codex-gate";
@@ -1595,7 +1703,7 @@ mod tests {
             let _ = begin(h);
         }
         let ag = state().agents[acct].clone();
-        let wire = send_steer_guarded(&ag, &key, "s1", "stale steer", &Some(orig_turn), None, None, true, Duration::from_secs(2), &dir, &dir);
+        let wire = send_steer_guarded(&ag, &key, "s1", "stale steer", &Some(orig_turn), None, 0, None, true, Duration::from_secs(2), &dir, &dir);
         assert!(matches!(wire, SteerWire::PreWriteAborted));
         assert!(heard(&dir).is_empty(), "must not write _session/steering into a newer turn");
         cleanup(acct, &key, &dir);
@@ -1611,7 +1719,7 @@ mod tests {
             let h = st.sessions.get_mut(&key).unwrap();
             h.remembered = true;
             h.remembered_file = Some(dir.join("hosted.json"));
-            h.steering = Some(SteerClaim { msg: held.clone(), written: false, deferred_returned: Vec::new() });
+            h.steering = Some(SteerClaim { msg: held.clone(), written: false, after_ids: Vec::new(), deferred_returned: Vec::new() });
         }
         let w = queue_write_for(&key, &state().sessions[&key], None, None).unwrap();
         assert_eq!(w.queue, vec![held.clone()], "unwritten steering must stay persisted in hosted.json");
@@ -2066,7 +2174,7 @@ done
             let _ = queue::enqueue(h, "FAIL_STEER bad".into(), Some(QueueAuthor::User));
             let prep = prep_prompt_steer(h, ag.lease()).unwrap();
             let msg = h.queue.remove(0);
-            h.steering = Some(SteerClaim { msg: msg.clone(), written: false, deferred_returned: Vec::new() });
+            h.steering = Some(SteerClaim { msg: msg.clone(), written: false, after_ids: Vec::new(), deferred_returned: Vec::new() });
             let (_, tx) = h.superseded.take().unwrap();
             let _ = tx.send(SteerSignal::PreviousSettled(Ok(json!({ "stopReason": "end_turn" }))));
             prep.new_turn.mark_cancelled();
@@ -2085,6 +2193,247 @@ done
             assert_eq!(h.returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["FAIL_STEER bad"]);
         }
         std::fs::write(&gate, "go").unwrap();
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn send_held_when_another_turn_starts_preserves_id_and_writes_single_copy() {
+        let acct = "test-send-held-raced-running";
+        let (dir, key) = setup(acct, Harness::Claude, "while IFS= read -r _; do :; done", claude_steer_caps());
+        let hosted_path = dir.join("hosted.json");
+        let a = account(acct, "claude");
+        let orig = queue::make_as("Held prompt".into(), Some(QueueAuthor::User));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.remembered = true;
+            h.remembered_file = Some(hosted_path.clone());
+            h.since = 1000;
+            // Another turn is already running while `h.steering` holds the unwritten prompt.
+            h.running = true;
+            h.steering = Some(SteerClaim { msg: orig.clone(), written: false, after_ids: Vec::new(), deferred_returned: Vec::new() });
+        }
+        let sent = send_held(&a, &key, orig.clone(), 0, None).unwrap();
+        assert_eq!(sent.queued.as_deref(), Some(orig.id.as_str()), "must preserve original HeldPrompt ID");
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.steering.is_none());
+            assert_eq!(h.queue, vec![orig.clone()]);
+        }
+        // Disk write must contain the prompt exactly once under its original ID, and cold recovery
+        // from that file must yield a single runnable copy.
+        let saved: Vec<Remembered> = load_remembered_in(&hosted_path, 2000);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].queue, vec![orig.clone()], "must not duplicate prompt on disk");
+        let recovered = saved[0].clone().into_hosted(2000);
+        assert_eq!(recovered.queue, vec![orig]);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn stop_after_turn_already_idle_blocks_delayed_direct_and_queued_steer_fallbacks() {
+        for (tag, outcome) in [("pr", "promptRequired"), ("failed", "failed")] {
+            let acct = format!("test-stop-idle-direct-{tag}");
+            let dir = store::test_dir(&acct);
+            let saw = dir.join("saw");
+            let gate = dir.join("gate");
+            let script = format!(
+                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"{outcome}\"}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                saw.display(),
+                gate.display(),
+            );
+            let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+            let key = key_of(Harness::Claude, &acct, "s1");
+            let ag = stand_in(&acct, &script, &dir);
+            *ag.caps.lock().unwrap() = claude_steer_caps();
+            let orig_turn = Claim::already_sent();
+            state().sessions.insert(
+                key.clone(),
+                Hosted { account: acct.clone(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, running: true, turn: Some(orig_turn), ..Default::default() },
+            );
+            let a = account(&acct, "claude");
+            let cfg = crate::config::Config { accounts: vec![a], ..Default::default() };
+            let mut s = crate::fixtures::session(&key);
+            s.harness = Harness::Claude;
+            s.account = acct.clone();
+            s.hosted = true;
+            s.live = true;
+            s.status = crate::model::Status::Working;
+            let board = crate::model::Board { lanes: vec![crate::fixtures::lane("/work/r", vec![s])], ..Default::default() };
+            let key_bg = key.clone();
+            let t = std::thread::spawn(move || crate::send::send(&board, &cfg, &key_bg, "Do not restart after stop", crate::send::Sender::You, true));
+            wait_until("adapter saw direct steer", 5, || saw.exists());
+            // Original turn finishes cleanly BEFORE Stop arrives on the loaded idle session.
+            {
+                let mut st = state();
+                let h = st.sessions.get_mut(&key).unwrap();
+                h.running = false;
+                h.turn = None;
+            }
+            cancel(&key).unwrap();
+            assert_eq!(state().sessions[&key].cancelling, 0, "cancel completed on idle session");
+            std::fs::write(&gate, "go").unwrap();
+            let err = t.join().unwrap().unwrap_err().to_string();
+            assert!(err.contains("stopped"), "{tag}: {err}");
+            assert!(!heard(&dir).iter().any(|l| l.contains("\"session/prompt\"")), "{tag}: must not restart stopped session: {:?}", heard(&dir));
+            cleanup(&acct, &key, &dir);
+        }
+
+        // Same race for queued steering (`steer_queued`): turn finishes cleanly, Stop completes
+        // while idle (`h.cancelling == 0`), then delayed `promptRequired` arrives.
+        let acct = "test-stop-idle-queued";
+        let dir = store::test_dir(acct);
+        let saw = dir.join("saw");
+        let gate = dir.join("gate");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"promptRequired\"}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            saw.display(),
+            gate.display(),
+        );
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let key = key_of(Harness::Claude, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = claude_steer_caps();
+        let orig_turn = Claim::already_sent();
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, running: true, turn: Some(orig_turn), ..Default::default() },
+        );
+        let qa = queue::enqueue(state().sessions.get_mut(&key).unwrap(), "Queued prompt".into(), Some(QueueAuthor::User));
+        let a = account(acct, "claude");
+        let key_bg = key.clone();
+        let id_bg = qa.id.clone();
+        let t = std::thread::spawn(move || steer_queued(&a, &key_bg, &id_bg, None));
+        wait_until("adapter saw queued steer", 5, || saw.exists());
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.running = false;
+            h.turn = None;
+        }
+        cancel(&key).unwrap();
+        assert_eq!(state().sessions[&key].cancelling, 0);
+        std::fs::write(&gate, "go").unwrap();
+        let err = t.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("stopped"), "{err}");
+        assert!(!heard(&dir).iter().any(|l| l.contains("\"session/prompt\"")), "must not restart stopped session: {:?}", heard(&dir));
+        assert_eq!(state().sessions[&key].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Queued prompt"]);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn steer_queued_prompt_required_priority_next_surfaces_write_failure() {
+        let acct = "test-steer-prio-write-fail";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let saw = dir.join("saw");
+        let gate = dir.join("gate");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"promptRequired\"}}}}";; esac; done"#,
+            saw.display(),
+            gate.display(),
+        );
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let key = key_of(Harness::Claude, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = claude_steer_caps();
+        let orig_turn = Claim::already_sent();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(orig_turn),
+                since: 1000,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let review = queue::enqueue(
+            state().sessions.get_mut(&key).unwrap(),
+            crate::send::by_codealong("Automated PR review"),
+            Some(QueueAuthor::Codealong),
+        );
+        let a = account(acct, "claude");
+        let key_bg = key.clone();
+        let id_bg = review.id.clone();
+        let t = std::thread::spawn(move || steer_queued(&a, &key_bg, &id_bg, None));
+        wait_until("pre-write persisted and adapter saw steer", 5, || saw.exists());
+        // Sabotage `hosted.json` ONLY after the pre-write succeeded by replacing it with a directory.
+        let _ = std::fs::remove_file(&hosted_path);
+        std::fs::create_dir_all(&hosted_path).unwrap();
+        std::fs::write(&gate, "go").unwrap();
+        let err = t.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("Couldn't save queue state"), "must surface persistence failure after promptRequired: {err}");
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn stop_while_steering_middle_prompt_preserves_exact_order_in_snapshot_and_returned() {
+        let acct = "test-stop-steer-middle-order";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let saw = dir.join("saw");
+        let gate = dir.join("gate");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"_session/steering"'*) touch '{}'; while [ ! -f '{}' ]; do sleep 0.02; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"outcome\":\"promptRequired\"}}}}";; esac; done"#,
+            saw.display(),
+            gate.display(),
+        );
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let key = key_of(Harness::Claude, acct, "s1");
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = claude_steer_caps();
+        let orig_turn = Claim::already_sent();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                running: true,
+                turn: Some(orig_turn),
+                since: 1000,
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let (_qa, qb, _qc) = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            let qa = queue::enqueue(h, "First A".into(), Some(QueueAuthor::User));
+            let qb = queue::enqueue(h, "Middle B".into(), Some(QueueAuthor::User));
+            let qc = queue::enqueue(h, "Last C".into(), Some(QueueAuthor::User));
+            (qa, qb, qc)
+        };
+        let a = account(acct, "claude");
+        let key_bg = key.clone();
+        let id_bg = qb.id.clone();
+        let t = std::thread::spawn(move || steer_queued(&a, &key_bg, &id_bg, None));
+        wait_until("adapter saw middle steer", 5, || saw.exists());
+        cancel(&key).unwrap();
+        // While B is still in flight, A and C wait in `deferred_returned`, and the on-disk
+        // recovery snapshot must already merge them in exact `[A, B, C]` order.
+        {
+            let st = state();
+            assert!(st.sessions[&key].returned.is_empty(), "later prompts wait until B resolves");
+        }
+        let saved: Vec<Remembered> = load_remembered_in(&hosted_path, 2000);
+        let snap_texts: Vec<&str> = saved[0].returned.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(snap_texts, vec!["First A", "Middle B", "Last C"], "recovery snapshot must keep [A, B, C]");
+
+        std::fs::write(&gate, "go").unwrap();
+        let err = t.join().unwrap().unwrap_err().to_string();
+        assert!(err.contains("stopped"), "{err}");
+        let returned_texts: Vec<String> = state().sessions[&key].returned.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(returned_texts, vec!["First A", "Middle B", "Last C"], "Stop + promptRequired must restore [A, B, C]");
         cleanup(acct, &key, &dir);
     }
 }

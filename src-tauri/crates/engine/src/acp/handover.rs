@@ -59,8 +59,15 @@ struct HandedSession {
     queue: Vec<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     queued_items: Vec<HeldPrompt>,
+    /// Legacy field read on upgrade from PR #367/#382 builds; always serialized empty so rolling
+    /// back to PR #367 (which reads both `queued_items` and `priority_next` without deduping)
+    /// never dispatches a priority prompt twice.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     priority_next: Vec<HeldPrompt>,
+    /// IDs within `queued_items` that belong in `Hosted::priority_next`, ignored by older builds
+    /// so every previous reader executes each queued prompt exactly once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    priority_next_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     starting_prompt: Option<HeldPrompt>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -292,7 +299,8 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     permissions: h.permissions.clone(),
                     queue: compat_queue.clone(),
                     queued_items: compat_queue,
-                    priority_next: h.priority_next.clone(),
+                    priority_next: Vec::new(),
+                    priority_next_ids: h.priority_next.iter().map(|m| m.id.clone()).collect(),
                     starting_prompt: h.starting_prompt.as_ref().map(|sp| sp.msg.clone()),
                     returned: {
                         let mut r = h.returned.clone();
@@ -625,16 +633,14 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             st.agents.insert(h.account.clone(), ag.clone());
             for s in h.sessions {
                 let mut handed_queue = if !s.queued_items.is_empty() { s.queued_items } else { s.queue };
-                if !s.priority_next.is_empty() {
-                    handed_queue.retain(|m| !s.priority_next.iter().any(|p| p.id == m.id));
-                }
+                let priority_next = queue::split_priority_next(s.priority_next, &s.priority_next_ids, &mut handed_queue);
                 queue::normalize(&mut handed_queue);
                 if s.running {
                     let waiting = !s.permissions.is_empty();
                     let suppressed = waiting || s.cancelled;
                     if let Some((req_id, rx)) = s.prompt_id.and_then(|id| waiters.remove(&id).map(|rx| (id, rx))) {
                         let turn = if s.cancelled { Claim::already_cancelled() } else { Claim::already_sent() };
-                        let persist_queue = !handed_queue.is_empty() || !s.priority_next.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some();
+                        let persist_queue = !handed_queue.is_empty() || !priority_next.is_empty() || !s.returned.is_empty() || s.starting_prompt.is_some();
                         st.sessions.insert(
                             s.key.clone(),
                             Hosted {
@@ -652,7 +658,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 note_seq: s.note_seq.max(s.since),
                                 permissions: s.permissions,
                                 queue: handed_queue,
-                                priority_next: s.priority_next,
+                                priority_next,
                                 starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() }),
                                 returned: s.returned,
                                 pending_model: s.pending_model,
@@ -683,11 +689,11 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         if suppressed {
                             to_pause_turn.push((s.key.clone(), s.since, now));
                         }
-                        let mut all_queued = Vec::with_capacity(handed_queue.len() + s.priority_next.len() + usize::from(s.starting_prompt.is_some()));
+                        let mut all_queued = Vec::with_capacity(handed_queue.len() + priority_next.len() + usize::from(s.starting_prompt.is_some()));
                         if let Some(starting) = s.starting_prompt {
                             all_queued.push(starting);
                         }
-                        all_queued.extend(s.priority_next);
+                        all_queued.extend(priority_next);
                         all_queued.extend(handed_queue);
                         let (queue, returned) = if suppressed {
                             let mut returned = s.returned;
@@ -735,8 +741,8 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         );
                     }
                 } else {
-                    let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !s.priority_next.is_empty() || !handed_queue.is_empty();
-                    let persist_queue = !s.priority_next.is_empty() || !handed_queue.is_empty() || !s.returned.is_empty();
+                    let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !priority_next.is_empty() || !handed_queue.is_empty();
+                    let persist_queue = !priority_next.is_empty() || !handed_queue.is_empty() || !s.returned.is_empty();
                     let key = s.key.clone();
                     st.sessions.insert(
                         s.key,
@@ -756,7 +762,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             note_seq: s.note_seq.max(s.since),
                             permissions: s.permissions,
                             queue: handed_queue,
-                            priority_next: s.priority_next,
+                            priority_next,
                             returned: s.returned,
                             pending_model: s.pending_model,
                             pending_effort: s.pending_effort,
@@ -1771,6 +1777,7 @@ done
             queue: vec![q.clone()],
             queued_items: vec![q.clone()],
             priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
             starting_prompt: None,
             returned: Vec::new(),
             pending_model: None,
@@ -1925,7 +1932,7 @@ done
                 loaded: true,
                 held: true,
                 running: false,
-                steering: Some(super::super::steer::SteerClaim { msg: held.clone(), written: false, deferred_returned: Vec::new() }),
+                steering: Some(super::super::steer::SteerClaim { msg: held.clone(), written: false, after_ids: Vec::new(), deferred_returned: Vec::new() }),
                 ..Default::default()
             },
         );
@@ -1948,26 +1955,46 @@ done
         assert_eq!(handed.len(), 1);
         handed[0].packages = Some(super::super::package_stamp());
         handed[0].who = Some((crate::model::Harness::Claude, dir.clone()));
-        assert_eq!(handed[0].sessions[0].priority_next, vec![prio.clone()]);
+        assert!(handed[0].sessions[0].priority_next.is_empty(), "priority_next must stay empty on wire so PR #367 rollback doesn't double-dispatch");
+        assert_eq!(handed[0].sessions[0].priority_next_ids, vec![prio.id.clone()]);
         let (stdin_fd, stdout_fd) = (handed[0].stdin_fd, handed[0].stdout_fd);
         let bytes = serde_json::to_vec(&handed).unwrap();
 
-        // Rollback check: a previous build ignoring `priority_next` still reads it from both
-        // `queue` and `queued_items` ahead of the remaining queued items.
+        // Rollback check 1 (older pre-#367 reader): ignores `priority_next` and `priority_next_ids`,
+        // reads `queue` or `queued_items` and dispatches each prompt once.
         #[derive(Deserialize)]
-        struct PrevHanded {
-            sessions: Vec<PrevSession>,
+        struct OlderHanded {
+            sessions: Vec<OlderSession>,
         }
         #[derive(Deserialize)]
-        struct PrevSession {
+        struct OlderSession {
             queue: Vec<String>,
             queued_items: Vec<HeldPrompt>,
         }
-        let prev: Vec<PrevHanded> = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(prev[0].sessions[0].queue.len(), 2);
-        assert!(prev[0].sessions[0].queue[0].contains("Run me next alone"));
-        assert_eq!(prev[0].sessions[0].queue[1], "User queued");
-        assert_eq!(prev[0].sessions[0].queued_items[0].id, prio.id);
+        let older: Vec<OlderHanded> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(older[0].sessions[0].queue.len(), 2);
+        assert!(older[0].sessions[0].queue[0].contains("Run me next alone"));
+        assert_eq!(older[0].sessions[0].queue[1], "User queued");
+        assert_eq!(older[0].sessions[0].queued_items.len(), 2);
+        assert_eq!(older[0].sessions[0].queued_items[0].id, prio.id);
+
+        // Rollback check 2 (immediate parent PR #367 reader): reads BOTH `queued_items` and
+        // `priority_next` without deduplicating; total queued+priority dispatch count must still be 2.
+        #[derive(Deserialize)]
+        struct ParentHanded {
+            sessions: Vec<ParentSession>,
+        }
+        #[derive(Deserialize)]
+        struct ParentSession {
+            #[serde(default)]
+            queued_items: Vec<HeldPrompt>,
+            #[serde(default)]
+            priority_next: Vec<HeldPrompt>,
+        }
+        let parent: Vec<ParentHanded> = serde_json::from_slice(&bytes).unwrap();
+        let total_parent = parent[0].sessions[0].priority_next.len() + parent[0].sessions[0].queued_items.len();
+        assert_eq!(total_parent, 2, "parent reader must dispatch each prompt exactly once");
+        assert!(parent[0].sessions[0].priority_next.is_empty());
 
         let mut restored: Vec<Handed> = serde_json::from_slice(&bytes).unwrap();
         restored[0].stdin_fd = stdin_fd;
@@ -1992,6 +2019,57 @@ done
         assert_eq!(prompts.len(), 2, "{prompts:?}");
         assert!(prompts[0].contains("Run me next alone"), "priority_next must run first: {prompts:?}");
         assert_eq!(prompts[1], "User queued", "normal queue must run second: {prompts:?}");
+
+        state().sessions.remove(&key);
+        if let Some(ag) = state().agents.remove(account) {
+            let _ = ag.client.notify("test/exit", serde_json::json!({}));
+            drop(ag);
+        }
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn take_over_strips_unchecked_legacy_steer_prompt_required_for_old_claude() {
+        let dir = crate::store::test_dir("acp-handover-old-claude");
+        let script = r#"while IFS= read -r line; do case "$line" in *'"method":"test/exit"'*) exit 0;; esac; done"#;
+        let account = "test-acp-handover-old-claude";
+        let key = format!("claude:{account}:s-old");
+        let ag = fake_adapter(account, script);
+        // Simulate PR #367 caching unchecked `STEERS_PROMPT_REQUIRED: true` for a Claude 0.63.0 adapter.
+        *ag.caps.lock().unwrap() = json!({
+            "sessionCapabilities": { "resume": {} },
+            super::super::STEERS: true,
+            super::super::STEERS_PROMPT_REQUIRED: true
+        });
+        let pid = ag.client.pid();
+        state().sessions.insert(
+            key.clone(),
+            Hosted { account: account.into(), id: "s-old".into(), cwd: "/w".into(), loaded: true, held: true, autonomous_busy: true, ..Default::default() },
+        );
+        let mut handed = hand_over_matching(|a| a == account);
+        assert_eq!(handed.len(), 1);
+        handed[0].packages = Some("@agentclientprotocol/claude-agent-acp@0.63.0".into());
+        handed[0].who = Some((crate::model::Harness::Claude, dir.clone()));
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(handed), 1);
+        assert!(!state().agents[account].can("steer_prompt_required"), "unchecked legacy flag for 0.63.0 must be stripped");
+
+        // Unchecked legacy flag on a custom `acp` command (`packages: None`) is also stripped.
+        let mut custom_legacy = json!({ super::super::STEERS: true, super::super::STEERS_PROMPT_REQUIRED: true });
+        super::super::steer::migrate_handed_caps(&mut custom_legacy, None, Some(crate::model::Harness::Claude), &[key.as_str()]);
+        assert_eq!(custom_legacy.get(super::super::STEERS_PROMPT_REQUIRED), None);
+
+        // Explicit capability validated by `init_caps` (stamped verified) must survive handover even without a package stamp.
+        let mut explicit_caps = super::super::init_caps(&json!({
+            "agentInfo": { "name": "custom-acp", "version": "1.0.0" },
+            "_meta": { "steering": { "supported": true, "promptRequired": true } }
+        }));
+        super::super::steer::migrate_handed_caps(&mut explicit_caps, None, Some(crate::model::Harness::Claude), &[key.as_str()]);
+        assert_eq!(explicit_caps.get(super::super::STEERS_PROMPT_REQUIRED), Some(&json!(true)));
 
         state().sessions.remove(&key);
         if let Some(ag) = state().agents.remove(account) {

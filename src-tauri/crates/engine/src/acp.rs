@@ -187,6 +187,9 @@ struct Hosted {
     adopting: bool,
     /// In-flight `cancel()` writing permission cancellations and `session/cancel` (`handover.rs`).
     cancelling: usize,
+    /// Monotonic counter bumped by every `cancel_begin` so delayed steering fallbacks never
+    /// restart a session that was stopped even after its original turn had already finished.
+    cancel_gen: u64,
     running: bool,
     /// Whether an out-of-turn / autonomous harness turn is active (observed from non-replay
     /// updates, an answered out-of-turn permission/form, a steered new turn, or harness status in
@@ -1218,10 +1221,9 @@ pub fn send_as(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, a
 /// Transfers an already-held prompt (`Hosted::steering`) into a new turn when `promptRequired`
 /// arrives for a now-idle session, keeping it in `Hosted::starting_prompt` so Stop or write
 /// failure before `session/prompt` hits the pipe recovers it automatically.
-fn send_held(a: &AccountCfg, key: &str, msg: HeldPrompt, fallback: Option<&Path>) -> Result<crate::send::Sent> {
-    let text = msg.text.clone();
-    let author = msg.author;
-    send_inner(a, key, &text, fallback, author, Some(msg))
+fn send_held(a: &AccountCfg, key: &str, msg: HeldPrompt, expected_cancel_gen: u64, fallback: Option<&Path>) -> Result<crate::send::Sent> {
+    let (text, author) = (msg.text.clone(), msg.author);
+    send_inner(a, key, &text, fallback, author, Some((msg, expected_cancel_gen)))
 }
 
 /// Checks `handing_over` and live state under `state()` before starting an idle turn or
@@ -1231,7 +1233,7 @@ fn send_begin_under_lock(
     a: &AccountCfg,
     key: &str,
     handing_over: bool,
-    held: &mut Option<HeldPrompt>,
+    held: &mut Option<(HeldPrompt, u64)>,
 ) -> Result<Option<(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), Claim)>> {
     if handing_over {
         bail!("Codealong is updating its server.");
@@ -1240,6 +1242,9 @@ fn send_begin_under_lock(
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     if h.deleting {
         bail!("It's being archived.");
+    }
+    if held.as_ref().is_some_and(|(_, cancel_gen)| h.cancel_gen != *cancel_gen) {
+        bail!("Its turn was stopped, so nothing was sent.");
     }
     // One not running in its adapter now is picked up again, which nothing does on an
     // account turned off; a running one still takes what's sent.
@@ -1251,7 +1256,7 @@ fn send_begin_under_lock(
     }
     let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
     let turn = begin(h);
-    if let Some(msg) = held.take() {
+    if let Some((msg, _)) = held.take() {
         let deferred_returned = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
         h.starting_prompt = Some(queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false, deferred_returned });
         h.queue_gen = h.queue_gen.wrapping_add(1);
@@ -1263,7 +1268,7 @@ fn send_begin_under_lock(
     Ok(Some((h.id.clone(), h.cwd.clone(), already_loaded, was, turn)))
 }
 
-fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<HeldPrompt>) -> Result<crate::send::Sent> {
+fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, mut held: Option<(HeldPrompt, u64)>) -> Result<crate::send::Sent> {
     in_app()?;
     retire_if_stale(&a.name);
     // Whether a turn is running or this one begins is decided under one lock, before the session
@@ -1280,13 +1285,7 @@ fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, au
             note_queue_locked(&sync, key);
             break b;
         }
-        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author)? {
-            if held.is_some() {
-                if let Some(h) = state().sessions.get_mut(key) {
-                    steer::flush_steering_returned(h, None);
-                }
-                note_queue_locked(&sync, key);
-            }
+        if let Some(queued_id) = queue::enqueue_running(&sync, key, text.to_string(), author, held.as_ref().map(|(m, _)| m))? {
             drop(sync);
             notify(Change::Board);
             return Ok(crate::send::Sent { message: "Queued: it goes after the current turn.".into(), queued: Some(queued_id), ..crate::send::sent(String::new()) });
@@ -1738,6 +1737,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
     let live_agent = st.agents.get(&account).filter(|ag| !ag.client.is_closed()).cloned();
     let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
     if h.turn.as_ref().is_some_and(Claim::stop) {
+        h.cancel_gen = h.cancel_gen.wrapping_add(1);
         let queue_changed = queue::return_all(h).0;
         (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, now_ms());
         return Ok((None, queue_changed));
@@ -1748,6 +1748,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
     // Claim::stop failed above, so `Claim::send()` already ran: leave any `starting_prompt` for
     // `run_turn_loop` to clear on write success or recover on write failure, and return only
     // prompts still waiting in `h.queue`.
+    h.cancel_gen = h.cancel_gen.wrapping_add(1);
     let queue_changed = queue::return_waiting(h).0;
     if let Some(turn) = h.turn.as_ref() { turn.mark_cancelled(); }
     h.autonomous_busy = false;
