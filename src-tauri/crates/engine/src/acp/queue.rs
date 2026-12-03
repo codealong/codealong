@@ -874,7 +874,7 @@ pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<HeldProm
     let had_any = !queue.is_empty();
     let mut returned_any = false;
     for entry in queue {
-        if is_user(&entry) {
+        if is_user(&entry) && !returned.iter().any(|m| m.id == entry.id) {
             returned.push(entry.into_wire());
             returned_any = true;
         }
