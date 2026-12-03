@@ -67,9 +67,14 @@ pub struct HandedRecoveredQueue {
     pub(super) pending_turn_mark: Option<(i64, TurnMark)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) dispatch_idle_priority: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pending_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pending_effort: Option<String>,
 }
 
 impl HandedRecoveredQueue {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn from_queue_write(
         key: &str,
         account: String,
@@ -77,6 +82,8 @@ impl HandedRecoveredQueue {
         cwd: String,
         w: &super::remember::QueueWrite,
         pending_turn_mark: Option<(i64, TurnMark)>,
+        pending_model: Option<String>,
+        pending_effort: Option<String>,
     ) -> Self {
         let clear_turn_began = match pending_turn_mark {
             Some((began, TurnMark::Done)) => Some(began),
@@ -94,6 +101,8 @@ impl HandedRecoveredQueue {
             clear_turn_began,
             pending_turn_mark,
             dispatch_idle_priority: false,
+            pending_model,
+            pending_effort,
         }
     }
 }
@@ -264,31 +273,54 @@ pub struct HandedPause {
 }
 
 /// Whether any ACP adapter process is currently running and alive, or any session holds an
-/// unflushed pre-dispatch Stop pause, unflushed recovered queue, or deferred idle dispatch that
-/// must survive a server `exec` (`server.rs` `Request::HandOver`).
+/// unflushed pre-dispatch Stop pause, unflushed recovered queue, or in-flight/deferred idle
+/// dispatch that must survive a server `exec` (`server.rs` `Request::HandOver`).
 pub fn any_running() -> bool {
     let st = state();
     st.agents.values().any(|a| !a.client.is_closed())
         || st.sessions.values().any(|h| h.unflushed_pause.is_some())
         || super::remember::has_unflushed_queues()
-        || !pending_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        || !active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
-/// Idle priority/follow-up dispatches queued during `take_over_recovered_queues` before
-/// `acp::init` has installed `NOTIFY`, flushed once `acp::init` runs so `send_held`'s `in_app()`
-/// check does not reject startup dispatches.
-static PENDING_IDLE_DISPATCH: OnceLock<Mutex<Vec<(String, String, u64)>>> = OnceLock::new();
+#[derive(Clone, Debug)]
+struct ActiveIdleDispatch {
+    account: String,
+    cancel_gen: u64,
+    queue_gen: u64,
+    pending_init: bool,
+    carried_by_handover: bool,
+}
 
-fn pending_idle_dispatches() -> &'static Mutex<Vec<(String, String, u64)>> {
-    PENDING_IDLE_DISPATCH.get_or_init(|| Mutex::new(Vec::new()))
+/// Idle priority/follow-up dispatches tracked from `take_over_recovered_queues` through
+/// `acp::init` and account lookup UNTIL the worker actually claims the prompt (or `flush_queued`
+/// begins the turn) under `TURN_SYNC`, so a second handover during startup or lookup sees
+/// `any_running() == true` and carries the live state across `exec`.
+static ACTIVE_IDLE_DISPATCH: OnceLock<Mutex<HashMap<String, ActiveIdleDispatch>>> = OnceLock::new();
+
+fn active_idle_dispatches() -> &'static Mutex<HashMap<String, ActiveIdleDispatch>> {
+    ACTIVE_IDLE_DISPATCH.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn clear_active_idle_dispatch(key: &str) {
+    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
 }
 
 /// Runs any idle priority/follow-up dispatches deferred during `serve::start` until `acp::init`
-/// installed `NOTIFY`.
+/// installed `NOTIFY`, keeping each entry active until its worker claims the prompt.
 pub(super) fn flush_deferred_idle_dispatches() {
-    let pending = std::mem::take(&mut *pending_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()));
-    for (key, account, cancel_gen) in pending {
-        dispatch_recovered_idle_priority(key, account, cancel_gen);
+    let ready: Vec<(String, String, u64, u64)> = {
+        let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        map.iter_mut()
+            .filter(|(_, d)| d.pending_init && !d.carried_by_handover)
+            .map(|(k, d)| {
+                d.pending_init = false;
+                (k.clone(), d.account.clone(), d.cancel_gen, d.queue_gen)
+            })
+            .collect()
+    };
+    for (key, account, cancel_gen, queue_gen) in ready {
+        dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
     }
 }
 
@@ -298,36 +330,38 @@ pub(super) fn flush_deferred_idle_dispatches_with(
     lookup: impl Fn(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + Sync + 'static,
 ) -> usize {
     let lookup = Arc::new(lookup);
-    let mut ready = Vec::new();
-    {
-        let mut guard = pending_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-        let mut keep = Vec::new();
-        for item in guard.drain(..) {
-            if pick(&item.1) {
-                ready.push(item);
-            } else {
-                keep.push(item);
-            }
-        }
-        *guard = keep;
-    }
+    let ready: Vec<(String, String, u64, u64)> = {
+        let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        map.iter_mut()
+            .filter(|(_, d)| d.pending_init && !d.carried_by_handover && pick(&d.account))
+            .map(|(k, d)| {
+                d.pending_init = false;
+                (k.clone(), d.account.clone(), d.cancel_gen, d.queue_gen)
+            })
+            .collect()
+    };
     let n = ready.len();
-    for (key, account, cancel_gen) in ready {
+    for (key, account, cancel_gen, queue_gen) in ready {
         let lookup = lookup.clone();
-        dispatch_recovered_idle_with_lookup(key, account, cancel_gen, move |k, a| lookup(k, a));
+        dispatch_recovered_idle_with_lookup(key, account, cancel_gen, queue_gen, move |k, a| lookup(k, a));
     }
     n
 }
 
 #[cfg(test)]
 pub(super) fn pending_idle_dispatch_keys(pick: impl Fn(&str) -> bool) -> Vec<String> {
-    pending_idle_dispatches()
+    active_idle_dispatches()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .filter(|(_, account, _)| pick(account))
-        .map(|(k, _, _)| k.clone())
+        .filter(|(_, d)| d.pending_init && !d.carried_by_handover && pick(&d.account))
+        .map(|(k, _)| k.clone())
         .collect()
+}
+
+#[cfg(test)]
+pub(super) fn has_active_idle_dispatch(key: &str) -> bool {
+    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).contains_key(key)
 }
 
 /// Captures every session with an unflushed Stop pause (`Hosted::unflushed_pause`), independently
@@ -424,7 +458,31 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
             }
         }
     }
-    let recovered: Vec<HandedRecoveredQueue> = super::remember::snapshot_unflushed_queues(&pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
+    let mut recovered: Vec<HandedRecoveredQueue> = super::remember::snapshot_unflushed_queues(&pick).into_iter().filter(|q| !handed_live.contains(&q.key)).collect();
+    let active_idle: Vec<(String, u64)> = {
+        let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+        map.iter_mut()
+            .filter(|(k, d)| pick(&d.account) && !handed_live.contains(*k))
+            .map(|(k, d)| {
+                d.carried_by_handover = true;
+                (k.clone(), d.cancel_gen)
+            })
+            .collect()
+    };
+    for (key, cancel_gen) in active_idle {
+        let still_runnable = state().sessions.get(&key).is_some_and(|h| {
+            !h.running && h.cancel_gen == cancel_gen && h.cut_off.is_none() && h.unflushed_pause.is_none() && (!h.priority_next.is_empty() || !h.queue.is_empty())
+        });
+        if still_runnable {
+            if let Some(snap) = super::remember::snapshot_live_idle_dispatch_locked(&sync, &key) {
+                if let Some(existing) = recovered.iter_mut().find(|q| q.key == key) {
+                    *existing = snap;
+                } else {
+                    recovered.push(snap);
+                }
+            }
+        }
+    }
     (handed, recovered)
 }
 
@@ -432,8 +490,8 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
 /// queue/turn persistence write, or idle runnable-queue dispatch couldn't flush/run in the
 /// previous build, restoring them into `state()`, retrying a checked write to `hosted.json`, and
 /// arranging a one-shot dispatch for any carried idle runnable prompt (deferred until `acp::init`
-/// installs `NOTIFY`). If `hosted.json` is still unwritable, the carried snapshot stays in
-/// `UNFLUSHED_QUEUES` so a subsequent handover carries it again.
+/// installs `NOTIFY` and retained until claimed). If `hosted.json` is still unwritable, the
+/// carried snapshot stays in `UNFLUSHED_QUEUES` so a subsequent handover carries it again.
 pub fn take_over_recovered_queues(recovered: Vec<HandedRecoveredQueue>) -> usize {
     take_over_recovered_queues_with(recovered, super::NOTIFY.get().is_some())
 }
@@ -444,7 +502,7 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
     }
     let sync = super::remember::lock_turn_sync();
     let mut restored = 0;
-    let mut to_dispatch_idle: Vec<(String, String, u64)> = Vec::new();
+    let mut to_dispatch_idle: Vec<(String, String, u64, u64)> = Vec::new();
     for r in recovered {
         let mut applied = false;
         let turn_mark = r.pending_turn_mark.or_else(|| r.clear_turn_began.map(|b| (b, TurnMark::Done)));
@@ -454,7 +512,7 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
         let cwd = r.cwd.clone();
         let mut queue = r.queue.clone();
         let priority_next = queue::split_priority_next(r.priority_next.clone(), &r.priority_next_ids, &mut queue);
-        let mut dispatch_cancel_gen = None;
+        let mut dispatch_gens = None;
         {
             let mut st = state();
             let entry = st.sessions.entry(key.clone()).or_insert_with(|| Hosted {
@@ -468,14 +526,24 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
                 entry.queue = queue;
                 entry.priority_next = priority_next;
                 entry.returned = r.returned.clone();
+                if r.pending_model.is_some() {
+                    entry.pending_model = r.pending_model.clone();
+                }
+                if r.pending_effort.is_some() {
+                    entry.pending_effort = r.pending_effort.clone();
+                }
                 // Apply the same monotonic turn-order guard as `remember::apply_turn_mark` using
                 // `entry.note_seq` (which carries any cold-loaded `paused_turn`) so an older
-                // `RestoreActive` / `Active` can never revive a cut over a newer Stop in memory.
+                // `RestoreActive` / `Active` can never revive a cut over a newer Stop in memory,
+                // and `Done` clears a matching `paused_turn` (`not_cut_off`) just as it does on disk.
                 let latest = entry.note_seq.max(entry.cut_off.unwrap_or(0));
                 match turn_mark {
                     Some((began, TurnMark::Done)) => {
                         if entry.cut_off == Some(began) {
                             entry.cut_off = None;
+                        }
+                        if entry.cut_off.is_none() && entry.note_seq == began {
+                            entry.not_cut_off = None;
                         }
                     }
                     Some((_, TurnMark::RestoreActive { expected, restore })) => {
@@ -503,8 +571,12 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
                     None => {}
                 }
                 entry.queue_gen = entry.queue_gen.wrapping_add(1);
-                if r.dispatch_idle_priority && entry.cut_off.is_none() && entry.unflushed_pause.is_none() && (!entry.priority_next.is_empty() || !entry.queue.is_empty()) {
-                    dispatch_cancel_gen = Some(entry.cancel_gen);
+                if r.dispatch_idle_priority
+                    && entry.cut_off.is_none()
+                    && entry.unflushed_pause.is_none()
+                    && (!entry.priority_next.is_empty() || !entry.queue.is_empty())
+                {
+                    dispatch_gens = Some((entry.cancel_gen, entry.queue_gen));
                 }
                 applied = true;
             }
@@ -521,14 +593,20 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
                 // (without re-arming `dispatch_idle_priority` once handed off for dispatch).
                 if !super::remember::snapshot_unflushed_queues(|a| a == account).iter().any(|q| q.key == key) {
                     let mut kept = r;
-                    if dispatch_cancel_gen.is_some() {
+                    if dispatch_gens.is_some() {
                         kept.dispatch_idle_priority = false;
                     }
                     super::remember::record_unflushed_queue(kept);
                 }
             }
-            if let Some(cancel_gen) = dispatch_cancel_gen {
-                to_dispatch_idle.push((key, account, cancel_gen));
+            if let Some((cancel_gen, queue_gen)) = dispatch_gens {
+                active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
+                    key.clone(),
+                    ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, carried_by_handover: false },
+                );
+                if notify_ready {
+                    to_dispatch_idle.push((key, account, cancel_gen, queue_gen));
+                }
             }
         }
     }
@@ -536,12 +614,8 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
     if restored > 0 {
         notify(Change::Board);
     }
-    if notify_ready {
-        for (key, account, cancel_gen) in to_dispatch_idle {
-            dispatch_recovered_idle_priority(key, account, cancel_gen);
-        }
-    } else if !to_dispatch_idle.is_empty() {
-        pending_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).extend(to_dispatch_idle);
+    for (key, account, cancel_gen, queue_gen) in to_dispatch_idle {
+        dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
     }
     restored
 }
@@ -549,10 +623,10 @@ pub(super) fn take_over_recovered_queues_with(recovered: Vec<HandedRecoveredQueu
 /// Runs a one-shot idle priority or follow-up prompt carried across `exec` for a skipped adapter
 /// whose original turn had already ended cleanly (`turn: None` on disk): flushes directly only when
 /// this session is already loaded in an alive adapter; otherwise goes through the load-aware
-/// `send_held` path using `config::current()`, preserving the pending dispatch and surfacing an
-/// error if account lookup fails.
-fn dispatch_recovered_idle_priority(key: String, account: String, expected_cancel_gen: u64) {
-    dispatch_recovered_idle_with_lookup(key, account, expected_cancel_gen, |k, acct| {
+/// `send_held` path using `config::current()`, preserving the pending dispatch under `TURN_SYNC`
+/// and surfacing an error if account lookup fails.
+fn dispatch_recovered_idle_priority(key: String, account: String, expected_cancel_gen: u64, expected_queue_gen: u64) {
+    dispatch_recovered_idle_with_lookup(key, account, expected_cancel_gen, expected_queue_gen, |k, acct| {
         let harness = super::release::harness_of(k).ok_or_else(|| anyhow::anyhow!("unknown harness for `{k}`"))?;
         let cfg = crate::config::current()?;
         crate::harness::accounts_of(&cfg, harness)
@@ -566,6 +640,7 @@ fn dispatch_recovered_idle_with_lookup(
     key: String,
     account: String,
     expected_cancel_gen: u64,
+    expected_queue_gen: u64,
     lookup: impl FnOnce(&str, &str) -> anyhow::Result<crate::config::AccountCfg> + Send + 'static,
 ) {
     let loaded_agent = {
@@ -586,31 +661,66 @@ fn dispatch_recovered_idle_with_lookup(
             Ok(cfg) => cfg,
             Err(e) => {
                 eprintln!("codealong: couldn't look up account `{account}` to dispatch recovered prompt for {key}: {e:#}");
-                super::remember::mark_idle_priority_dispatch(&key);
-                super::set(&key, |h| {
-                    h.error = Some(format!("Couldn't resume queued prompt after restart: {e:#}"));
-                });
+                let sync = super::remember::lock_turn_sync();
+                let still_ours = {
+                    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+                    match map.get(&key) {
+                        Some(d) if d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen && !d.carried_by_handover => {
+                            map.remove(&key);
+                            true
+                        }
+                        _ => false,
+                    }
+                };
+                if still_ours {
+                    let has_work = {
+                        let mut st = state();
+                        st.sessions.get_mut(&key).is_some_and(|h| {
+                            let valid = !h.running
+                                && h.cancel_gen == expected_cancel_gen
+                                && h.cut_off.is_none()
+                                && h.unflushed_pause.is_none()
+                                && (!h.priority_next.is_empty() || !h.queue.is_empty());
+                            if valid {
+                                h.error = Some(format!("Couldn't resume queued prompt after restart: {e:#}"));
+                            }
+                            valid
+                        })
+                    };
+                    if has_work {
+                        super::remember::mark_idle_priority_dispatch_locked(&sync, &key);
+                    }
+                }
+                drop(sync);
                 notify(Change::Board);
                 return;
             }
         };
         let claimed = {
-            let mut st = state();
-            st.sessions.get_mut(&key).and_then(|h| {
-                if h.running || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
-                    return None;
+            let _sync = super::remember::lock_turn_sync();
+            let still_ours = {
+                let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+                match map.get(&key) {
+                    Some(d) if !HANDING_OVER.load(Ordering::SeqCst) && d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen && !d.carried_by_handover => {
+                        map.remove(&key);
+                        true
+                    }
+                    _ => false,
                 }
-                let msg = if !h.priority_next.is_empty() {
-                    h.priority_next.remove(0)
-                } else if !h.queue.is_empty() {
-                    h.queue.remove(0)
-                } else {
-                    return None;
-                };
-                h.steering = Some(super::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
-                h.queue_gen = h.queue_gen.wrapping_add(1);
-                Some(msg)
-            })
+            };
+            if !still_ours {
+                None
+            } else {
+                let mut st = state();
+                st.sessions.get_mut(&key).and_then(|h| {
+                    if h.running || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
+                        return None;
+                    }
+                    let (msg, _priority) = queue::take_next_prompt(h)?;
+                    h.steering = Some(super::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
+                    Some(msg)
+                })
+            }
         };
         let Some(msg) = claimed else { return };
         if let Err(e) = super::send_held(&acct_cfg, &key, msg.clone(), expected_cancel_gen, None) {
