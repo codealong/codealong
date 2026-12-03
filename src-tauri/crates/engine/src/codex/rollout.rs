@@ -1002,19 +1002,28 @@ pub(super) fn error_message(v: &Value) -> Option<String> {
         }
         return Some(raw.to_string());
     }
-    if let Some(code) = err
-        .get("codex_error_info")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "other")
-    {
+    if let Some(code) = codex_error_code(err).map(str::trim).filter(|s| !s.is_empty() && *s != "other") {
         return Some(code.to_string());
     }
     (kind == "task_complete").then(|| "Turn failed".to_string())
 }
 
-/// Local operation errors (such as `thread_rollback_failed`, which Codex can emit on an idle
-/// thread) stay visible in the transcript without altering the previous turn's error state.
+/// Variant name of `codex_error_info`, whether serialized as a JSON string (`"cyber_policy"`,
+/// `"thread_rollback_failed"`) or an externally-tagged single-key object
+/// (`{"http_connection_failed":{"http_status_code":null}}`,
+/// `{"active_turn_not_steerable":{"turn_kind":"compact"}}`).
+fn codex_error_code(err: &Value) -> Option<&str> {
+    let info = err.get("codex_error_info")?;
+    if let Some(s) = info.as_str() {
+        return Some(s);
+    }
+    let obj = info.as_object()?;
+    (obj.len() == 1).then(|| obj.keys().next().map(String::as_str)).flatten()
+}
+
+/// Local operation errors (such as `thread_rollback_failed` on an idle thread, or
+/// `active_turn_not_steerable` during compaction) stay visible in the transcript without
+/// altering the turn's error state.
 fn is_local_error(v: &Value) -> bool {
     let Some(p) = event_payload(v) else { return false };
     let err = match p.get("type").and_then(Value::as_str) {
@@ -1025,43 +1034,60 @@ fn is_local_error(v: &Value) -> bool {
         },
         _ => return false,
     };
-    matches!(err.get("codex_error_info").and_then(Value::as_str), Some("thread_rollback_failed" | "rollback_failed"))
+    matches!(codex_error_code(err), Some("thread_rollback_failed" | "rollback_failed" | "active_turn_not_steerable"))
+}
+
+/// Matches retryable HTTP status codes (`500`, `502`, `503`, `504`, `529`) only in a
+/// status-reporting phrase (e.g. `status 503`, `http 502`), never as digits inside a request ID
+/// like `req_15032`.
+fn has_retryable_http_status(lower: &str) -> bool {
+    for prefix in ["status ", "status: ", "http ", "http/1.1 ", "http/2 "] {
+        let mut rest = lower;
+        while let Some(i) = rest.find(prefix) {
+            let after = &rest[i + prefix.len()..];
+            let code: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if matches!(code.as_str(), "500" | "502" | "503" | "504" | "529")
+                && after[code.len()..].chars().next().is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+            {
+                return true;
+            }
+            rest = after;
+        }
+    }
+    false
 }
 
 /// Positive evidence that an error's message describes a transient API or transport failure.
 fn looks_like_api_transport_error(msg: &str) -> bool {
     let lower = msg.to_lowercase();
-    [
-        "stream disconnected",
-        "transport error",
-        "network error",
-        "connection refused",
-        "connection reset",
-        "broken pipe",
-        "timed out",
-        "timeout",
-        "unexpected eof",
-        "error decoding response",
-        "error sending request",
-        "service unavailable",
-        "bad gateway",
-        "gateway timeout",
-        "internal server error",
-        "overloaded",
-        "too many requests",
-        "502",
-        "503",
-        "504",
-        "529",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
+    has_retryable_http_status(&lower)
+        || [
+            "stream disconnected",
+            "transport error",
+            "network error",
+            "connection refused",
+            "connection reset",
+            "broken pipe",
+            "timed out",
+            "timeout",
+            "unexpected eof",
+            "error decoding response",
+            "error sending request",
+            "service unavailable",
+            "bad gateway",
+            "gateway timeout",
+            "internal server error",
+            "overloaded",
+            "too many requests",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
 }
 
 /// Qualifying API/transport error from a Codex `event_msg` (`error` or `task_complete.error`),
 /// matching `Session::api_error`: requires positive evidence of an API/transport failure
-/// (typed `codex_error_info`, nested 5xx/429 API JSON, or known transport/server phrasing)
-/// and excludes content-policy refusals (`flagged`), local operation errors, usage limits,
+/// (typed `codex_error_info`, nested 5xx/rate-limit API JSON, or known transport/server phrasing)
+/// and excludes content-policy refusals (`flagged`), local operation errors, usage/quota limits,
 /// auth/sign-in errors, sandbox failures, and 4xx invalid-request errors.
 fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
     if flagged(v) || is_local_error(v) {
@@ -1073,7 +1099,7 @@ fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
         "task_complete" => p.get("error").filter(|e| !e.is_null())?,
         _ => return None,
     };
-    let code = err.get("codex_error_info").and_then(Value::as_str);
+    let code = codex_error_code(err);
     if matches!(
         code,
         Some("usage_limit_exceeded" | "unauthorized" | "bad_request" | "context_window_exceeded" | "sandbox_error" | "invalid_request")
@@ -1084,6 +1110,7 @@ fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
         code,
         Some(
             "http_connection_failed"
+                | "response_stream_connection_failed"
                 | "response_stream_disconnected"
                 | "internal_server_error"
                 | "server_overloaded"
@@ -1096,7 +1123,13 @@ fn api_error_of(v: &Value, ts: Option<i64>) -> Option<ApiError> {
             if let Ok(nested) = serde_json::from_str::<Value>(raw) {
                 let status = nested.get("status").and_then(Value::as_u64);
                 let kind = nested.pointer("/error/type").and_then(Value::as_str);
-                if matches!(status, Some(400..=404 | 422))
+                let nested_code = nested.pointer("/error/code").and_then(Value::as_str);
+                let is_quota_or_usage = [kind, nested_code].into_iter().flatten().any(|s| {
+                    let l = s.to_lowercase();
+                    l.contains("usage_limit") || l.contains("quota")
+                });
+                if is_quota_or_usage
+                    || matches!(status, Some(400..=404 | 422))
                     || matches!(kind, Some("invalid_request_error" | "authentication_error" | "permission_error"))
                 {
                     return None;
@@ -1127,7 +1160,7 @@ fn flagged(v: &Value) -> bool {
         _ => None,
     });
     if let Some(p) = error {
-        if matches!(p.get("codex_error_info").and_then(Value::as_str), Some("cyber_policy" | "bio_policy" | "misalignment_policy_violation" | "content_filter")) {
+        if matches!(codex_error_code(p), Some("cyber_policy" | "bio_policy" | "misalignment_policy_violation" | "content_filter")) {
             return true;
         }
         let message = p.get("message").and_then(Value::as_str).unwrap_or_default().to_lowercase();
@@ -2170,12 +2203,23 @@ mod tests {
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"unauthorized","message":"Signed out"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"sandbox_error","message":"Approval denied"}}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","message":"{\"message\":\"Unauthorized\"}"}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","message":"unexpected status 401 Unauthorized, request id: req_15032"}}),
             json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":"thread_rollback_failed","message":"Rollback failed"}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":{"active_turn_not_steerable":{"turn_kind":"compact"}},"message":"Cannot steer during compaction"}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"other","message":"{\"status\":429,\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"The usage limit has been reached\"}}"}}}),
         ] {
             assert!(api_error_of(&non_retryable, Some(1)).is_none(), "{non_retryable}");
         }
-        assert!(api_error_of(&json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"http_connection_failed","message":"Failed to connect"}}}), Some(1)).is_some());
-        assert!(api_error_of(&json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"type\":\"error\",\"status\":502,\"error\":{\"type\":\"server_error\",\"message\":\"Bad gateway\"}}"}}}), Some(1)).is_some());
+        // Externally-tagged transport variants, 5xx JSON, transient rate-limit 429, and status-prefixed 503 qualify.
+        for retryable in [
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":{"http_connection_failed":{"http_status_code":null}},"message":"Failed to connect"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":{"response_stream_connection_failed":{"http_status_code":502}},"message":"Stream failed"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"message":"{\"type\":\"error\",\"status\":502,\"error\":{\"type\":\"server_error\",\"message\":\"Bad gateway\"}}"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"other","message":"{\"status\":429,\"error\":{\"type\":\"rate_limit_exceeded\",\"message\":\"Rate limit reached, retry shortly\"}}"}}}),
+            json!({"timestamp":"2026-12-03T00:50:00.000Z","type":"event_msg","payload":{"type":"error","message":"unexpected status 503 Service Unavailable, request id: req_999"}}),
+        ] {
+            assert!(api_error_of(&retryable, Some(1)).is_some(), "{retryable}");
+        }
 
         // A local operation error (failed rollback) after a successful turn leaves turn error state intact.
         let rollback = json!({"timestamp":"2026-12-03T00:51:00.000Z","type":"event_msg","payload":{"type":"error","codex_error_info":"thread_rollback_failed","message":"Rollback failed"}});
@@ -2270,6 +2314,34 @@ mod tests {
         assert_eq!((inc_cleared.last_error.as_deref(), inc_cleared.api_error.as_ref()), (None, None));
         assert_eq!(cold_cleared_after_tc.last_error, inc_cleared.last_error);
         assert_eq!(cold_cleared_after_tc.api_error, inc_cleared.api_error);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // 5. Rejected steer during compaction (`active_turn_not_steerable`) followed by empty
+        // task_complete does not mark the turn errored on either incremental or cold reads.
+        let not_steerable = json!({
+            "timestamp": "2026-12-03T00:48:00.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "error",
+                "codex_error_info": { "active_turn_not_steerable": { "turn_kind": "compact" } },
+                "message": "Cannot steer during compaction"
+            }
+        })
+        .to_string();
+        let dir = crate::fixtures::scratch("codex-active-turn-not-steerable");
+        let path = dir.join("rollout.jsonl");
+        std::fs::write(&path, format!("{META_USER}\n{TURN_STARTED}\n{PROMPT_ITEM}\n{not_steerable}\n{empty_done}\n")).unwrap();
+        let inc = parse_rollout(&path, 1, None).unwrap();
+        let mut f = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        for _ in 0..10 {
+            writeln!(f, "{padding}").unwrap();
+        }
+        writeln!(f, "{TOKEN_COUNT}").unwrap();
+        drop(f);
+        let (inc_steer, _) = parse_rollout(&path, 2, Some(inc)).unwrap();
+        let (cold_steer, _) = parse_rollout(&path, 2, None).unwrap();
+        assert_eq!((inc_steer.last_error.as_deref(), inc_steer.api_error.as_ref()), (None, None));
+        assert_eq!((cold_steer.last_error.as_deref(), cold_steer.api_error.as_ref()), (None, None));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
