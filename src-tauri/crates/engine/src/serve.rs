@@ -177,7 +177,8 @@ pub fn start() -> Result<Ctx, String> {
     // The files' one server first, then the socket: a server that can't have both starts nothing,
     // so no second engine runs. The lock is kept only once the socket is: a start that couldn't
     // bind (in the app, say) leaves it for the next.
-    let run = run_lock(&config::support_dir())?;
+    let handed_over = HANDED.lock().is_ok_and(|h| h.is_some());
+    let run = take_run_lock(&config::support_dir(), handed_over, std::thread::sleep)?;
     let bound = server::bind()?;
     keep_run_lock(run);
     clear_left_list(&config::support_dir());
@@ -620,11 +621,16 @@ fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<S
 /// list of what it hands over, in `support`, is there, written since `since` (`in_exec`), and
 /// while the last look found it in it (`exec`), the run lock is still held, looked at again every
 /// `LOCK_LOOKS` (`looked`, when it last was), as a server whose exec fails, or that's ended in it,
-/// lets go of the lock as it goes and leaves its list. A look takes the lock for a moment when
-/// it's free, and only just after the list was seen there: until the new build takes the list
-/// (`take_handover`, before anything else it does), it hasn't tried for the lock.
+/// lets go of the lock as it goes and leaves its list. The first is `LOCK_LOOKS` after the list
+/// is first seen, so an exec of the usual seconds isn't looked at. A look takes the lock for a
+/// moment when it's free, and only just after the list was seen there: until the new build takes
+/// the list (`take_handover`, before anything else it does), it hasn't tried for the lock, and
+/// it tries again for a while when it finds it taken (`take_run_lock`).
 fn still_in_exec(support: &std::path::Path, since: std::time::SystemTime, exec: Exec, waited: Duration, looked: &mut Duration) -> bool {
     let there = in_exec(&support.join("handover").join(HANDOVER_LIST), since);
+    if there && exec == Exec::Unseen {
+        *looked = waited;
+    }
     if !there || exec != Exec::In || waited.saturating_sub(*looked) < LOCK_LOOKS {
         return there;
     }
@@ -634,6 +640,30 @@ fn still_in_exec(support: &std::path::Path, since: std::time::SystemTime, exec: 
 
 /// How often a wait for a server in its exec looks at the run lock again (`still_in_exec`).
 const LOCK_LOOKS: Duration = Duration::from_secs(2);
+
+/// The run lock for a server starting (`run_lock`), which a build that was `handed_over` tries
+/// for again for up to `HANDED_LOCK_WAIT`, `wait`ing between tries: a start waiting out the exec
+/// it came out of takes the lock for a moment when it looks at it (`still_in_exec`), and at the
+/// loads slow execs come at a thread can sit unscheduled for seconds holding it. Failing then
+/// would end every terminal and agent it was handed. Any other start fails at once, as the lock
+/// taken says another server runs.
+fn take_run_lock(support: &std::path::Path, handed_over: bool, mut wait: impl FnMut(Duration)) -> Result<std::fs::File, String> {
+    let mut waited = Duration::ZERO;
+    loop {
+        match run_lock(support) {
+            Err(_) if handed_over && waited < HANDED_LOCK_WAIT => {
+                wait(LOCK_RETRY);
+                waited += LOCK_RETRY;
+            }
+            got => return got,
+        }
+    }
+}
+
+/// How long a build handed over tries for the run lock (`take_run_lock`), within what one just
+/// started has to answer (`START_WAIT`), and how long between tries.
+const HANDED_LOCK_WAIT: Duration = Duration::from_secs(10);
+const LOCK_RETRY: Duration = Duration::from_millis(50);
 
 /// What a start finding no server answering takes a list of what one hands over, written `age`
 /// ago, with the run lock `held` or not, to say of its exec: None when it's past waiting for.
@@ -1295,6 +1325,53 @@ mod tests {
         assert_eq!(exec, Exec::LeftAt(at), "the lock let go of");
         assert!(hand_over_waits(at + START_WAIT - s(1), exec));
         assert!(!hand_over_waits(at + START_WAIT, exec));
+    }
+
+    /// The run lock is first looked at `LOCK_LOOKS` after the list is first seen, however long the
+    /// server took to write it, so an exec of the usual seconds isn't looked at, nor its new build
+    /// met at the lock.
+    #[test]
+    fn the_run_lock_is_first_looked_at_a_while_after_the_list_is_seen() {
+        let s = Duration::from_secs;
+        let support = crate::fixtures::scratch("first-look");
+        let asked = std::time::SystemTime::now();
+        std::fs::create_dir_all(support.join("handover")).unwrap();
+        std::fs::write(support.join("handover").join(HANDOVER_LIST), b"{}").unwrap();
+        // The lock free: a look at it would find the exec over.
+        let mut looked = Duration::ZERO;
+        let mut exec = Exec::Unseen;
+        exec = exec.look(s(10), still_in_exec(&support, asked, exec, s(10), &mut looked));
+        assert_eq!(exec, Exec::In, "the list first seen 10 s after the ask");
+        exec = exec.look(s(11), still_in_exec(&support, asked, exec, s(11), &mut looked));
+        assert_eq!(exec, Exec::In, "not looked at a second later");
+        exec = exec.look(s(12), still_in_exec(&support, asked, exec, s(12), &mut looked));
+        assert_eq!(exec, Exec::LeftAt(s(12)), "looked at once LOCK_LOOKS have gone");
+    }
+
+    /// A build handed over tries for the run lock again for a while, so a start waiting out its
+    /// exec that has it for a moment as it looks doesn't end it with all it was handed; any other
+    /// start fails at once, as another server has it.
+    #[test]
+    fn a_build_handed_over_tries_again_for_a_run_lock_taken_for_a_moment() {
+        let support = crate::fixtures::scratch("handed-lock");
+        let held = std::cell::RefCell::new(Some(run_lock(&support).unwrap()));
+        let waits = std::cell::Cell::new(0u32);
+        assert!(take_run_lock(&support, false, |_| waits.set(waits.get() + 1)).is_err());
+        assert_eq!(waits.get(), 0, "not handed over: no waiting");
+        let got = take_run_lock(&support, true, |_| {
+            waits.set(waits.get() + 1);
+            if waits.get() == 3 {
+                held.borrow_mut().take();
+            }
+        });
+        assert!(got.is_ok(), "taken once let go of");
+        assert_eq!(waits.get(), 3);
+        drop(got);
+        // Held all along: given up on after `HANDED_LOCK_WAIT`, by a made-up clock.
+        let _other = run_lock(&support).unwrap();
+        let waited = std::cell::Cell::new(Duration::ZERO);
+        assert!(take_run_lock(&support, true, |d| waited.set(waited.get() + d)).is_err());
+        assert_eq!(waited.get(), HANDED_LOCK_WAIT);
     }
 
     /// A start that didn't ask waits for a list with the run lock held only as long after its
