@@ -158,6 +158,11 @@ export async function restartToUpdate(): Promise<void> {
   if (inTauri) await appCall('restart_to_update');
 }
 
+/** In Codealong Dev, quits and opens the build Hold new builds kept aside (held.rs). */
+export async function switchBuild(): Promise<void> {
+  if (inTauri) await appCall('switch_build');
+}
+
 /** Whether the app opens when you log in, as the system has it; `null` outside the app. */
 export async function openAtLogin(): Promise<AtLogin | null> {
   if (!inTauri) return null;

@@ -48,6 +48,7 @@ mod flash;
 mod frames;
 mod front;
 mod glass;
+mod held;
 mod improve;
 mod kept;
 mod lineage;
@@ -659,6 +660,7 @@ pub fn run() {
                 eprintln!("Couldn't add the website to the Help menu: {e:#}");
             }
             updates::setup(app.handle());
+            held::watch(app.handle());
             watch_main_thread(app.handle().clone());
             Ok(())
         })

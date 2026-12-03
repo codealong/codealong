@@ -456,11 +456,17 @@ pub struct UpdatesCfg {
     /// (the app menu's Check for updates…) works either way.
     #[serde(default = "yes")]
     pub check: bool,
+    /// Codealong Dev only: while the app is open, scripts/relaunch.sh builds a new copy but
+    /// leaves it aside rather than quitting the app for it, and the app offers to switch to it
+    /// (held.rs). A switch that changes the engine hands the server over in place, which takes
+    /// seconds on a quiet Mac and has taken minutes on one short of memory (2026-12-03).
+    #[serde(default)]
+    pub hold: bool,
 }
 
 impl Default for UpdatesCfg {
     fn default() -> Self {
-        UpdatesCfg { check: true }
+        UpdatesCfg { check: true, hold: false }
     }
 }
 
@@ -973,6 +979,12 @@ pub fn updates_check() -> bool {
     current().map(|c| c.updates.check).unwrap_or(true)
 }
 
+/// Whether a relaunch of Codealong Dev leaves its new copy aside while the app is open
+/// (`[updates] hold`): no when there's no file yet or it has an error, so a relaunch goes ahead.
+pub fn hold_builds() -> bool {
+    current().is_ok_and(|c| c.updates.hold)
+}
+
 /// Whether the board's windows have glass (`[appearance] glass`, glass.rs).
 pub fn glass() -> bool {
     current().map_or_else(|_| default_glass(), |c| c.appearance.glass)
@@ -1240,7 +1252,7 @@ mod tests {
             emblems: EmblemsCfg { kind: EmblemKind::Emoji, account: String::new(), prompt: "Pixel art, 16 by 16.".into() },
             search: SearchCfg { days: 7 },
             devices: DevicesCfg { enabled: true, name: "Studio".into(), tailscale: true, iroh: false, remote_control: true, in_bar: false, port: 47000, automations: Rank::Backup },
-            updates: UpdatesCfg { check: false },
+            updates: UpdatesCfg { check: false, hold: false },
             limits: LimitsCfg { when_hit: WhenLimited::Move, continue_when_lifted: false },
             routing: RoutingCfg {
                 auto: "reviewers".into(),
@@ -1976,6 +1988,29 @@ mod tests {
         // Turned back on, the table stays, saying so.
         let on = with_config(&out, &full()).unwrap();
         assert!(on.contains("[updates]\ncheck = true"), "{on}");
+    }
+
+    /// Holding new builds is off unless the file says so, and only a file that holds them, or
+    /// had it said, gets the line.
+    #[test]
+    fn new_builds_are_held_only_when_the_file_says_so() {
+        assert!(!toml::from_str::<Config>("").unwrap().updates.hold);
+        assert!(!toml::from_str::<Config>("[updates]\ncheck = false\n").unwrap().updates.hold);
+        let old = render(&full());
+        let mut held = full();
+        held.updates.hold = true;
+        let out = with_config(&old, &held).unwrap();
+        assert!(out.contains("[updates]\ncheck = true\nhold = true"), "{out}");
+        assert!(toml::from_str::<Config>(&out).unwrap().updates.hold);
+        assert!(render(&held).contains("[updates]\ncheck = true\nhold = true"), "{}", render(&held));
+        // Checks turned off alone don't bring the line in.
+        let mut off = full();
+        off.updates.check = false;
+        assert!(!with_config(&old, &off).unwrap().contains("hold ="));
+        // Let go again, the line stays, saying so.
+        let back = with_config(&out, &full()).unwrap();
+        assert!(back.contains("hold = false"), "{back}");
+        assert!(!toml::from_str::<Config>(&back).unwrap().updates.hold);
     }
 
     #[test]

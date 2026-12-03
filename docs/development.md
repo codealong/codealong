@@ -56,6 +56,16 @@ the build of the repo and never the other, which would quit it (`lib.rs` setup, 
 with the Dock's environment (`install::open_as_the_dock_does`). A Dock pin from when builds ran from the build folder is pointed at
 Applications, so the Dock doesn't show the app as a question mark.
 
+With `[updates] hold` on (Settings › General, *Hold new builds*) and an app open, relaunch.sh asks
+the build it made (`codealong status --json`'s `holdBuilds`) and, when it's on, leaves the app
+running: it moves the build to `<target>/held/Codealong Dev.app`, writes
+`~/Library/Application Support/Codealong/held-build.json` (the bundle, its commit, whether the
+checkout was clean, the main checkout's relaunch.sh, when) and prints `Held: …`. The app follows
+that file (`src-tauri/src/held.rs`) and offers Switch, which runs `relaunch.sh --switch` apart
+from the app: no build, the held bundle quit-moved-opened as any relaunch's, `launched` written.
+A relaunch whose commit the held build already has prints `Held already` and builds nothing; one
+that goes ahead removes the held build.
+
 Builds go to `codealong-target` next to the main checkout, one directory shared by every
 checkout and worktree (`.cargo/config.toml`); `scripts/target-dir.sh` prints it and has
 worktrees inside the checkout build there too. The workspace's own crates (`codealong`, `codealong-sys`, `codealong-model`, `codealong-github`, `codealong-terminals`, `codealong-engine`, `codealong-peer`,

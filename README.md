@@ -951,6 +951,7 @@ post = "none"
 
 [updates]
 check = true                   # look for a new version by itself (Settings › General); Codealong Dev looks at origin/main
+hold = false                   # Codealong Dev only: while it's open, a relaunch keeps the new build aside until you Switch (Settings › General)
 
 [experimental]                 # features still being tried out, each off until it's turned on (Settings › Experimental)
 boards = false                 # the Board view, as Kanban and as Canvas, Add to board in the menus, and `codealong board`

@@ -3725,6 +3725,18 @@ no project) with a prompt that has an agent
 bring it to origin/main, stopping to ask rather than lose uncommitted changes or commits of its own,
 run `relaunch.sh`, and say what's new. *Look for updates by itself* turns the looking off too.
 
+*Hold new builds*, in Settings › General of Codealong Dev only (`[updates] hold`), stops a relaunch
+from quitting the app you're using: while Codealong is open, `scripts/relaunch.sh` builds the new
+copy, keeps it aside in the shared build folder's `held/`, and prints `Held: …`. The foot of the
+sidebar then shows *New build ready · Switch* (ahead of Update), and Settings › General a Switch
+button beside the version. Switch runs `relaunch.sh --switch` from the main checkout, which builds
+nothing: it quits Codealong and opens the build that waited, as the relaunch would have, and what it
+prints goes to `~/Library/Logs/Codealong/switch.log`. A build whose engine changed switches
+Codealong's server over in place as it opens, which takes seconds on a quiet Mac and has taken
+minutes on one short of memory, so holding lets you pick the moment. A later relaunch replaces the
+build that waits with its own; one that goes ahead (the app closed, or the setting off) clears it.
+Release builds don't show it: they wait for Restart to update already.
+
 On the iPhone, the button at the top of the list does the same
 with a picture of the phone's screen, kept on the Mac the session starts on.
 

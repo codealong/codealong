@@ -9,8 +9,22 @@
 # shell whose command line mentions that path (another session's build, say) is never killed. The
 # app stays up during the build. One whose commit the running app already has (another session's
 # relaunch built a later origin/main while this one waited) builds nothing and leaves the app be.
+#
+# With `[updates] hold` on (Settings › General, Hold new builds) and an app open, the new build is
+# kept aside instead, in the shared build folder's held/, and the app offers to switch to it
+# (src-tauri/src/held.rs). Its Switch runs `relaunch.sh --switch` from the main checkout, which
+# builds nothing: it quits the app and opens the build that waited, as a relaunch would have.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+switching=""
+case "${1:-}" in
+"") ;;
+--switch) switching=1 ;;
+*)
+  echo "relaunch.sh takes no arguments but --switch, which opens the build Hold new builds kept aside." >&2
+  exit 2
+  ;;
+esac
 export PATH="$HOME/.cargo/bin:$PATH"
 target="$(scripts/target-dir.sh)"
 # From any checkout, cargo and tauri build in the shared directory, which holds the lock below
@@ -25,6 +39,12 @@ installed="$apps/Codealong Dev.app"
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 lock="$target/relaunch.lock"
 mkdir -p "$target"
+# A build Hold new builds kept aside, and what the app reads of it (held.rs): one at a time, the
+# newest. The file is Codealong's, beside its settings, so a Switch needs no checkout but the main one.
+support="$HOME/Library/Application Support/Codealong"
+held_file="$support/held-build.json"
+held_dir="$target/held"
+held_app="$held_dir/Codealong Dev.app"
 
 # The lock is a folder holding its owner's pid; one whose owner is gone is taken over.
 while ! mkdir "$lock" 2>/dev/null; do
@@ -39,12 +59,27 @@ done
 echo $$ >"$lock/pid"
 trap 'rm -rf "$lock"' EXIT
 
+# A field of the held build's file, or nothing.
+held_field() { plutil -extract "$1" raw -o - "$held_file" 2>/dev/null || true; }
+if [ -n "$switching" ]; then
+  if [ ! -f "$held_file" ]; then
+    echo "Not switched: no build waits (Hold new builds keeps one only while the app is open)."
+    exit 1
+  fi
+  # Only ever the shared build folder's held/, whatever the file says.
+  if [ "$(held_field bundle)" != "$held_app" ] || [ ! -d "$held_app" ]; then
+    rm -f "$held_file"
+    echo "Not switched: the build that waited isn't at $held_app any more; a relaunch builds another."
+    exit 1
+  fi
+fi
+
 # Builds take turns in no particular order, so origin/main may have moved on while this one
 # waited, and a newer app been launched meanwhile. A clean checkout that origin/main has only
 # moved past is brought up to it, so an older build never replaces a newer one.
 fetch() { GIT_TERMINAL_PROMPT=0 git fetch -q origin main 2>/dev/null; }
 clean() { [ -z "$(git status --porcelain)" ]; }
-if fetch && clean && git merge-base --is-ancestor HEAD origin/main &&
+if [ -z "$switching" ] && fetch && clean && git merge-base --is-ancestor HEAD origin/main &&
   [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
   echo "origin/main has moved past this checkout; fast-forwarding to it."
   git merge -q --ff-only origin/main || echo "Couldn't fast-forward; building the checkout as it is."
@@ -74,7 +109,7 @@ if [ -x "$installed/Contents/MacOS/codealong" ] && pgrep -f "$running" >/dev/nul
     was="$srv_commit"
   fi
 fi
-if [ -n "$was" ] && clean && git merge-base --is-ancestor HEAD "$was" 2>/dev/null && pgrep -f "$running" >/dev/null; then
+if [ -z "$switching" ] && [ -n "$was" ] && clean && git merge-base --is-ancestor HEAD "$was" 2>/dev/null && pgrep -f "$running" >/dev/null; then
   # Named before the catch-up, which can take the main checkout past what the app runs.
   had="$(git rev-parse --short HEAD)"
   scripts/catch-up-main.sh
@@ -89,43 +124,98 @@ fi
 from="$(git rev-parse HEAD)"
 built=""
 clean && built="$from"
+# Builds the app into the bundle folder, with its hearing, and signs it.
+build() {
+  # The UI is built with vite alone, in a few seconds: checking its types is npm run typecheck's job,
+  # and the tsc in npm run build took half a minute of every relaunch. The commit goes into the app,
+  # which looks at origin/main for commits it hasn't (updates.rs `built_commit`).
+  CODEALONG_COMMIT="$built" npx tauri build --config src-tauri/tauri.dev.conf.json --config '{"build": {"beforeBuildCommand": "npx vite build"}}'
+  # macOS remembers what the app was allowed (controlling Ghostty, reading Documents or an external
+  # drive) by its signature. The linker's ad-hoc one changes with every build, so macOS takes each
+  # build for a new app and asks again; one signed with an Apple Development certificate is the same
+  # app as the last. CODEALONG_SIGNING_IDENTITY names the certificate, else it's the keychain's first. No
+  # hardened runtime or timestamp: those are for a build other Macs open (release.sh's), and a
+  # timestamp needs Apple's server. Over SSH the login keychain is out of reach, so the build stays
+  # ad hoc.
+  identity="${CODEALONG_SIGNING_IDENTITY:-}"
+  [ -n "$identity" ] ||
+    identity="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: .*\)"$/\1/p' | head -1)"
+  # Its hearing goes in beside the engine before the app is signed, so the signature covers it. It's
+  # signed first, as the app is: what's inside a bundle is signed before the bundle. A Mac that can't
+  # build it (no Xcode 26) gets an app that says it can't hear.
+  if ear="$(scripts/ear.sh)"; then
+    cp "$ear" "$app/Contents/MacOS/codealong-ear"
+    [ -z "$identity" ] || codesign --force --timestamp=none --sign "$identity" "$app/Contents/MacOS/codealong-ear" 2>/dev/null ||
+      codesign --force --sign - "$app/Contents/MacOS/codealong-ear"
+  else
+    echo "codealong-ear couldn't be built (above): this build can't hear."
+  fi
+  if [ -z "$identity" ]; then
+    # Signed ad hoc again all the same: the helper went in after Tauri sealed the bundle.
+    codesign --force --sign - "$app" 2>/dev/null || true
+    echo "No Apple Development certificate in the keychain: the build keeps its ad-hoc signature, and macOS asks again for what it had allowed."
+  elif signed="$(codesign --force --timestamp=none --sign "$identity" "$app" 2>&1)" &&
+    codesign --verify --strict "$app" 2>/dev/null; then
+    echo "Signed with $identity."
+  else
+    printf '%s\n' "$signed"
+    # Whatever a failed signing left behind, an ad-hoc signature is one the app opens with.
+    codesign --force --sign - "$app" 2>/dev/null
+    echo "Couldn't sign with $identity, so the build is signed ad hoc and macOS asks again for what it had allowed."
+  fi
+}
 
-# The UI is built with vite alone, in a few seconds: checking its types is npm run typecheck's job,
-# and the tsc in npm run build took half a minute of every relaunch. The commit goes into the app,
-# which looks at origin/main for commits it hasn't (updates.rs `built_commit`).
-CODEALONG_COMMIT="$built" npx tauri build --config src-tauri/tauri.dev.conf.json --config '{"build": {"beforeBuildCommand": "npx vite build"}}'
-# macOS remembers what the app was allowed (controlling Ghostty, reading Documents or an external
-# drive) by its signature. The linker's ad-hoc one changes with every build, so macOS takes each
-# build for a new app and asks again; one signed with an Apple Development certificate is the same
-# app as the last. CODEALONG_SIGNING_IDENTITY names the certificate, else it's the keychain's first. No
-# hardened runtime or timestamp: those are for a build other Macs open (release.sh's), and a
-# timestamp needs Apple's server. Over SSH the login keychain is out of reach, so the build stays
-# ad hoc.
-identity="${CODEALONG_SIGNING_IDENTITY:-}"
-[ -n "$identity" ] ||
-  identity="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: .*\)"$/\1/p' | head -1)"
-# Its hearing goes in beside the engine before the app is signed, so the signature covers it. It's
-# signed first, as the app is: what's inside a bundle is signed before the bundle. A Mac that can't
-# build it (no Xcode 26) gets an app that says it can't hear.
-if ear="$(scripts/ear.sh)"; then
-  cp "$ear" "$app/Contents/MacOS/codealong-ear"
-  [ -z "$identity" ] || codesign --force --timestamp=none --sign "$identity" "$app/Contents/MacOS/codealong-ear" 2>/dev/null ||
-    codesign --force --sign - "$app/Contents/MacOS/codealong-ear"
+# Hold new builds: an app is open (Codealong Dev, by its path, or any the server has connected) and
+# the build `$1` says `[updates] hold` is on. A build then waits in held/ for the app's Switch, and
+# the app is left as it is.
+holding() {
+  local out n
+  out="$(CODEALONG_NO_SERVER=1 "$1/Contents/MacOS/codealong" status --json 2>/dev/null)" || return 1
+  [ "$(printf '%s' "$out" | plutil -extract holdBuilds raw -o - - 2>/dev/null || true)" = true ] || return 1
+  pgrep -f "$running" >/dev/null && return 0
+  n="$(printf '%s' "$out" | plutil -extract app.views raw -o - - 2>/dev/null || echo 0)"
+  case "$n" in
+  '' | *[!0-9]* | 0) return 1 ;;
+  esac
+}
+# A JSON string's inside: backslashes and quotes escaped.
+json_str() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+# Keeps the build just made aside for the app's Switch, in place of one that waited before, and
+# says so.
+hold() {
+  rm -rf "$held_dir"
+  mkdir -p "$held_dir"
+  "$lsregister" -u "$app" 2>/dev/null || true
+  mv "$app" "$held_app"
+  # The main checkout's script, which outlives the worktree this one may run in.
+  local main_checkout
+  main_checkout="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+  mkdir -p "$support"
+  printf '{"bundle":"%s","commit":"%s","clean":%s,"script":"%s","heldAt":%s}\n' \
+    "$(json_str "$held_app")" "$from" "$([ -n "$built" ] && echo true || echo false)" \
+    "$(json_str "${main_checkout:-$PWD}/scripts/relaunch.sh")" "$(($(date +%s) * 1000))" >"$held_file.$$"
+  mv "$held_file.$$" "$held_file"
+  scripts/catch-up-main.sh
+  echo "Held: Codealong Dev from $(git rev-parse --short "$from")$([ -n "$built" ] || echo ", with uncommitted changes,") is built and waits for the app's Switch ([updates] hold is on), so the app was left as it is."
+}
+
+if [ -n "$switching" ]; then
+  # What the held build was made from, as its relaunch named it.
+  from="$(held_field commit)"
+  built=""
+  [ "$(held_field clean)" != true ] || built="$from"
+  app="$held_app"
+elif [ -n "$built" ] && [ -d "$held_app" ] && git merge-base --is-ancestor "$from" "$(held_field commit)" 2>/dev/null && holding "$held_app"; then
+  # The build that waits already has this checkout's commit.
+  scripts/catch-up-main.sh
+  echo "Held already: Codealong Dev from $(git rev-parse --short "$(held_field commit)"), which has this checkout's $(git rev-parse --short "$from"), waits for the app's Switch, so nothing was built"
+  exit 0
 else
-  echo "codealong-ear couldn't be built (above): this build can't hear."
-fi
-if [ -z "$identity" ]; then
-  # Signed ad hoc again all the same: the helper went in after Tauri sealed the bundle.
-  codesign --force --sign - "$app" 2>/dev/null || true
-  echo "No Apple Development certificate in the keychain: the build keeps its ad-hoc signature, and macOS asks again for what it had allowed."
-elif signed="$(codesign --force --timestamp=none --sign "$identity" "$app" 2>&1)" &&
-  codesign --verify --strict "$app" 2>/dev/null; then
-  echo "Signed with $identity."
-else
-  printf '%s\n' "$signed"
-  # Whatever a failed signing left behind, an ad-hoc signature is one the app opens with.
-  codesign --force --sign - "$app" 2>/dev/null
-  echo "Couldn't sign with $identity, so the build is signed ad hoc and macOS asks again for what it had allowed."
+  build
+  if holding "$app"; then
+    hold
+    exit 0
+  fi
 fi
 pkill -f "$running" || true
 # macOS won't open an app while its last copy is still quitting (error -600), so wait for it to
@@ -140,6 +230,8 @@ mkdir -p "$apps"
 "$lsregister" -u "$app" 2>/dev/null || true
 rm -rf "$installed"
 mv "$app" "$installed"
+# A build that waited is behind this one, or is this one.
+rm -rf "$held_dir" "$held_file"
 # Builds before Codealong Dev were Codealong.app, in the bundle folder. Gone, it can't be opened
 # from Spotlight or a link as if it were the app in Applications.
 old="$bundles/Codealong.app"

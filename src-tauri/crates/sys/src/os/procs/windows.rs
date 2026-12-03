@@ -632,6 +632,10 @@ pub fn write_within(
     })
 }
 
+/// Starts `cmd` apart from this process, so it outlives it. A child there does already: nothing
+/// ends a process with the one that started it unless a job says so, and none is made here.
+pub fn detach(_cmd: &mut std::process::Command) {}
+
 /// Starts a grouped child suspended on Windows so `Group::attach` assigns it to a Job Object
 /// before its primary thread runs a single instruction (and before a launcher such as Git Bash
 /// can spawn any descendant outside the job).
