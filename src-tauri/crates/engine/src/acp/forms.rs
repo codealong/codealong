@@ -205,10 +205,12 @@ fn field(key: &str, p: &Value, words: Option<String>, required: bool, single: bo
     let codex = p.pointer("/_meta/codex").is_some();
     // claude-agent-acp writes the question in the description, or the form's message when it
     // asks one, with the header as the title (0.114.0 omits `_askUserQuestionCustomAnswer` for
-    // non-AIR clients, keeping the `_custom` companion field); codex-acp writes the question as
-    // the title and the header as the description. Any other form: a title and a description are
-    // a header and what it asks; one alone is what it asks.
-    let claude = words.as_deref().is_some_and(|w| w.ends_with("_custom"))
+    // non-AIR clients, keeping the `question_<n>` / `question_<n>_custom` field keys); codex-acp
+    // writes the question as the title and the header as the description. Any other form: a title
+    // and a description are a header and what it asks; one alone is what it asks.
+    let claude_question_key = key.strip_prefix("question_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && words.as_deref().is_some_and(|w| w.strip_suffix("_custom") == Some(key));
+    let claude = claude_question_key
         || box_of.is_some_and(|b| b.pointer("/_meta/_askUserQuestionCustomAnswer").is_some());
     let message = Some(message.to_string()).filter(|m| single && !m.is_empty());
     let (question, header) = if claude {
@@ -587,6 +589,25 @@ mod tests {
         assert_eq!((p.questions[0].question.as_str(), p.questions[0].header.as_deref()), ("Which color, for the header?", Some("Color")));
         assert_eq!(p.input, None);
         assert_eq!(form.answered(&json!({ "Which color, for the header?": "Green" })).unwrap()["content"], json!({ "question_0_custom": "Green" }));
+
+        // Generic MCP forms that happen to use a `<key>_custom` companion field must NOT trigger
+        // the Claude fallback: a single choice field with a title and no description keeps its
+        // title as the question, with the enclosing form message in `input`.
+        let generic = json!({
+            "mode": "form",
+            "message": "Configure widget preferences.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "color": { "type": "string", "title": "Primary color?", "enum": ["Red", "Blue"] },
+                    "color_custom": { "type": "string", "title": "Other color" }
+                },
+                "required": ["color"]
+            }
+        });
+        let p = read(&generic).unwrap().pending("form-2");
+        assert_eq!((p.questions[0].question.as_str(), p.questions[0].header.as_deref()), ("Primary color?", None));
+        assert_eq!(p.input.as_deref(), Some("Configure widget preferences."));
     }
 
     /// codex-acp 1.13.1's form for `request_user_input` (`buildUserInputRequest`): every question

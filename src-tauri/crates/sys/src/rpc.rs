@@ -436,6 +436,12 @@ impl Client {
         finish(&self.link, grace);
     }
 
+    /// Starts the same graceful stdin-EOF shutdown as `end`, for callers holding the client behind
+    /// an `Arc`. Only the first shutdown call takes effect, so the subsequent `Drop` is a no-op.
+    pub fn end_gracefully(&self, grace: Duration) {
+        finish(&self.link, grace);
+    }
+
     /// The way to the child, for writing to it from a thread of its own: the process still ends
     /// with the client, and writes after that fail.
     pub fn link(&self) -> Arc<Link> {

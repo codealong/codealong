@@ -44,6 +44,8 @@ struct HandedSession {
     loaded: bool,
     held: bool,
     running: bool,
+    #[serde(default)]
+    autonomous_busy: bool,
     prompt_id: Option<u64>,
     since: i64,
     #[serde(default)]
@@ -156,6 +158,9 @@ pub fn any_running() -> bool {
 /// Whether `account` has any short control RPC or transition in flight that prevents a clean
 /// hand-over right now. Long-running `session/prompt` RPCs with a recorded `prompt_id` are fine.
 fn has_control_in_flight(st: &State, account: &str, ag: &Agent) -> bool {
+    if ag.leases.load(Ordering::SeqCst) > 0 {
+        return true;
+    }
     let mut prompt_ids: HashSet<u64> = HashSet::new();
     for h in st.sessions.values().filter(|h| h.account == account) {
         if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.permissions.iter().any(|p| p.answering) {
@@ -277,6 +282,7 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     loaded: h.loaded,
                     held: h.held,
                     running: h.running,
+                    autonomous_busy: h.autonomous_busy,
                     prompt_id: h.prompt_id,
                     since: h.since,
                     note_seq: h.note_seq,
@@ -326,12 +332,106 @@ fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
     out
 }
 
+/// How long a retired stale adapter gets after stdin EOF to run its cleanup (`dispose()`) and
+/// close its harness subprocesses before being force-killed.
+const RETIRE_GRACE: Duration = Duration::from_secs(5);
+
+/// Whether `account` still has any open turn (including an autonomous harness turn), pending
+/// permission/form, queued prompt or switch, active caller lease, or in-flight RPC on `ag` that
+/// keeps a stale adapter from being retired right now.
+fn account_busy(st: &State, account: &str, ag: &Agent) -> bool {
+    let sessions_busy = st.sessions.values().any(|h| {
+        h.account == account
+            && (h.running
+                || h.autonomous_busy
+                || !h.permissions.is_empty()
+                || h.loading > 0
+                || h.deleting
+                || h.cancelling > 0
+                || h.replaying
+                || h.starting_prompt.is_some()
+                || !h.queue.is_empty()
+                || h.pending_model.is_some()
+                || h.pending_effort.is_some())
+    });
+    sessions_busy || ag.leases.load(Ordering::SeqCst) > 0 || !ag.client.pending_ids().is_empty()
+}
+
+fn packages_ready_for(st: &State, account: &str) -> bool {
+    #[cfg(test)]
+    if st.packages_unavailable.contains(account) {
+        return false;
+    }
+    let _ = (st, account);
+    super::install::packages_ready()
+}
+
+/// Detaches `account`'s stale adapter under `state()` once completely idle (and, for a package
+/// upgrade, once the replacement packages are installed on disk), marking its sessions unloaded
+/// without cutting any turn so the next use starts the updated package. Returns the detached
+/// adapter so the caller shuts it down cleanly after releasing `state()`.
+pub(super) fn retire_stale_locked(st: &mut State, account: &str) -> Option<Arc<Agent>> {
+    if HANDING_OVER.load(Ordering::SeqCst) {
+        return None;
+    }
+    let pkgs_ready = packages_ready_for(st, account);
+    let ag = st.agents.get(account)?;
+    if ag.client.is_closed() || !ag.can_retire(pkgs_ready) || account_busy(st, account, ag) {
+        return None;
+    }
+    let ag = st.agents.remove(account)?;
+    for h in st.sessions.values_mut().filter(|h| h.account == account && (h.loaded || h.held)) {
+        h.loaded = false;
+        h.held = false;
+        h.close_after_turn = false;
+        h.autonomous_busy = false;
+    }
+    Some(ag)
+}
+
+/// Shuts down a retired stale adapter gently via stdin EOF (`RETIRE_GRACE`) on a background
+/// thread (never under `state()` and never on the RPC reader thread) so it can run `dispose()`
+/// and close its harness subprocesses, then notifies the board.
+pub(super) fn drop_retired(account: &str, retired: Option<Arc<Agent>>) -> bool {
+    let Some(ag) = retired else { return false };
+    eprintln!("ACP adapter for {account} is now idle; retiring stale adapter so the next use starts the updated package.");
+    let _ = std::thread::Builder::new().name("acp-retire".into()).spawn(move || {
+        ag.client.end_gracefully(RETIRE_GRACE);
+        drop(ag);
+    });
+    notify(Change::Board);
+    true
+}
+
+/// Retires `account`'s stale adapter if every hosted session on it is now idle.
+pub(super) fn retire_if_stale(account: &str) -> bool {
+    let retired = {
+        let mut st = state();
+        retire_stale_locked(&mut st, account)
+    };
+    drop_retired(account, retired)
+}
+
+/// Retires every idle stale adapter across all accounts (called once `install_adapters` finishes
+/// installing updated managed packages on disk).
+pub(super) fn retire_all_stale() {
+    let retired: Vec<(String, Arc<Agent>)> = {
+        let mut st = state();
+        let accounts: Vec<String> = st.agents.keys().cloned().collect();
+        accounts.into_iter().filter_map(|account| retire_stale_locked(&mut st, &account).map(|ag| (account, ag))).collect()
+    };
+    for (account, ag) in retired {
+        drop_retired(&account, Some(ag));
+    }
+}
+
 /// Whether a handed adapter has any session with an active turn, pending permission/form, or
 /// queued prompt/switch that would be interrupted or lost if the adapter restarted right now.
 fn has_active_work(h: &Handed) -> bool {
     let pending: HashSet<u64> = h.pending_ids.iter().copied().collect();
     h.sessions.iter().any(|s| {
         (s.running && s.prompt_id.is_some_and(|id| pending.contains(&id)))
+            || s.autonomous_busy
             || !s.permissions.is_empty()
             || !s.queue.is_empty()
             || !s.queued_items.is_empty()
@@ -404,7 +504,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 continue;
             }
         };
-        let ag = Arc::new(Agent { account: h.account.clone(), who: h.who, packages: h.packages, told: h.told, client, caps: Mutex::new(h.caps) });
+        let ag = Arc::new(Agent { account: h.account.clone(), who: h.who, packages: h.packages, told: h.told, client, caps: Mutex::new(h.caps), leases: std::sync::atomic::AtomicUsize::new(0) });
         let mut to_resume = Vec::new();
         let mut to_flush = Vec::new();
         let mut to_sync_turn = Vec::new();
@@ -536,6 +636,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                             deleting: false,
                             close_after_turn: false,
                             running: false,
+                            autonomous_busy: s.autonomous_busy,
                             turn: None,
                             prompt_id: None,
                             since: s.since,
@@ -945,6 +1046,7 @@ cat >/dev/null
         let gate1 = dir.join("finish-s1");
         let gate2 = dir.join("finish-s2");
         let heard_path = dir.join("heard");
+        let disposed_path = dir.join("disposed");
         struct TouchOnDrop(PathBuf);
         impl Drop for TouchOnDrop { fn drop(&mut self) { let _ = std::fs::write(&self.0, b"unwind"); } }
         let _gates = (TouchOnDrop(gate1.clone()), TouchOnDrop(gate2.clone()));
@@ -956,6 +1058,7 @@ cat >/dev/null
 gate1="{gate1}"
 gate2="{gate2}"
 heard="{heard}"
+disposed="{disposed}"
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$heard"
   id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
@@ -976,10 +1079,12 @@ while IFS= read -r line; do
       ;;
   esac
 done
+printf 'disposed\n' > "$disposed"
 "#,
             gate1 = gate1.display(),
             gate2 = gate2.display(),
-            heard = heard_path.display()
+            heard = heard_path.display(),
+            disposed = disposed_path.display()
         );
         let ag = fake_adapter(account, &script);
         let pid = ag.client.pid();
@@ -1027,11 +1132,13 @@ done
         assert!(state().agents.contains_key(account), "old adapter must stay while s2 is mid-turn");
         assert!(crate::procs::pid_alive(pid));
 
-        // Finish s2: every session on the account is now idle -> stale adapter is retired and reaped,
-        // sessions are marked unloaded so the next prompt picks them up in the new package, and nothing is cut.
+        // Finish s2: every session on the account is now idle -> stale adapter is retired gently
+        // via stdin EOF (so its EOF cleanup runs before exit), sessions are marked unloaded so the
+        // next prompt picks them up in the new package, and nothing is cut.
         std::fs::write(&gate2, b"go").unwrap();
         assert!(wait_until(Duration::from_secs(5), || !state().agents.contains_key(account)), "stale adapter must retire once all sessions are idle");
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)), "retired stale adapter must exit");
+        assert!(disposed_path.exists(), "retired stale adapter must receive stdin EOF and run its cleanup before exit");
         {
             let st = state();
             for k in [&key1, &key2] {
@@ -1048,17 +1155,34 @@ done
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A stale adapter with an out-of-turn pending permission request or form stays alive until
-    /// that request is answered (or withdrawn), and retires cleanly once answered.
+    /// A stale adapter with an out-of-turn pending permission request stays alive across Allow
+    /// while the approved autonomous turn runs (including across another handover), and retires
+    /// cleanly once the harness reports the turn has ended.
     #[test]
     fn stale_package_stamp_waits_for_pending_permission_before_retiring() {
         if crate::os::is_windows() {
             return;
         }
         super::super::init(|_| {});
+        let dir = crate::store::test_dir("acp-stale-perm");
+        let tool_ran = dir.join("tool-ran");
         let account = "test-acp-stale-perm";
         let key = format!("claude:{account}:s-perm");
-        let ag = fake_adapter(account, "cat >/dev/null");
+        let script = format!(
+            r#"
+tool_ran="{tool_ran}"
+while IFS= read -r line; do
+  case "$line" in
+    *'"optionId":"allow"'*)
+      printf 'ran\n' > "$tool_ran"
+      printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s-perm","update":{{"sessionUpdate":"tool_call_update","title":"ls","status":"in_progress"}}}}}}\n'
+      ;;
+  esac
+done
+"#,
+            tool_ran = tool_ran.display()
+        );
+        let ag = fake_adapter(account, &script);
         let pid = ag.client.pid();
         let perm = Permission {
             rpc: json!(55),
@@ -1086,18 +1210,219 @@ done
         assert!(state().agents.contains_key(account), "stale adapter must wait for pending permission");
         assert!(crate::procs::pid_alive(pid));
 
-        // Answer the permission -> account is now idle -> stale adapter retires cleanly.
+        // Answer Allow on the out-of-turn permission: the approved tool starts running, so the
+        // stale adapter must stay alive rather than cutting off the work the user just approved.
         super::super::answer(&key, "call-55", crate::harness::Answer::Allow).unwrap();
+        assert!(wait_until(Duration::from_secs(5), || tool_ran.exists()), "approved tool must run");
+        assert!(state().agents.contains_key(account), "stale adapter must stay alive while approved autonomous turn runs");
+        assert!(crate::procs::pid_alive(pid));
+
+        // While the harness still reports the autonomous turn Working, overlay and another
+        // handover must both keep the stale adapter alive.
+        let mut s_working = crate::fixtures::session(&key);
+        s_working.status = crate::model::Status::Working;
+        super::super::overlay(&mut s_working, 0);
+        assert!(state().agents.contains_key(account));
+
+        let handed2 = hand_over_matching(|a| a == account);
+        assert_eq!(handed2.len(), 1);
+        assert!(has_active_work(&handed2[0]));
+        state().sessions.remove(&key);
+        assert_eq!(take_over(handed2), 1);
+        assert!(state().agents.contains_key(account));
+
+        // Once the harness reports the autonomous turn is idle, overlay retires the stale adapter.
+        let mut s_idle = crate::fixtures::session(&key);
+        s_idle.status = crate::model::Status::Idle;
+        super::super::overlay(&mut s_idle, 0);
         assert!(wait_until(Duration::from_secs(5), || !state().agents.contains_key(account)));
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
         {
             let st = state();
             let h = &st.sessions[&key];
-            assert!(!h.loaded && !h.held && h.permissions.is_empty());
+            assert!(!h.loaded && !h.held && !h.autonomous_busy && h.permissions.is_empty());
             assert_eq!((h.cut_off, h.error.as_deref()), (None, None));
         }
 
         state().sessions.remove(&key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An active `AgentLease` (e.g. session B between `session/new` answering and registering its
+    /// session in `state()`) keeps a stale adapter attached while session A finishes its turn, so
+    /// B's first turn runs and streams cleanly before the adapter retires.
+    #[test]
+    fn stale_adapter_lease_holds_across_start_while_other_session_finishes() {
+        if crate::os::is_windows() {
+            return;
+        }
+        super::super::init(|_| {});
+        let dir = crate::store::test_dir("acp-stale-lease");
+        let gate_a = dir.join("finish-a");
+        let gate_b = dir.join("finish-b");
+        struct TouchOnDrop(PathBuf);
+        impl Drop for TouchOnDrop { fn drop(&mut self) { let _ = std::fs::write(&self.0, b"unwind"); } }
+        let _gates = (TouchOnDrop(gate_a.clone()), TouchOnDrop(gate_b.clone()));
+        let account = "test-acp-stale-lease";
+        let key_a = format!("claude:{account}:sa");
+        let key_b = format!("claude:{account}:sb");
+        let script = format!(
+            r#"
+gate_a="{gate_a}"
+gate_b="{gate_b}"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"session/new"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"sessionId":"sb"}}}}\n' "$id"
+      ;;
+    *'"method":"session/prompt"'*'"sa"'*)
+      pa="$id"
+      (
+        while [ ! -f "$gate_a" ]; do sleep 0.02; done
+        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$pa"
+      ) &
+      ;;
+    *'"method":"session/prompt"'*'"sb"'*)
+      pb="$id"
+      (
+        printf '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"sb","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"hello from B"}}}}}}}}\n'
+        while [ ! -f "$gate_b" ]; do sleep 0.02; done
+        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$pb"
+      ) &
+      ;;
+  esac
+done
+"#,
+            gate_a = gate_a.display(),
+            gate_b = gate_b.display()
+        );
+        let ag = fake_adapter(account, &script);
+        let pid = ag.client.pid();
+        let turn_a = {
+            let mut st = state();
+            let mut ha = Hosted { account: account.into(), id: "sa".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() };
+            let t = super::super::begin(&mut ha);
+            st.sessions.insert(key_a.clone(), ha);
+            t
+        };
+        super::super::run_turn(ag.clone(), key_a.clone(), "turn A".into(), turn_a);
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key_a).is_some_and(|h| h.running && h.prompt_id.is_some())));
+
+        // Handover marks the adapter stale while A is mid-turn.
+        let mut handed = hand_over_matching(|a| a == account);
+        handed[0].packages = Some("old-package@0.81.2".into());
+        state().sessions.remove(&key_a);
+        drop(ag);
+        assert_eq!(take_over(handed), 1);
+
+        // Session B acquires the leased adapter and completes `session/new`, leaving `pending_ids`
+        // empty before B is inserted into `state().sessions`.
+        let a: crate::config::AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        let lease_b = super::super::agent(&a).unwrap();
+        let created = lease_b.request("session/new", json!({ "cwd": "/w", "mcpServers": [] }), Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(created["sessionId"], "sb");
+        assert_eq!(lease_b.client.pending_ids().len(), 1, "only A's prompt is pending now");
+
+        // Now A finishes while B is still unregistered and holds only its `AgentLease`.
+        std::fs::write(&gate_a, b"go").unwrap();
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key_a).is_some_and(|h| !h.running)));
+        assert!(state().agents.contains_key(account), "stale adapter must not detach while B holds its start lease");
+        assert!(crate::procs::pid_alive(pid));
+
+        // B registers and starts its first turn on the still-attached adapter: its streamed update
+        // must be accepted by `current()`, and once B finishes the stale adapter retires cleanly.
+        let turn_b = {
+            let mut st = state();
+            let mut hb = Hosted { account: account.into(), id: "sb".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() };
+            let t = super::super::begin(&mut hb);
+            st.sessions.insert(key_b.clone(), hb);
+            t
+        };
+        super::super::run_turn(lease_b.into_arc(), key_b.clone(), "turn B".into(), turn_b);
+        assert!(wait_until(Duration::from_secs(5), || super::super::stream(&key_b).is_some_and(|s| s.text == "hello from B")), "B's updates must not be dropped by current()");
+        std::fs::write(&gate_b, b"go").unwrap();
+        assert!(wait_until(Duration::from_secs(5), || !state().agents.contains_key(account)));
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+
+        state().sessions.remove(&key_a);
+        state().sessions.remove(&key_b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When target managed packages aren't installed on disk (e.g. offline/failed npm upgrade),
+    /// a usable older adapter stays alive across consecutive turns instead of retiring on idle
+    /// and stalling every turn, then retires once the packages become available.
+    #[test]
+    fn unavailable_upgrade_keeps_stale_fallback_across_consecutive_turns() {
+        if crate::os::is_windows() {
+            return;
+        }
+        super::super::init(|_| {});
+        let dir = crate::store::test_dir("acp-failed-install");
+        let gate1 = dir.join("finish-1");
+        struct TouchOnDrop(PathBuf);
+        impl Drop for TouchOnDrop { fn drop(&mut self) { let _ = std::fs::write(&self.0, b"unwind"); } }
+        let _gate = TouchOnDrop(gate1.clone());
+        let account = "test-acp-failed-install";
+        let key = format!("claude:{account}:s1");
+        let script = format!(
+            r#"
+gate1="{gate1}"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"session/prompt"'*)
+      p="$id"
+      (
+        while [ ! -f "$gate1" ]; do sleep 0.02; done
+        printf '{{"jsonrpc":"2.0","id":%s,"result":{{"stopReason":"end_turn"}}}}\n' "$p"
+      ) &
+      ;;
+  esac
+done
+"#,
+            gate1 = gate1.display()
+        );
+        let ag = fake_adapter(account, &script);
+        let pid = ag.client.pid();
+        // Handover with stale package stamp while packages are marked unavailable on disk.
+        let turn0 = {
+            let mut st = state();
+            st.packages_unavailable.insert(account.into());
+            let mut h = Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, ..Default::default() };
+            let t = super::super::begin(&mut h);
+            st.sessions.insert(key.clone(), h);
+            t
+        };
+        let (req_id, _rx) = ag.client.start_request_if("session/prompt", json!({ "sessionId": "s1", "prompt": [] }), None, || true).unwrap().unwrap();
+        state().sessions.get_mut(&key).unwrap().prompt_id = Some(req_id);
+        let _ = turn0;
+        let mut handed = hand_over_matching(|a| a == account);
+        handed[0].packages = Some("old-package@0.81.2".into());
+        state().sessions.remove(&key);
+        drop(ag);
+
+        assert_eq!(take_over(handed), 1);
+        std::fs::write(&gate1, b"go").unwrap();
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| !h.running)));
+        // Turn 1 finished, but replacement packages aren't installed: adapter must stay usable.
+        assert!(state().agents.contains_key(account), "fallback adapter must not retire before replacement packages exist");
+        assert_eq!(state().agents[account].client.pid(), pid);
+
+        // Turn 2 runs on the same fallback PID immediately without restarting.
+        let a: crate::config::AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "claude", "home": "/h" })).unwrap();
+        assert_eq!(super::super::send(&a, &key, "second turn", None).unwrap().message, "Sent.");
+        assert!(wait_until(Duration::from_secs(5), || state().sessions.get(&key).is_some_and(|h| !h.running)));
+        assert_eq!(state().agents[account].client.pid(), pid);
+
+        // Once the upgrade succeeds on disk, `retire_all_stale()` retires the idle fallback cleanly.
+        state().packages_unavailable.remove(account);
+        super::super::retire_all_stale();
+        assert!(wait_until(Duration::from_secs(5), || !state().agents.contains_key(account)));
+        assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        state().sessions.remove(&key);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Handover serializes `queue` as bare strings for rollback to pre-#331 builds while accepting
@@ -1112,6 +1437,7 @@ done
             loaded: true,
             held: true,
             running: true,
+            autonomous_busy: false,
             prompt_id: Some(1),
             since: 1000,
             note_seq: 1000,

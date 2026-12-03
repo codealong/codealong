@@ -2,13 +2,12 @@
 //! offers, tuning a session at start or adoption, and switching options live or queued mid-turn.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
 use super::modelless::{listed_again, lists_no_model};
-use super::{agent, alive, in_app, load, notify, resume_cwd, retire_if_stale, set, state, Agent, Change, Loading, REQUEST_TIMEOUT};
+use super::{agent, alive, in_app, load, notify, resume_cwd, retire_if_stale, set, state, Agent, AgentLease, Change, Loading, REQUEST_TIMEOUT};
 use crate::config::AccountCfg;
 use crate::harness::Switch;
 use crate::model::{Harness, ModeKind, SessionMode};
@@ -188,9 +187,9 @@ pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path
     Ok(current_option(&options, "mode").unwrap_or_else(|| mode.to_string()))
 }
 
-/// Picks session `key` up in the account's process when needed and returns its agent, id and
-/// current config options.
-fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(Arc<Agent>, String, Value)> {
+/// Picks session `key` up in the account's process when needed and returns its leased agent, id
+/// and current config options.
+fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(AgentLease, String, Value)> {
     in_app()?;
     retire_if_stale(&a.name);
     let (id, cwd, loaded) = {
