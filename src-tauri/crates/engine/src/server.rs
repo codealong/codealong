@@ -90,6 +90,10 @@ pub enum Request {
     },
     /// The board as the windows have it.
     Board,
+    /// Atomic hygiene board read from one published `(Board, ArchivedIndex)` generation: folds
+    /// per-lane latest archived activity (including stopped sessions) into `lane.last_activity`
+    /// and merges live/PID-bearing archived sessions back into `board.lanes`.
+    HygieneBoard,
     /// A change to a todo or the labels; the reply is the time of the board that shows it.
     TodoApply { op: TodoOp },
     /// Starts a session, and links it to its todos.
@@ -1382,6 +1386,10 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             })
         }
         Request::Board => Reply::ok(engine.board()),
+        Request::HygieneBoard => {
+            let (board, archived) = engine.snapshot();
+            Reply::ok(crate::hygiene::with_archived_snapshot(&board, &archived))
+        }
         Request::Quit => {
             // After the reply is on its way. The apps go first: one left without its server would
             // start another.

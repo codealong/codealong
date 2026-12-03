@@ -53,7 +53,7 @@ fn fetch_hygiene_board_with(
     mut ask: impl FnMut(&Request) -> Option<Result<Value, String>>,
     fallback_board: Option<&Board>,
 ) -> Option<Board> {
-    match ask(&Request::call("hygiene_board", serde_json::json!({}))) {
+    match ask(&Request::HygieneBoard) {
         Some(Ok(v)) => {
             let board: Board = serde_json::from_value(v).ok()?;
             return (!board.loading).then_some(board);
@@ -248,13 +248,13 @@ mod tests {
         let (snap_b, snap_a) = engine.snapshot();
         let atomic_board = crate::hygiene::with_archived_snapshot(&snap_b, &snap_a);
 
-        // 1. Atomic `hygiene_board` path: gets live archived PID + stopped archived `last_activity`
+        // 1. Atomic `HygieneBoard` path: gets live archived PID + stopped archived `last_activity`
         //    in one single RPC without calling `Request::Board` or `archived_sessions`.
         let mut calls = Vec::new();
         let got = fetch_hygiene_board_with(
             |req| match req {
-                Request::Call { name, .. } if name == "hygiene_board" => {
-                    calls.push(name.clone());
+                Request::HygieneBoard => {
+                    calls.push("hygiene_board");
                     Some(Ok(serde_json::to_value(&atomic_board).unwrap()))
                 }
                 other => panic!("unexpected fallback request: {other:?}"),
@@ -266,13 +266,13 @@ mod tests {
         assert_eq!(got.lanes[0].last_activity, 9_000);
         assert!(got.session("claude:claude:arch-live").is_some());
 
-        // 2. Older server returning UNKNOWN_REQUEST for `hygiene_board` and paginating
+        // 2. Older server returning UNKNOWN_REQUEST for `HygieneBoard` and paginating
         //    `archived_sessions` (ignoring `activePid`): follows `next_cursor` to page 2 so
         //    the protected live archived session on page 2 is not dropped.
         let mut page_calls = 0;
         let fallback = fetch_hygiene_board_with(
             |req| match req {
-                Request::Call { name, .. } if name == "hygiene_board" => Some(Err(format!("{} hygiene_board", server::UNKNOWN_REQUEST))),
+                Request::HygieneBoard => Some(Err(format!("{}: unknown variant `hygiene_board`", server::UNKNOWN_REQUEST))),
                 Request::Board => Some(Ok(serde_json::to_value(&*snap_b).unwrap())),
                 Request::Call { name, args, .. } if name == "archived_sessions" => {
                     page_calls += 1;
