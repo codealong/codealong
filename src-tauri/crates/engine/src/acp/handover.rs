@@ -1894,9 +1894,15 @@ done
     #[cfg(unix)]
     #[test]
     fn hand_over_skips_while_steering_is_in_flight_and_preserves_priority_next() {
+        let dir = crate::store::test_dir("acp-handover-steer");
+        let heard = dir.join("heard.log");
+        let script = format!(
+            r#"while IFS= read -r line; do printf '%s\n' "$line" >> '{}'; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; *'"method":"test/exit"'*) exit 0;; esac; done"#,
+            heard.display()
+        );
         let account = "test-acp-handover-steer";
         let key = format!("claude:{account}:s-steer");
-        let ag = fake_adapter(account, "cat >/dev/null");
+        let ag = fake_adapter(account, &script);
         let pid = ag.client.pid();
         let held = super::super::queue::make_as("Steered prompt".into(), Some(super::super::queue::QueueAuthor::User));
         state().sessions.insert(
@@ -1938,10 +1944,24 @@ done
         drop(ag);
 
         assert_eq!(take_over(restored), 1);
+        assert!(wait_until(Duration::from_secs(10), || {
+            let st = state();
+            st.sessions.get(&key).is_some_and(|h| !h.running && h.priority_next.is_empty() && h.queue.is_empty())
+                && st.agents.get(account).is_some_and(|ag| Arc::strong_count(ag) == 1)
+        }));
+        let prompts: Vec<String> = std::fs::read_to_string(&heard)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()?.pointer("/params/prompt/0/text").and_then(serde_json::Value::as_str).map(String::from))
+            .collect();
+        assert_eq!(prompts, ["Run me next alone", "User queued"]);
+
         state().sessions.remove(&key);
         if let Some(ag) = state().agents.remove(account) {
+            let _ = ag.client.notify("test/exit", serde_json::json!({}));
             drop(ag);
         }
         assert!(wait_until(Duration::from_secs(5), || !crate::procs::pid_alive(pid)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
