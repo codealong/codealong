@@ -7,7 +7,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
 use super::modelless::{listed_again, lists_no_model};
-use super::{agent, alive, in_app, load, notify, resume_cwd, retire_if_stale, set, state, Agent, AgentLease, Change, Loading, REQUEST_TIMEOUT};
+use super::{agent, alive, current, in_app, load, notify, resume_cwd, retire_if_stale, set, state, Agent, AgentLease, Change, Loading, REQUEST_TIMEOUT};
 use crate::config::AccountCfg;
 use crate::harness::Switch;
 use crate::model::{Harness, ModeKind, SessionMode};
@@ -188,11 +188,14 @@ pub fn switch_mode(a: &AccountCfg, key: &str, mode: &str, fallback: Option<&Path
 }
 
 /// Picks session `key` up in the account's process when needed and returns its leased agent, id
-/// and current config options.
+/// and current config options. Reserves `h.loading` ahead of `agent(a)` when unloaded (so
+/// `release` can't drop the session while `initialize` runs), and re-checks `h.loaded` against
+/// the leased adapter after `agent(a)` returns so a concurrent stale-adapter retirement on
+/// another session always triggers `load` on the replacement process before `set_config_option`.
 fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(AgentLease, String, Value)> {
     in_app()?;
     retire_if_stale(&a.name);
-    let (id, cwd, loaded) = {
+    let initially_loaded = {
         let mut guard = state();
         let st = &mut *guard;
         let is_alive = alive(st, &a.name);
@@ -200,11 +203,37 @@ fn ready_options(a: &AccountCfg, key: &str, fallback: Option<&Path>) -> Result<(
         if h.deleting { bail!("It's being archived."); }
         let loaded = h.loaded && is_alive;
         if !loaded { a.ensure_on()?; h.loading += 1; }
-        (h.id.clone(), h.cwd.clone(), loaded)
+        loaded
     };
-    let _loading = (!loaded).then(|| Loading(key));
+    let _loading = (!initially_loaded).then(|| Loading(key));
     let ag = agent(a)?;
-    if !loaded { load(&ag, key, &id, &resume_cwd(&cwd, fallback)?)?; }
+    let checked = (|| -> Result<(String, String, bool)> {
+        let mut guard = state();
+        let st = &mut *guard;
+        let is_current = current(st, &a.name, &ag.client);
+        let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
+        if h.deleting { bail!("It's being archived."); }
+        let loaded = h.loaded && is_current;
+        if !loaded && initially_loaded { a.ensure_on()?; }
+        Ok((h.id.clone(), h.cwd.clone(), loaded))
+    })();
+    let (id, cwd, loaded) = match checked {
+        Ok(v) => v,
+        Err(e) => {
+            drop(ag);
+            drop(_loading);
+            retire_if_stale(&a.name);
+            return Err(e);
+        }
+    };
+    if !loaded {
+        if let Err(e) = resume_cwd(&cwd, fallback).and_then(|c| load(&ag, key, &id, &c)) {
+            drop(ag);
+            drop(_loading);
+            retire_if_stale(&a.name);
+            return Err(e);
+        }
+    }
     let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or_default();
     Ok((ag, id, options))
 }

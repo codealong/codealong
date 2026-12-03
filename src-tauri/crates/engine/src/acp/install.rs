@@ -3,16 +3,18 @@
 //! build, with npm `overrides` where an adapter's own dependency lags what the provider accepts.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
+use crate::automate::RetryBackoff;
 use crate::config::{self, AccountCfg};
 use crate::model::Harness;
 use crate::store;
-use crate::util::sh_quote;
+use crate::util::{now_ms, sh_quote};
 
 /// The adapter packages `codealong install` puts in `<support dir>/acp`, at versions checked
 /// against Codealong.
@@ -30,16 +32,19 @@ pub const OVERRIDES: [(&str, &str); 1] = [("@openai/codex", "0.169.0")];
 /// it's stopped rather than left to hold `codealong install` for good on a bad one.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-/// How long `agent()` waits before retrying a failed inline `install_adapters()` attempt, so a
+/// How long automatic adapter upgrades back off after a failed install attempt (10 minutes), so a
 /// transient network outage or npm timeout doesn't stall every subsequent turn for 5 minutes.
-const INSTALL_FAIL_BACKOFF: Duration = Duration::from_secs(10 * 60);
+const INSTALL_FAIL_BACKOFF_MS: i64 = 10 * 60 * 1_000;
 
 /// Written while npm installs the adapters, and read while an account's process starts from
 /// them (`super::agent`) until it has answered, so neither happens in a folder npm is writing.
 pub(super) static INSTALLING: RwLock<()> = RwLock::new(());
 
-/// Timestamp of the last failed `install_adapters()` call, cleared once an install succeeds.
-static LAST_INSTALL_FAIL: Mutex<Option<Instant>> = Mutex::new(None);
+/// Backoff state for automatic adapter upgrades (`install_adapters_if_due` / background retries).
+static INSTALL_BACKOFF: Mutex<RetryBackoff> = Mutex::new(RetryBackoff { failures: 0, next_at: 0 });
+
+/// Ensures at most one background retry triggered by using a stale fallback runs at a time.
+static UPGRADING_BG: AtomicBool = AtomicBool::new(false);
 
 /// Where `codealong install` puts the adapter packages.
 pub fn install_dir() -> PathBuf {
@@ -81,14 +86,23 @@ pub(super) fn packages_ready() -> bool {
     crate::os::in_tests() || packages_current(&install_dir())
 }
 
-/// Whether enough time has passed since the last failed install for `agent()` to attempt an
-/// inline upgrade before launching a managed adapter.
-pub(super) fn install_retry_due() -> bool {
-    LAST_INSTALL_FAIL.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|at| at.elapsed() >= INSTALL_FAIL_BACKOFF)
+/// Whether enough time has passed since the last failed install at `now` (ms) for an automatic
+/// upgrade retry to run.
+pub(super) fn install_retry_due_at(now: i64) -> bool {
+    !INSTALL_BACKOFF.lock().unwrap_or_else(|e| e.into_inner()).is_waiting(now)
 }
 
-pub(super) fn note_install_result(ok: bool) {
-    *LAST_INSTALL_FAIL.lock().unwrap_or_else(|e| e.into_inner()) = (!ok).then(Instant::now);
+pub(super) fn install_retry_due() -> bool {
+    install_retry_due_at(now_ms())
+}
+
+pub(super) fn note_install_result_at(ok: bool, now: i64) {
+    let mut b = INSTALL_BACKOFF.lock().unwrap_or_else(|e| e.into_inner());
+    if ok {
+        b.reset();
+    } else {
+        b.delay(now, INSTALL_FAIL_BACKOFF_MS);
+    }
 }
 /// Whether the adapter packages in `dir`, and the ones they run that Codealong overrides, are
 /// the versions Codealong expects.
@@ -149,39 +163,93 @@ pub fn refresh_adapters() {
     }
 }
 
+/// Runs `install_adapters` once when `packages_current` is false and backoff has expired,
+/// re-checking both under `INSTALLING.write()` so concurrent callers never run back-to-back npm
+/// attempts during an outage, and recording every error (lock, manifest, npm) before unlocking.
+pub(super) fn install_adapters_if_due() -> Option<Result<String>> {
+    install_adapters_with(true, &install_dir(), now_ms(), |specs, dir| {
+        let mut args = vec!["install", "--no-fund", "--no-audit", "--save-exact"];
+        args.extend(specs.iter().map(String::as_str));
+        let out = run_npm("npm", &args, dir, INSTALL_TIMEOUT)?;
+        if !out.ok {
+            bail!("npm couldn't install the adapters: {}", out.err.lines().last().unwrap_or(""));
+        }
+        Ok(())
+    })
+}
+
+/// Kicks off at most one non-blocking background upgrade attempt when a stale fallback adapter is
+/// used after backoff has expired, so a single-account server recovers once connectivity returns.
+pub(super) fn try_background_upgrade() {
+    if crate::os::in_tests() || !install_retry_due() {
+        return;
+    }
+    if UPGRADING_BG.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    crate::throttle::background(
+        "acp-upgrade",
+        || {
+            if let Some(res) = install_adapters_if_due() {
+                match res {
+                    Ok(done) => eprintln!("{done}"),
+                    Err(e) => eprintln!("Couldn't install the ACP adapters: {e:#}"),
+                }
+            }
+        },
+        |_| UPGRADING_BG.store(false, Ordering::SeqCst),
+    );
+}
+
 /// Installs the adapter packages with npm, or brings them to the versions Codealong expects.
 /// Says what it did.
 pub fn install_adapters() -> Result<String> {
+    install_adapters_with(false, &install_dir(), now_ms(), |specs, dir| {
+        let mut args = vec!["install", "--no-fund", "--no-audit", "--save-exact"];
+        args.extend(specs.iter().map(String::as_str));
+        let out = run_npm("npm", &args, dir, INSTALL_TIMEOUT)?;
+        if !out.ok {
+            bail!("npm couldn't install the adapters: {}", out.err.lines().last().unwrap_or(""));
+        }
+        Ok(())
+    })
+    .unwrap_or_else(|| Ok(format!("ACP adapters: up to date in {}", crate::util::tilde(&install_dir()))))
+}
+
+fn install_adapters_with(
+    respect_backoff: bool,
+    dir: &Path,
+    now: i64,
+    run: impl FnOnce(&[String], &Path) -> Result<()>,
+) -> Option<Result<String>> {
     let result = {
         let _installing = INSTALLING.write().unwrap_or_else(|e| e.into_inner());
-        let dir = install_dir();
-        // `codealong install` may be running npm here too, in its own process.
-        let _one = store::lock(&dir.join("install"))?;
-        let manifest_path = dir.join("package.json");
-        let was = store::text(&manifest_path)?;
-        let wanted = manifest(&manifest_path, was.as_deref())?;
-        if was.as_deref() != Some(wanted.as_str()) {
-            store::write(&manifest_path, wanted)?;
+        if respect_backoff && (!install_retry_due_at(now) || packages_current(dir)) {
+            return None;
         }
-        if packages_current(&dir) {
-            Ok(format!("ACP adapters: up to date in {}", crate::util::tilde(&dir)))
-        } else {
+        let outcome = (|| -> Result<String> {
+            // `codealong install` may be running npm here too, in its own process.
+            let _one = store::lock(&dir.join("install"))?;
+            let manifest_path = dir.join("package.json");
+            let was = store::text(&manifest_path)?;
+            let wanted = manifest(&manifest_path, was.as_deref())?;
+            if was.as_deref() != Some(wanted.as_str()) {
+                store::write(&manifest_path, wanted)?;
+            }
+            if packages_current(dir) {
+                return Ok(format!("ACP adapters: up to date in {}", crate::util::tilde(dir)));
+            }
             let specs: Vec<String> = PACKAGES.iter().map(|(n, v)| format!("{n}@{v}")).collect();
-            let mut args = vec!["install", "--no-fund", "--no-audit", "--save-exact"];
-            args.extend(specs.iter().map(String::as_str));
-            run_npm("npm", &args, &dir, INSTALL_TIMEOUT).and_then(|out| {
-                if !out.ok {
-                    bail!("npm couldn't install the adapters: {}", out.err.lines().last().unwrap_or(""));
-                }
-                Ok(format!("ACP adapters: {} in {}", specs.join(", "), crate::util::tilde(&dir)))
-            })
-        }
+            run(&specs, dir)?;
+            Ok(format!("ACP adapters: {} in {}", specs.join(", "), crate::util::tilde(dir)))
+        })();
+        note_install_result_at(outcome.is_ok(), now);
+        outcome
     };
-    note_install_result(result.is_ok());
     if result.is_ok() {
         super::retire_all_stale();
     }
-    result
+    Some(result)
 }
 
 /// The adapters' package.json with `OVERRIDES` in it: `text` with them, or a new one where
@@ -276,11 +344,56 @@ mod tests {
 
     #[test]
     fn failed_install_backs_off_inline_retries_until_success() {
-        note_install_result(true);
-        assert!(install_retry_due());
-        note_install_result(false);
-        assert!(!install_retry_due(), "a recent failure must back off inline install retries");
-        note_install_result(true);
-        assert!(install_retry_due());
+        let dir = store::test_dir("acp-install-backoff");
+        note_install_result_at(true, 1_000);
+        // Manifest failure (corrupt package.json) must also record backoff under the write lock.
+        std::fs::write(dir.join("package.json"), "{corrupt").unwrap();
+        let err = install_adapters_with(true, &dir, 1_000, |_, _| panic!("must fail before npm")).unwrap();
+        assert!(err.is_err());
+        assert!(!install_retry_due_at(1_000));
+        assert!(!install_retry_due_at(1_000 + INSTALL_FAIL_BACKOFF_MS - 1));
+        // A second caller during backoff is skipped without re-running npm or failing again.
+        assert!(install_adapters_with(true, &dir, 1_000 + 5_000, |_, _| panic!("must not run")).is_none());
+
+        // Once the backoff expires (made-up clock), a retry runs and clears backoff on success.
+        std::fs::remove_file(dir.join("package.json")).unwrap();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let ok = install_adapters_with(true, &dir, 1_000 + INSTALL_FAIL_BACKOFF_MS, |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap();
+        assert!(ok.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(install_retry_due_at(1_000 + INSTALL_FAIL_BACKOFF_MS));
+
+        // Concurrent callers racing into a failing install serialize under INSTALLING.write():
+        // only the first runs `run`, and the second sees the recorded backoff and returns None.
+        let attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let entered = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let dir1 = dir.clone();
+        let dir2 = dir.clone();
+        let a1 = attempts.clone();
+        let a2 = attempts.clone();
+        let e1 = entered.clone();
+        let t1 = std::thread::spawn(move || {
+            install_adapters_with(true, &dir1, 2_000_000, |_, _| {
+                a1.fetch_add(1, Ordering::SeqCst);
+                e1.wait();
+                std::thread::sleep(Duration::from_millis(50));
+                bail!("offline")
+            })
+        });
+        entered.wait();
+        let r2 = install_adapters_with(true, &dir2, 2_000_000, |_, _| {
+            a2.fetch_add(1, Ordering::SeqCst);
+            bail!("must not run")
+        });
+        assert!(t1.join().unwrap().unwrap().is_err());
+        assert!(r2.is_none(), "second concurrent caller must see recorded backoff under write lock");
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        note_install_result_at(true, 3_000_000);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

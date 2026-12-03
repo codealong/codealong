@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use super::queue::HeldPrompt;
 use super::remember::{lock_turn_sync, note_queue_locked, try_note_queue};
-use super::{check_not_handing_over, note_queue, notify, prompt_blocks_in, queue, retire_if_stale, send_as, state, Agent, Change, Claim, Hosted, HANDING_OVER, REQUEST_TIMEOUT};
+use super::{check_not_handing_over, mark_autonomous, note_queue, notify, prompt_blocks_in, queue, retire_if_stale, send_as, set, state, Agent, Change, Claim, Hosted, HANDING_OVER, REQUEST_TIMEOUT};
 use crate::config::AccountCfg;
 use crate::rpc;
 
@@ -196,6 +196,9 @@ fn steer_direct(key: &str, text: &str, require_prompt_required: bool, timeout: D
     };
     let account = ag.account.clone();
     let wire = send_steer_guarded(&ag, key, &id, text, &orig_turn, orig_prompt_id, None, use_prompt_required, timeout, images, files);
+    if matches!(wire, SteerWire::Outcome(SteerOutcome::StartedNewTurn)) {
+        set(key, mark_autonomous);
+    }
     drop(ag);
     retire_if_stale(&account);
     match wire {
@@ -290,6 +293,9 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
     };
     let account = ag.account.clone();
     let wire = send_steer_guarded(&ag, key, &session_id, &msg.text, &orig_turn, orig_prompt_id, Some(&msg.id), true, timeout, images, files);
+    if matches!(wire, SteerWire::Outcome(SteerOutcome::StartedNewTurn)) {
+        set(key, mark_autonomous);
+    }
     drop(ag);
     retire_if_stale(&account);
     match wire {
