@@ -1260,6 +1260,20 @@ fn steer_queued_with(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path
                     Next::PriorityNext(write) => {
                         if let Some(w) = write.as_ref() {
                             if let Err(e) = write_queue(&sync, key, w) {
+                                {
+                                    let mut st = state();
+                                    if let Some(h) = st.sessions.get_mut(key) {
+                                        if let Some(p) = h.priority_next.iter().position(|m| m.id == msg.id) {
+                                            let msg = h.priority_next.remove(p);
+                                            if h.running && !turn_stopped_or_failed(&orig_turn, orig_cancel_gen, h) {
+                                                queue::restore_relative(&mut h.queue, msg, &after_ids);
+                                            } else if queue::is_user(&msg) && !h.returned.iter().any(|r| r.id == msg.id) {
+                                                h.returned.push(msg.into_wire());
+                                            }
+                                            h.queue_gen = h.queue_gen.wrapping_add(1);
+                                        }
+                                    }
+                                }
                                 drop(sync);
                                 notify(Change::Board);
                                 bail!("Couldn't save queue state for next turn: {e:#}");
@@ -2976,11 +2990,14 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
                 ..Default::default()
             },
         );
-        let review = queue::enqueue(
-            state().sessions.get_mut(&key).unwrap(),
-            crate::send::by_codealong("Automated PR review"),
-            Some(QueueAuthor::Codealong),
-        );
+        let (user_msg, review, review2) = {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            let user_msg = queue::enqueue(h, "User waiting".into(), Some(QueueAuthor::User));
+            let review = queue::enqueue(h, crate::send::by_codealong("Automated PR review 1"), Some(QueueAuthor::Codealong));
+            let review2 = queue::enqueue(h, crate::send::by_codealong("Automated PR review 2"), Some(QueueAuthor::Codealong));
+            (user_msg, review, review2)
+        };
         let a = account(acct, "claude");
         let key_bg = key.clone();
         let id_bg = review.id.clone();
@@ -2992,6 +3009,13 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
         std::fs::write(&gate, "go").unwrap();
         let err = t.join().unwrap().unwrap_err().to_string();
         assert!(err.contains("Couldn't save queue state"), "must surface persistence failure after promptRequired: {err}");
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.priority_next.is_empty(), "failed write must undo move into priority_next");
+            let ids: Vec<&str> = h.queue.iter().map(|m| m.id.as_str()).collect();
+            assert_eq!(ids, vec![user_msg.id.as_str(), review.id.as_str(), review2.id.as_str()], "must restore prompt at its original position in queue");
+        }
         cleanup(acct, &key, &dir);
     }
 
