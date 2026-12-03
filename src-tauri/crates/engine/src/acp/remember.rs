@@ -304,12 +304,22 @@ pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPr
     }
     let path = hosted_file_of(h)?;
     let base_queue = next_queue.unwrap_or(&h.queue);
-    let mut queue = Vec::with_capacity(base_queue.len() + usize::from(h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight)));
+    let unwritten_steer = h.steering.as_ref().filter(|s| !s.written).map(|s| &s.msg);
+    let mut queue = Vec::with_capacity(
+        base_queue.len()
+            + h.priority_next.len()
+            + usize::from(unwritten_steer.is_some())
+            + usize::from(h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight)),
+    );
     if let Some(sp) = &h.starting_prompt {
         if !sp.in_flight {
             queue.push(sp.msg.clone());
         }
     }
+    if let Some(msg) = unwritten_steer {
+        queue.push(msg.clone());
+    }
+    queue.extend(h.priority_next.iter().cloned());
     queue.extend(base_queue.iter().cloned());
     let mut returned = next_returned.map_or_else(|| h.returned.clone(), <[QueuedMessage]>::to_vec);
     // Persist an uncertain `in_flight` user prompt ONLY in disk `returned` (leaving `in_flight`

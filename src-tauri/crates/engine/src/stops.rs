@@ -97,6 +97,14 @@ pub fn who(board: &Board, from: &From) -> String {
 /// Does `act`, which ends the turn of the session `key` (titled `title`) as `what`, and logs it
 /// as it's asked and with how it went. Not from tests, whose sessions are made up.
 pub fn noted<T, E: std::fmt::Display>(what: Stop, key: &str, title: &str, who: &str, act: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    noted_if(what, key, title, who, || act().map(|v| (v, true)))
+}
+
+/// Like `noted`, but `act` returns `(value, interrupted)`: when `interrupted` is `false` (for
+/// example hosted ACP steering that received `promptRequired` after the turn already ended), the
+/// provisional `asked` line is retired as not interrupted so `attribute` won't claim an unrelated
+/// nearby interruption.
+pub fn noted_if<T, E: std::fmt::Display>(what: Stop, key: &str, title: &str, who: &str, act: impl FnOnce() -> Result<(T, bool), E>) -> Result<T, E> {
     let at = crate::util::now_ms();
     let asked = Asked { what, key, title, who, at };
     if !crate::os::in_tests() {
@@ -104,10 +112,14 @@ pub fn noted<T, E: std::fmt::Display>(what: Stop, key: &str, title: &str, who: &
     }
     let got = act();
     if !crate::os::in_tests() {
-        let failed = got.as_ref().err().map(|e| e.to_string());
+        let failed = match &got {
+            Ok((_, true)) => None,
+            Ok((_, false)) => Some("not interrupted".to_string()),
+            Err(e) => Some(e.to_string()),
+        };
         append(&log_path(), &went_line(&crate::perf::stamp(), &asked, crate::util::now_ms(), failed.as_deref()));
     }
-    got
+    got.map(|(v, _)| v)
 }
 
 fn append(path: &Path, line: &str) {
@@ -350,5 +362,14 @@ mod tests {
         assert_eq!(who(&board, &From::Command(Some("claude:claude:gone".into()))), "claude:claude:gone, with the codealong command");
         assert_eq!(who(&board, &From::Here), "a window on this machine");
         assert_eq!(who(&board, &From::Phone), "your phone");
+    }
+
+    #[test]
+    fn not_interrupted_retires_provisional_asked_stop() {
+        // When hosted Send now gets `promptRequired` (no running step interrupted), retiring the
+        // provisional `asked` line prevents attributing an unrelated nearby interruption.
+        let a = asked(Stop::SendNow, KEY, WINDOW, 100_000);
+        let log = asked_line("t", &a) + &went_line("t", &a, 100_050, Some("not interrupted"));
+        assert_eq!(said(&log, &[101_000]), [STOPPED]);
     }
 }

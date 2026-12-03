@@ -370,6 +370,13 @@ fn parse_batch_items(text: &str) -> Option<Vec<String>> {
 ///   `MAX_BATCH_ITEMS` / `MAX_BATCH_BYTES` are coalesced into one turn.
 /// - Otherwise, pops the head message unchanged.
 pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<String> {
+    if !h.priority_next.is_empty() {
+        let entry = h.priority_next.remove(0);
+        let text = entry.text.clone();
+        h.queue_gen = h.queue_gen.wrapping_add(1);
+        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
+        return Some(text);
+    }
     if h.queue.is_empty() {
         return None;
     }
@@ -625,11 +632,28 @@ pub(super) fn return_from(returned: &mut Vec<QueuedMessage>, queue: Vec<HeldProm
     (had_any, returned_any)
 }
 
-/// Drains `h.starting_prompt` (if any unwritten prompt was claimed for a turn) and `h.queue`,
-/// moving user-authored prompts into `h.returned` in exact FIFO order so windows put them back
-/// in the reply box instead of discarding them. Returns `(had_any, returned_any)`.
+/// Restores `msg` into `queue` ahead of the first surviving entry whose id was originally after
+/// `msg` (`after_ids`), clamped to preserve the user-before-automated queue invariant even when
+/// earlier entries have already drained.
+pub(super) fn restore_relative(queue: &mut Vec<HeldPrompt>, msg: HeldPrompt, after_ids: &[String]) {
+    let user = is_user(&msg);
+    let (lo, hi) = if user {
+        (0, queue.iter().position(|m| !is_user(m)).unwrap_or(queue.len()))
+    } else {
+        (queue.iter().position(|m| !is_user(m)).unwrap_or(queue.len()), queue.len())
+    };
+    let pos = queue[lo..hi]
+        .iter()
+        .position(|m| after_ids.iter().any(|id| id == &m.id))
+        .map_or(hi, |rel| lo + rel);
+    queue.insert(pos, msg);
+}
+
+/// Drains `h.starting_prompt` (if any unwritten prompt was claimed for a turn), `h.priority_next`,
+/// and `h.queue`, moving user-authored prompts into `h.returned` in exact FIFO order so windows
+/// put them back in the reply box instead of discarding them. Returns `(had_any, returned_any)`.
 pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
-    if h.starting_prompt.is_some() || !h.queue.is_empty() {
+    if h.starting_prompt.is_some() || !h.priority_next.is_empty() || !h.queue.is_empty() {
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
     let mut had_any = false;
@@ -645,16 +669,20 @@ pub(super) fn return_all(h: &mut Hosted) -> (bool, bool) {
             h.returned.append(&mut starting.deferred_returned);
         }
     }
-    let (q_had, q_ret) = return_from(&mut h.returned, std::mem::take(&mut h.queue));
+    let mut rest = std::mem::take(&mut h.priority_next);
+    rest.append(&mut h.queue);
+    let (q_had, q_ret) = return_from(&mut h.returned, rest);
     (had_any || q_had, returned_any || q_ret)
 }
 
-/// Drains only `h.queue`, leaving any `h.starting_prompt` whose `Claim::send()` already ran for
-/// `run_turn_loop` to resolve from the pipe write result. While a claim-owned `starting_prompt` is
-/// still unresolved, drained user prompts wait in `starting_prompt.deferred_returned` so windows
-/// cannot expose or acknowledge them ahead of the earlier in-flight prompt.
+/// Drains `h.priority_next` and `h.queue`, leaving any `h.starting_prompt` whose `Claim::send()`
+/// already ran for `run_turn_loop` to resolve from the pipe write result. While a claim-owned
+/// `starting_prompt` is still unresolved, drained user prompts wait in
+/// `starting_prompt.deferred_returned` so windows cannot expose or acknowledge them ahead of the
+/// earlier in-flight prompt.
 pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
-    let drained = std::mem::take(&mut h.queue);
+    let mut drained = std::mem::take(&mut h.priority_next);
+    drained.append(&mut h.queue);
     if !drained.is_empty() {
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
@@ -665,11 +693,11 @@ pub(super) fn return_waiting(h: &mut Hosted) -> (bool, bool) {
     }
 }
 
-/// Drains any unwritten `starting_prompt` and `h.queue` on a failed turn (`Err`, `refusal`, or
-/// `max_tokens`), moving user-authored prompts into `h.returned` and appending a note to
-/// `h.error`. Returns whether the queue changed.
+/// Drains any unwritten `starting_prompt`, `priority_next`, and `h.queue` on a failed turn (`Err`,
+/// `refusal`, or `max_tokens`), moving user-authored prompts into `h.returned` and appending a note
+/// to `h.error`. Returns whether the queue changed.
 pub(super) fn return_on_error(h: &mut Hosted) -> bool {
-    if h.starting_prompt.is_none() && h.queue.is_empty() {
+    if h.starting_prompt.is_none() && h.priority_next.is_empty() && h.queue.is_empty() {
         return false;
     }
     let (_, returned) = return_all(h);

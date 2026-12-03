@@ -63,7 +63,7 @@ pub(crate) use release::with_held_running_for_test;
 use remember::{load_remembered_in, note_turn_in, remember_in, remembered_path};
 use remember::{hosted_file_of, load_remembered, lock_turn_sync, note_cwd, note_queue, note_queue_locked, note_turn, note_turn_locked, remember, remember_for, sync_turn, Remembered, TurnMark, WHAT};
 use start_mode::start_mode;
-pub use steer::{can_steer, steer, steer_queued};
+pub use steer::{can_steer, steer, steer_now, steer_queued};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -85,6 +85,12 @@ use crate::util::{now_ms, truncate};
 
 /// Where an agent's capabilities note that it takes `_session/steering` (`agent`, steer.rs).
 const STEERS: &str = "_steering";
+/// Where an agent's capabilities note that `_session/steering` honors
+/// `_meta.steering.idleBehavior = "promptRequired"` (preventing untracked detached turns if the
+/// active turn ends before steering arrives: `claude-agent-acp`, not `codex-acp` 1.13.1).
+const STEERS_PROMPT_REQUIRED: &str = "_steering_prompt_required";
+/// Managed Claude ACP adapter name in `initialize`'s `agentInfo.name`.
+const CLAUDE_AGENT_ACP_NAME: &str = "@agentclientprotocol/claude-agent-acp";
 
 /// How long a request other than a prompt may take: starting a session loads the agent's
 /// tools and MCP servers, which can take a while.
@@ -203,6 +209,12 @@ struct Hosted {
     /// Monotonic counter bumped on every `queue` mutation/drain so `enqueue_running` never commits
     /// a stale snapshot over a concurrent Stop or exit drain.
     queue_gen: u64,
+    /// Prompts explicitly claimed via Send now after a settling turn returned `promptRequired`,
+    /// drained first and alone before `queue` (`acp/queue.rs`, `acp/steer.rs`).
+    priority_next: Vec<HeldPrompt>,
+    /// Queued prompt currently being steered into a running turn (`acp/steer.rs`), kept in
+    /// recoverable hosted state until delivery is accounted for.
+    steering: Option<steer::SteerClaim>,
     /// Queued prompt claimed for the next turn while `ready_model` / `start_request_if` runs,
     /// kept recoverable (and on disk in `hosted.json`) until `session/prompt` is written.
     starting_prompt: Option<queue::StartingPrompt>,
@@ -404,6 +416,7 @@ impl Agent {
             "load" => caps.get("loadSession").and_then(Value::as_bool).unwrap_or(false),
             "image" => caps.pointer("/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false),
             "steer" => caps.get(STEERS).and_then(Value::as_bool).unwrap_or(false),
+            "steer_prompt_required" => caps.get(STEERS_PROMPT_REQUIRED).and_then(Value::as_bool).unwrap_or(false),
             other => caps.pointer(&format!("/sessionCapabilities/{other}")).is_some(),
         }
     }
@@ -420,12 +433,25 @@ impl Agent {
 /// with them across server hand-overs (`STEERS`).
 fn init_caps(init: &Value) -> Value {
     let mut caps = init.get("agentCapabilities").cloned().unwrap_or(Value::Null);
-    if init.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true) {
+    let steers = init.pointer("/_meta/steering/supported").and_then(Value::as_bool) == Some(true);
+    let agent_name = init.pointer("/agentInfo/name").and_then(Value::as_str);
+    let steers_prompt_required = steers
+        && (agent_name == Some(CLAUDE_AGENT_ACP_NAME)
+            || init.pointer("/_meta/steering/promptRequired").and_then(Value::as_bool) == Some(true));
+    if !steers_prompt_required {
+        if let Some(c) = caps.as_object_mut() {
+            c.remove(STEERS_PROMPT_REQUIRED);
+        }
+    }
+    if steers {
         if !caps.is_object() {
             caps = json!({});
         }
         if let Some(c) = caps.as_object_mut() {
             c.insert(STEERS.into(), Value::Bool(true));
+            if steers_prompt_required {
+                c.insert(STEERS_PROMPT_REQUIRED.into(), Value::Bool(true));
+            }
         }
     }
     caps
@@ -1187,6 +1213,8 @@ pub fn has_turn(key: &str) -> bool {
             || h.since > 0
             || !h.permissions.is_empty()
             || !h.queue.is_empty()
+            || !h.priority_next.is_empty()
+            || h.steering.is_some()
             || h.starting_prompt.is_some()
             || !h.returned.is_empty()
             || !h.text.is_empty()
@@ -3832,7 +3860,7 @@ done"#
 
     /// A stand-in adapter, made `account`'s process: `script` runs in sh with the file to keep
     /// each line it reads in as `$1`, `heard` in `dir`.
-    fn stand_in(account: &str, script: &str, dir: &Path) -> Arc<Agent> {
+    pub(super) fn stand_in(account: &str, script: &str, dir: &Path) -> Arc<Agent> {
         let mut cmd = Command::new(crate::procs::posix_tool("sh"));
         cmd.args(["-c", script, "sh"]).arg(dir.join("heard"));
         let ag = connect(account, cmd, std::fs::File::create(dir.join("log")).unwrap()).unwrap();
@@ -3841,7 +3869,7 @@ done"#
     }
 
     /// The lines a stand-in has read.
-    fn heard(dir: &Path) -> Vec<String> {
+    pub(super) fn heard(dir: &Path) -> Vec<String> {
         std::fs::read_to_string(dir.join("heard")).unwrap_or_default().lines().map(String::from).collect()
     }
 
@@ -4033,7 +4061,7 @@ done"#
         assert_eq!(steer(&key, "Red").unwrap(), None);
         *ag.caps.lock().unwrap() = json!({ STEERS: true });
         assert_eq!(steer(&key, "Red").unwrap().as_deref(), Some("Sent into the turn it's taking."));
-        assert_eq!(heard(&dir), [r#"{"id":1,"jsonrpc":"2.0","method":"_session/steering","params":{"_meta":{"steering":{"idleBehavior":"promptRequired"}},"prompt":[{"text":"Red","type":"text"}],"sessionId":"t1"}}"#]);
+        assert_eq!(heard(&dir), [r#"{"id":1,"jsonrpc":"2.0","method":"_session/steering","params":{"prompt":[{"text":"Red","type":"text"}],"sessionId":"t1"}}"#]);
         set(&key, |h| h.running = false);
         assert_eq!(steer(&key, "Blue").unwrap(), None);
         assert_eq!(heard(&dir).len(), 1);

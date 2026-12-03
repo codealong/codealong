@@ -260,7 +260,7 @@ fn check_releasable(st: &State, h: &Hosted, harness: Harness) -> Result<()> {
     if h.running || !h.permissions.is_empty() {
         bail!("It's taking a turn in Codealong: stop it first.");
     }
-    if h.starting_prompt.is_some() || !h.queue.is_empty() {
+    if h.starting_prompt.is_some() || !h.priority_next.is_empty() || h.steering.is_some() || !h.queue.is_empty() {
         bail!("Codealong still holds queued messages for this session: open it to review or remove them first.");
     }
     if !h.returned.is_empty() {
