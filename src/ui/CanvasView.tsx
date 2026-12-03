@@ -764,15 +764,19 @@ export function CanvasView(props: CanvasViewProps) {
   };
 
   const menuSeq = useRef(0);
+  useEffect(() => () => {
+    menuSeq.current += 1;
+  }, []);
   const onContextMenu = (e: ReactMouseEvent) => {
     e.preventDefault();
     const target = e.target as HTMLElement;
     if (target.closest('.ca-cv-toolbar, .ca-cv-popover, textarea, input')) return;
     const p = toWorld(e.clientX, e.clientY);
+    const at = { x: e.clientX, y: e.clientY };
     const frameTitle = target.closest<HTMLElement>('[data-frame]');
     const hit = frameTitle ? (byId.get(frameTitle.dataset.frame ?? '') ?? null) : pick(p.x, p.y);
     const seq = ++menuSeq.current;
-    const show = (spec: MenuSpec) => void showContextMenu(spec).catch((err: unknown) => onToast(String(err)));
+    const show = (spec: MenuSpec, pos?: { x: number; y: number }) => void showContextMenu(spec, pos).catch((err: unknown) => onToast(String(err)));
     setPopover(null);
     if (hit) {
       const id = itemId(hit);
@@ -785,9 +789,19 @@ export function CanvasView(props: CanvasViewProps) {
         if (Array.isArray(spec)) {
           show([...(spec.length > 0 ? [...spec, 'separator' as const] : []), remove]);
         } else {
-          void spec.then((items) => {
-            if (menuSeq.current === seq) show([...(items.length > 0 ? [...items, 'separator' as const] : []), remove]);
-          });
+          // Cancel a pending deferred menu if the user clicks, drags, or presses a key elsewhere before it resolves.
+          const onPtr = (ev: PointerEvent) => { if (ev.button !== 2) menuSeq.current += 1; };
+          const onKey = () => { menuSeq.current += 1; };
+          window.addEventListener('pointerdown', onPtr, true);
+          window.addEventListener('keydown', onKey, true);
+          void spec
+            .then((items) => {
+              if (menuSeq.current === seq) show([...(items.length > 0 ? [...items, 'separator' as const] : []), remove], at);
+            })
+            .finally(() => {
+              window.removeEventListener('pointerdown', onPtr, true);
+              window.removeEventListener('keydown', onKey, true);
+            });
         }
       } else if (hit.kind === 'note') show([{ label: 'Edit', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);
       else show([{ label: 'Rename…', run: () => setEditing(hit.id) }, { label: 'Color', items: colorItems(hit) }, 'separator', remove]);

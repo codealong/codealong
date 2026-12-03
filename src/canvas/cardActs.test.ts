@@ -175,6 +175,28 @@ describe('a card’s right-click menu', () => {
     expect(labels(await batchPromise)).toEqual(['batch sessions (Kestrel, Unhydrated archived)']);
   });
 
+  it('toasts rejected deferred archive lookups on openCard, resolveCardMenu, and resolveMultiCardMenu', async () => {
+    const acts = cardActsOf({
+      ...has(),
+      archivedByKey: new Map(),
+      sessionsMenuSpec: (rows) => menu(`batch (${rows.length})`),
+      resolveArchived: () => Promise.reject(new Error('Too many archived searches are already running')),
+    });
+
+    const missingCard = card('session', '@mini:claude:claude:arch-9');
+    acts.openCard(missingCard);
+    await settle();
+    expect(did).toEqual(['say “Error: Too many archived searches are already running”']);
+
+    did = [];
+    expect(await acts.resolveCardMenu(missingCard)).toEqual([]);
+    expect(did).toEqual(['say “Error: Too many archived searches are already running”']);
+
+    did = [];
+    expect(await acts.resolveMultiCardMenu({ kind: 'sessions', keys: [kestrel.key, missingCard.key] })).toEqual([]);
+    expect(did).toEqual(['say “Error: Too many archived searches are already running”']);
+  });
+
   it('keeps General chat archived lanes in board scope via inProject', () => {
     const chatSession = fx.session({ key: 'claude:claude:chat-1', title: 'Chat task', archived: true });
     const chatLane = fx.lane({ id: '/home/chats', project: 'Elsewhere', chats: true, sessions: [] });
