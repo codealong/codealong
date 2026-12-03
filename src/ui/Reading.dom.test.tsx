@@ -26,7 +26,7 @@ function mount(server: boolean): HTMLElement {
   return host;
 }
 
-const switching = (since: number): ServerWait => ({ kind: 'switching', since, load: { level: 'strained', perCpu: 30, cpus: 10, memoryFree: 5, memoryShort: true } });
+const switching = (since: number): ServerWait => ({ kind: 'switching', since, canStop: true, load: { level: 'strained', perCpu: 30, cpus: 10, memoryFree: 5, memoryShort: true } });
 
 describe('the loading screen while the start waits on the server', () => {
   it('says the server is switching builds when the wait began before the window listened', async () => {
@@ -55,5 +55,30 @@ describe('the loading screen while the start waits on the server', () => {
     await answered();
     expect(engine.sent('server_wait')).toEqual([]);
     expect(host.querySelector('.ca-reading-what')?.textContent).toBe('Reading sessions…');
+  });
+
+  it('offers Start fresh once a switch has gone on a minute, asking first, as it ends agents', async () => {
+    engine.answer('server_wait', switching(Date.now() - 30_000));
+    const host = mount(true);
+    await answered();
+    const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label);
+    expect(button('Start fresh…')).toBeUndefined();
+    act(() => engine.emit('server-wait', switching(Date.now() - 90_000)));
+    act(() => button('Start fresh…')?.click());
+    expect(host.textContent).toContain('with the agents and terminals it’s carrying over');
+    act(() => button('Keep waiting')?.click());
+    expect(button('End them and start fresh')).toBeUndefined();
+    act(() => button('Start fresh…')?.click());
+    act(() => button('End them and start fresh')?.click());
+    await answered();
+    expect(engine.sent('start_server_fresh')).toEqual([{}]);
+    expect(button('Start fresh…')).toBeUndefined();
+  });
+
+  it('offers no Start fresh for a switch it can’t end', async () => {
+    engine.answer('server_wait', { ...switching(Date.now() - 300_000), canStop: false });
+    const host = mount(true);
+    await answered();
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual([]);
   });
 });

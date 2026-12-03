@@ -60,6 +60,21 @@
   font-variant-numeric: tabular-nums;
   text-wrap: balance;
 }
+/* Start fresh, once a switch has gone on a minute, and what it asks before it ends the server. */
+.ca-reading-fresh {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: var(--space-6);
+}
+.ca-reading-fresh .ca-reading-detail {
+  margin-top: 0;
+}
+.ca-reading-actions {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
 /* Its parts go in a column: Tip, the words, Next tip under them. Tip sits between two hairlines,
    which set the tip apart from what's over it: what's being read, or the end's own words. */
 .ca-reading .ca-tip,

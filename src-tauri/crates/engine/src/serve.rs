@@ -14,6 +14,7 @@
 //! build that changed only the windows leaves the agents running, and replaces it otherwise.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -81,6 +82,10 @@ static HANDED: Mutex<Option<Handover>> = Mutex::new(None);
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct Handover {
     version: u32,
+    /// The server's pid, for a start that finds it in its exec to end it if you'd rather start
+    /// fresh (`force_out`). Lists from before it was kept say none, and can't be ended so.
+    #[serde(default)]
+    pid: u32,
     terminals: Vec<terminals::Handed>,
     #[serde(default)]
     agents: Vec<acp::Handed>,
@@ -178,10 +183,25 @@ pub fn start() -> Result<Ctx, String> {
     // so no second engine runs. The lock is kept only once the socket is: a start that couldn't
     // bind (in the app, say) leaves it for the next.
     let handed_over = HANDED.lock().is_ok_and(|h| h.is_some());
-    let run = take_run_lock(&config::support_dir(), handed_over, std::thread::sleep)?;
-    let bound = server::bind()?;
-    keep_run_lock(run);
-    clear_left_list(&config::support_dir());
+    let support = config::support_dir();
+    // Unless the server that has them was ended mid-switch for this one (`force_out`): it holds
+    // them until its exec is through, then ends without running again, so this one starts beside
+    // it, takes its socket's place, and has the lock once it goes.
+    let forced = take_forced(&support);
+    let run = match take_run_lock(&support, handed_over, std::thread::sleep) {
+        Ok(run) => Some(run),
+        Err(_) if beside_forced(forced.as_ref(), util::now_ms(), crate::procs::pid_alive) => {
+            eprintln!("Starting beside Codealong's server (pid {}), ended mid-switch: it holds the run lock until its exec is through.", forced.as_ref().map_or(0, |f| f.pid));
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    let bound = server::bind(run.is_none())?;
+    match run {
+        Some(run) => keep_run_lock(run),
+        None => keep_run_lock_once_free(support.clone()),
+    }
+    clear_left_list(&support);
     // Take over any ACP adapters handed across exec before the engine's first scan runs, so
     // active turns clear the `cut_off` mark `hosted.json` otherwise lays over them.
     let handed = HANDED.lock().ok().and_then(|mut h| h.take());
@@ -365,7 +385,7 @@ pub fn start() -> Result<Ctx, String> {
 pub fn hand_over() -> String {
     let dir = handover_dir();
     let (agents, recovered_queues) = acp::hand_over();
-    let mut handed = Handover { version: 1, terminals: terminals::hand_over(&dir), agents, paused_sessions: acp::hand_over_pauses(), recovered_queues };
+    let mut handed = Handover { version: 1, pid: std::process::id(), terminals: terminals::hand_over(&dir), agents, paused_sessions: acp::hand_over_pauses(), recovered_queues };
     // Room for every terminal's and ACP adapter's descriptors at once, as nothing reads them until
     // the new build does.
     let (keep, give) = match os::pty::HandOverSocket::pair(HAND_OVER_ROOM) {
@@ -483,15 +503,16 @@ fn take_handover() {
 /// this build; None when it had none to hand over (it quits then, as `Quit` has it), is gone, or
 /// didn't come back as this build in time (`hand_over_waits`). `waits` is told once the server
 /// has taken the ask, for the app to say why it has no board yet.
-fn hand_over_from(s: &Status, waits: &mut dyn FnMut(Waiting)) -> Option<Status> {
+fn hand_over_from(s: &Status, waits: &mut dyn FnMut(Waiting)) -> Handed {
     // Taken before the ask, since the server lists what it hands over only once asked.
     let asked_at = std::time::SystemTime::now();
-    let reply = server::ask_within(&Request::HandOver, Duration::from_secs(3))?.ok()?;
+    let Some(Ok(reply)) = server::ask_within(&Request::HandOver, Duration::from_secs(3)) else { return Handed::Not };
     if !reply.get("handsOver").and_then(serde_json::Value::as_bool).unwrap_or(false) {
-        return None;
+        return Handed::Not;
     }
     eprintln!("Codealong's server (pid {}) becomes this build, handing its terminals over.", s.pid);
-    waits(Waiting::Switching { since: ms_of(asked_at) });
+    FRESH.store(false, Ordering::SeqCst);
+    waits(Waiting::Switching { since: ms_of(asked_at), can_stop: true });
     // Its apps quit first, then each terminal is handed over once what it read and what it was
     // writing are in (terminals.rs `hand_over`): seconds at most on a busy Mac.
     let support = config::support_dir();
@@ -506,10 +527,15 @@ fn hand_over_from(s: &Status, waits: &mut dyn FnMut(Waiting)) -> Option<Status> 
             if waited >= HAND_OVER_WAIT {
                 perf::note_handover(&format!("Codealong's server (pid {}) became this build {} s after it was asked.", s.pid, waited.as_secs()));
             }
-            return Some(now);
+            return Handed::Became(now);
         }
         if !crate::procs::pid_alive(s.pid) {
-            return None;
+            return Handed::Not;
+        }
+        if FRESH.swap(false, Ordering::SeqCst) {
+            perf::note_handover(&format!("Codealong's server (pid {}) hadn't become this build {} s after it was asked, and was ended for a fresh one, as you asked.", s.pid, asked.elapsed().as_secs()));
+            force_out(&support, s.pid);
+            return Handed::Forced;
         }
         let waited = asked.elapsed();
         if let Some(passed) = hand_over_marks_passed(waited, marks) {
@@ -518,7 +544,7 @@ fn hand_over_from(s: &Status, waits: &mut dyn FnMut(Waiting)) -> Option<Status> 
         }
         exec = exec.look(waited, still_in_exec(&support, asked_at, exec, waited, &mut looked));
         if !hand_over_waits(waited, exec) {
-            return None;
+            return Handed::Not;
         }
         if waited >= HAND_OVER_WAIT && !said {
             said = true;
@@ -571,7 +597,9 @@ impl Exec {
 /// everything: the Terminate sent to replace it waited, and ended the new build the moment its
 /// exec was through, with every terminal and ACP agent handed to it. So nothing gives up on an
 /// exec under way: the run lock it holds says so (`still_in_exec`), and a server whose exec
-/// fails, or that's ended in it, lets go of it as it goes. Agents' `codealong` commands wait on
+/// fails, or that's ended in it, lets go of it as it goes. Only you end one, from the loading
+/// screen (`start_fresh`), which starts the next server beside it rather than after it, and ends
+/// what it carries over knowingly. Agents' `codealong` commands wait on
 /// the start lock as long as this does, and a start after the app that asked has gone waits for
 /// the server too (`wait_out_exec`).
 fn exec_waits(waited: Duration, exec: Exec) -> bool {
@@ -606,11 +634,18 @@ fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<S
     let age = std::time::SystemTime::now().duration_since(written).unwrap_or_default();
     let mut exec = exec_found(age, run_lock(support).is_err())?;
     eprintln!("Codealong's server is becoming a new build, its list of what it hands over written {} s ago: waiting for it rather than starting another.", age.as_secs());
-    waits(Waiting::Switching { since: ms_of(written) });
+    let pid = std::fs::read(&list).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v.get("pid").and_then(serde_json::Value::as_u64)).map_or(0, |p| p as u32);
+    FRESH.store(false, Ordering::SeqCst);
+    waits(Waiting::Switching { since: ms_of(written), can_stop: pid > 0 });
     let mut looked = age;
     loop {
         if let Some(s) = answer() {
             return Some(s);
+        }
+        if pid > 0 && FRESH.swap(false, Ordering::SeqCst) {
+            eprintln!("Ending Codealong's server (pid {pid}) in its exec for a fresh one, as you asked.");
+            force_out(support, pid);
+            return None;
         }
         let waited = age + since();
         exec = exec.look(waited, still_in_exec(support, written, exec, waited, &mut looked));
@@ -798,10 +833,90 @@ pub enum Waiting {
     /// A server of this build starting: seconds.
     Starting { since: i64 },
     /// The server becoming this build in place, its agents and terminals carried over
-    /// (`hand_over_from`, `wait_out_exec`): seconds, and minutes at times nothing can cut short.
-    Switching { since: i64 },
+    /// (`hand_over_from`, `wait_out_exec`): seconds, and minutes at times nothing but ending it,
+    /// and them, can cut short (`start_fresh`), which `can_stop` says can be done.
+    Switching { since: i64, can_stop: bool },
     /// A server of another build being stopped, ending what it runs, for this build's to start.
     Replacing { since: i64 },
+}
+
+/// Asked for by an app's loading screen (Start fresh) while its start waits on a server switching
+/// builds: the wait ends it and starts one of this build beside it (`force_out`).
+static FRESH: AtomicBool = AtomicBool::new(false);
+
+/// Stops waiting on a server switching to this build, which has taken minutes in its exec, where
+/// nothing gets through to it (`exec_waits`): it's ended, with the agents and terminals it carries
+/// over, and a server of this build starts beside it at once, so the app has a board in seconds.
+/// The sessions cut off are carried on once it has, as after any server that ended. Taken by the
+/// wait under way; one that's not waiting on a switch ignores it.
+pub fn start_fresh() {
+    FRESH.store(true, Ordering::SeqCst);
+}
+
+/// What came of asking a server to become this build.
+enum Handed {
+    /// It did, and answers as it.
+    Became(Status),
+    /// It was ended for a fresh one as you asked (`start_fresh`): one starts beside it.
+    Forced,
+    /// It had nothing to hand over, went, or didn't come back as this build in time: replaced.
+    Not,
+}
+
+/// A server ended in its exec for a fresh one (`force_out`): its pid, and when (ms).
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+struct Forced {
+    pid: u32,
+    at: i64,
+}
+
+/// Where `force_out` says what it ended, for the server that starts next (`take_forced`).
+fn forced_path(support: &std::path::Path) -> PathBuf {
+    support.join("handover").join("forced.json")
+}
+
+/// How long after ending a server in its exec one may start beside it (`beside_forced`): the
+/// start that ended it starts one at once.
+const FORCED_FRESH_MS: i64 = 2 * 60 * 1000;
+
+/// Ends the server `pid`, in its exec, for a fresh one to start beside it. A kill waits for the
+/// exec to be through (launchd's did too), and then ends it before the new build runs an
+/// instruction, so it never acts again; until then it holds the run lock and its socket's
+/// listener, which the next server passes over for the time being (`beside_forced`). Its list of
+/// what it hands over goes, or every start would wait on it (`wait_out_exec`), and so do the agents
+/// and terminals in it.
+fn force_out(support: &std::path::Path, pid: u32) {
+    let _ = os::procs::signal(pid, os::procs::Signal::Kill);
+    clear_left_list(support);
+    let said = store::save(&forced_path(support), &Forced { pid, at: util::now_ms() });
+    if let Err(e) = said {
+        eprintln!("Couldn't note the server ended for a fresh one: {e}");
+    }
+}
+
+/// What the last `force_out` said, taken so it holds for one start.
+fn take_forced(support: &std::path::Path) -> Option<Forced> {
+    let path = forced_path(support);
+    let forced = store::read::<Forced>(&path, "the server ended for a fresh one").ok().flatten();
+    let _ = std::fs::remove_file(&path);
+    forced
+}
+
+/// Whether a server starting may go ahead though the run lock is held: by a server ended in its
+/// exec for it a moment ago (`forced`) that's still there, which can't run again.
+fn beside_forced(forced: Option<&Forced>, now: i64, alive: impl Fn(u32) -> bool) -> bool {
+    forced.is_some_and(|f| (0..FORCED_FRESH_MS).contains(&(now - f.at)) && alive(f.pid))
+}
+
+/// Takes the run lock once the server ended in its exec lets go of it, as it ends.
+fn keep_run_lock_once_free(support: PathBuf) {
+    let _ = std::thread::Builder::new().name("codealong-run-lock".into()).spawn(move || loop {
+        if let Ok(run) = run_lock(&support) {
+            keep_run_lock(run);
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    });
 }
 
 /// A time as ms since the epoch, as the board keeps times.
@@ -830,14 +945,17 @@ fn ensure_under(own: bool, since: Option<i64>, waits: &mut dyn FnMut(Waiting)) -
         Some(s) => {
             // One at this binary's path (the app updated where it is) becomes this build, so its
             // terminals carry on; else it's replaced, ending them.
-            if s.hand_over && s.exe.as_deref().map(PathBuf::from) == this_binary() {
-                if let Some(now) = hand_over_from(&s, waits) {
-                    return Ok(now);
+            let handed = if s.hand_over && s.exe.as_deref().map(PathBuf::from) == this_binary() { hand_over_from(&s, waits) } else { Handed::Not };
+            match handed {
+                Handed::Became(now) => return Ok(now),
+                // Ended already, and nothing to wait for: it can't go until its exec is through.
+                Handed::Forced => {}
+                Handed::Not => {
+                    eprintln!("Replacing Codealong's server (pid {}, engine {}, {}) with this build's.", s.pid, s.engine.as_deref().unwrap_or("?"), s.exe.as_deref().unwrap_or("?"));
+                    waits(Waiting::Replacing { since: util::now_ms() });
+                    stop_it(&s, Request::Quit);
                 }
             }
-            eprintln!("Replacing Codealong's server (pid {}, engine {}, {}) with this build's.", s.pid, s.engine.as_deref().unwrap_or("?"), s.exe.as_deref().unwrap_or("?"));
-            waits(Waiting::Replacing { since: util::now_ms() });
-            stop_it(&s, Request::Quit);
         }
         None => {}
     }
@@ -1278,8 +1396,54 @@ mod tests {
         assert_eq!(asked.get(), 3, "asked until it answered");
         // The windows say it's switching builds, since the list was written: the wait began then.
         let written = ms_of(std::fs::metadata(&list).unwrap().modified().unwrap());
-        assert_eq!(said, vec![Waiting::Switching { since: written }]);
+        // A list with no server's pid in it, as from a build before it was kept, can't be ended.
+        assert_eq!(said, vec![Waiting::Switching { since: written, can_stop: false }]);
         drop(held);
+    }
+
+    /// Start fresh on the loading screen ends a server stuck in its exec: the wait kills it, takes
+    /// away its list, so no other start waits on it, and says it for the server that starts next,
+    /// which may then start beside it (`beside_forced`) though it still holds the run lock.
+    #[test]
+    fn start_fresh_ends_a_server_in_its_exec_and_lets_the_next_start_beside_it() {
+        let support = crate::fixtures::scratch("start-fresh");
+        let held = run_lock(&support).unwrap();
+        // The server in its exec, which only a kill ends.
+        let mut stuck = std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", "exec sleep 120"]).spawn().unwrap();
+        let pid = stuck.id();
+        std::fs::create_dir_all(support.join("handover")).unwrap();
+        let list = support.join("handover").join(HANDOVER_LIST);
+        std::fs::write(&list, serde_json::to_vec(&serde_json::json!({ "version": 1, "pid": pid, "terminals": [] })).unwrap()).unwrap();
+        let mut said = Vec::new();
+        // Asked for while it waits, and again each look, as another test's wait may take it back.
+        let answer = || {
+            start_fresh();
+            None
+        };
+        assert!(wait_out_exec(&support, answer, || Duration::ZERO, &mut |w| said.push(w)).is_none(), "gives up, for a fresh one to start");
+        assert!(matches!(said[..], [Waiting::Switching { can_stop: true, .. }]), "its pid in the list, it can be stopped: {said:?}");
+        let ended = stuck.wait().unwrap();
+        assert!(!ended.success(), "killed: {ended:?}");
+        assert!(!list.exists(), "no later start waits on its list");
+        let forced = take_forced(&support).expect("said for the next start");
+        assert_eq!(forced.pid, pid);
+        assert!(take_forced(&support).is_none(), "for one start only");
+        drop(held);
+    }
+
+    /// A start goes ahead beside the run lock's holder only when that's the server just ended for
+    /// it, still there: not one ended long ago, one gone (the lock is free then), or with nothing
+    /// said, when the lock says another server runs.
+    #[test]
+    fn a_start_passes_the_run_lock_only_for_a_server_just_ended_for_it() {
+        let now = 10 * 60 * 1000;
+        let f = |ago: i64| Forced { pid: 7, at: now - ago };
+        let alive = |pid: u32| pid == 7;
+        assert!(beside_forced(Some(&f(5_000)), now, alive));
+        assert!(!beside_forced(Some(&f(FORCED_FRESH_MS)), now, alive), "too long ago");
+        assert!(!beside_forced(Some(&f(-5_000)), now, alive), "from a clock ahead");
+        assert!(!beside_forced(Some(&f(5_000)), now, |_| false), "gone, so the lock is free");
+        assert!(!beside_forced(None, now, alive));
     }
 
     /// A server whose exec fails, or that's killed in it, while a later start waits for it lets

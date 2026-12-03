@@ -34,6 +34,13 @@ export async function serverWait(): Promise<ServerWait | null> {
   return appCall('server_wait');
 }
 
+/** Stops waiting on Codealong's server switching builds: it's ended, with the agents and terminals
+ *  it carries over, and a fresh one starts (serve.rs `start_fresh`). */
+export async function startServerFresh(): Promise<void> {
+  if (!inTauri) return;
+  await appCall('start_server_fresh');
+}
+
 /** Calls `cb` as what the start waits on changes, null once the board is in; `listening` once
  *  it's heard, so a read made then misses no change. */
 export function onServerWait(cb: (wait: ServerWait | null) => void, listening?: () => void): () => void {

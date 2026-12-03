@@ -291,11 +291,13 @@ pub struct Bound {
 
 /// Binds the socket, unless another server answers on it. A socket file left by a server that
 /// didn't exit cleanly is taken over.
-pub fn bind() -> Result<Bound, String> {
+pub fn bind(replace: bool) -> Result<Bound, String> {
     let p = path();
     let _ = std::fs::create_dir_all(support_dir());
     if p.exists() {
-        if UnixStream::connect(&p).is_ok() {
+        // With `replace`, the server listening there was ended mid-switch (serve.rs `force_out`):
+        // the system still takes connections for it, which it will never answer.
+        if !replace && UnixStream::connect(&p).is_ok() {
             return Err(format!("Another Codealong answers on {} already.", p.display()));
         }
         let _ = std::fs::remove_file(&p);

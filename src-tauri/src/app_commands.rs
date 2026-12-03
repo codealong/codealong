@@ -11,7 +11,7 @@ use crate::{
     api, attachments, bar, barfeed, board_ask, caret, chrome, config, desktop, dictation, editors,
     engine, flash, front, geometry, glass, harness, improve, irohnet, kept, launch, lineage,
     listen, model, os, panel, peek, peerfeed, perf, place_cmd, pointer, prdiff, quick, schedules,
-    sentfiles, sounds, start, starting, updates, util, view, waiting, zoom, Floating,
+    sentfiles, serve, sounds, start, starting, updates, util, view, waiting, zoom, Floating,
 };
 
 /// `Acme` → `project-acme-37036cd8`. Window labels allow letters, digits, `-`, `/`, `:` and `_`,
@@ -911,6 +911,14 @@ fn server_wait() -> Option<view::ServerWait> {
     view::server_wait()
 }
 
+/// Stops waiting on Codealong's server switching to this build: it's ended, with the agents and
+/// terminals it carries over, and a fresh one starts (serve.rs `start_fresh`). The loading screen's
+/// Start fresh, once a switch has gone on a while.
+#[tauri::command]
+fn start_server_fresh() {
+    serve::start_fresh();
+}
+
 /// Where automatic updates stand, for Settings and the sidebar (updates.rs).
 #[tauri::command]
 fn update_status(app: tauri::AppHandle) -> updates::View {
@@ -1242,7 +1250,7 @@ async fn read_markdown(path: String, asked: Option<bool>) -> Result<sentfiles::M
 /// it's one of its calls (`forward`).
 macro_rules! app_commands {
     ($($then:tt)*) => {
-        $($then)*![open_project_window, get_board, open_target, open_config, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, update_status, check_for_updates, restart_to_update, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
+        $($then)*![open_project_window, get_board, open_target, open_config, editor_icons, perf_mark, page_unfocused, window_keys, pointer_probe, popup_menu, pick_folders, fit_bar, show_main, take_opened_link, open_from_bar, peek_open, pr_at, session_at, peek_ready, peek_fit, peek_focus, peek_hide, peek_resize, peek_drag, keep_session, kept_session, kept_ready, kept_focus, kept_resize, kept_close, session_window, session_put_back, session_windows, side_window, side_windows, terminal_window, terminal_put_back, terminal_windows, kept_terminal, bar_feed, desktop_pins, pin_to_desktop, drag_to_desktop, unpin_from_desktop, desktop_feed, fit_desktop, desktop_hover, lineage_feed, show_quick, hide_quick, talk, quick_ready, show_waiting, waiting_asked, start_from_quick, quick_shortcut, pause_quick_shortcut, bar_mode, notch_shape, notch_drag, set_bar_mode, set_notch_open, notch_keys, keep_notch_session, review_in_codex, open_url, chrome_profiles, open_in_chrome, open_harness_link, open_pr_file, run_command, resume_session, switch_session_place, fork_session, sign_in, play_sound, server_wait, start_server_fresh, update_status, check_for_updates, restart_to_update, open_at_login, set_open_at_login, terminal_awake, set_terminal_awake, open_team_file, link_code_qr, start_session, move_session, board_answer, schedule_times, save_attachment, import_attachment, expand_attachments, open_attachment, open_file, reveal_file, edit_file, your_editor, terminal_file, your_terminal, path_kinds, sent_files, read_markdown]
     };
 }
 
@@ -1487,6 +1495,7 @@ pub(crate) fn manifest(cfg: &ts_rs::Config, v: &mut impl ts_rs::TypeVisitor) -> 
         app_cmd!(sign_in(name: String) -> ()),
         app_cmd!(play_sound(name: String, volume: u32) -> ()),
         app_cmd!(server_wait() -> Option<view::ServerWait>),
+        app_cmd!(start_server_fresh() -> ()),
         app_cmd!(update_status() -> updates::View),
         app_cmd!(check_for_updates() -> ()),
         app_cmd!(restart_to_update() -> ()),

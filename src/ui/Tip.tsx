@@ -12,11 +12,11 @@
 // session's conversation shows one now and then too, its own way (Working.tsx).
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { quickShortcut } from '../api';
+import { quickShortcut, startServerFresh } from '../api';
 import { useLatest } from '../latest';
 import { chordKeys } from '../menus';
 import { readStored, strings, writeStored } from '../stored';
-import { waitWords } from '../serverWait';
+import { FRESH_ASKS, offersFresh, waitWords } from '../serverWait';
 import { nextTip, shortcutCaps, shownNow, tipShows, TIPS, type Tip as TipData, type TipPlace, type TipShortcuts } from '../tips';
 import type { ServerWait } from '../types';
 import { MarkLive } from './MarkLive';
@@ -184,12 +184,41 @@ export function Reading({ what, place, late = false, className, server = false }
 function WaitLines({ wait, place }: { wait: ServerWait; place: ReadingPlace }) {
   const now = useNow(1000);
   const { what, detail } = waitWords(wait, now);
+  // Start fresh asks first, since it ends agents; once sent, the wait says what comes of it.
+  const [asking, setAsking] = useState(false);
+  const [sent, setSent] = useState(false);
+  const fresh = () => {
+    setSent(true);
+    // Only a flag for the wait to take, set in this process: failing, the button comes back.
+    startServerFresh().catch(() => setSent(false));
+  };
   return (
     <>
       <p className="ca-reading-what" role="status">
         {what}
       </p>
       {detail ? <p className="ca-reading-detail">{detail}</p> : <Tip place={place} />}
+      {offersFresh(wait, now) && !sent && (
+        <div className="ca-reading-fresh">
+          {asking ? (
+            <>
+              <p className="ca-reading-detail">{FRESH_ASKS}</p>
+              <div className="ca-reading-actions">
+                <button type="button" className="ca-btn ca-btn--ghost" onClick={() => setAsking(false)}>
+                  Keep waiting
+                </button>
+                <button type="button" className="ca-btn ca-btn--primary" onClick={fresh}>
+                  End them and start fresh
+                </button>
+              </div>
+            </>
+          ) : (
+            <button type="button" className="ca-btn" onClick={() => setAsking(true)}>
+              Start fresh…
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
 }
