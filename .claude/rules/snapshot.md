@@ -208,7 +208,7 @@ Starting is checked without starting one.
   in your login shell, and does whatever it does.
 - `--snapshot --schedule-times <time, as a schedule writes it>`: a time as a schedule reads it.
 - `--snapshot --schedule-run <schedule>`: runs it as Run now does, and notes the run. **Real:** a
-  session starts, or one is sent to.
+  session starts, one is sent to, or its command runs.
 
 ## Analytics
 

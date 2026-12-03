@@ -1326,6 +1326,14 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
                 }
                 Ok(schedule)
             })?;
+            // Switching a schedule to a command-only action drops any prompt queued for its old session.
+            if saved.run.to == To::Command {
+                let _ = change_runs(|r| {
+                    if let Some(t) = r.of.get_mut(&saved.id) {
+                        t.queued = None;
+                    }
+                });
+            }
             OpResult::Schedule(saved)
         }
         Op::Remove { id } => {

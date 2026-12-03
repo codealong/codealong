@@ -171,6 +171,8 @@ pub enum Note {
     Resumed { id: String, at: i64 },
     /// A turned-off orchestrator keeps no session and nothing waiting for one (`Job::Retire`).
     Retired { id: String },
+    /// A command-only schedule has no session to deliver queued prompts to (`To::Command`).
+    ClearQueue { id: String },
     /// What it found that's only to note (`Found::quiet`): seen from now on, without a run.
     Seen { id: String, seen: Vec<String> },
 }
@@ -438,8 +440,12 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
             continue;
         }
         // What waited for its session goes, paused or not: it was taken (Run now among it).
+        // A command-only schedule has no session, so any stale queued agent prompt is dropped
+        // rather than turning into an immediate shell execution.
         if let Some(q) = &track.queued {
-            if can_take(board, s, track) || now - q.at > DAY_MS {
+            if s.run.to == To::Command {
+                notes.push(Note::ClearQueue { id: s.id.clone() });
+            } else if can_take(board, s, track) || now - q.at > DAY_MS {
                 jobs.push(Job::Deliver { id: s.id.clone(), queued: q.clone() });
             }
             continue;
@@ -794,6 +800,11 @@ pub fn apply(runs: &mut Runs, note: &Note) {
                 (t.thread, t.thread_since, t.queued) = (None, None, None);
             }
         }
+        Note::ClearQueue { id } => {
+            if let Some(t) = runs.of.get_mut(id) {
+                t.queued = None;
+            }
+        }
     }
 }
 
@@ -966,6 +977,33 @@ fn command_dir_in(s: &Schedule, board: &Board, home: &std::path::Path) -> PathBu
     }
 }
 
+/// The working directory for a command-only schedule (`To::Command`): `$HOME` only when no folder
+/// was saved; otherwise the resolved worktree on disk, failing rather than falling back to `$HOME`
+/// if a worktree the board still lists has vanished from disk.
+fn command_cwd(s: &Schedule, board: &Board, home: &std::path::Path) -> std::result::Result<PathBuf, String> {
+    if s.run.folder.trim().is_empty() {
+        return Ok(home.to_path_buf());
+    }
+    let Some(lane) = place(s, board) else {
+        return Err(board_problem(s, board).unwrap_or_else(|| format!("{} isn't a worktree Codealong knows.", s.run.folder.trim())));
+    };
+    let dir = PathBuf::from(&lane.path);
+    if !dir.is_dir() {
+        return Err(format!("{} doesn't exist on disk.", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// The shell a schedule's commands run in: your login shell on Unix, or Git Bash (`procs::sh`) on
+/// Windows, where there is no Unix login-shell entry.
+fn schedule_shell() -> std::result::Result<String, String> {
+    if crate::os::is_windows() {
+        crate::procs::sh().map_err(crate::util::words)
+    } else {
+        Ok(crate::launch::login_shell())
+    }
+}
+
 /// Runs one of a schedule's commands through your login shell, in its folder, with what it's
 /// told of the schedule in its environment: what it printed when it succeeded, else why not.
 fn run_command(s: &Schedule, command: &str, since: Option<i64>, cwd: &std::path::Path) -> std::result::Result<String, String> {
@@ -973,10 +1011,12 @@ fn run_command(s: &Schedule, command: &str, since: Option<i64>, cwd: &std::path:
 }
 
 /// Runs a schedule command with an optional findings file (`CODEALONG_FINDINGS`) and timeout.
+/// Output buffers are bounded while draining and the child runs in its own process group so a
+/// timeout terminates descendants too.
 fn run_command_in(s: &Schedule, command: &str, since: Option<i64>, cwd: &std::path::Path, findings: Option<&str>, timeout: Duration) -> std::result::Result<String, String> {
     let dir = folder(&s.id);
     let _ = std::fs::create_dir_all(&dir);
-    let shell = crate::launch::login_shell();
+    let shell = schedule_shell()?;
     let mut env = vec![
         ("CODEALONG_SCHEDULE".to_string(), s.id.clone()),
         ("CODEALONG_STATE_DIR".to_string(), dir.to_string_lossy().into_owned()),
@@ -985,31 +1025,14 @@ fn run_command_in(s: &Schedule, command: &str, since: Option<i64>, cwd: &std::pa
     if let Some(path) = findings {
         env.push(("CODEALONG_FINDINGS".to_string(), path.to_string()));
     }
-    match crate::procs::run_in(&shell, &["-lc", command], cwd, &env, "", timeout) {
-        Ok(o) if o.ok => {
-            let mut out = o.out;
-            if out.len() > MOST_OUTPUT {
-                let cut = (0..=MOST_OUTPUT).rev().find(|&i| out.is_char_boundary(i)).unwrap_or(0);
-                out.truncate(cut);
-            }
-            Ok(out)
-        }
+    match crate::procs::run_in_bounded(&shell, &["-lc", command], cwd, &env, "", timeout, MOST_OUTPUT) {
+        Ok(o) if o.ok => Ok(o.out),
         Ok(o) => {
             let last = |text: &str| text.lines().map(str::trim).filter(|l| !l.is_empty()).last().map(|l| crate::util::one_line(l, 200));
             Err(last(&o.err).or_else(|| last(&o.out)).unwrap_or_else(|| "It exited with an error.".to_string()))
         }
         Err(e) => Err(crate::util::one_line(&crate::util::words(e), 200)),
     }
-}
-
-/// What a command-only run printed, trimmed and capped for its `RunRecord::said`.
-fn command_said(out: &str) -> String {
-    let text = out.trim();
-    if text.chars().count() <= COMMAND_SAID {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(COMMAND_SAID.saturating_sub(1)).collect();
-    format!("{}…", cut.trim_end())
 }
 
 /// Looks with a schedule's watch, and runs it for what it found that's new.
@@ -1212,12 +1235,10 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
             Some(k) => Some(k),
             None => return in_place_of(board, cfg, s, track, prompt, todos, now, home),
         },
-        To::Command => {
-            if let Some(why) = board_problem(s, board) {
-                return Step::Fail { why };
-            }
-            return Step::Command { command: s.run.command.trim().to_string(), cwd: command_dir_in(s, board, home).to_string_lossy().into_owned() };
-        }
+        To::Command => match command_cwd(s, board, home) {
+            Ok(cwd) => return Step::Command { command: s.run.command.trim().to_string(), cwd: cwd.to_string_lossy().into_owned() },
+            Err(why) => return Step::Fail { why },
+        },
     };
     let Some(key) = key else { return start_step(board, cfg, s, prompt, todos, now, home) };
     let Some((_, session)) = board.session(&key) else { return Step::Fail { why: "Its session is gone.".into() } };
@@ -1304,7 +1325,7 @@ fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedule, prompt: 
 
 /// Does a step: what it came to, and the session it went to (a copy, where its harness copied
 /// the session to go on with it), and the run left waiting.
-fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, file: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
+fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Track, step: Step, prompt: &str, cause: &Cause, file_ref: Option<&str>, file_path: Option<&str>) -> (RunRecord, Option<String>, Option<Queued>) {
     let now = now_ms();
     match step {
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
@@ -1326,7 +1347,7 @@ fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule
         Step::Wait { key, needs_you } => {
             let mut q = track.queued.clone().unwrap_or(Queued { at: now, ..Queued::default() });
             q.why.push(cause.said.clone());
-            q.files.extend(file.map(str::to_string));
+            q.files.extend(file_ref.map(str::to_string));
             q.todos.extend(cause.found.iter().filter_map(|f| f.todo.clone()));
             let said = format!("{} is {}: it gets this once its turn ends.", title_of(board, &key), if needs_you { "waiting on you" } else { "at work" });
             (record(cause, Outcome::Queued, said, Some(key.clone())), Some(key), Some(q))
@@ -1356,8 +1377,8 @@ fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule
                 Err(e) => (record(cause, Outcome::Failed, crate::util::words(e), Some(key.clone())), Some(key), None),
             }
         }
-        Step::Command { command, cwd } => match run_command_in(s, &command, track.runs.last().map(|r| r.at), std::path::Path::new(&cwd), file, COMMAND_WAIT) {
-            Ok(out) => (record(cause, Outcome::Ran, command_said(&out), None), None, None),
+        Step::Command { command, cwd } => match run_command_in(s, &command, track.runs.last().map(|r| r.at), std::path::Path::new(&cwd), file_path, COMMAND_WAIT) {
+            Ok(out) => (record(cause, Outcome::Ran, crate::util::truncate(out.trim(), COMMAND_SAID), None), None, None),
             Err(why) => (record(cause, Outcome::Failed, why, None), None, None),
         },
     }
@@ -1367,6 +1388,9 @@ fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule
 fn fire(engine: &Handle, id: &str, cause: Cause) -> Option<Done> {
     let (Ok(file), Ok(runs)) = (load(), load_runs()) else { return None };
     let Some(s) = file.schedules.iter().find(|s| s.id == id).cloned() else { return None };
+    if s.run.to == To::Command {
+        return Some(Done { queued: Some(None), ..Done::default() });
+    }
     let track = runs.of.get(id).cloned().unwrap_or_default();
     let cfg = match crate::config::current() {
         Ok(c) => c,
@@ -1405,10 +1429,12 @@ fn fire(engine: &Handle, id: &str, cause: Cause) -> Option<Done> {
             Err(why) => return skipped(&cause, format!("Its check failed: {why}")),
         }
     }
-    let file_ref = match findings(&s, &cause) {
+    let attachment = match findings(&s, &cause) {
         Ok(r) => r,
         Err(why) => return Some(Done { record: Some(record(&cause, Outcome::Failed, why, None)), fired: cause.fired.clone(), due: cause.due, ..Done::default() }),
     };
+    let file_ref = attachment.as_ref().map(|a| a.reference());
+    let file_path = attachment.as_ref().and_then(|a| crate::attachments::locate(&a.path)).map(|p| p.to_string_lossy().into_owned());
     let todos = todos_for(&board, &cause);
     let files: Vec<String> = file_ref.iter().cloned().collect();
     let prompt = if s.run.to == To::Command { String::new() } else { prompt_of(&s, std::slice::from_ref(&cause.said), &files, &todos, &board, now) };
@@ -1418,7 +1444,7 @@ fn fire(engine: &Handle, id: &str, cause: Cause) -> Option<Done> {
         false => step(&board, &cfg, &s, &track, &prompt, &todos, now),
     };
     let before = target(&board, &s, Some(&track));
-    let (mut rec, to, queued) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, file_ref.as_deref());
+    let (mut rec, to, queued) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, file_ref.as_deref(), file_path.as_deref());
     retire(engine, &s, before.as_deref(), &mut rec);
     rec.name = name.filter(|_| rec.outcome == Outcome::Started);
     Some(Done {
@@ -1477,16 +1503,25 @@ fn todos_for<'a>(board: &'a Board, cause: &Cause) -> Vec<&'a crate::todos::Todo>
     cause.found.iter().filter_map(|f| f.todo.as_deref()).filter_map(|id| board.todos.iter().find(|t| t.id == id)).collect()
 }
 
-/// Writes what a run is for to a file of its own, and says how a prompt refers to it; none when
-/// it's for nothing in particular (its time came).
-fn findings(s: &Schedule, cause: &Cause) -> std::result::Result<Option<String>, String> {
-    let worth: Vec<&Found> = cause.found.iter().filter(|f| f.todo.is_none() && (!f.title.trim().is_empty() || !f.text.trim().is_empty())).collect();
+/// Writes what a run is for to a file of its own, and returns the kept attachment: its Markdown
+/// reference goes into agent prompts and its filesystem path into `CODEALONG_FINDINGS` for
+/// command-only runs. For command-only schedules (`To::Command`), ready todos are included too
+/// since there is no prompt to carry them separately. None when there is nothing to write.
+fn findings(s: &Schedule, cause: &Cause) -> std::result::Result<Option<crate::attachments::Attachment>, String> {
+    let include_todos = s.run.to == To::Command;
+    let worth: Vec<&Found> = cause.found.iter().filter(|f| (include_todos || f.todo.is_none()) && (!f.title.trim().is_empty() || !f.text.trim().is_empty() || (include_todos && f.todo.is_some()))).collect();
     if worth.is_empty() {
         return Ok(None);
     }
     let mut md = format!("# What the schedule “{}” found\n\nWhy it ran: {}.\n", s.name.trim(), cause.said);
     for f in worth {
-        md.push_str(&format!("\n## {}\n", if f.title.trim().is_empty() { "Found" } else { f.title.trim() }));
+        let heading = match (f.todo.as_deref(), f.title.trim()) {
+            (Some(id), "") => format!("Todo {id}"),
+            (Some(id), title) => format!("{title} ({id})"),
+            (None, "") => "Found".to_string(),
+            (None, title) => title.to_string(),
+        };
+        md.push_str(&format!("\n## {heading}\n"));
         if !f.url.trim().is_empty() {
             md.push_str(&format!("\n{}\n", f.url.trim()));
         }
@@ -1494,7 +1529,7 @@ fn findings(s: &Schedule, cause: &Cause) -> std::result::Result<Option<String>, 
             md.push_str(&format!("\n```\n{}\n```\n", f.text.trim()));
         }
     }
-    crate::attachments::keep(md.as_bytes(), &format!("schedule-{}.md", s.id)).map(|a| Some(a.reference())).map_err(|e| format!("What it found couldn't be kept for its session to read: {e:#}"))
+    crate::attachments::keep(md.as_bytes(), &format!("schedule-{}.md", s.id)).map(Some).map_err(|e| format!("What it found couldn't be kept for its run to read: {e:#}"))
 }
 
 /// What a run's message (`prompt_of`) comes to on its card in the conversation (glance.rs): the
@@ -1567,6 +1602,9 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
     let back = || Some(Done { queued: Some(Some(q.clone())), ..Done::default() });
     let (Ok(file), Ok(runs)) = (load(), load_runs()) else { return back() };
     let Some(s) = file.schedules.iter().find(|s| s.id == id).cloned() else { return None };
+    if s.run.to == To::Command {
+        return Some(Done { queued: Some(None), ..Done::default() });
+    }
     let track = runs.of.get(id).cloned().unwrap_or_default();
     let Ok(cfg) = crate::config::current() else { return back() };
     let board = engine.board();
@@ -1585,7 +1623,7 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
         other => other,
     };
     let before = target(&board, &s, Some(&track));
-    let (mut rec, went, _) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, None);
+    let (mut rec, went, _) = act(engine, &board, &cfg, &s, &track, step, &prompt, &cause, None, None);
     retire(engine, &s, before.as_deref(), &mut rec);
     rec.name = run_name(&s, &cause).filter(|_| rec.outcome == Outcome::Started);
     Some(Done { record: Some(rec), thread: thread_after(&s, &went), follows: (s.run.to == To::Session).then(|| s.run.session.trim().to_string()), delivered: true, ..Done::default() })
@@ -2514,6 +2552,15 @@ mod tests {
         // Missing worktree fails before running.
         let missing = Schedule { run: Run { folder: "/work/gone".into(), ..cmd.run.clone() }, ..cmd.clone() };
         assert!(matches!(step_in(&board, &cfg, &missing, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")), Step::Fail { .. }));
+        // A worktree still listed on the board whose directory vanished on disk fails rather than
+        // falling back to home.
+        let vanished = "/nonexistent/codealong-vanished-worktree";
+        let stale_board = Board { lanes: vec![crate::fixtures::lane(vanished, Vec::new())], ..Board::default() };
+        let vanished_cmd = Schedule { run: Run { folder: vanished.into(), ..cmd.run.clone() }, ..cmd.clone() };
+        match step_in(&stale_board, &cfg, &vanished_cmd, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")) {
+            Step::Fail { why } => assert!(why.contains("doesn't exist on disk"), "{why}"),
+            other => panic!("expected Step::Fail for vanished dir, got {other:?}"),
+        }
         // Empty folder runs in home without requiring any worktree or account.
         let home_cmd = Schedule { run: Run { folder: String::new(), ..cmd.run.clone() }, ..cmd.clone() };
         match step_in(&board, &cfg, &home_cmd, &Track::default(), "", &[], 0, std::path::Path::new("/home/u")) {
@@ -2527,15 +2574,79 @@ mod tests {
         counted(&mut t, &ran, true, 1000, &Fake::utc());
         assert_eq!(t.day, Some(RunDay { day: 0, runs: 1 }));
         assert!(t.started.is_none());
-        // Output formatting trims and caps cleanly.
-        assert_eq!(command_said("  pruned 2  \n"), "pruned 2");
-        assert_eq!(command_said("   \n"), "");
+        // Output formatting via util::truncate trims and caps cleanly.
+        assert_eq!(crate::util::truncate("  pruned 2  \n".trim(), COMMAND_SAID), "pruned 2");
+        assert_eq!(crate::util::truncate("   \n".trim(), COMMAND_SAID), "");
         let long = "x".repeat(COMMAND_SAID + 40);
-        let capped = command_said(&long);
+        let capped = crate::util::truncate(&long, COMMAND_SAID);
         assert!(capped.ends_with('…') && capped.chars().count() == COMMAND_SAID);
         // Command schedules never name or start a session thread.
         assert_eq!(run_name(&cmd, &Cause::default()), None);
         assert_eq!(thread_after(&cmd, &None), None);
         assert!(!starting(&board, &cmd, &Track::default()));
+    }
+
+    #[test]
+    fn queued_prompt_on_paused_schedule_edited_to_command_is_cleared_without_running() {
+        let z = Fake::utc();
+        let now = ms(&z, 2026, 10, 20, 9, 0);
+        let s = Schedule {
+            id: "s-q".into(),
+            name: "Was thread".into(),
+            paused: true,
+            when: When::Time { rule: "daily 9:00".into() },
+            run: Run { to: To::Command, command: "echo should-not-run".into(), ..Run::default() },
+            ..Schedule::default()
+        };
+        let track = Track { queued: Some(Queued { at: now - 1000, why: vec!["its 9:00 run".into()], ..Queued::default() }), ..armed(now - 5000) };
+        let mut runs = Runs { of: [("s-q".to_string(), track)].into(), ..Runs::default() };
+        let (jobs, notes) = plan(&File { schedules: vec![s], ..File::default() }, &runs, &board(), &HashSet::new(), now, &z);
+        assert!(jobs.is_empty(), "queued prompt must not execute command: {jobs:?}");
+        assert_eq!(notes, vec![Note::ClearQueue { id: "s-q".into() }]);
+        apply(&mut runs, &notes[0]);
+        assert!(runs.of["s-q"].queued.is_none());
+    }
+
+    #[test]
+    fn command_findings_pass_readable_path_and_include_ready_todos() {
+        let s = Schedule {
+            id: "s-todo-cmd".into(),
+            name: "Ready todos".into(),
+            when: When::Event { event: Event::TodoReady, repo: String::new(), label: String::new(), mine: false },
+            run: Run { to: To::Command, command: "cat \"$CODEALONG_FINDINGS\"".into(), ..Run::default() },
+            ..Schedule::default()
+        };
+        let cause = Cause {
+            why: "Fix login and 1 more".into(),
+            said: "run for Fix login and 1 more".into(),
+            found: vec![
+                Found { id: "todo:t-1".into(), title: "Fix login".into(), todo: Some("t-1".into()), ..Found::default() },
+                Found { id: "todo:t-2".into(), title: "Ship metrics".into(), text: "Include p95".into(), todo: Some("t-2".into()), ..Found::default() },
+            ],
+            ..Cause::default()
+        };
+        let att = findings(&s, &cause).unwrap().expect("findings attachment for ready todos");
+        let path = crate::attachments::locate(&att.path).expect("located on disk");
+        let path_str = path.to_string_lossy().into_owned();
+        assert!(!path_str.starts_with('['), "must be filesystem path, not markdown ref: {path_str}");
+        let out = run_command_in(&s, "cat \"$CODEALONG_FINDINGS\"", None, &std::env::temp_dir(), Some(&path_str), Duration::from_secs(10)).unwrap();
+        assert!(out.contains("Fix login (t-1)"), "{out}");
+        assert!(out.contains("Ship metrics (t-2)"), "{out}");
+        assert!(out.contains("Include p95"), "{out}");
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+        let _ = std::fs::remove_dir_all(folder(&s.id));
+        // Session schedules still omit todo-only findings because `prompt_of` carries todos separately.
+        let sess = Schedule { run: Run { to: To::New, prompt: "Work it".into(), ..Run::default() }, ..s };
+        assert!(findings(&sess, &cause).unwrap().is_none());
+    }
+
+    #[test]
+    fn schedule_shell_uses_windows_sh_not_unix_login_shell_on_windows() {
+        crate::os::as_if(crate::os::Os::Windows, || match schedule_shell() {
+            Ok(sh) => assert_ne!(sh, "/bin/zsh", "Windows must not fall back to /bin/zsh"),
+            Err(why) => assert!(why.contains("Git Bash"), "{why}"),
+        });
     }
 }
