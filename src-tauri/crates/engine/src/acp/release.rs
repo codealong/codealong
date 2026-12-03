@@ -332,6 +332,7 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         }
         state().sessions.remove(key);
         super::remember::clear_unflushed_queue(key);
+        super::handover::clear_active_idle_dispatch(key);
     }
     notify(Change::Board);
     retire_if_stale(&account);

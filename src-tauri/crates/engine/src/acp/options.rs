@@ -290,6 +290,29 @@ pub(super) fn apply_queued_switch(ag: &Agent, key: &str, id: &str, model: Option
     (!failed.is_empty()).then(|| format!("Queued switch failed: {}.", failed.join("; ")))
 }
 
+/// Applies any queued model/effort switch on `key` right after `load` and before sending a
+/// recovered idle prompt via `send_held`, recording any switch error on `h.error`.
+pub(super) fn apply_pending_before_prompt(ag: &Agent, key: &str, id: &str) {
+    let pending = {
+        let st = state();
+        st.sessions
+            .get(key)
+            .filter(|h| h.pending_model.is_some() || h.pending_effort.is_some())
+            .map(|h| (h.pending_model.clone(), h.pending_effort.clone(), h.options.clone()))
+    };
+    if let Some((model, effort, options)) = pending {
+        if let Some(se) = apply_queued_switch(ag, key, id, model, effort, options) {
+            set(key, |h| match h.error.as_mut() {
+                Some(e) => {
+                    e.push(' ');
+                    e.push_str(&se);
+                }
+                None => h.error = Some(se),
+            });
+        }
+    }
+}
+
 /// The id of a session's config option in `category` (ACP's `model`, `thought_level`) when it
 /// offers `value`.
 pub(super) fn offered_option(options: &Value, category: &str, value: &str) -> Option<String> {

@@ -1001,8 +1001,8 @@ pub(in crate::acp) fn notify_superseded(h: &mut Hosted, turn: &Claim, req_id: Op
     let Some(s) = h.superseded.take() else { return false };
     let timed_out_handoff = {
         let mut rec = s.recovery.lock().unwrap_or_else(|e| e.into_inner());
+        rec.prev_outcome.get_or_insert_with(|| SettledOutcome::from_result(&r));
         if rec.state == HandoffState::TimedOut {
-            rec.prev_outcome = Some(SettledOutcome::from_result(&r));
             rec.state = HandoffState::HandedOff;
             Some((rec.steer_id.clone(), rec.prev_recovery.take()))
         } else {

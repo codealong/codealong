@@ -1289,8 +1289,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
     match queue::seed_starting_prompt(key, &turn, text, author, cut_at.is_none()) {
         Ok(true) => {}
         Ok(false) => {
-            drop(ag);
-            drop(_loading);
+            drop((ag, _loading));
             retire_if_stale(&a.name);
             bail!("Stopped before it was sent.");
         }
@@ -1301,6 +1300,7 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             return Err(e);
         }
     }
+    options::apply_pending_before_prompt(&ag, key, &id);
     drop(_loading);
     run_turn_as(ag.into_arc(), key.to_string(), text.to_string(), author, turn);
     Ok(CarriedOn::Sent(crate::send::sent("Sent.".into())))

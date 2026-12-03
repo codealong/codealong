@@ -491,44 +491,33 @@ fn parse_batch_items(text: &str) -> Option<Vec<String>> {
     Some(items)
 }
 
-/// Claims the next prompt to run from `h.queue` into `h.starting_prompt` (tagged with `claim`,
-/// so it stays persisted in `hosted.json` and recoverable on Stop/write-failure until
-/// `session/prompt` is written to the adapter pipe):
-/// - Any queued user prompt runs first (one per turn, unchanged).
-/// - Otherwise, if the head is a Codealong message, consecutive Codealong messages up to
-///   `MAX_BATCH_ITEMS` / `MAX_BATCH_BYTES` are coalesced into one turn.
-/// - Otherwise, pops the head message unchanged.
-pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<String> {
+/// Selects and removes the next runnable prompt (or coalesced Codealong batch) from
+/// `h.priority_next` / `h.queue`, returning `(entry, is_priority)`. Shared by `take_next_for`
+/// (loaded adapters) and cold recovered idle dispatch (`acp/handover.rs`) so both apply identical
+/// user-first and Codealong batching rules.
+pub(super) fn take_next_prompt(h: &mut Hosted) -> Option<(HeldPrompt, bool)> {
     if !h.priority_next.is_empty() {
         let entry = h.priority_next.remove(0);
-        let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt { priority: true, ..StartingPrompt::new(entry, claim) });
-        return Some(text);
+        return Some((entry, true));
     }
     if h.queue.is_empty() {
         return None;
     }
     if let Some(pos) = h.queue.iter().position(is_user) {
         let entry = h.queue.remove(pos);
-        let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt::new(entry, claim));
-        return Some(text);
+        return Some((entry, false));
     }
     if !is_codealong(&h.queue[0]) {
         let entry = h.queue.remove(0);
-        let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt::new(entry, claim));
-        return Some(text);
+        return Some((entry, false));
     }
     let Some(first_body) = crate::send::from_codealong(&h.queue[0].text) else {
         let entry = h.queue.remove(0);
-        let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt::new(entry, claim));
-        return Some(text);
+        return Some((entry, false));
     };
     let mut count = 1usize;
     let mut bytes = first_body.len();
@@ -545,17 +534,28 @@ pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<Stri
     }
     if count == 1 {
         let entry = h.queue.remove(0);
-        let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt::new(entry, claim));
-        return Some(text);
+        return Some((entry, false));
     }
     let drained: Vec<HeldPrompt> = h.queue.drain(..count).collect();
     h.queue_gen = h.queue_gen.wrapping_add(1);
     let bodies: Vec<&str> = drained.iter().map(|m| crate::send::from_codealong(&m.text).unwrap_or(&m.text)).collect();
     let text = format_batch(&bodies);
-    let msg = HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text: text.clone(), author: Some(QueueAuthor::Codealong) };
-    h.starting_prompt = Some(StartingPrompt::new(msg, claim));
+    let msg = HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text, author: Some(QueueAuthor::Codealong) };
+    Some((msg, false))
+}
+
+/// Claims the next prompt to run from `h.queue` into `h.starting_prompt` (tagged with `claim`,
+/// so it stays persisted in `hosted.json` and recoverable on Stop/write-failure until
+/// `session/prompt` is written to the adapter pipe):
+/// - Any queued user prompt runs first (one per turn, unchanged).
+/// - Otherwise, if the head is a Codealong message, consecutive Codealong messages up to
+///   `MAX_BATCH_ITEMS` / `MAX_BATCH_BYTES` are coalesced into one turn.
+/// - Otherwise, pops the head message unchanged.
+pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<String> {
+    let (entry, priority) = take_next_prompt(h)?;
+    let text = entry.text.clone();
+    h.starting_prompt = Some(StartingPrompt { priority, ..StartingPrompt::new(entry, claim) });
     Some(text)
 }
 
@@ -1160,6 +1160,7 @@ pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
         let switch_err = pending.and_then(|(id, model, effort, options)| apply_queued_switch(&ag, &key, &id, model, effort, options));
         let next = {
             let _sync = lock_turn_sync();
+            super::handover::clear_active_idle_dispatch(&key);
             let mut st = state();
             let Some(h) = st.sessions.get_mut(&key) else { return };
             if let Some(se) = switch_err {

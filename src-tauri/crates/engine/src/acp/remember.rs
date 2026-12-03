@@ -251,46 +251,62 @@ fn pending_turn_mark(key: &str) -> Option<(i64, TurnMark)> {
         .and_then(|q| q.pending_turn_mark.or_else(|| q.clear_turn_began.map(|b| (b, TurnMark::Done))))
 }
 
-/// Marks `key` in `UNFLUSHED_QUEUES` with `dispatch_idle_priority = true` so a skipped-adapter
-/// `PromptRequired` on an already-ended idle turn (`turn: None` on disk) is carried across `exec`
-/// and dispatched once on the replacement server even when the `hosted.json` write succeeded.
-pub(super) fn mark_idle_priority_dispatch(key: &str) {
+/// Builds a live `HandedRecoveredQueue` snapshot with `dispatch_idle_priority = true` for `key`
+/// under `TURN_SYNC`, preserving any existing pending `TurnMark` and any queued model/effort
+/// switches (`pending_model` / `pending_effort`).
+pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -> Option<super::handover::HandedRecoveredQueue> {
     let existing_mark = pending_turn_mark(key);
-    let snap = {
-        let st = state();
-        st.sessions.get(key).map(|h| {
-            let mut q = match queue_write_for(key, h, None, None) {
-                Some(w) => super::handover::HandedRecoveredQueue::from_queue_write(key, h.account.clone(), h.id.clone(), h.cwd.clone(), &w, existing_mark),
-                None => {
-                    let mut all_q = h.priority_next.clone();
-                    for m in &h.queue {
-                        if !all_q.iter().any(|e| e.id == m.id) {
-                            all_q.push(m.clone());
-                        }
-                    }
-                    super::handover::HandedRecoveredQueue {
-                        key: key.to_string(),
-                        account: h.account.clone(),
-                        id: h.id.clone(),
-                        cwd: h.cwd.clone(),
-                        queue: all_q,
-                        priority_next: Vec::new(),
-                        priority_next_ids: h.priority_next.iter().map(|m| m.id.clone()).collect(),
-                        returned: h.returned.clone(),
-                        clear_turn_began: match existing_mark {
-                            Some((b, TurnMark::Done)) => Some(b),
-                            _ => None,
-                        },
-                        pending_turn_mark: existing_mark,
-                        dispatch_idle_priority: true,
+    let st = state();
+    st.sessions.get(key).map(|h| {
+        let mut q = match queue_write_for(key, h, None, None) {
+            Some(w) => super::handover::HandedRecoveredQueue::from_queue_write(
+                key,
+                h.account.clone(),
+                h.id.clone(),
+                h.cwd.clone(),
+                &w,
+                existing_mark,
+                h.pending_model.clone(),
+                h.pending_effort.clone(),
+            ),
+            None => {
+                let mut all_q = h.priority_next.clone();
+                for m in &h.queue {
+                    if !all_q.iter().any(|e| e.id == m.id) {
+                        all_q.push(m.clone());
                     }
                 }
-            };
-            q.dispatch_idle_priority = true;
-            q
-        })
-    };
-    if let Some(q) = snap {
+                super::handover::HandedRecoveredQueue {
+                    key: key.to_string(),
+                    account: h.account.clone(),
+                    id: h.id.clone(),
+                    cwd: h.cwd.clone(),
+                    queue: all_q,
+                    priority_next: Vec::new(),
+                    priority_next_ids: h.priority_next.iter().map(|m| m.id.clone()).collect(),
+                    returned: h.returned.clone(),
+                    clear_turn_began: match existing_mark {
+                        Some((b, TurnMark::Done)) => Some(b),
+                        _ => None,
+                    },
+                    pending_turn_mark: existing_mark,
+                    dispatch_idle_priority: true,
+                    pending_model: h.pending_model.clone(),
+                    pending_effort: h.pending_effort.clone(),
+                }
+            }
+        };
+        q.dispatch_idle_priority = true;
+        q
+    })
+}
+
+/// Marks `key` in `UNFLUSHED_QUEUES` with `dispatch_idle_priority = true` under `TURN_SYNC` so
+/// idle runnable prompts (and any queued model/effort switches) on a skipped adapter (`turn: None`
+/// on disk) are carried across `exec` and dispatched once on the replacement server, serialized
+/// cleanly against concurrent queue edits like `unqueue`.
+pub(super) fn mark_idle_priority_dispatch_locked(sync: &SyncGuard, key: &str) {
+    if let Some(q) = snapshot_live_idle_dispatch_locked(sync, key) {
         record_unflushed_queue(q);
     }
 }
@@ -625,9 +641,9 @@ pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, ac
 /// it once a write succeeds.
 pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) -> Result<()> {
     let prepared = state().sessions.get(key).and_then(|h| {
-        queue_write_for(key, h, None, None).map(|w| (h.account.clone(), h.id.clone(), h.cwd.clone(), w))
+        queue_write_for(key, h, None, None).map(|w| (h.account.clone(), h.id.clone(), h.cwd.clone(), h.pending_model.clone(), h.pending_effort.clone(), w))
     });
-    let Some((account, id, cwd, w)) = prepared else {
+    let Some((account, id, cwd, pending_model, pending_effort, w)) = prepared else {
         if let Some((began, mark)) = turn_mark {
             note_turn_locked(sync, key, began, mark);
         }
@@ -652,7 +668,16 @@ pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_m
             }
         }
         Err(_) => {
-            record_unflushed_queue(super::handover::HandedRecoveredQueue::from_queue_write(key, account, id, cwd, &w, effective_turn_mark));
+            record_unflushed_queue(super::handover::HandedRecoveredQueue::from_queue_write(
+                key,
+                account,
+                id,
+                cwd,
+                &w,
+                effective_turn_mark,
+                pending_model,
+                pending_effort,
+            ));
             if let Some(h) = state().sessions.get_mut(key) {
                 h.unflushed_queue = true;
             }

@@ -375,6 +375,8 @@ struct HandOverSlot {
     #[cfg(test)]
     before_accept_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
+    after_claim_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
     after_remove_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -386,18 +388,20 @@ impl HandOverSlot {
             #[cfg(test)]
             before_accept_hook: Mutex::new(None),
             #[cfg(test)]
+            after_claim_hook: Mutex::new(None),
+            #[cfg(test)]
             after_remove_hook: Mutex::new(None),
         }
     }
 }
 
 /// Synchronous callback invoked on the stdout reader thread right after a request's answer (or
-/// stream-close `Failure::Closed`) is removed from `waiting` and before the waiter wakes up.
-/// Must be fast and never acquire locks above leaf state.
+/// stream-close `Failure::Closed`) is claimed and before the ID leaves `waiting` or the waiter
+/// wakes up. Must be fast and never acquire locks above leaf state.
 pub type AnswerHook = Box<dyn FnOnce(&Answer) + Send>;
 
 struct Waiter {
-    tx: Sender<Answer>,
+    tx: Option<Sender<Answer>>,
     on_answer: Option<AnswerHook>,
 }
 
@@ -463,20 +467,21 @@ fn spawn_reader(
             }
             enum Accepted {
                 Stopped,
-                Answer(Option<Waiter>, Answer),
+                Answer(Option<Sender<Answer>>, Answer),
                 Event,
             }
             // Synchronize reply acceptance with `stop_reader`'s `StopRequested` under
-            // `hand_over_slot.state`, and publish `on_answer` BEFORE removing `id` from `waiting`
-            // (without holding `waiting` across the callback) so rollback draining can never see a
-            // removed request whose accepted disposition is still `Uncertain`.
+            // `hand_over_slot.state`, claiming BOTH `tx` and `on_answer` atomically while leaving
+            // `id` in `waiting` until `on_answer` publishes the disposition, so neither
+            // `abort_with_pause` nor rollback draining can observe a conflicting or `Uncertain`
+            // outcome for an accepted reply.
             let accepted = {
                 let mut slot = lock(&reader.hand_over_slot.state);
                 if matches!(*slot, HandOverState::StopRequested) {
                     *slot = HandOverState::Committed;
                     reader.hand_over_slot.cv.notify_all();
                     Accepted::Stopped
-                } else if let Some((id, on_answer)) = reader.take_answer_hook(&msg) {
+                } else if let Some((id, tx, on_answer)) = reader.claim_answer(&msg) {
                     let ans = match msg.get("error") {
                         Some(e) => Err(Failure::Refused(e.clone())),
                         None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
@@ -484,21 +489,25 @@ fn spawn_reader(
                     if let Some(cb) = on_answer {
                         cb(&ans);
                     }
-                    let waiter = lock(&reader.waiting).as_mut().and_then(|w| w.remove(&id));
-                    Accepted::Answer(waiter, ans)
+                    #[cfg(test)]
+                    if let Some(hook) = lock(&reader.hand_over_slot.after_claim_hook).take() {
+                        hook();
+                    }
+                    let _ = lock(&reader.waiting).as_mut().and_then(|w| w.remove(&id));
+                    Accepted::Answer(tx, ans)
                 } else {
                     Accepted::Event
                 }
             };
             match accepted {
                 Accepted::Stopped => return true,
-                Accepted::Answer(waiter, ans) => {
+                Accepted::Answer(tx, ans) => {
                     #[cfg(test)]
                     if let Some(hook) = lock(&reader.hand_over_slot.after_remove_hook).take() {
                         hook();
                     }
-                    if let Some(waiter) = waiter {
-                        let _ = waiter.tx.send(ans);
+                    if let Some(tx) = tx {
+                        let _ = tx.send(ans);
                     }
                 }
                 Accepted::Event => on(&reader, Heard::Line(&msg)),
@@ -615,7 +624,9 @@ fn spawn_reader(
             if let Some(cb) = waiter.on_answer {
                 cb(&ans);
             }
-            let _ = waiter.tx.send(ans);
+            if let Some(tx) = waiter.tx {
+                let _ = tx.send(ans);
+            }
         }
         on(&reader, Heard::Closed(&last));
     });
@@ -739,7 +750,7 @@ impl Client {
         let mut receivers = HashMap::with_capacity(pending_ids.len());
         for &id in pending_ids {
             let (tx, rx) = channel();
-            waiting.insert(id, Waiter { tx, on_answer: hooks.remove(&id) });
+            waiting.insert(id, Waiter { tx: Some(tx), on_answer: hooks.remove(&id) });
             receivers.insert(id, rx);
         }
         let own_group = owns_group(pid);
@@ -1027,7 +1038,9 @@ impl Link {
             if let Some(cb) = waiter.on_answer {
                 cb(&ans);
             }
-            let _ = waiter.tx.send(ans);
+            if let Some(tx) = waiter.tx {
+                let _ = tx.send(ans);
+            }
         }
     }
 
@@ -1154,7 +1167,7 @@ impl Link {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, answer) = channel();
         match lock(&self.waiting).as_mut() {
-            Some(waiting) => waiting.insert(id, Waiter { tx, on_answer }),
+            Some(waiting) => waiting.insert(id, Waiter { tx: Some(tx), on_answer }),
             None => return Some(Err((Failure::Closed(self.last_words()), false))),
         };
         match self.write_if_tracked(&self.marked(request_line(id, method, params)), deadline, wanted) {
@@ -1208,16 +1221,22 @@ impl Link {
         line
     }
 
-    /// Matches `msg` as the answer to a waiting request (no `method`, matching `id`) and takes
-    /// its `on_answer` callback while keeping `id` in `waiting` until the callback has published
-    /// the answer's disposition.
-    fn take_answer_hook(&self, msg: &Value) -> Option<(u64, Option<AnswerHook>)> {
+    /// Matches `msg` as the answer to a waiting request (no `method`, matching `id`) and
+    /// atomically claims BOTH `tx` and `on_answer` while keeping `id` visible in `waiting` until
+    /// `on_answer` finishes publishing the disposition.
+    fn claim_answer(&self, msg: &Value) -> Option<(u64, Option<Sender<Answer>>, Option<AnswerHook>)> {
         if msg.get("method").and_then(Value::as_str).is_some() {
             return None;
         }
         let id = msg.get("id").and_then(Value::as_u64)?;
-        let hook = lock(&self.waiting).as_mut()?.get_mut(&id)?.on_answer.take();
-        Some((id, hook))
+        let mut waiting = lock(&self.waiting);
+        let waiter = waiting.as_mut()?.get_mut(&id)?;
+        let tx = waiter.tx.take();
+        let hook = waiter.on_answer.take();
+        if tx.is_none() && hook.is_none() {
+            return None;
+        }
+        Some((id, tx, hook))
     }
 
     fn forget(&self, id: u64) {
@@ -2009,5 +2028,56 @@ mod tests {
         assert!(client.stop_reader(Duration::from_secs(5)));
         assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Err(Failure::Refused(_)))));
         client.end_gracefully(Duration::from_millis(200));
+    }
+
+    #[test]
+    fn abort_between_claim_and_remove_still_delivers_accepted_answer_to_waiter() {
+        let (parked_tx, parked_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let script = r#"read req; id=${req#*\"id\":}; id=${id%%,*}; printf '{"id":%s,"error":{"code":-32603,"message":"refused"}}\n' "$id"; cat >/dev/null"#;
+        let mut cmd = Command::new(crate::procs::posix_tool("sh"));
+        cmd.args(["-c", script]);
+        let client = spawn_test_client(cmd, Stderr::Tail, Wire::Bare, |_, _| {}).unwrap();
+
+        // Park the reader AFTER `claim_answer` + `on_answer` have run, BEFORE `waiting.remove(&id)`.
+        *lock(&client.hand_over_slot.after_claim_hook) = Some(Box::new(move || {
+            let _ = parked_tx.send(());
+            let _ = release_rx.recv();
+        }));
+
+        let hook_saw_refused = Arc::new(AtomicBool::new(false));
+        let hook_saw_closed = Arc::new(AtomicBool::new(false));
+        let hook_ref = hook_saw_refused.clone();
+        let hook_cls = hook_saw_closed.clone();
+        let (req_id, rx) = client
+            .try_start_request_if_watched(
+                "_session/steering",
+                json!({}),
+                Some(Instant::now() + Duration::from_secs(5)),
+                Box::new(move |ans| match ans {
+                    Err(Failure::Refused(_)) => hook_ref.store(true, Ordering::SeqCst),
+                    Err(Failure::Closed(_)) => hook_cls.store(true, Ordering::SeqCst),
+                    _ => {}
+                }),
+                || true,
+            )
+            .unwrap()
+            .unwrap();
+
+        parked_rx.recv_timeout(Duration::from_secs(5)).expect("reader parked between claim_answer and waiting.remove");
+        // Request is still visible in `pending_ids()` while `after_claim_hook` is parked, and
+        // `on_answer` already recorded `Refused`.
+        assert!(client.pending_ids().contains(&req_id));
+        assert!(hook_saw_refused.load(Ordering::SeqCst));
+
+        // Run `abort()` right in the gap between `claim_answer` and `waiting.remove`: `abort()`
+        // drains `waiting`, but must NOT deliver `Failure::Closed` to our waiter or re-fire `on_answer`!
+        client.abort();
+        assert!(!hook_saw_closed.load(Ordering::SeqCst), "abort must not invoke on_answer with Closed");
+        assert!(rx.try_recv().is_err(), "abort must not send Failure::Closed to already-claimed waiter");
+
+        // Release the reader: waiter receives the EXACT accepted `Failure::Refused` matching `on_answer`.
+        let _ = release_tx.send(());
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Err(Failure::Refused(_)))), "waiter must receive accepted Refused, never Closed");
     }
 }
