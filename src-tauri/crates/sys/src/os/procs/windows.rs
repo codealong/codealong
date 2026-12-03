@@ -562,49 +562,112 @@ pub fn write_within(pipe: &mut (impl std::io::Write + std::os::windows::io::AsRa
     }
 }
 
-/// On Windows a grouped child is assigned to a Job Object once spawned (`Group::attach`) rather
-/// than configured pre-spawn.
-pub fn own_group(_cmd: &mut std::process::Command) {}
+/// Starts a grouped child suspended on Windows so `Group::attach` assigns it to a Job Object
+/// before its primary thread runs a single instruction (and before a launcher such as Git Bash
+/// can spawn any descendant outside the job).
+pub fn own_group(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+    cmd.creation_flags(CREATE_SUSPENDED);
+}
 
-/// Holds a Windows Job Object assigned to a child process so a timeout terminates every
-/// descendant—including orphaned Git Bash background jobs whose intermediate parent exited—
-/// instead of relying on a cached, capped process snapshot.
+/// Holds a Windows Job Object assigned to a child process before it resumes, so a timeout
+/// terminates every descendant—including launchers that spawn a shell immediately and orphaned
+/// Git Bash background jobs whose intermediate parent exited.
 pub struct Group {
-    job: Option<std::os::windows::io::OwnedHandle>,
+    job: std::os::windows::io::OwnedHandle,
 }
 
 impl Group {
-    /// Creates an anonymous Job Object and assigns `child` to it; every descendant inherits it.
-    pub fn attach(child: &std::process::Child) -> Self {
+    /// Creates an anonymous Job Object, assigns the suspended `child` to it, and resumes `child`
+    /// only once job assignment succeeds. On failure, terminates and reaps the suspended child so
+    /// nothing escapes unassigned.
+    pub fn attach(child: &mut std::process::Child) -> std::io::Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
         // SAFETY: null security attributes and null name create an unnamed job object owned by
         // this process; null return means creation failed.
         let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if raw.is_null() {
-            return Group { job: None };
+            let err = std::io::Error::last_os_error();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
         }
         // SAFETY: `raw` is a non-null, newly created kernel handle we own exclusively.
         let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-        // SAFETY: both `job` and `child`'s process handle are valid open handles.
-        let assigned = unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) != 0 };
-        Group { job: assigned.then_some(job) }
+        // SAFETY: both `job` and `child`'s process handle are valid open handles; `child` is still
+        // suspended from `own_group`.
+        if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
+            let err = std::io::Error::last_os_error();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+        if let Err(err) = resume_threads(child.id()) {
+            // SAFETY: `job` is a valid job object handle owned by us.
+            unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
+        Ok(Group { job })
     }
 
-    /// Terminates every process in the job object, falling back to `tree` + `child.kill()` if
-    /// job assignment failed.
+    /// Terminates every process in the job object.
     pub fn kill(&mut self, child: &mut std::process::Child) {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::TerminateJobObject;
-        if let Some(job) = self.job.as_ref() {
-            // SAFETY: `job` is a valid job object handle owned by `self`.
-            unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
-        } else if let Some(t) = tree(child.id()) {
-            for &pid in t.pids.iter().rev() {
-                let _ = signal(pid, super::Signal::Kill);
+        // SAFETY: `self.job` is a valid job object handle owned by `self`.
+        unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
+        let _ = child.kill();
+    }
+}
+
+/// Resumes every thread of `pid`, started suspended by `own_group`.
+fn resume_threads(pid: u32) -> std::io::Result<()> {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{Thread32First, Thread32Next, THREADENTRY32, TH32CS_SNAPTHREAD};
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    // SAFETY: taking a system-wide thread snapshot has no invalid pointer inputs.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snap == INVALID_HANDLE_VALUE {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+    let mut resumed = 0usize;
+    let mut first_err: Option<std::io::Error> = None;
+    // SAFETY: `snap` is a valid snapshot handle and `entry.dwSize` is initialized.
+    if unsafe { Thread32First(snap, &mut entry) } != 0 {
+        loop {
+            if entry.th32OwnerProcessID == pid {
+                // SAFETY: opening a thread we just spawned with suspend/resume access.
+                let th = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if !th.is_null() {
+                    // SAFETY: `th` is a valid open thread handle.
+                    let prev = unsafe { ResumeThread(th) };
+                    unsafe { CloseHandle(th) };
+                    if prev != u32::MAX {
+                        resumed += 1;
+                    } else if first_err.is_none() {
+                        first_err = Some(std::io::Error::last_os_error());
+                    }
+                } else if first_err.is_none() {
+                    first_err = Some(std::io::Error::last_os_error());
+                }
+            }
+            entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+            if unsafe { Thread32Next(snap, &mut entry) } == 0 {
+                break;
             }
         }
-        let _ = child.kill();
+    }
+    // SAFETY: `snap` is valid and owned by this call.
+    unsafe { CloseHandle(snap) };
+    if resumed > 0 {
+        Ok(())
+    } else {
+        Err(first_err.unwrap_or_else(|| std::io::Error::other("no suspended thread found to resume")))
     }
 }
 

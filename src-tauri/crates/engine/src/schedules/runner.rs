@@ -132,6 +132,10 @@ pub struct Cause {
     /// Asked to start its session afresh (`Op::Fresh`): a new one takes over now, from its notes,
     /// and the one it kept going is marked done.
     pub fresh: bool,
+    /// When set (e.g. by an in-flight watch), `fire()` only runs if the schedule's `updated_at`
+    /// still matches this revision so an edit made while the watch ran isn't triggered by stale
+    /// findings.
+    pub revision: Option<i64>,
 }
 
 /// When this machine first saw a shared schedule's time due, as `(due, at)`, from what it noted
@@ -172,8 +176,9 @@ pub enum Note {
     /// A turned-off orchestrator keeps no session and nothing waiting for one (`Job::Retire`).
     Retired { id: String },
     /// A command-only schedule has no session to deliver queued prompts to (`To::Command`); tied to
-    /// the queued item's timestamp so a newer prompt queued after switching back isn't dropped.
-    ClearQueue { id: String, at: i64 },
+    /// the full queued payload and schedule revision so an append or edit back to a session isn't
+    /// dropped.
+    ClearQueue { id: String, queued: Queued, updated_at: i64 },
     /// What it found that's only to note (`Found::quiet`): seen from now on, without a run.
     Seen { id: String, seen: Vec<String> },
 }
@@ -292,7 +297,13 @@ impl Scheduler {
         let claims: Vec<&Job> = jobs.iter().filter(|j| matches!(j, Job::Fire { .. } | Job::Deliver { .. })).collect();
         if !notes.is_empty() || !claims.is_empty() {
             let noted = change_runs(|r| {
-                notes.iter().for_each(|n| apply(r, n));
+                let current = notes.iter().any(|n| matches!(n, Note::ClearQueue { .. })).then(|| load().ok()).flatten();
+                for n in &notes {
+                    if matches!(n, Note::ClearQueue { .. }) && current.is_none() {
+                        continue;
+                    }
+                    apply_with(r, n, current.as_ref());
+                }
                 claims.iter().for_each(|j| claim(r, j));
             });
             if let Err(e) = noted {
@@ -436,7 +447,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
             if fresh.is_empty() {
                 notes.push(Note::Dropped { fired: go.iter().map(|f| f.id.clone()).collect() });
             } else {
-                jobs.push(Job::Fire { id: s.id.clone(), cause: Cause { why, said, due: None, found, fired: go.iter().map(|f| f.id.clone()).collect(), by_hand: go.iter().any(|f| f.by_hand), by_check: false, fresh: go.iter().any(|f| f.fresh) } });
+                jobs.push(Job::Fire { id: s.id.clone(), cause: Cause { why, said, due: None, found, fired: go.iter().map(|f| f.id.clone()).collect(), by_hand: go.iter().any(|f| f.by_hand), by_check: false, fresh: go.iter().any(|f| f.fresh), revision: None } });
             }
             continue;
         }
@@ -445,7 +456,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
         // rather than turning into an immediate shell execution.
         if let Some(q) = &track.queued {
             if s.run.to == To::Command {
-                notes.push(Note::ClearQueue { id: s.id.clone(), at: q.at });
+                notes.push(Note::ClearQueue { id: s.id.clone(), queued: q.clone(), updated_at: s.updated_at });
             } else if can_take(board, s, track) || now - q.at > DAY_MS {
                 jobs.push(Job::Deliver { id: s.id.clone(), queued: q.clone() });
             }
@@ -753,6 +764,10 @@ fn can_take(board: &Board, s: &Schedule, track: &Track) -> bool {
 }
 
 pub fn apply(runs: &mut Runs, note: &Note) {
+    apply_with(runs, note, None);
+}
+
+fn apply_with(runs: &mut Runs, note: &Note, current: Option<&File>) {
     match note {
         Note::Arm { id, at, seen } => {
             let t = runs.of.entry(id.clone()).or_default();
@@ -801,9 +816,14 @@ pub fn apply(runs: &mut Runs, note: &Note) {
                 (t.thread, t.thread_since, t.queued) = (None, None, None);
             }
         }
-        Note::ClearQueue { id, at } => {
+        Note::ClearQueue { id, queued, updated_at } => {
+            if let Some(file) = current {
+                if !file.schedules.iter().any(|s| s.id == *id && s.run.to == To::Command && s.updated_at == *updated_at) {
+                    return;
+                }
+            }
             if let Some(t) = runs.of.get_mut(id) {
-                if t.queued.as_ref().is_some_and(|q| q.at == *at) {
+                if t.queued.as_ref() == Some(queued) {
                     t.queued = None;
                 }
             }
@@ -918,20 +938,24 @@ fn retired(runs: &mut Runs, id: &str, key: &str, off: bool, failed: Option<Strin
 }
 
 fn finish(id: &str, done: Option<Done>) {
+    finish_in(id, done, &crate::config::support_dir());
+}
+
+fn finish_in(id: &str, done: Option<Done>, support: &std::path::Path) {
     let Some(done) = done else { return };
     let finished = done.finished.clone();
-    if let Err(e) = change_runs(|r| apply_done(r, id, done)) {
+    if let Err(e) = change_runs_in(support, |r| apply_done(r, id, done)) {
         eprintln!("codealong: couldn't note schedule {id}'s run: {e:#}");
     }
     if let Some(ran) = finished {
-        finish_once(&ran, now_ms());
+        finish_once_in(support, &ran, now_ms());
     }
 }
 
 /// Notes a schedule that runs once as finished, now that its run of `ran` has gone: written to the
 /// schedule, with `updated_at`, so your other machines' copies take it too and none runs it again.
-fn finish_once(ran: &Schedule, now: i64) {
-    let noted = change(|file| match file.schedules.iter_mut().find(|s| finishes(ran, s)) {
+fn finish_once_in(support: &std::path::Path, ran: &Schedule, now: i64) {
+    let noted = change_in(support, |file| match file.schedules.iter_mut().find(|s| finishes(ran, s)) {
         Some(s) => {
             s.finished_at = Some(now);
             s.updated_at = now;
@@ -1014,20 +1038,19 @@ fn schedule_shell() -> std::result::Result<String, String> {
     }
 }
 
-/// Runs one of a schedule's commands through your login shell, in its folder, with what it's
-/// told of the schedule in its environment: what it printed when it succeeded, else why not.
-fn run_command(s: &Schedule, command: &str, since: Option<i64>, cwd: &std::path::Path) -> std::result::Result<String, String> {
-    run_command_at(&crate::config::support_dir(), s, command, since, cwd, None, CHECK_WAIT)
-}
-
 /// Runs a schedule command with an optional findings file (`CODEALONG_FINDINGS`) and timeout,
 /// storing its state directory under `support/schedules/<id>`. Output buffers are bounded while
 /// draining and the child runs in its own process group (or Windows Job Object) so a timeout
 /// terminates descendants too.
 fn run_command_at(support: &std::path::Path, s: &Schedule, command: &str, since: Option<i64>, cwd: &std::path::Path, findings: Option<&str>, timeout: Duration) -> std::result::Result<String, String> {
+    let shell = schedule_shell()?;
+    run_command_with_shell(support, &shell, &["-lc", command], s, since, cwd, findings, timeout)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_command_with_shell(support: &std::path::Path, shell: &str, args: &[&str], s: &Schedule, since: Option<i64>, cwd: &std::path::Path, findings: Option<&str>, timeout: Duration) -> std::result::Result<String, String> {
     let dir = support.join("schedules").join(&s.id);
     let _ = std::fs::create_dir_all(&dir);
-    let shell = schedule_shell()?;
     let mut env = vec![
         ("CODEALONG_SCHEDULE".to_string(), s.id.clone()),
         ("CODEALONG_STATE_DIR".to_string(), dir.to_string_lossy().into_owned()),
@@ -1036,7 +1059,7 @@ fn run_command_at(support: &std::path::Path, s: &Schedule, command: &str, since:
     if let Some(path) = findings {
         env.push(("CODEALONG_FINDINGS".to_string(), path.to_string()));
     }
-    match crate::procs::run_in_bounded(&shell, &["-lc", command], cwd, &env, "", timeout, MOST_OUTPUT) {
+    match crate::procs::run_in_bounded(shell, args, cwd, &env, "", timeout, MOST_OUTPUT) {
         Ok(o) if o.ok => Ok(o.out),
         Ok(o) => {
             let last = |text: &str| text.lines().map(str::trim).filter(|l| !l.is_empty()).last().map(|l| crate::util::one_line(l, 200));
@@ -1054,8 +1077,12 @@ fn watch_look_in(support: &std::path::Path, s: &Schedule, command: &str, last_ok
 
 /// Looks with a schedule's watch, and runs it for what it found that's new.
 fn watch(engine: &Handle, id: &str) {
-    let (Ok(file), Ok(runs)) = (load(), load_runs()) else { return };
-    let Some(s) = file.schedules.iter().find(|s| s.id == id) else { return };
+    watch_in(engine, id, &crate::config::support_dir());
+}
+
+fn watch_in(engine: &Handle, id: &str, support: &std::path::Path) {
+    let (Ok(file), Ok(runs)) = (load_in(support), load_runs_in(support)) else { return };
+    let Some(s) = file.schedules.iter().find(|s| s.id == id).cloned() else { return };
     let When::Watch { command, mode, .. } = &s.when else { return };
     let track = runs.of.get(id).cloned().unwrap_or_default();
     let base = match s.runs_on {
@@ -1065,10 +1092,16 @@ fn watch(engine: &Handle, id: &str) {
     let seeded_before = base.seeded();
     let is_new = |line: &str| base.is_new(line);
     let now = now_ms();
-    let looked = match engine.read(|b| shell_cwd(s, b, &crate::util::home())) {
-        Ok(dir) => run_command(s, command, track.last_ok, &dir),
+    let looked = match engine.read(|b| shell_cwd(&s, b, &crate::util::home())) {
+        Ok(dir) => run_command_at(support, &s, command, track.last_ok, &dir, None, CHECK_WAIT),
         Err(why) => Err(why),
     };
+    // Discard stale watch output if the schedule was edited or removed while the watch was running,
+    // so an in-flight watch never writes old state or fires a newly edited action/trigger.
+    let still_same = || load_in(support).ok().and_then(|f| f.schedules.into_iter().find(|cur| cur.id == id)).is_some_and(|cur| cur.updated_at == s.updated_at && !starts_afresh(&s, &cur));
+    if !still_same() {
+        return;
+    }
     let mut found = Vec::new();
     // What it printed is what the next look goes by, here and on your other machines, once it's
     // other than what that was: `changed_at` says so.
@@ -1106,7 +1139,10 @@ fn watch(engine: &Handle, id: &str) {
             }
         },
     };
-    let noted = change_runs(|r| {
+    let noted = change_runs_in(support, |r| {
+        if !still_same() {
+            return false;
+        }
         let t = r.of.entry(id.to_string()).or_default();
         if check.ok {
             t.last_ok = Some(check.at);
@@ -1128,10 +1164,15 @@ fn watch(engine: &Handle, id: &str) {
             t.looked = lines;
         }
         note_seen(t, found.iter().map(|f| f.id.clone()));
+        true
     });
-    if let Err(e) = noted {
-        eprintln!("codealong: couldn't note schedule {id}'s watch: {e:#}");
-        return;
+    match noted {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => {
+            eprintln!("codealong: couldn't note schedule {id}'s watch: {e:#}");
+            return;
+        }
     }
     if !found.is_empty() {
         let (why, said) = match found.len() {
@@ -1139,7 +1180,7 @@ fn watch(engine: &Handle, id: &str) {
             1 => (format!("Its watch found: {}", crate::util::one_line(&found[0].title, 60)), "run because its watch printed something new".to_string()),
             n => (format!("Its watch found {n} new"), format!("run because its watch printed {n} new lines")),
         };
-        finish(id, fire(engine, id, Cause { why, said, found, ..Cause::default() }));
+        finish_in(id, fire_from(engine, id, Cause { why, said, found, revision: Some(s.updated_at), ..Cause::default() }, support), support);
     }
 }
 
@@ -1406,17 +1447,24 @@ fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule
 
 /// Runs a schedule: checks it should, writes out what it's for, and starts or sends.
 fn fire(engine: &Handle, id: &str, cause: Cause) -> Option<Done> {
-    let (Ok(file), Ok(runs)) = (load(), load_runs()) else { return None };
+    fire_from(engine, id, cause, &crate::config::support_dir())
+}
+
+fn fire_from(engine: &Handle, id: &str, cause: Cause, support: &std::path::Path) -> Option<Done> {
+    let (Ok(file), Ok(runs)) = (load_in(support), load_runs_in(support)) else { return None };
     let Some(s) = file.schedules.iter().find(|s| s.id == id).cloned() else { return None };
     let track = runs.of.get(id).cloned().unwrap_or_default();
     let cfg = match crate::config::current() {
         Ok(c) => c,
         Err(e) => return skipped(&cause, crate::util::words(e)),
     };
-    fire_in(engine, &s, &track, &cfg, cause, &crate::config::support_dir())
+    fire_in(engine, &s, &track, &cfg, cause, support)
 }
 
 fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Config, cause: Cause, support: &std::path::Path) -> Option<Done> {
+    if cause.revision.is_some_and(|rev| s.updated_at != rev) {
+        return None;
+    }
     let id = &s.id;
     let board = engine.board();
     let now = now_ms();
@@ -1659,9 +1707,13 @@ fn deliver_queued(engine: &Handle, id: &str, q: Queued) -> Option<Done> {
 /// Runs a schedule now, as Run now does, on this thread, and notes it: for `--snapshot
 /// --schedule-run`, over a board read once. What the run came to.
 pub fn run_once(engine: &Handle, id: &str) -> Option<RunRecord> {
-    let done = fire(engine, id, Cause { why: "Run now".into(), said: "run by hand".into(), by_hand: true, by_check: true, ..Cause::default() })?;
+    run_once_in(engine, id, &crate::config::support_dir())
+}
+
+fn run_once_in(engine: &Handle, id: &str, support: &std::path::Path) -> Option<RunRecord> {
+    let done = fire_from(engine, id, Cause { why: "Run now".into(), said: "run by hand".into(), by_hand: true, by_check: true, ..Cause::default() }, support)?;
     let record = done.record.clone();
-    finish(id, Some(done));
+    finish_in(id, Some(done), support);
     record
 }
 
@@ -2625,17 +2677,27 @@ mod tests {
             run: Run { to: To::Command, command: "echo should-not-run".into(), ..Run::default() },
             ..Schedule::default()
         };
-        let track = Track { queued: Some(Queued { at: now - 1000, why: vec!["its 9:00 run".into()], ..Queued::default() }), ..armed(now - 5000) };
+        let orig_q = Queued { at: now - 1000, why: vec!["its 9:00 run".into()], ..Queued::default() };
+        let track = Track { queued: Some(orig_q.clone()), ..armed(now - 5000) };
         let mut runs = Runs { of: [("s-q".to_string(), track)].into(), ..Runs::default() };
-        let (jobs, notes) = plan(&File { schedules: vec![s], ..File::default() }, &runs, &board(), &HashSet::new(), now, &z);
+        let file = File { schedules: vec![s.clone()], ..File::default() };
+        let (jobs, notes) = plan(&file, &runs, &board(), &HashSet::new(), now, &z);
         assert!(jobs.is_empty(), "queued prompt must not execute command: {jobs:?}");
-        assert_eq!(notes, vec![Note::ClearQueue { id: "s-q".into(), at: now - 1000 }]);
-        // A stale ClearQueue note doesn't drop a newer prompt queued after switching back.
-        let mut newer = Runs { of: [("s-q".to_string(), Track { queued: Some(Queued { at: now, why: vec!["new".into()], ..Queued::default() }), ..armed(now - 5000) })].into(), ..Runs::default() };
-        apply(&mut newer, &notes[0]);
-        assert_eq!(newer.of["s-q"].queued.as_ref().map(|q| q.at), Some(now));
-        // Matching timestamp clears the stale queued prompt.
-        apply(&mut runs, &notes[0]);
+        assert_eq!(notes, vec![Note::ClearQueue { id: "s-q".into(), queued: orig_q.clone(), updated_at: s.updated_at }]);
+        // An append to the queued item that keeps the same `at` (as `Step::Wait` does) is NOT
+        // dropped by a stale ClearQueue note.
+        let mut appended_q = orig_q.clone();
+        appended_q.why.push("its 10:00 run".into());
+        let mut appended = Runs { of: [("s-q".to_string(), Track { queued: Some(appended_q.clone()), ..armed(now - 5000) })].into(), ..Runs::default() };
+        apply_with(&mut appended, &notes[0], Some(&file));
+        assert_eq!(appended.of["s-q"].queued.as_ref(), Some(&appended_q));
+        // Switching the schedule back to a session (or bumping `updated_at`) also prevents clearing.
+        let switched = File { schedules: vec![Schedule { updated_at: s.updated_at + 1, run: Run { to: To::Thread, prompt: "Look".into(), ..Run::default() }, ..s }], ..File::default() };
+        let mut kept = runs.clone();
+        apply_with(&mut kept, &notes[0], Some(&switched));
+        assert_eq!(kept.of["s-q"].queued.as_ref(), Some(&orig_q));
+        // Exact match on both revision and full queued payload clears the stale prompt.
+        apply_with(&mut runs, &notes[0], Some(&file));
         assert!(runs.of["s-q"].queued.is_none());
     }
 
@@ -2662,7 +2724,8 @@ mod tests {
         let path = crate::attachments::locate_in(&support.join("images"), &support.join("files"), &att.path).expect("located on disk");
         let path_str = path.to_string_lossy().into_owned();
         assert!(!path_str.starts_with('['), "must be filesystem path, not markdown ref: {path_str}");
-        let out = run_command_at(&support, &s, "cat \"$CODEALONG_FINDINGS\"", None, &support, Some(&path_str), Duration::from_secs(10)).unwrap();
+        let sh = crate::procs::posix_tool("sh");
+        let out = run_command_with_shell(&support, &sh, &["-c", "cat \"$CODEALONG_FINDINGS\""], &s, None, &support, Some(&path_str), Duration::from_secs(10)).unwrap();
         assert!(out.contains("Fix login (t-1)"), "{out}");
         assert!(out.contains("Ship metrics (t-2)"), "{out}");
         assert!(out.contains("Include p95"), "{out}");
@@ -2673,32 +2736,36 @@ mod tests {
     }
 
     #[test]
-    fn fire_runs_command_schedule_and_records_outcome() {
-        let support = crate::store::test_dir("schedule-cmd-fire");
+    fn run_once_runs_command_schedule_and_persists_ran_record() {
+        let support = crate::store::test_dir("schedule-cmd-run-once");
         let work = support.join("repo");
         std::fs::create_dir_all(&work).unwrap();
         let work_str = work.to_string_lossy().into_owned();
+        let marker = support.join("ran.txt");
         let s = Schedule {
-            id: "s-fire-cmd".into(),
+            id: "s-once-cmd".into(),
             name: "Say hi".into(),
             when: When::Time { rule: "daily 9:00".into() },
-            run: Run { to: To::Command, folder: work_str.clone(), command: "printf 'ran-ok'; cat \"$CODEALONG_FINDINGS\"".into(), ..Run::default() },
+            run: Run { to: To::Command, folder: work_str.clone(), command: format!("printf 'ran-ok' | tee '{}'", marker.display()), ..Run::default() },
             ..Schedule::default()
         };
+        change_in(&support, |f| {
+            f.schedules.push(s.clone());
+            Ok(())
+        })
+        .unwrap();
         let board = Board { lanes: vec![lane(&work_str, vec![])], ..board() };
         let engine = Handle::over(board);
-        let cause = Cause {
-            why: "Run now".into(),
-            said: "run by hand".into(),
-            found: vec![Found { id: "item-1".into(), title: "Deploy v2".into(), ..Found::default() }],
-            by_hand: true,
-            ..Cause::default()
-        };
-        let done = fire_in(&engine, &s, &Track::default(), &crate::config::Config::default(), cause, &support).expect("command fire returned Done");
-        let rec = done.record.expect("command fire recorded a RunRecord");
+        let rec = run_once_in(&engine, "s-once-cmd", &support).expect("run_once returned RunRecord");
         assert_eq!(rec.outcome, Outcome::Ran, "{rec:?}");
-        assert!(rec.said.contains("ran-ok") && rec.said.contains("Deploy v2"), "{}", rec.said);
+        assert!(rec.said.contains("ran-ok"), "{}", rec.said);
         assert!(rec.session.is_none());
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran-ok");
+        // Persisted in schedule-runs.json as well.
+        let saved_runs = load_runs_in(&support).unwrap();
+        let last = saved_runs.of["s-once-cmd"].runs.last().expect("persisted run");
+        assert_eq!(last.outcome, Outcome::Ran);
+        assert!(last.said.contains("ran-ok"), "{}", last.said);
         let _ = std::fs::remove_dir_all(&support);
     }
 
@@ -2715,20 +2782,76 @@ mod tests {
             run: Run { to: To::Command, folder: "/nonexistent/vanished-worktree".into(), command: "echo nope".into(), ..Run::default() },
             ..Schedule::default()
         };
+        change_in(&support, |f| {
+            f.schedules.push(s.clone());
+            Ok(())
+        })
+        .unwrap();
         let board = board();
-        // Watch look refuses to fall back to `$HOME`.
-        let err = watch_look_in(&support, &s, match &s.when { When::Watch { command, .. } => command, _ => unreachable!() }, None, &board, &support).unwrap_err();
-        assert!(err.contains("isn't a worktree Codealong knows"), "{err}");
+        let engine = Handle::over(board.clone());
+        // Background `watch_in` path fails the check without running in `$HOME`.
+        watch_in(&engine, "s-missing", &support);
         assert!(!marker.exists(), "watch must not execute when checkout is missing");
+        let check = load_runs_in(&support).unwrap().of["s-missing"].check.clone().expect("watch recorded check");
+        assert!(!check.ok && check.said.contains("isn't a worktree Codealong knows"), "{check:?}");
         // `check_now` also refuses to run in `$HOME`.
         let checked = check_now(&s, &Track::default(), &board);
         assert_eq!(checked["ok"], false, "{checked}");
         assert!(!marker.exists(), "check_now must not execute when checkout is missing");
-        // `fire_in` `only_if` also refuses to run in `$HOME`.
-        let engine = Handle::over(board);
-        let done = fire_in(&engine, &s, &Track::default(), &crate::config::Config::default(), Cause { why: "Run now".into(), said: "run by hand".into(), by_hand: true, ..Cause::default() }, &support).unwrap();
+        // `fire_from` `only_if` also refuses to run in `$HOME`.
+        let done = fire_from(&engine, "s-missing", Cause { why: "Run now".into(), said: "run by hand".into(), by_hand: true, ..Cause::default() }, &support).unwrap();
         assert_eq!(done.record.as_ref().map(|r| r.outcome), Some(Outcome::Skipped));
         assert!(!marker.exists(), "only_if must not execute when checkout is missing");
+        let _ = std::fs::remove_dir_all(&support);
+    }
+
+    #[test]
+    fn watch_edited_in_flight_discards_stale_findings_and_never_runs_new_command() {
+        let support = crate::store::test_dir("schedule-watch-edited");
+        let work = support.join("repo");
+        std::fs::create_dir_all(&work).unwrap();
+        let work_str = work.to_string_lossy().into_owned();
+        let new_marker = support.join("new-cmd-ran.marker");
+        let edited_json = support.join("edited.json");
+        let edited_file = File {
+            schedules: vec![Schedule {
+                id: "s-edit".into(),
+                name: "Edited".into(),
+                updated_at: 200,
+                when: When::Time { rule: "daily 9:00".into() },
+                run: Run { to: To::Command, folder: work_str.clone(), command: format!("touch '{}'", new_marker.display()), ..Run::default() },
+                ..Schedule::default()
+            }],
+            ..File::default()
+        };
+        std::fs::write(&edited_json, serde_json::to_string(&edited_file).unwrap()).unwrap();
+        // Watch simulates a concurrent edit to schedules.json while the watch command is running,
+        // then prints a new line that would otherwise trigger `fire()`.
+        let watch_cmd = format!("cp '{}' '{}'; echo new-finding", edited_json.display(), support.join("schedules.json").display());
+        let orig = Schedule {
+            id: "s-edit".into(),
+            name: "Edited".into(),
+            updated_at: 100,
+            when: When::Watch { command: watch_cmd, every: "5m".into(), mode: WatchMode::Lines },
+            run: Run { to: To::Command, folder: work_str.clone(), command: "echo old".into(), ..Run::default() },
+            ..Schedule::default()
+        };
+        change_in(&support, |f| {
+            f.schedules.push(orig);
+            Ok(())
+        })
+        .unwrap();
+        change_runs_in(&support, |r| {
+            r.of.insert("s-edit".into(), Track { armed_at: 50, seeded: true, ..Track::default() });
+        })
+        .unwrap();
+        let engine = Handle::over(Board { lanes: vec![lane(&work_str, vec![])], ..board() });
+        watch_in(&engine, "s-edit", &support);
+        assert!(!new_marker.exists(), "edited command must never run for stale watch findings");
+        assert!(load_runs_in(&support).unwrap().of["s-edit"].runs.is_empty());
+        // Direct revision guard in `fire_from` also rejects a stale revision even if watch passed its own check.
+        assert!(fire_from(&engine, "s-edit", Cause { why: "stale".into(), said: "stale".into(), revision: Some(100), ..Cause::default() }, &support).is_none());
+        assert!(!new_marker.exists());
         let _ = std::fs::remove_dir_all(&support);
     }
 
@@ -2741,9 +2864,11 @@ mod tests {
             run: Run { to: To::Command, command: String::new(), ..Run::default() },
             ..Schedule::default()
         };
-        // Emit >256 KiB (MOST_OUTPUT) strictly to stdout, then a final diagnostic line, then exit 1.
+        // Emit >256 KiB (MOST_OUTPUT) strictly to stdout using a clean non-login shell so user
+        // startup files cannot write to stderr, then print the final diagnostic and exit 1.
+        let sh = crate::procs::posix_tool("sh");
         let cmd = format!("head -c {} /dev/zero | tr '\\0' 'x'; printf '\\nFINAL_STDOUT_ERROR\\n'; exit 1", MOST_OUTPUT + 16 * 1024);
-        let err = run_command_at(&support, &s, &cmd, None, &support, None, Duration::from_secs(15)).unwrap_err();
+        let err = run_command_with_shell(&support, &sh, &["-c", &cmd], &s, None, &support, None, Duration::from_secs(15)).unwrap_err();
         assert_eq!(err, "FINAL_STDOUT_ERROR");
         let _ = std::fs::remove_dir_all(&support);
     }

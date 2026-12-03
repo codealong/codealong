@@ -219,8 +219,8 @@ pub fn own_group(cmd: &mut std::process::Command) {
 pub struct Group;
 
 impl Group {
-    pub fn attach(_child: &Child) -> Self {
-        Group
+    pub fn attach(_child: &mut Child) -> std::io::Result<Self> {
+        Ok(Group)
     }
 
     /// Kills `child` and every process in its process group.
