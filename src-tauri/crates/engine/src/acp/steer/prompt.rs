@@ -1020,6 +1020,7 @@ pub(in crate::acp) fn recover_timed_out_handoff(
     rec: &Arc<Mutex<HandoffRecovery>>,
     fallback_steer_id: Option<&str>,
 ) -> Option<i64> {
+    let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(new_turn));
     let taken = {
         let mut r = rec.lock().unwrap_or_else(|e| e.into_inner());
         if r.state == HandoffState::FallbackSettled {
@@ -1027,6 +1028,9 @@ pub(in crate::acp) fn recover_timed_out_handoff(
         }
         r.state = HandoffState::FallbackSettled;
         let prev_outcome = r.prev_outcome.take().or_else(|| r.prev_settled.take().map(|res| SettledOutcome::from_result(&res)));
+        // Keep `prev_recovery` linked when `!still_ours` (superseded by a newer steer) so any
+        // outer recovery chain walking `prev_recovery` still snapshots earlier uncertain drafts.
+        let prev_recovery = if still_ours { r.prev_recovery.take() } else { None };
         (
             prev_outcome,
             r.queued.take(),
@@ -1037,7 +1041,7 @@ pub(in crate::acp) fn recover_timed_out_handoff(
             r.prev_cancel_gen,
             std::mem::take(&mut r.deferred_returned),
             r.prev_prompt.take(),
-            r.prev_recovery.take(),
+            prev_recovery,
         )
     };
     let (prev_outcome, mut queued, direct, direct_before_ids, steer_id, rec_superseded, prev_cancel_gen, mut rec_deferred, prev_prompt, prev_steer_recovery) = taken;
@@ -1058,7 +1062,6 @@ pub(in crate::acp) fn recover_timed_out_handoff(
         }
     }
     clear_matching_recovery(h, new_turn);
-    let still_ours = h.running && h.turn.as_ref().is_some_and(|t| t.is(new_turn));
     let prev_still_pending = prev_prompt.as_ref().is_some_and(|(pt, pid)| h.superseded.as_ref().is_some_and(|s| s.matches(pt, *pid)));
     let superseded = rec_superseded || claim_superseded || live_claim_superseded(h, steer_id.as_deref());
     let prev_clean = prev_outcome.as_ref().is_none_or(SettledOutcome::is_clean);
@@ -1075,6 +1078,9 @@ pub(in crate::acp) fn recover_timed_out_handoff(
         recover_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, &prev_turn, prev_cancel_gen, true, reinstated_rec.as_ref());
     } else if still_ours {
         h.superseded = None;
+        if let Some((_, prev_rec)) = prev_steer_recovery {
+            flush_recovery_chain_deferred(h, &prev_rec);
+        }
         recover_delayed_steer(h, !superseded, queued, direct, &direct_before_ids, steer_id.as_deref(), rec_deferred, new_turn, prev_cancel_gen, prev_clean, None);
         if let Some(outcome) = prev_outcome {
             let began = h.since;
