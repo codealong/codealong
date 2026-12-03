@@ -4592,6 +4592,9 @@ done
                 steer_recovery: None,
                 unflushed_pause: None,
                 queue_dirty: false,
+                dispatch_idle: false,
+                pending_turn_mark: None,
+                turn_switch_err: None,
             };
             assert!(restore_unreused_sessions(acct, vec![sess], false));
             assert!(state().sessions[&key].unflushed_pause.is_none(), "block flushed to disk");
@@ -4730,6 +4733,9 @@ done
                         steer_recovery: None,
                         unflushed_pause: None,
                         queue_dirty: false,
+                        dispatch_idle: false,
+                        pending_turn_mark: None,
+                        turn_switch_err: None,
                     }],
                     stdin_fd: -1,
                     stdout_fd: -1,
@@ -4844,6 +4850,9 @@ done
                         steer_recovery: None,
                         unflushed_pause: None,
                         queue_dirty: false,
+                        dispatch_idle: false,
+                        pending_turn_mark: None,
+                        turn_switch_err: None,
                     }],
                     stdin_fd: rpc_h.stdin_fd,
                     stdout_fd: rpc_h.stdout_fd,
@@ -4853,7 +4862,11 @@ done
 
                 // Break the reattached ungrouped adapter by killing only its leader while its worker lives.
                 let _ = crate::os::procs::signal(rpc_h.pid, crate::os::procs::Signal::Kill);
-                assert!(wait_until(Duration::from_secs(5), || !state().agents.contains_key(acct) && !state().sessions[&key].running));
+                assert!(wait_until(Duration::from_secs(5), || {
+                    let st = state();
+                    !st.agents.contains_key(acct)
+                        && st.sessions.get(&key).is_some_and(|h| !h.running && h.unflushed_pause.is_none())
+                }));
                 assert!(crate::procs::pid_alive(wpid), "worker outlived the ungrouped leader");
                 {
                     let h = &state().sessions[&key];

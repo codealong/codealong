@@ -3943,7 +3943,9 @@ done"#
         if crate::os::is_windows() {
             return script.to_string();
         }
-        format!("( while kill -0 {test} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 0.5; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null >/dev/null 2>&1 &\n{script}")
+        format!(
+            "( trap 'kill $_ca_s 2>/dev/null; exit 0' TERM; while kill -0 {test} 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 0.5 & _ca_s=$!; wait $_ca_s; done; kill -0 {test} 2>/dev/null || kill -KILL -$$ ) </dev/null >/dev/null 2>&1 &\n_ca_wd=$!\ntrap 'kill \"$_ca_wd\" 2>/dev/null' EXIT\n{script}"
+        )
     }
 
     /// A stand-in outlives no test: once the test's process has gone, the stand-in it started,
