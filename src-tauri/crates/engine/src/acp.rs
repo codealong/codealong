@@ -42,8 +42,8 @@ mod remember;
 mod start_mode;
 mod steer;
 pub use forms::answer_saying;
-pub use handover::{any_running, hand_over, take_over, Handed};
-use handover::{retire_all_stale, retire_if_stale, AgentLease};
+pub use handover::{any_running, hand_over, hand_over_pauses, take_over, take_over_pauses, Handed, HandedPause};
+use handover::{abort_unusable, retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
 #[cfg(test)]
 pub(crate) use install::TEST_INSTALLED;
@@ -471,17 +471,13 @@ fn agent(a: &AccountCfg) -> Result<AgentLease> {
     keep_agent(&a.name, ag).map_err(|e| anyhow!("{e} Its log: {}", crate::util::tilde(&log_path(&a.name))))
 }
 
-/// The account's process, if it has one that's still running, leased atomically under `state()`.
-/// Rejects new leases once server hand-over begins (`HANDING_OVER`) under the same state lock
-/// `hand_over_matching` reads. One whose output has ended is let go here, and a stale adapter
-/// that is already idle is retired off-lock first so the next use starts the new build's.
+/// The account's process, if running and writable, leased atomically under `state()`.
 fn running(account: &str) -> Result<Option<AgentLease>> {
     retire_if_stale(account);
+    abort_unusable(account);
     let (lease, stale_fallback, changed) = {
         let mut st = state();
-        if HANDING_OVER.load(Ordering::SeqCst) {
-            bail!("Codealong is updating its server.");
-        }
+        if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
         match st.agents.get(account) {
             Some(ag) if ag.client.is_writable() => (Some(ag.lease()), ag.packages_stale(), Vec::new()),
             Some(_) => (None, false, let_go(&mut st, account)),
@@ -489,15 +485,10 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
         }
     };
     if let Some(lease) = lease {
-        if stale_fallback {
-            try_background_upgrade();
-        }
+        if stale_fallback { try_background_upgrade(); }
         return Ok(Some(lease));
     }
-    if !changed.is_empty() {
-        for key in changed { note_queue(&key); }
-        notify(Change::Board);
-    }
+    if !changed.is_empty() { for key in changed { note_queue(&key); } notify(Change::Board); }
     Ok(None)
 }
 
@@ -512,6 +503,7 @@ fn alive(st: &State, account: &str) -> bool {
 /// gone until the app restarts. Whichever way, its end is heard as the account's (`stopped`) only
 /// once it's kept: it's checked under the lock that end takes.
 fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
+    abort_unusable(account);
     let (kept, ended, changed) = {
         let mut st = state();
         if HANDING_OVER.load(Ordering::SeqCst) {
@@ -795,16 +787,18 @@ pub fn start_as(a: &AccountCfg, cwd: &Path, prompt: &str, model: Option<&str>, e
     start_inner(a, cwd, prompt, model, effort, author, #[cfg(test)] None)
 }
 
-/// Sends `session/new` under a single deadline and distinguishes proven non-creation (zero-byte
-/// write or explicit JSON-RPC refusal: `keep_worktree == false`) from uncertain creation (partial
-/// write, timeout, stdout closing after the request reached the pipe, or missing `sessionId`).
+/// Sends `session/new` under a single deadline (`keep_worktree == false` only on zero-byte write or refusal).
 fn request_new_session_with(ag: &Agent, account: &str, cwd: &Path, timeout: Duration) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
+    request_new_session_via(ag, account, cwd, timeout, |m, p, d| ag.client.try_start_request_if(m, p, Some(d), || true).unwrap(), |id, rx, d| ag.client.finish_request(id, rx, Some(d)))
+}
+fn request_new_session_via(
+    ag: &Agent, account: &str, cwd: &Path, timeout: Duration,
+    start: impl FnOnce(&str, Value, std::time::Instant) -> std::result::Result<(u64, Receiver<rpc::Answer>), (Failure, bool)>,
+    finish: impl FnOnce(u64, Receiver<rpc::Answer>, std::time::Instant) -> rpc::Answer,
+) -> std::result::Result<(String, Value), (anyhow::Error, bool)> {
     let deadline = std::time::Instant::now() + timeout;
-    let (req_id, rx) = match ag.client.try_start_request_if("session/new", session_params(ag, cwd, None), Some(deadline), || true).unwrap() {
-        Ok(v) => v,
-        Err((f, wrote_any)) => return Err((ag.failure("session/new", f), wrote_any)),
-    };
-    let r = match ag.client.finish_request(req_id, rx, Some(deadline)) {
+    let (req_id, rx) = start("session/new", session_params(ag, cwd, None), deadline).map_err(|(f, w)| (ag.failure("session/new", f), w))?;
+    let r = match finish(req_id, rx, deadline) {
         Ok(v) => v,
         Err(f @ rpc::Failure::Refused(_)) => return Err((ag.failure("session/new", f), false)),
         Err(f) => return Err((ag.failure("session/new", f), true)),
@@ -1106,9 +1100,8 @@ pub fn in_turn(key: &str) -> bool {
     state().sessions.get(key).is_some_and(|h| h.running || !h.permissions.is_empty())
 }
 
-/// Consumes whether an acknowledged `carry_on` aborted pre-dispatch (`reconnect::Continuer`).
 pub fn take_carry_on_aborted(key: &str) -> bool { state().sessions.get_mut(key).is_some_and(|h| std::mem::take(&mut h.carry_on_aborted)) }
-/// Interrupted turn start timestamp for an unrecovered hosted cut-off (`reconnect::Continuer`).
+pub fn has_carry_on_aborted(key: &str) -> bool { state().sessions.get(key).is_some_and(|h| h.carry_on_aborted) }
 pub fn cut_off_turn(key: &str) -> Option<i64> { state().sessions.get(key).and_then(|h| h.cut_off) }
 
 /// Whether Codealong's ACP host holds authoritative turn state for `key` (an active or finished
@@ -1238,6 +1231,7 @@ fn send_begin_under_lock(
     }
     let already_loaded = h.loaded && alive;
     if !already_loaded {
+        (h.loaded, h.held) = (false, false);
         h.loading += 1;
     }
     Ok(Begin::Start(h.id.clone(), h.cwd.clone(), already_loaded, was, was_claimed, was_shown, turn))
@@ -7136,10 +7130,36 @@ done
         let dir5 = store::test_dir("acp-new-missing-id");
         let acct5 = "test-new-missing-id";
         let script5 = r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\),.*/\1/p'); echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}"; done"#;
-        stand_in(acct5, script5, &dir5);
+        let ag5 = stand_in(acct5, script5, &dir5);
         let a5: AccountCfg = serde_json::from_value(json!({ "name": acct5, "harness": "antigravity", "home": "/h" })).unwrap();
         let err5 = start_inner_with_timeout(&a5, &dir5, "hi", None, None, None, Duration::from_secs(5), None).unwrap_err();
         assert!(err5.chain().any(|c| c.is::<KeepWorktree>()), "reply missing sessionId must KeepWorktree: {err5:#}");
+
+        // Case 6: deterministic check that write and reply phases share ONE absolute deadline
+        // (advancing the clock during `start` must not give `finish` a fresh budget).
+        let (mut write_deadline, mut reply_deadline) = (None, None);
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let (_, keep6) = request_new_session_via(
+            &ag5,
+            acct5,
+            &dir5,
+            Duration::from_secs(90),
+            |_m, _p, d| {
+                write_deadline = Some(d);
+                std::thread::sleep(Duration::from_millis(5));
+                Ok((1, rx))
+            },
+            |_id, _rx, d| {
+                reply_deadline = Some(d);
+                Err(rpc::Failure::Timeout)
+            },
+        )
+        .unwrap_err();
+        assert!(keep6, "timeout after write must keep worktree");
+        assert!(write_deadline.is_some());
+        assert_eq!(write_deadline, reply_deadline, "write and reply phases must share one absolute deadline");
+
+        drop(ag5);
         state().agents.remove(acct5);
         let _ = std::fs::remove_dir_all(&dir5);
     }
@@ -7588,6 +7608,7 @@ done
         overlay(&mut s1, 0);
         assert_eq!(s1.cut_off, Some(shown));
         let b1 = make_board(1, s1);
+        let h1 = crate::engine::board_hash(&mut b1.clone());
         let d1 = continuer.due(&b1, base, true);
         assert_eq!(d1.jobs.len(), 1, "Continuer must dispatch Cut 1");
         assert!(continuer.due(&b1, base, true).is_empty(), "repeated scan while Cut 1 is sending must be suppressed");
@@ -7610,6 +7631,13 @@ done
         s2.last_activity = shown;
         overlay(&mut s2, 0);
         assert_eq!(s2.cut_off, Some(shown), "displayed cut_off is unchanged");
+
+        // Even with NO intervening published working board (identical displayed `Session` and same
+        // `rev`), `board_hash` must change so the engine publishes Cut 2 and wakes `Continuer`.
+        let mut b2_same = make_board(1, s2.clone());
+        let h2 = crate::engine::board_hash(&mut b2_same);
+        assert_ne!(h1, h2, "board_hash must distinguish Cut 2 from Cut 1 with no intervening published working board");
+        assert_eq!(h2, crate::engine::board_hash(&mut b2_same.clone()), "board_hash must be stable on repeated scans of Cut 2");
 
         // Continuer must dispatch Cut 2 once despite identical `s2.cut_off == Some(shown)` and
         // `carry_on_aborted == false`, while suppressing repeated scans of Cut 2.
@@ -7798,6 +7826,112 @@ done"#,
 
         drop(ag);
         state().sessions.remove(&key);
+        state().agents.remove(account);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When two sessions share one adapter whose stdin breaks while stdout stays open and Session A
+    /// still has an in-flight `session/prompt`, the next `agent()` call (e.g. Session B's retry)
+    /// must explicitly end the unusable adapter and settle Session A's `finish_request` BEFORE
+    /// marking Session A recoverable, so the old process cannot keep working concurrently with a
+    /// replacement adapter.
+    #[test]
+    fn broken_stdin_with_second_session_in_flight_aborts_old_adapter_before_replacement() {
+        init(|_| {});
+        let dir = store::test_dir("acp-broken-stdin-two-sessions");
+        let hosted_path = dir.join("hosted.json");
+        let saw_prompt_a = dir.join("saw-prompt-a");
+        // Adapter serves `s-a` (resumes and accepts `session/prompt`, then keeps it in flight),
+        // then on `session/resume` for `s-b` closes stdin (`exec <&-`) before replying on stdout
+        // while staying alive with stdout open (`sleep 30`).
+        let script1 = format!(
+            r#"while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$1"
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"session/resume"'*'"sessionId":"s-a"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}" ;;
+    *'"method":"session/prompt"'*'"sessionId":"s-a"'*) : > '{}' ;;
+    *'"method":"session/resume"'*'"sessionId":"s-b"'*) exec <&-; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}"; sleep 30; exit 0 ;;
+  esac
+done"#,
+            saw_prompt_a.to_string_lossy().replace('\\', "/")
+        );
+        let heard2 = dir.join("heard-replacement.log");
+        let replacement_script = dir.join("replacement.sh");
+        std::fs::write(
+            &replacement_script,
+            format!(
+                r#"while IFS= read -r line; do
+  printf '%s\n' "$line" >> '{}'
+  id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}" ;;
+    *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}" ;;
+    *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}" ;;
+  esac
+done"#,
+                heard2.to_string_lossy().replace('\\', "/")
+            ),
+        )
+        .unwrap();
+        let account = "test-broken-stdin-two-sessions";
+        let key_a = key_of(Harness::Antigravity, account, "s-a");
+        let key_b = key_of(Harness::Antigravity, account, "s-b");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, account.into(), "s-a".into(), dir.to_string_lossy().into_owned())).unwrap();
+        let mut rec_b = Remembered::new(Harness::Antigravity, account.into(), "s-b".into(), dir.to_string_lossy().into_owned());
+        rec_b.turn = Some(1000);
+        remember_in(&hosted_path, rec_b).unwrap();
+        state().sessions.insert(
+            key_a.clone(),
+            Hosted { account: account.into(), id: "s-a".into(), cwd: dir.to_string_lossy().into_owned(), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+        state().sessions.insert(
+            key_b.clone(),
+            Hosted { account: account.into(), id: "s-b".into(), cwd: dir.to_string_lossy().into_owned(), cut_off: Some(1000), remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+        );
+        let ag = stand_in(account, &script1, &dir);
+        let old_pid = ag.client.pid();
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let a: AccountCfg = serde_json::from_value(json!({
+            "name": account,
+            "harness": "antigravity",
+            "home": "/h",
+            "acp": format!("sh '{}'", replacement_script.to_string_lossy().replace('\\', "/")),
+        }))
+        .unwrap();
+
+        // 1. Start Session A's turn and wait until its `session/prompt` is in flight on `ag`.
+        send_as(&a, &key_a, "Long work", None, Some(QueueAuthor::User)).unwrap();
+        wait_until("session A prompt reaches adapter", 10, || saw_prompt_a.exists() && state().sessions[&key_a].running);
+
+        // 2. Session B runs `carry_on`, which closes `ag`'s stdin and hits zero-byte `BrokenPipe`.
+        // Because Session A is busy on `ag`, `retire_if_stale` leaves `ag` attached with open stdout.
+        assert!(matches!(carry_on(&a, &key_b, crate::start::CARRY_ON, None, 5000).unwrap(), CarriedOn::Sent(_)));
+        wait_until("session B zero-byte recovery restores cut", 10, || !state().sessions[&key_b].running && state().sessions[&key_b].cut_off == Some(1000));
+        assert!(!ag.client.is_closed() && ag.client.is_stdin_closed(), "old adapter has broken stdin while stdout stays open");
+        assert!(state().sessions[&key_a].running, "session A is still waiting on old adapter before replacement");
+
+        // 3. Session B retries `carry_on`: `running()` must explicitly abort `ag` (killing `old_pid`
+        // and settling Session A's `finish_request`) before starting the replacement adapter.
+        assert!(matches!(carry_on(&a, &key_b, crate::start::CARRY_ON, None, 5000).unwrap(), CarriedOn::Sent(_)));
+        wait_until("session B finishes on replacement adapter", 10, || !state().sessions[&key_b].running && state().sessions[&key_b].cut_off.is_none());
+        assert!(ag.client.is_closed(), "unusable adapter must be aborted and closed");
+        wait_until("old adapter process exits and session A run_turn_loop drops its Arc<Agent>", 10, || {
+            !crate::procs::pid_alive(old_pid) && Arc::strong_count(&ag) == 1
+        });
+        assert!(!state().sessions[&key_a].running && state().sessions[&key_a].cut_off.is_some(), "session A must be cleanly cut off after old adapter aborted");
+
+        // 4. Session A can now safely carry on on the replacement adapter with the old process dead.
+        let cut_a = state().sessions[&key_a].cut_off.unwrap();
+        assert!(matches!(carry_on(&a, &key_a, crate::start::CARRY_ON, None, cut_a).unwrap(), CarriedOn::Sent(_)));
+        wait_until("session A finishes on replacement adapter", 10, || !state().sessions[&key_a].running && state().sessions[&key_a].cut_off.is_none());
+        let log2 = std::fs::read_to_string(&heard2).unwrap_or_default();
+        assert!(log2.contains(r#""sessionId":"s-b""#), "replacement ran s-b: {log2}");
+        assert!(log2.contains(r#""sessionId":"s-a""#), "replacement ran s-a: {log2}");
+
+        drop(ag);
+        state().sessions.remove(&key_a);
+        state().sessions.remove(&key_b);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
     }

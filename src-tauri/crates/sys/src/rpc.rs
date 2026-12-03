@@ -642,6 +642,18 @@ impl Client {
         finish(&self.link, grace);
     }
 
+    /// Immediately kills an unusable transport (e.g. broken stdin while stdout stays open) and
+    /// fails every pending `finish_request` waiter so callers settle instead of blocking on a
+    /// silent stdout pipe.
+    pub fn abort(&self) {
+        finish(&self.link, Duration::ZERO);
+        let last = self.last_words();
+        let waiting = lock(&self.waiting).take();
+        for asker in waiting.into_iter().flat_map(HashMap::into_values) {
+            let _ = asker.send(Err(Failure::Closed(last.clone())));
+        }
+    }
+
     /// The way to the child, for writing to it from a thread of its own: the process still ends
     /// with the client, and writes after that fail.
     pub fn link(&self) -> Arc<Link> {
