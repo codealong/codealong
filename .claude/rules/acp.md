@@ -16,7 +16,8 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   `session/load`, `session/fork {sessionId, cwd, mcpServers}` where the agent offers
   `sessionCapabilities.fork`, `session/set_config_option`, the `session/update`s it reads and
   `session/request_permission` with its answers: `acp.rs` (header, `Agent::initialize`,
-  `start`, `adopt`, `fork`, `load`, `run_turn`, `cancel`, `on_update`, `on_permission`, `answer`). Other
+  `start`, `adopt`, `fork`, `load`, `run_turn`, `cancel`, `on_update`) and `acp/permissions.rs`
+  (`on_permission`, `answer`). Other
   updates it passes over include `usage_update` and `session_info_update`. ACP has no word for
   where a fork ends; both adapters take JetBrains AIR's `_meta` for it (`acp.rs` `fork_point`).
 - `@agentclientprotocol/claude-agent-acp` 0.114.0 (`@anthropic-ai/claude-agent-sdk` 0.3.333,
@@ -70,7 +71,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   parallel, and each read outside the folder asked at once, three requests waiting together
   (2026-10-14, Opus 5.5 reading three pasted images in `default` mode): each waits for its own
   answer (`Hosted::permissions`). The ACP SDK withdraws one whose call was aborted with a
-  `$/cancel_request {requestId}` notification and still waits for its answer (`on_withdrawn`).
+  `$/cancel_request {requestId}` notification and still waits for its answer (`acp/permissions.rs` `on_withdrawn`).
 - A turn the agent takes by itself once a prompt's turn has ended (a background command's or
   `Monitor`'s `<task-notification>`, another session's message: the origins in claude-agent-acp
   0.114.0's `dist/result-end.js` `AUTONOMOUS_RESULT_ORIGINS`: `task-notification`, `peer`,
@@ -111,7 +112,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   {configOptions}`, which also comes before its answer to a `set_config_option`: `acp/options.rs`
   (`switch_mode`, `modes_offered`) and `acp.rs` (`on_update`).
 - A plan to approve is a `session/request_permission` whose `toolCall.kind` is `switch_mode`,
-  the plan in `rawInput.plan` (`acp.rs` `is_plan`). claude-agent-acp 0.114.0 (2026-12-02) asks so
+  the plan in `rawInput.plan` (`acp/permissions.rs` `is_plan`). claude-agent-acp 0.114.0 (2026-12-02) asks so
   for `ExitPlanMode` (`toolCall.name` too, title "Approve Plan"; `_meta.jetbrains.air.permission`
   is AIR-only), with these options (`dist/permissions/options/tools.js`
   `buildExitPlanModePermissionOptions`):
@@ -125,8 +126,8 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   edits" (allow_once, the mode then `default`); `reject` "No, keep planning" (reject_once: a deny
   with `interrupt`, the turn ending as cancelled). `dist/permissions/effects.js` says what each
   does. codex-acp 1.13.1 asks "Implement this plan?" with `implement_plan` (allow_once) and
-  `revise_plan` (reject_once). Which option each of Codealong's answers gives: `acp.rs` (`pick`,
-  `clears_context`).
+  `revise_plan` (reject_once). Which option each of Codealong's answers gives: `acp/permissions.rs`
+  (`pick`, `clears_context`).
 - `@agentclientprotocol/codex-acp` 1.13.1 runs `codex app-server` from the `@openai/codex` it
   depends on, with `CODEX_HOME` (`codex/mod.rs`, `acp_command`). It asks for 0.156.1, which
   OpenAI's server doesn't offer GPT-6.2-Astra or -Sol to ("not supported when using Codex with a
@@ -164,7 +165,7 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   start a session in `default` whatever `settings.json`'s `agentMode` says, so Codealong switches it
   (`acp/start_mode.rs`, `Adapter::acp_start_mode`). Its `session/request_permission` puts
   shell commands in `rawInput.CommandLine` and forwards `PreToolUse` `force_ask` confirmations even
-  under `always-proceed` or `--dangerously-skip-permissions`; `on_permission` delegates to
+  under `always-proceed` or `--dangerously-skip-permissions`; `acp/permissions.rs` `on_permission` delegates to
   `Adapter::acp_auto_allows` so Antigravity matches its terminal UI in `default` mode under
   `toolPermission: "always-proceed"` (never for plans). It offers `session/resume`, `session/load`,
   `session/close`, `additionalDirectories` and `promptCapabilities.image`, and no `session/fork`;
