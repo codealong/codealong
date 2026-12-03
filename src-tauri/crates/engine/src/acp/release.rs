@@ -390,23 +390,43 @@ pub(super) fn reserve_fresh(harness: Harness, account: &str, id: &str, cwd: &str
     true
 }
 
+/// Outcome of committing a freshly created session into `state().sessions`.
+pub(super) enum CommitFresh {
+    /// Installed live (`loaded: true, held: true`) on the creating adapter.
+    Committed,
+    /// Creating adapter exited while persisting `hosted.json`: installed an unloaded, retryable
+    /// entry with any user-authored initial prompt moved to `returned` so memory and disk agree.
+    AdapterDied,
+    /// Reservation slot was no longer ours.
+    Missing,
+}
+
 /// Commits a freshly started session into `state().sessions`, replacing our `reserve_fresh`
-/// tombstone only if it is still ours (`deleting == true`) AND the creating adapter `ag` is still
-/// the live adapter for `hosted.account`. If `ag` exited during persistence (`let_go` cleared
-/// `held` while leaving `deleting`), drops the stale tombstone instead of installing `loaded: true`
-/// for a dead adapter.
-pub(super) fn commit_fresh(ag: &Agent, key: &str, hosted: Hosted) -> bool {
+/// tombstone only if it is still ours (`deleting == true`). When the creating adapter `ag` exited
+/// during persistence (`let_go` cleared `held` while leaving `deleting`), installs an unloaded,
+/// idle, retryable entry with any unsent user prompt moved to `returned` so memory stays
+/// consistent with the already-persisted `hosted.json` row.
+pub(super) fn commit_fresh(ag: &Agent, key: &str, mut hosted: Hosted) -> CommitFresh {
     let mut st = state();
-    let same_live = !ag.client.is_closed() && st.agents.get(&hosted.account).is_some_and(|cur| std::ptr::eq(cur.as_ref(), ag));
+    let same_live = ag.client.is_writable() && st.agents.get(&hosted.account).is_some_and(|cur| std::ptr::eq(cur.as_ref(), ag));
     let Some(slot) = st.sessions.get_mut(key).filter(|h| h.deleting) else {
-        return false;
+        return CommitFresh::Missing;
     };
     if !same_live || !slot.held {
-        st.sessions.remove(key);
-        return false;
+        hosted.loaded = false;
+        hosted.held = false;
+        hosted.deleting = false;
+        hosted.running = false;
+        hosted.turn = None;
+        hosted.prompt_id = None;
+        hosted.since = super::now_ms();
+        hosted.error = Some("Its agent stopped.".into());
+        let _ = super::queue::return_all(&mut hosted);
+        *slot = hosted;
+        return CommitFresh::AdapterDied;
     }
     *slot = hosted;
-    true
+    CommitFresh::Committed
 }
 
 /// Tears down a provisional `acp::start` session created by `session/new` when setup (`start_mode`,

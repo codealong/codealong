@@ -777,6 +777,28 @@ impl automate::Automation for NudgesAutomation {
     }
 }
 
+fn spawn_reconnect_worker(engine: Handle, continuer: Arc<Mutex<reconnect::Continuer>>, due: reconnect::Due) {
+    automate::spawn_worker("codealong-reconnect", move || {
+        reconnect::send_now(&engine, &continuer, due);
+        let wake = lock_wake(&continuer, "reconnect", &engine).and_then(|mut c| c.wake());
+        if let Some(at) = wake {
+            spawn_reconnect_wake(engine, continuer, at);
+        }
+    });
+}
+
+fn spawn_reconnect_wake(engine: Handle, continuer: Arc<Mutex<reconnect::Continuer>>, at: i64) {
+    automate::spawn_wake_loop("codealong-reconnect-wake", at, move |at| {
+        let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
+        let board = engine.board();
+        let (due, next) = lock_wake(&continuer, "reconnect", &engine)?.woke(at, &board, util::now_ms(), cut_offs);
+        if !due.is_empty() {
+            spawn_reconnect_worker(engine.clone(), continuer.clone(), due);
+        }
+        next
+    });
+}
+
 struct ReconnectAutomation(Arc<Mutex<reconnect::Continuer>>);
 impl automate::Automation for ReconnectAutomation {
     fn name(&self) -> &'static str {
@@ -789,21 +811,10 @@ impl automate::Automation for ReconnectAutomation {
             (c.due(board, board.generated_at, cut_offs), c.wake())
         };
         if !due.is_empty() {
-            let (engine, continuer) = (engine.clone(), self.0.clone());
-            automate::spawn_worker("codealong-reconnect", move || reconnect::send_now(&engine, &continuer, due));
+            spawn_reconnect_worker(engine.clone(), self.0.clone(), due);
         }
         if let Some(at) = wake {
-            let (engine, continuer) = (engine.clone(), self.0.clone());
-            automate::spawn_wake_loop("codealong-reconnect-wake", at, move |at| {
-                let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
-                let board = engine.board();
-                let (due, next) = lock_wake(&continuer, "reconnect", &engine)?.woke(at, &board, util::now_ms(), cut_offs);
-                if !due.is_empty() {
-                    let (engine, continuer) = (engine.clone(), continuer.clone());
-                    automate::spawn_worker("codealong-reconnect", move || reconnect::send_now(&engine, &continuer, due));
-                }
-                next
-            });
+            spawn_reconnect_wake(engine.clone(), self.0.clone(), at);
         }
         Ok(())
     }
