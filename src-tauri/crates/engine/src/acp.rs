@@ -252,7 +252,8 @@ impl Claim {
     const SENT: u8 = 1;
     const STOPPED: u8 = 2;
     const CANCELLED: u8 = 3;
-    const SETTLED: u8 = 4;
+    /// Orthogonal bit set once `session/prompt` settles (while keeping `SENT` vs `CANCELLED` intact).
+    const SETTLED: u8 = 0x80;
 
     /// A claim whose prompt was already sent before a server hand-over.
     fn already_sent() -> Self {
@@ -279,16 +280,17 @@ impl Claim {
         self.from_waiting(Self::STOPPED)
     }
 
-    /// Marks an already-sent turn as intentionally cancelled by the user.
-    fn mark_cancelled(&self) {
-        let _ = self.0.compare_exchange(Self::SENT, Self::CANCELLED, Ordering::SeqCst, Ordering::SeqCst);
+    fn mark_cancelled(&self) { let _ = self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| (v & !Self::SETTLED == Self::SENT).then_some(Self::CANCELLED | (v & Self::SETTLED))); }
+    fn mark_settled(&self) { let _ = self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| matches!(v & !Self::SETTLED, Self::SENT | Self::CANCELLED).then_some(v | Self::SETTLED)); }
+    fn mark_settled_val(&self, v: Option<&Value>) {
+        if v.and_then(|v| v.get("stopReason")).and_then(Value::as_str) == Some("cancelled") { self.mark_cancelled(); }
+        self.mark_settled();
     }
-    fn mark_settled(&self) { let _ = self.0.compare_exchange(Self::SENT, Self::SETTLED, Ordering::SeqCst, Ordering::SeqCst); }
-    fn is_sent(&self) -> bool { self.0.load(Ordering::SeqCst) == Self::SENT }
-    fn is_settled(&self) -> bool { self.0.load(Ordering::SeqCst) == Self::SETTLED }
-    fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst) == Self::CANCELLED
-    }
+    pub(super) fn mark_settled_from_answer(&self, ans: &rpc::Answer) { if !matches!(ans, Err(rpc::Failure::Closed(_))) { self.mark_settled_val(ans.as_ref().ok()); } }
+    pub(super) fn mark_settled_from_result(&self, r: &Result<Value>, cut: bool) { if !cut { self.mark_settled_val(r.as_ref().ok()); } }
+    fn is_sent(&self) -> bool { (self.0.load(Ordering::SeqCst) & !Self::SETTLED) == Self::SENT }
+    fn is_settled(&self) -> bool { (self.0.load(Ordering::SeqCst) & Self::SETTLED) != 0 }
+    fn is_cancelled(&self) -> bool { (self.0.load(Ordering::SeqCst) & !Self::SETTLED) == Self::CANCELLED }
 
     fn stopped(&self) -> bool {
         self.0.load(Ordering::SeqCst) == Self::STOPPED
@@ -607,10 +609,11 @@ fn mark_autonomous(h: &mut Hosted) {
 }
 
 /// Forgets the account's process, which has ended, and stops what its sessions were doing in it.
-/// Returns the keys whose queued/returned prompts changed so callers can persist them off-lock.
-fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<i64>)> {
+/// Returns every detached session `(key, settled_began, queue_changed)` so `persist_let_go` can
+/// recheck any in-flight `TURN_SYNC` write failure and flush settled turns off-lock.
+fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<i64>, bool)> {
     st.agents.remove(account);
-    let mut changed = Vec::new();
+    let mut detached = Vec::new();
     for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
         h.loaded = false;
         h.held = false;
@@ -665,13 +668,11 @@ fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<i64>)> {
         if let Some(steer_id) = timed_out_steer_id {
             queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None);
         }
-        if queue_changed || settled_began.is_some() {
-            changed.push((key.clone(), settled_began));
-        }
+        detached.push((key.clone(), settled_began, queue_changed));
         h.pending_model = None;
         h.pending_effort = None;
     }
-    changed
+    detached
 }
 
 /// The key of the session a message from the account's process `link` is about; none from a
@@ -1571,7 +1572,8 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                         return;
                     }
                     let prompt = prompt_blocks_in(&text, ag.can("image"), &crate::attachments::images_dir(), &crate::attachments::files_dir());
-                    let started = ag.client.try_start_request_if("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, || turn.send());
+                    let turn_hook = turn.clone();
+                    let started = ag.client.try_start_request_if_watched("session/prompt", json!({ "sessionId": id, "prompt": prompt }), None, Box::new(move |ans| turn_hook.mark_settled_from_answer(ans)), || turn.send());
                     let Some(started) = started else {
                         if let Some(b) = began {
                             note_turn(&key, b, TurnMark::Done);
@@ -1608,7 +1610,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 match st.sessions.get_mut(&key) {
                     Some(h) if h.turn.as_ref().is_some_and(|t| t.is(&turn)) => {
                         h.prompt_id = None;
-                        if !cut { turn.mark_settled(); }
+                        turn.mark_settled_from_result(&r, cut);
                     }
                     Some(h) => {
                         let persist = steer::notify_superseded(h, &turn, req_id_opt, r);
