@@ -327,11 +327,9 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
 }
 
 /// Removes a session from `hosted.json`, under the file's lock, leaving every other entry intact.
-/// An unreadable file is an error and is never overwritten.
+/// Lets `store::change` distinguish a missing file (`NotFound`) from permission/metadata errors so
+/// an untraversable parent directory fails instead of looking missing.
 fn unremember_in(path: &Path, harness: Harness, account: &str, id: &str) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
     store::change(path, WHAT, |all: &mut Vec<Remembered>| {
         let before = all.len();
         all.retain(|x| !(x.harness == harness && x.account == account && x.id == id));
@@ -789,6 +787,28 @@ mod tests {
         assert!(!state().sessions.contains_key(&key));
         let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
         assert!(disk.is_empty());
+
+        // An untraversable parent path (`path.exists()` is false because parent is a regular file)
+        // must NOT be treated as a missing file: `release` must fail and keep the session reserved.
+        let blocker = dir.join("not-a-dir");
+        std::fs::write(&blocker, "file").unwrap();
+        let blocked_path = blocker.join("hosted.json");
+        assert!(!blocked_path.exists());
+        let key2 = key_of(Harness::Claude, account, "s-blocked");
+        state().sessions.insert(
+            key2.clone(),
+            Hosted {
+                account: account.into(),
+                id: "s-blocked".into(),
+                cwd: "/w".into(),
+                remembered: true,
+                remembered_file: Some(blocked_path),
+                ..Default::default()
+            },
+        );
+        assert!(release(&key2, Harness::Claude).is_err());
+        assert!(state().sessions.get(&key2).is_some_and(|h| !h.deleting));
+        state().sessions.remove(&key2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

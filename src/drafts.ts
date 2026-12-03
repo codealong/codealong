@@ -23,6 +23,11 @@ const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 /** The part of `Storage` drafts use, so tests can hand in their own. */
 export type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
+/** Minimal Web Locks surface used to serialize cross-window draft merges (`navigator.locks`). */
+export interface DraftLockManager {
+  request<T>(name: string, callback: () => T | Promise<T>): Promise<T>;
+}
+
 interface Stored {
   text: string;
   /** When it was last written, in ms. */
@@ -35,7 +40,25 @@ interface Stored {
 /** Drafts for a window whose storage can't be used: they last as long as the window. */
 const unstored = new Map<string, string>();
 const unstoredReturned = new Map<string, Set<string>>();
+const localLockTails = new Map<string, Promise<unknown>>();
 let pruned = false;
+
+function defaultLocks(): DraftLockManager | null {
+  if (typeof navigator === 'undefined') return null;
+  const locks = (navigator as Navigator & { locks?: DraftLockManager }).locks;
+  return locks && typeof locks.request === 'function' ? locks : null;
+}
+
+function withLocalLock<T>(name: string, fn: () => T | Promise<T>): Promise<T> {
+  const prev = localLockTails.get(name) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const settled = next.then(() => undefined, () => undefined);
+  localLockTails.set(name, settled);
+  void settled.then(() => {
+    if (localLockTails.get(name) === settled) localLockTails.delete(name);
+  });
+  return next;
+}
 
 function storage(): DraftStorage | null {
   return browserStorage();
@@ -229,7 +252,7 @@ interface ReturnedRecord {
   at: number;
 }
 
-function readSnapshot(key: string, store: DraftStorage | null): { draft: string; seen: string[] } {
+function readSnapshot(key: string, store: DraftStorage | null): { draft: string; seen: string[]; legacySeen: string[] } {
   const keptDraft = unstored.get(key);
   const keptReturned = unstoredReturned.get(key);
   let stored: Stored | null = null;
@@ -241,30 +264,32 @@ function readSnapshot(key: string, store: DraftStorage | null): { draft: string;
     }
   }
   const draft = keptDraft !== undefined ? keptDraft : (stored?.text ?? '');
-  if (keptReturned !== undefined) return { draft, seen: [...keptReturned] };
+  if (keptReturned !== undefined) return { draft, seen: [...keptReturned], legacySeen: [] };
   const ids: string[] = [];
-  const pushUnique = (list: readonly string[] | undefined) => {
+  const pushUnique = (target: string[], list: readonly string[] | undefined) => {
     if (!list) return;
-    for (const id of list) if (!ids.includes(id)) ids.push(id);
+    for (const id of list) if (!target.includes(id)) target.push(id);
   };
-  pushUnique(stored?.returned);
-  // Only honor a legacy separate `codealong.returned.*` receipt when a non-empty stored draft
-  // exists alongside it: an earlier build whose draft write failed while the smaller receipt
-  // succeeded left an orphan receipt with no draft, and ignoring it keeps the server copy recoverable.
+  pushUnique(ids, stored?.returned);
+  // Read legacy separate `codealong.returned.*` entries separately from atomic receipts: an
+  // earlier build could reject the draft append under quota while accepting the smaller receipt,
+  // leaving a pre-existing draft without the returned prompt. `returnQueued` only honors a legacy
+  // receipt when the draft text actually contains that prompt.
+  const legacyIds: string[] = [];
   if (store && stored && stored.text.trim()) {
     try {
       const raw = store.getItem(RETURNED + key);
       if (raw) {
         const v: unknown = JSON.parse(raw);
         if (typeof v === 'object' && v !== null && Array.isArray((v as ReturnedRecord).ids)) {
-          pushUnique((v as ReturnedRecord).ids.filter((id): id is string => typeof id === 'string'));
+          pushUnique(legacyIds, (v as ReturnedRecord).ids.filter((id): id is string => typeof id === 'string'));
         }
       }
     } catch {
       // Not one of ours.
     }
   }
-  return { draft, seen: ids };
+  return { draft, seen: ids, legacySeen: legacyIds };
 }
 
 /** Puts unsent queued prompts (`Session.returnedQueued`) back into the session's reply box once
@@ -277,9 +302,15 @@ export function returnQueued(key: string, items: readonly { id: string; text: st
     if (unstoredReturned.has(key)) unstoredReturned.delete(key);
     return [];
   }
-  const { draft, seen } = readSnapshot(key, store);
+  const { draft, seen, legacySeen } = readSnapshot(key, store);
   const seenSet = new Set(seen);
-  const fresh = items.filter((m) => !seenSet.has(m.id));
+  const legacySet = new Set(legacySeen);
+  const fresh = items.filter((m) => {
+    if (seenSet.has(m.id)) return false;
+    const trimmed = m.text.trim();
+    if (legacySet.has(m.id) && trimmed && draft.includes(trimmed)) return false;
+    return true;
+  });
   const active = new Set(items.map((m) => m.id));
   const retired = seen.filter((id) => !active.has(id)).slice(-RETURNED_CAP);
   const nextIds = [...retired, ...items.map((m) => m.id)];
@@ -311,6 +342,28 @@ export function returnQueued(key: string, items: readonly { id: string; text: st
   unstoredReturned.set(key, new Set(nextIds));
   if (nextText !== draft) tell(key, nextText, false);
   return [];
+}
+
+/** Cross-window serialized `returnQueued`: acquires a per-session Web Lock (`navigator.locks`,
+ *  falling back to an in-process queue on non-secure origins or test runtimes without Web Locks)
+ *  so overlapping windows merging batches `[A]` and `[A, B]` never clobber each other's draft. */
+export async function returnQueuedLocked(
+  key: string,
+  items: readonly { id: string; text: string }[],
+  store: DraftStorage | null = storage(),
+  now = Date.now(),
+  locks: DraftLockManager | null = defaultLocks(),
+): Promise<string[]> {
+  const lockName = PREFIX + key;
+  const run = () => returnQueued(key, items, store, now);
+  if (locks) {
+    try {
+      return await locks.request(lockName, run);
+    } catch {
+      // Non-secure/opaque origin (e.g. file:// preview) rejects Web Locks: fall back locally.
+    }
+  }
+  return withLocalLock(lockName, run);
 }
 
 /** Drops drafts, and notes of prompts put back, left alone for a month. */

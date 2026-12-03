@@ -6091,11 +6091,13 @@ done
                 },
             );
 
-            // Persist `in_flight` right before `Claim::send()`, then advance `Claim::send()`.
+            // Atomically commit both the queue transition and `TurnMark::Active` right before `Claim::send()`.
             queue::mark_starting_in_flight(&key, &turn, Some(1000)).unwrap();
             assert!(turn.send());
             let disk: Vec<Remembered> = store::read_or_default(&hosted_path);
-            assert_eq!(disk[0].in_flight.as_ref(), Some(&starting));
+            assert_eq!(disk[0].turn, Some(1000), "turn start must atomically commit TurnMark::Active");
+            assert_eq!(disk[0].in_flight, None, "disk persists uncertain prompt once in returned");
+            assert_eq!(disk[0].returned, vec![starting.to_wire()]);
 
             // Now `cancel_begin` or `let_go` races before `write_within` returns.
             if mode == "cancel" {
@@ -6163,7 +6165,7 @@ done
             let hosted_path = dir.join("hosted.json");
             let gate = dir.join("gate");
             let script = format!(
-                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"text":"first"'*) while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"text":"first"'*) while [ ! -f '{}' ]; do sleep 0.05; done; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; *'"method":"session/prompt"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; *'"method":"session/close"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}";; esac; done"#,
                 gate.display()
             );
             let account = format!("test-adapter-unwritable-queue-{restore_before_dispatch}");
@@ -6171,9 +6173,10 @@ done
             remember_in(&hosted_path, Remembered::new(Harness::Antigravity, account.clone(), "s1".into(), "/w".into())).unwrap();
             state().sessions.insert(
                 key.clone(),
-                Hosted { account: account.clone(), id: "s1".into(), cwd: "/w".into(), loaded: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
+                Hosted { account: account.clone(), id: "s1".into(), cwd: "/w".into(), loaded: true, held: true, remembered: true, remembered_file: Some(hosted_path.clone()), ..Default::default() },
             );
             stand_in(&account, &script, &dir);
+            *state().agents[&account].caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
             let a: AccountCfg = serde_json::from_value(json!({ "name": account, "harness": "antigravity", "home": "/h" })).unwrap();
 
             send(&a, &key, "first", None).unwrap();
@@ -6191,6 +6194,10 @@ done
 
             if restore_before_dispatch {
                 std::fs::write(&hosted_path, &good_bytes).unwrap();
+            } else {
+                // Schedule a deferred archive close while running: the failed pre-dispatch commit
+                // must still consume `close_after_turn` and send `session/close`.
+                state().sessions.get_mut(&key).unwrap().close_after_turn = true;
             }
             std::fs::write(&gate, "go").unwrap();
             wait_until("turn finishes", 10, || !state().sessions[&key].running);
@@ -6199,9 +6206,12 @@ done
                 assert_eq!(prompts, ["first", "already queued"]);
                 assert!(state().sessions[&key].queue.is_empty());
             } else {
+                wait_until("deferred close finishes", 10, || !state().sessions[&key].held && !state().sessions[&key].deleting);
                 assert_eq!(prompts, ["first"], "must not dispatch queued prompt while hosted.json is unwritable");
                 assert_eq!(state().sessions[&key].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["already queued"]);
                 assert!(state().sessions[&key].error.as_deref().is_some_and(|e| e.contains("Couldn't save queue state")));
+                assert!(!state().sessions[&key].close_after_turn);
+                assert!(heard(&dir).iter().any(|l| l.contains(r#""method":"session/close""#)));
             }
 
             state().sessions.remove(&key);

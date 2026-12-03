@@ -27,8 +27,8 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
-use super::remember::{lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, try_note_queue_locked, write_queue, QueueWrite, SyncGuard, TurnMark};
-use super::{apply_queued_switch, begin, notify, run_turn, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
+use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, write_queue, QueueWrite, SyncGuard, TurnMark};
+use super::{apply_queued_switch, begin, notify, release, run_turn, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
@@ -428,14 +428,14 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
     take_next_for(h, None)
 }
 
-/// Records `starting_prompt` as `in_flight` in `hosted.json` (removing it from the persisted FIFO
-/// `queue`) and notes `TurnMark::Active` right before `start_request_if("session/prompt")` writes
-/// to the pipe, so a cold restart after the write cannot re-execute the same prompt twice.
-/// Returns `Err` and aborts dispatch (returning unsent user prompts to `Hosted::returned`) if
-/// persisting `in_flight` to `hosted.json` fails.
+/// Atomically commits both the `starting_prompt` queue transition (moving it out of persisted
+/// FIFO `queue` into rollback-safe transient `returned`) and `TurnMark::Active` in one checked
+/// `store::change` before `start_request_if("session/prompt")` writes to the pipe. Returns `Err`
+/// and aborts dispatch (returning unsent user prompts and running any deferred `close_after_turn`)
+/// if persisting the turn start fails while queue durability is required.
 pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64>) -> Result<()> {
     let sync = lock_turn_sync();
-    let (still_active, marked_in_flight) = {
+    let (write, must_succeed) = {
         let mut st = state();
         let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
             return Ok(());
@@ -446,27 +446,36 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
         } else {
             false
         };
-        (true, marked)
+        let must = marked || !h.queue.is_empty();
+        (queue_write_for(key, h, None, None), must)
     };
-    if marked_in_flight {
-        if let Err(e) = try_note_queue_locked(&sync, key) {
-            {
-                let mut st = state();
-                if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
-                    h.error = Some(format!("Couldn't save queue state before sending: {e:#}"));
-                    let _ = return_on_error(h);
-                    (h.running, h.turn, h.prompt_id, h.prompt_sent_at, h.reconciling, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, None, None, now_ms());
+    if let Some(w) = write.as_ref() {
+        if let Err(e) = commit_turn_start(&sync, key, w, began) {
+            if must_succeed {
+                let deferred_close = {
+                    let mut st = state();
+                    if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+                        h.error = Some(format!("Couldn't save queue state before sending: {e:#}"));
+                        let _ = return_on_error(h);
+                        (h.running, h.turn, h.prompt_id, h.prompt_sent_at, h.reconciling, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, None, None, now_ms());
+                        let should_close = std::mem::take(&mut h.close_after_turn);
+                        if should_close { release::claim_close(&mut st, key) } else { None }
+                    } else {
+                        None
+                    }
+                };
+                drop(sync);
+                notify(Change::Board);
+                if let Some((ag, id)) = deferred_close {
+                    if let Err(ce) = release::finish_close(&ag, key, &id) {
+                        eprintln!("codealong: couldn't close {key} after failed queue commit: {ce:#}");
+                    }
                 }
+                return Err(e);
             }
-            drop(sync);
-            notify(Change::Board);
-            return Err(e);
         }
-    }
-    if still_active {
-        if let Some(b) = began {
-            note_turn_locked(&sync, key, b, TurnMark::Active);
-        }
+    } else if let Some(b) = began {
+        note_turn_locked(&sync, key, b, TurnMark::Active);
     }
     Ok(())
 }

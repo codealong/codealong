@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { addSpoken, addToDraft, answersDraft, draftChange, pruneDrafts, putBack, readAnswers, readDraft, returnQueued, sideDraft, saidAfter, writeDraft, writtenAnswers, type DraftStorage } from './drafts';
+import { addSpoken, addToDraft, answersDraft, draftChange, pruneDrafts, putBack, readAnswers, readDraft, returnQueued, returnQueuedLocked, sideDraft, saidAfter, writeDraft, writtenAnswers, type DraftLockManager, type DraftStorage } from './drafts';
 
 /** Local storage as the app's windows share it, in memory. */
 function memoryStorage(): DraftStorage & { items: Map<string, string> } {
@@ -232,6 +232,14 @@ describe('drafts', () => {
     expect(returnQueued(legacyOkKey, [{ id: 'q-ok', text: 'Already saved' }], legacyStore)).toEqual(['q-ok']);
     expect(readDraft(legacyOkKey, legacyStore)).toBe('Already saved');
 
+    // When a pre-existing draft predated a failed legacy append (old build saved `Existing work`,
+    // rejected the append of Q, and saved the smaller receipt), upgrade must still append Q.
+    const legacyAppendKey = 'antigravity:antigravity:legacy-failed-append';
+    legacyStore.setItem('codealong.draft.' + legacyAppendKey, JSON.stringify({ text: 'Existing work', at: Date.now() }));
+    legacyStore.setItem('codealong.returned.' + legacyAppendKey, JSON.stringify({ ids: ['q-missing'], at: Date.now() }));
+    expect(returnQueued(legacyAppendKey, [{ id: 'q-missing', text: 'Appended prompt Q' }], legacyStore)).toEqual(['q-missing']);
+    expect(readDraft(legacyAppendKey, legacyStore)).toBe('Existing work\n\nAppended prompt Q');
+
     // 2. Single-snapshot read: `returnQueued` reads `codealong.draft.*` at most once so a racing
     //    window cannot split receipts from draft text and duplicate the prompt.
     const snapStore = memoryStorage();
@@ -276,6 +284,51 @@ describe('drafts', () => {
     expect(reloaded.readDraft(editKey, editBacking)).toBe('Edited prompt');
     expect(reloaded.returnQueued(editKey, [{ id: 'q-edit', text: 'Original prompt' }], editBacking)).toEqual(['q-edit']);
     expect(reloaded.readDraft(editKey, editBacking)).toBe('Edited prompt');
+  });
+
+  it('serializes overlapping cross-window returnQueuedLocked batches against shared storage', async () => {
+    const shared = memoryStorage();
+    const tails = new Map<string, Promise<unknown>>();
+    const sharedLocks: DraftLockManager = {
+      request: <T>(name: string, cb: () => T | Promise<T>): Promise<T> => {
+        const prev = tails.get(name) ?? Promise.resolve();
+        const next = prev.then(async () => {
+          // Yield a microtask so overlapping callers definitely contend on the lock.
+          await Promise.resolve();
+          return cb();
+        });
+        tails.set(name, next.then(() => undefined, () => undefined));
+        return next;
+      },
+    };
+
+    // Window 1 starts for `[A]` while Window 2 starts for `[A, B]` (and vice versa): neither can
+    // overwrite the other's merged draft, so B is never lost after acknowledgement.
+    const k1 = 'antigravity:antigravity:overlap-1';
+    const [ack1, ack2] = await Promise.all([
+      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }], shared, 100, sharedLocks),
+      returnQueuedLocked(k1, [{ id: 'a', text: 'Prompt A' }, { id: 'b', text: 'Prompt B' }], shared, 101, sharedLocks),
+    ]);
+    expect(ack1).toEqual(['a']);
+    expect(ack2).toEqual(['a', 'b']);
+    expect(readDraft(k1, shared)).toBe('Prompt A\n\nPrompt B');
+
+    const k2 = 'antigravity:antigravity:overlap-2';
+    const [ack3, ack4] = await Promise.all([
+      returnQueuedLocked(k2, [{ id: 'a', text: 'Prompt A' }, { id: 'b', text: 'Prompt B' }], shared, 100, sharedLocks),
+      returnQueuedLocked(k2, [{ id: 'a', text: 'Prompt A' }], shared, 101, sharedLocks),
+    ]);
+    expect(ack3).toEqual(['a', 'b']);
+    expect(ack4).toEqual(['a']);
+    expect(readDraft(k2, shared)).toBe('Prompt A\n\nPrompt B');
+
+    // Also verifies disjoint overlapping batches `[A]` and `[B]` both survive.
+    const k3 = 'antigravity:antigravity:overlap-3';
+    await Promise.all([
+      returnQueuedLocked(k3, [{ id: 'a', text: 'Prompt A' }], shared, 100, sharedLocks),
+      returnQueuedLocked(k3, [{ id: 'b', text: 'Prompt B' }], shared, 101, sharedLocks),
+    ]);
+    expect(readDraft(k3, shared)).toBe('Prompt A\n\nPrompt B');
   });
 
   it('hears another window change a session’s draft', () => {

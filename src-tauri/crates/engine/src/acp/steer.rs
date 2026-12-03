@@ -8,10 +8,13 @@
 
 use std::path::Path;
 
+use std::sync::atomic::Ordering;
+
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
-use super::{check_not_handing_over, note_queue, notify, prompt_blocks_in, queue, send_as, state, Agent, Change, Hosted, REQUEST_TIMEOUT};
+use super::remember::{lock_turn_sync, note_queue_locked};
+use super::{check_not_handing_over, note_queue, notify, prompt_blocks_in, queue, send_as, state, Agent, Change, Hosted, HANDING_OVER, REQUEST_TIMEOUT};
 use crate::config::AccountCfg;
 
 enum SteerOutcome {
@@ -89,7 +92,11 @@ pub fn steer(key: &str, text: &str) -> Result<Option<String>> {
 pub fn steer_queued(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>) -> Result<String> {
     check_not_handing_over()?;
     let (ag, session_id, pos, msg, turn) = {
+        let _sync = lock_turn_sync();
         let mut st = state();
+        if HANDING_OVER.load(Ordering::SeqCst) {
+            bail!("Codealong is updating its server.");
+        }
         let account = st.sessions.get(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?.account.clone();
         let ag = st.agents.get(&account).cloned();
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
@@ -115,20 +122,25 @@ pub fn steer_queued(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>
             bail!("This agent doesn't take messages into a running turn.");
         };
         let msg = h.queue.remove(pos);
+        h.queue_gen = h.queue_gen.wrapping_add(1);
         h.close_after_turn = false;
         (ag, h.id.clone(), pos, msg, h.turn.clone())
     };
     let restore = |msg: queue::HeldPrompt, at_pos: usize| {
-        let mut st = state();
-        if let Some(h) = st.sessions.get_mut(key) {
-            if h.running {
-                h.queue.insert(at_pos.min(h.queue.len()), msg);
-            } else if queue::is_user(&msg) {
-                h.returned.push(msg.into_wire());
+        let sync = lock_turn_sync();
+        {
+            let mut st = state();
+            if let Some(h) = st.sessions.get_mut(key) {
+                if h.running {
+                    h.queue.insert(at_pos.min(h.queue.len()), msg);
+                    h.queue_gen = h.queue_gen.wrapping_add(1);
+                } else if queue::is_user(&msg) {
+                    h.returned.push(msg.into_wire());
+                }
             }
         }
-        drop(st);
-        note_queue(key);
+        note_queue_locked(&sync, key);
+        drop(sync);
         notify(Change::Board);
     };
     match send_steer(&ag, &session_id, &msg.text) {
@@ -149,28 +161,34 @@ pub fn steer_queued(a: &AccountCfg, key: &str, id: &str, fallback: Option<&Path>
                 OtherTurnStarted,
             }
             let next = {
-                let mut st = state();
-                let Some(h) = st.sessions.get_mut(key) else {
-                    bail!("Codealong doesn't run that session.");
-                };
-                if !h.running {
-                    Next::SendNow
-                } else {
-                    let same_turn = match (&turn, &h.turn) {
-                        (Some(a), Some(b)) => a.is(b),
-                        (None, None) => true,
-                        _ => false,
+                let sync = lock_turn_sync();
+                let next = {
+                    let mut st = state();
+                    let Some(h) = st.sessions.get_mut(key) else {
+                        bail!("Codealong doesn't run that session.");
                     };
-                    if same_turn {
-                        h.queue.insert(0, msg.clone());
-                        Next::QueuedFront
+                    if !h.running {
+                        Next::SendNow
                     } else {
-                        h.queue.insert(pos.min(h.queue.len()), msg.clone());
-                        Next::OtherTurnStarted
+                        let same_turn = match (&turn, &h.turn) {
+                            (Some(a), Some(b)) => a.is(b),
+                            (None, None) => true,
+                            _ => false,
+                        };
+                        if same_turn {
+                            h.queue.insert(0, msg.clone());
+                            h.queue_gen = h.queue_gen.wrapping_add(1);
+                            Next::QueuedFront
+                        } else {
+                            h.queue.insert(pos.min(h.queue.len()), msg.clone());
+                            h.queue_gen = h.queue_gen.wrapping_add(1);
+                            Next::OtherTurnStarted
+                        }
                     }
-                }
+                };
+                note_queue_locked(&sync, key);
+                next
             };
-            note_queue(key);
             notify(Change::Board);
             match next {
                 Next::SendNow => {
@@ -391,6 +409,37 @@ mod tests {
         let queued = crate::send::send(&board, &cfg, &key, "wait for turn end", crate::send::Sender::You, false).unwrap();
         assert!(queued.queued.is_some());
         assert_eq!(state().sessions[&key].queue.len(), 1);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn steer_queued_advances_queue_gen_so_concurrent_enqueue_never_reinjects_steered_prompt() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-steer-queue-gen";
+        let (dir, key) = setup_logged(acct, Harness::Claude, "injected", json!({ STEERS: true }));
+        let a = account(acct, "claude");
+        let qa = {
+            let mut st = state();
+            queue::enqueue(st.sessions.get_mut(&key).unwrap(), "Prompt A".into(), Some(queue::QueueAuthor::User))
+        };
+        // Concurrent enqueue snapshots `[A]` before Send now runs.
+        let (_, gen_before, _, _, _) = {
+            let st = state();
+            queue::prepare_enqueue(&st, &key, "Prompt B".into(), Some(queue::QueueAuthor::User), false).unwrap()
+        };
+
+        let said = steer_queued(&a, &key, &qa.id, None).unwrap();
+        assert_eq!(said, "Sent into the turn it's taking.");
+        {
+            let st = state();
+            let h = &st.sessions[&key];
+            assert!(h.queue.is_empty());
+            assert_ne!(h.queue_gen, gen_before, "steer_queued must advance queue_gen so stale enqueue cannot re-insert A");
+        }
+        // Only one steering RPC carrying Prompt A reached the adapter.
+        let lines = heard(&dir);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("Prompt A"));
         cleanup(acct, &key, &dir);
     }
 }
