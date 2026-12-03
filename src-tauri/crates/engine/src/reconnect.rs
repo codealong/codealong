@@ -249,6 +249,21 @@ pub fn lifted(board: &Board, now: i64) -> Vec<String> {
     board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| matches!(owed(s, &board.usage, now, false, None), Some((Why::Limit, ..)))).map(|s| s.key.clone()).collect()
 }
 
+/// Hosted cut-off sessions on `board` paired with their interrupted turn identity and whether a
+/// pre-dispatch recovery just aborted, hashed into `engine/publish.rs::board_hash` so a second cut
+/// or aborted recovery displaying the same `s.last_activity` (with no intervening published working
+/// board) still publishes a new board and wakes `Continuer`.
+pub fn cut_turns(board: &Board) -> Vec<(String, Option<i64>, bool)> {
+    board
+        .lanes
+        .iter()
+        .filter(|l| l.device.is_none())
+        .flat_map(|l| &l.sessions)
+        .filter(|s| s.hosted && s.cut_off.is_some())
+        .map(|s| (s.key.clone(), crate::acp::cut_off_turn(&s.key), crate::acp::has_carry_on_aborted(&s.key)))
+        .collect()
+}
+
 /// Where each session that stopped stands, so each stop is answered once.
 pub struct Continuer {
     runs: HashMap<String, Run>,
@@ -317,8 +332,10 @@ impl Continuer {
             let new_cut_turn = cut_turn.is_some() && run.cut_turn != cut_turn;
             if run.at != at || new_cut_turn {
                 // A stop not seen before: stopped again straight after the last answer, or afresh.
-                let stop_at = cut_turn.unwrap_or(at);
-                run.again = if run.sent_at.is_some_and(|t| stop_at - t <= AGAIN_MS) { run.again + 1 } else { 0 };
+                // Compare `at` (latest activity/stop time), NOT `cut_turn` (when the turn began),
+                // so a resumed turn that works longer than `AGAIN_MS` before crashing doesn't
+                // count against `AGAIN_MAX`.
+                run.again = if run.sent_at.is_some_and(|t| at - t <= AGAIN_MS) { run.again + 1 } else { 0 };
                 *run = Run { at, cut_turn, sending: run.sending, sent_at: run.sent_at, again: run.again, ..Run::default() };
                 if run.again >= AGAIN_MAX {
                     run.done = true;
@@ -369,6 +386,9 @@ impl Continuer {
         let Some(run) = self.runs.get_mut(&job.session) else { return false };
         run.sending = false;
         if run.at != job.at || run.cut_turn != job.cut_turn {
+            if !run.done {
+                self.wake.schedule_at(run.retry.next_at.max(now));
+            }
             return false;
         }
         match went {
@@ -843,5 +863,49 @@ mod tests {
         // Second timer fires on the same unchanged board and dispatches again.
         let (d3, _) = c.woke(w2, &b, w2, true);
         assert_eq!(keys(&d3), [A]);
+    }
+
+    #[test]
+    fn obsolete_completion_arms_immediate_wake_for_pending_newer_stop() {
+        let mut c = Continuer::default();
+        let mut b_a = board(vec![cut(A, NOW - 2_000)]);
+        b_a.rev = 1;
+        let d_a = c.due(&b_a, NOW, true);
+        assert_eq!(d_a.jobs.len(), 1);
+        assert_eq!(c.wake(), None);
+
+        // Cut B arrives while Cut A's worker is still reporting (`sending == true`).
+        let mut b_b = board(vec![cut(A, NOW - 500)]);
+        b_b.rev = 2;
+        assert!(c.due(&b_b, NOW + 1_000, true).is_empty(), "A is still sending");
+        assert_eq!(c.wake(), None);
+
+        // Cut A finishes after B was recorded: obsolete completion must arm an immediate wake for B
+        // with no further board publication.
+        assert!(!c.told(&d_a.jobs[0], Went::Sent, NOW + 2_000));
+        let w = c.wake().expect("obsolete completion must arm immediate wake for pending B");
+        assert_eq!(w, NOW + 2_000);
+        let (d_b, _) = c.woke(w, &b_b, w, true);
+        assert_eq!(d_b.jobs.len(), 1);
+        assert_eq!(d_b.jobs[0].at, NOW - 500);
+    }
+
+    #[test]
+    fn hosted_cuts_with_activity_past_again_window_do_not_exhaust_again_max() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static CUR_TURN: AtomicI64 = AtomicI64::new(0);
+        let mut c = Continuer { cut_turn: |_| Some(CUR_TURN.load(Ordering::SeqCst)), ..Continuer::default() };
+        let mut t = NOW;
+        for i in 0..AGAIN_MAX + 2 {
+            // Each resumed turn begins right after the previous `sent_at` (`cut_turn = t + 10`),
+            // then works productively past `AGAIN_MS` before being interrupted (`at = t + AGAIN_MS + 60_000`).
+            let turn_began = t + 10;
+            let interrupted_at = t + AGAIN_MS + 60_000;
+            CUR_TURN.store(turn_began, Ordering::SeqCst);
+            let due = c.due(&board(vec![cut(A, interrupted_at)]), interrupted_at + 1_000, true);
+            assert_eq!((keys(&due), due.left.len()), (vec![A], 0), "long productive turn {i} must not exhaust AGAIN_MAX");
+            c.told(&due.jobs[0], Went::Sent, interrupted_at + 1_000);
+            t = interrupted_at + 1_000;
+        }
     }
 }
