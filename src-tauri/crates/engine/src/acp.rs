@@ -1129,7 +1129,7 @@ fn send_begin_under_lock(
     let turn = begin(h);
     if let Some((msg, _)) = held.take() {
         let deferred_returned = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
-        h.starting_prompt = Some(queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false, deferred_returned });
+        h.starting_prompt = Some(queue::StartingPrompt { deferred_returned, ..queue::StartingPrompt::new(msg, Some(turn.clone())) });
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
     if let Some(at) = cut_at {
@@ -1491,7 +1491,14 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     Some(h) if h.turn.as_ref().is_some_and(|t| t.is(&turn)) => {
                         h.prompt_id = None;
                     }
-                    Some(h) => { steer::notify_superseded(h, &turn, req_id_opt, r); return; }
+                    Some(h) => {
+                        let persist = steer::notify_superseded(h, &turn, req_id_opt, r);
+                        drop(st);
+                        if persist {
+                            note_queue(&key);
+                        }
+                        return;
+                    }
                     None => return,
                 }
             }
@@ -1552,10 +1559,11 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 let (cut_mid_work, paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
                 let next_claim = Claim::default();
                 let (next, deferred_close) = if let Some(text) = queue::take_next_for(h, Some(next_claim.clone())) {
-                    h.since = next_note_id(h, now);
+                    let next_since = next_note_id(h, now);
+                    h.since = next_since;
                     (h.cut_off, h.not_cut_off) = (None, None);
                     h.turn = Some(next_claim.clone());
-                    (Some((text, None, next_claim)), None)
+                    (Some((text, None, next_claim, next_since)), None)
                 } else {
                     (h.running, h.turn, h.since) = (false, None, now);
                     let should_close = std::mem::take(&mut h.close_after_turn);
@@ -1564,17 +1572,34 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 };
                 break (sync, next, deferred_close, cut_mid_work, paused_cut, now, queue_changed);
             };
-            if queue_changed { note_queue_locked(&sync, &key); }
-            // Its end is noted whether or not a queued prompt follows: that one notes its own
-            // turn, and a Stop before it begins leaves nothing to.
-            if let (false, Some(b)) = (cut_mid_work, began) {
-                note_turn_locked(&sync, &key, b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done });
+            if let Some((_, _, _, next_since)) = &next {
+                if !cut_mid_work && !paused_cut {
+                    // Commit the next queued/priority turn as active right away so a crash before
+                    // `mark_starting_in_flight` never observes `turn: None` on disk and drops an
+                    // automated priority prompt.
+                    let w = state().sessions.get(&key).and_then(|h| remember::queue_write_for(&key, h, None, None));
+                    if let Some(w) = w {
+                        let _ = remember::commit_turn_start(&sync, &key, &w, Some(*next_since));
+                    } else {
+                        note_turn_locked(&sync, &key, *next_since, TurnMark::Active);
+                    }
+                } else {
+                    if queue_changed { note_queue_locked(&sync, &key); }
+                    if let (false, Some(b)) = (cut_mid_work, began) {
+                        note_turn_locked(&sync, &key, b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done });
+                    }
+                }
+            } else {
+                if queue_changed { note_queue_locked(&sync, &key); }
+                if let (false, Some(b)) = (cut_mid_work, began) {
+                    note_turn_locked(&sync, &key, b, if paused_cut { TurnMark::Paused(ended_at) } else { TurnMark::Done });
+                }
             }
             drop(sync);
             notify(Change::Stream(Stream { key: key.clone(), text: String::new(), tool: None }));
             notify(Change::Board);
             match next {
-                Some((text, author, next_claim)) => {
+                Some((text, author, next_claim, _)) => {
                     entry = Some(TurnStart::Prompt(text, author, next_claim));
                 }
                 None => {
@@ -5452,7 +5477,7 @@ done
                     held: true,
                     running: true,
                     turn: Some(turn.clone()),
-                    starting_prompt: Some(queue::StartingPrompt { msg: starting.clone(), claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() }),
+                    starting_prompt: Some(queue::StartingPrompt::new(starting.clone(), Some(turn.clone()))),
                     queue: if write_ok { Vec::new() } else { vec![later.clone()] },
                     remembered: true,
                     remembered_file: Some(hosted_path.clone()),

@@ -18,7 +18,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -162,13 +162,117 @@ pub struct Handed {
     pub unread: Vec<u8>,
 }
 
+struct StdinState {
+    /// None once the client is ended, handed over, or a line was given up on half written; also
+    /// temporarily `None` while `busy` is true (owned by the active `StdinGuard`).
+    pipe: Option<File>,
+    busy: bool,
+    closed: bool,
+}
+
+/// Coordinates exclusive access to a child's stdin pipe while allowing callers with a deadline to
+/// give up if another writer holds the pipe (e.g. an ordinary prompt writing to a stalled adapter).
+struct StdinGate {
+    state: Mutex<StdinState>,
+    free: Condvar,
+}
+
+struct StdinGuard<'a> {
+    gate: &'a StdinGate,
+    pipe: Option<File>,
+}
+
+impl StdinGuard<'_> {
+    fn pipe_mut(&mut self) -> &mut File {
+        self.pipe.as_mut().expect("active stdin guard owns pipe")
+    }
+
+    fn discard(&mut self) {
+        self.pipe.take();
+    }
+}
+
+impl Drop for StdinGuard<'_> {
+    fn drop(&mut self) {
+        let mut s = lock(&self.gate.state);
+        if let Some(pipe) = self.pipe.take() {
+            if !s.closed {
+                s.pipe = Some(pipe);
+            }
+        } else {
+            s.closed = true;
+        }
+        s.busy = false;
+        self.gate.free.notify_all();
+    }
+}
+
+impl StdinGate {
+    fn new(pipe: File) -> Self {
+        Self { state: Mutex::new(StdinState { pipe: Some(pipe), busy: false, closed: false }), free: Condvar::new() }
+    }
+
+    fn acquire(&self, deadline: Option<Instant>, ending: &AtomicBool) -> io::Result<StdinGuard<'_>> {
+        let closed_err = || io::Error::new(io::ErrorKind::BrokenPipe, "its input is closed");
+        let mut s = lock(&self.state);
+        while s.busy {
+            if s.closed || ending.load(Ordering::SeqCst) {
+                return Err(closed_err());
+            }
+            if let Some(d) = deadline {
+                let left = d.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "it isn't reading its input"));
+                }
+                s = self.free.wait_timeout(s, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
+            } else {
+                s = self.free.wait_timeout(s, TICK).unwrap_or_else(|e| e.into_inner()).0;
+            }
+        }
+        if s.closed || ending.load(Ordering::SeqCst) {
+            return Err(closed_err());
+        }
+        let Some(pipe) = s.pipe.take() else { return Err(closed_err()) };
+        s.busy = true;
+        Ok(StdinGuard { gate: self, pipe: Some(pipe) })
+    }
+
+    fn take_for_hand_over(&self, timeout: Duration) -> Option<File> {
+        let until = Instant::now() + timeout;
+        let mut s = lock(&self.state);
+        while s.busy {
+            if s.closed {
+                return None;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            s = self.free.wait_timeout(s, left.min(TICK)).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        if s.closed {
+            return None;
+        }
+        let pipe = s.pipe.take()?;
+        s.closed = true;
+        self.free.notify_all();
+        Some(pipe)
+    }
+
+    fn close(&self) {
+        let mut s = lock(&self.state);
+        s.closed = true;
+        s.pipe.take();
+        self.free.notify_all();
+    }
+}
+
 /// The way to a child: what writes to it. The function a client is started with gets one, to
 /// answer what the child asks.
 pub struct Link {
     pid: u32,
     wire: Wire,
-    /// None once the client is ended, handed over, or a line was given up on half written.
-    stdin: Mutex<Option<File>>,
+    stdin: StdinGate,
     child: Mutex<Owner>,
     next: AtomicU64,
     /// The requests waiting for an answer, by id. None once the child's output has ended.
@@ -298,7 +402,7 @@ impl Client {
         let link = Arc::new(Link {
             pid: child.id(),
             wire,
-            stdin: Mutex::new(Some(stdin)),
+            stdin: StdinGate::new(stdin),
             child: Mutex::new(Owner::Child(child)),
             next: AtomicU64::new(1),
             waiting: Mutex::new(Some(HashMap::new())),
@@ -369,7 +473,7 @@ impl Client {
         let link = Arc::new(Link {
             pid,
             wire,
-            stdin: Mutex::new(Some(stdin)),
+            stdin: StdinGate::new(stdin),
             child: Mutex::new(Owner::Handed(pid)),
             next: AtomicU64::new(next_id.max(1)),
             waiting: Mutex::new(Some(waiting)),
@@ -401,11 +505,10 @@ impl Client {
                 return None;
             }
         };
-        let mut stdin_guard = lock(&self.stdin);
-        let Some(stdin) = stdin_guard.as_ref() else {
+        let Some(stdin) = self.stdin.take_for_hand_over(HAND_OVER_WAIT) else {
             return None;
         };
-        let stdin_fd = procs::dup_pipe(stdin);
+        let stdin_fd = procs::dup_pipe(&stdin);
         let stdout_fd = procs::dup_pipe(&stdout);
         let (Some(stdin_fd), Some(stdout_fd)) = (stdin_fd, stdout_fd) else {
             if let Some(fd) = stdin_fd {
@@ -419,8 +522,7 @@ impl Client {
             return None;
         };
         // No more writes from this process; the dup'd `stdin_fd` keeps the pipe open.
-        stdin_guard.take();
-        drop(stdin_guard);
+        drop(stdin);
         drop(stdout);
         self.ending.store(true, Ordering::SeqCst);
         *lock(&self.child) = Owner::HandedOut;
@@ -474,8 +576,8 @@ fn finish(link: &Arc<Link>, grace: Duration) {
         child.kill();
         child.wait();
     });
-    // A write the child isn't taking holds this lock until it sees the client ending, a tick.
-    lock(&link.stdin).take();
+    // A write the child isn't taking sees `ending` within a tick and drops the pipe on release.
+    link.stdin.close();
 }
 
 impl Link {
@@ -496,34 +598,34 @@ impl Link {
     }
 
     fn write(&self, line: &Value, deadline: Option<Instant>) -> io::Result<()> {
-        self.write_if(line, deadline, || true).map(|_| ())
+        self.write_if_tracked(line, deadline, || true).map(|_| ()).map_err(|(e, _)| e)
     }
 
     /// Writes one line if `wanted()` says so, asked once no other line can go before it: false
-    /// leaves it unwritten. It gives up at `deadline` (with `TimedOut`) or when the client ends.
-    /// A line given up on half written closes the child's input: what it read next would be the
-    /// rest of that line run into another.
-    fn write_if(&self, line: &Value, deadline: Option<Instant>, wanted: impl FnOnce() -> bool) -> io::Result<bool> {
+    /// leaves it unwritten. Honors `deadline` both while acquiring the writer and while writing
+    /// bytes. On error, returns `(error, wrote_any)`: `wrote_any == false` proves zero bytes
+    /// reached the child's pipe (deadline expired acquiring the writer, `Wrote::Nothing` on a full
+    /// pipe, or already closed). A line given up on half written closes the child's input.
+    fn write_if_tracked(&self, line: &Value, deadline: Option<Instant>, wanted: impl FnOnce() -> bool) -> std::result::Result<bool, (io::Error, bool)> {
         let closed = || io::Error::new(io::ErrorKind::BrokenPipe, "its input is closed");
         let mut text = line.to_string();
         text.push('\n');
-        let mut stdin = lock(&self.stdin);
-        if stdin.is_none() {
-            return Err(closed());
-        }
+        let mut guard = self.stdin.acquire(deadline, &self.ending).map_err(|e| (e, false))?;
         if !wanted() {
             return Ok(false);
         }
-        let Some(pipe) = stdin.as_mut() else { return Err(closed()) };
         let late = || deadline.is_some_and(|d| Instant::now() >= d);
-        match crate::os::procs::write_within(pipe, text.as_bytes(), TICK, &|| late() || self.ending.load(Ordering::SeqCst))? {
-            Wrote::All => Ok(true),
-            gave_up => {
-                if gave_up == Wrote::Part {
-                    stdin.take();
-                }
-                Err(if late() { io::Error::new(io::ErrorKind::TimedOut, "it isn't reading its input") } else { closed() })
+        if late() {
+            return Err((io::Error::new(io::ErrorKind::TimedOut, "it isn't reading its input"), false));
+        }
+        match crate::os::procs::write_within(guard.pipe_mut(), text.as_bytes(), TICK, &|| late() || self.ending.load(Ordering::SeqCst)) {
+            Ok(Wrote::All) => Ok(true),
+            Ok(Wrote::Nothing) => Err((if late() { io::Error::new(io::ErrorKind::TimedOut, "it isn't reading its input") } else { closed() }, false)),
+            Ok(Wrote::Part) => {
+                guard.discard();
+                Err((if late() { io::Error::new(io::ErrorKind::TimedOut, "it isn't reading its input") } else { closed() }, true))
             }
+            Err(e) => Err((e, true)),
         }
     }
 
@@ -557,21 +659,29 @@ impl Link {
     /// receiver without blocking on the answer yet, so the caller can record `id` (for server
     /// hand-over) before waiting in `finish_request`.
     pub fn start_request_if(&self, method: &str, params: Value, deadline: Option<Instant>, wanted: impl FnOnce() -> bool) -> Option<std::result::Result<(u64, Receiver<Answer>), Failure>> {
+        self.try_start_request_if(method, params, deadline, wanted).map(|r| r.map_err(|(e, _)| e))
+    }
+
+    /// As `start_request_if`, returning `(Failure, wrote_any)` on error so callers can distinguish
+    /// a guaranteed zero-byte failure (`wrote_any == false`, safe to restore) from a partial write
+    /// (`wrote_any == true`, uncertain delivery).
+    pub fn try_start_request_if(&self, method: &str, params: Value, deadline: Option<Instant>, wanted: impl FnOnce() -> bool) -> Option<std::result::Result<(u64, Receiver<Answer>), (Failure, bool)>> {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (asker, answer) = channel();
         match lock(&self.waiting).as_mut() {
             Some(waiting) => waiting.insert(id, asker),
-            None => return Some(Err(Failure::Closed(self.last_words()))),
+            None => return Some(Err((Failure::Closed(self.last_words()), false))),
         };
-        match self.write_if(&self.marked(request_line(id, method, params)), deadline, wanted) {
+        match self.write_if_tracked(&self.marked(request_line(id, method, params)), deadline, wanted) {
             Ok(true) => Some(Ok((id, answer))),
             Ok(false) => {
                 self.forget(id);
                 None
             }
-            Err(e) => {
+            Err((e, wrote_any)) => {
                 self.forget(id);
-                Some(Err(if e.kind() == io::ErrorKind::TimedOut { Failure::Timeout } else { Failure::Write(e) }))
+                let failure = if e.kind() == io::ErrorKind::TimedOut { Failure::Timeout } else { Failure::Write(e) };
+                Some(Err((failure, wrote_any)))
             }
         }
     }
@@ -930,5 +1040,61 @@ mod tests {
         // Dropping the resumed client kills and reaps the child.
         drop(resumed);
         assert!(gone(pid), "resumed client drop must kill and reap the child");
+    }
+
+    #[test]
+    fn writer_acquisition_honors_deadline_and_reports_zero_bytes_written() {
+        let (client, _rx) = child("exec sleep 600", Wire::Bare);
+        let link = client.link.clone();
+        // Hold the shared stdin writer with a blocked large write (no deadline).
+        let holder_entered = Arc::new(AtomicBool::new(false));
+        let entered = holder_entered.clone();
+        let holder = std::thread::spawn(move || {
+            link.start_request_if("big", too_big(), None, || {
+                entered.store(true, Ordering::SeqCst);
+                true
+            })
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        while !holder_entered.load(Ordering::SeqCst) {
+            assert!(Instant::now() < until, "holder never acquired writer");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A second caller with a deadline must time out acquiring the writer without running
+        // `wanted` and report `wrote_any == false`.
+        let mut wanted_ran = false;
+        let res = client.try_start_request_if("steer", json!({}), Some(Instant::now() + Duration::from_millis(150)), || {
+            wanted_ran = true;
+            true
+        });
+        assert!(!wanted_ran, "timed-out writer acquisition must not run predicate");
+        assert!(matches!(res, Some(Err((Failure::Timeout, false)))), "expected zero-byte timeout, got {res:?}");
+        client.end(Duration::from_millis(200));
+        let _ = holder.join();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn full_pipe_zero_byte_timeout_reports_not_written_and_keeps_stdin_open() {
+        let (client, _rx) = child("exec sleep 600", Wire::Bare);
+        // Fill the pipe with atomic <= PIPE_BUF (512-byte) writes until the pipe accepts 0 bytes.
+        let pad = "x".repeat(400);
+        let mut hit_zero_byte = false;
+        for _ in 0..512 {
+            let res = client.try_start_request_if("fill", json!({ "p": pad }), Some(Instant::now() + Duration::from_millis(100)), || true);
+            match res {
+                Some(Ok(_)) => continue,
+                Some(Err((Failure::Timeout, false))) => {
+                    hit_zero_byte = true;
+                    break;
+                }
+                other => panic!("unexpected result while filling pipe: {other:?}"),
+            }
+        }
+        assert!(hit_zero_byte, "pipe never filled to a zero-byte timeout");
+        // Because zero bytes were written, the pipe stayed open (not discarded as BrokenPipe).
+        let again = client.try_start_request_if("after", json!({ "p": pad }), Some(Instant::now() + Duration::from_millis(80)), || true);
+        assert!(matches!(again, Some(Err((Failure::Timeout, false)))), "pipe must remain open after zero-byte timeout, got {again:?}");
+        client.end(Duration::from_millis(200));
     }
 }

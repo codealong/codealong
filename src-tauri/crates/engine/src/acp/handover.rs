@@ -659,7 +659,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 permissions: s.permissions,
                                 queue: handed_queue,
                                 priority_next,
-                                starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt { msg, claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() }),
+                                starting_prompt: s.starting_prompt.map(|msg| queue::StartingPrompt::new(msg, Some(turn.clone()))),
                                 returned: s.returned,
                                 pending_model: s.pending_model,
                                 pending_effort: s.pending_effort,

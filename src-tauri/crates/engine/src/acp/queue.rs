@@ -43,7 +43,14 @@ pub(super) struct StartingPrompt {
     pub(super) msg: HeldPrompt,
     pub(super) claim: Option<Claim>,
     pub(super) in_flight: bool,
+    pub(super) priority: bool,
     pub(super) deferred_returned: Vec<QueuedMessage>,
+}
+
+impl StartingPrompt {
+    pub(super) fn new(msg: HeldPrompt, claim: Option<Claim>) -> Self {
+        Self { msg, claim, in_flight: false, priority: false, deferred_returned: Vec::new() }
+    }
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -429,7 +436,7 @@ pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<Stri
         let entry = h.priority_next.remove(0);
         let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
+        h.starting_prompt = Some(StartingPrompt { priority: true, ..StartingPrompt::new(entry, claim) });
         return Some(text);
     }
     if h.queue.is_empty() {
@@ -439,21 +446,21 @@ pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<Stri
         let entry = h.queue.remove(pos);
         let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
+        h.starting_prompt = Some(StartingPrompt::new(entry, claim));
         return Some(text);
     }
     if !is_codealong(&h.queue[0]) {
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
+        h.starting_prompt = Some(StartingPrompt::new(entry, claim));
         return Some(text);
     }
     let Some(first_body) = crate::send::from_codealong(&h.queue[0].text) else {
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
+        h.starting_prompt = Some(StartingPrompt::new(entry, claim));
         return Some(text);
     };
     let mut count = 1usize;
@@ -473,7 +480,7 @@ pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<Stri
         let entry = h.queue.remove(0);
         let text = entry.text.clone();
         h.queue_gen = h.queue_gen.wrapping_add(1);
-        h.starting_prompt = Some(StartingPrompt { msg: entry, claim, in_flight: false, deferred_returned: Vec::new() });
+        h.starting_prompt = Some(StartingPrompt::new(entry, claim));
         return Some(text);
     }
     let drained: Vec<HeldPrompt> = h.queue.drain(..count).collect();
@@ -481,7 +488,7 @@ pub(super) fn take_next_for(h: &mut Hosted, claim: Option<Claim>) -> Option<Stri
     let bodies: Vec<&str> = drained.iter().map(|m| crate::send::from_codealong(&m.text).unwrap_or(&m.text)).collect();
     let text = format_batch(&bodies);
     let msg = HeldPrompt { id: drained[0].id.clone(), at: drained.last().unwrap().at, text: text.clone(), author: Some(QueueAuthor::Codealong) };
-    h.starting_prompt = Some(StartingPrompt { msg, claim, in_flight: false, deferred_returned: Vec::new() });
+    h.starting_prompt = Some(StartingPrompt::new(msg, claim));
     Some(text)
 }
 
@@ -578,7 +585,7 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
                         // from the direct prompt so `return_on_error` recovers A ahead of B.
                         if h.starting_prompt.is_none() {
                             if let Some((text, author)) = direct {
-                                h.starting_prompt = Some(StartingPrompt { msg: make_as(text.to_string(), author), claim: Some(turn.clone()), in_flight: false, deferred_returned: Vec::new() });
+                                h.starting_prompt = Some(StartingPrompt::new(make_as(text.to_string(), author), Some(turn.clone())));
                             }
                         }
                         let _ = return_on_error(h);
@@ -1029,7 +1036,7 @@ mod tests {
     fn return_all_keeps_starting_and_user_prompts_and_skips_bylines() {
         let mut h = Hosted::default();
         let starting = make_as("Claimed during model setup".into(), Some(QueueAuthor::User));
-        h.starting_prompt = Some(StartingPrompt { msg: starting.clone(), claim: None, in_flight: false, deferred_returned: Vec::new() });
+        h.starting_prompt = Some(StartingPrompt::new(starting.clone(), None));
         let user = enqueue(&mut h, "How much work remains?".into(), Some(QueueAuthor::User));
         enqueue(&mut h, crate::send::by_codealong("PR merged."), Some(QueueAuthor::Codealong));
         enqueue(&mut h, "This message is from another agent, “Helper” (claude on claude, session claude:claude:h), sent with `codealong session send`; it isn't from your user.\n\nDone.".into(), Some(QueueAuthor::Agent));
@@ -1363,7 +1370,7 @@ mod tests {
         let b = make_as("Deferred B".into(), Some(QueueAuthor::User)).into_wire();
         let c = make_as("Queued C".into(), Some(QueueAuthor::User));
         let mut h = Hosted {
-            starting_prompt: Some(StartingPrompt { msg: a.clone(), claim: None, in_flight: false, deferred_returned: vec![b.clone()] }),
+            starting_prompt: Some(StartingPrompt { msg: a.clone(), claim: None, in_flight: false, priority: false, deferred_returned: vec![b.clone()] }),
             queue: vec![c.clone()],
             ..Default::default()
         };
