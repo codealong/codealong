@@ -74,23 +74,55 @@ pub fn places_of(a: &AccountCfg, home: &Path) -> std::result::Result<Vec<Place>,
     offered.retain(|&p| p != Place::Codealong || crate::acp::adapter_command(a).is_ok());
     match adapter.missing_cli(a, home) {
         Some(cli) => without_cli(a, offered, cli),
-        None => Ok(offered),
+        None => match adapter.cli_unavailable(a, home) {
+            Some(why) => without_cli_why(a, offered, adapter.spec().program.unwrap_or(""), Some(why)),
+            None => Ok(offered),
+        },
     }
 }
 
 /// `offered` less the places that run `cli`, the account's command line that isn't here
 /// (`places_of`), or why none is left.
 fn without_cli(a: &AccountCfg, offered: Vec<Place>, cli: &str) -> std::result::Result<Vec<Place>, String> {
+    without_cli_why(a, offered, cli, None)
+}
+
+fn without_cli_why(a: &AccountCfg, offered: Vec<Place>, cli: &str, why: Option<String>) -> std::result::Result<Vec<Place>, String> {
     let runs_cli = |p: &Place| match p {
         Place::Terminal | Place::Background => true,
-        Place::Codealong => crate::acp::adapter_command(a).is_ok_and(|(command, _)| crate::detect::program_of(&command) == Some(cli)),
+        Place::Codealong => !cli.is_empty() && crate::acp::adapter_command(a).is_ok_and(|(command, _)| crate::detect::program_of(&command) == Some(cli)),
         Place::ClaudeApp | Place::CodexApp => false,
     };
     let left: Vec<Place> = offered.into_iter().filter(|p| !runs_cli(p)).collect();
     if left.is_empty() {
-        return Err(format!("{cli}, {}'s command line, isn't on this machine, so {} can't start sessions from Codealong until it's installed (Settings › Accounts).", harness_of(a).word(), a.name));
+        return Err(why.unwrap_or_else(|| format!("{cli}, {}'s command line, isn't on this machine, so {} can't start sessions from Codealong until it's installed (Settings › Accounts).", harness_of(a).word(), a.name)));
     }
     Ok(left)
+}
+
+/// A notice for each enabled account whose command line is installed but can't start sessions
+/// Codealong reads right now (`Adapter::cli_unavailable`), one per harness.
+pub fn cli_unavailable_notices(accounts: &[AccountCfg], home: &Path) -> Vec<crate::model::Notice> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for a in accounts.iter().filter(|a| !a.disabled) {
+        let adapter = adapter_of(a);
+        if adapter.missing_cli(a, home).is_some() {
+            continue;
+        }
+        let Some(why) = adapter.cli_unavailable(a, home) else { continue };
+        let harness = adapter.harness();
+        if !seen.insert(harness) {
+            continue;
+        }
+        out.push(crate::model::Notice {
+            key: format!("cli:{}", harness.config()),
+            title: format!("{} CLI can't start sessions", harness.word()),
+            text: why,
+            ..Default::default()
+        });
+    }
+    out
 }
 
 /// Why an account's `start` can't be where its sessions start, in words. It goes by the places

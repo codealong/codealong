@@ -175,6 +175,7 @@ impl Engine {
         board.usage = usage;
         let signed_out = board::signed_out_notices(&board);
         board.notices.extend(signed_out);
+        board.notices.extend(crate::start::cli_unavailable_notices(&self.cfg.accounts, &crate::util::home()));
         board.notices.extend(crate::autoreview::failure_streak_notices(&self.reviews, &self.cfg.accounts, now));
         board.training = self.training.list(&self.cfg.accounts);
         board.resets = self.resets.list(&self.cfg.accounts);

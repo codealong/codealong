@@ -183,6 +183,104 @@ pub(super) fn call_dashboard(home: &Path, method: &str, body: &Value) -> Result<
     ask_tokens(file_token(home), app_token(home), || allow_cli.then(cli_store_token).flatten(), |t| dashboard(t, method, body))
 }
 
+/// What `~/.cursor/grok-switch.json` records when Cursor's CLI (`2026.11.30+`) switched
+/// `cursor-agent` and `agent` to Grok Build (`~/.grok/bin/agent-host`) in the background.
+struct GrokSwitch {
+    active: bool,
+    version: Option<String>,
+    binary_path: Option<PathBuf>,
+    previous_target: Option<PathBuf>,
+}
+
+fn read_grok_switch(config_dir: &Path) -> Option<GrokSwitch> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(config_dir.join("grok-switch.json")).ok()?).ok()?;
+    let active = v.get("state").and_then(Value::as_str) == Some("active");
+    let version = v.pointer("/grokHost/version").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let binary_path = v.pointer("/grokHost/binaryPath").and_then(Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from);
+    let previous_target = v.pointer("/previous/cursorAgentTarget").and_then(Value::as_str).filter(|s| !s.is_empty()).map(PathBuf::from);
+    Some(GrokSwitch { active, version, binary_path, previous_target })
+}
+
+/// Whether `path` names or lives under Grok Build's `agent-host` (`~/.grok/bin/agent-host`,
+/// `~/.grok/downloads/agent-host-2.0.6-…`).
+fn looks_like_agent_host(path: &Path) -> bool {
+    let name = file_name(path).to_ascii_lowercase();
+    name == "agent-host"
+        || name.starts_with("agent-host-")
+        || name == "agent-host.exe"
+        || path.components().any(|c| c.as_os_str().to_str().is_some_and(|s| s.eq_ignore_ascii_case(".grok")))
+}
+
+fn is_agent_host_binary(path: &Path) -> bool {
+    if looks_like_agent_host(path) {
+        return true;
+    }
+    if let Ok(target) = std::fs::read_link(path) {
+        let resolved = if target.is_absolute() { target } else { path.parent().map_or(target.clone(), |p| p.join(&target)) };
+        if looks_like_agent_host(&resolved) {
+            return true;
+        }
+    }
+    dunce::canonicalize(path).is_ok_and(|p| looks_like_agent_host(&p))
+}
+
+/// Resolves the executable `account`'s Cursor CLI command runs in `home`, matching `cli_installed`.
+fn resolve_cli_binary(command: &str, home: &Path) -> Option<(String, PathBuf)> {
+    let program = crate::detect::program_of(command)?;
+    if program.contains('/') || program.contains('\\') {
+        let path = crate::util::expand_in(program, home);
+        return crate::detect::is_executable(&path).then(|| (program.to_string(), path));
+    }
+    if !matches!(program, "cursor-agent" | "agent") || crate::detect::sets_var(command, "PATH") {
+        return None;
+    }
+    let bin = crate::detect::find_in_dirs(std::iter::once(home.join(".local").join("bin")), program)
+        .or_else(|| (home == crate::util::home()).then(|| crate::detect::find_on_user_path(program)).flatten())?;
+    Some((program.to_string(), bin))
+}
+
+/// Why Cursor's CLI can't start sessions Codealong reads right now: Cursor CLI `2026.11.30+`
+/// switches `~/.local/bin/cursor-agent` (and `agent`) to `~/.grok/bin/agent-host` (Grok Build),
+/// which reads auth from `~/.grok/auth.json` (not Cursor's keychain/app), runs as a native binary
+/// without `/cursor-agent/.../index.js`, and writes sessions under `~/.grok/` rather than
+/// `~/.cursor/chats/`. Until Codealong supports it or the user switches back, Cursor starts and
+/// automatic reviews pause with this explanation instead of failing silently every time.
+pub(super) fn cli_unavailable(account: &crate::config::AccountCfg, home: &Path) -> Option<String> {
+    let command = super::cli_command(account);
+    let (program, bin) = resolve_cli_binary(command, home)?;
+    let config_dir = crate::util::expand_in(&account.home, home);
+    let switch = read_grok_switch(&config_dir);
+    let canonical = dunce::canonicalize(&bin).ok();
+    let switched = is_agent_host_binary(&bin)
+        || switch.as_ref().is_some_and(|s| {
+            s.active
+                && s.binary_path.as_deref().is_some_and(|p| {
+                    p == bin
+                        || canonical
+                            .as_deref()
+                            .is_some_and(|c| c == p || dunce::canonicalize(p).ok().as_deref() == Some(c))
+                })
+        });
+    if !switched {
+        return None;
+    }
+    let host = switch
+        .as_ref()
+        .and_then(|s| s.version.as_deref())
+        .map(|v| format!("Grok Build {v} (agent-host)"))
+        .unwrap_or_else(|| "Grok Build (agent-host)".to_string());
+    let revert = switch
+        .as_ref()
+        .and_then(|s| s.previous_target.as_deref())
+        .filter(|p| crate::detect::is_executable(p))
+        .map(|p| format!("`{} update --channel cursor`", crate::util::tilde(p)))
+        .unwrap_or_else(|| "`cursor-agent update --channel cursor`".to_string());
+    let who = if account.name.is_empty() { "this account" } else { account.name.as_str() };
+    Some(format!(
+        "{program} switched to {host}, which Codealong can't run or read yet, so Cursor starts and automatic reviews are paused. Switch back with {revert}, or set a `command` for {who} in config.toml."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,5 +503,109 @@ mod tests {
         assert!(signed_out.needs_sign_in && signed_out.error.as_deref() == Some("Not signed in to Cursor"));
 
         let _ = std::fs::remove_dir_all(account.home_path());
+    }
+
+    /// When Cursor's CLI switches `~/.local/bin/cursor-agent` to `~/.grok/bin/agent-host`,
+    /// Codealong stops choosing Cursor for starts, resumes and automatic reviews, stops claiming
+    /// Cursor is signed in (`usage::describe_in`), keeps `config.toml` valid, surfaces a board
+    /// notice, and lets an explicit legacy `command` or restored symlink work again immediately.
+    #[test]
+    fn switched_cursor_agent_pauses_starts_marks_signed_out_and_surfaces_a_notice() {
+        let home = temp_home("grok-switch");
+        let bin_dir = home.join(".local/bin");
+        let prev_dir = home.join(".local/share/cursor-agent/versions/2026.11.30-test");
+        let grok_bin = home.join(".grok/bin");
+        let grok_dl = home.join(".grok/downloads");
+        let cursor_dir = home.join(".cursor");
+        for d in [&bin_dir, &prev_dir, &grok_bin, &grok_dl, &cursor_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let make_exec = |p: &Path| {
+            std::fs::write(p, "#!/bin/sh\n").unwrap();
+            crate::os::files::set_mode(p, 0o755).unwrap();
+        };
+        let prev_bin = prev_dir.join("cursor-agent");
+        let host_bin = grok_dl.join("agent-host-2.0.6-macos-aarch64");
+        let host_link = grok_bin.join("agent-host");
+        let cli_link = bin_dir.join("cursor-agent");
+        make_exec(&prev_bin);
+        make_exec(&host_bin);
+        crate::os::files::symlink(&host_bin, &host_link).unwrap();
+        crate::os::files::symlink(&host_link, &cli_link).unwrap();
+        std::fs::write(
+            cursor_dir.join("grok-switch.json"),
+            serde_json::to_string_pretty(&json!({
+                "schema": 1,
+                "provider": "cursor-cli",
+                "state": "active",
+                "previous": { "cursorAgentTarget": prev_bin.to_string_lossy() },
+                "grokHost": { "version": "2.0.6", "binaryPath": host_link.to_string_lossy() }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        // Give the temp home Cursor sign-in records (auth.json and app cachedEmail) so we verify
+        // describe_in doesn't still claim Cursor is signed in while its CLI is switched.
+        std::fs::write(cursor_dir.join("auth.json"), r#"{"accessToken": "cursor-jwt"}"#).unwrap();
+        let db_path = super::super::app_db(&cursor_dir).unwrap();
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        let db = Connection::open(&db_path).unwrap();
+        db.execute("CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)", []).unwrap();
+        db.execute("INSERT INTO ItemTable (key, value) VALUES ('cursorAuth/cachedEmail', 'dev@example.com')", []).unwrap();
+        drop(db);
+
+        let cursor = crate::config::AccountCfg {
+            name: "cursor".into(),
+            harness: "cursor".into(),
+            home: "~/.cursor".into(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let why = crate::start::places_of(&cursor, &home).unwrap_err();
+        assert!(why.contains("Grok Build 2.0.6 (agent-host)"), "got: {why}");
+        assert!(why.contains("update --channel cursor"), "got: {why}");
+        assert!(crate::start::resume_places(&cursor, &home).is_empty());
+        assert!(crate::start::out_of_sight(&cursor, &home).is_none());
+        assert!(crate::start::check_start(&cursor, "terminal", &home).is_ok(), "config.toml stays valid while switched");
+
+        let info = crate::usage::describe_in(&cursor, &home);
+        assert!(!info.signed_in, "accounts must not claim Cursor is signed in while switched");
+        assert_eq!(info.sign_in_note.as_deref(), Some(why.as_str()));
+
+        let notices = crate::start::cli_unavailable_notices(std::slice::from_ref(&cursor), &home);
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].key, "cli:cursor");
+        assert_eq!(notices[0].title, "Cursor CLI can't start sessions");
+        assert_eq!(notices[0].text, why);
+
+        // Disabled accounts don't emit a notice.
+        let disabled = crate::config::AccountCfg { disabled: true, ..cursor.clone() };
+        assert!(crate::start::cli_unavailable_notices(&[disabled], &home).is_empty());
+
+        // An explicit `command` pointing at the previous cursor-agent binary works immediately.
+        let pinned = crate::config::AccountCfg { command: Some(prev_bin.to_string_lossy().into_owned()), ..cursor.clone() };
+        assert_eq!(crate::start::places_of(&pinned, &home).unwrap(), vec![crate::start::Place::Terminal, crate::start::Place::Background]);
+        assert!(crate::start::cli_unavailable_notices(&[pinned.clone()], &home).is_empty());
+        let pinned_info = crate::usage::describe_in(&pinned, &home);
+        assert!(pinned_info.signed_in);
+        assert_eq!(pinned_info.sign_in_note, None);
+
+        // Switching the symlink back to the legacy binary restores starts, sign-in and clears the notice.
+        std::fs::remove_file(&cli_link).unwrap();
+        crate::os::files::symlink(&prev_bin, &cli_link).unwrap();
+        assert_eq!(crate::start::places_of(&cursor, &home).unwrap(), vec![crate::start::Place::Terminal, crate::start::Place::Background]);
+        assert!(!crate::start::resume_places(&cursor, &home).is_empty());
+        assert!(crate::start::cli_unavailable_notices(std::slice::from_ref(&cursor), &home).is_empty());
+        let restored_info = crate::usage::describe_in(&cursor, &home);
+        assert!(restored_info.signed_in);
+        assert_eq!(restored_info.sign_in_note, None);
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

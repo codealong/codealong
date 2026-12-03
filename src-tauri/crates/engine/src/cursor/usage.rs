@@ -63,7 +63,10 @@ pub(super) fn read_usage(account: &AccountCfg, now: i64) -> crate::model::Usage 
         now,
         || auth::call_dashboard(&account.home_path(), "GetCurrentPeriodUsage", &serde_json::json!({})),
         |token| auth::dashboard(token, "GetPlanInfo", &serde_json::json!({})),
-        || Cursor.missing_cli(account, &crate::util::home()).is_none(),
+        || {
+            let home = crate::util::home();
+            Cursor.missing_cli(account, &home).is_none() && Cursor.cli_unavailable(account, &home).is_none()
+        },
     )
 }
 

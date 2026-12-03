@@ -573,14 +573,18 @@ fn inspect(f: &mut Folder) {
     if !f.exists {
         return;
     }
-    let info = crate::usage::describe(&AccountCfg { name: String::new(), harness: f.harness.to_string(), home: d.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None });
+    let account = AccountCfg { name: String::new(), harness: f.harness.to_string(), home: d.to_string_lossy().into_owned(), command: None, start: None, acp: None, monthly: None, per_token: false, usage_cap: None, disabled: false, chrome_profile: None };
+    let info = crate::usage::describe(&account);
     f.signed_in = info.signed_in;
     f.email = info.email;
     f.sign_in_note = info.sign_in_note;
     let used = crate::harness::named(f.harness).map(|h| h.folder_use(&d)).unwrap_or_default();
     f.has_data = used.has_data;
     f.last_used = used.last_used;
-    f.signed_in |= used.signed_in;
+    let unavailable = crate::harness::named(f.harness).is_some_and(|h| h.missing_cli(&account, &home()).is_none() && h.cli_unavailable(&account, &home()).is_some());
+    if !unavailable {
+        f.signed_in |= used.signed_in;
+    }
 }
 
 /// Whether the harness is on this Mac: its command on the PATH or where its installer puts it,
@@ -590,11 +594,17 @@ fn installed(harness: &str, h: &Path, path_dirs: &[PathBuf]) -> bool {
     crate::harness::named(harness).is_some_and(|a| a.installed(h, &on_path))
 }
 
+/// The first executable for `name` found in `dirs`: by its name, or on Windows its name with an
+/// extension Windows runs (`claude.cmd`, `claude.exe`).
+pub(crate) fn find_in_dirs<P: AsRef<Path>>(dirs: impl Iterator<Item = P>, name: &str) -> Option<PathBuf> {
+    let names = crate::os::procs::names_to_find(std::ffi::OsStr::new(name));
+    dirs.into_iter().find_map(|d| names.iter().map(|n| d.as_ref().join(n)).find(|p| is_executable(p)))
+}
+
 /// Whether a command is in one of `dirs`: by its name, or on Windows its name with an extension
 /// Windows runs (`claude.cmd`, `claude.exe`).
 pub(crate) fn in_dirs<P: AsRef<Path>>(dirs: impl Iterator<Item = P>, name: &str) -> bool {
-    let names = crate::os::procs::names_to_find(std::ffi::OsStr::new(name));
-    dirs.into_iter().any(|d| names.iter().any(|n| is_executable(&d.as_ref().join(n))))
+    find_in_dirs(dirs, name).is_some()
 }
 
 pub(crate) fn is_executable(p: &Path) -> bool {
@@ -620,9 +630,14 @@ fn bundle_id_is(app: &Path, id: &str) -> bool {
     std::fs::read(app.join("Contents/Info.plist")).is_ok_and(|b| b.windows(id.len()).any(|w| w == id.as_bytes()))
 }
 
+/// The first executable for `name` on the PATH Codealong gives the programs it runs.
+pub(crate) fn find_on_user_path(name: &str) -> Option<PathBuf> {
+    find_in_dirs(std::env::split_paths(crate::procs::user_path()).filter(|p| !p.as_os_str().is_empty()), name)
+}
+
 /// Whether a command is on the PATH Codealong gives the programs it runs.
 pub fn on_user_path(name: &str) -> bool {
-    in_dirs(std::env::split_paths(crate::procs::user_path()).filter(|p| !p.as_os_str().is_empty()), name)
+    find_on_user_path(name).is_some()
 }
 
 /// A `VAR=value` word, as a command sets one for its program.

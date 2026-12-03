@@ -91,14 +91,26 @@ pub(crate) fn title(s: &str) -> String {
     }
 }
 
-/// Where the account stands, for the Accounts dialog. Reads no secret: the keychain is asked
-/// whether it holds a sign-in, and the email comes from the account's own settings file.
+/// Where the account stands, for `codealong accounts` and Settings › Accounts. Reads no secret:
+/// the keychain is asked whether it holds a sign-in, and the email comes from the account's own
+/// settings file. When its command line is installed but unavailable (`Adapter::cli_unavailable`),
+/// it isn't reported as signed in.
 pub fn describe(a: &AccountCfg) -> AccountInfo {
-    let dir = a.home_path();
+    describe_in(a, &crate::util::home())
+}
+
+pub(crate) fn describe_in(a: &AccountCfg, home: &Path) -> AccountInfo {
+    let dir = crate::util::expand_in(&a.home, home);
     let harness = crate::harness::of(a);
-    let (signed_in, email) = harness.map_or((false, None), |h| h.signed_in(&dir));
-    let sign_in_note = harness.and_then(|h| h.sign_in_note(&dir));
-    let missing_cli = harness.and_then(|h| h.missing_cli(a, &crate::util::home())).map(str::to_string);
+    let (mut signed_in, email) = harness.map_or((false, None), |h| h.signed_in(&dir));
+    let mut sign_in_note = harness.and_then(|h| h.sign_in_note(&dir));
+    let missing_cli = harness.and_then(|h| h.missing_cli(a, home)).map(str::to_string);
+    if missing_cli.is_none() {
+        if let Some(why) = harness.and_then(|h| h.cli_unavailable(a, home)) {
+            signed_in = false;
+            sign_in_note = Some(why);
+        }
+    }
     AccountInfo {
         name: a.name.clone(),
         harness: a.harness.clone(),
