@@ -168,7 +168,13 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   `Adapter::acp_auto_allows` so Antigravity matches its terminal UI in `default` mode under
   `toolPermission: "always-proceed"` (never for plans). It offers `session/resume`, `session/load`,
   `session/close`, `additionalDirectories` and `promptCapabilities.image`, and no `session/fork`;
-  `session/resume` resets `configOptions` to the default model. Mid-turn `session/set_config_option`
+  `session/resume` resets `configOptions` to the default model. Rather than `_session/steering`,
+  `agy acp` (since 1.5.0, checked on 1.5.22, 2026-12-02) steers a running turn when sent a
+  concurrent `session/prompt`: `promptTurn` acquires a steer lease (`Lease.Steer`), injects the
+  user message, and on success (`FinishSteer`) supersedes the prior `session/prompt` (which
+  returns `stopReason: "end_turn"` immediately) while the new `session/prompt` takes over awaiting
+  turn release; if injection fails, the new `session/prompt` returns JSON-RPC `-32603` without
+  superseding the active prompt (`acp/steer.rs`). Mid-turn `session/set_config_option`
   returns immediately (checked on 1.5.16, 2026-11-24), and Codealong queues mid-turn model/effort
   switches uniformly across all hosted ACP adapters (`Hosted::pending_model`, `pending_effort`) so
   they apply right after the running turn ends and before any queued prompt starts. See
