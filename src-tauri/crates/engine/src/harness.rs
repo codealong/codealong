@@ -741,6 +741,14 @@ pub trait Adapter: Sync {
         None
     }
 
+    /// Why `account`'s command line is installed on this Mac (`home` is yours) but can't start
+    /// sessions Codealong reads right now: `start::places_of` leaves out places that run it,
+    /// `usage::describe_in` marks the account not signed in, and `start::cli_unavailable_notices`
+    /// surfaces the reason on the board until the CLI works again.
+    fn cli_unavailable(&self, _account: &AccountCfg, _home: &Path) -> Option<String> {
+        None
+    }
+
     /// What its folder `dir` holds, for finding its accounts on this Mac (detect.rs).
     fn folder_use(&self, _dir: &Path) -> FolderUse {
         FolderUse::default()

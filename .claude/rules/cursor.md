@@ -309,3 +309,25 @@ chunks) and this Mac's files (2026-10-09). Paths are under `src-tauri/crates/eng
   of subagents and tools (`<available_subagent_types>`…`</dynamic_tools>`), just before a prompt.
   Neither is read as a line (`cursor/cli_chats.rs` `cursors_own`). Which versions write them, and why the
   list comes before some prompts and not others, wasn't looked into.
+- Background switch to Grok Build (`agent-host`, seen 2026-11-30 from `cursor-agent`
+  `2026.11.30-6facbbb`'s `agent-host-switch/background-switch.ts`): Cursor's CLI replaces
+  `~/.local/bin/cursor-agent` and `~/.local/bin/agent` with symlinks to `~/.grok/bin/agent-host`
+  (`grok 2.0.6`, native binary, "Grok Build TUI" + `grok-host-server`), recording the switch in
+  `~/.cursor/grok-switch.json` (`state: "active"`, `previous.cursorAgentTarget` pointing at the
+  still-installed `2026.11.30-6facbbb/cursor-agent`, `grokHost.version` / `binaryPath`) and
+  `~/.cursor/grok-switch-background.json` (`lastResult: "switched"`).
+  - Sign-in is NOT migrated from Cursor's macOS keychain or `~/.cursor/auth.json`: `agent-host`
+    reads `~/.grok/auth.json` (or `CURSOR_API_KEY` / `XAI_API_KEY`). Without it, `-p` exits 1
+    ("Not signed in. Run `grok login`…") and an interactive launch accepts Cursor compat flags
+    (`--new-session-id`, `--trust`, `--model`, `--add-dir`, `--resume`, `-w`) then sits on the
+    "Choose a sign-in method" screen indefinitely.
+  - Because `agent-host` is a native binary (no `.../cursor-agent/.../index.js` in `ps`),
+    `cursor/mod.rs` `cli_args` doesn't see its processes; and its session storage moved to
+    `~/.grok/agent-host/sessions/` (`data.sqlite` + `<id>/session.sqlite`) on the daemon route and
+    `~/.grok/sessions/<encoded-cwd>/<id>/` (`summary.json`, `updates.jsonl`) on the shell route,
+    with folder trust in `~/.grok/trusted_folders.toml` instead of `.workspace-trusted`.
+  - The previous `cursor-agent` build still works and stays signed in; running
+    `<previous>/cursor-agent update --channel cursor` switches the symlinks back. While
+    `cursor-agent` resolves to `agent-host`, `cursor/auth.rs` `cli_unavailable` pauses Cursor
+    starts, resumes and automatic reviews, marks the account not signed in (`usage::describe_in`),
+    and surfaces a `cli:cursor` board notice.

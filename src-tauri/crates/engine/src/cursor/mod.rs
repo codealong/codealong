@@ -853,6 +853,10 @@ impl crate::harness::Adapter for Cursor {
         crate::harness::missing_program(cli_command(account), CLI, home, || cli_installed(home))
     }
 
+    fn cli_unavailable(&self, account: &AccountCfg, home: &Path) -> Option<String> {
+        auth::cli_unavailable(account, home)
+    }
+
     fn folder_use(&self, dir: &Path) -> crate::harness::FolderUse {
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("chats")).into_iter().flatten().flatten().map(|e| e.path()).collect();
         if let Some(db) = app_db(dir) {
