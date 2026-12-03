@@ -262,7 +262,10 @@ const HANDOVER_READ_WAIT: Duration = Duration::from_secs(120);
 /// one is rare and can't be read once it's over; off the calling thread, since a process held up
 /// in the kernel may hold up what reads it. On 2026-12-01 one sat in its exec for some 150 s,
 /// where they take 0.3 to 7 s, and launchd couldn't end it, which only a wait in the kernel holds
-/// out against; nothing said what it waited on.
+/// out against; nothing said what it waited on. `ps -M` lists no threads of a process in its
+/// exec, or one with no time of its own, or waits with it, and `sample` waits until the exec is
+/// over: on 2026-12-03 both of one's samples got through at the moment it ended, 75 s after it
+/// was asked (serve.rs `EXEC_WAIT`).
 pub fn sample_handover(pid: u32, why: String) {
     // It's asked from the app's loop that follows its server (view.rs `follow`), which mustn't
     // end because the system wouldn't start a thread for a diagnosis: `spawn_worker` says so in
@@ -277,9 +280,15 @@ pub fn sample_handover(pid: u32, why: String) {
             }
             Err(e) => format!("{why}, and what its threads were doing couldn't be written down: {e:#}"),
         };
-        append_line(&crate::os::background::log_path(), &format!("{} {line}", stamp()));
-        log(&line);
+        note_handover(&line);
     });
+}
+
+/// Writes a line about a server's hand-over into the server's log, where the rest of the
+/// hand-over is said, and the perf log when it's on.
+pub fn note_handover(line: &str) {
+    append_line(&crate::os::background::log_path(), &format!("{} {line}", stamp()));
+    log(line);
 }
 
 /// Runs one of `thread_readers`: `procs::run` in the app, a stand-in in tests, which can't be

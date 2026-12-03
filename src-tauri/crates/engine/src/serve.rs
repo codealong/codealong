@@ -39,8 +39,34 @@ const QUIT_WAIT: Duration = Duration::from_secs(10);
 /// The server's log is cut back to nothing at its start once it's grown past this.
 const LOG_MAX: u64 = 20 * 1024 * 1024;
 
-/// How long an app waits for a server it asked to hand over to come back as its build.
+/// How long an app waits for a server it asked to hand over to come back as its build, unless
+/// it's in its exec then (`EXEC_WAIT`).
 const HAND_OVER_WAIT: Duration = Duration::from_secs(60);
+
+/// How long an app waits for a server it asked to hand over that has got as far as its exec
+/// (`in_exec`), and for the new build that comes out of it to answer. An exec in place takes 0.3
+/// to 7 s; at loads of hundreds a few in seventy took from 75 s to past 160 s (2026-12-01 to
+/// 03), in the kernel: what the process waited on wasn't found (`ps -M` lists no threads, or
+/// one with no time of its own, and `sample` waits until the exec is over). Nor was it the
+/// new binary's first run being assessed, which costs a second at most and which the app,
+/// started from that binary, has already had. Meanwhile the process can't answer, a signal
+/// waits for the exec to end, and the run lock and the socket stay its own until the exec
+/// closes them, so a server started in its place can't start ("Another of Codealong's servers
+/// is running for these files"). Giving up on it after `HAND_OVER_WAIT` gained nothing and lost
+/// everything: the Terminate sent to replace it waited, and ended the new build the moment
+/// its exec was through, with every terminal and ACP agent handed to it. Agents' `codealong`
+/// commands wait on the start lock as long as this does.
+const EXEC_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// What a server becoming a new build in place (`hand_over`) hands over, listed in a file
+/// in this folder written last before its exec, and taken away by the new build as it starts
+/// (`take_handover`): an app that sees it there knows the server is in its exec.
+fn handover_dir() -> PathBuf {
+    config::support_dir().join("handover")
+}
+
+/// The list's name in `handover_dir`.
+const HANDOVER_LIST: &str = "terminals.json";
 
 /// Set for the build a server becomes in place (`hand_over`): the file that lists the terminals
 /// it handed over, and the socket their descriptors wait in.
@@ -343,7 +369,7 @@ pub fn start() -> Result<Ctx, String> {
 /// process another thread starts as this one changes gets none, and only the socket's other end is
 /// passed through the exec. Returns only when it couldn't: why.
 pub fn hand_over() -> String {
-    let dir = config::support_dir().join("handover");
+    let dir = handover_dir();
     let (agents, recovered_queues) = acp::hand_over();
     let mut handed = Handover { version: 1, terminals: terminals::hand_over(&dir), agents, paused_sessions: acp::hand_over_pauses(), recovered_queues };
     // Room for every terminal's and ACP adapter's descriptors at once, as nothing reads them until
@@ -389,7 +415,7 @@ pub fn hand_over() -> String {
     }
     drop(give);
     let _ = std::fs::create_dir_all(&dir);
-    let file = dir.join("terminals.json");
+    let file = dir.join(HANDOVER_LIST);
     let written = serde_json::to_vec(&handed).map_err(|e| e.to_string()).and_then(|b| std::fs::write(&file, b).map_err(|e| e.to_string()));
     if let Err(e) = written {
         return format!("couldn't write {}: {e}", file.display());
@@ -460,21 +486,29 @@ fn take_handover() {
 
 /// Asks a server of another build of this app, at this binary's path, to become this build in
 /// place (`Request::HandOver`), so the terminals it holds carry on. The server once it answers as
-/// this build; None when it had none to hand over (it quits then, as `Quit` has it) or didn't
-/// come back as this build in time.
+/// this build; None when it had none to hand over (it quits then, as `Quit` has it), is gone, or
+/// didn't come back as this build in time (`hand_over_waits`).
 fn hand_over_from(s: &Status) -> Option<Status> {
-    let asked = server::ask_within(&Request::HandOver, Duration::from_secs(3))?.ok()?;
-    if !asked.get("handsOver").and_then(serde_json::Value::as_bool).unwrap_or(false) {
+    // Taken before the ask, since the server lists what it hands over only once asked.
+    let asked_at = std::time::SystemTime::now();
+    let reply = server::ask_within(&Request::HandOver, Duration::from_secs(3))?.ok()?;
+    if !reply.get("handsOver").and_then(serde_json::Value::as_bool).unwrap_or(false) {
         return None;
     }
     eprintln!("Codealong's server (pid {}) becomes this build, handing its terminals over.", s.pid);
     // Its apps quit first, then each terminal is handed over once what it read and what it was
     // writing are in (terminals.rs `hand_over`): seconds at most on a busy Mac.
+    let list = handover_dir().join(HANDOVER_LIST);
     let asked = Instant::now();
-    let until = asked + HAND_OVER_WAIT;
     let mut marks = 0;
-    while Instant::now() < until {
+    let mut last_in_exec = None;
+    let mut said = false;
+    loop {
         if let Some(now) = running_within(Duration::from_secs(2)).filter(|n| n.pid == s.pid && n.engine.as_deref() == Some(ENGINE)) {
+            let waited = asked.elapsed();
+            if waited >= HAND_OVER_WAIT {
+                perf::note_handover(&format!("Codealong's server (pid {}) became this build {} s after it was asked.", s.pid, waited.as_secs()));
+            }
             return Some(now);
         }
         if !crate::procs::pid_alive(s.pid) {
@@ -485,9 +519,36 @@ fn hand_over_from(s: &Status) -> Option<Status> {
             marks = passed;
             perf::sample_handover(s.pid, format!("Codealong's server (pid {}) hadn't become this build {} s after it was asked", s.pid, waited.as_secs()));
         }
+        if in_exec(&list, asked_at) {
+            last_in_exec = Some(waited);
+        }
+        if !hand_over_waits(waited, last_in_exec) {
+            return None;
+        }
+        if waited >= HAND_OVER_WAIT && !said {
+            said = true;
+            perf::note_handover(&format!("Codealong's server (pid {}) got as far as its exec and hadn't become this build {} s after it was asked: waited on rather than replaced, which would end what it hands over.", s.pid, waited.as_secs()));
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
-    None
+}
+
+/// Whether an app goes on waiting for a server it asked to become this build that is still there
+/// and hasn't answered as it, `waited` after asking: within `HAND_OVER_WAIT`, and past it, up to
+/// `EXEC_WAIT`, while it's in its exec (last seen so at `last_in_exec`), or was lately enough for
+/// the new build to be starting (one has `START_WAIT` to answer). One held up before its exec, or
+/// a new build that doesn't answer, is given up on and replaced, as it can be: a signal ends
+/// either, and with it its hold on the run lock.
+fn hand_over_waits(waited: Duration, last_in_exec: Option<Duration>) -> bool {
+    waited < HAND_OVER_WAIT || (waited < EXEC_WAIT && last_in_exec.is_some_and(|at| waited.saturating_sub(at) < START_WAIT))
+}
+
+/// Whether a server asked at `asked_at` to become this build is in its exec: the list of what it
+/// hands over (`list`), written last before its exec, is there, written since it was asked (a
+/// second's leeway for a file system that keeps whole seconds), and no new build has taken it.
+fn in_exec(list: &std::path::Path, asked_at: std::time::SystemTime) -> bool {
+    let since = asked_at.checked_sub(Duration::from_secs(1)).unwrap_or(asked_at);
+    std::fs::metadata(list).and_then(|m| m.modified()).is_ok_and(|at| at >= since)
 }
 
 /// When a server slow to become this build has what its threads are doing recorded (perf.rs
@@ -965,6 +1026,53 @@ mod tests {
         assert_eq!(hand_over_marks_passed(s(50), 0), Some(2));
         assert_eq!(hand_over_marks_passed(s(51), 2), None, "and not again at the next look");
         assert!(HAND_OVER_SAMPLES.iter().all(|at| *at < HAND_OVER_WAIT), "each before the app gives up on it");
+    }
+
+    /// A server still in its exec when `HAND_OVER_WAIT` is up is waited on, not replaced: the
+    /// exec holds the run lock, so nothing could start in its place, and the Terminate a replacing
+    /// app sent waited and ended the new build as its exec got through, with every agent handed to
+    /// it (2026-12-03: 75 s in its exec). One that never got to its exec, or whose new build
+    /// doesn't answer, is given up on as before.
+    #[test]
+    fn a_server_in_its_exec_is_waited_on_past_the_hand_over_wait() {
+        let s = Duration::from_secs;
+        // In its exec from 3 s after the ask to 75 s, the new build answering at 77 s.
+        let mut last_in_exec = None;
+        for at in (0..77).map(s) {
+            if (s(3)..s(75)).contains(&at) {
+                last_in_exec = Some(at);
+            }
+            assert!(hand_over_waits(at, last_in_exec), "waited on {at:?} after the ask");
+        }
+        // Never seen in its exec (held up before it): given up on at `HAND_OVER_WAIT`, as before.
+        assert!(hand_over_waits(HAND_OVER_WAIT - s(1), None));
+        assert!(!hand_over_waits(HAND_OVER_WAIT, None));
+        // Out of its exec and not answering: the new build has what a server just started has.
+        assert!(hand_over_waits(s(75) + START_WAIT - s(1), Some(s(75))));
+        assert!(!hand_over_waits(s(75) + START_WAIT, Some(s(75))));
+        // In its exec all along: waited on past the longest seen (some 170 s), up to `EXEC_WAIT`.
+        assert!(hand_over_waits(s(170), Some(s(170))));
+        assert!(!hand_over_waits(EXEC_WAIT, Some(EXEC_WAIT)));
+    }
+
+    /// The list of what a server hands over says it's in its exec only while it's there and was
+    /// written since the server was asked: one left by an exec that failed before is no sign.
+    #[test]
+    fn the_list_written_since_the_ask_says_the_server_is_in_its_exec() {
+        let dir = crate::fixtures::scratch("in-exec");
+        let list = dir.join(HANDOVER_LIST);
+        let asked = std::time::SystemTime::now();
+        assert!(!in_exec(&list, asked), "none written");
+        std::fs::write(&list, b"{}").unwrap();
+        let file = std::fs::File::options().write(true).open(&list).unwrap();
+        file.set_modified(asked - Duration::from_secs(30)).unwrap();
+        assert!(!in_exec(&list, asked), "left from before the ask");
+        file.set_modified(asked - Duration::from_millis(500)).unwrap();
+        assert!(in_exec(&list, asked), "within a file system's whole second of the ask");
+        file.set_modified(asked + Duration::from_secs(2)).unwrap();
+        assert!(in_exec(&list, asked), "written after the ask");
+        std::fs::remove_file(&list).unwrap();
+        assert!(!in_exec(&list, asked), "taken by the new build");
     }
 
     /// An app keeps a server only when it's this build's: its binary and its engine.
