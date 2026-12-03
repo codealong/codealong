@@ -1646,6 +1646,11 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 resumed_turns.insert(req_id, turn.clone());
                 if let Some(snap) = s.steer_recovery.as_ref() {
                     let msg_id = snap.queued.as_ref().map(|(m, _, _)| m.id.clone());
+                    let prev_settled_known = snap.prev_outcome.is_some();
+                    let prev_cancelled = matches!(
+                        snap.prev_outcome.as_ref(),
+                        Some(super::steer::SettledOutcome::Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                    );
                     let guard = super::steer::RollbackGuard::new(&h.account, &s.key, msg_id, None, 0);
                     let handle = guard.handle();
                     answer_hooks.insert(
@@ -1653,6 +1658,11 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         Box::new(move |ans| {
                             if ans.is_ok() {
                                 turn.mark_settled_from_answer(ans);
+                            } else if matches!(ans, Err(rpc::Failure::Refused(_))) && prev_settled_known {
+                                if prev_cancelled {
+                                    turn.mark_cancelled();
+                                }
+                                turn.mark_settled();
                             }
                             let outcome = match ans {
                                 Ok(v) => super::steer::FlightOutcome::Delivered(Some(v.clone())),

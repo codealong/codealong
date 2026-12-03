@@ -1753,13 +1753,18 @@ pub(in crate::acp) fn finish_prompt_steer_as(
     let started = if preflight_ok {
         let queued_id = queued.as_ref().map(|(msg, _, _)| msg.id.as_str());
         let handle = rollback_guard.handle();
-        let new_turn_hook = prep.new_turn.clone();
+        let (new_turn_hook, prev_turn_hook, rec_hook) = (prep.new_turn.clone(), prep.prev_turn.clone(), prep.recovery.clone());
         prep.ag.client.try_start_request_if_watched(
             "session/prompt",
             json!({ "sessionId": prep.session_id, "prompt": prompt }),
             Some(deadline),
             Box::new(move |ans| {
-                if ans.is_ok() { new_turn_hook.mark_settled_from_answer(ans); }
+                if ans.is_ok() {
+                    new_turn_hook.mark_settled_from_answer(ans);
+                } else if matches!(ans, Err(rpc::Failure::Refused(_))) {
+                    let prev_done = prev_turn_hook.is_settled() || { let r = rec_hook.lock().unwrap_or_else(|e| e.into_inner()); r.prev_outcome.is_some() || r.prev_settled.is_some() };
+                    if prev_done { if prev_turn_hook.is_cancelled() { new_turn_hook.mark_cancelled(); } new_turn_hook.mark_settled(); }
+                }
                 let outcome = match ans {
                     Ok(v) => FlightOutcome::Delivered(Some(v.clone())),
                     Err(rpc::Failure::Refused(_)) => FlightOutcome::NotDelivered,

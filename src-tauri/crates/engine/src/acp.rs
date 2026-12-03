@@ -1600,8 +1600,10 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     (id, turn, began, req_id_opt, r)
                 }
             };
-            // Its process ended under it, as it does when the app ends: cut off partway.
-            let cut = r.is_err() && ag.client.is_closed();
+            #[cfg(test)]
+            if let Some(gate) = remember::take_pause_after_prompt(&key) { let _ = gate.recv_timeout(Duration::from_secs(10)); }
+            // Process ended mid-work unless the reader's `AnswerHook` already settled this claim.
+            let cut = r.is_err() && ag.client.is_closed() && !turn.is_settled();
             // Clear `prompt_id` as soon as `session/prompt` settles, before any post-turn
             // model/effort switch, so hand-over knows the prompt RPC is done. If a prompt-based
             // steer superseded this request, notify the steer caller and exit.
@@ -1613,11 +1615,9 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                         turn.mark_settled_from_result(&r, cut);
                     }
                     Some(h) => {
-                        let persist = steer::notify_superseded(h, &turn, req_id_opt, r);
+                        let persist = steer::notify_superseded(h, &turn, req_id_opt, r) || h.unflushed_queue || remember::has_unflushed_queue(&key);
                         drop(st);
-                        if persist {
-                            note_queue(&key);
-                        }
+                        if persist { note_queue(&key); }
                         return;
                     }
                     None => return,
