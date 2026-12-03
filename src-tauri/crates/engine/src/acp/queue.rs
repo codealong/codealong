@@ -477,6 +477,32 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
     take_next_for(h, None)
 }
 
+/// Builds a `StartingPrompt` for a newly started turn (`start`, `adopt_inner`, `send_inner`).
+pub(super) fn seed_hosted_starting(h: &mut Hosted, turn: &Claim, text: &str, author: Option<QueueAuthor>) {
+    if h.starting_prompt.is_none() {
+        h.starting_prompt = Some(StartingPrompt {
+            msg: make_as(text.to_string(), author),
+            claim: Some(turn.clone()),
+            in_flight: false,
+            deferred_returned: Vec::new(),
+        });
+    }
+}
+
+/// Seeds `h.starting_prompt` once a direct turn (`send_inner`, `adopt_inner`) has committed to
+/// launching `run_turn_as`, keeping any existing `starting_prompt` (e.g. `send_held`'s original
+/// `HeldPrompt` id) intact. Returns `false` if `turn` was already stopped before seeding.
+pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: Option<QueueAuthor>) -> bool {
+    let mut st = state();
+    if turn.stopped() {
+        return false;
+    }
+    if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+        seed_hosted_starting(h, turn, text, author);
+    }
+    true
+}
+
 /// Atomically commits both the `starting_prompt` queue transition (moving it out of persisted
 /// FIFO `queue` into rollback-safe transient `returned`) and `TurnMark::Active` in one checked
 /// `store::change` before `start_request_if("session/prompt")` writes to the pipe. Returns `Err`

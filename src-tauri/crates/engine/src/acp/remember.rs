@@ -341,7 +341,9 @@ pub(super) fn queue_write_for_opts(
         }
     }
     if let Some(msg) = unwritten_steer {
-        queue.push(msg.clone());
+        if !queue.iter().any(|m| m.id == msg.id) && !base_queue.iter().any(|m| m.id == msg.id) {
+            queue.push(msg.clone());
+        }
     }
     // Keep `priority_next` in the backward-readable disk `queue` ahead of `base_queue` and record
     // its IDs separately in `priority_next_ids` so cold rollback to older builds never drops it.
