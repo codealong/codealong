@@ -261,11 +261,22 @@ pub(super) fn search(engine: &Handle, c: &Call) -> Result<Value, String> {
         if cfg.routing.groups.iter().any(|g| g.boundary) {
             let (board, archived) = engine.snapshot();
             let reader = super::boundary_reader_for(&cfg, &board, &archived, c.from);
+            // Precompute O(1) live session key -> account lookup (home-lane precedence over visitors)
+            // so boundary filtering does not scan every lane per search candidate.
+            let mut live_accounts: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+            for s in board.lanes.iter().flat_map(|l| l.sessions.iter()) {
+                if s.visitor.is_none() {
+                    live_accounts.insert(s.key.as_str(), s.account.as_str());
+                }
+            }
+            for s in board.lanes.iter().flat_map(|l| l.sessions.iter()) {
+                live_accounts.entry(s.key.as_str()).or_insert(s.account.as_str());
+            }
             crate::search::typed_where(&p.words, limit, |key| {
-                let account = board
-                    .session(key)
-                    .or_else(|| archived.get(key))
-                    .map(|(_, s)| s.account.as_str())
+                let account = live_accounts
+                    .get(key)
+                    .copied()
+                    .or_else(|| archived.get(key).map(|(_, s)| s.account.as_str()))
                     .or_else(|| crate::boundary::account_of_key(key));
                 account.is_some_and(|acct| crate::boundary::may_read(&cfg, reader.as_ref(), acct))
             })

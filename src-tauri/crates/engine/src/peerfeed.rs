@@ -48,6 +48,8 @@ pub struct Snapshot {
     archived_counts_hash: u64,
     /// Monotonic revision of the sender's archived index (`Board::archived_rev`).
     archived_rev: u64,
+    /// Boundary-veiled live-only snapshot for untrusted linked Macs advertising `proto::ARCHIVED`.
+    veiled: Option<Box<Snapshot>>,
     /// Snapshot with archived sessions reinserted inline in `lanes`, for trusted watching devices
     /// (phones/tablets) that do NOT advertise `proto::ARCHIVED`.
     with_archived: Option<Box<Snapshot>>,
@@ -82,6 +84,7 @@ fn filter_snapshot(snap: &Snapshot, keep: impl Fn(Harness) -> bool) -> Option<Bo
             archived_counts: snap.archived_counts.clone(),
             archived_counts_hash: snap.archived_counts_hash,
             archived_rev: snap.archived_rev,
+            veiled: None,
             with_archived: None,
             with_archived_veiled: None,
             without_aside: None,
@@ -120,6 +123,7 @@ fn build_snapshot(
         archived_counts,
         archived_counts_hash,
         archived_rev,
+        veiled: None,
         with_archived: None,
         with_archived_veiled: None,
         without_aside: None,
@@ -137,7 +141,7 @@ pub fn snapshot(board: &Board, device: DeviceInfo) -> Snapshot {
 /// Builds a peer snapshot from an atomic `(Board, ArchivedIndex)` pair, including the inline
 /// `with_archived` fallback for older peers (both trusted and veiled views).
 pub fn snapshot_with_archived(board: &Board, archived: &crate::archived::ArchivedIndex, device: DeviceInfo) -> Snapshot {
-    snapshot_with_archived_for(board, archived, device, true, true, crate::config::current().ok().as_deref())
+    snapshot_with_archived_for(board, archived, device, true, true, true, crate::config::current().ok().as_deref())
 }
 
 /// Builds a peer snapshot from an atomic `(Board, ArchivedIndex)` pair:
@@ -145,16 +149,18 @@ pub fn snapshot_with_archived(board: &Board, archived: &crate::archived::Archive
 ///   `archived_counts`, and `board.archived_rev`.
 /// - When `needs_inline` is true, builds both trusted and veiled inline snapshots.
 pub fn snapshot_with_archived_mode(board: &Board, archived: &crate::archived::ArchivedIndex, device: DeviceInfo, needs_inline: bool) -> Snapshot {
-    snapshot_with_archived_for(board, archived, device, needs_inline, needs_inline, crate::config::current().ok().as_deref())
+    snapshot_with_archived_for(board, archived, device, true, needs_inline, needs_inline, crate::config::current().ok().as_deref())
 }
 
-/// Builds a peer snapshot from an atomic `(Board, ArchivedIndex)` pair with separate inline
-/// archive representations for trusted watchers (`needs_inline_trusted`, unveiled) and untrusted
-/// legacy desktops (`needs_inline_veiled`, boundary-veiled; fails closed if `cfg` is `None`).
+/// Builds a peer snapshot from an atomic `(Board, ArchivedIndex)` pair with separate views for
+/// untrusted current Macs (`needs_veiled_live`, live-only boundary-veiled), trusted legacy
+/// watchers (`needs_inline_trusted`, unveiled inline archives), and untrusted legacy desktops
+/// (`needs_inline_veiled`, boundary-veiled inline archives). Fails closed if `cfg` is `None`.
 pub fn snapshot_with_archived_for(
     board: &Board,
     archived: &crate::archived::ArchivedIndex,
     device: DeviceInfo,
+    needs_veiled_live: bool,
     needs_inline_trusted: bool,
     needs_inline_veiled: bool,
     cfg: Option<&crate::config::Config>,
@@ -168,6 +174,8 @@ pub fn snapshot_with_archived_for(
     let schedules = board.shared_schedules.clone();
     let archived_counts = archived.lane_counts().clone();
     let archived_rev = board.archived_rev;
+    let has_boundaries = cfg.is_none_or(|c| c.routing.groups.iter().any(|g| g.boundary));
+    let outsider = crate::boundary::Reader { account: String::new(), qualifies: false };
 
     let mut snap = build_snapshot(
         board.generated_at,
@@ -176,28 +184,44 @@ pub fn snapshot_with_archived_for(
         usage.clone(),
         prs.clone(),
         schedules.clone(),
-        archived_counts,
+        archived_counts.clone(),
         archived_rev,
     );
 
-    let build_inline = |veil_untrusted: bool| {
-        let outsider = crate::boundary::Reader { account: String::new(), qualifies: false };
+    let veil_live = || {
         let mut out_lanes = lanes.clone();
-        if veil_untrusted {
-            for l in &mut out_lanes {
-                l.detail = None;
-                for s in &mut l.sessions {
-                    if cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) {
-                        crate::boundary::veil(s);
-                    }
+        for l in &mut out_lanes {
+            l.detail = None;
+            for s in &mut l.sessions {
+                if cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) {
+                    crate::boundary::veil(s);
                 }
             }
         }
+        out_lanes
+    };
+
+    if needs_veiled_live && has_boundaries {
+        snap.veiled = Some(Box::new(build_snapshot(
+            board.generated_at,
+            device.clone(),
+            veil_live(),
+            usage.clone(),
+            prs.clone(),
+            schedules.clone(),
+            archived_counts,
+            archived_rev,
+        )));
+    }
+
+    let build_inline = |veil_untrusted: bool| {
+        let apply_veil = veil_untrusted && has_boundaries;
+        let mut out_lanes = if apply_veil { veil_live() } else { lanes.clone() };
         let mut by_lane: HashMap<String, usize> = out_lanes.iter().enumerate().map(|(i, l)| (l.id.clone(), i)).collect();
         let mut seen_keys: Vec<HashSet<String>> = out_lanes.iter().map(|l| l.sessions.iter().map(|s| s.key.clone()).collect()).collect();
         for (lane, s) in archived.iter() {
             let mut s = shareable_session(s);
-            if veil_untrusted && cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) {
+            if apply_veil && cfg.map_or(true, |c| !crate::boundary::may_read(c, Some(&outsider), &s.account)) {
                 crate::boundary::veil(&mut s);
             }
             s.pin = board.pinned.iter().position(|k| *k == s.key).map(|i| i as u32);
@@ -207,7 +231,7 @@ pub fn snapshot_with_archived_for(
                 }
             } else {
                 let mut added = shareable(lane);
-                if veil_untrusted {
+                if apply_veil {
                     added.detail = None;
                 }
                 let mut keys = HashSet::with_capacity(1);
@@ -233,7 +257,7 @@ pub fn snapshot_with_archived_for(
     if needs_inline_trusted && !archived.is_empty() {
         snap.with_archived = Some(build_inline(false));
     }
-    if needs_inline_veiled && (!archived.is_empty() || cfg.is_none_or(|c| c.routing.groups.iter().any(|g| g.boundary))) {
+    if needs_inline_veiled && (!archived.is_empty() || has_boundaries) {
         snap.with_archived_veiled = Some(build_inline(true));
     }
     snap
@@ -488,7 +512,7 @@ impl Outbox {
     /// What to send for `snap`, or None when nothing changed since the last feed.
     pub fn next(&mut self, snap: &Snapshot) -> Option<FeedMsg> {
         let base = if self.knows_archived {
-            snap
+            if self.trusted { snap } else { snap.veiled.as_deref().unwrap_or(snap) }
         } else if self.trusted {
             snap.with_archived.as_deref().unwrap_or(snap)
         } else {
@@ -813,7 +837,35 @@ pub fn remote_archived_plan(
     let ranked = base.rank_project.is_some();
     let count_only = q.limit == Some(0);
     let needs_prompt_sort = !ranked && q.sort_by == Some(crate::archived::ArchivedSort::LastPromptAt) && !count_only;
-    let has_remapped_projects = base.lane_projects.is_some();
+    let allowed: Option<HashSet<&str>> = base.lane_ids.as_ref().map(|ids| ids.iter().map(String::as_str).collect());
+    let query_tokens: Vec<String> = base
+        .query
+        .as_deref()
+        .map(|raw| raw.split_whitespace().map(str::to_lowercase).collect())
+        .unwrap_or_default();
+    let rank_lower = base.rank_project.as_deref().map(str::to_lowercase);
+    let pref_set: Option<HashSet<&str>> = base.preferred_lane_ids.as_ref().map(|ids| ids.iter().map(String::as_str).collect());
+    let has_remapped_projects = base.lane_projects.as_ref().is_some_and(|lane_projects| {
+        replica.lanes.iter().any(|l| {
+            if let Some(ref allow) = allowed {
+                if !allow.contains(l.id.as_str()) {
+                    return false;
+                }
+            }
+            let Some(mapped_proj) = lane_projects.get(&l.id) else { return false };
+            let mapped_lower = mapped_proj.to_lowercase();
+            let orig_lower = l.project.to_lowercase();
+            let affects_query = !query_tokens.is_empty()
+                && query_tokens.iter().any(|tok| {
+                    crate::search::has_word(&mapped_lower, tok, query_tokens.len())
+                        || crate::search::has_word(&orig_lower, tok, query_tokens.len())
+                });
+            let affects_rank = !count_only
+                && (rank_lower.as_deref().is_some_and(|rp| rp == mapped_lower || rp == orig_lower)
+                    || pref_set.as_ref().is_some_and(|ps| ps.contains(l.id.as_str())));
+            affects_query || affects_rank
+        })
+    });
 
     let mut legacy = crate::archived::ArchivedQuery {
         preferred_lane_ids: None,
@@ -842,11 +894,14 @@ pub fn remote_archived_plan(
 
     let reduce_locally = needs_prompt_sort || has_remapped_projects || needs_pref_split;
     if reduce_locally {
-        // Never send a prompt-time cursor to an activity-ordered peer, and fetch full candidate
-        // pages (even for `limit: 0` when remapped projects exist) so local reduction deduplicates
-        // and re-filters against the receiver's remapped project names before counting/truncating.
+        // Clear `rank_project` when reducing locally: `ArchivedIndex::query_ranked` returns at most
+        // 200 items with `next_cursor: None`, so leaving it set on a legacy peer would truncate
+        // candidates past 200. Clearing it uses the peer's pageable activity-ordered path so the
+        // receiver can collect every page and apply ranking/counting/pagination locally.
+        legacy.rank_project = None;
         legacy.cursor = None;
         legacy.limit = Some(crate::archived::MAX_LIMIT);
+        needs_pref_split = false;
     }
 
     let mut out = Vec::new();
@@ -1611,8 +1666,37 @@ mod tests {
         let mut b = board(vec![l]);
         let idx = crate::archived::ArchivedIndex::extract(&mut b);
 
-        let snap = snapshot_with_archived_for(&b, &idx, info("Book"), true, true, Some(&cfg));
+        let snap = snapshot_with_archived_for(&b, &idx, info("Book"), true, true, true, Some(&cfg));
         let legacy_knows: Vec<String> = codealong_peer::proto::KNOWS.into_iter().filter(|k| *k != codealong_peer::proto::ARCHIVED && *k != codealong_peer::proto::ARCHIVED_HINTS).map(String::from).collect();
+        let modern_knows: Vec<String> = codealong_peer::proto::KNOWS.into_iter().map(String::from).collect();
+
+        // Current untrusted Mac advertising ARCHIVED also gets cleared lane detail and veiled live sessions.
+        let mut modern_mac_out = Outbox::for_device_trusted(&modern_knows, false);
+        let modern_mac_msg = modern_mac_out.next(&snap).unwrap();
+        assert!(modern_mac_msg.archived_on_demand);
+        assert_eq!(modern_mac_msg.lanes[0].detail, None);
+        assert_eq!(modern_mac_msg.lanes[0].sessions.len(), 1);
+        let modern_mac_live = &modern_mac_msg.lanes[0].sessions[0];
+        assert_eq!(modern_mac_live.excerpt, None);
+        assert!(modern_mac_live.chrome.is_none());
+        assert!(modern_mac_live.artifacts.is_empty());
+
+        // Current trusted phone advertising ARCHIVED gets intact lane detail and unveiled live sessions.
+        let mut modern_phone_out = Outbox::for_device_trusted(&modern_knows, true);
+        let modern_phone_msg = modern_phone_out.next(&snap).unwrap();
+        assert_eq!(modern_phone_msg.lanes[0].detail.as_deref(), Some("secret lane detail"));
+        assert_eq!(modern_phone_msg.lanes[0].sessions[0].excerpt.as_deref(), Some("live confidential excerpt"));
+
+        // When no boundary groups are configured, lane.detail is preserved for untrusted Macs;
+        // when cfg is None (unreadable), snapshot creation fails closed.
+        let no_boundary_snap = snapshot_with_archived_for(&b, &idx, info("Book"), true, true, true, Some(&crate::config::Config::default()));
+        let mut no_b_legacy = Outbox::for_device_trusted(&legacy_knows, false);
+        assert_eq!(no_b_legacy.next(&no_boundary_snap).unwrap().lanes[0].detail.as_deref(), Some("secret lane detail"));
+        let fail_closed_snap = snapshot_with_archived_for(&b, &idx, info("Book"), true, true, true, None);
+        let mut fc_modern = Outbox::for_device_trusted(&modern_knows, false);
+        let fc_msg = fc_modern.next(&fail_closed_snap).unwrap();
+        assert_eq!(fc_msg.lanes[0].detail, None);
+        assert_eq!(fc_msg.lanes[0].sessions[0].excerpt, None);
 
         // Untrusted legacy Mac gets cleared lane detail AND boundary-veiled live + archived sessions.
         let mut mac_out = Outbox::for_device_trusted(&legacy_knows, false);
@@ -1678,8 +1762,8 @@ mod tests {
         assert!(modern.queries[0].lane_projects.as_ref().is_some_and(|m| m.get("/mini/north").map(String::as_str) == Some("Northwind")));
         assert_eq!(modern.queries[0].sort_by, Some(crate::archived::ArchivedSort::LastPromptAt));
 
-        // Legacy ARCHIVED-only peer gets stripped hints, reduce_locally = true, remapped sender
-        // rank_project ("OldNorth"), plus a targeted lane query for "deploy".
+        // Legacy ARCHIVED-only peer gets stripped hints, reduce_locally = true, rank_project
+        // cleared so paging works past 200 matches, plus a targeted lane query for "deploy".
         let legacy = remote_archived_plan(&q, "mini", &replica, false, map_lane);
         assert!(legacy.reduce_locally);
         assert!(legacy.queries.len() >= 2, "{:?}", legacy.queries);
@@ -1687,11 +1771,64 @@ mod tests {
             assert!(lq.preferred_lane_ids.is_none());
             assert!(lq.lane_projects.is_none());
             assert!(lq.sort_by.is_none());
+            assert!(lq.rank_project.is_none(), "reduce_locally queries must stay pageable past 200");
             assert!(lq.cursor.is_none());
             assert_eq!(lq.limit, Some(crate::archived::MAX_LIMIT));
         }
-        assert_eq!(legacy.queries[0].rank_project.as_deref(), Some("OldNorth"));
         assert!(legacy.queries.iter().any(|lq| lq.lane_ids.as_deref() == Some(&["/mini/north".to_string()][..]) && lq.query.as_deref() == Some("deploy")));
+
+        // An unrelated renamed lane (outside query/rank/lane_ids) does NOT force local reduction,
+        // including for count-only (`limit: 0`) queries.
+        let q_unrelated = crate::archived::ArchivedQuery {
+            query: Some("unrelated".into()),
+            limit: Some(0),
+            ..Default::default()
+        };
+        let unrelated_plan = remote_archived_plan(&q_unrelated, "mini", &replica, false, map_lane);
+        assert!(!unrelated_plan.reduce_locally);
+        assert_eq!(unrelated_plan.queries.len(), 1);
+        assert_eq!(unrelated_plan.queries[0].limit, Some(0));
+
+        // >200 matches on a legacy peer with project remapping: paging with `rank_project: None`
+        // collects all 215 entries so local reduction preserves exact totals for ranked + count queries.
+        let mut many_sessions = Vec::new();
+        for i in 0..215usize {
+            let mut s = session(&format!("claude:claude:m{i}"), Status::Stopped);
+            s.archived = true;
+            s.title = format!("Deploy fix {i}");
+            s.last_activity = 10_000 + i as i64;
+            many_sessions.push(s);
+        }
+        let mut sender_lane = lane("/mini/north", many_sessions);
+        sender_lane.project = "OldNorth".into();
+        let mut sender_board = board(vec![sender_lane]);
+        let sender_idx = crate::archived::ArchivedIndex::extract(&mut sender_board);
+        let q_many = crate::archived::ArchivedQuery {
+            query: Some("Northwind deploy".into()),
+            rank_project: Some("Northwind".into()),
+            limit: Some(10),
+            ..Default::default()
+        };
+        let plan_many = remote_archived_plan(&q_many, "mini", &replica, false, map_lane);
+        assert!(plan_many.reduce_locally);
+        let mut collected = Vec::new();
+        let tag = DeviceTag { short: "mini".into(), name: "Mini".into(), color: String::new(), online: true, last_seen: None };
+        for mut sub in plan_many.queries {
+            loop {
+                let page = map_remote_archived_page("mini", &tag, sender_idx.query(&sub), map_lane);
+                collected.extend(page.items);
+                match page.next_cursor {
+                    Some(c) => sub.cursor = Some(c),
+                    None => break,
+                }
+            }
+        }
+        let reduced_ranked = reduce_remote_archived(collected.clone(), "mini", &q_many);
+        assert_eq!(reduced_ranked.total, 215);
+        assert_eq!(reduced_ranked.items.len(), 10);
+        let reduced_count = reduce_remote_archived(collected, "mini", &crate::archived::ArchivedQuery { limit: Some(0), ..q_many });
+        assert_eq!(reduced_count.total, 215);
+        assert!(reduced_count.items.is_empty());
 
         // Local reduction deduplicates overlapping fallback results AND rejects pre-remap "OldNorth" matches.
         let mut mapped_lane = lane("@mini:/mini/north", vec![]);

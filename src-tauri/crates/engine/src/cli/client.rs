@@ -637,16 +637,73 @@ impl Client {
     }
 
     /// Session key → a line of what was said, for sessions whose prompts and replies have
-    /// every word: the app's index, or one built from the files now.
+    /// every word: the app's index (via `api::SEARCH` with caller identity so boundary-protected
+    /// hits are excluded before `CLI_LIMIT`), or one built from the files now with the same
+    /// pre-limit boundary filter.
     pub(super) fn search_text(&mut self, words: &[String]) -> HashMap<String, String> {
-        let from_app = match self.app.is_some() {
-            true => self.call_server_typed::<search::Found>("search_text", serde_json::json!({ "words": words, "limit": search::CLI_LIMIT })).ok(),
-            false => None,
+        let cfg = match self.cfg() {
+            Ok(c) => c.clone(),
+            Err(_) => {
+                // Fail closed when config.toml cannot be read: boundaries may be configured.
+                return HashMap::new();
+            }
+        };
+        let has_boundaries = cfg.routing.groups.iter().any(|g| g.boundary);
+        let reader = if has_boundaries {
+            match self.reader() {
+                Ok(r) => r,
+                Err(_) => return HashMap::new(),
+            }
+        } else {
+            None
+        };
+        let from_app = if self.app.is_some() {
+            let caller = match &reader {
+                None => None,
+                Some(r) if r.qualifies => find_me(self).ok().and_then(|(k, _)| k).or_else(|| Some(String::new())),
+                Some(_) => Some(String::new()),
+            };
+            let run = Request::Run {
+                name: api::SEARCH.to_string(),
+                key: String::new(),
+                params: serde_json::json!({ "words": words, "limit": search::CLI_LIMIT }),
+                from: caller,
+            };
+            match self.ask_server(&run) {
+                Some(Ok(v)) => serde_json::from_value::<search::Found>(v).ok(),
+                // Only fall back to the legacy unfiltered `search_text` call when no boundary
+                // groups apply or the caller is an unrestricted human terminal.
+                Some(Err(e)) if e.starts_with(server::UNKNOWN_REQUEST) && (!has_boundaries || reader.is_none()) => {
+                    self.call_server_typed::<search::Found>("search_text", serde_json::json!({ "words": words, "limit": search::CLI_LIMIT })).ok()
+                }
+                // Fail closed when boundaries restrict this reader and the server refused/errored.
+                Some(Err(_)) if has_boundaries && reader.is_some() => return HashMap::new(),
+                _ => None,
+            }
+        } else {
+            None
         };
         let found = from_app.unwrap_or_else(|| {
-            // Without settings there are no accounts' records to look through: only titles match.
-            let cfg = self.cfg().cloned().unwrap_or_default();
-            search::find_now(search::Scope { accounts: cfg.accounts, days: cfg.search.days }, words, search::CLI_LIMIT)
+            let scope = search::Scope { accounts: cfg.accounts.clone(), days: cfg.search.days };
+            if has_boundaries && reader.is_some() {
+                let mut live_accounts: HashMap<String, String> = HashMap::new();
+                if let Ok(board) = self.raw_board() {
+                    for s in board.lanes.iter().flat_map(|l| l.sessions.iter()) {
+                        if s.visitor.is_none() {
+                            live_accounts.insert(s.key.clone(), s.account.clone());
+                        }
+                    }
+                    for s in board.lanes.iter().flat_map(|l| l.sessions.iter()) {
+                        live_accounts.entry(s.key.clone()).or_insert_with(|| s.account.clone());
+                    }
+                }
+                search::find_now_where(scope, words, search::CLI_LIMIT, |key| {
+                    let account = live_accounts.get(key).map(String::as_str).or_else(|| crate::boundary::account_of_key(key));
+                    account.is_some_and(|acct| crate::boundary::may_read(&cfg, reader.as_ref(), acct))
+                })
+            } else {
+                search::find_now(scope, words, search::CLI_LIMIT)
+            }
         });
         found.hits.into_iter().map(|h| (h.key, h.snippet)).collect()
     }
@@ -1285,5 +1342,56 @@ mod tests {
         let after_board = c.board().unwrap();
         let (_, live_after) = after_board.session("claude:work:live-s").unwrap();
         assert_eq!(live_after.excerpt, None, "replacement live board secret must also be veiled");
+    }
+
+    #[test]
+    fn search_text_routes_through_boundary_aware_run_request_for_restricted_agent() {
+        let mut cfg = Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        let seen_run = std::rc::Rc::new(std::cell::RefCell::new(None::<(String, Option<String>)>));
+        let seen_run_cb = seen_run.clone();
+        let mut c = Client {
+            app: Some(server::Status { pid: 1, version: "test".into(), ..Default::default() }),
+            verbose: false,
+            cfg: Some(std::sync::Arc::new(cfg)),
+            board: Some(Board::default()),
+            unlisted_running: Default::default(),
+            from_app: true,
+            started: false,
+            said: false,
+            me: None,
+            veiled: None,
+            elsewhere: None,
+            active_archived: None,
+            mock_ask: Some(Box::new(move |req| match req {
+                Request::AccountCheck { .. } => Some(Ok(serde_json::json!({
+                    "found": true,
+                    "how": "environment",
+                    "account": "work",
+                    "groups": []
+                }))),
+                Request::Run { name, from, .. } if name == api::SEARCH => {
+                    *seen_run_cb.borrow_mut() = Some((name.clone(), from.clone()));
+                    Some(Ok(serde_json::to_value(search::Found {
+                        hits: vec![search::Hit { key: "claude:personal:ok-1".into(), snippet: "matched".into(), at: 1_000, you: true, score: 1 }],
+                        building: false,
+                        off: false,
+                    })
+                    .unwrap()))
+                }
+                Request::Call { name, .. } if name == "search_text" => panic!("must not bypass boundary-aware api::SEARCH"),
+                _ => None,
+            })),
+        };
+        let hits = c.search_text(&["matched".into()]);
+        assert_eq!(hits.get("claude:personal:ok-1").map(String::as_str), Some("matched"));
+        // Env-identified reader is untrusted (`qualifies == false`), so caller is forced to an
+        // outsider (`Some("")`) rather than spoofing the boundary account's key.
+        assert_eq!(*seen_run.borrow(), Some((api::SEARCH.to_string(), Some(String::new()))));
     }
 }

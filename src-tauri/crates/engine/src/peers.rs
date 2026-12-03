@@ -1219,18 +1219,19 @@ fn feed_loop(inner: Arc<Inner>) {
         let due: Vec<String> = if st.cfg.enabled { feeds_behind(&st).into_iter().filter(|(_, at)| at.is_none_or(|t| t <= now)).map(|(k, _)| k).collect() } else { Vec::new() };
         if !due.is_empty() {
             let boards = st.boards;
-            let (mut needs_inline_trusted, mut needs_inline_veiled) = (false, false);
+            let (mut needs_veiled_live, mut needs_inline_trusted, mut needs_inline_veiled) = (false, false, false);
             for k in &due {
-                if st.conns.get(k).is_some_and(|c| !c.knows.iter().any(|w| w == peerproto::ARCHIVED)) {
-                    if st.linked.iter().find(|l| l.key == *k).is_some_and(Linked::watches) { needs_inline_trusted = true; } else { needs_inline_veiled = true; }
-                }
+                let watches = st.linked.iter().find(|l| l.key == *k).is_some_and(Linked::watches);
+                if st.conns.get(k).is_some_and(|c| c.knows.iter().any(|w| w == peerproto::ARCHIVED)) {
+                    if !watches { needs_veiled_live = true; }
+                } else if watches { needs_inline_trusted = true; } else { needs_inline_veiled = true; }
             }
             let (my_name, remote_control, automations) = (inner.my_name(&st), st.cfg.remote_control, st.cfg.automations);
             drop(st);
             let (board, archived) = (inner.hooks.snapshot)();
             let info = DeviceInfo { name: my_name, app: APP.into(), remote_control, loading: board.loading, shares: Some(automations), load: board.load.clone() };
-            let cfg = needs_inline_veiled.then(|| inner.config().ok()).flatten();
-            let snap = peerfeed::snapshot_with_archived_for(&board, &archived, info, needs_inline_trusted, needs_inline_veiled, cfg.as_deref());
+            let cfg = (needs_veiled_live || needs_inline_veiled).then(|| inner.config().ok()).flatten();
+            let snap = peerfeed::snapshot_with_archived_for(&board, &archived, info, needs_veiled_live, needs_inline_trusted, needs_inline_veiled, cfg.as_deref());
             st = inner.lock();
             send_feeds(&mut st, &snap, &due, boards, now);
         }
@@ -3341,12 +3342,17 @@ mod tests {
     fn session_watch_and_side_subscriptions_enforce_boundary_for_mac_and_allow_phone() {
         let mut work_s = session("claude:work:secret-1", Status::Working);
         work_s.account = "work".into();
+        work_s.excerpt = Some("top secret work excerpt".into());
         let mut ok_s = session("claude:personal:ok-1", Status::Working);
         ok_s.account = "personal".into();
+        let mut marker_s = session("claude:open:marker-1", Status::Working);
+        marker_s.account = "open".into();
         let dir_host = std::env::temp_dir().join(format!("codealong-peers-watch-boundary-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir_host);
         std::fs::create_dir_all(&dir_host).unwrap();
-        let host_board = Arc::new(Mutex::new(Board { lanes: vec![lane("/p/work", vec![work_s, ok_s])], ..Board::default() }));
+        let mut work_lane = lane("/p/work", vec![work_s, ok_s, marker_s]);
+        work_lane.detail = Some("sensitive lane detail".into());
+        let host_board = Arc::new(Mutex::new(Board { lanes: vec![work_lane], ..Board::default() }));
         let hb = host_board.clone();
         let saw_registered_before_answer = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let saw_reg_c = saw_registered_before_answer.clone();
@@ -3401,6 +3407,19 @@ mod tests {
         let (mac, mac_short) = connect_client("mac", peerproto::MAC, "00112233445566778899");
         let (phone, phone_short) = connect_client("phone", peerproto::PHONE, "11223344556677889900");
 
+        // 0. Live feed to current linked Mac (advertising ARCHIVED) must veil boundary sessions
+        //    and lane detail, while trusted Phone receives unveiled live feed.
+        until("mac feed lanes", || mac.with_feeds(|fs| fs.first().is_some_and(|(_, r)| !r.lanes.is_empty())));
+        until("phone feed lanes", || phone.with_feeds(|fs| fs.first().is_some_and(|(_, r)| !r.lanes.is_empty())));
+        let mac_lanes = mac.with_feeds(|fs| fs[0].1.lanes.clone());
+        assert_eq!(mac_lanes[0].detail, None);
+        let mac_work = mac_lanes[0].sessions.iter().find(|s| s.key == "claude:work:secret-1").unwrap();
+        assert_eq!(mac_work.excerpt, None);
+        let phone_lanes = phone.with_feeds(|fs| fs[0].1.lanes.clone());
+        assert_eq!(phone_lanes[0].detail.as_deref(), Some("sensitive lane detail"));
+        let phone_work = phone_lanes[0].sessions.iter().find(|s| s.key == "claude:work:secret-1").unwrap();
+        assert_eq!(phone_work.excerpt.as_deref(), Some("top secret work excerpt"));
+
         // 1. Restricted Mac cannot watch protected session; trusted Phone can and receives streams.
         assert!(!mac.watch(&mac_short, &["claude:work:secret-1".to_string()]));
         assert!(phone.watch(&phone_short, &["claude:work:secret-1".to_string()]));
@@ -3408,15 +3427,17 @@ mod tests {
         until("phone gets protected stream", || phone.stream(&phone_short, "claude:work:secret-1").is_some_and(|s| s.text == "secret stream"));
         assert!(mac.stream(&mac_short, "claude:work:secret-1").is_none());
 
-        // 2. Restricted Mac CAN watch non-boundary session, then stops receiving Msg::Stream once
-        //    its account is added to the boundary group dynamically.
-        assert!(mac.watch(&mac_short, &["claude:personal:ok-1".to_string()]));
+        // 2. Restricted Mac CAN watch non-boundary sessions, then stops receiving Msg::Stream once
+        //    its account is added to the boundary group dynamically. Wait on an allowed marker
+        //    stream in the same flush batch instead of a wall-clock sleep shorter than STREAM_EVERY.
+        assert!(mac.watch(&mac_short, &["claude:personal:ok-1".to_string(), "claude:open:marker-1".to_string()]));
         host.stream(codealong_peer::api::Stream { key: "claude:personal:ok-1".into(), text: "before boundary".into(), tool: None });
         until("mac gets allowed stream", || mac.stream(&mac_short, "claude:personal:ok-1").is_some_and(|s| s.text == "before boundary"));
         cfg.routing.groups[0].members.push(crate::config::GroupMemberCfg { account: "personal".into(), model: String::new(), effort: String::new() });
         *host.0.test_config.lock().unwrap() = Some(Ok(Arc::new(cfg.clone())));
         host.stream(codealong_peer::api::Stream { key: "claude:personal:ok-1".into(), text: "after boundary".into(), tool: None });
-        std::thread::sleep(Duration::from_millis(80));
+        host.stream(codealong_peer::api::Stream { key: "claude:open:marker-1".into(), text: "marker after boundary".into(), tool: None });
+        until("marker stream flushed", || mac.stream(&mac_short, "claude:open:marker-1").is_some_and(|s| s.text == "marker after boundary"));
         assert_eq!(mac.stream(&mac_short, "claude:personal:ok-1").map(|s| s.text), Some("before boundary".into()));
 
         // 3. Restricted Mac calling SIDE_CLOSE on a protected session must NOT subscribe to sides_asked;
