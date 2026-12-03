@@ -508,17 +508,6 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                         }
                     }
                 }
-                // Rollback compatibility: include post-handoff deferred drafts in `returned` too so
-                // an older server build that ignores `SteerRecoverySnapshot.deferred_returned` still
-                // preserves them in the reply box and `hosted.json`; current `take_over` strips them
-                // back out of live `h.returned` while `steer_recovery` keeps holding them deferred.
-                if let Some(rec) = &steer_recovery {
-                    for d in &rec.deferred_returned {
-                        if !returned.iter().any(|m| m.id == d.id) {
-                            returned.push(d.clone());
-                        }
-                    }
-                }
                 list.push(HandedSession {
                     key: key.clone(),
                     id: h.id.clone(),

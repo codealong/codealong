@@ -603,6 +603,73 @@ pub(super) fn note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_mark:
     let _ = try_note_queue_and_turn_locked(sync, key, turn_mark);
 }
 
+/// Computes the durable `TurnMark` update for a failed turn outcome, matching normal turn-end
+/// cut-off rules: a mid-work adapter exit leaves `TurnMark::Active` intact so cold restarts still
+/// offer Carry on, a paused/cancelled adapter exit records `TurnMark::Paused`, and non-cut
+/// failures (`refusal`, `max_tokens`, `cancelled`, RPC errors) record `TurnMark::Done`.
+pub(super) fn failed_turn_mark(h: &Hosted, turn: &super::Claim, r: &Result<serde_json::Value>, client_closed: bool, began: i64, now: i64) -> Option<(i64, TurnMark)> {
+    let cut = r.is_err() && client_closed;
+    if cut {
+        if h.permissions.is_empty() && !turn.is_cancelled() {
+            None
+        } else {
+            Some((began, TurnMark::Paused(now)))
+        }
+    } else {
+        Some((began, TurnMark::Done))
+    }
+}
+
+/// Persists `key`'s queue and optional turn mark under `sync`; if saving to `hosted.json` fails,
+/// sets `h.unflushed_queue = true` so `finish_turn_fields` retries persisting when the turn ends
+/// even if the live queue has already been drained.
+pub(super) fn persist_queue_and_turn_or_mark_unflushed(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) {
+    if try_note_queue_and_turn_locked(sync, key, turn_mark).is_err() {
+        if let Some(h) = state().sessions.get_mut(key) {
+            h.unflushed_queue = true;
+        }
+    } else if let Some(h) = state().sessions.get_mut(key) {
+        h.unflushed_queue = false;
+    }
+}
+
+/// Drains waiting drafts and persists `TurnMark::Done` before `apply_queued_switch` when a non-cut
+/// failed turn has a pending model/effort switch, so a restart during the switch never replays
+/// failed-turn drafts regardless of RPC waiter ordering. Returns any error-note suffix for `h.error`.
+pub(super) fn drain_failed_before_switch(key: &str, turn: &super::Claim, r: &Result<serde_json::Value>, cut: bool, began: Option<i64>) -> Option<&'static str> {
+    let stop_reason = r.as_ref().ok().and_then(|v| v.get("stopReason")).and_then(serde_json::Value::as_str);
+    if cut || !(r.is_err() || matches!(stop_reason, Some("refusal" | "max_tokens" | "cancelled"))) {
+        return None;
+    }
+    let needs = state().sessions.get(key).is_some_and(|h| {
+        h.turn.as_ref().is_some_and(|t| t.is(turn)) && (h.pending_model.is_some() || h.pending_effort.is_some())
+    });
+    if !needs {
+        return None;
+    }
+    let sync = lock_turn_sync();
+    let drained = {
+        let mut st = state();
+        st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))).map(|h| {
+            if stop_reason == Some("cancelled") {
+                turn.mark_cancelled();
+            }
+            let _ = super::steer::flush_steer_recovery(h);
+            super::queue::return_all(h)
+        })
+    };
+    persist_queue_and_turn_or_mark_unflushed(&sync, key, began.map(|b| (b, TurnMark::Done)));
+    drop(sync);
+    super::notify(super::Change::Board);
+    drained.and_then(|(had_any, returned)| {
+        had_any.then_some(if returned {
+            " What was sent while it ran wasn't sent and was put back in the reply box."
+        } else {
+            " What was sent while it ran wasn't sent: send it again if it's still wanted."
+        })
+    })
+}
+
 pub(super) fn try_note_queue_locked(sync: &SyncGuard, key: &str) -> Result<()> {
     try_note_queue_and_turn_locked(sync, key, None)
 }
