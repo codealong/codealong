@@ -512,21 +512,22 @@ pub(super) fn commit_turn_start(_sync: &SyncGuard, key: &str, w: &QueueWrite, ac
 }
 
 /// Atomically persists the session's current queue/returned state together with a `TurnMark` in
-/// one `hosted.json` update under `TURN_SYNC` (used e.g. when Stop cancels a turn before dispatch).
-pub(super) fn note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) {
-    let Some(w) = state().sessions.get(key).and_then(|h| queue_write_for(key, h, None, None)) else {
+/// one checked `hosted.json` update under `TURN_SYNC`, releasing `state()` before any disk I/O
+/// (used e.g. when Stop cancels a turn before dispatch).
+pub(super) fn try_note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) -> Result<()> {
+    let w = state().sessions.get(key).and_then(|h| queue_write_for(key, h, None, None));
+    let Some(w) = w else {
         if let Some((began, mark)) = turn_mark {
             note_turn_locked(sync, key, began, mark);
         }
-        return;
+        return Ok(());
     };
-    let _ = store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, turn_mark, None));
+    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, turn_mark, None))
 }
 
-/// Atomically persists a pre-dispatch `carry_on` Stop (`TurnMark::Paused(at)` with `cancel_id`)
-/// AND the returned queue in a single checked `store::change`, recreating a missing row if needed.
-pub(super) fn commit_turn_pause(_sync: &SyncGuard, key: &str, w: &QueueWrite, cancel_id: i64, at: i64) -> Result<()> {
-    store::noted(&w.path, note_queue_in(&w.path, key, w.seed.as_ref(), &w.queue, &w.priority_next_ids, w.in_flight.as_ref(), &w.returned, Some((cancel_id, TurnMark::Paused(at))), None))
+/// Best-effort wrapper over `try_note_queue_and_turn_locked`.
+pub(super) fn note_queue_and_turn_locked(sync: &SyncGuard, key: &str, turn_mark: Option<(i64, TurnMark)>) {
+    let _ = try_note_queue_and_turn_locked(sync, key, turn_mark);
 }
 
 pub(super) fn try_note_queue_locked(sync: &SyncGuard, key: &str) -> Result<()> {

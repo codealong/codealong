@@ -784,10 +784,26 @@ impl automate::Automation for ReconnectAutomation {
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
         let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
-        let due = lock_automation(&self.0, self.name())?.due(board, board.generated_at, cut_offs);
+        let (due, wake) = {
+            let mut c = lock_automation(&self.0, self.name())?;
+            (c.due(board, board.generated_at, cut_offs), c.wake())
+        };
         if !due.is_empty() {
             let (engine, continuer) = (engine.clone(), self.0.clone());
             automate::spawn_worker("codealong-reconnect", move || reconnect::send_now(&engine, &continuer, due));
+        }
+        if let Some(at) = wake {
+            let (engine, continuer) = (engine.clone(), self.0.clone());
+            automate::spawn_wake_loop("codealong-reconnect-wake", at, move |at| {
+                let cut_offs = config::current().is_ok_and(|c| c.sessions.continue_after_restart);
+                let board = engine.board();
+                let (due, next) = lock_wake(&continuer, "reconnect", &engine)?.woke(at, &board, util::now_ms(), cut_offs);
+                if !due.is_empty() {
+                    let (engine, continuer) = (engine.clone(), continuer.clone());
+                    automate::spawn_worker("codealong-reconnect", move || reconnect::send_now(&engine, &continuer, due));
+                }
+                next
+            });
         }
         Ok(())
     }
