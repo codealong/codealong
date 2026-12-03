@@ -1326,13 +1326,26 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
                 }
                 Ok(schedule)
             })?;
-            // Switching a schedule to a command-only action drops any prompt queued for its old session.
+            // Switching a schedule to a command-only action drops any prompt queued for its old
+            // session, only if the schedule is still `To::Command` at this save's revision and the
+            // queued item predates it so a concurrent edit back to a session isn't clobbered.
             if saved.run.to == To::Command {
-                let _ = change_runs(|r| {
-                    if let Some(t) = r.of.get_mut(&saved.id) {
-                        t.queued = None;
+                let mut read_err = None;
+                crate::store::change(&runs_path(), WHAT_RUNS, |r: &mut Runs| {
+                    if r.of.get(&saved.id).and_then(|t| t.queued.as_ref()).is_none() {
+                        return false;
                     }
-                });
+                    match load() {
+                        Ok(file) => clear_queued_for_command(r, &saved, file.schedules.iter().find(|s| s.id == saved.id)),
+                        Err(e) => {
+                            read_err = Some(e);
+                            false
+                        }
+                    }
+                })?;
+                if let Some(e) = read_err {
+                    return Err(e);
+                }
             }
             OpResult::Schedule(saved)
         }
@@ -1446,6 +1459,24 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
     };
     runner::poke();
     Ok(out)
+}
+
+/// Clears a schedule's queued prompt when `saved` switched it to `To::Command`, only if
+/// `current` (re-read under the runs lock) is still `To::Command` at `saved`'s revision and the
+/// queued item predates `saved.updated_at`.
+fn clear_queued_for_command(runs: &mut Runs, saved: &Schedule, current: Option<&Schedule>) -> bool {
+    if saved.run.to != To::Command {
+        return false;
+    }
+    if !current.is_some_and(|s| s.run.to == To::Command && s.updated_at == saved.updated_at) {
+        return false;
+    }
+    let Some(t) = runs.of.get_mut(&saved.id) else { return false };
+    if t.queued.as_ref().is_some_and(|q| q.at <= saved.updated_at) {
+        t.queued = None;
+        return true;
+    }
+    false
 }
 
 /// When a schedule's times were last said: as it was made, told to run at other times, or resumed.
@@ -2040,5 +2071,41 @@ mod tests {
         // Empty command is rejected; prompt isn't required.
         s.run.command = "   ".into();
         assert_eq!(check(&s, &cfg, 0, &rule::Local).unwrap_err(), "Say what command it runs.");
+    }
+
+    #[test]
+    fn clearing_command_queue_is_tied_to_schedule_revision_and_item_time() {
+        let saved = Schedule {
+            id: "s-cmd".into(),
+            updated_at: 200,
+            run: Run { to: To::Command, command: "echo ok".into(), ..Run::default() },
+            ..Schedule::default()
+        };
+        let queued = |at: i64| Runs {
+            of: [("s-cmd".to_string(), Track { queued: Some(Queued { at, why: vec!["its 9:00 run".into()], ..Queued::default() }), ..Track::default() })].into(),
+            ..Runs::default()
+        };
+
+        // Matching revision and older queued prompt: cleared.
+        let mut runs = queued(150);
+        assert!(clear_queued_for_command(&mut runs, &saved, Some(&saved)));
+        assert!(runs.of["s-cmd"].queued.is_none());
+
+        // Concurrent edit switched it back to a session and queued a new prompt: preserved.
+        let switched_back = Schedule { updated_at: 205, run: Run { to: To::Thread, prompt: "Look".into(), ..Run::default() }, ..saved.clone() };
+        let mut runs = queued(210);
+        assert!(!clear_queued_for_command(&mut runs, &saved, Some(&switched_back)));
+        assert_eq!(runs.of["s-cmd"].queued.as_ref().map(|q| q.at), Some(210));
+
+        // Same revision but prompt queued after `saved.updated_at`: preserved.
+        let mut runs = queued(201);
+        assert!(!clear_queued_for_command(&mut runs, &saved, Some(&saved)));
+        assert_eq!(runs.of["s-cmd"].queued.as_ref().map(|q| q.at), Some(201));
+
+        // Newer command save supersedes the older save's cleanup.
+        let newer_cmd = Schedule { updated_at: 205, ..saved.clone() };
+        let mut runs = queued(150);
+        assert!(!clear_queued_for_command(&mut runs, &saved, Some(&newer_cmd)));
+        assert!(runs.of["s-cmd"].queued.is_some());
     }
 }
