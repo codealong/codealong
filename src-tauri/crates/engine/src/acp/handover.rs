@@ -1932,7 +1932,7 @@ done
                 loaded: true,
                 held: true,
                 running: false,
-                steering: Some(super::super::steer::SteerClaim { msg: held.clone(), written: false, after_ids: Vec::new(), deferred_returned: Vec::new() }),
+                steering: Some(super::super::steer::SteerClaim::new(held.clone(), Vec::new())),
                 ..Default::default()
             },
         );
