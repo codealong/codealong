@@ -1407,16 +1407,16 @@ pub fn apply_op(op: Op, by: Option<&str>, board: Option<&Board>, cfg: &Config, n
     Ok(out)
 }
 
-/// Saves a schedule under `support` (`schedules.json` and, when editing an existing schedule to
-/// `To::Command`, clearing any stale queued prompt in `schedule-runs.json` while holding
-/// `schedules.json`'s lock so cleanup failure prevents persisting the edit and no concurrent edit
-/// can race with it). Adding a brand-new `To::Command` schedule has no run state and does not
-/// touch `schedule-runs.json`.
+/// Saves a schedule under `support`. When editing an existing schedule to `To::Command`, commits
+/// `schedules.json` first (so a failed schedule write never erases an existing queued prompt) and
+/// then performs best-effort immediate cleanup of any stale queued prompt in `schedule-runs.json`
+/// tied to `saved.updated_at`; if that secondary cleanup fails, the error is logged rather than
+/// failing the already-committed save because the scheduler (`Note::ClearQueue` and
+/// `deliver_queued`) recovers automatically from the committed schedule state.
 #[allow(clippy::too_many_arguments)]
 fn save_in(support: &std::path::Path, mut schedule: Schedule, by: Option<&str>, board: Option<&Board>, cfg: &Config, now: i64, zone: &dyn Zone) -> Result<Schedule> {
     schedule.name = schedule.name.trim().to_string();
-    let runs_file = support.join("schedule-runs.json");
-    change_in(support, |file| {
+    let (saved, was_existing) = change_in(support, |file| {
         let old = file.schedules.iter().position(|s| !schedule.id.is_empty() && s.id == schedule.id);
         if file.schedules.iter().any(|s| s.id != schedule.id && s.name.eq_ignore_ascii_case(&schedule.name)) {
             bail!("There's a schedule named {} already.", schedule.name);
@@ -1453,20 +1453,6 @@ fn save_in(support: &std::path::Path, mut schedule: Schedule, by: Option<&str>, 
         if let Err(why) = checked(&schedule, cfg, (!same).then_some(now), zone) {
             bail!("{why}");
         }
-        // Clear any prompt queued for an existing schedule's old session before committing the
-        // edit to `schedules.json`: holding the schedules lock prevents a concurrent edit from
-        // racing, and an unreadable/unwritable runs file aborts the edit instead of leaving
-        // half-committed state.
-        if old.is_some() && schedule.run.to == To::Command {
-            crate::store::change(&runs_file, WHAT_RUNS, |r: &mut Runs| {
-                let Some(t) = r.of.get_mut(&schedule.id) else { return false };
-                if t.queued.as_ref().is_some_and(|q| q.at <= now) {
-                    t.queued = None;
-                    return true;
-                }
-                false
-            })?;
-        }
         if schedule.runs_on.shared() {
             file.gone.retain(|g| g.id != schedule.id);
         }
@@ -1474,8 +1460,30 @@ fn save_in(support: &std::path::Path, mut schedule: Schedule, by: Option<&str>, 
             Some(i) => file.schedules[i] = schedule.clone(),
             None => file.schedules.push(schedule.clone()),
         }
-        Ok(schedule)
-    })
+        Ok((schedule, old.is_some()))
+    })?;
+    if was_existing && saved.run.to == To::Command {
+        let runs_file = support.join("schedule-runs.json");
+        let cleaned = crate::store::change(&runs_file, WHAT_RUNS, |r: &mut Runs| {
+            if r.of.get(&saved.id).and_then(|t| t.queued.as_ref()).is_none() {
+                return false;
+            }
+            let still_cmd = load_in(support).ok().and_then(|f| f.schedules.into_iter().find(|s| s.id == saved.id)).is_some_and(|s| s.run.to == To::Command && s.updated_at == saved.updated_at);
+            if !still_cmd {
+                return false;
+            }
+            let Some(t) = r.of.get_mut(&saved.id) else { return false };
+            if t.queued.as_ref().is_some_and(|q| q.at <= saved.updated_at) {
+                t.queued = None;
+                return true;
+            }
+            false
+        });
+        if let Err(e) = cleaned {
+            eprintln!("codealong: saved schedule {} as command, but couldn't clear its old queued prompt yet (will clear on next tick): {e:#}", saved.id);
+        }
+    }
+    Ok(saved)
 }
 
 /// When a schedule's times were last said: as it was made, told to run at other times, or resumed.
@@ -2094,7 +2102,8 @@ mod tests {
         assert_eq!(load_in(&support).unwrap().schedules[0].id, added.id);
 
         // 2. Editing an existing session schedule to To::Command while schedule-runs.json is
-        //    unreadable returns Err AND does NOT commit the edit to schedules.json.
+        //    temporarily corrupt still returns Ok reflecting the committed schedules.json save
+        //    (the scheduler's Note::ClearQueue / deliver_queued recover once runs is readable).
         let sess = save_in(
             &support,
             Schedule { name: "Was session".into(), when: When::Time { rule: "daily 9:00".into() }, run: Run { to: To::Thread, prompt: "Look".into(), ..Run::default() }, ..Schedule::default() },
@@ -2106,17 +2115,31 @@ mod tests {
         )
         .unwrap();
         let edit_to_cmd = Schedule { run: Run { to: To::Command, command: "echo switched".into(), ..Run::default() }, ..sess.clone() };
-        assert!(save_in(&support, edit_to_cmd.clone(), None, None, &cfg, 120, &rule::Local).is_err());
-        let persisted = load_in(&support).unwrap().schedules.into_iter().find(|s| s.id == sess.id).unwrap();
-        assert_eq!(persisted.run.to, To::Thread, "failed cleanup must prevent persisting the edit");
+        let committed = save_in(&support, edit_to_cmd.clone(), None, None, &cfg, 120, &rule::Local).unwrap();
+        assert_eq!(committed.run.to, To::Command);
+        assert_eq!(load_in(&support).unwrap().schedules.into_iter().find(|s| s.id == sess.id).unwrap().run.to, To::Command);
 
-        // 3. Once schedule-runs.json is readable and holds a queued prompt, editing to To::Command
-        //    commits the edit and clears the stale queued prompt atomically under the schedules lock.
+        // 3. A failed schedules.json save never erases an existing queued prompt in schedule-runs.json.
         std::fs::remove_file(support.join("schedule-runs.json")).unwrap();
+        let back_to_sess = save_in(&support, sess.clone(), None, None, &cfg, 125, &rule::Local).unwrap();
+        assert_eq!(back_to_sess.run.to, To::Thread);
         change_runs_in(&support, |r| {
-            r.of.insert(sess.id.clone(), Track { queued: Some(Queued { at: 115, why: vec!["old".into()], ..Queued::default() }), ..Track::default() });
+            r.of.insert(sess.id.clone(), Track { queued: Some(Queued { at: 126, why: vec!["still waiting".into()], ..Queued::default() }), ..Track::default() });
         })
         .unwrap();
+        // Make the schedules.json save fail (empty command fails validation; and corrupt schedules.json fails write).
+        let bad_edit = Schedule { run: Run { to: To::Command, command: "   ".into(), ..Run::default() }, ..sess.clone() };
+        assert!(save_in(&support, bad_edit, None, None, &cfg, 128, &rule::Local).is_err());
+        assert_eq!(load_runs_in(&support).unwrap().of[&sess.id].queued.as_ref().map(|q| q.at), Some(126));
+        // Even an I/O failure on schedules.json (corrupt file) leaves the queued prompt intact.
+        let orig_sched = std::fs::read_to_string(support.join("schedules.json")).unwrap();
+        std::fs::write(support.join("schedules.json"), "{corrupt").unwrap();
+        assert!(save_in(&support, edit_to_cmd.clone(), None, None, &cfg, 129, &rule::Local).is_err());
+        assert_eq!(load_runs_in(&support).unwrap().of[&sess.id].queued.as_ref().map(|q| q.at), Some(126));
+        std::fs::write(support.join("schedules.json"), orig_sched).unwrap();
+
+        // 4. When both files are healthy, editing to To::Command commits and immediately clears
+        //    the stale queued prompt.
         let switched = save_in(&support, edit_to_cmd, None, None, &cfg, 130, &rule::Local).unwrap();
         assert_eq!(switched.run.to, To::Command);
         assert_eq!(load_in(&support).unwrap().schedules.into_iter().find(|s| s.id == sess.id).unwrap().run.to, To::Command);
