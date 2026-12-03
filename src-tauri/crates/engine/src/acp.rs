@@ -23,7 +23,6 @@
 //! (reconnect.rs, autoreview.rs for a review).
 
 use std::collections::HashMap;
-use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
@@ -43,12 +42,12 @@ mod start_mode;
 mod steer;
 pub use forms::answer_saying;
 pub use handover::{any_running, hand_over, take_over, Handed};
-use handover::{drop_retired, retire_all_stale, retire_if_stale, retire_stale_locked};
+use handover::{retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
 #[cfg(test)]
 pub(crate) use install::TEST_INSTALLED;
 pub use install::{adapter_command, install_adapters, refresh_adapters};
-use install::{install_dir, install_retry_due, installed_package_stamp, package_stamp, packages_current, runs_a_package, INSTALLING};
+use install::{install_adapters_if_due, install_dir, installed_package_stamp, package_stamp, packages_current, runs_a_package, try_background_upgrade, INSTALLING};
 use modelless::{no_model, ready_model, NoModel};
 #[cfg(test)]
 use modelless::lists_no_model;
@@ -192,9 +191,12 @@ struct Hosted {
     cancelling: usize,
     running: bool,
     /// Whether an out-of-turn / autonomous harness turn is active (observed from non-replay
-    /// updates, an approved out-of-turn permission, or harness status in `overlay`), keeping a
-    /// stale adapter from retiring until the autonomous turn actually finishes.
+    /// updates, an answered out-of-turn permission/form, a steered new turn, or harness status in
+    /// `overlay_at`), keeping a stale adapter from retiring until the autonomous turn ends.
     autonomous_busy: bool,
+    /// Timestamp (`now_ms()`) of the latest ACP activity that marked `autonomous_busy`, so an
+    /// older board snapshot scanned before that event cannot clear it prematurely.
+    autonomous_at: i64,
     /// The running turn's claim on the prompt it's sending: none between turns.
     turn: Option<Claim>,
     /// The JSON-RPC id of the in-flight `session/prompt` request once written (`run_turn`), for
@@ -328,36 +330,8 @@ struct Agent {
     /// Its `agentCapabilities`.
     caps: Mutex<Value>,
     /// Active multi-RPC / unregistered-session leases (`AgentLease`) held by callers such as
-    /// `start`, `fork`, `options`, and `steer`, keeping a stale adapter attached and preventing
-    /// premature hand-over until registration or the control op finishes.
+    /// `start`, `fork`, `options`, and `steer` (`acp/handover.rs`).
     leases: AtomicUsize,
-}
-
-/// RAII lease on an `Agent` incremented atomically under `state()` when selected, so a concurrent
-/// turn completion on another session cannot retire or detach the adapter before this operation
-/// finishes registering its session or completes its control RPCs.
-struct AgentLease(Arc<Agent>);
-
-impl Deref for AgentLease {
-    type Target = Agent;
-
-    fn deref(&self) -> &Agent {
-        &self.0
-    }
-}
-
-impl AgentLease {
-    fn into_arc(self) -> Arc<Agent> {
-        let ag = self.0.clone();
-        drop(self);
-        ag
-    }
-}
-
-impl Drop for AgentLease {
-    fn drop(&mut self) {
-        self.0.leases.fetch_sub(1, Ordering::SeqCst);
-    }
 }
 
 #[derive(Default)]
@@ -460,27 +434,6 @@ impl Agent {
             other => caps.pointer(&format!("/sessionCapabilities/{other}")).is_some(),
         }
     }
-
-    fn lease(self: &Arc<Self>) -> AgentLease {
-        self.leases.fetch_add(1, Ordering::SeqCst);
-        AgentLease(self.clone())
-    }
-
-    /// Whether this adapter was told different `clientCapabilities` than this build sends.
-    fn caps_stale(&self) -> bool {
-        self.told.as_ref() != Some(&client_capabilities())
-    }
-
-    /// Whether this adapter was launched on an older managed npm package stamp.
-    fn packages_stale(&self) -> bool {
-        self.packages.as_deref().is_some_and(|was| was != package_stamp())
-    }
-
-    /// Whether retiring this adapter now will actually upgrade it: capability changes can always
-    /// restart, while package upgrades wait until the replacement packages are installed on disk.
-    fn can_retire(&self, pkgs_ready: bool) -> bool {
-        self.caps_stale() || (self.packages_stale() && pkgs_ready)
-    }
 }
 
 /// Extracts `agentCapabilities` from an `initialize` answer and records synthetic flags carried
@@ -523,20 +476,20 @@ fn client_capabilities() -> Value {
 /// The account's adapter process, started when there isn't one running, returned under a lease so
 /// a stale adapter cannot be detached while the caller registers a session or runs control RPCs.
 fn agent(a: &AccountCfg) -> Result<AgentLease> {
-    if let Some(ag) = running(&a.name) {
+    if let Some(ag) = running(&a.name)? {
         return Ok(ag);
     }
     a.ensure_on()?;
     // An install under way (`refresh_adapters` at launch) finishes before one of the packages
     // is looked for, since npm may not have written it yet, and none starts until it has answered.
-    // If a request beats `refresh_adapters` on an upgrade relaunch, run the install here (rate-
-    // limited after a failure so an outage doesn't stall every turn for 5 minutes) so we never
-    // start the previous version tagged with the new build's stamp.
+    // If a request beats `refresh_adapters` on an upgrade relaunch, attempt the install once under
+    // the write lock (rate-limited after a failure so an outage doesn't stall every turn) so we
+    // never start the previous version tagged with the new build's stamp.
     let managed = runs_a_package(a);
     let mut installing = managed.then(|| INSTALLING.read().unwrap_or_else(|e| e.into_inner()));
-    if managed && !crate::os::in_tests() && !packages_current(&install_dir()) && install_retry_due() {
+    if managed && !crate::os::in_tests() && !packages_current(&install_dir()) {
         drop(installing);
-        if let Err(e) = install_adapters() {
+        if let Some(Err(e)) = install_adapters_if_due() {
             eprintln!("Couldn't install the ACP adapters: {e:#}");
         }
         installing = Some(INSTALLING.read().unwrap_or_else(|e| e.into_inner()));
@@ -560,28 +513,33 @@ fn agent(a: &AccountCfg) -> Result<AgentLease> {
 }
 
 /// The account's process, if it has one that's still running, leased atomically under `state()`.
-/// One whose output has ended is let go here, if its end hasn't been heard yet (`stopped`), so
-/// the next use starts another. A stale adapter that is already idle is retired here too so the
-/// next use starts the new build's.
-fn running(account: &str) -> Option<AgentLease> {
-    let (changed, retired) = {
+/// Rejects new leases once server hand-over begins (`HANDING_OVER`) under the same state lock
+/// `hand_over_matching` reads. One whose output has ended is let go here, and a stale adapter
+/// that is already idle is retired off-lock first so the next use starts the new build's.
+fn running(account: &str) -> Result<Option<AgentLease>> {
+    retire_if_stale(account);
+    let (lease, stale_fallback, changed) = {
         let mut st = state();
-        if let Some(retired) = retire_stale_locked(&mut st, account) {
-            (Vec::new(), Some(retired))
-        } else {
-            match st.agents.get(account) {
-                Some(ag) if !ag.client.is_closed() => return Some(ag.lease()),
-                Some(_) => (let_go(&mut st, account), None),
-                None => return None,
-            }
+        if HANDING_OVER.load(Ordering::SeqCst) {
+            bail!("Codealong is updating its server.");
+        }
+        match st.agents.get(account) {
+            Some(ag) if !ag.client.is_closed() => (Some(ag.lease()), ag.packages_stale(), Vec::new()),
+            Some(_) => (None, false, let_go(&mut st, account)),
+            None => (None, false, Vec::new()),
         }
     };
-    if drop_retired(account, retired) {
-        return None;
+    if let Some(lease) = lease {
+        if stale_fallback {
+            try_background_upgrade();
+        }
+        return Ok(Some(lease));
     }
-    for key in changed { note_queue(&key); }
-    notify(Change::Board);
-    None
+    if !changed.is_empty() {
+        for key in changed { note_queue(&key); }
+        notify(Change::Board);
+    }
+    Ok(None)
 }
 
 /// Whether the account has a process that's running.
@@ -597,6 +555,9 @@ fn alive(st: &State, account: &str) -> bool {
 fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
     let (kept, ended, changed) = {
         let mut st = state();
+        if HANDING_OVER.load(Ordering::SeqCst) {
+            bail!("Codealong is updating its server.");
+        }
         let (ended, changed) = match st.agents.get(account) {
             Some(existing) if !existing.client.is_closed() => return Ok(existing.lease()),
             Some(_) => (true, let_go(&mut st, account)),
@@ -691,6 +652,12 @@ fn stopped(account: &str, link: &rpc::Link) {
     notify(Change::Board);
 }
 
+/// Marks `h` as actively running an autonomous / out-of-turn harness turn at `now_ms()`.
+fn mark_autonomous(h: &mut Hosted) {
+    h.autonomous_busy = true;
+    h.autonomous_at = now_ms();
+}
+
 /// Forgets the account's process, which has ended, and stops what its sessions were doing in it.
 /// Returns the keys whose queued/returned prompts changed so callers can persist them off-lock.
 fn let_go(st: &mut State, account: &str) -> Vec<String> {
@@ -701,6 +668,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<String> {
         h.held = false;
         h.close_after_turn = false;
         h.autonomous_busy = false;
+        h.autonomous_at = 0;
         let waiting = !h.permissions.is_empty();
         let mut stopped_before_send = false;
         if h.running {
@@ -775,7 +743,7 @@ fn on_update(account: &str, link: &rpc::Link, params: &Value) {
             return;
         }
         if !h.running && matches!(kind, "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update") {
-            h.autonomous_busy = true;
+            mark_autonomous(h);
         }
         match kind {
             "agent_message_chunk" => {
@@ -841,7 +809,7 @@ fn on_permission(account: &str, link: &rpc::Link, rpc: Value, params: &Value) {
                 if crate::harness::adapter(harness).acp_auto_allows(&home, mode.as_deref(), call) {
                     set(&key, |h| {
                         if !h.running {
-                            h.autonomous_busy = true;
+                            mark_autonomous(h);
                         }
                     });
                     let _ = link.respond(&rpc, json!({ "outcome": { "outcome": "selected", "optionId": opt.id } }));
@@ -1860,7 +1828,7 @@ pub fn answer_form(key: &str, id: &str, answers: &Value) -> Result<String> {
 /// one that couldn't be is answered again.
 fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value>) -> Result<bool> {
     check_not_handing_over()?;
-    let (ag, rpc, value, form, continues, began) = {
+    let (ag, rpc, value, form, began) = {
         let mut guard = state();
         let st = &mut *guard;
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
@@ -1869,18 +1837,10 @@ fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value
             bail!("It's still answering that.");
         }
         let value = reply(p)?;
-        let continues = match p.form {
-            Some(_) => value.get("action").and_then(Value::as_str) == Some("accept"),
-            None => value
-                .pointer("/outcome/optionId")
-                .and_then(Value::as_str)
-                .and_then(|oid| p.options.iter().find(|o| o.id == oid))
-                .is_some_and(|o| o.kind.starts_with("allow")),
-        };
         let ag = st.agents.get(&h.account).map(Agent::lease).ok_or_else(|| anyhow!("That session's agent stopped."))?;
         p.answering = true;
         let (rpc, form) = (p.rpc.clone(), p.form.is_some());
-        (ag, rpc, value, form, continues, h.running.then_some(h.since))
+        (ag, rpc, value, form, h.running.then_some(h.since))
     };
     if let Some(b) = began {
         sync_turn(key, b);
@@ -1889,14 +1849,15 @@ fn reply_to(key: &str, id: &str, reply: impl FnOnce(&Permission) -> Result<Value
     let written = ag.client.respond(&rpc, value);
     {
         let mut st = state();
-        // What else it asked stays, the next of them shown. When an out-of-turn permission/form
-        // on an autonomous turn is allowed/accepted, mark `autonomous_busy` before removing it so
-        // a stale adapter isn't retired right as the approved tool starts running.
+        // What else it asked stays, the next of them shown. Any answer to an out-of-turn
+        // permission or form (Allow, Deny, Accept, Decline) resumes the agent in an autonomous
+        // turn, so mark `autonomous_busy` before removing the request so a stale adapter isn't
+        // retired before the agent processes the reply and the harness reports it idle.
         if let Some(h) = st.sessions.get_mut(key) {
             match &written {
                 Ok(()) => {
-                    if !h.running && continues {
-                        h.autonomous_busy = true;
+                    if !h.running {
+                        mark_autonomous(h);
                     }
                     h.permissions.retain(|p| p.rpc != rpc);
                 }
@@ -1922,8 +1883,15 @@ pub fn stream(key: &str) -> Option<Stream> {
 }
 
 /// Lays what the process knows over a session read from its records.
+#[cfg(test)]
 pub fn overlay(s: &mut Session, seen_at: i64) {
-    let harness_busy = matches!(s.status, crate::model::Status::Working | crate::model::Status::Needs);
+    overlay_at(s, seen_at, now_ms());
+}
+
+/// Like `overlay`, using the timestamp `scan_started` when the caller began reading harness
+/// records so an older Idle snapshot never clears newer ACP autonomous-turn activity.
+pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
+    let harness_busy = s.status == crate::model::Status::Working || (s.turn_open && !s.left_running());
     let retire_account = {
         let mut st = state();
         let Some(account) = st.sessions.get(&s.key).map(|h| h.account.clone()) else { return };
@@ -1933,7 +1901,7 @@ pub fn overlay(s: &mut Session, seen_at: i64) {
         if is_alive && !h.running && h.permissions.is_empty() {
             if harness_busy {
                 h.autonomous_busy = true;
-            } else if h.autonomous_busy {
+            } else if h.autonomous_busy && scan_started >= h.autonomous_at {
                 h.autonomous_busy = false;
                 became_idle = true;
             }
@@ -4354,13 +4322,13 @@ done"#
         gone.initialize().unwrap();
         wait_until("it to leave", 10, || gone.client.is_closed());
         assert_eq!(keep_agent(account, gone.clone()).err().map(|e| e.to_string()).as_deref(), Some("test-adapter-stops-starting's agent stopped as it started."));
-        assert!(running(account).is_none());
+        assert!(running(account).unwrap().is_none());
 
         // One that was kept and has stopped since, with a session's turn running in it.
         let key = key_of(Harness::Codex, account, "s1");
         state().sessions.insert(key.clone(), Hosted { account: account.into(), id: "s1".into(), cwd: "/w".into(), loaded: true, running: true, queue: vec![queue::make("And then?".into())], ..Default::default() });
         state().agents.insert(account.into(), gone.clone());
-        assert!(running(account).is_none());
+        assert!(running(account).unwrap().is_none());
         assert!(!state().agents.contains_key(account));
         let h = state().sessions[&key].clone();
         assert_eq!((h.loaded, h.running, h.queue.len(), h.error.as_deref()), (false, false, 0, Some("Its agent stopped.")));
@@ -4372,7 +4340,7 @@ done"#
         let next = connect(account, cmd, std::fs::File::create(dir.join("log2")).unwrap()).unwrap();
         assert!(Arc::ptr_eq(&keep_agent(account, next.clone()).unwrap().0, &next));
         stopped(account, &gone.client);
-        assert!(running(account).is_some_and(|a| Arc::ptr_eq(&a.0, &next)));
+        assert!(running(account).unwrap().is_some_and(|a| Arc::ptr_eq(&a.0, &next)));
         state().sessions.remove(&key);
         state().agents.remove(account);
         let _ = std::fs::remove_dir_all(&dir);
