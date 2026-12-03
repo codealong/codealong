@@ -712,7 +712,7 @@ pub fn command_may_ask(name: &str, params: &Value) -> Result<(), String> {
         return Err("Use `codealong start --device`, which has the device pick where it starts and on what, as `codealong start` there would.".into());
     }
     if name == api::ARCHIVED_SESSIONS {
-        return Err("Use `codealong sessions --archived` to query archived sessions across devices.".into());
+        return Err("Use `codealong sessions --archived --devices` to query archived sessions across devices.".into());
     }
     let Some(req) = find(name) else { return Ok(()) };
     let from = From::Command(None);
@@ -740,10 +740,18 @@ pub(crate) const READS_TEXT: [&str; 9] = [api::SESSION_PAGE, api::SESSION_NEWER,
 /// session ran it, or by another of your Macs, where an agent may have asked and this Mac's
 /// boundaries mean nothing. The windows here and your phone are the person's own. (Moving a
 /// conversation to another account is the windows' alone, `move_in_windows`.)
+/// Whether `from` is an untrusted/restricted reader that requires boundary-group checks:
+/// another linked Mac (`Device`) or an identified agent command (`Command(Some(_))`).
+/// The user's own UI (`Here`), trusted phone (`Phone`), and unidentified user CLI (`Command(None)`)
+/// are trusted readers.
+pub(super) fn is_restricted(from: &From) -> bool {
+    !matches!(from, From::Here | From::Phone | From::Command(None))
+}
+
 /// Derives the boundary-group reader for `from` against a consistent `(board, archived)` snapshot.
-/// Returns `None` for the user's own UI/phone or an unidentified CLI command (`Here`, `Phone`,
-/// `Command(None)`), `Some(outsider)` for another Mac (`Device`), and `Some(Reader)` for an
-/// identified agent session (`Command(Some(caller))`).
+/// Returns `None` only for explicitly trusted readers (`Here`, `Phone`, `Command(None)`),
+/// `Some(outsider)` for another Mac (`Device`) or an identified command whose account cannot be
+/// resolved (fail-closed), and `Some(Reader)` for a resolved agent session.
 pub(super) fn boundary_reader_for(
     cfg: &crate::config::Config,
     board: &crate::model::Board,
@@ -751,28 +759,31 @@ pub(super) fn boundary_reader_for(
     from: &From,
 ) -> Option<crate::boundary::Reader> {
     match from {
+        From::Here | From::Phone | From::Command(None) => None,
         From::Device => Some(crate::boundary::Reader { account: String::new(), qualifies: false }),
         From::Command(Some(caller)) => {
-            let account = board
+            let Some(account) = board
                 .session(caller)
                 .or_else(|| archived.get(caller))
                 .map(|(_, s)| s.account.clone())
-                .or_else(|| crate::boundary::account_of_key(caller).map(String::from))?;
+                .or_else(|| crate::boundary::account_of_key(caller).map(String::from))
+            else {
+                return Some(crate::boundary::Reader { account: String::new(), qualifies: false });
+            };
             let qualifies = cfg.accounts.iter().find(|x| x.name == account).is_some_and(|x| crate::signin::current(x, now_ms(), crate::signin::Ask::IfStale).qualifies());
             Some(crate::boundary::Reader { account, qualifies })
         }
-        _ => None,
     }
 }
 
 fn boundary_may(engine: &Handle, from: &From, name: &str, key: &str) -> Result<(), String> {
-    if !matches!(from, From::Command(Some(_)) | From::Device) {
+    if !is_restricted(from) {
         return Ok(());
     }
     if !READS_TEXT.contains(&name) {
         return Ok(());
     }
-    let Ok(cfg) = crate::config::current() else { return Ok(()) };
+    let cfg = cfg()?;
     // Look up both target and caller against one consistent `(board, archived)` snapshot so an
     // archived session keeps its account-group restriction for transcript and side-conversation reads.
     let (board, archived) = engine.snapshot();
@@ -829,6 +840,7 @@ pub fn answer(engine: &Handle, name: &str, params: Value, watching: bool) -> Res
     let req = find(name).filter(|r| r.only_here.is_none()).ok_or_else(|| format!("Codealong on this device {UNKNOWN} {name} yet; update it here."))?;
     let key = params.get("key").and_then(Value::as_str).unwrap_or_default().to_string();
     let from = if watching { From::Phone } else { From::Device };
+    boundary_may(engine, &from, name, &key)?;
     (req.here)(engine, &Call { key: &key, params: &params, from: &from })
 }
 
@@ -1708,6 +1720,87 @@ mod tests {
         let out_arch = local(&engine, &From::Here, api::SESSION_DONE, "opencode:opencode:arch-2", api::params::Done::default()).unwrap();
         let done_arch: api::Done = typed(out_arch).unwrap();
         assert!(!done_arch.done && done_arch.message.contains("still working"), "extracted archived target must resolve: {done_arch:?}");
+
+        std::fs::write(crate::util::home().join("ran"), "").unwrap();
+    }
+
+    #[test]
+    fn peer_answer_enforces_boundary_on_archived_transcript_and_search_and_hints_devices() {
+        // 1. Rejection hint for `api::ARCHIVED_SESSIONS` directs users to `--devices`.
+        let err = command_may_ask(api::ARCHIVED_SESSIONS, &serde_json::json!({})).unwrap_err();
+        assert!(err.contains("--archived --devices"), "{err}");
+
+        // 2. Unresolved identified command caller gets a fail-closed unqualified reader, never None.
+        let cfg_empty = config::Config::default();
+        let reader = boundary_reader_for(&cfg_empty, &crate::model::Board::default(), &crate::archived::ArchivedIndex::default(), &From::Command(Some("unparseable".into())));
+        assert!(reader.is_some_and(|r| !r.qualifies && r.account.is_empty()));
+
+        // 3. Through production `actions::answer` with a boundary group in an isolated home:
+        //    linked Mac (`watching = false`) is refused `SESSION_PAGE` on a protected archived
+        //    session while trusted phone (`watching = true`) is allowed past boundary_may.
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-actions-peer-boundary-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["actions::tests::peer_answer_enforces_boundary_on_archived_transcript_and_search_and_hints_devices", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            std::fs::remove_dir_all(&home).unwrap();
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own));
+
+        let mut cfg = config::Config::default();
+        cfg.accounts.push(config::AccountCfg {
+            name: "work".into(),
+            harness: "claude".into(),
+            home: crate::util::home().join("work").to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        });
+        cfg.routing.groups.push(config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        config::write(&cfg).unwrap();
+
+        let s = crate::model::Session {
+            harness: crate::model::Harness::Claude,
+            account: "work".into(),
+            title: "Secret work".into(),
+            archived: true,
+            ..crate::fixtures::session("claude:work:secret-1")
+        };
+        let engine = Handle::for_tests_extracted(crate::model::Board { lanes: vec![crate::fixtures::lane("/work", vec![s])], ..Default::default() });
+
+        let mac_err = answer(&engine, api::SESSION_PAGE, serde_json::json!({ "key": "claude:work:secret-1" }), false).unwrap_err();
+        assert!(mac_err.contains("boundary group Work"), "{mac_err}");
+
+        // Trusted phone (`watching = true`) is NOT refused by boundary_may.
+        let phone_res = answer(&engine, api::SESSION_PAGE, serde_json::json!({ "key": "claude:work:secret-1" }), true);
+        if let Err(e) = phone_res {
+            assert!(!e.contains("boundary group"), "trusted phone must not hit boundary refusal: {e}");
+        }
+
+        // `api::SEARCH` through `actions::answer` for a linked Mac runs the boundary filter cleanly.
+        let search_res = answer(&engine, api::SEARCH, serde_json::json!({ "words": ["secret"] }), false).unwrap();
+        let found: crate::search::Found = typed(search_res).unwrap();
+        assert!(found.hits.iter().all(|h| h.key != "claude:work:secret-1"));
 
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }

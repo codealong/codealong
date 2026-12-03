@@ -356,7 +356,14 @@ impl ArchivedIndex {
 
     fn materialize_for(&self, e: &Entry, cfg: Option<&crate::config::Config>, reader: Option<&crate::boundary::Reader>) -> Option<ArchivedEntry> {
         let session = visible_session(&e.session, cfg, reader).into_owned();
-        Some(ArchivedEntry { lane: self.lanes.get(&e.lane_id)?.clone(), session })
+        let mut lane = self.lanes.get(&e.lane_id)?.clone();
+        // `lane.detail` can carry an excerpt from a live boundary-protected session in the same
+        // lane even when this archived session belongs to another account; clear it for any
+        // restricted reader so paged and explicit-key responses sanitize identically.
+        if reader.is_some() {
+            lane.detail = None;
+        }
+        Some(ArchivedEntry { lane, session })
     }
 
     /// Queries archived sessions with optional project, text/transcript search, Quick ranking,
@@ -466,39 +473,68 @@ impl ArchivedIndex {
         let after = q.cursor.as_deref().and_then(parse_cursor);
         let sort_by_prompt = q.sort_by == Some(ArchivedSort::LastPromptAt);
 
-        if sort_by_prompt {
-            let mut matched: Vec<(usize, ArchivedEntry)> = Vec::new();
-            for (idx, e) in self.entries.iter().enumerate() {
-                if sendable_only && e.session.unattended() {
-                    continue;
-                }
-                if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
-                    continue;
-                }
-                let Some(lane) = self.lanes.get(&e.lane_id) else { continue };
-                if !matches_project(lane, project) {
-                    continue;
-                }
-                if !agents.is_empty() && !agents.contains(e.session.account.as_str()) {
-                    continue;
-                }
-                if !labels.is_empty() && !e.session.labels.iter().any(|l| labels.iter().any(|want| want == &l.name.to_lowercase())) {
-                    continue;
-                }
+        let matches_entry = |e: &Entry| -> bool {
+            if sendable_only && e.session.unattended() {
+                return false;
+            }
+            if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
+                return false;
+            }
+            let Some(lane) = self.lanes.get(&e.lane_id) else { return false };
+            if !matches_project(lane, project) {
+                return false;
+            }
+            if !agents.is_empty() && !agents.contains(e.session.account.as_str()) {
+                return false;
+            }
+            if !labels.is_empty() && !e.session.labels.iter().any(|l| labels.iter().any(|want| want == &l.name.to_lowercase())) {
+                return false;
+            }
+            if !tokens.is_empty() {
                 let veiled = is_veiled(&e.session, cfg, reader);
                 let visible = visible_session(&e.session, cfg, reader);
-                if !tokens.is_empty() && (veiled || !said.contains(e.session.key.as_str())) && !matches_tokens(lane, &visible, &tokens, true, lane_projects) {
-                    continue;
+                if (veiled || !said.contains(e.session.key.as_str())) && !matches_tokens(lane, &visible, &tokens, true, lane_projects) {
+                    return false;
                 }
-                matched.push((idx, ArchivedEntry { lane: lane.clone(), session: visible.into_owned() }));
             }
+            true
+        };
+
+        if sort_by_prompt {
+            let mut matched: Vec<usize> = self.entries.iter().enumerate().filter_map(|(i, e)| matches_entry(e).then_some(i)).collect();
             let total = matched.len();
             if limit == 0 {
                 return ArchivedPage { items: Vec::new(), total, next_cursor: None };
             }
-            matched.sort_by(|(_, a), (_, b)| b.session.last_prompt_at.cmp(&a.session.last_prompt_at).then_with(|| a.session.key.cmp(&b.session.key)));
-            let items = matched.into_iter().take(limit).map(|(_, entry)| entry).collect();
-            return ArchivedPage { items, total, next_cursor: None };
+            matched.sort_by(|&ai, &bi| {
+                let (a, b) = (&self.entries[ai].session, &self.entries[bi].session);
+                b.last_prompt_at.cmp(&a.last_prompt_at).then_with(|| a.key.cmp(&b.key))
+            });
+            let mut items = Vec::with_capacity(limit.min(matched.len()));
+            let mut has_more = false;
+            for idx in matched {
+                let e = &self.entries[idx];
+                if let Some((at, ref key)) = after {
+                    let cmp = at.cmp(&e.session.last_prompt_at).then_with(|| e.session.key.as_str().cmp(key.as_str()));
+                    if cmp != std::cmp::Ordering::Greater {
+                        continue;
+                    }
+                }
+                if items.len() < limit {
+                    if let Some(entry) = self.materialize_for(e, cfg, reader) {
+                        items.push(entry);
+                    }
+                } else {
+                    has_more = true;
+                    break;
+                }
+            }
+            let next_cursor = if has_more {
+                items.last().map(|last| format_cursor(last.session.last_prompt_at, &last.session.key))
+            } else {
+                None
+            };
+            return ArchivedPage { items, total, next_cursor };
         }
 
         let mut total = 0usize;
@@ -506,25 +542,7 @@ impl ArchivedIndex {
         let mut has_more = false;
 
         for e in &self.entries {
-            if sendable_only && e.session.unattended() {
-                continue;
-            }
-            if !lane_ids.is_empty() && !lane_ids.contains(e.lane_id.as_str()) {
-                continue;
-            }
-            let Some(lane) = self.lanes.get(&e.lane_id) else { continue };
-            if !matches_project(lane, project) {
-                continue;
-            }
-            if !agents.is_empty() && !agents.contains(e.session.account.as_str()) {
-                continue;
-            }
-            if !labels.is_empty() && !e.session.labels.iter().any(|l| labels.iter().any(|want| want == &l.name.to_lowercase())) {
-                continue;
-            }
-            let veiled = is_veiled(&e.session, cfg, reader);
-            let visible = visible_session(&e.session, cfg, reader);
-            if !tokens.is_empty() && (veiled || !said.contains(e.session.key.as_str())) && !matches_tokens(lane, &visible, &tokens, true, lane_projects) {
+            if !matches_entry(e) {
                 continue;
             }
             total += 1;
@@ -537,7 +555,9 @@ impl ArchivedIndex {
                 }
             }
             if items.len() < limit {
-                items.push(ArchivedEntry { lane: lane.clone(), session: visible.into_owned() });
+                if let Some(entry) = self.materialize_for(e, cfg, reader) {
+                    items.push(entry);
+                }
             } else {
                 has_more = true;
             }
@@ -833,21 +853,7 @@ pub fn merge_query_pages(q: &ArchivedQuery, sources: Vec<ArchivedPage>) -> Archi
     }
 
     let sort_by_prompt = q.sort_by == Some(ArchivedSort::LastPromptAt);
-    if sort_by_prompt {
-        let mut seen = HashSet::new();
-        let mut all: Vec<ArchivedEntry> = Vec::new();
-        for page in sources {
-            for entry in page.items {
-                if seen.insert(entry.session.key.clone()) {
-                    all.push(entry);
-                }
-            }
-        }
-        all.sort_by(|a, b| b.session.last_prompt_at.cmp(&a.session.last_prompt_at).then_with(|| a.session.key.cmp(&b.session.key)));
-        all.truncate(limit);
-        return ArchivedPage { items: all, total, next_cursor: None };
-    }
-
+    let key_at = |s: &Session| if sort_by_prompt { s.last_prompt_at } else { s.last_activity };
     let any_source_more = sources.iter().any(|p| p.next_cursor.is_some());
     let after = q.cursor.as_deref().and_then(parse_cursor);
     let mut seen = HashSet::new();
@@ -855,7 +861,7 @@ pub fn merge_query_pages(q: &ArchivedQuery, sources: Vec<ArchivedPage>) -> Archi
     for page in sources {
         for entry in page.items {
             if let Some((at, ref key)) = after {
-                let cmp = at.cmp(&entry.session.last_activity).then_with(|| entry.session.key.as_str().cmp(key.as_str()));
+                let cmp = at.cmp(&key_at(&entry.session)).then_with(|| entry.session.key.as_str().cmp(key.as_str()));
                 if cmp != std::cmp::Ordering::Greater {
                     continue;
                 }
@@ -865,11 +871,11 @@ pub fn merge_query_pages(q: &ArchivedQuery, sources: Vec<ArchivedPage>) -> Archi
             }
         }
     }
-    all.sort_by(|a, b| b.session.last_activity.cmp(&a.session.last_activity).then_with(|| a.session.key.cmp(&b.session.key)));
+    all.sort_by(|a, b| key_at(&b.session).cmp(&key_at(&a.session)).then_with(|| a.session.key.cmp(&b.session.key)));
     let has_more = all.len() > limit || (all.len() == limit && any_source_more);
     all.truncate(limit);
     let next_cursor = if has_more {
-        all.last().map(|last| format_cursor(last.session.last_activity, &last.session.key))
+        all.last().map(|last| format_cursor(key_at(&last.session), &last.session.key))
     } else {
         None
     };
@@ -1449,11 +1455,70 @@ mod tests {
         let by_prompt = idx.query(&ArchivedQuery { sort_by: Some(ArchivedSort::LastPromptAt), limit: Some(1), ..Default::default() });
         assert_eq!(by_prompt.total, 2);
         assert_eq!(by_prompt.items[0].session.key, "claude:a:abc12345");
+        assert!(by_prompt.next_cursor.is_some());
+
+        // Count-only LastPromptAt returns total with zero materialized items.
+        let count_only = idx.query(&ArchivedQuery { sort_by: Some(ArchivedSort::LastPromptAt), limit: Some(0), ..Default::default() });
+        assert_eq!(count_only.total, 2);
+        assert!(count_only.items.is_empty());
+
+        // Two-page LastPromptAt cursor pagination with tied timestamps.
+        let t1 = Session { last_prompt_at: 5_000, ..archived_session("claude:a:tie1", "Tie 1", "claude", 1_000) };
+        let t2 = Session { last_prompt_at: 5_000, ..archived_session("claude:a:tie2", "Tie 2", "claude", 2_000) };
+        let t3 = Session { last_prompt_at: 3_000, ..archived_session("claude:a:tie3", "Tie 3", "claude", 9_000) };
+        let mut tb = Board { lanes: vec![lane("/p/t", vec![t1, t2, t3])], ..Board::default() };
+        let tidx = ArchivedIndex::extract(&mut tb);
+        let p1 = tidx.query(&ArchivedQuery { sort_by: Some(ArchivedSort::LastPromptAt), limit: Some(1), ..Default::default() });
+        assert_eq!(p1.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["claude:a:tie1"]);
+        let p2 = tidx.query(&ArchivedQuery { sort_by: Some(ArchivedSort::LastPromptAt), cursor: p1.next_cursor.clone(), limit: Some(2), ..Default::default() });
+        assert_eq!(p2.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["claude:a:tie2", "claude:a:tie3"]);
+        assert!(p2.next_cursor.is_none());
 
         let exact = idx.query(&ArchivedQuery { match_key: Some("abc12345".into()), ..Default::default() });
         assert_eq!(exact.items.iter().map(|e| e.session.key.as_str()).collect::<Vec<_>>(), vec!["claude:a:abc12345"]);
 
         let prefix = idx.query(&ArchivedQuery { match_key: Some("abc".into()), ..Default::default() });
         assert_eq!(prefix.items.len(), 2);
+    }
+
+    #[test]
+    fn restricted_reader_sanitizes_lane_detail_and_running_command_across_paged_and_explicit_queries() {
+        let mut cfg = crate::config::Config::default();
+        cfg.routing.groups.push(crate::config::RoutingGroupCfg {
+            name: "Work".into(),
+            members: vec![crate::config::GroupMemberCfg { account: "work".into(), model: String::new(), effort: String::new() }],
+            boundary: true,
+            ..Default::default()
+        });
+        let outsider = crate::boundary::Reader { account: String::new(), qualifies: false };
+
+        let mut protected_arch = archived_session("claude:work:secret", "Secret task", "work", 5_000);
+        protected_arch.running = Some(crate::model::RunningIn { terminal: "Ghostty".into(), command: "secret-cmd --token xyz".into(), yours: false });
+        let public_arch = archived_session("claude:personal:pub", "Public task", "personal", 4_000);
+        let mut l = lane("/p/shared", vec![protected_arch, public_arch]);
+        l.detail = Some("secret excerpt from live work session".into());
+        let mut b = Board { lanes: vec![l], ..Board::default() };
+        let idx = ArchivedIndex::extract(&mut b);
+
+        // Both paged and explicit-key queries strip `lane.detail` and `running.command` for restricted readers.
+        let paged = idx.query_for_reader(&ArchivedQuery::default(), Some(&cfg), Some(&outsider));
+        assert_eq!(paged.items.len(), 2);
+        for item in &paged.items {
+            assert_eq!(item.lane.detail, None, "lane.detail must be stripped for restricted reader");
+        }
+        let sec = paged.items.iter().find(|e| e.session.key == "claude:work:secret").unwrap();
+        assert_eq!(sec.session.running.as_ref().map(|r| r.command.as_str()), Some(""));
+
+        let by_key = idx.query_for_reader(
+            &ArchivedQuery { keys: Some(vec!["claude:work:secret".into(), "claude:personal:pub".into()]), ..Default::default() },
+            Some(&cfg),
+            Some(&outsider),
+        );
+        assert_eq!(by_key.items.len(), 2);
+        for item in &by_key.items {
+            assert_eq!(item.lane.detail, None);
+        }
+        let sec_k = by_key.items.iter().find(|e| e.session.key == "claude:work:secret").unwrap();
+        assert_eq!(sec_k.session.running.as_ref().map(|r| r.command.as_str()), Some(""));
     }
 }
