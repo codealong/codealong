@@ -45,7 +45,7 @@ export function SessionPickPanel({ items, actions, onShow, onLeaveOut, onMoreMen
           {carryOn && (
             <Hotkey
               label={`Carry on${some('carryOn')}`}
-              title={`${carryOn.label}: each resumes where its account’s sessions last went on, told to carry on the turn that was cut off`}
+              title={`${carryOn.label}: each goes on where it lives or where its account’s sessions last went on, told to carry on the turn that was cut off`}
               run={() => carryOn.run()}
             />
           )}
