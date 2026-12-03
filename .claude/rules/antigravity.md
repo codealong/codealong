@@ -346,7 +346,7 @@ runs on this Mac (2026-10-01). Paths are under `src-tauri/src/`.
   which auto-approves waiting tool confirmations under `toolPermission: "always-proceed"`),
   `agy acp` forwards a `PreToolUse` hook's `force_ask` as `session/request_permission` even with
   `--dangerously-skip-permissions` (while a hook's `deny` still blocks before any permission
-  request); Codealong matches the terminal UI in `acp.rs` `on_permission` via
+  request); Codealong matches the terminal UI in `acp/permissions.rs` `on_permission` via
   `Antigravity::acp_auto_allows` when the session is in `default` mode and `settings.json` has
   `toolPermission: "always-proceed"` with no non-default `agentMode` (never for plans or
   `ask_question`). Shell commands it runs receive `ANTIGRAVITY_CONVERSATION_ID=<id>`
