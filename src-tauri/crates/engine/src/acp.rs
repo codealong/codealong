@@ -193,6 +193,8 @@ struct Hosted {
     /// queued prompt starts its turn). Always None while `running` is false.
     pending_model: Option<String>,
     pending_effort: Option<String>,
+    /// Idle recovery dispatch intent surviving successful `hosted.json` writes until claimed/emptied.
+    dispatch_idle: bool,
     /// Replaying history into the process (`session/load`): its updates aren't news.
     replaying: bool,
     text: String,
@@ -1135,7 +1137,7 @@ pub enum CarriedOn {
 
 #[derive(Debug)]
 enum Begin {
-    Start(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), (Option<i64>, Option<i64>), Option<i64>, Claim),
+    Start(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), (Option<i64>, Option<i64>), Option<i64>, Claim, (Option<String>, Option<String>)),
     Queue,
     AlreadyGoing,
     Superseded,
@@ -1178,7 +1180,7 @@ fn send_begin_under_lock(
     held: &mut Option<(HeldPrompt, u64)>,
     cut_at: Option<i64>,
 ) -> Result<Begin> {
-    if handing_over {
+    if handing_over || (held.is_some() && handover::is_idle_dispatch_carried(key)) {
         bail!("Codealong is updating its server.");
     }
     let alive = alive(st, &a.name);
@@ -1219,6 +1221,8 @@ fn send_begin_under_lock(
     let was_claimed = (h.claimed_cut, h.claimed_cut_turn);
     let was_shown = h.cut_off_shown;
     let prior_cut = h.cut_off;
+    let inherited_switch = (h.pending_model.take(), h.pending_effort.take());
+    h.dispatch_idle = false;
     let turn = begin(h);
     if let Some((msg, _)) = held.take() {
         let deferred_returned = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
@@ -1235,7 +1239,7 @@ fn send_begin_under_lock(
         if !alive { (h.loaded, h.held) = (false, false); }
         h.loading += 1;
     }
-    Ok(Begin::Start(h.id.clone(), h.cwd.clone(), already_loaded, was, was_claimed, was_shown, turn))
+    Ok(Begin::Start(h.id.clone(), h.cwd.clone(), already_loaded, was, was_claimed, was_shown, turn, inherited_switch))
 }
 
 fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, held: Option<(HeldPrompt, u64)>) -> Result<crate::send::Sent> {
@@ -1253,16 +1257,17 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
     // (or declined for `carry_on`, which never queues a duplicate recovery prompt).
     // Queued sends persist to `hosted.json` under `TURN_SYNC` before committing into `h.queue`,
     // so turn completion cannot pop an unpersisted prompt and write failures leave live state intact.
-    let (id, cwd, loaded, was, was_claimed, was_shown, turn) = loop {
+    let (id, cwd, loaded, was, was_claimed, was_shown, turn, (inherited_model, inherited_effort)) = loop {
         let sync = lock_turn_sync();
         let begun = {
             let mut guard = state();
             send_begin_under_lock(&mut guard, a, key, HANDING_OVER.load(Ordering::SeqCst), &mut held, cut_at)?
         };
         match begun {
-            Begin::Start(id, cwd, loaded, was, was_claimed, was_shown, turn) => {
+            Begin::Start(id, cwd, loaded, was, was_claimed, was_shown, turn, inherited) => {
+                handover::clear_active_idle_dispatch(key);
                 note_queue_locked(&sync, key);
-                break (id, cwd, loaded, was, was_claimed, was_shown, turn);
+                break (id, cwd, loaded, was, was_claimed, was_shown, turn, inherited);
             }
             Begin::AlreadyGoing => return Ok(CarriedOn::AlreadyGoing),
             Begin::Superseded => { note_queue_locked(&sync, key); drop(sync); notify(Change::Board); bail!("A newer review for that pull request already replaced it."); }
@@ -1301,9 +1306,9 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
             return Err(e);
         }
     }
-    options::apply_pending_before_prompt(&ag, key, &id);
+    let initial_switch_err = options::apply_inherited_before_prompt(&ag, key, &id, inherited_model, inherited_effort);
     drop(_loading);
-    run_turn_as(ag.into_arc(), key.to_string(), text.to_string(), author, turn);
+    run_turn_loop(ag.into_arc(), key.to_string(), Some(TurnStart::Prompt(text.to_string(), author, turn, initial_switch_err)));
     Ok(CarriedOn::Sent(crate::send::sent("Sent.".into())))
 }
 
@@ -1492,15 +1497,15 @@ fn abandon_with(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>,
 /// here. Each is noted in hosted.json while it runs (`note_turn`), and one whose process ends
 /// under it is cut off, left noted.
 enum TurnStart {
-    Prompt(String, Option<QueueAuthor>, Claim),
+    Prompt(String, Option<QueueAuthor>, Claim, Option<String>),
     Resumed(Claim, u64, Receiver<rpc::Answer>, i64, Option<steer::SteerHandoff>),
     Settled(Claim, i64, Result<Value>),
 }
-fn run_turn(ag: Arc<Agent>, key: String, text: String, turn: Claim) {
-    run_turn_as(ag, key, text, None, turn);
-}
-fn run_turn_as(ag: Arc<Agent>, key: String, text: String, author: Option<QueueAuthor>, turn: Claim) {
-    run_turn_loop(ag, key, Some(TurnStart::Prompt(text, author, turn)));
+#[cfg(test)]
+fn run_turn(ag: Arc<Agent>, key: String, text: String, turn: Claim) { run_turn_with_switch_err(ag, key, text, None, turn, None); }
+fn run_turn_as(ag: Arc<Agent>, key: String, text: String, author: Option<QueueAuthor>, turn: Claim) { run_turn_with_switch_err(ag, key, text, author, turn, None); }
+fn run_turn_with_switch_err(ag: Arc<Agent>, key: String, text: String, author: Option<QueueAuthor>, turn: Claim, switch_err: Option<String>) {
+    run_turn_loop(ag, key, Some(TurnStart::Prompt(text, author, turn, switch_err)));
 }
 /// Resumes waiting on an in-flight `session/prompt` handed over from the previous server build
 /// (`acp/handover.rs`), then runs any queued switches and prompts as `run_turn` does.
@@ -1546,17 +1551,17 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 retire_if_stale(&account);
                 return;
             };
-            let (id, turn, began, req_id_opt, r) = match step {
+            let (id, turn, began, req_id_opt, r, mut switch_err) = match step {
                 TurnStart::Resumed(turn, req_id, rx, began, handoff) => {
                     let id = state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default();
                     let raw = ag.client.finish_request(req_id, rx, None);
                     let Some(r) = (match handoff { Some(h) => h.on_settled(&ag, raw), None => Some(raw.map_err(|e| ag.failure("session/prompt", e))) }) else { return };
-                    (id, turn, Some(began), Some(req_id), r)
+                    (id, turn, Some(began), Some(req_id), r, None)
                 }
                 TurnStart::Settled(turn, began, result) => {
-                    (state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default(), turn, Some(began), None, result)
+                    (state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default(), turn, Some(began), None, result, None)
                 }
-                TurnStart::Prompt(text, author, turn) => {
+                TurnStart::Prompt(text, author, turn, initial_switch_err) => {
                     let (id, began) = {
                         let st = state();
                         let h = st.sessions.get(&key);
@@ -1598,7 +1603,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                             (None, Err(err))
                         }
                     };
-                    (id, turn, began, req_id_opt, r)
+                    (id, turn, began, req_id_opt, r, initial_switch_err)
                 }
             };
             #[cfg(test)]
@@ -1632,7 +1637,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     let mut st = state();
                     let Some(h) = st.sessions.get_mut(&key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) else { return };
                     let now = now_ms();
-                    let (cut_mid_work, paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, None, now);
+                    let (cut_mid_work, paused_cut, queue_changed) = finish_turn_fields(h, &turn, &r, cut, began, switch_err.take(), now);
                     (h.running, h.turn, h.since) = (false, None, now);
                     (cut_mid_work, paused_cut, now, queue_changed)
                 };
@@ -1642,7 +1647,6 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             // Apply any model/effort switches queued during the turn while `h.running` is still
             // true, before either starting the next queued prompt or returning to idle.
             let mut pre_switch_queue_note: Option<&'static str> = None;
-            let mut switch_err: Option<String> = None;
             let (sync, next, deferred_close, cut_mid_work, paused_cut, ended_at, queue_changed) = loop {
                 let pending = if cut {
                     None
@@ -1663,7 +1667,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                         }
                     }
                     if let Some(e) = apply_queued_switch(&ag, &key, &id, model, effort, options) {
-                        switch_err = Some(e);
+                        match switch_err.as_mut() { Some(s) => { s.push(' '); s.push_str(&e); } None => switch_err = Some(e) }
                     }
                     continue;
                 }
@@ -1725,7 +1729,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             notify(Change::Board);
             match next {
                 Some((text, author, next_claim, _)) => {
-                    entry = Some(TurnStart::Prompt(text, author, next_claim));
+                    entry = Some(TurnStart::Prompt(text, author, next_claim, None));
                 }
                 None => {
                     drop(ag);
@@ -1812,7 +1816,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         if stopped_cut.is_some() {
             h.unflushed_pause = Some((cancel_id, at));
         }
-        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, at);
+        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.dispatch_idle, h.since) = (false, None, None, None, None, false, at);
         return Ok((None, queue_changed, Some((cancel_id, TurnMark::Paused(at), stopped_cut.is_some()))));
     }
     if !h.running && h.permissions.is_empty() {
@@ -7239,7 +7243,7 @@ done
             let mut st = state();
             let mut held = None;
             match send_begin_under_lock(&mut st, &a, &key, false, &mut held, Some(5000)).unwrap() {
-                Begin::Start(_, _, _, was, was_claimed, was_shown, turn) => (was, was_claimed, was_shown, turn),
+                Begin::Start(_, _, _, was, was_claimed, was_shown, turn, _) => (was, was_claimed, was_shown, turn),
                 other => panic!("expected Begin::Start, got {other:?}"),
             }
         };
@@ -7266,7 +7270,7 @@ done
             h.claimed_cut_turn = None;
             let mut held = None;
             match send_begin_under_lock(&mut st, &a, &key, false, &mut held, Some(6000)).unwrap() {
-                Begin::Start(_, _, _, was, was_claimed, was_shown, turn) => (was, was_claimed, was_shown, turn),
+                Begin::Start(_, _, _, was, was_claimed, was_shown, turn, _) => (was, was_claimed, was_shown, turn),
                 other => panic!("expected Begin::Start, got {other:?}"),
             }
         };

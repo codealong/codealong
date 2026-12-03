@@ -270,7 +270,15 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                 h.pending_effort.clone(),
             ),
             None => {
-                let mut all_q = h.priority_next.clone();
+                let mut all_q = Vec::new();
+                if let Some(sc) = h.steering.as_ref().filter(|s| !s.written && !s.superseded) {
+                    all_q.push(sc.msg.clone());
+                }
+                for p in &h.priority_next {
+                    if !all_q.iter().any(|e| e.id == p.id) {
+                        all_q.push(p.clone());
+                    }
+                }
                 for m in &h.queue {
                     if !all_q.iter().any(|e| e.id == m.id) {
                         all_q.push(m.clone());

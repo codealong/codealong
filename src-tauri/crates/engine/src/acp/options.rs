@@ -290,27 +290,68 @@ pub(super) fn apply_queued_switch(ag: &Agent, key: &str, id: &str, model: Option
     (!failed.is_empty()).then(|| format!("Queued switch failed: {}.", failed.join("; ")))
 }
 
-/// Applies any queued model/effort switch on `key` right after `load` and before sending a
-/// recovered idle prompt via `send_held`, recording any switch error on `h.error`.
-pub(super) fn apply_pending_before_prompt(ag: &Agent, key: &str, id: &str) {
-    let pending = {
-        let st = state();
-        st.sessions
-            .get(key)
-            .filter(|h| h.pending_model.is_some() || h.pending_effort.is_some())
-            .map(|h| (h.pending_model.clone(), h.pending_effort.clone(), h.options.clone()))
-    };
-    if let Some((model, effort, options)) = pending {
-        if let Some(se) = apply_queued_switch(ag, key, id, model, effort, options) {
-            set(key, |h| match h.error.as_mut() {
-                Some(e) => {
-                    e.push(' ');
-                    e.push_str(&se);
+/// Applies inherited `(model, effort)` switches captured when claiming a turn right after `load`
+/// and before sending `session/prompt`, returning any failure note so `run_turn_loop` surfaces it
+/// via `finish_turn_fields`'s `switch_err` path once the turn completes.
+pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str, model: Option<String>, effort: Option<String>) -> Option<String> {
+    if model.is_none() && effort.is_none() {
+        return None;
+    }
+    let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or(Value::Null);
+    apply_queued_switch(ag, key, id, model, effort, options)
+}
+
+/// Loads an unloaded session for a switch-only recovery (no queued prompt), applies
+/// `session/set_config_option`, and surfaces any failure on `h.error` without starting a turn.
+pub(super) fn apply_recovered_switch_only(a: &AccountCfg, key: &str, id: &str, cwd: &str, model: Option<String>, effort: Option<String>) {
+    let _loading = super::Loading(key);
+    let carried = super::handover::is_idle_dispatch_carried(key) || super::HANDING_OVER.load(std::sync::atomic::Ordering::SeqCst);
+    if carried {
+        drop(_loading);
+        return;
+    }
+    let res = resume_cwd(cwd, None).and_then(|c| agent(a).and_then(|ag| load(&ag, key, id, &c).map(|_| ag)));
+    let err = match res {
+        Ok(ag) => {
+            let options = state().sessions.get(key).map(|h| h.options.clone()).unwrap_or(Value::Null);
+            let se = apply_queued_switch(&ag, key, id, model.clone(), effort.clone(), options);
+            drop(ag);
+            se
+        }
+        Err(e) => {
+            set(key, |h| {
+                if h.pending_model.as_deref() == model.as_deref() {
+                    h.pending_model = None;
                 }
-                None => h.error = Some(se),
+                if h.pending_effort.as_deref() == effort.as_deref() {
+                    h.pending_effort = None;
+                }
             });
+            Some(format!("Couldn't apply queued switch after restart: {e:#}"))
+        }
+    };
+    drop(_loading);
+    {
+        let _sync = super::remember::lock_turn_sync();
+        super::handover::clear_active_idle_dispatch(key);
+        let mut st = state();
+        if let Some(h) = st.sessions.get_mut(key) {
+            if !super::handover::has_idle_work(h) {
+                h.dispatch_idle = false;
+            }
+            if let Some(se) = err {
+                match h.error.as_mut() {
+                    Some(e) => {
+                        e.push(' ');
+                        e.push_str(&se);
+                    }
+                    None => h.error = Some(se),
+                }
+            }
         }
     }
+    notify(Change::Board);
+    retire_if_stale(&a.name);
 }
 
 /// The id of a session's config option in `category` (ACP's `model`, `thought_level`) when it
