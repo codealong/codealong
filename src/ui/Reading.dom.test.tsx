@@ -81,4 +81,16 @@ describe('the loading screen while the start waits on the server', () => {
     await answered();
     expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual([]);
   });
+
+  it('takes no read asked before a push that came since, which would put back the wait it ended', async () => {
+    let settleRead: (w: ServerWait | null) => void = () => {};
+    engine.answer('server_wait', () => new Promise((resolve) => (settleRead = resolve)));
+    const host = mount(true);
+    await answered();
+    // The board is in while the read is out: the wait is over.
+    act(() => engine.emit('server-wait', null));
+    settleRead(switching(Date.now() - 90_000));
+    await answered();
+    expect(host.querySelector('.ca-reading-what')?.textContent).toBe('Reading sessions…');
+  });
 });

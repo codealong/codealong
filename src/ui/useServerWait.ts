@@ -16,11 +16,24 @@ export function useServerWait(on: boolean): ServerWait | null {
   useEffect(() => {
     if (!on) return;
     let live = true;
+    // Each push and each read is counted, and a read's answer is taken only when nothing came
+    // since it was asked: one asked before a push (Start fresh's, or the board in) would put back
+    // the wait it ended.
+    let count = 0;
     const take = (w: ServerWait | null) => {
+      count += 1;
       if (live) setWait(w);
     };
-    // A read that fails leaves what was heard: the screen says it's reading sessions meanwhile.
-    const read = () => void serverWait().then(take, () => {});
+    const read = () => {
+      const asked = ++count;
+      // A read that fails leaves what was heard: the screen says it's reading sessions meanwhile.
+      void serverWait().then(
+        (w) => {
+          if (live && asked === count) setWait(w);
+        },
+        () => {},
+      );
+    };
     const stop = onServerWait(take, read);
     const again = window.setInterval(read, AGAIN_MS);
     return () => {

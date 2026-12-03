@@ -295,15 +295,22 @@ pub fn bind(replace: bool) -> Result<Bound, String> {
     let p = path();
     let _ = std::fs::create_dir_all(support_dir());
     if p.exists() {
-        // With `replace`, the server listening there was ended mid-switch (serve.rs `force_out`):
-        // the system still takes connections for it, which it will never answer.
-        if !replace && UnixStream::connect(&p).is_ok() {
+        if taken(&p, replace) {
             return Err(format!("Another Codealong answers on {} already.", p.display()));
         }
         let _ = std::fs::remove_file(&p);
     }
     let listener = listen(&p).map_err(|e| format!("Couldn't open {}: {e}", p.display()))?;
     Ok(Bound { path: p, listener })
+}
+
+/// Whether a server has the socket at `p`: one takes a connection, or with `replace` one answers
+/// on it. With `replace`, the server listening there may be one ended mid-switch (serve.rs
+/// `force_out`), for which the system still takes connections that it will never answer; one
+/// that answers is a fresh server started beside it, which keeps its socket.
+fn taken(p: &Path, replace: bool) -> bool {
+    let Ok(stream) = UnixStream::connect(p) else { return false };
+    !replace || ask_on(stream, &Request::Status, Duration::from_secs(2)).is_some()
 }
 
 /// Number of persistent worker threads serving short-lived RPC requests over `codealong.sock`.
@@ -1911,6 +1918,31 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(p.parent().unwrap());
         }
+    }
+
+    /// A server started beside one ended mid-switch takes its socket, which the system still
+    /// connects to though nothing will answer, but never a fresh server's that answers, and a plain
+    /// start takes neither (serve.rs `force_out`).
+    #[test]
+    #[cfg(unix)]
+    fn a_start_beside_a_stuck_server_takes_its_socket_but_not_one_that_answers() {
+        let dir = crate::fixtures::scratch("socket-taken");
+        let stuck = dir.join("stuck.sock");
+        let _never_accepts = UnixListener::bind(&stuck).unwrap();
+        assert!(taken(&stuck, false), "a plain start leaves it");
+        assert!(!taken(&stuck, true), "nothing answers on it");
+        let live = dir.join("live.sock");
+        let answering = UnixListener::bind(&live).unwrap();
+        std::thread::spawn(move || {
+            for stream in answering.incoming().flatten() {
+                let mut line = String::new();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let _ = reader.read_line(&mut line);
+                let _ = (&stream).write_all(b"{\"ok\":true,\"result\":{}}\n");
+            }
+        });
+        assert!(taken(&live, true), "a fresh server answers on it");
+        assert!(!taken(&dir.join("none.sock"), true));
     }
 
     /// A listener whose number another listening socket has taken by the time it's accepted on:

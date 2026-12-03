@@ -187,9 +187,13 @@ pub fn start() -> Result<Ctx, String> {
     // Unless the server that has them was ended mid-switch for this one (`force_out`): it holds
     // them until its exec is through, then ends without running again, so this one starts beside
     // it, takes its socket's place, and has the lock once it goes.
-    let forced = take_forced(&support);
+    let forced = forced_note(&support);
     let run = match take_run_lock(&support, handed_over, std::thread::sleep) {
-        Ok(run) => Some(run),
+        Ok(run) => {
+            // Whatever was ended has gone: no start passes the lock for it again.
+            clear_forced(&support);
+            Some(run)
+        }
         Err(_) if beside_forced(forced.as_ref(), util::now_ms(), crate::procs::pid_alive) => {
             eprintln!("Starting beside Codealong's server (pid {}), ended mid-switch: it holds the run lock until its exec is through.", forced.as_ref().map_or(0, |f| f.pid));
             None
@@ -199,7 +203,7 @@ pub fn start() -> Result<Ctx, String> {
     let bound = server::bind(run.is_none())?;
     match run {
         Some(run) => keep_run_lock(run),
-        None => keep_run_lock_once_free(support.clone()),
+        None => once_free(support.clone(), keep_run_lock),
     }
     clear_left_list(&support);
     // Take over any ACP adapters handed across exec before the engine's first scan runs, so
@@ -635,20 +639,24 @@ fn wait_out_exec(support: &std::path::Path, mut answer: impl FnMut() -> Option<S
     let mut exec = exec_found(age, run_lock(support).is_err())?;
     eprintln!("Codealong's server is becoming a new build, its list of what it hands over written {} s ago: waiting for it rather than starting another.", age.as_secs());
     let pid = std::fs::read(&list).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v.get("pid").and_then(serde_json::Value::as_u64)).map_or(0, |p| p as u32);
+    // Only a server in its exec, holding the run lock, is the list's: with the lock free, its pid
+    // may be another process's by now, this one's even, and isn't signalled.
+    let stoppable = |exec: Exec| pid > 0 && pid != std::process::id() && exec == Exec::In;
     FRESH.store(false, Ordering::SeqCst);
-    waits(Waiting::Switching { since: ms_of(written), can_stop: pid > 0 });
+    waits(Waiting::Switching { since: ms_of(written), can_stop: stoppable(exec) });
     let mut looked = age;
     loop {
         if let Some(s) = answer() {
             return Some(s);
         }
-        if pid > 0 && FRESH.swap(false, Ordering::SeqCst) {
+        let waited = age + since();
+        exec = exec.look(waited, still_in_exec(support, written, exec, waited, &mut looked));
+        // Asked once it has left its exec, it's left to answer as the new build: moments.
+        if FRESH.swap(false, Ordering::SeqCst) && stoppable(exec) {
             eprintln!("Ending Codealong's server (pid {pid}) in its exec for a fresh one, as you asked.");
             force_out(support, pid);
             return None;
         }
-        let waited = age + since();
-        exec = exec.look(waited, still_in_exec(support, written, exec, waited, &mut looked));
         if waited >= UNASKED_EXEC_WAIT || !exec_waits(waited, exec) {
             return None;
         }
@@ -870,14 +878,12 @@ struct Forced {
     at: i64,
 }
 
-/// Where `force_out` says what it ended, for the server that starts next (`take_forced`).
+/// Where `force_out` says what it ended, for the servers that start while it holds the run lock
+/// (`forced_note`).
 fn forced_path(support: &std::path::Path) -> PathBuf {
     support.join("handover").join("forced.json")
 }
 
-/// How long after ending a server in its exec one may start beside it (`beside_forced`): the
-/// start that ended it starts one at once.
-const FORCED_FRESH_MS: i64 = 2 * 60 * 1000;
 
 /// Ends the server `pid`, in its exec, for a fresh one to start beside it. A kill waits for the
 /// exec to be through (launchd's did too), and then ends it before the new build runs an
@@ -894,25 +900,34 @@ fn force_out(support: &std::path::Path, pid: u32) {
     }
 }
 
-/// What the last `force_out` said, taken so it holds for one start.
-fn take_forced(support: &std::path::Path) -> Option<Forced> {
-    let path = forced_path(support);
-    let forced = store::read::<Forced>(&path, "the server ended for a fresh one").ok().flatten();
-    let _ = std::fs::remove_file(&path);
-    forced
+/// What the last `force_out` said. It holds for every start until a server has the run lock
+/// (`clear_forced`): the one ended can hold it for many minutes, and the fresh server may start
+/// again meanwhile (a crash, or becoming another build, which would otherwise end every agent it
+/// was handed).
+fn forced_note(support: &std::path::Path) -> Option<Forced> {
+    store::read::<Forced>(&forced_path(support), "the server ended for a fresh one").ok().flatten()
+}
+
+/// The server ended has gone and a server has the run lock: the note is done.
+fn clear_forced(support: &std::path::Path) {
+    let _ = std::fs::remove_file(forced_path(support));
 }
 
 /// Whether a server starting may go ahead though the run lock is held: by a server ended in its
-/// exec for it a moment ago (`forced`) that's still there, which can't run again.
+/// exec for it (`forced`) that's still there, which can't run again; within as long as any start
+/// waits for an exec (`UNASKED_EXEC_WAIT`), so a note no server cleared, its pid another
+/// process's by then, can't let a start pass the lock of a server that runs.
 fn beside_forced(forced: Option<&Forced>, now: i64, alive: impl Fn(u32) -> bool) -> bool {
-    forced.is_some_and(|f| (0..FORCED_FRESH_MS).contains(&(now - f.at)) && alive(f.pid))
+    forced.is_some_and(|f| (0..UNASKED_EXEC_WAIT.as_millis() as i64).contains(&(now - f.at)) && alive(f.pid))
 }
 
-/// Takes the run lock once the server ended in its exec lets go of it, as it ends.
-fn keep_run_lock_once_free(support: PathBuf) {
+/// Takes the run lock for the server once the one ended in its exec lets go of it, as it ends,
+/// and hands it to `keep`; the note that let it start beside goes then (`clear_forced`).
+fn once_free(support: PathBuf, keep: impl FnOnce(std::fs::File) + Send + 'static) {
     let _ = std::thread::Builder::new().name("codealong-run-lock".into()).spawn(move || loop {
         if let Ok(run) = run_lock(&support) {
-            keep_run_lock(run);
+            clear_forced(&support);
+            keep(run);
             return;
         }
         std::thread::sleep(Duration::from_secs(1));
@@ -1425,22 +1440,76 @@ mod tests {
         let ended = stuck.wait().unwrap();
         assert!(!ended.success(), "killed: {ended:?}");
         assert!(!list.exists(), "no later start waits on its list");
-        let forced = take_forced(&support).expect("said for the next start");
+        let forced = forced_note(&support).expect("said for the next start");
         assert_eq!(forced.pid, pid);
-        assert!(take_forced(&support).is_none(), "for one start only");
         drop(held);
     }
 
-    /// A start goes ahead beside the run lock's holder only when that's the server just ended for
-    /// it, still there: not one ended long ago, one gone (the lock is free then), or with nothing
-    /// said, when the lock says another server runs.
+    /// The note holds for every start while the server ended still holds the run lock, which can
+    /// be many minutes: the fresh server's next start (a crash, or becoming another build, with
+    /// agents handed to it) passes the lock too. It goes once a server has the lock.
     #[test]
-    fn a_start_passes_the_run_lock_only_for_a_server_just_ended_for_it() {
-        let now = 10 * 60 * 1000;
+    fn the_note_holds_for_every_start_until_a_server_has_the_run_lock() {
+        let support = crate::fixtures::scratch("forced-note");
+        let held = run_lock(&support).unwrap();
+        let mut ended = std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", "exec sleep 120"]).spawn().unwrap();
+        store::save(&forced_path(&support), &Forced { pid: ended.id(), at: util::now_ms() }).unwrap();
+        for start in ["the fresh server", "its next start"] {
+            let note = forced_note(&support);
+            assert!(run_lock(&support).is_err() && beside_forced(note.as_ref(), util::now_ms(), crate::procs::pid_alive), "{start} passes the lock");
+        }
+        let (kept, got) = std::sync::mpsc::channel();
+        once_free(support.clone(), move |run| {
+            let _ = kept.send(run);
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(forced_note(&support).is_some(), "still held by the one ended");
+        drop(held);
+        let _run = got.recv_timeout(Duration::from_secs(30)).expect("the lock once it's free");
+        assert!(forced_note(&support).is_none(), "done once a server has the lock");
+        let _ = ended.kill();
+        let _ = ended.wait();
+    }
+
+    /// A list left beside a free run lock (a hand-over that failed, up to `UNASKED_EXEC_WAIT` ago)
+    /// names a pid that may be another process's by now: Start fresh isn't offered for it, and a
+    /// press doesn't signal it.
+    #[test]
+    fn start_fresh_never_signals_a_list_s_pid_with_the_run_lock_free() {
+        let support = crate::fixtures::scratch("start-fresh-free");
+        let mut other = std::process::Command::new(crate::procs::posix_tool("sh")).args(["-c", "exec sleep 120"]).spawn().unwrap();
+        std::fs::create_dir_all(support.join("handover")).unwrap();
+        let list = support.join("handover").join(HANDOVER_LIST);
+        std::fs::write(&list, serde_json::to_vec(&serde_json::json!({ "version": 1, "pid": other.id(), "terminals": [] })).unwrap()).unwrap();
+        let mut said = Vec::new();
+        let answer = || {
+            start_fresh();
+            None
+        };
+        let clock = std::cell::Cell::new(Duration::ZERO);
+        let since = || {
+            clock.set(clock.get() + Duration::from_secs(5));
+            clock.get()
+        };
+        assert!(wait_out_exec(&support, answer, since, &mut |w| said.push(w)).is_none());
+        assert!(matches!(said[..], [Waiting::Switching { can_stop: false, .. }]), "not offered: {said:?}");
+        assert!(other.try_wait().unwrap().is_none(), "left alone");
+        assert!(forced_note(&support).is_none(), "nothing ended, so no start passes the lock for it");
+        let _ = other.kill();
+        let _ = other.wait();
+    }
+
+    /// A start goes ahead beside the run lock's holder only when that's a server ended for a fresh
+    /// one, still there: not one ended longer ago than any exec waits, one gone (the lock is free
+    /// then), or with nothing said, when the lock says another server runs.
+    #[test]
+    fn a_start_passes_the_run_lock_only_for_a_server_ended_for_it() {
+        let now = 60 * 60 * 1000;
         let f = |ago: i64| Forced { pid: 7, at: now - ago };
         let alive = |pid: u32| pid == 7;
         assert!(beside_forced(Some(&f(5_000)), now, alive));
-        assert!(!beside_forced(Some(&f(FORCED_FRESH_MS)), now, alive), "too long ago");
+        assert!(beside_forced(Some(&f(12 * 60 * 1000)), now, alive), "as long as the longest exec seen, and more");
+        assert!(!beside_forced(Some(&f(UNASKED_EXEC_WAIT.as_millis() as i64)), now, alive), "too long ago");
         assert!(!beside_forced(Some(&f(-5_000)), now, alive), "from a clock ahead");
         assert!(!beside_forced(Some(&f(5_000)), now, |_| false), "gone, so the lock is free");
         assert!(!beside_forced(None, now, alive));
