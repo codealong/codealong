@@ -205,8 +205,9 @@ if [ -n "$switching" ]; then
   built=""
   [ "$(held_field clean)" != true ] || built="$from"
   app="$held_app"
-elif [ -n "$built" ] && [ -d "$held_app" ] && git merge-base --is-ancestor "$from" "$(held_field commit)" 2>/dev/null && holding "$held_app"; then
-  # The build that waits already has this checkout's commit.
+elif [ -n "$built" ] && [ -d "$held_app" ] && [ "$(held_field clean)" = true ] && git merge-base --is-ancestor "$from" "$(held_field commit)" 2>/dev/null && holding "$held_app"; then
+  # The build that waits already has this checkout's commit, and only that: one built with
+  # uncommitted changes isn't the commit it names, so a clean relaunch builds again.
   scripts/catch-up-main.sh
   echo "Held already: Codealong Dev from $(git rev-parse --short "$(held_field commit)"), which has this checkout's $(git rev-parse --short "$from"), waits for the app's Switch, so nothing was built"
   exit 0
