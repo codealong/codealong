@@ -861,17 +861,38 @@ mod tests {
         std::fs::write(crate::util::home().join("ran"), "").unwrap();
     }
 
-    /// When no server answers (`app: None`), `Client::act` passes the `unlisted_running` counts
-    /// captured alongside `light_snapshot` into `Handle::over_with_occupancy` so `WORKTREE_REMOVE`
-    /// refuses to delete a clean, unlocked worktree with a live zero-turn terminal.
+    /// When no server answers (`app: None`, `board: None`), `Client::raw_board` runs
+    /// `light_snapshot_with_occupancy`, stores the resulting `unlisted_running` counts, and
+    /// `Client::act` passes them into `Handle::over_with_occupancy` so `WORKTREE_REMOVE` refuses
+    /// to delete a clean, unlocked worktree with a live zero-turn terminal.
     #[test]
     fn no_server_client_worktree_remove_preserves_unlisted_running() {
-        let dir = std::env::temp_dir().join(format!("codealong-cli-unlisted-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir = dunce::canonicalize(&dir).unwrap();
+        let Some(own) = std::env::var_os("CODEALONG_TEST_HOME") else {
+            let home = std::env::temp_dir().join(format!("codealong-cli-unlisted-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            let home = dunce::canonicalize(&home).unwrap();
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["cli::client::tests::no_server_client_worktree_remove_preserves_unlisted_running", "--exact", "--nocapture"])
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("CODEALONG_TEST_HOME", &home)
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .env_remove("XDG_STATE_HOME")
+                .env_remove("XDG_CACHE_HOME")
+                .output()
+                .unwrap();
+            let ran = home.join("ran").exists();
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(run.status.success() && ran, "{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            return;
+        };
+        assert_eq!(crate::util::home(), std::path::PathBuf::from(own), "never the real home folder");
 
-        let main = dir.join("clover");
+        let root = crate::util::home();
+        let projects = root.join("projects");
+        let main = projects.join("clover");
         std::fs::create_dir_all(&main).unwrap();
         let git = |args: &[&str]| crate::procs::run("git", &[&["-C", main.to_str().unwrap()], args].concat(), None, std::time::Duration::from_secs(20)).unwrap();
         git(&["init", "-b", "main"]);
@@ -881,22 +902,52 @@ mod tests {
         git(&["add", "README.md"]);
         git(&["commit", "-m", "initial"]);
 
-        let wt = dir.join("clover-scratch");
+        let wt = projects.join("clover-scratch");
         git(&["worktree", "add", "-b", "worktree-clover-scratch", wt.to_str().unwrap()]);
         let wt = dunce::canonicalize(&wt).unwrap();
         let wt_str = wt.to_string_lossy().into_owned();
 
-        let mut wt_lane = lane(&wt_str, vec![]);
-        wt_lane.origin = crate::model::Origin::ClaudeApp;
-        wt_lane.branch = Some("worktree-clover-scratch".into());
-        let board = Board { lanes: vec![wt_lane], ..Board::default() };
+        let claude_home = root.join("claude-home");
+        std::fs::create_dir_all(claude_home.join("sessions")).unwrap();
+        let pid = std::process::id();
+        let now = now_ms();
+        let entry = serde_json::json!({
+            "pid": pid,
+            "sessionId": "clover-cli-empty",
+            "cwd": wt_str,
+            "name": "clover-scratch",
+            "status": "idle",
+            "kind": "interactive",
+            "startedAt": now - 5_000,
+            "statusUpdatedAt": now - 1_000
+        });
+        std::fs::write(claude_home.join(format!("sessions/{pid}.json")), entry.to_string()).unwrap();
+
+        let cfg = Config {
+            scan: vec![projects.to_string_lossy().into_owned()],
+            accounts: vec![crate::config::AccountCfg {
+                name: "claude".into(),
+                harness: "claude".into(),
+                home: claude_home.to_string_lossy().into_owned(),
+                command: None,
+                start: None,
+                acp: None,
+                monthly: None,
+                per_token: false,
+                usage_cap: None,
+                disabled: false,
+                chrome_profile: None,
+            }],
+            ..Config::default()
+        };
+        crate::config::write(&cfg).unwrap();
 
         let mut c = Client {
             app: None,
             verbose: false,
-            cfg: Some(std::sync::Arc::new(Config::default())),
-            board: Some(board),
-            unlisted_running: std::collections::BTreeMap::from([(wt_str.clone(), 1)]),
+            cfg: None,
+            board: None,
+            unlisted_running: Default::default(),
             from_app: false,
             started: false,
             said: false,
@@ -907,12 +958,17 @@ mod tests {
             mock_ask: None,
         };
 
+        let board = c.board().unwrap();
+        let wt_lane = board.lanes.iter().find(|l| l.id == wt_str).expect("light_snapshot discovers linked worktree");
+        assert!(wt_lane.sessions.is_empty(), "unprompted terminal stays off the board");
+        assert_eq!(c.unlisted_running.get(&wt_str), Some(&1), "raw_board stores live unlisted occupancy from light_snapshot_with_occupancy");
+
         let v = c.act(api::WORKTREE_REMOVE, &wt_str, api::params::Remove { dry_run: false, ..Default::default() }, None).unwrap();
         let removal: api::Removal = serde_json::from_value(v).unwrap();
         assert!(!removal.removed, "must refuse removing occupied worktree: {removal:?}");
         assert!(removal.message.contains("running"), "expected running reason, got {:?}", removal.message);
         assert!(wt.exists(), "worktree must remain on disk");
 
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::write(root.join("ran"), "").unwrap();
     }
 }
