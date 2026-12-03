@@ -33,6 +33,9 @@ pub struct ThreadInfo {
     pub last_agent_message: Option<String>,
     /// The end of that message, for Jev.
     pub last_agent_tail: Option<String>,
+    /// What failed the latest turn (`task_complete.error` or a standalone `error` event),
+    /// cleared when a new turn starts, is stopped, or produces a reply.
+    pub last_error: Option<String>,
     /// The first prompt it was given, which names it where Codex hasn't, as the app-server's
     /// `preview` does ("usually the first user message in the thread").
     pub first_prompt: Option<String>,
@@ -101,6 +104,7 @@ impl ThreadInfo {
             || self.last_user_message.is_some()
             || self.last_prompt_at.is_some()
             || self.last_agent_message.is_some()
+            || self.last_error.is_some()
             || self.pending_approval.is_some()
             || self.asked_aside.is_some()
             || !self.pending_calls.is_empty()
@@ -934,6 +938,50 @@ pub fn mode_at_end(path: &Path, max: u64) -> Option<String> {
     })
 }
 
+/// Human-readable error text from a Codex `event_msg` (`error` or `task_complete.error`).
+/// Codex sometimes embeds raw API JSON inside `error.message` (e.g.
+/// `{"type":"error","status":400,"error":{"message":"..."}}`); unwrap nested `.error.message`
+/// or `.message` when present.
+pub(super) fn error_message(v: &Value) -> Option<String> {
+    let p = event_payload(v)?;
+    let kind = p.get("type").and_then(Value::as_str)?;
+    let err = match kind {
+        "error" => p,
+        "task_complete" => p.get("error").filter(|e| !e.is_null())?,
+        _ => return None,
+    };
+    let raw = err
+        .as_str()
+        .or_else(|| err.get("message").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(raw) = raw {
+        if raw.starts_with('{') {
+            if let Ok(nested) = serde_json::from_str::<Value>(raw) {
+                if let Some(msg) = nested
+                    .pointer("/error/message")
+                    .or_else(|| nested.get("message"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(msg.to_string());
+                }
+            }
+        }
+        return Some(raw.to_string());
+    }
+    if let Some(code) = err
+        .get("codex_error_info")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "other")
+    {
+        return Some(code.to_string());
+    }
+    (kind == "task_complete").then(|| "Turn failed".to_string())
+}
+
 /// Codex persists turn failures as `task_complete.error`; standalone ErrorEvents name the
 /// same provider policy codes in `codex_error_info`. Older content-filter failures use the stream error's message. Check only that error or a typed
 /// assistant refusal, never prompts, tool output, ordinary prose or opaque moderation metadata.
@@ -1001,15 +1049,19 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.turn_started_at = ts;
             info.pending_approval = None;
             info.interrupted_at = None;
+            info.last_error = None;
         }
         "task_complete" => {
             info.turn_open = false;
             info.last_complete_at = ts;
             info.pending_approval = None;
             info.interrupted_at = None;
-            if let Some(m) = payload.get("last_agent_message").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) {
+            if let Some(err) = error_message(v) {
+                info.last_error = Some(one_line(&err, 140));
+            } else if let Some(m) = payload.get("last_agent_message").and_then(Value::as_str).filter(|m| !m.trim().is_empty()) {
                 info.last_agent_message = Some(one_line(m, 140));
                 info.last_agent_tail = Some(crate::util::tail(m, 600));
+                info.last_error = None;
             }
         }
         "turn_aborted" => {
@@ -1018,6 +1070,12 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
             info.pending_approval = None;
             info.asked_aside = None;
             info.interrupted_at = ts.filter(|_| payload.get("reason").and_then(Value::as_str) == Some("interrupted"));
+            info.last_error = None;
+        }
+        "error" => {
+            if let Some(err) = error_message(v) {
+                info.last_error = Some(one_line(&err, 140));
+            }
         }
         // The model, level and permissions the thread's next turn runs on, written as they're
         // set: by the app before each turn, and between turns by a pick in its box or a switch
@@ -1068,6 +1126,8 @@ fn apply_event(info: &mut ThreadInfo, v: &Value) {
         _ => {
             if let Some(m) = prompt_of(payload) {
                 note_prompt(info, &m, ts);
+            } else if prose_of(v).is_some_and(|(you, _)| !you) {
+                info.last_error = None;
             }
             info.pending_approval = None;
             if let Some(asked) = super::aside::of(payload, ts.unwrap_or(info.last_ts)) {
@@ -1889,5 +1949,65 @@ mod tests {
         let mut guard = crate::ledger::TokenState { session: "codex:codex:g".into(), ..Default::default() };
         token_use(r#"{"type":"session_meta","payload":{"source":{"subagent":{"other":"guardian"}}}}"#.as_bytes(), &mut guard);
         assert_eq!(token_use(count.as_bytes(), &mut guard).unwrap().session, "codex:codex:g");
+    }
+
+    #[test]
+    fn records_turn_errors_and_unwraps_api_json() {
+        let nested = json!({
+            "timestamp": "2026-12-03T00:47:10.606Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "task_complete",
+                "turn_id": "u1",
+                "last_agent_message": null,
+                "error": {
+                    "message": r#"{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}"#,
+                    "codex_error_info": "other"
+                }
+            }
+        });
+        assert_eq!(
+            error_message(&nested).as_deref(),
+            Some("The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.")
+        );
+        let plain = json!({
+            "timestamp": "2026-11-20T20:14:46.525Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "task_complete",
+                "last_agent_message": null,
+                "error": { "message": "stream disconnected before completion: Transport error", "codex_error_info": "other" }
+            }
+        });
+        assert_eq!(error_message(&plain).as_deref(), Some("stream disconnected before completion: Transport error"));
+        assert_eq!(error_message(&json!({"type":"event_msg","payload":{"type":"task_complete","error":null,"last_agent_message":"Done"}})), None);
+        assert_eq!(error_message(&json!({"type":"event_msg","payload":{"type":"task_complete","error":{"codex_error_info":"cyber_policy"}}})).as_deref(), Some("cyber_policy"));
+        assert_eq!(error_message(&json!({"type":"event_msg","payload":{"type":"task_complete","error":{}}})).as_deref(), Some("Turn failed"));
+        assert_eq!(error_message(&json!({"type":"event_msg","payload":{"type":"error","message":"{\"message\":\"Unauthorized\"}"}})).as_deref(), Some("Unauthorized"));
+
+        // Applied to ThreadInfo: a failed turn sets last_error, cleared by a new turn or stop.
+        let mut info = parse_meta(META_USER).unwrap();
+        apply_events(&mut info, &format!("{TURN_STARTED}\n{PROMPT_ITEM}\n{nested}\n"));
+        assert!(!info.turn_open);
+        assert_eq!(info.last_error.as_deref(), Some("The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."));
+        apply_events(&mut info, &format!("{TURN_STARTED}\n"));
+        assert!(info.last_error.is_none());
+        // Standalone error event survives an empty task_complete, then clears on a later reply.
+        let standalone = json!({"timestamp":"2026-12-03T00:48:00.000Z","type":"event_msg","payload":{"type":"error","message":"Rate limit reached"}});
+        let empty_done = json!({"timestamp":"2026-12-03T00:48:01.000Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":null}});
+        apply_events(&mut info, &format!("{standalone}\n{empty_done}\n"));
+        assert_eq!(info.last_error.as_deref(), Some("Rate limit reached"));
+        apply_events(&mut info, &format!("{TURN_STARTED}\n{TURN_COMPLETE}\n"));
+        assert_eq!((info.last_error.as_deref(), info.last_agent_message.as_deref()), (None, Some("Found it: the webhook retries twice.")));
+        // Aborting a turn clears a prior standalone error too.
+        let aborted = json!({"timestamp":"2026-12-03T00:49:00.000Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}});
+        apply_events(&mut info, &format!("{TURN_STARTED}\n{standalone}\n{aborted}\n"));
+        assert!(info.last_error.is_none());
+
+        // A task_complete.error behind a 256KB tail is recovered by backward scan.
+        let (dir, path) = long_rollout("error-behind", &[TURN_STARTED, PROMPT_ITEM, &nested.to_string()], &[TOKEN_COUNT]);
+        let (parsed, _) = parse_rollout(&path, 0, None).unwrap();
+        assert_eq!(parsed.last_error.as_deref(), Some("The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

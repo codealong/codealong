@@ -88,6 +88,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
             needs: asked.is_some() || th.pending_approval.is_some() || aside.is_some() || unanswered.is_some(),
             working: th.turn_open && fresh,
             unseen: th.last_complete_at.map(|t| t > seen_at).unwrap_or(false),
+            error: th.last_error.is_some(),
             ..Default::default()
         }
     };
@@ -106,7 +107,7 @@ pub(crate) fn codex_session_for(account: &AccountCfg, th: &ThreadInfo, name: Opt
         // What the turn was on.
         Status::Working => th.last_user_message.clone(),
         _ if cut_off.is_some() => th.last_user_message.clone(),
-        _ => th.last_agent_message.clone(),
+        _ => th.last_error.clone().or_else(|| th.last_agent_message.clone()),
     };
     // A thread shows where it's open: its terminal, else where it was made. `codex resume`
     // opens any of them in a terminal.
@@ -353,5 +354,28 @@ mod tests {
         assert!(codex_session(&a, &empty, Some("Meadow scratch"), Some(42), Some(true), false, 0, NOW, None).is_none());
         let started = ThreadInfo { turn_open: true, turn_started_at: Some(NOW - 1_000), ..empty };
         assert_eq!(codex_session(&a, &started, Some("Meadow scratch"), Some(42), Some(true), false, 0, NOW, None).unwrap().status, Status::Working);
+    }
+
+    #[test]
+    fn codex_turn_error_marks_session_error_with_excerpt() {
+        let a = acct();
+        let th = ThreadInfo {
+            id: "01a2395e".into(),
+            cwd: "/r".into(),
+            cli: true,
+            last_ts: NOW - 1_000,
+            last_complete_at: Some(NOW - 1_000),
+            first_prompt: Some("Update Codealong".into()),
+            last_agent_message: Some("Earlier reply".into()),
+            last_error: Some("The 'gpt-6.2-astra' model is not supported.".into()),
+            ..Default::default()
+        };
+        let unseen = codex_session(&a, &th, None, Some(42), Some(true), false, NOW - 2_000, NOW, None).unwrap();
+        assert_eq!(
+            (unseen.status, unseen.status_since, unseen.excerpt.as_deref()),
+            (Status::Error, Some(NOW - 1_000), Some("The 'gpt-6.2-astra' model is not supported."))
+        );
+        let seen = codex_session(&a, &th, None, Some(42), Some(true), false, NOW, NOW, None).unwrap();
+        assert_eq!((seen.status, seen.excerpt.as_deref()), (Status::Idle, Some("The 'gpt-6.2-astra' model is not supported.")));
     }
 }

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::rollout::{file_path_of, is_turn_event, prose_of};
+use super::rollout::{error_message, file_path_of, is_turn_event, prose_of};
 use crate::transcript::{clip_input, clip_output, item, kept_whole, stopped, text_of, Image, Item, Page, IMAGES};
 use crate::util::{code, one_line, without_cd};
 
@@ -23,6 +23,7 @@ pub fn conversation_items(v: &Value, at: i64) -> Vec<Item> {
     let Some(p) = (v.get("type").and_then(Value::as_str) == Some("event_msg")).then(|| v.get("payload")).flatten() else { return Vec::new() };
     match p.get("type").and_then(Value::as_str) {
         Some("turn_aborted") => vec![stopped(at)],
+        Some("error" | "task_complete") => error_message(v).map(|e| vec![Item { failed: true, ..item(at, "note", e) }]).unwrap_or_default(),
         Some("item_completed") => {
             let Some(it) = p.get("item") else { return Vec::new() };
             let at = p.get("completed_at_ms").and_then(Value::as_i64).unwrap_or(at);
@@ -165,8 +166,10 @@ fn sent_images(v: &Value) -> Vec<Image> {
 }
 
 /// A page with the images of the prompt it starts with: they're on the line before the prompt,
-/// which the page before this one has, or the read before this one took.
+/// which the page before this one has, or the read before this one took. Also collapses adjacent
+/// identical error notes when Codex records both an `error` event and `task_complete.error`.
 pub fn with_images_before(rollout: &Path, mut page: Page) -> Page {
+    page.items.dedup_by(|b, a| a.kind == "note" && b.kind == "note" && a.failed && b.failed && a.text == b.text);
     let Some(first) = page.items.first().filter(|it| it.kind == "you").map(|it| it.cursor) else { return page };
     let before = crate::transcript::file_page(rollout, conversation_items, Some(first), 1).ok().and_then(|p| p.items.into_iter().last());
     if let Some(images) = before.filter(|it| it.kind == IMAGES) {
@@ -264,5 +267,46 @@ mod tests {
         assert_eq!((relative.text.as_str(), relative.file), ("Edit · `a.ts`", None));
         let image = done(serde_json::json!({ "type": "ImageView", "id": "exec-1", "path": "file:///Users/me/projects/kestrel/shots/after%20fix.png" }));
         assert_eq!((image.text.as_str(), image.file.as_deref()), ("Viewed an image · `after fix.png`", Some("/Users/me/projects/kestrel/shots/after fix.png")));
+    }
+
+    #[test]
+    fn turn_errors_show_as_failed_notes_and_deduplicate() {
+        let api_err = serde_json::json!({
+            "timestamp": "2026-12-03T00:47:10.606Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "task_complete",
+                "last_agent_message": null,
+                "error": {
+                    "message": r#"{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}"#,
+                    "codex_error_info": "other"
+                }
+            }
+        });
+        let items = conversation_items(&api_err, 100);
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            (items[0].kind, items[0].failed, items[0].text.as_str()),
+            ("note", true, "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.")
+        );
+        // Normal task_complete (no error, or error: null) produces no note.
+        let ok = serde_json::json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done","error":null}});
+        assert!(conversation_items(&ok, 101).is_empty());
+        // Standalone error event + repeated task_complete.error collapse to one note in a page.
+        let dir = crate::fixtures::scratch("codex-turn-error-dedup");
+        let path = dir.join("rollout.jsonl");
+        let prompt = serde_json::json!({"timestamp":"2026-12-03T00:47:08.938Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"Update Codealong"}]}}});
+        let standalone = serde_json::json!({"timestamp":"2026-12-03T00:47:10.500Z","type":"event_msg","payload":{"type":"error","message":"The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."}});
+        std::fs::write(&path, format!("{prompt}\n{standalone}\n{api_err}\n")).unwrap();
+        let page = with_images_before(&path, crate::transcript::file_page(&path, conversation_items, None, 20).unwrap());
+        let rows: Vec<(&str, bool, &str)> = page.items.iter().map(|i| (i.kind, i.failed, i.text.as_str())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("you", false, "Update Codealong"),
+                ("note", true, "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account."),
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
