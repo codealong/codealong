@@ -1519,7 +1519,8 @@ mod tests {
             let h = st.sessions.get_mut(&key).unwrap();
             h.remembered = true;
             h.remembered_file = Some(hosted_path.clone());
-            let _ = begin(h);
+            let turn = begin(h);
+            assert!(turn.send());
             let u1 = queue::enqueue(h, "User follow-up".into(), Some(QueueAuthor::User));
             let r1 = queue::enqueue(h, crate::send::by_codealong("Review 1"), Some(QueueAuthor::Codealong));
             let r2 = queue::enqueue(h, crate::send::by_codealong("Review 2"), Some(QueueAuthor::Codealong));

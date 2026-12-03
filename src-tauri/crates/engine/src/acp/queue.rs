@@ -86,6 +86,13 @@ impl QueueAuthor {
     pub fn for_resume(carries_on: bool, sender: Option<&crate::send::Sender>) -> Option<Self> {
         if carries_on { Some(Self::Codealong) } else { sender.and_then(Self::from_sender) }
     }
+
+    /// Authorship for a local CLI start (`Request::Start` -> `start_here`): agent-issued starts
+    /// (`spec.from.is_some() || spec.helper`) are `Agent` so unbylined helper prompts never land
+    /// in the user's reply box on Stop, while human CLI starts are `User`.
+    pub fn for_start(spec: &crate::start::StartSpec) -> Option<Self> {
+        Some(if spec.from.is_some() || spec.helper { Self::Agent } else { Self::User })
+    }
 }
 
 /// Internal queued prompt entry stored on `Hosted::queue`, `hosted.json`, and handover snapshots.
@@ -483,13 +490,15 @@ pub(super) fn take_next(h: &mut Hosted) -> Option<String> {
     take_next_for(h, None)
 }
 
-/// Persists a direct turn's `starting_prompt` to `hosted.json` under `TURN_SYNC` before committing
-/// it to `Hosted::starting_prompt` and acknowledging the send (`send_inner`, `adopt_inner`,
-/// `start_inner`). Preserves any existing `starting_prompt` (e.g. `send_held`'s original
-/// `HeldPrompt` id) and ensures concurrent enqueues converge to `[A, B]` on disk. Returns
-/// `Ok(false)` if `turn` was already stopped, or `Err` if `hosted.json` cannot be written so the
-/// caller reports failure instead of falsely returning `"Sent."`.
-pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: Option<QueueAuthor>) -> Result<bool> {
+/// Persists a direct turn's pre-dispatch queue state to `hosted.json` under `TURN_SYNC` before
+/// acknowledging the send (`send_or_carry_on`, `adopt_inner`, `start_inner`). When `track_prompt`
+/// is `true`, commits a tentative `StartingPrompt` (preserving any existing `starting_prompt` from
+/// `send_held`) ahead of `h.queue` so concurrent enqueues converge to `[A, B]` on disk. When
+/// `track_prompt` is `false` (`carry_on`, whose durability already comes from the prior cut's
+/// `turn` marker on disk), validates `hosted.json` without inserting generated recovery text as a
+/// second runnable queue item. Returns `Ok(false)` if `turn` was already stopped, or `Err` if
+/// `hosted.json` cannot be written.
+pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: Option<QueueAuthor>, track_prompt: bool) -> Result<bool> {
     let sync = lock_turn_sync();
     let (new_sp, write) = {
         let st = state();
@@ -499,7 +508,7 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
         let Some(h) = st.sessions.get(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) else {
             return Ok(false);
         };
-        let new_sp = h.starting_prompt.is_none().then(|| StartingPrompt {
+        let new_sp = (track_prompt && h.starting_prompt.is_none()).then(|| StartingPrompt {
             msg: make_as(text.to_string(), author),
             claim: Some(turn.clone()),
             in_flight: false,
@@ -516,9 +525,11 @@ pub(super) fn seed_starting_prompt(key: &str, turn: &Claim, text: &str, author: 
         if turn.stopped() {
             false
         } else if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
-            if h.starting_prompt.is_none() {
-                h.starting_prompt = new_sp;
-                h.queue_gen = h.queue_gen.wrapping_add(1);
+            if let Some(sp) = new_sp {
+                if h.starting_prompt.is_none() {
+                    h.starting_prompt = Some(sp);
+                    h.queue_gen = h.queue_gen.wrapping_add(1);
+                }
             }
             true
         } else {

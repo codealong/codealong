@@ -1410,6 +1410,10 @@ fn start_step(board: &Board, cfg: &crate::config::Config, s: &Schedule, prompt: 
     Step::Start { spec }
 }
 
+fn start_author(s: &Schedule, cause: &Cause) -> Option<crate::acp::QueueAuthor> {
+    crate::acp::QueueAuthor::from_sender(&if cause.by_check { Sender::Elsewhere } else { sender(s) })
+}
+
 /// Does a step: what it came to, and the session it went to (a copy, where its harness copied
 /// the session to go on with it), and the run left waiting.
 #[allow(clippy::too_many_arguments)]
@@ -1419,7 +1423,7 @@ fn act(engine: &Handle, board: &Board, cfg: &crate::config::Config, s: &Schedule
         Step::Fail { why } => (record(cause, Outcome::Failed, why, None), None, None),
         Step::Start { spec } => {
             let clean = StartSpec { from: None, helper: false, report: false, ..spec.clone() };
-            match crate::start::start_here_as(engine, &clean, Some(crate::acp::QueueAuthor::Codealong)).map_err(crate::util::words) {
+            match crate::start::start_here_as(engine, &clean, start_author(s, cause)).map_err(crate::util::words) {
                 Ok(started) => {
                     let said = format!("On {}{}", spec.account, spec.model.as_deref().map(|m| format!(", {m}")).unwrap_or_default());
                     if let (Some(key), true) = (&started.key, s.quiet) {
@@ -2946,5 +2950,20 @@ mod tests {
             Ok(sh) => assert_ne!(sh, "/bin/zsh", "Windows must not fall back to /bin/zsh"),
             Err(why) => assert!(why.contains("Git Bash"), "{why}"),
         });
+    }
+
+    #[test]
+    fn start_author_matches_schedule_sender_and_by_check() {
+        use crate::acp::QueueAuthor;
+        let user_sched = Schedule::default();
+        let agent_sched = Schedule { created_by: Some("claude:work:boss".into()), ..Schedule::default() };
+        let orch_sched = Schedule { orchestrates: Some(super::orchestrate::Orchestrates::default()), ..Schedule::default() };
+        let normal = Cause { said: "on schedule".into(), ..Cause::default() };
+        let checked = Cause { by_check: true, ..normal.clone() };
+        assert_eq!(start_author(&user_sched, &normal), Some(QueueAuthor::User));
+        assert_eq!(start_author(&agent_sched, &normal), Some(QueueAuthor::Codealong));
+        assert_eq!(start_author(&orch_sched, &normal), Some(QueueAuthor::Codealong));
+        assert_eq!(start_author(&user_sched, &checked), None);
+        assert_eq!(start_author(&agent_sched, &checked), None);
     }
 }
