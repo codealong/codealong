@@ -106,7 +106,9 @@ impl Remembered {
         } else {
             for entry in priority_next.into_iter().chain(queue) {
                 if queue::is_user(&entry) && !returned.iter().any(|r| r.id == entry.id) {
-                    returned.push(entry.into_wire());
+                    let key_e = (entry.at, queue_seq(&entry.id));
+                    let pos = returned.iter().position(|m| (m.at, queue_seq(&m.id)) > key_e).unwrap_or(returned.len());
+                    returned.insert(pos, entry.into_wire());
                 }
             }
             (Vec::new(), Vec::new())
@@ -380,7 +382,17 @@ fn queue_write_inner(
             queue.push(m.clone());
         }
     }
-    let priority_next_ids: Vec<String> = base_priority.iter().map(|m| m.id.clone()).collect();
+    let mut priority_next_ids: Vec<String> = Vec::with_capacity(base_priority.len() + 1);
+    if let Some(sp) = &h.starting_prompt {
+        if sp.priority && !sp.in_flight {
+            priority_next_ids.push(sp.msg.id.clone());
+        }
+    }
+    for m in base_priority {
+        if !priority_next_ids.iter().any(|id| id == &m.id) {
+            priority_next_ids.push(m.id.clone());
+        }
+    }
     let mut returned = next_returned.map_or_else(|| h.returned.clone(), <[QueuedMessage]>::to_vec);
     // Persist an uncertain `in_flight` user prompt ONLY in disk `returned` (leaving `in_flight`
     // None on disk), ahead of any `deferred_returned` prompts: both pre-`d08a89973` builds (which
@@ -656,7 +668,7 @@ mod tests {
                 cwd: "/w".into(),
                 running: true,
                 since: 1000,
-                starting_prompt: Some(queue::StartingPrompt { msg: in_flight.clone(), claim: None, in_flight: true, deferred_returned: Vec::new() }),
+                starting_prompt: Some(queue::StartingPrompt { in_flight: true, ..queue::StartingPrompt::new(in_flight.clone(), None) }),
                 queue: vec![waiting.clone()],
                 remembered: true,
                 remembered_file: Some(path.clone()),
