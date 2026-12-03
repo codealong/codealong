@@ -243,7 +243,7 @@ pub(super) fn snapshot_unflushed_queues(pick: impl Fn(&str) -> bool) -> Vec<supe
     unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).values().filter(|q| pick(&q.account)).cloned().collect()
 }
 
-fn pending_turn_mark(key: &str) -> Option<(i64, TurnMark)> {
+pub(super) fn pending_turn_mark(key: &str) -> Option<(i64, TurnMark)> {
     unflushed_queues()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -258,6 +258,8 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
     let existing_mark = pending_turn_mark(key);
     let st = state();
     st.sessions.get(key).map(|h| {
+        let model = h.pending_model.clone().or_else(|| h.inherited_switch.0.clone());
+        let effort = h.pending_effort.clone().or_else(|| h.inherited_switch.1.clone());
         let mut q = match queue_write_for(key, h, None, None) {
             Some(w) => super::handover::HandedRecoveredQueue::from_queue_write(
                 key,
@@ -266,17 +268,32 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                 h.cwd.clone(),
                 &w,
                 existing_mark,
-                h.pending_model.clone(),
-                h.pending_effort.clone(),
+                model,
+                effort,
             ),
             None => {
                 let mut all_q = Vec::new();
+                let mut priority_next_ids: Vec<String> = Vec::new();
+                if let Some(sp) = h.starting_prompt.as_ref().filter(|s| !s.in_flight) {
+                    all_q.push(sp.msg.clone());
+                    if sp.priority {
+                        priority_next_ids.push(sp.msg.id.clone());
+                    }
+                }
                 if let Some(sc) = h.steering.as_ref().filter(|s| !s.written && !s.superseded) {
-                    all_q.push(sc.msg.clone());
+                    if !all_q.iter().any(|e| e.id == sc.msg.id) {
+                        all_q.push(sc.msg.clone());
+                    }
+                    if sc.priority && !priority_next_ids.iter().any(|id| id == &sc.msg.id) {
+                        priority_next_ids.push(sc.msg.id.clone());
+                    }
                 }
                 for p in &h.priority_next {
                     if !all_q.iter().any(|e| e.id == p.id) {
                         all_q.push(p.clone());
+                    }
+                    if !priority_next_ids.iter().any(|id| id == &p.id) {
+                        priority_next_ids.push(p.id.clone());
                     }
                 }
                 for m in &h.queue {
@@ -291,7 +308,7 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     cwd: h.cwd.clone(),
                     queue: all_q,
                     priority_next: Vec::new(),
-                    priority_next_ids: h.priority_next.iter().map(|m| m.id.clone()).collect(),
+                    priority_next_ids,
                     returned: h.returned.clone(),
                     clear_turn_began: match existing_mark {
                         Some((b, TurnMark::Done)) => Some(b),
@@ -299,8 +316,8 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     },
                     pending_turn_mark: existing_mark,
                     dispatch_idle_priority: true,
-                    pending_model: h.pending_model.clone(),
-                    pending_effort: h.pending_effort.clone(),
+                    pending_model: model,
+                    pending_effort: effort,
                 }
             }
         };
@@ -470,7 +487,7 @@ fn queue_write_inner(
     let base_queue = next_queue.unwrap_or(&h.queue);
     let base_priority = next_priority.unwrap_or(&h.priority_next);
     let steering = (!omit_steering).then_some(h.steering.as_ref()).flatten();
-    let unwritten_steer = steering.filter(|s| !s.written && !s.superseded).map(|s| &s.msg);
+    let unwritten_steer = steering.filter(|s| !s.written && !s.superseded);
     let mut queue = Vec::with_capacity(
         base_queue.len()
             + base_priority.len()
@@ -484,9 +501,9 @@ fn queue_write_inner(
     } else if let Some(msg) = extra_starting {
         queue.push(msg.clone());
     }
-    if let Some(msg) = unwritten_steer {
-        if !queue.iter().any(|m| m.id == msg.id) && !base_queue.iter().any(|m| m.id == msg.id) {
-            queue.push(msg.clone());
+    if let Some(sc) = unwritten_steer {
+        if !queue.iter().any(|m| m.id == sc.msg.id) && !base_queue.iter().any(|m| m.id == sc.msg.id) {
+            queue.push(sc.msg.clone());
         }
     }
     // Keep `priority_next` in the backward-readable disk `queue` ahead of `base_queue` and record
@@ -501,10 +518,15 @@ fn queue_write_inner(
             queue.push(m.clone());
         }
     }
-    let mut priority_next_ids: Vec<String> = Vec::with_capacity(base_priority.len() + 1);
+    let mut priority_next_ids: Vec<String> = Vec::with_capacity(base_priority.len() + 2);
     if let Some(sp) = &h.starting_prompt {
         if sp.priority && !sp.in_flight {
             priority_next_ids.push(sp.msg.id.clone());
+        }
+    }
+    if let Some(sc) = unwritten_steer.filter(|s| s.priority) {
+        if !priority_next_ids.iter().any(|id| id == &sc.msg.id) {
+            priority_next_ids.push(sc.msg.id.clone());
         }
     }
     for m in base_priority {

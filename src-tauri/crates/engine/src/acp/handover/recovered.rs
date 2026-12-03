@@ -3,7 +3,6 @@
 //! couldn't flush or run in the previous build.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::Ordering;
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
@@ -11,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 
 use super::{has_idle_work, merge_returned};
-use crate::acp::{notify, queue, remember, state, Change, HeldPrompt, Hosted, TurnMark, HANDING_OVER};
+use crate::acp::{notify, queue, remember, state, Change, Claim, HeldPrompt, Hosted, TurnMark};
 use crate::model::QueuedMessage;
 
 /// Queue recovery snapshot carried across `exec` in `serve.rs::Handover` when a steering rollback
@@ -86,6 +85,7 @@ struct ActiveIdleDispatch {
     pending_init: bool,
     carried_by_handover: bool,
     in_flight: bool,
+    turn: Option<Claim>,
 }
 
 /// Idle priority/follow-up/switch dispatches tracked from `take_over_recovered_queues` through
@@ -115,6 +115,36 @@ pub(super) fn mark_active_idle_for_handover(pick: &impl Fn(&str) -> bool, handed
 
 pub(in crate::acp) fn clear_active_idle_dispatch(key: &str) {
     active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+}
+
+pub(in crate::acp) fn attach_idle_dispatch_turn(key: &str, turn: &Claim) {
+    if let Some(d) = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
+        d.turn = Some(turn.clone());
+    }
+}
+
+pub(in crate::acp) fn clear_active_idle_dispatch_for_turn(key: &str, turn: &Claim) {
+    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    if map.get(key).is_some_and(|d| d.turn.as_ref().is_some_and(|t| t.is(turn))) {
+        map.remove(key);
+    }
+}
+
+pub(in crate::acp) fn clear_active_idle_dispatch_if(key: &str, cancel_gen: u64, queue_gen: u64) {
+    let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
+    if map.get(key).is_some_and(|d| d.cancel_gen == cancel_gen && d.queue_gen == queue_gen) {
+        map.remove(key);
+    }
+}
+
+pub(super) fn schedule_idle_dispatch(key: String, account: String, cancel_gen: u64, queue_gen: u64, notify_ready: bool) {
+    active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
+        key.clone(),
+        ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, carried_by_handover: false, in_flight: false, turn: None },
+    );
+    if notify_ready {
+        dispatch_recovered_idle_priority(key, account, cancel_gen, queue_gen);
+    }
 }
 
 pub(in crate::acp) fn is_idle_dispatch_carried(key: &str) -> bool {
@@ -355,7 +385,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
             if let Some((cancel_gen, queue_gen)) = dispatch_gens {
                 active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).insert(
                     key.clone(),
-                    ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, carried_by_handover: false, in_flight: false },
+                    ActiveIdleDispatch { account: account.clone(), cancel_gen, queue_gen, pending_init: !notify_ready, carried_by_handover: false, in_flight: false, turn: None },
                 );
                 if notify_ready {
                     to_dispatch_idle.push((key, account, cancel_gen, queue_gen));
@@ -451,14 +481,16 @@ fn dispatch_recovered_idle_with_lookup(
         };
         enum ClaimedWork {
             Prompt(HeldPrompt),
-            SwitchOnly { id: String, cwd: String, model: Option<String>, effort: Option<String> },
+            SwitchOnly { id: String, cwd: String, already_loaded: bool, turn: Claim },
         }
+        let mut notify_disabled = false;
         let claimed = {
             let _sync = remember::lock_turn_sync();
             let mut st = state();
+            let is_alive = crate::acp::alive(&st, &account);
             let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
             let still_ours = map.get(&key).is_some_and(|d| {
-                !HANDING_OVER.load(Ordering::SeqCst)
+                !super::is_handing_over_account(&account)
                     && d.cancel_gen == expected_cancel_gen
                     && d.queue_gen == expected_queue_gen
                     && !d.carried_by_handover
@@ -468,23 +500,49 @@ fn dispatch_recovered_idle_with_lookup(
                 None
             } else {
                 let work = st.sessions.get_mut(&key).and_then(|h| {
-                    if h.running || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
+                    if h.running || h.deleting || h.cut_off.is_some() || h.unflushed_pause.is_some() || h.cancel_gen != expected_cancel_gen {
                         return None;
                     }
-                    if let Some((msg, _priority)) = queue::take_next_prompt(h) {
-                        h.steering = Some(crate::acp::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()));
+                    if let Some((msg, priority)) = queue::take_next_prompt(h) {
+                        h.steering = Some(crate::acp::steer::SteerClaim::new(msg.clone(), Vec::new(), Vec::new()).with_priority(priority));
                         Some(ClaimedWork::Prompt(msg))
                     } else if h.pending_model.is_some() || h.pending_effort.is_some() {
-                        h.loading += 1;
-                        Some(ClaimedWork::SwitchOnly { id: h.id.clone(), cwd: h.cwd.clone(), model: h.pending_model.clone(), effort: h.pending_effort.clone() })
+                        let already_loaded = h.loaded && is_alive;
+                        if !already_loaded {
+                            if let Err(e) = acct_cfg.ensure_on() {
+                                (h.pending_model, h.pending_effort, h.dispatch_idle) = (None, None, false);
+                                let msg = format!("Couldn't apply queued switch after restart: {e:#}");
+                                match h.error.as_mut() {
+                                    Some(ex) => {
+                                        ex.push(' ');
+                                        ex.push_str(&msg);
+                                    }
+                                    None => h.error = Some(msg),
+                                }
+                                notify_disabled = true;
+                                return None;
+                            }
+                        }
+                        let turn = crate::acp::begin(h);
+                        h.dispatch_idle = false;
+                        if !already_loaded {
+                            if !is_alive {
+                                (h.loaded, h.held) = (false, false);
+                            }
+                            h.loading += 1;
+                        }
+                        Some(ClaimedWork::SwitchOnly { id: h.id.clone(), cwd: h.cwd.clone(), already_loaded, turn })
                     } else {
                         h.dispatch_idle = false;
                         None
                     }
                 });
-                if work.is_some() {
+                if let Some(ref w) = work {
                     if let Some(d) = map.get_mut(&key) {
                         d.in_flight = true;
+                        if let ClaimedWork::SwitchOnly { turn, .. } = w {
+                            d.turn = Some(turn.clone());
+                        }
                     }
                 } else {
                     map.remove(&key);
@@ -492,25 +550,38 @@ fn dispatch_recovered_idle_with_lookup(
                 work
             }
         };
+        if notify_disabled {
+            notify(Change::Board);
+        }
         let Some(work) = claimed else { return };
         #[cfg(test)]
         run_after_cold_idle_dequeue_hook(&key);
         match work {
-            ClaimedWork::SwitchOnly { id, cwd, model, effort } => {
-                crate::acp::options::apply_recovered_switch_only(&acct_cfg, &key, &id, &cwd, model, effort);
+            ClaimedWork::SwitchOnly { id, cwd, already_loaded, turn } => {
+                crate::acp::options::apply_recovered_switch_only(&acct_cfg, &key, &id, &cwd, already_loaded, turn, expected_cancel_gen, expected_queue_gen);
             }
             ClaimedWork::Prompt(msg) => {
                 if let Err(e) = crate::acp::send_held(&acct_cfg, &key, msg.clone(), expected_cancel_gen, None) {
                     let sync = remember::lock_turn_sync();
-                    let carried = {
+                    let (captured, in_progress) = {
                         let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
-                        let was_carried = map.get(&key).is_some_and(|d| d.carried_by_handover) || HANDING_OVER.load(Ordering::SeqCst);
-                        if map.get(&key).is_some_and(|d| d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen) {
+                        let captured = map.get(&key).is_some_and(|d| d.carried_by_handover);
+                        let in_progress = !captured && super::is_handing_over_account(&account);
+                        if !in_progress && map.get(&key).is_some_and(|d| d.cancel_gen == expected_cancel_gen && d.queue_gen == expected_queue_gen) {
                             map.remove(&key);
                         }
-                        was_carried
+                        (captured, in_progress)
                     };
-                    if carried {
+                    if in_progress {
+                        let mut st = state();
+                        if let Some(h) = st.sessions.get_mut(&key) {
+                            if h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id) {
+                                h.dispatch_idle = true;
+                            }
+                        }
+                        return;
+                    }
+                    if captured {
                         let mut st = state();
                         if let Some(h) = st.sessions.get_mut(&key) {
                             if h.steering.as_ref().is_some_and(|s| s.msg.id == msg.id) {

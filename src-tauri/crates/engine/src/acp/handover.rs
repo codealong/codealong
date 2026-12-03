@@ -16,7 +16,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+#[cfg(test)]
+use std::sync::OnceLock;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,9 @@ use serde_json::Value;
 
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
-pub(super) use recovered::{clear_active_idle_dispatch, flush_deferred_idle_dispatches, is_idle_dispatch_carried};
+pub(super) use recovered::{
+    attach_idle_dispatch_turn, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, flush_deferred_idle_dispatches, is_idle_dispatch_carried,
+};
 #[cfg(test)]
 pub(super) use recovered::{
     flush_deferred_idle_dispatches_with, has_active_idle_dispatch, pending_idle_dispatch_keys, set_after_cold_idle_dequeue_hook, take_over_recovered_queues_with,
@@ -119,6 +123,16 @@ struct HandedSession {
     /// carried queue/returned list is empty.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     queue_dirty: bool,
+    /// Unflushed turn mark from `UNFLUSHED_QUEUES` (e.g. `TurnMark::Done` after a failed turn-end
+    /// write) carried on `HandedSession` so `take_over` / `restore_unreused_sessions` flushes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_turn_mark: Option<(i64, TurnMark)>,
+    /// Idle recovery dispatch intent carried so unreused-adapter fallback keeps runnable idle work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dispatch_idle: bool,
+    /// Queued-switch failure note for an active turn, preserved across handover until turn end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turn_switch_err: Option<String>,
 }
 
 /// Serializes `HandedSession::queue` as bare strings for rollback compatibility with pre-#331 builds.
@@ -226,31 +240,102 @@ pub(super) fn has_idle_work(h: &Hosted) -> bool {
         || h.pending_effort.is_some()
 }
 
+/// Whether `h` is mid-pickup (after `Begin::Start` or switch-only claim, before `session/prompt`
+/// commits `TurnMark::Active`) with unwritten prompt or switch work that must survive handover.
+pub(super) fn has_uncommitted_pickup(h: &Hosted) -> bool {
+    h.running
+        && h.prompt_id.is_none()
+        && h.cut_off.is_none()
+        && h.unflushed_pause.is_none()
+        && !h.turn.as_ref().is_some_and(|t| t.stopped() || t.is_cancelled())
+        && (h.starting_prompt.as_ref().is_some_and(|sp| !sp.in_flight)
+            || h.pending_model.is_some()
+            || h.pending_effort.is_some()
+            || h.inherited_switch.0.is_some()
+            || h.inherited_switch.1.is_some())
+}
+
+/// Handles a pickup failure in `send_or_carry_on` that occurred because a server handover started
+/// or already captured this idle dispatch: when handover has not captured it yet, restores the
+/// unwritten `starting_prompt` and `inherited_switch` back into idle state with `dispatch_idle`
+/// set so `hand_over_with` captures them intact; when already captured, clears the old turn cleanly
+/// without returning or dropping the carried prompt. Returns `true` if handled.
+pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) -> bool {
+    let captured = is_idle_dispatch_carried(key);
+    let in_progress = !captured && is_handing_over_account(account);
+    if !captured && !in_progress {
+        return false;
+    }
+    let _sync = super::remember::lock_turn_sync();
+    if captured {
+        clear_active_idle_dispatch_for_turn(key, turn);
+    }
+    let mut st = state();
+    if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+        (h.running, h.turn, h.prompt_id, h.inherited_applying) = (false, None, None, false);
+        if in_progress {
+            if let Some(sp) = h.starting_prompt.take().filter(|s| !s.in_flight) {
+                if sp.priority {
+                    h.priority_next.insert(0, sp.msg);
+                } else {
+                    h.queue.insert(0, sp.msg);
+                }
+            }
+            if h.pending_model.is_none() {
+                h.pending_model = h.inherited_switch.0.take();
+            }
+            if h.pending_effort.is_none() {
+                h.pending_effort = h.inherited_switch.1.take();
+            }
+            h.dispatch_idle = true;
+        } else {
+            (h.starting_prompt, h.inherited_switch) = (None, (None, None));
+        }
+    }
+    true
+}
+
 /// Whether any ACP adapter process is currently running and alive, or any session holds an
 /// unflushed pre-dispatch Stop pause, unflushed recovered queue, or in-flight/deferred idle
 /// dispatch that must survive a server `exec` (`server.rs` `Request::HandOver`).
 pub fn any_running() -> bool {
     let st = state();
     st.agents.values().any(|a| !a.client.is_closed())
-        || st.sessions.values().any(|h| h.unflushed_pause.is_some() || (!h.running && h.dispatch_idle && h.cut_off.is_none() && has_idle_work(h)))
+        || st.sessions.values().any(|h| {
+            h.unflushed_pause.is_some()
+                || (!h.running && h.dispatch_idle && h.cut_off.is_none() && has_idle_work(h))
+                || has_uncommitted_pickup(h)
+        })
         || super::remember::has_unflushed_queues()
         || recovered::has_any_active_idle_dispatch()
 }
 
-/// Accounts currently being drained by `hand_over_with`, tracked per account so parallel tests
-/// can exercise skipped-adapter rollover without mutating process-wide `HANDING_OVER`.
+/// Test-only per-account handover gate so parallel unit tests can exercise handover races
+/// without mutating process-wide `HANDING_OVER`.
+#[cfg(test)]
 static HANDING_OVER_ACCOUNTS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 
+#[cfg(test)]
 fn handing_over_accounts() -> &'static Mutex<HashMap<String, usize>> {
     HANDING_OVER_ACCOUNTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(super) fn is_handing_over_account(account: &str) -> bool {
-    HANDING_OVER.load(Ordering::SeqCst) || handing_over_accounts().lock().unwrap_or_else(|e| e.into_inner()).contains_key(account)
+    #[cfg(test)]
+    {
+        HANDING_OVER.load(Ordering::SeqCst) || handing_over_accounts().lock().unwrap_or_else(|e| e.into_inner()).contains_key(account)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = account;
+        HANDING_OVER.load(Ordering::SeqCst)
+    }
 }
 
-struct HandingOverAccountsGuard(Vec<String>);
+#[cfg(test)]
+pub(super) struct HandingOverAccountsGuard(Vec<String>);
 
+#[cfg(test)]
 impl HandingOverAccountsGuard {
     fn enter(accounts: Vec<String>) -> Self {
         let mut map = handing_over_accounts().lock().unwrap_or_else(|e| e.into_inner());
@@ -261,6 +346,7 @@ impl HandingOverAccountsGuard {
     }
 }
 
+#[cfg(test)]
 impl Drop for HandingOverAccountsGuard {
     fn drop(&mut self) {
         let mut map = handing_over_accounts().lock().unwrap_or_else(|e| e.into_inner());
@@ -273,6 +359,11 @@ impl Drop for HandingOverAccountsGuard {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn enter_handing_over_account_for_test(account: &str) -> HandingOverAccountsGuard {
+    HandingOverAccountsGuard::enter(vec![account.to_string()])
 }
 
 /// Captures every session with an unflushed Stop pause (`Hosted::unflushed_pause`), independently
@@ -340,13 +431,13 @@ pub fn hand_over() -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
 }
 
 pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<HandedRecoveredQueue>) {
-    let matching_accounts: Vec<String> = {
+    #[cfg(test)]
+    let _ho_guard = {
         let st = state();
         let mut names: HashSet<String> = st.agents.keys().filter(|n| pick(n)).cloned().collect();
         names.extend(st.sessions.values().filter(|h| pick(&h.account)).map(|h| h.account.clone()));
-        names.into_iter().collect()
+        HandingOverAccountsGuard::enter(names.into_iter().collect())
     };
-    let _ho_guard = HandingOverAccountsGuard::enter(matching_accounts);
     let mut handed = hand_over_matching(&pick);
     let drain_deadline = Instant::now() + ROLLBACK_DRAIN_WAIT;
     let skipped: Vec<Arc<Agent>> = {
@@ -372,6 +463,9 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
             if super::remember::has_unflushed_queue(&s.key) {
                 s.queue_dirty = true;
             }
+            if s.pending_turn_mark.is_none() {
+                s.pending_turn_mark = super::remember::pending_turn_mark(&s.key);
+            }
             // Every session carried in a live `Handed` adapter (running or loaded idle) is owned
             // by `HandedSession` and flushed once in `take_over`; never duplicate it in `recovered`.
             handed_live.insert(s.key.clone());
@@ -386,13 +480,13 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
             .filter(|(k, h)| {
                 pick(&h.account)
                     && !handed_live.contains(*k)
-                    && !h.running
-                    && h.cut_off.is_none()
-                    && h.unflushed_pause.is_none()
-                    && has_idle_work(h)
-                    && (h.dispatch_idle
-                        || skipped_accounts.contains(&h.account)
-                        || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg))
+                    && (((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h))
+                        && (h.dispatch_idle
+                            || skipped_accounts.contains(&h.account)
+                            || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg)))
+                        || (has_uncommitted_pickup(h)
+                            && (skipped_accounts.contains(&h.account)
+                                || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg))))
             })
             .map(|(k, _)| k.clone())
             .collect()
@@ -550,6 +644,9 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     steer_recovery,
                     unflushed_pause: h.unflushed_pause,
                     queue_dirty: super::remember::has_unflushed_queue(&key),
+                    pending_turn_mark: super::remember::pending_turn_mark(&key),
+                    dispatch_idle: h.dispatch_idle || (!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h)),
+                    turn_switch_err: h.turn_switch_err.clone(),
                 });
             }
             if ok && handed.pending_ids.iter().any(|id| !prompt_ids.contains(id)) {
@@ -895,8 +992,14 @@ fn terminate_unreattached(pid: u32, snap: TreeSnapshot) -> bool {
 /// pauses, drafts (including steering snapshots), queued follow-ups, and active-turn cut markers
 /// into any cold-loaded state by turn order so neither queued prompts nor turn boundaries are lost
 /// and stopped or finished turns are never revived.
+#[cfg(test)]
 fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, terminated: bool) -> bool {
+    restore_unreused_sessions_with(account, sessions, terminated, super::NOTIFY.get().is_some())
+}
+
+fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, terminated: bool, notify_ready: bool) -> bool {
     let mut pending: Vec<UnreusedSync> = Vec::new();
+    let mut to_dispatch_idle: Vec<(String, u64, u64)> = Vec::new();
     let now = crate::util::now_ms();
     {
         let mut st = state();
@@ -907,6 +1010,10 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
             if s.unflushed_pause.is_none()
                 && !s.running
                 && !s.queue_dirty
+                && s.pending_turn_mark.is_none()
+                && s.pending_model.is_none()
+                && s.pending_effort.is_none()
+                && !s.dispatch_idle
                 && s.returned.is_empty()
                 && s.steer_recovery.as_ref().is_none_or(|r| !super::steer::snapshot_has_returned(r))
                 && handed_queue.is_empty()
@@ -929,6 +1036,9 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
                 super::steer::merge_snapshot_returned(rec, &mut returned);
             }
             let mut error = s.error;
+            let mut restored_model = None;
+            let mut restored_effort = None;
+            let mut restored_dispatch_idle = false;
             let (mut queue, mut pnext, cut_off, not_cut_off, unflushed_pause, sync_item) = if let Some((cancel_id, at)) = s.unflushed_pause {
                 if let Some(p) = prev {
                     if !s.queue_dirty {
@@ -1077,7 +1187,24 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
                     persist_active_cut = None;
                     error = Some("Its previous agent is still running; couldn't stop it to recover.".into());
                 }
-                if cut_off.is_none() {
+                let keep_idle_dispatch = terminated
+                    && cut_off.is_none()
+                    && pending_pause.is_none()
+                    && s.cut_off.is_none()
+                    && (s.dispatch_idle || not_cut_off.is_none())
+                    && (s.starting_prompt.is_some()
+                        || !priority_next.is_empty()
+                        || !handed_queue.is_empty()
+                        || s.pending_model.is_some()
+                        || s.pending_effort.is_some());
+                if keep_idle_dispatch {
+                    if let Some(sp) = s.starting_prompt {
+                        handed_queue.insert(0, sp);
+                    }
+                    restored_model = s.pending_model;
+                    restored_effort = s.pending_effort;
+                    restored_dispatch_idle = true;
+                } else if cut_off.is_none() {
                     let mut all_q = Vec::new();
                     if let Some(sp) = s.starting_prompt {
                         all_q.push(sp);
@@ -1092,6 +1219,8 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
                     Some(UnreusedSync::Mark(key.clone(), stale_cut, TurnMark::Done, remembered))
                 } else if let Some(active_cut) = persist_active_cut {
                     Some(UnreusedSync::Mark(key.clone(), active_cut, TurnMark::Active, remembered))
+                } else if let Some((mark_began, mark)) = s.pending_turn_mark {
+                    Some(UnreusedSync::Mark(key.clone(), mark_began, mark, remembered))
                 } else {
                     (s.queue_dirty || !returned.is_empty() || !handed_queue.is_empty() || !priority_next.is_empty()).then(|| UnreusedSync::Queue(key.clone(), remembered))
                 };
@@ -1100,6 +1229,9 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
             queue::normalize(&mut queue);
             pnext.retain(|p| !queue.iter().any(|q| q.id == p.id));
             let note_seq = s.note_seq.max(s.since).max(prev_seq).max(unflushed_pause.map_or(0, |(id, _)| id)).max(cut_off.unwrap_or(0));
+            if restored_dispatch_idle {
+                to_dispatch_idle.push((s.key.clone(), 0, 0));
+            }
             st.sessions.insert(
                 s.key,
                 Hosted {
@@ -1118,6 +1250,9 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
                     queue,
                     priority_next: pnext,
                     returned,
+                    pending_model: restored_model,
+                    pending_effort: restored_effort,
+                    dispatch_idle: restored_dispatch_idle,
                     error,
                     options: s.options,
                     no_model: s.no_model,
@@ -1135,11 +1270,12 @@ fn restore_unreused_sessions(account: &str, sessions: Vec<HandedSession>, termin
             }
         }
     }
-    if pending.is_empty() {
-        return false;
-    }
+    let changed = !pending.is_empty() || !to_dispatch_idle.is_empty();
     flush_unreused_sync(pending);
-    true
+    for (key, cancel_gen, queue_gen) in to_dispatch_idle {
+        recovered::schedule_idle_dispatch(key, account.to_string(), cancel_gen, queue_gen, notify_ready);
+    }
+    changed
 }
 
 /// Restores adapter-independent pending Stop pauses carried across a server `exec`
@@ -1226,6 +1362,10 @@ pub fn take_over_pauses(pauses: Vec<HandedPause>) -> usize {
 /// Must run before the engine's first board scan so handed-over active turns clear the `cut_off`
 /// mark `load_remembered` reads from `hosted.json`. Returns how many adapters were taken over.
 pub fn take_over(handed: Vec<Handed>) -> usize {
+    take_over_with(handed, super::NOTIFY.get().is_some())
+}
+
+pub(super) fn take_over_with(handed: Vec<Handed>, notify_ready: bool) -> usize {
     let expected_packages = package_stamp();
     let told = client_capabilities();
     let any_pkg_stale = handed.iter().any(|h| h.packages.as_deref().is_some_and(|was| was != expected_packages));
@@ -1237,7 +1377,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             let snap = snapshot_adapter_tree(h.pid, h.own_group);
             let terminated = terminate_unreattached(h.pid, snap);
             h.close_fds();
-            restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions), terminated);
+            restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
             continue;
         }
         let stale_told = h.told.as_ref() != Some(&told);
@@ -1255,7 +1395,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                 let snap = snapshot_adapter_tree(h.pid, h.own_group);
                 let terminated = terminate_unreattached(h.pid, snap);
                 h.close_fds();
-                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions), terminated);
+                restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
                 continue;
             }
             if !can_restart {
@@ -1339,7 +1479,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
             Err(e) => {
                 eprintln!("Couldn't take ACP adapter for {} over: {e}", h.account);
                 let terminated = terminate_unreattached(h.pid, pre_snap);
-                restored_unreused |= restore_unreused_sessions(&h.account, std::mem::take(&mut h.sessions), terminated);
+                restored_unreused |= restore_unreused_sessions_with(&h.account, std::mem::take(&mut h.sessions), terminated, notify_ready);
                 continue;
             }
         };
@@ -1352,6 +1492,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
         let mut to_pause_turn = Vec::new();
         let mut to_flush_pause = Vec::new();
         let mut to_note_queue = Vec::new();
+        let mut to_note_queue_and_mark = Vec::new();
         {
             let mut st = state();
             st.agents.insert(h.account.clone(), ag.clone());
@@ -1402,6 +1543,7 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 returned: live_returned,
                                 pending_model: s.pending_model,
                                 pending_effort: s.pending_effort,
+                                turn_switch_err: s.turn_switch_err,
                                 replaying: false,
                                 text: s.text,
                                 tool: s.tool,
@@ -1416,7 +1558,9 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                                 ..Default::default()
                             },
                         );
-                        if persist_queue {
+                        if let Some(mark) = s.pending_turn_mark.filter(|_| !suppressed && s.remembered) {
+                            to_note_queue_and_mark.push((s.key.clone(), mark));
+                        } else if persist_queue {
                             to_note_queue.push(s.key.clone());
                         }
                         if suppressed {
@@ -1535,6 +1679,12 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         if remembered {
                             to_flush_pause.push((key.clone(), cancel_id, at));
                         }
+                    } else if let Some(mark) = s.pending_turn_mark {
+                        if remembered {
+                            to_note_queue_and_mark.push((key.clone(), mark));
+                        } else if persist_queue {
+                            to_note_queue.push(key.clone());
+                        }
                     } else if persist_queue {
                         to_note_queue.push(key.clone());
                     }
@@ -1568,6 +1718,12 @@ pub fn take_over(handed: Vec<Handed>) -> usize {
                         }
                     });
                 }
+            }
+        }
+        if !to_note_queue_and_mark.is_empty() {
+            let sync = super::remember::lock_turn_sync();
+            for (key, mark) in to_note_queue_and_mark {
+                let _ = super::remember::try_note_queue_and_turn_locked(&sync, &key, Some(mark));
             }
         }
         for key in to_note_queue {
@@ -2561,6 +2717,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         let bytes = serde_json::to_vec(&sample).unwrap();
 
@@ -2885,6 +3044,9 @@ done
             steer_recovery: None,
             unflushed_pause: Some((2501, 2500)),
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         })
         .unwrap();
         let decoded: HandedSession = serde_json::from_slice(&serialized).unwrap();
@@ -3180,6 +3342,9 @@ done
                 }),
                 unflushed_pause: None,
                 queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
             }],
             stdin_fd: -1,
             stdout_fd: -1,
@@ -3258,6 +3423,9 @@ done
             }),
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(account, vec![sess_steer], true));
         assert_eq!(
@@ -3335,6 +3503,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_a, vec![sess_a], true));
         {
@@ -3390,6 +3561,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_b, vec![sess_b], true));
         {
@@ -3465,6 +3639,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c], true));
         let texts_c: Vec<String> = state().sessions[&key_c].returned.iter().map(|m| m.text.clone()).collect();
@@ -3514,6 +3691,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_c, vec![sess_c2], true));
         assert_eq!(state().sessions[&key_c2].returned.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), vec!["Prompt 1", "Prompt 2"]);
@@ -3595,6 +3775,9 @@ done
                 steer_recovery: None,
                 unflushed_pause: None,
                 queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
             };
             assert!(restore_unreused_sessions(acct_e, vec![sess_e], true));
             assert_eq!(state().sessions[&key_e].cut_off, None);
@@ -3642,6 +3825,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f1], true));
         let disk_f1 = super::super::remember::load_remembered_in(&path_f1, 2600);
@@ -3692,6 +3878,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_f, vec![sess_f2], true));
         assert_eq!(state().sessions[&key_f2].unflushed_pause, Some((2501, 2500)), "failed flush of newer pause over older pause must retain unflushed_pause");
@@ -3743,6 +3932,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_g, vec![sess_g], true));
         {
@@ -3861,6 +4053,9 @@ done
                     steer_recovery: None,
                     unflushed_pause: None,
                     queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
                 }],
                 stdin_fd: -1,
                 stdout_fd: -1,
@@ -3919,6 +4114,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_blk, vec![sess_blk], false));
         {
@@ -3999,6 +4197,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_run, vec![sess_run], true));
         {
@@ -4057,6 +4258,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_cut, vec![sess_cut], true));
         assert_eq!(state().sessions[&key_cut].cut_off, Some(2000));
@@ -4116,6 +4320,9 @@ done
             steer_recovery: Some(snap_st.clone()),
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_st_x, vec![sess_st_x], true));
         assert_eq!(
@@ -4226,6 +4433,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_rq, vec![sess_rq], false));
         let block_seq = state().sessions[&key_rq].note_seq;
@@ -4342,6 +4552,9 @@ done
             steer_recovery: None,
             unflushed_pause: None,
             queue_dirty: true,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
         };
         assert!(restore_unreused_sessions(acct_dirty, vec![sess_dirty], true));
         assert!(state().sessions[&key_dirty].returned.is_empty(), "dirty empty handed returned must not resurrect delivered cold draft");

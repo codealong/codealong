@@ -193,6 +193,12 @@ struct Hosted {
     /// queued prompt starts its turn). Always None while `running` is false.
     pending_model: Option<String>,
     pending_effort: Option<String>,
+    /// Idle switches claimed by `Begin::Start`, applied before `session/prompt`.
+    inherited_switch: (Option<String>, Option<String>),
+    /// True while `apply_inherited_before_prompt` runs RPCs for `inherited_switch`.
+    inherited_applying: bool,
+    /// Queued-switch failure note for the active turn, carried across server handover.
+    turn_switch_err: Option<String>,
     /// Idle recovery dispatch intent surviving successful `hosted.json` writes until claimed/emptied.
     dispatch_idle: bool,
     /// Replaying history into the process (`session/load`): its updates aren't news.
@@ -490,7 +496,7 @@ fn running(account: &str) -> Result<Option<AgentLease>> {
     loop {
         let (lease, stale_fallback, to_abort, changed) = {
             let mut st = state();
-            if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
+            if handover::is_handing_over_account(account) { bail!("Codealong is updating its server."); }
             match st.agents.get(account) {
                 Some(ag) if ag.client.is_writable() => (Some(ag.lease()), ag.packages_stale(), None, Vec::new()),
                 Some(ag) if !ag.client.is_terminated() => (None, false, Some(ag.clone()), Vec::new()),
@@ -514,7 +520,7 @@ fn keep_agent(account: &str, ag: Arc<Agent>) -> Result<AgentLease> {
     loop {
         let (kept, ended, changed) = {
             let mut st = state();
-            if HANDING_OVER.load(Ordering::SeqCst) { bail!("Codealong is updating its server."); }
+            if handover::is_handing_over_account(account) { bail!("Codealong is updating its server."); }
             let (ended, changed) = match st.agents.get(account) {
                 Some(existing) if existing.client.is_writable() => return Ok(existing.lease()),
                 Some(existing) if !existing.client.is_terminated() => { let dead = existing.clone(); drop(st); if !dead.client.abort() { bail!("{account}'s previous agent is still running; couldn't stop it yet."); } continue; }
@@ -672,8 +678,7 @@ fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<i64>, bool)> {
             queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None);
         }
         detached.push((key.clone(), settled_began, queue_changed));
-        h.pending_model = None;
-        h.pending_effort = None;
+        (h.pending_model, h.pending_effort, h.inherited_switch, h.inherited_applying, h.turn_switch_err) = (None, None, (None, None), false, None);
     }
     detached
 }
@@ -1137,7 +1142,7 @@ pub enum CarriedOn {
 
 #[derive(Debug)]
 enum Begin {
-    Start(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), (Option<i64>, Option<i64>), Option<i64>, Claim, (Option<String>, Option<String>)),
+    Start(String, String, bool, (i64, Option<String>, Option<i64>, Option<i64>), (Option<i64>, Option<i64>), Option<i64>, Claim),
     Queue,
     AlreadyGoing,
     Superseded,
@@ -1180,7 +1185,7 @@ fn send_begin_under_lock(
     held: &mut Option<(HeldPrompt, u64)>,
     cut_at: Option<i64>,
 ) -> Result<Begin> {
-    if handing_over || (held.is_some() && handover::is_idle_dispatch_carried(key)) {
+    if handing_over || handover::is_handing_over_account(&a.name) || (held.is_some() && handover::is_idle_dispatch_carried(key)) {
         bail!("Codealong is updating its server.");
     }
     let alive = alive(st, &a.name);
@@ -1221,12 +1226,11 @@ fn send_begin_under_lock(
     let was_claimed = (h.claimed_cut, h.claimed_cut_turn);
     let was_shown = h.cut_off_shown;
     let prior_cut = h.cut_off;
-    let inherited_switch = (h.pending_model.take(), h.pending_effort.take());
-    h.dispatch_idle = false;
+    (h.inherited_switch, h.inherited_applying, h.dispatch_idle) = ((h.pending_model.take(), h.pending_effort.take()), false, false);
     let turn = begin(h);
     if let Some((msg, _)) = held.take() {
-        let deferred_returned = h.steering.take().map(|s| s.deferred_returned).unwrap_or_default();
-        h.starting_prompt = Some(queue::StartingPrompt { deferred_returned, ..queue::StartingPrompt::new(msg, Some(turn.clone())) });
+        let (deferred_returned, priority) = h.steering.take().map(|s| (s.deferred_returned, s.priority)).unwrap_or_default();
+        h.starting_prompt = Some(queue::StartingPrompt { deferred_returned, priority, ..queue::StartingPrompt::new(msg, Some(turn.clone())) });
         h.queue_gen = h.queue_gen.wrapping_add(1);
     }
     if let Some(at) = cut_at {
@@ -1239,7 +1243,7 @@ fn send_begin_under_lock(
         if !alive { (h.loaded, h.held) = (false, false); }
         h.loading += 1;
     }
-    Ok(Begin::Start(h.id.clone(), h.cwd.clone(), already_loaded, was, was_claimed, was_shown, turn, inherited_switch))
+    Ok(Begin::Start(h.id.clone(), h.cwd.clone(), already_loaded, was, was_claimed, was_shown, turn))
 }
 
 fn send_inner(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Path>, author: Option<QueueAuthor>, held: Option<(HeldPrompt, u64)>) -> Result<crate::send::Sent> {
@@ -1257,17 +1261,17 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
     // (or declined for `carry_on`, which never queues a duplicate recovery prompt).
     // Queued sends persist to `hosted.json` under `TURN_SYNC` before committing into `h.queue`,
     // so turn completion cannot pop an unpersisted prompt and write failures leave live state intact.
-    let (id, cwd, loaded, was, was_claimed, was_shown, turn, (inherited_model, inherited_effort)) = loop {
+    let (id, cwd, loaded, was, was_claimed, was_shown, turn) = loop {
         let sync = lock_turn_sync();
         let begun = {
             let mut guard = state();
             send_begin_under_lock(&mut guard, a, key, HANDING_OVER.load(Ordering::SeqCst), &mut held, cut_at)?
         };
         match begun {
-            Begin::Start(id, cwd, loaded, was, was_claimed, was_shown, turn, inherited) => {
-                handover::clear_active_idle_dispatch(key);
+            Begin::Start(id, cwd, loaded, was, was_claimed, was_shown, turn) => {
+                handover::attach_idle_dispatch_turn(key, &turn);
                 note_queue_locked(&sync, key);
-                break (id, cwd, loaded, was, was_claimed, was_shown, turn, inherited);
+                break (id, cwd, loaded, was, was_claimed, was_shown, turn);
             }
             Begin::AlreadyGoing => return Ok(CarriedOn::AlreadyGoing),
             Begin::Superseded => { note_queue_locked(&sync, key); drop(sync); notify(Change::Board); bail!("A newer review for that pull request already replaced it."); }
@@ -1284,7 +1288,9 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
     let ag = match if loaded { agent(a) } else { resume_cwd(&cwd, fallback).and_then(|c| agent(a).and_then(|ag| load(&ag, key, &id, &c).map(|_| ag))) } {
         Ok(ag) => ag,
         Err(e) => {
-            abandon_with(key, &turn, was, cut_at.map(|_| (was_claimed, was_shown, None)), &e);
+            if !handover::abort_pickup_for_handover(key, &a.name, &turn) {
+                abandon_with(key, &turn, was, cut_at.map(|_| (was_claimed, was_shown, None)), &e);
+            }
             return Err(e);
         }
     };
@@ -1294,21 +1300,16 @@ fn send_or_carry_on(a: &AccountCfg, key: &str, text: &str, fallback: Option<&Pat
     // `HeldPrompt` from `send_held`) so follow-ups queued during `ready_model` persist `[A, B]`.
     match queue::seed_starting_prompt(key, &turn, text, author, cut_at.is_none()) {
         Ok(true) => {}
-        Ok(false) => {
-            drop((ag, _loading));
-            retire_if_stale(&a.name);
-            bail!("Stopped before it was sent.");
-        }
+        Ok(false) => { handover::clear_active_idle_dispatch_for_turn(key, &turn); drop((ag, _loading)); retire_if_stale(&a.name); bail!("Stopped before it was sent."); }
         Err(e) => {
             abandon_with(key, &turn, was, cut_at.map(|at| (was_claimed, was_shown, Some(at))), &e);
-            drop(ag);
-            drop(_loading);
+            drop((ag, _loading));
             return Err(e);
         }
     }
-    let initial_switch_err = options::apply_inherited_before_prompt(&ag, key, &id, inherited_model, inherited_effort);
+    options::apply_inherited_before_prompt(&ag, key, &id);
     drop(_loading);
-    run_turn_loop(ag.into_arc(), key.to_string(), Some(TurnStart::Prompt(text.to_string(), author, turn, initial_switch_err)));
+    run_turn_loop(ag.into_arc(), key.to_string(), Some(TurnStart::Prompt(text.to_string(), author, turn)));
     Ok(CarriedOn::Sent(crate::send::sent("Sent.".into())))
 }
 
@@ -1426,8 +1427,7 @@ fn begin(h: &mut Hosted) -> Claim {
     h.prompt_id = None;
     // After the last turn's begin, cut-off, cancel and end, within a millisecond too (`note_turn`).
     h.since = next_note_id(h, now_ms().max(h.cut_off.map_or(0, |c| c.saturating_add(1))));
-    h.error = None;
-    h.cut_off = None;
+    (h.error, h.turn_switch_err, h.cut_off) = (None, None, None);
     h.cut_off_shown = None;
     h.not_cut_off = None;
     h.carry_on_aborted = false;
@@ -1457,7 +1457,7 @@ fn abandon_with(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>,
             st.sessions.remove(key);
             true
         } else {
-            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.recovering_cut) = (false, None, None, None, None, None);
+            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.inherited_applying, h.turn_switch_err, h.recovering_cut) = (false, None, None, None, None, (None, None), false, None, None);
             (h.since, h.error, h.cut_off, h.not_cut_off) = was;
             if let Some(((was_claimed, was_claimed_turn), was_shown, fallback_cut)) = cut_restore {
                 (h.claimed_cut, h.claimed_cut_turn) = (was_claimed, was_claimed_turn);
@@ -1480,9 +1480,8 @@ fn abandon_with(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>,
         false
     };
     drop(st);
-    if !abandoned {
-        return;
-    }
+    if !abandoned { return; }
+    handover::clear_active_idle_dispatch_for_turn(key, turn);
     if queue_changed { note_queue(key); }
     notify(Change::Board);
     if let Some(account) = account {
@@ -1497,16 +1496,13 @@ fn abandon_with(key: &str, turn: &Claim, was: (i64, Option<String>, Option<i64>,
 /// here. Each is noted in hosted.json while it runs (`note_turn`), and one whose process ends
 /// under it is cut off, left noted.
 enum TurnStart {
-    Prompt(String, Option<QueueAuthor>, Claim, Option<String>),
+    Prompt(String, Option<QueueAuthor>, Claim),
     Resumed(Claim, u64, Receiver<rpc::Answer>, i64, Option<steer::SteerHandoff>),
     Settled(Claim, i64, Result<Value>),
 }
 #[cfg(test)]
-fn run_turn(ag: Arc<Agent>, key: String, text: String, turn: Claim) { run_turn_with_switch_err(ag, key, text, None, turn, None); }
-fn run_turn_as(ag: Arc<Agent>, key: String, text: String, author: Option<QueueAuthor>, turn: Claim) { run_turn_with_switch_err(ag, key, text, author, turn, None); }
-fn run_turn_with_switch_err(ag: Arc<Agent>, key: String, text: String, author: Option<QueueAuthor>, turn: Claim, switch_err: Option<String>) {
-    run_turn_loop(ag, key, Some(TurnStart::Prompt(text, author, turn, switch_err)));
-}
+fn run_turn(ag: Arc<Agent>, key: String, text: String, turn: Claim) { run_turn_as(ag, key, text, None, turn); }
+fn run_turn_as(ag: Arc<Agent>, key: String, text: String, author: Option<QueueAuthor>, turn: Claim) { run_turn_loop(ag, key, Some(TurnStart::Prompt(text, author, turn))); }
 /// Resumes waiting on an in-flight `session/prompt` handed over from the previous server build
 /// (`acp/handover.rs`), then runs any queued switches and prompts as `run_turn` does.
 fn resume_turn(ag: Arc<Agent>, key: String, turn: Claim, req_id: u64, rx: Receiver<rpc::Answer>, began: i64, handoff: Option<steer::SteerHandoff>) {
@@ -1530,7 +1526,7 @@ fn finish_turn_fields(h: &mut Hosted, turn: &Claim, r: &Result<Value>, cut: bool
         },
         Err(e) => Some(format!("{e:#}")),
     };
-    if let Some(se) = switch_err {
+    for se in [h.turn_switch_err.take(), switch_err].into_iter().flatten() {
         match h.error.as_mut() {
             Some(e) => { e.push(' '); e.push_str(&se); }
             None => h.error = Some(se),
@@ -1561,7 +1557,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 TurnStart::Settled(turn, began, result) => {
                     (state().sessions.get(&key).map(|h| h.id.clone()).unwrap_or_default(), turn, Some(began), None, result, None)
                 }
-                TurnStart::Prompt(text, author, turn, initial_switch_err) => {
+                TurnStart::Prompt(text, author, turn) => {
                     let (id, began) = {
                         let st = state();
                         let h = st.sessions.get(&key);
@@ -1603,7 +1599,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                             (None, Err(err))
                         }
                     };
-                    (id, turn, began, req_id_opt, r, initial_switch_err)
+                    (id, turn, began, req_id_opt, r, None)
                 }
             };
             #[cfg(test)]
@@ -1729,7 +1725,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             notify(Change::Board);
             match next {
                 Some((text, author, next_claim, _)) => {
-                    entry = Some(TurnStart::Prompt(text, author, next_claim, None));
+                    entry = Some(TurnStart::Prompt(text, author, next_claim));
                 }
                 None => {
                     drop(ag);
@@ -1816,7 +1812,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         if stopped_cut.is_some() {
             h.unflushed_pause = Some((cancel_id, at));
         }
-        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.dispatch_idle, h.since) = (false, None, None, None, None, false, at);
+        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.inherited_applying, h.turn_switch_err, h.dispatch_idle, h.since) = (false, None, None, None, None, (None, None), false, None, false, at);
         return Ok((None, queue_changed, Some((cancel_id, TurnMark::Paused(at), stopped_cut.is_some()))));
     }
     if !h.running && h.permissions.is_empty() {
@@ -5967,7 +5963,7 @@ done
                 loaded: true,
                 options: json!([{ "id": "mode", "category": "mode", "currentValue": "default", "options": [{ "value": "default" }] }]),
                 no_model: Some(NoModel { asked: Some("gemini-4-neon".into()) }),
-                steering: Some(steer::SteerClaim { msg: orig.clone(), written: false, superseded: false, before_ids: Vec::new(), deferred_returned: Vec::new(), after_ids: Vec::new() }),
+                steering: Some(steer::SteerClaim { msg: orig.clone(), written: false, superseded: false, priority: false, before_ids: Vec::new(), deferred_returned: Vec::new(), after_ids: Vec::new() }),
                 remembered: true,
                 remembered_file: Some(hosted_path.clone()),
                 ..Default::default()
@@ -6008,7 +6004,7 @@ done
             h.since = 900;
             h.returned.clear();
             h.queue.clear();
-            h.steering = Some(steer::SteerClaim { msg: orig.clone(), written: false, superseded: false, before_ids: Vec::new(), deferred_returned: vec![deferred.clone()], after_ids: Vec::new() });
+            h.steering = Some(steer::SteerClaim { msg: orig.clone(), written: false, superseded: false, priority: false, before_ids: Vec::new(), deferred_returned: vec![deferred.clone()], after_ids: Vec::new() });
         }
         let s_busy = send_held(&a, &key, orig.clone(), 0, None).unwrap();
         assert_eq!(s_busy.queued.as_deref(), Some("acp-q-orig-steer-1"));
@@ -7321,7 +7317,7 @@ done
             let mut st = state();
             let mut held = None;
             match send_begin_under_lock(&mut st, &a, &key, false, &mut held, Some(5000)).unwrap() {
-                Begin::Start(_, _, _, was, was_claimed, was_shown, turn, _) => (was, was_claimed, was_shown, turn),
+                Begin::Start(_, _, _, was, was_claimed, was_shown, turn) => (was, was_claimed, was_shown, turn),
                 other => panic!("expected Begin::Start, got {other:?}"),
             }
         };
@@ -7348,7 +7344,7 @@ done
             h.claimed_cut_turn = None;
             let mut held = None;
             match send_begin_under_lock(&mut st, &a, &key, false, &mut held, Some(6000)).unwrap() {
-                Begin::Start(_, _, _, was, was_claimed, was_shown, turn, _) => (was, was_claimed, was_shown, turn),
+                Begin::Start(_, _, _, was, was_claimed, was_shown, turn) => (was, was_claimed, was_shown, turn),
                 other => panic!("expected Begin::Start, got {other:?}"),
             }
         };
