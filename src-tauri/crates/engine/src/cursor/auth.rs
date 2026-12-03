@@ -224,8 +224,10 @@ fn is_agent_host_binary(path: &Path) -> bool {
     dunce::canonicalize(path).is_ok_and(|p| looks_like_agent_host(&p))
 }
 
-/// Resolves the executable `account`'s Cursor CLI command runs in `home`, matching `cli_installed`.
-fn resolve_cli_binary(command: &str, home: &Path) -> Option<(String, PathBuf)> {
+/// Resolves the executable `account`'s Cursor CLI command runs in `home`, checking `path_dirs`
+/// in effective PATH order first (matching what the shell launches) and falling back to
+/// `~/.local/bin` when the bare command isn't on PATH.
+fn resolve_cli_binary_in<P: AsRef<Path>>(command: &str, home: &Path, path_dirs: impl IntoIterator<Item = P>) -> Option<(String, PathBuf)> {
     let program = crate::detect::program_of(command)?;
     if program.contains('/') || program.contains('\\') {
         let path = crate::util::expand_in(program, home);
@@ -234,9 +236,17 @@ fn resolve_cli_binary(command: &str, home: &Path) -> Option<(String, PathBuf)> {
     if !matches!(program, "cursor-agent" | "agent") || crate::detect::sets_var(command, "PATH") {
         return None;
     }
-    let bin = crate::detect::find_in_dirs(std::iter::once(home.join(".local").join("bin")), program)
-        .or_else(|| (home == crate::util::home()).then(|| crate::detect::find_on_user_path(program)).flatten())?;
+    let bin = crate::detect::find_in_dirs(path_dirs.into_iter(), program)
+        .or_else(|| crate::detect::find_in_dirs(std::iter::once(home.join(".local").join("bin")), program))?;
     Some((program.to_string(), bin))
+}
+
+fn resolve_cli_binary(command: &str, home: &Path) -> Option<(String, PathBuf)> {
+    if home == crate::util::home() {
+        resolve_cli_binary_in(command, home, std::env::split_paths(crate::procs::user_path()).filter(|p| !p.as_os_str().is_empty()))
+    } else {
+        resolve_cli_binary_in(command, home, std::iter::empty::<PathBuf>())
+    }
 }
 
 /// Why Cursor's CLI can't start sessions Codealong reads right now: Cursor CLI `2026.11.30+`
@@ -248,10 +258,14 @@ fn resolve_cli_binary(command: &str, home: &Path) -> Option<(String, PathBuf)> {
 pub(super) fn cli_unavailable(account: &crate::config::AccountCfg, home: &Path) -> Option<String> {
     let command = super::cli_command(account);
     let (program, bin) = resolve_cli_binary(command, home)?;
+    cli_unavailable_for(account, home, &program, &bin)
+}
+
+fn cli_unavailable_for(account: &crate::config::AccountCfg, home: &Path, program: &str, bin: &Path) -> Option<String> {
     let config_dir = crate::util::expand_in(&account.home, home);
     let switch = read_grok_switch(&config_dir);
-    let canonical = dunce::canonicalize(&bin).ok();
-    let switched = is_agent_host_binary(&bin)
+    let canonical = dunce::canonicalize(bin).ok();
+    let switched = is_agent_host_binary(bin)
         || switch.as_ref().is_some_and(|s| {
             s.active
                 && s.binary_path.as_deref().is_some_and(|p| {
@@ -524,10 +538,12 @@ mod tests {
             std::fs::write(p, "#!/bin/sh\n").unwrap();
             crate::os::files::set_mode(p, 0o755).unwrap();
         };
-        let prev_bin = prev_dir.join("cursor-agent");
-        let host_bin = grok_dl.join("agent-host-2.0.6-macos-aarch64");
-        let host_link = grok_bin.join("agent-host");
-        let cli_link = bin_dir.join("cursor-agent");
+        let cli_name = if crate::os::is_windows() { "cursor-agent.cmd" } else { "cursor-agent" };
+        let host_name = if crate::os::is_windows() { "agent-host.exe" } else { "agent-host" };
+        let prev_bin = prev_dir.join(cli_name);
+        let host_bin = grok_dl.join(if crate::os::is_windows() { "agent-host-2.0.6-windows.exe" } else { "agent-host-2.0.6-macos-aarch64" });
+        let host_link = grok_bin.join(host_name);
+        let cli_link = bin_dir.join(cli_name);
         make_exec(&prev_bin);
         make_exec(&host_bin);
         crate::os::files::symlink(&host_bin, &host_link).unwrap();
@@ -605,6 +621,56 @@ mod tests {
         let restored_info = crate::usage::describe_in(&cursor, &home);
         assert!(restored_info.signed_in);
         assert_eq!(restored_info.sign_in_note, None);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Bare `cursor-agent` resolves in effective PATH order: a working binary earlier on PATH
+    /// wins over a switched symlink in `~/.local/bin`, and a switched symlink earlier on PATH
+    /// wins over a working binary in `~/.local/bin`.
+    #[test]
+    fn resolves_cursor_cli_in_effective_path_order() {
+        let home = temp_home("grok-path-order");
+        let local_bin = home.join(".local/bin");
+        let custom_bin = home.join("custom/bin");
+        let prev_dir = home.join(".local/share/cursor-agent/versions/2026.11.30-test");
+        let grok_bin = home.join(".grok/bin");
+        for d in [&local_bin, &custom_bin, &prev_dir, &grok_bin] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let cli_name = if crate::os::is_windows() { "cursor-agent.cmd" } else { "cursor-agent" };
+        let host_name = if crate::os::is_windows() { "agent-host.exe" } else { "agent-host" };
+        let prev_bin = prev_dir.join(cli_name);
+        let host_bin = grok_bin.join(host_name);
+        for p in [&prev_bin, &host_bin] {
+            std::fs::write(p, "#!/bin/sh\n").unwrap();
+            crate::os::files::set_mode(p, 0o755).unwrap();
+        }
+        // Working binary in custom_bin, switched symlink in ~/.local/bin.
+        crate::os::files::symlink(&prev_bin, custom_bin.join(cli_name)).unwrap();
+        crate::os::files::symlink(&host_bin, local_bin.join(cli_name)).unwrap();
+
+        let cursor = crate::config::AccountCfg {
+            name: "cursor".into(),
+            harness: "cursor".into(),
+            home: "~/.cursor".into(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let (prog, bin) = resolve_cli_binary_in("cursor-agent", &home, [&custom_bin, &local_bin]).unwrap();
+        assert_eq!(bin, custom_bin.join(cli_name));
+        assert!(cli_unavailable_for(&cursor, &home, &prog, &bin).is_none(), "working binary earlier on PATH stays usable");
+
+        // Reversed PATH order: switched symlink comes first.
+        let (prog, bin) = resolve_cli_binary_in("cursor-agent", &home, [&local_bin, &custom_bin]).unwrap();
+        assert_eq!(bin, local_bin.join(cli_name));
+        assert!(cli_unavailable_for(&cursor, &home, &prog, &bin).is_some(), "switched symlink earlier on PATH pauses starts");
 
         let _ = std::fs::remove_dir_all(&home);
     }

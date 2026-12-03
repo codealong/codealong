@@ -227,7 +227,7 @@ pub(super) fn ask(engine: &Handle, board: &Board, cfg: &Config, pr: &PrItem, hea
             let pending = started.key.is_none().then(|| Pending { lane: spec.lane_id.clone(), account: spec.account.clone(), at });
             Part::asked(&seat.who, started.key, pending, at)
         }
-        Err(e) => Part::failed(&seat.who, e, at),
+        Err(e) => Part::failed_on(&seat.who, spec.account, e, at),
     }
 }
 

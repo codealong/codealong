@@ -846,7 +846,8 @@ impl automate::Automation for AutoreviewAutomation {
         "autoreview"
     }
     fn on_board(&mut self, engine: &Handle, board: &crate::model::Board) -> Result<(), String> {
-        let due = lock_automation(&self.0, self.name())?.due(board, &board.reviews, board.generated_at);
+        let cfg = config::current().unwrap_or_default();
+        let due = lock_automation(&self.0, self.name())?.due_with(board, &board.reviews, &cfg.accounts, &cfg.routing.groups, &crate::util::home(), board.generated_at);
         for job in due {
             let (engine, reviewer) = (engine.clone(), self.0.clone());
             automate::spawn_worker("codealong-autoreview", move || autoreview::run(&engine, &reviewer, job));

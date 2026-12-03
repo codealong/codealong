@@ -123,12 +123,12 @@
 //! what you wrote before it (`submit_now`, through calls.rs `review_pr`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{support_dir, AccountCfg, Config, ReviewPost, ReviewStart, ReviewSubmit, ReviewsCfg};
+use crate::config::{support_dir, AccountCfg, Config, ReviewPost, ReviewStart, ReviewSubmit, ReviewsCfg, RoutingGroupCfg};
 use crate::engine::Handle;
 use crate::github::{LineComment, PendingReview, Verdict};
 use crate::model::{AutoReview, Board, Harness, Lane, LastReviewState, Notice, PartState, PrItem, PrState, ReviewPart, ReviewStage, Session, Status, TurnKind};
@@ -152,7 +152,7 @@ use project::*;
 pub use execute::{again, begun, glance, plan, review_now, run, send_now, submit_now, Begun};
 pub use format::{again_prompt, comment_body, commentable, draft_plan, first_prompt, marker, numbered, parse_reply, reply_after, skipped, Reading};
 pub use own::{back_message, nest_own, review_file};
-pub use project::{apply, asked_again, reviewers, reviews_for, to_come, written, WrittenReview};
+pub use project::{apply, asked_again, failure_streak_notices, reviewers, reviews_for, to_come, written, WrittenReview};
 
 pub fn path() -> PathBuf {
     support_dir().join("reviews.json")
@@ -227,77 +227,11 @@ const NOTHING_TO_RAISE: &str = "It found nothing to raise, so it isn't sent.";
 /// Why a round ended when automatic reviews were turned off mid-flight: benign, not a reviewer
 /// failure (`failure_streak_notices`).
 const TURNED_OFF: &str = "Automatic reviews were turned off before it was done.";
-/// How many consecutive recent failures with the same reason on one harness surface as a board
-/// notice (`failure_streak_notices`).
-const STREAK_MIN: usize = 3;
-/// How recent the newest failure in a streak must be to surface as a notice.
-const STREAK_WINDOW_MS: i64 = DAY_MS;
 
 /// The round ended for the commits that came in meanwhile (`MADE_WAY`): the next round, of the
 /// commits since, goes to the session kept for it (`Tracked::sessions`).
 fn made_way(r: &Round) -> bool {
     r.stage == ReviewStage::Failed && r.note.as_deref() == Some(MADE_WAY)
-}
-
-/// The harness that ran `p`, from its session key, pending start account, or reviewer name.
-fn part_harness(p: &Part, accounts: &[AccountCfg]) -> Option<Harness> {
-    if let Some(h) = p.session.as_deref().and_then(|k| k.split(':').next()).and_then(crate::harness::named) {
-        return Some(h.harness());
-    }
-    let account = p.pending.as_ref().map(|q| q.account.as_str()).or_else(|| p.who.split_whitespace().next())?;
-    accounts.iter().find(|a| a.name == account).and_then(crate::harness::of).map(|h| h.harness())
-}
-
-/// Why a completed part failed, excluding rounds ended for new commits, another machine's review,
-/// or automatic reviews being turned off.
-fn part_failure_reason<'a>(r: &'a Round, p: &'a Part) -> Option<&'a str> {
-    if p.state != PartState::Failed || gave_way(r) || made_way(r) || r.note.as_deref() == Some(TURNED_OFF) {
-        return None;
-    }
-    p.note
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| (r.stage == ReviewStage::Failed).then(|| r.note.as_deref().map(str::trim).filter(|s| !s.is_empty())).flatten())
-}
-
-/// A notice for each harness whose recent automatic reviews on this machine keep failing the same
-/// way (`STREAK_MIN` or more consecutive failures ending within `STREAK_WINDOW_MS`). Clears as
-/// soon as a review on that harness succeeds or is skipped, or once the streak ages out.
-pub fn failure_streak_notices(store: &Store, accounts: &[AccountCfg], now: i64) -> Vec<Notice> {
-    let mut by_harness: HashMap<Harness, Vec<(i64, Option<&str>)>> = HashMap::new();
-    for t in store.prs.values() {
-        for r in &t.rounds {
-            if r.from.is_some() || r.stage == ReviewStage::Reviewing || gave_way(r) || made_way(r) || r.note.as_deref() == Some(TURNED_OFF) {
-                continue;
-            }
-            let at = r.ended_at.unwrap_or(r.at);
-            for p in &r.parts {
-                let Some(h) = part_harness(p, accounts) else { continue };
-                by_harness.entry(h).or_default().push((at, part_failure_reason(r, p)));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for adapter in crate::harness::all() {
-        let h = adapter.harness();
-        let Some(rounds) = by_harness.get_mut(&h) else { continue };
-        rounds.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let Some(&(latest_at, Some(why))) = rounds.first() else { continue };
-        if now - latest_at > STREAK_WINDOW_MS {
-            continue;
-        }
-        let count = rounds.iter().take_while(|(_, reason)| *reason == Some(why)).count();
-        if count >= STREAK_MIN {
-            out.push(Notice {
-                key: format!("review-streak:{}", h.config()),
-                title: format!("{} reviews keep failing", h.word()),
-                text: format!("The last {count} automatic reviews on {} failed the same way: {why}", h.word()),
-                ..Default::default()
-            });
-        }
-    }
-    out
 }
 /// How long after your review of a PR was asked for a machine ahead of this one in line that
 /// doesn't list the PR yet is waited for, to review it (`reviewer_of`): each machine reads GitHub
@@ -353,6 +287,10 @@ pub struct Part {
     pub session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<Pending>,
+    /// The resolved account name when a routed/auto start failed before making a session or
+    /// pending record (`failure_streak_notices`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// When it was asked: what its session writes after this is its review.
     pub at: i64,
     pub state: PartState,
@@ -384,11 +322,15 @@ pub struct Part {
 
 impl Part {
     pub fn asked(who: &str, session: Option<String>, pending: Option<Pending>, at: i64) -> Part {
-        Part { who: who.to_string(), session, pending, at, state: PartState::Reviewing, review: None, agent: None, note: None, carried_on: Vec::new(), began: None, left: false, verified: false }
+        Part { who: who.to_string(), session, pending, account: None, at, state: PartState::Reviewing, review: None, agent: None, note: None, carried_on: Vec::new(), began: None, left: false, verified: false }
     }
 
     pub fn failed(who: &str, why: String, at: i64) -> Part {
         Part { state: PartState::Failed, note: Some(why), ..Part::asked(who, None, None, at) }
+    }
+
+    pub fn failed_on(who: &str, account: String, why: String, at: i64) -> Part {
+        Part { account: Some(account), ..Part::failed(who, why, at) }
     }
 
     /// Who wrote its review, as what's posted names them.
@@ -1419,6 +1361,28 @@ fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, ver
     Next::Changed
 }
 
+/// Whether an automatic review's seat is paused because every account it can run on has an
+/// unavailable CLI (`Adapter::cli_unavailable`): deferring the round keeps `head` unreviewed so
+/// it starts automatically once the CLI is restored rather than recording a permanent failure.
+fn seat_paused(seat: &Seat, accounts: &[AccountCfg], groups: &[RoutingGroupCfg], home: &Path) -> bool {
+    let Some(name) = seat.account.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let unavailable = |a: &AccountCfg| crate::harness::of(a).is_some_and(|h| h.cli_unavailable(a, home).is_some());
+    if let Some(a) = accounts.iter().find(|a| a.name == name) {
+        return !a.disabled && unavailable(a);
+    }
+    let Some(group) = groups.iter().find(|g| g.name == name) else {
+        return false;
+    };
+    let members: Vec<&AccountCfg> = if group.members.is_empty() {
+        accounts.iter().filter(|a| !a.disabled).collect()
+    } else {
+        group.members.iter().filter_map(|m| accounts.iter().find(|a| !a.disabled && a.name == m.account.trim())).collect()
+    };
+    !members.is_empty() && members.iter().all(|a| unavailable(a))
+}
+
 impl Reviewer {
     /// The reviews reviews.json holds, saved back there as they change.
     pub fn load() -> Reviewer {
@@ -1439,6 +1403,10 @@ impl Reviewer {
     /// `AT_ONCE` rounds are under way. Nothing for a PR with a job under way, or whose wait after
     /// a try isn't over.
     pub fn due(&mut self, board: &Board, cfg: &ReviewsCfg, now: i64) -> Vec<Job> {
+        self.due_with(board, cfg, &[], &[], &crate::util::home(), now)
+    }
+
+    pub fn due_with(&mut self, board: &Board, cfg: &ReviewsCfg, accounts: &[AccountCfg], groups: &[RoutingGroupCfg], home: &Path, now: i64) -> Vec<Job> {
         // With reviews off, only what was asked for by hand goes on, plus ending stalled
         // automatic rounds whose PR has ended so reviewdone doesn't hold their sessions.
         let settings = &board.repo_settings;
@@ -1601,9 +1569,13 @@ impl Reviewer {
             if (again && now - held_since < QUIET_MS) || running >= AT_ONCE {
                 continue;
             }
+            let seat = seat_in(cfg, t, board, pr, now);
+            if seat_paused(&seat, accounts, groups, home) {
+                continue;
+            }
             running += 1;
             self.busy.insert(key);
-            jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), head, seat: seat_in(cfg, t, board, pr, now), by_hand: false });
+            jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), head, seat, by_hand: false });
         }
         // Beside the PRs' jobs: a close changes nothing of their rounds.
         jobs.extend(self.closes(board, &under_way));
@@ -5277,7 +5249,23 @@ mod tests {
         // Past the 24-hour window the stale streak clears.
         assert!(failure_streak_notices(&store, &accounts, NOW + STREAK_WINDOW_MS + 1).is_empty());
 
-        // A succeeding review on Cursor clears the streak immediately.
+        // A hand-started review (`by_hand: true`) neither triggers nor clears an automatic streak.
+        let mut manual_ok = round(ReviewStage::Kept, Some("cursor:cursor:hand-ok"), None, "reviewers", None, NOW - 200_000);
+        manual_ok.by_hand = true;
+        store.prs.insert("o/r#6b".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![manual_ok] });
+        let still_said = failure_streak_notices(&store, &accounts, NOW);
+        assert_eq!(still_said.len(), 1);
+        assert_eq!(still_said[0].key, "review-streak:cursor");
+
+        let mut manual_only = Store::default();
+        for i in 0..3 {
+            let mut m = round(ReviewStage::Failed, Some("cursor:cursor:m"), None, "reviewers", Some("Its session is gone."), NOW - (3 - i) * 60_000);
+            m.by_hand = true;
+            manual_only.prs.insert(format!("o/r#{}", 30 + i), Tracked { sessions: BTreeMap::new(), rounds: vec![m] });
+        }
+        assert!(failure_streak_notices(&manual_only, &accounts, NOW).is_empty(), "hand-started failures don't claim automatic reviews keep failing");
+
+        // A succeeding automatic review on Cursor clears the streak immediately.
         store.prs.insert("o/r#7".into(), Tracked { sessions: BTreeMap::new(), rounds: vec![round(ReviewStage::Kept, Some("cursor:cursor:ok"), None, "reviewers", None, NOW - 100_000)] });
         assert!(failure_streak_notices(&store, &accounts, NOW).is_empty());
 
@@ -5290,6 +5278,32 @@ mod tests {
         assert_eq!(codex.len(), 1);
         assert_eq!(codex[0].key, "review-streak:codex");
         assert_eq!(codex[0].title, "Codex reviews keep failing");
+
+        // A routed/auto launch failure with `Part::failed_on` preserves the resolved account so
+        // repeated start failures on one harness still surface a streak notice.
+        let mut routed = Store::default();
+        for i in 0..3 {
+            let at = NOW - (3 - i as i64) * 60_000;
+            routed.prs.insert(format!("o/r#{}", 40 + i), Tracked {
+                sessions: BTreeMap::new(),
+                rounds: vec![Round {
+                    head: HEAD.into(),
+                    stage: ReviewStage::Failed,
+                    at,
+                    ended_at: Some(at + 10_000),
+                    comment: None,
+                    note: Some("launch failed".into()),
+                    parts: vec![Part::failed_on("reviewers", "kestrel".into(), "launch failed".into(), at)],
+                    sent: None,
+                    submitted: None,
+                    by_hand: false,
+                    from: None,
+                }],
+            });
+        }
+        let routed_said = failure_streak_notices(&routed, &accounts, NOW);
+        assert_eq!(routed_said.len(), 1);
+        assert_eq!(routed_said[0].key, "review-streak:codex");
 
         // Multi-part rounds attribute each part to its own harness: Claude succeeding alongside
         // Cursor failing doesn't blame Claude and still counts Cursor's failure.
@@ -5319,5 +5333,60 @@ mod tests {
         let multi_said = failure_streak_notices(&multi, &accounts, NOW);
         assert_eq!(multi_said.len(), 1);
         assert_eq!(multi_said[0].key, "review-streak:cursor");
+    }
+
+    /// An automatic review pinned to a Cursor account whose CLI switched to `agent-host` is
+    /// deferred without recording a failed round, so the same head starts as soon as the CLI is
+    /// restored.
+    #[test]
+    fn pinned_cursor_review_defers_while_cli_is_switched_and_starts_after_restore() {
+        let home = std::env::temp_dir().join(format!("codealong-autoreview-cursor-pause-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let bin_dir = home.join(".local/bin");
+        let prev_dir = home.join(".local/share/cursor-agent/versions/2026.11.30-test");
+        let grok_bin = home.join(".grok/bin");
+        for d in [&bin_dir, &prev_dir, &grok_bin] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let cli_name = if crate::os::is_windows() { "cursor-agent.cmd" } else { "cursor-agent" };
+        let host_name = if crate::os::is_windows() { "agent-host.exe" } else { "agent-host" };
+        let prev_bin = prev_dir.join(cli_name);
+        let host_bin = grok_bin.join(host_name);
+        let cli_link = bin_dir.join(cli_name);
+        for p in [&prev_bin, &host_bin] {
+            std::fs::write(p, "#!/bin/sh\n").unwrap();
+            crate::os::files::set_mode(p, 0o755).unwrap();
+        }
+        crate::os::files::symlink(&host_bin, &cli_link).unwrap();
+
+        let cursor = AccountCfg {
+            name: "cursor".into(),
+            harness: "cursor".into(),
+            home: "~/.cursor".into(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: None,
+        };
+        let cfg = ReviewsCfg { auto: true, account: "cursor".into(), ..ReviewsCfg::default() };
+        let b = board(vec![pr(7, HEAD)], vec![]);
+        let mut rev = Reviewer::default();
+
+        // While switched: no job is dispatched and no failed round is recorded for HEAD.
+        let paused = rev.due_with(&b, &cfg, std::slice::from_ref(&cursor), &[], &home, NOW);
+        assert!(paused.is_empty(), "expected deferred review while switched, got {paused:?}");
+        assert!(rev.store.prs.is_empty(), "must not record a failed round while deferred");
+
+        // Once switched back to legacy cursor-agent, the exact same HEAD starts automatically.
+        std::fs::remove_file(&cli_link).unwrap();
+        crate::os::files::symlink(&prev_bin, &cli_link).unwrap();
+        let resumed = rev.due_with(&b, &cfg, std::slice::from_ref(&cursor), &[], &home, NOW + 60_000);
+        assert!(matches!(resumed.as_slice(), [Job::Review { head, by_hand: false, .. }] if head == HEAD), "expected HEAD to start after restore, got {resumed:?}");
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

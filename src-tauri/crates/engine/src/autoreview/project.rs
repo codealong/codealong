@@ -369,3 +369,77 @@ pub fn written(store: &Store, key: &str) -> Vec<WrittenReview> {
         .collect()
 }
 
+/// How many consecutive recent failures with the same reason on one harness surface as a board
+/// notice (`failure_streak_notices`).
+pub(super) const STREAK_MIN: usize = 3;
+/// How recent the newest failure in a streak must be to surface as a notice.
+pub(super) const STREAK_WINDOW_MS: i64 = DAY_MS;
+
+/// The harness that ran `p`, from its session key, pending start account, resolved start account,
+/// or reviewer name.
+fn part_harness(p: &Part, accounts: &[AccountCfg]) -> Option<Harness> {
+    if let Some(h) = p.session.as_deref().and_then(|k| k.split(':').next()).and_then(crate::harness::named) {
+        return Some(h.harness());
+    }
+    let account = p
+        .pending
+        .as_ref()
+        .map(|q| q.account.as_str())
+        .or(p.account.as_deref())
+        .or_else(|| p.who.split_whitespace().next())?;
+    accounts.iter().find(|a| a.name == account).and_then(crate::harness::of).map(|h| h.harness())
+}
+
+/// Why a completed part failed, excluding rounds ended for new commits, another machine's review,
+/// or automatic reviews being turned off.
+fn part_failure_reason<'a>(r: &'a Round, p: &'a Part) -> Option<&'a str> {
+    if p.state != PartState::Failed || gave_way(r) || made_way(r) || r.note.as_deref() == Some(TURNED_OFF) {
+        return None;
+    }
+    p.note
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| (r.stage == ReviewStage::Failed).then(|| r.note.as_deref().map(str::trim).filter(|s| !s.is_empty())).flatten())
+}
+
+/// A notice for each harness whose recent automatic reviews on this machine keep failing the same
+/// way (`STREAK_MIN` or more consecutive failures ending within `STREAK_WINDOW_MS`). Excludes
+/// hand-started rounds (`Round::by_hand`), and clears as soon as an automatic review on that
+/// harness succeeds or is skipped, or once the streak ages out.
+pub fn failure_streak_notices(store: &Store, accounts: &[AccountCfg], now: i64) -> Vec<Notice> {
+    let mut by_harness: HashMap<Harness, Vec<(i64, Option<&str>)>> = HashMap::new();
+    for t in store.prs.values() {
+        for r in &t.rounds {
+            if r.from.is_some() || r.by_hand || r.stage == ReviewStage::Reviewing || gave_way(r) || made_way(r) || r.note.as_deref() == Some(TURNED_OFF) {
+                continue;
+            }
+            let at = r.ended_at.unwrap_or(r.at);
+            for p in &r.parts {
+                let Some(h) = part_harness(p, accounts) else { continue };
+                by_harness.entry(h).or_default().push((at, part_failure_reason(r, p)));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for adapter in crate::harness::all() {
+        let h = adapter.harness();
+        let Some(rounds) = by_harness.get_mut(&h) else { continue };
+        rounds.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let Some(&(latest_at, Some(why))) = rounds.first() else { continue };
+        if now - latest_at > STREAK_WINDOW_MS {
+            continue;
+        }
+        let count = rounds.iter().take_while(|(_, reason)| *reason == Some(why)).count();
+        if count >= STREAK_MIN {
+            out.push(Notice {
+                key: format!("review-streak:{}", h.config()),
+                title: format!("{} reviews keep failing", h.word()),
+                text: format!("The last {count} automatic reviews on {} failed the same way: {why}", h.word()),
+                ..Default::default()
+            });
+        }
+    }
+    out
+}
+

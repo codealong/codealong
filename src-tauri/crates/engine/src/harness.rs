@@ -743,8 +743,10 @@ pub trait Adapter: Sync {
 
     /// Why `account`'s command line is installed on this Mac (`home` is yours) but can't start
     /// sessions Codealong reads right now: `start::places_of` leaves out places that run it,
-    /// `usage::describe_in` marks the account not signed in, and `start::cli_unavailable_notices`
-    /// surfaces the reason on the board until the CLI works again.
+    /// `engine/open.rs` refuses to resume in a terminal, `usage::describe_in` marks the account
+    /// not signed in, and `start::cli_unavailable_notices` surfaces the reason on the board until
+    /// the CLI works again. Must be a fast filesystem check (never spawn a shell, as board publish
+    /// calls it) and return `None` when the command line isn't installed.
     fn cli_unavailable(&self, _account: &AccountCfg, _home: &Path) -> Option<String> {
         None
     }
