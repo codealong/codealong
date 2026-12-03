@@ -76,9 +76,12 @@ impl Remembered {
         let mut returned = self.returned;
         // A prompt still marked `in_flight` on cold restart crashed right around the pipe write:
         // delivery to the adapter is uncertain, so never re-enqueue it for blind duplicate
-        // execution. Return a user-authored prompt to the reply box instead.
+        // execution. Return a user-authored prompt to the reply box (deduplicated against the
+        // rollback-safe copy already written into `returned` while `in_flight` was active).
         if let Some(uncertain) = self.in_flight {
-            queue::return_from(&mut returned, vec![uncertain]);
+            if !returned.iter().any(|m| m.id == uncertain.id) {
+                queue::return_from(&mut returned, vec![uncertain]);
+            }
         }
         // If a turn was cut off, keep queued prompts behind it so `reconnect` (or manual Carry on)
         // runs them in order once the resumed turn finishes; if no turn was running, return any
@@ -301,11 +304,31 @@ pub(super) fn queue_write_for(key: &str, h: &Hosted, next_queue: Option<&[HeldPr
         None => None,
     };
     queue.extend(base_queue.iter().cloned());
-    let returned = next_returned.map_or_else(|| h.returned.clone(), <[QueuedMessage]>::to_vec);
+    let mut returned = next_returned.map_or_else(|| h.returned.clone(), <[QueuedMessage]>::to_vec);
+    // Keep any uncertain `in_flight` user prompt and any deferred post-Stop prompts in disk
+    // `returned` (in exact FIFO order) while the pipe write is pending, so a skipped-adapter
+    // rollback to an older build that ignores `in_flight` still recovers user text without
+    // making it eligible for automatic duplicate execution.
+    if let Some(sp) = &h.starting_prompt {
+        if sp.in_flight && queue::is_user(&sp.msg) && !returned.iter().any(|m| m.id == sp.msg.id) {
+            returned.push(sp.msg.to_wire());
+        }
+        for d in &sp.deferred_returned {
+            if !returned.iter().any(|m| m.id == d.id) {
+                returned.push(d.clone());
+            }
+        }
+    }
     let seed = release::harness_of(key).map(|harness| {
         let mut r = Remembered::new(harness, h.account.clone(), h.id.clone(), h.cwd.clone());
         if h.running {
-            r.turn = Some(h.since);
+            let active = !h.turn.as_ref().is_some_and(Claim::is_cancelled) && h.permissions.iter().all(|p| p.answering);
+            if active {
+                r.turn = Some(h.since);
+            } else {
+                r.paused_turn = Some(h.since);
+                r.paused_at = Some(h.not_cut_off.unwrap_or_else(now_ms));
+            }
         }
         r
     });
@@ -482,7 +505,7 @@ mod tests {
                 cwd: "/w".into(),
                 running: true,
                 since: 1000,
-                starting_prompt: Some(queue::StartingPrompt { msg: in_flight.clone(), claim: None, in_flight: true }),
+                starting_prompt: Some(queue::StartingPrompt { msg: in_flight.clone(), claim: None, in_flight: true, deferred_returned: Vec::new() }),
                 queue: vec![waiting.clone()],
                 remembered: true,
                 remembered_file: Some(path.clone()),
@@ -494,14 +517,64 @@ mod tests {
         assert_eq!(saved.len(), 1, "missing hosted.json entry must be created under file lock");
         assert_eq!(saved[0].in_flight.as_ref(), Some(&in_flight));
         assert_eq!(saved[0].queue, vec![waiting.clone()]);
+        assert_eq!(saved[0].returned, vec![in_flight.to_wire()], "in_flight user prompt must also be recoverable by older builds via returned");
         state().sessions.remove(&key);
 
-        // Cold restart after a crash between pipe write and `note_queue` clear: `in_flight` must
-        // NEVER re-enter `queue` for automatic duplicate execution; it returns to the reply box
-        // while definitely-unsent `queue` items stay queued behind the interrupted turn.
+        // Skipped-adapter rollback to an older build that ignores `in_flight` and only reads
+        // `queue` and `returned` recovers `in_flight` into the reply box without re-executing it.
+        #[derive(Deserialize)]
+        struct PreviousRemembered {
+            queue: Vec<HeldPrompt>,
+            returned: Vec<QueuedMessage>,
+        }
+        let raw_bytes = std::fs::read(&path).unwrap();
+        let prev: Vec<PreviousRemembered> = serde_json::from_slice(&raw_bytes).unwrap();
+        assert_eq!(prev[0].queue, vec![waiting.clone()]);
+        assert_eq!(prev[0].returned, vec![in_flight.to_wire()]);
+
+        // Cold restart on the new build deduplicates `in_flight` against `returned` so the prompt
+        // appears once in `returned` and never re-enters `queue`.
         let reloaded = saved[0].clone().into_hosted(2000);
         assert_eq!(reloaded.queue, vec![waiting]);
         assert_eq!(reloaded.returned, vec![in_flight.into_wire()]);
+
+        // Creating a missing entry while waiting on an unanswered permission must record a paused
+        // turn (as `sync_turn` does), never an active cut-off turn eligible for auto Carry on.
+        let perm_key = key_of(Harness::Antigravity, "antigravity", "s-perm");
+        let q_perm = HeldPrompt { id: "acp-q-p1".into(), at: 300, text: "Queued during wait".into(), author: Some(queue::QueueAuthor::User) };
+        let perm = super::super::Permission {
+            rpc: serde_json::json!(1),
+            tool_call: "t1".into(),
+            label: "Run command".into(),
+            input: None,
+            options: Vec::new(),
+            plan: false,
+            answering: false,
+            asked_at: 1100,
+            form: None,
+        };
+        state().sessions.insert(
+            perm_key.clone(),
+            Hosted {
+                account: "antigravity".into(),
+                id: "s-perm".into(),
+                cwd: "/w".into(),
+                running: true,
+                since: 1000,
+                permissions: vec![perm],
+                queue: vec![q_perm],
+                remembered: true,
+                remembered_file: Some(path.clone()),
+                ..Default::default()
+            },
+        );
+        try_note_queue(&perm_key).unwrap();
+        let saved: Vec<Remembered> = store::read_or_default(&path);
+        let perm_row = saved.iter().find(|r| r.id == "s-perm").expect("missing permission session seeded");
+        assert_eq!(perm_row.turn, None, "waiting on permission must not seed an active turn");
+        assert_eq!(perm_row.paused_turn, Some(1000));
+        assert!(perm_row.paused_at.is_some());
+        state().sessions.remove(&perm_key);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
