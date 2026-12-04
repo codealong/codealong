@@ -792,7 +792,7 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
     if !turn.stopped() && (h.pending_model.is_some() || h.pending_effort.is_some()) {
         return SwitchWorkerSettle::Continue;
     }
-    if let Some(text) = (!h.teardown.is_active() && h.cancelling == 0 && !turn.stopped()).then(|| super::queue::take_next_for(h, None)).flatten() {
+    if let Some(text) = (!h.autonomous_busy && !h.teardown.is_active() && h.cancelling == 0 && !turn.stopped()).then(|| super::queue::take_next_for(h, None)).flatten() {
         let carried_err = h.turn_switch_err.take();
         let was_close = h.close_after_turn;
         let next_claim = super::begin(h);
@@ -811,7 +811,8 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
         }
         return SwitchWorkerSettle::Promote(text, next_claim);
     }
-    (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_switch, h.inherited_applying, h.dispatch_idle) = (false, None, None, false, (None, None), false, false);
+    let keep_idle = h.autonomous_busy && (!h.priority_next.is_empty() || !h.queue.is_empty());
+    (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_switch, h.inherited_applying, h.dispatch_idle) = (false, None, None, false, (None, None), false, keep_idle);
     if let Some(se) = h.turn_switch_err.take() {
         append_err(&mut h.error, se);
     }

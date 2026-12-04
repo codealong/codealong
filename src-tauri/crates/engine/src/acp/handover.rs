@@ -1805,6 +1805,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                     }
                 } else {
                     let has_queued = s.pending_model.is_some() || s.pending_effort.is_some() || !priority_next.is_empty() || !handed_queue.is_empty();
+                    let has_flushable = s.pending_model.is_some() || s.pending_effort.is_some() || (!s.autonomous_busy && (!priority_next.is_empty() || !handed_queue.is_empty()));
                     let persist_queue = s.queue_dirty || !priority_next.is_empty() || !handed_queue.is_empty() || !s.returned.is_empty();
                     let pause = s.unflushed_pause;
                     let remembered = s.remembered;
@@ -1860,7 +1861,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                     } else if persist_queue {
                         to_note_queue.push(key.clone());
                     }
-                    if has_queued && !s.autonomous_busy && pause.is_none() && s.cut_off.is_none() {
+                    if has_flushable && pause.is_none() && s.cut_off.is_none() {
                         to_flush.push(key);
                     }
                 }
