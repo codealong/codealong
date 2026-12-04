@@ -875,6 +875,10 @@ impl ChildTree {
         self.tree.own_group()
     }
 
+    pub fn export_state(&self) -> CleanupState {
+        self.tree.export_state()
+    }
+
     #[cfg(any(test, feature = "in-tests"))]
     #[doc(hidden)]
     pub fn mark_incomplete(&mut self) {

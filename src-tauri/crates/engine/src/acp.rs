@@ -613,7 +613,7 @@ fn complete_stopped(account: &str, link: &rpc::Link) {
     remember::persist_let_go(detached);
     notify(Change::Board);
 }
-fn complete_stopped_from_handover(account: &str, link: &rpc::Link) { let detached = { let mut st = state(); if !current(&st, account, link) { return; } let_go(&mut st, account) }; remember::persist_let_go(detached); notify(Change::Board); }
+fn complete_stopped_from_handover(account: &str, link: &rpc::Link, preserve_verified_cut_queue: bool) { let detached = { let mut st = state(); if !current(&st, account, link) { return; } let v = st.agents.get(account).is_none_or(|a| a.client.workers_verified()); let_go_with_verified(&mut st, account, v, preserve_verified_cut_queue) }; remember::persist_let_go(detached); notify(Change::Board); }
 /// An account's process ended. Its requests fail first, and its sessions stop until sent to again.
 fn stopped(account: &str, link: &rpc::Link) {
     let Some(ag) = state().agents.get(account).filter(|a| std::ptr::eq::<rpc::Link>(&*a.client, link)).cloned() else { return };
@@ -625,57 +625,61 @@ fn mark_autonomous(h: &mut Hosted) { (h.autonomous_busy, h.autonomous_at) = (tru
 /// Forgets the account's process and stops its sessions, returning `(key, turn_mark, queue_changed)`.
 fn let_go(st: &mut State, account: &str) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
     let verified = st.agents.get(account).is_none_or(|a| a.client.workers_verified());
-    let_go_with_verified(st, account, verified)
+    let_go_with_verified(st, account, verified, false)
 }
-fn let_go_with_verified(st: &mut State, account: &str, verified: bool) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
+fn let_go_with_verified(st: &mut State, account: &str, verified: bool, preserve_cut_queue: bool) -> Vec<(String, Option<(i64, TurnMark)>, bool)> {
     st.agents.remove(account);
-    let mut detached = Vec::new();
-    for (key, h) in st.sessions.iter_mut().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
-        let was_autonomous = h.autonomous_busy;
-        (h.loaded, h.held, h.close_after_turn, h.autonomous_busy, h.autonomous_at) = (false, false, false, false, 0);
-        let waiting = !h.permissions.is_empty();
-        let (mut stopped_before_send, mut mark) = (false, None);
-        let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(key) | steer::flush_steer_recovery(h);
-        let timed_out_steer_id = if h.running {
-            let (now, mut blocked) = (now_ms(), false);
-            if let Some(turn) = h.turn.take() {
-                if turn.stop() {
-                    stopped_before_send = true;
-                    if let Some(cut) = h.recovering_cut.take() { (h.cut_off, h.cut_off_shown, h.claimed_cut, h.claimed_cut_turn, h.carry_on_aborted) = (Some(cut), None, None, None, true); }
-                } else if !waiting && !turn.is_cancelled() && !turn.is_settled() {
-                    if verified {
-                        h.recovering_cut = None;
-                        (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (Some(h.since), None, None, None, None);
-                    } else {
-                        let (bid, bat) = handover::apply_recovery_block(h, now);
-                        (mark, blocked) = (Some((bid, TurnMark::Paused(bat))), true);
-                    }
-                } else {
-                    if turn.is_settled() { mark = Some((h.since, TurnMark::Done)); }
+    st.sessions
+        .iter_mut()
+        .filter(|(_, h)| h.account == account && (h.loaded || h.held))
+        .map(|(key, h)| let_go_session(key, h, verified, preserve_cut_queue))
+        .collect()
+}
+fn let_go_session(key: &str, h: &mut Hosted, verified: bool, preserve_cut_queue: bool) -> (String, Option<(i64, TurnMark)>, bool) {
+    let was_autonomous = h.autonomous_busy;
+    (h.loaded, h.held, h.close_after_turn, h.autonomous_busy, h.autonomous_at) = (false, false, false, false, 0);
+    let waiting = !h.permissions.is_empty();
+    let (mut stopped_before_send, mut mark, mut keep_cut_queue) = (false, None, false);
+    let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(key) | steer::flush_steer_recovery(h);
+    let timed_out_steer_id = if h.running {
+        let (now, mut blocked) = (now_ms(), false);
+        if let Some(turn) = h.turn.take() {
+            if turn.stop() {
+                stopped_before_send = true;
+                if let Some(cut) = h.recovering_cut.take() { (h.cut_off, h.cut_off_shown, h.claimed_cut, h.claimed_cut_turn, h.carry_on_aborted) = (Some(cut), None, None, None, true); }
+            } else if !waiting && !turn.is_cancelled() && !turn.is_settled() {
+                if verified {
                     h.recovering_cut = None;
-                    h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now)));
+                    (h.cut_off, h.cut_off_shown, h.not_cut_off, h.claimed_cut, h.claimed_cut_turn) = (Some(h.since), None, None, None, None);
+                    if preserve_cut_queue { (keep_cut_queue, mark) = (true, Some((h.since, TurnMark::Active))); }
+                } else {
+                    let (bid, bat) = handover::apply_recovery_block(h, now);
+                    (mark, blocked) = (Some((bid, TurnMark::Paused(bat))), true);
                 }
+            } else {
+                if turn.is_settled() { mark = Some((h.since, TurnMark::Done)); }
+                h.recovering_cut = None;
+                h.not_cut_off = Some(h.not_cut_off.map_or(now, |was| was.max(now)));
             }
-            let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
-            (h.prompt_id, h.running, h.since) = (None, false, now);
-            if !blocked { h.error = Some("Its agent stopped.".into()); }
-            timed_out
-        } else {
-            if !verified && (h.cut_off.is_some() || was_autonomous) { let (bid, bat) = handover::apply_recovery_block(h, now_ms()); mark = Some((bid, TurnMark::Paused(bat))); }
-            h.superseded.take().and_then(|s| s.timed_out_steer_id())
-        };
-        h.permissions.clear();
-        queue_changed |= if stopped_before_send {
-            queue::return_all(h).0
-        } else {
-            if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) { h.starting_prompt = None; }
-            queue::return_waiting(h).0
-        };
-        if let Some(steer_id) = timed_out_steer_id { queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None); }
-        detached.push((key.clone(), mark, queue_changed));
-        (h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err) = (None, None, (None, None), None, false, false, None);
+        }
+        let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
+        (h.prompt_id, h.running, h.since) = (None, false, now);
+        if !blocked { h.error = Some("Its agent stopped.".into()); }
+        timed_out
+    } else {
+        if !verified && (h.cut_off.is_some() || was_autonomous) { let (bid, bat) = handover::apply_recovery_block(h, now_ms()); mark = Some((bid, TurnMark::Paused(bat))); }
+        h.superseded.take().and_then(|s| s.timed_out_steer_id())
+    };
+    h.permissions.clear();
+    if !keep_cut_queue && stopped_before_send { queue_changed |= queue::return_all(h).0; }
+    else {
+        if h.starting_prompt.as_ref().is_some_and(|sp| sp.claim.is_none()) { h.starting_prompt = None; }
+        queue_changed |= if keep_cut_queue { !h.queue.is_empty() || !h.priority_next.is_empty() } else { queue::return_waiting(h).0 };
     }
-    detached
+    if let Some(steer_id) = timed_out_steer_id { queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None); }
+    (h.inherited_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err) = ((None, None), false, false, None);
+    if !keep_cut_queue { (h.pending_model, h.pending_effort, h.after_prompt_switch) = (None, None, None); }
+    (key.to_string(), mark, queue_changed)
 }
 
 /// The key of the session a message from the account's process `link` is about; none from a
@@ -1637,7 +1641,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
             // true, before either starting the next queued prompt or returning to idle.
             let mut pre_switch_queue_note: Option<&'static str> = None;
             let (sync, next, deferred_close, cut_mid_work, paused_cut, mark_began, ended_at, queue_changed) = loop {
-                let pending = if cut {
+                let pending = if cut || crate::procs::is_cleanup_blocked(&account) {
                     None
                 } else {
                     let owned = state().sessions.get(&key).is_some_and(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn)));
@@ -1668,7 +1672,8 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     retire_if_stale(&account);
                     return;
                 };
-                if !cut && (h.pending_model.is_some() || h.pending_effort.is_some()) {
+                let cleanup_blocked = crate::procs::is_cleanup_blocked(&account);
+                if !cut && !cleanup_blocked && (h.pending_model.is_some() || h.pending_effort.is_some()) {
                     drop(st);
                     drop(sync);
                     continue;
@@ -1681,13 +1686,14 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                     if !e.ends_with(note) { e.push_str(note); }
                 }
                 let next_claim = Claim::default();
-                let (next, deferred_close) = if let Some(text) = (h.cancelling == 0).then(|| queue::take_next_for(h, Some(next_claim.clone()))).flatten() {
+                let (next, deferred_close) = if let Some(text) = (h.cancelling == 0 && !cleanup_blocked).then(|| queue::take_next_for(h, Some(next_claim.clone()))).flatten() {
                     let next_since = next_note_id(h, now);
                     h.since = next_since;
                     (h.cut_off, h.not_cut_off) = (None, None);
                     h.turn = Some(next_claim.clone());
                     (Some((text, None, next_claim, next_since)), None)
                 } else {
+                    handover::mark_idle_if_blocked(&account, h);
                     (h.running, h.turn, h.since) = (false, None, now);
                     let should_close = h.cancelling == 0 && std::mem::take(&mut h.close_after_turn);
                     let close = if should_close { release::claim_close(&mut st, &key) } else { None };
@@ -1939,9 +1945,7 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
         }
         became_idle.then_some(account)
     };
-    if let Some(account) = retire_account {
-        retire_if_stale(&account);
-    }
+    if let Some(account) = retire_account { retire_if_stale(&account); handover::resume_unblocked_idle_dispatches(&account); }
 }
 
 fn apply_hosted_overlay(s: &mut Session, h: &Hosted, alive: bool, clear_adapter_worker: bool, seen_at: i64) {

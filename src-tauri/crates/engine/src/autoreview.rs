@@ -1321,6 +1321,7 @@ fn next(r: &mut Round, board: &Board, pr: &PrItem, head: &str, wanted: bool, ver
                 fail(p, &errored_note(s));
                 changed = true;
             }
+            Some((_, s)) if p.cut_off_in(s) && s.hosted && !s.account.is_empty() && crate::procs::is_cleanup_blocked(&s.account) => {}
             Some((_, s)) if p.cut_off_in(s) && p.carried_on.len() < CARRY_ONS => {
                 return Next::Job(Job::CarryOn { pr: pr.clone(), head: r.head.clone(), part: i, session: k, model: p.model().map(String::from), effort: p.effort().map(String::from) });
             }
@@ -2081,6 +2082,28 @@ mod tests {
         assert!(r.due(&b, &on(), NOW + 60_000).is_empty());
         assert_eq!(r.store.prs["o/r#7"].rounds[0].stage, ReviewStage::Failed);
         assert!(r.clear_for_hand("o/r#7", true, NOW + 61_000).is_ok());
+    }
+
+    #[test]
+    fn a_cut_off_hosted_reviewer_waits_for_account_cleanup_before_carrying_on() {
+        let acct = "test-488-autoreview-cleanup-gate";
+        let mut r = Reviewer::default();
+        let mut b = board(vec![pr(7, HEAD)], vec![]);
+        let job = r.due(&b, &on(), NOW).pop().unwrap();
+        r.told(&job, Went::Started(vec![started(AUTO, S, NOW)]), NOW).unwrap();
+        b.lanes[0].sessions.push(Session {
+            account: acct.into(),
+            hosted: true,
+            live: false,
+            cut_off: Some(NOW + 1),
+            ..session(Status::Error, NOW + 1)
+        });
+        crate::procs::record_unverifiable_cleanup(acct);
+        assert!(r.due(&b, &on(), NOW + 60_000).is_empty(), "cut-off hosted reviewer must not emit Job::CarryOn while account cleanup is blocked");
+        assert_eq!(r.store.prs["o/r#7"].rounds[0].stage, ReviewStage::Reviewing, "review round must stay pending until cleanup settles");
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        let jobs = r.due(&b, &on(), NOW + 61_000);
+        assert!(matches!(jobs.as_slice(), [Job::CarryOn { .. }]), "cut-off hosted reviewer must emit Job::CarryOn once cleanup clears: {jobs:?}");
     }
 
     /// Each PR goes as its repo's settings say: your table for the repo turns reviews on there

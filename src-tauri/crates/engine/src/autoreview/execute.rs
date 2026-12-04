@@ -336,6 +336,11 @@ pub(super) fn carry_on(engine: &Handle, pr: &PrItem, session: &str, model: Optio
         Err(e) => return Went::Failed(format!("Its turn was cut off partway, and it couldn't be told to carry on: {e:#}")),
     };
     let pr = board.prs.iter().find(|p| p.key == pr.key).unwrap_or(pr);
+    if let Ok((s, account)) = crate::harness::find(&board, &cfg, session) {
+        if s.hosted && crate::procs::is_cleanup_blocked(&account.name) {
+            return Went::Later;
+        }
+    }
     // Before it goes: the turn it starts may be cut off again before this is told how it went.
     let at = now_ms();
     match hand(engine, &board, &cfg, pr, session, model, effort, crate::start::CARRY_ON.to_string()) {

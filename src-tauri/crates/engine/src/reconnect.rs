@@ -254,18 +254,19 @@ pub fn lifted(board: &Board, now: i64) -> Vec<String> {
     board.lanes.iter().flat_map(|l| &l.sessions).filter(|s| matches!(owed(s, &board.usage, now, false, None), Some((Why::Limit, ..)))).map(|s| s.key.clone()).collect()
 }
 
-/// Hosted cut-off sessions on `board` paired with their interrupted turn identity and whether a
-/// pre-dispatch recovery just aborted, hashed into `engine/publish.rs::board_hash` so a second cut
-/// or aborted recovery displaying the same `s.last_activity` (with no intervening published working
-/// board) still publishes a new board and wakes `Continuer`.
-pub fn cut_turns(board: &Board) -> Vec<(String, Option<i64>, bool)> {
+/// Hosted cut-off sessions on `board` paired with their interrupted turn identity, whether a
+/// pre-dispatch recovery just aborted, and whether account cleanup is currently blocking recovery,
+/// hashed into `engine/publish.rs::board_hash` so a second cut, aborted recovery, or cleanup
+/// settlement on an otherwise unchanged board still publishes a new board and wakes `Continuer`
+/// and `autoreview::Reviewer`.
+pub fn cut_turns(board: &Board) -> Vec<(String, Option<i64>, bool, bool)> {
     board
         .lanes
         .iter()
         .filter(|l| l.device.is_none())
         .flat_map(|l| &l.sessions)
         .filter(|s| s.hosted && s.cut_off.is_some())
-        .map(|s| (s.key.clone(), crate::acp::cut_off_turn(&s.key), crate::acp::has_carry_on_aborted(&s.key)))
+        .map(|s| (s.key.clone(), crate::acp::cut_off_turn(&s.key), crate::acp::has_carry_on_aborted(&s.key), !s.account.is_empty() && crate::procs::is_cleanup_blocked(&s.account)))
         .collect()
 }
 
@@ -337,7 +338,7 @@ impl Continuer {
                 continue;
             }
             let Some((why, at, address)) = owed(s, &board.usage, now, cut_offs, self.ended.get(&s.key).copied()) else { continue };
-            if why == Why::CutOff && !s.account.is_empty() && cleanup_blocked(&s.account) {
+            if why == Why::CutOff && s.hosted && !s.account.is_empty() && cleanup_blocked(&s.account) {
                 continue;
             }
             let cut_turn = (why == Why::CutOff).then(|| cut_turn_of(&s.key)).flatten();
