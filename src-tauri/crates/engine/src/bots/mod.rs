@@ -187,6 +187,8 @@ pub fn schedule(bot: &Bot) -> Schedule {
         notes: true,
         created_at: bot.created_at,
         updated_at: bot.updated_at,
+        // An agent's standing prompt is sent as Codealong's, never as yours (runner.rs `sender_for`).
+        created_by: bot.created_by.clone(),
         bot: Some(bot.slug.clone()),
         ..Schedule::default()
     }
@@ -549,9 +551,21 @@ pub fn successor(bots: &File, runs: &Runs, key: &str) -> Option<String> {
     schedules::successor(runs, key)
 }
 
-/// The bot that had `key` as one of its earlier sessions, as the board has the bots.
+/// Whether what's sent to `key`, a session of a bot's now or before, goes to its bot instead: one
+/// it had before, or the one it kept going until that was marked done or left the board, which its
+/// next message replaces. `kept` is the session the bot keeps going now (`Item::session`), asked
+/// only for the one its runs have.
+pub fn passes_on<'a>(bots: &'a File, runs: &Runs, key: &str, kept: impl FnOnce(&Bot) -> Option<String>) -> Option<&'a Bot> {
+    let (bot, now) = of_session(bots, runs, key)?;
+    (now.as_deref() != Some(key) || kept(bot).as_deref() != Some(key)).then_some(bot)
+}
+
+/// The bot `key` is or was a session of, as the board has the bots: one of its earlier sessions,
+/// or the one it keeps going, which stays marked its own once it's marked done or archived, until
+/// another takes over (engine/sessions.rs `with_bots`).
 pub fn had<'a>(board: &'a Board, key: &str) -> Option<&'a Item> {
-    board.bots.iter().find(|b| b.past.iter().any(|p| p.key == key))
+    let marked = board.session(key).and_then(|(_, s)| s.bot.as_ref()).map(|b| b.id.as_str());
+    board.bots.iter().find(|b| marked == Some(b.bot.id.as_str()) || b.past.iter().any(|p| p.key == key))
 }
 
 /// Why a bot's session may not ask for a request (actions.rs, as the `codealong` command it runs

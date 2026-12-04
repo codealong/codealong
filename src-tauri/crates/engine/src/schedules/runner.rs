@@ -743,11 +743,16 @@ pub(crate) fn target_in_index(board: &Board, s: &Schedule, track: Option<&Track>
 /// from now on. Not left to `target`, which follows only a move to another account: a copy in the
 /// same account (a Claude Code background job's) can't be told from a fork you made there.
 pub fn copy_takes_place(board: &Board, key: &str, copy: &str) -> anyhow::Result<()> {
-    let file = load()?;
     let origins = crate::origins::current();
     // A record from before moves took their place here names the session it moved from.
-    let moved = |k: &str| origins.moved_to(k, |m| board.session(m).is_some());
-    crate::store::change(&runs_path(), WHAT_RUNS, |runs: &mut Runs| follow_copy(&file, runs, key, copy, moved))?;
+    copy_takes_place_in(&crate::config::support_dir(), key, copy, |k: &str| origins.moved_to(k, |m| board.session(m).is_some()))
+}
+
+/// `copy_takes_place` for the schedules and runs in `support`.
+fn copy_takes_place_in(support: &std::path::Path, key: &str, copy: &str, moved: impl Fn(&str) -> Option<String>) -> anyhow::Result<()> {
+    // The bots among them: a bot's session goes on as a copy as any kept session does.
+    let file = load_all_in(support)?;
+    crate::store::change(&support.join("schedule-runs.json"), WHAT_RUNS, |runs: &mut Runs| follow_copy(&file, runs, key, copy, moved))?;
     Ok(())
 }
 
@@ -782,6 +787,11 @@ fn follow_copy(file: &File, runs: &mut Runs, key: &str, copy: &str, moved: impl 
 /// Whether a waiting run can go to its session: it's there and neither at work nor waiting on
 /// you, or it's gone, as a thread's is once archived (a thread then starts a new one).
 fn can_take(board: &Board, s: &Schedule, track: &Track) -> bool {
+    // A session taking over that hasn't shown would only hand what waits back (`deliver_queued`),
+    // writing the runs twice a look until it shows.
+    if starting(board, s, track) {
+        return false;
+    }
     match target(board, s, Some(track)) {
         Some(key) => !busy(board, &key),
         None => true,
@@ -2117,6 +2127,25 @@ mod tests {
         assert!(runs.of["a"].queued.is_none());
     }
 
+    /// Taken while the session taking over is still starting, what waits would only be handed back
+    /// (`deliver_queued`), writing the runs twice at every look until it shows.
+    #[test]
+    fn what_waits_for_a_session_still_starting_isnt_taken_until_it_shows() {
+        let z = Fake::utc();
+        let now = ms(&z, 2026, 10, 20, 9, 0);
+        let s = Schedule { run: Run { to: To::Thread, prompt: "Look".into(), ..Run::default() }, ..schedule("a", When::Fired) };
+        let waited = Queued { at: now - 1000, why: vec!["8:00".into()], ..Queued::default() };
+        let start = RunRecord { at: now - 2000, pending: Some(Pending { lane: "/r".into(), account: "claude".into(), at: now - 2000 }), outcome: Outcome::Started, ..RunRecord::default() };
+        let track = Track { queued: Some(waited.clone()), runs: vec![start], ..armed(now - DAY_MS) };
+        let file = File { schedules: vec![s], ..File::default() };
+        let runs = |t: Track| Runs { of: [("a".to_string(), t)].into(), ..Runs::default() };
+        let (jobs, _) = plan(&file, &runs(track.clone()), &board(), &HashSet::new(), now, &z);
+        assert!(!jobs.iter().any(|j| matches!(j, Job::Deliver { .. })), "{jobs:?}");
+        // Once its start has shown, it goes.
+        let shown = Track { runs: Vec::new(), ..track };
+        assert_eq!(plan(&file, &runs(shown), &board(), &HashSet::new(), now, &z).0, vec![Job::Deliver { id: "a".into(), queued: waited }]);
+    }
+
     #[test]
     fn two_starts_never_take_one_session() {
         let z = Fake::utc();
@@ -2273,6 +2302,22 @@ mod tests {
         assert_eq!(goes("new"), (None, None));
         assert!(!runs.of.contains_key("unarmed"));
         assert!(!follow_copy(&file, &mut runs, "gone", "copy", moved));
+    }
+
+    /// A bot's schedule is in the bots' file, not schedules.json: its session going on as a copy
+    /// (engine/handover.rs) is followed all the same.
+    #[test]
+    fn a_bots_session_going_on_as_a_copy_is_the_one_it_keeps_going() {
+        let dir = crate::fixtures::scratch("runner-bot-copy");
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), prompt: "Watch.".into(), ..crate::bots::Bot::default() };
+        crate::bots::change_in(&dir, |f| {
+            f.bots.push(bot);
+            Ok(())
+        })
+        .unwrap();
+        change_runs_in(&dir, |r| r.of.insert("b-1".into(), Track { thread: Some("claude:claude:old".into()), ..armed(1) })).unwrap();
+        copy_takes_place_in(&dir, "claude:claude:old", "claude:claude:copy", |_| None).unwrap();
+        assert_eq!(load_runs_in(&dir).unwrap().of["b-1"].thread.as_deref(), Some("claude:claude:copy"));
     }
 
     #[test]

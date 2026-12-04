@@ -497,15 +497,17 @@ pub(super) fn session_send(c: &mut Client, a: SendArgs, json: bool) -> Result<()
         return session_send_to_bot(c, &bot, a, json);
     }
     let to = resolve_any_session(c, &a.key)?;
-    // An earlier session of a bot's is done with: what's sent to it goes to its bot.
-    if let Some((bot, now)) = crate::bots::of_session(&crate::bots::load()?, &crate::schedules::load_runs()?, &to) {
-        if now.as_deref() != Some(to.as_str()) {
-            if !json {
-                eprintln!("{to} was a session of the bot {}{}, which another has taken over from: sent to the bot.", crate::bots::PREFIX, bot.slug);
-            }
-            let id = bot.id.clone();
-            return session_send_to_bot(c, &id, a, json);
+    // A session of a bot's it's done with (an earlier one, or its last, marked done): what's sent
+    // to it goes to its bot. Whether its last is done with is the board's to say, so the board
+    // is read only for that one.
+    let bots = crate::bots::load()?;
+    let kept = |b: &crate::bots::Bot| c.board().ok().and_then(|board| board.bots.iter().find(|i| i.bot.id == b.id).and_then(|i| i.session.clone()));
+    if let Some(bot) = crate::bots::passes_on(&bots, &crate::schedules::load_runs()?, &to, kept) {
+        if !json {
+            eprintln!("{to} was a session of the bot {}{}, which has gone on without it: sent to the bot.", crate::bots::PREFIX, bot.slug);
         }
+        let id = bot.id.clone();
+        return session_send_to_bot(c, &id, a, json);
     }
     let from = find_me(c)?.0;
     if from.as_deref() == Some(to.as_str()) {
