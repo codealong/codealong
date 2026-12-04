@@ -192,11 +192,21 @@ impl Own {
 /// `text`, a harness's JSON settings ("" for none), with Codealong's server `own` set to `entry`
 /// in the map of servers under `path` (`["mcpServers"]`), or taken out with `entry` None. None
 /// where nothing changes, or where the server of that name is someone else's. Every other value
-/// keeps its text and its place.
+/// keeps its text and its place, and so does a key of yours in Codealong's entry (`disabled`,
+/// `env`): only `entry`'s keys are set in it.
 pub fn json_with_own(text: &str, path: &[&str], own: &Own, entry: Option<&Value>) -> anyhow::Result<Option<String>> {
     let empty = text.trim().is_empty();
     let now: Value = if empty { Value::Object(Default::default()) } else { serde_json::from_str(text)? };
     let there = path.iter().fold(&now, |v, k| &v[*k]).get(own.name);
+    let merged = match (there, entry) {
+        (Some(Value::Object(t)), Some(Value::Object(e))) => {
+            let mut m = t.clone();
+            m.extend(e.iter().map(|(k, v)| (k.clone(), v.clone())));
+            Some(Value::Object(m))
+        }
+        (_, e) => e.cloned(),
+    };
+    let entry = merged.as_ref();
     match (there, entry) {
         (Some(t), _) if !own.wrote(t) => return Ok(None),
         (Some(t), Some(e)) if t == e => return Ok(None),
@@ -310,6 +320,15 @@ mod tests {
         let v: Value = serde_json::from_str(&with).unwrap();
         assert_eq!(v["mcpServers"]["chrome-devtools"], json!({ "command": "/x/codealong", "args": ["browser", "mcp"] }));
         assert_eq!(put(&with, &["mcpServers"]).unwrap(), None, "there already");
+        // Keys you added to Codealong's entry stay as it's brought up to date, each launch.
+        let with_yours = |args: Value| {
+            let mut v: Value = serde_json::from_str(&with).unwrap();
+            v["mcpServers"]["chrome-devtools"] = json!({ "command": "/x/codealong", "args": args, "disabled": true, "env": {"A": "1"} });
+            serde_json::to_string_pretty(&v).unwrap()
+        };
+        let back: Value = serde_json::from_str(&put(&with_yours(json!(["browser"])), &["mcpServers"]).unwrap().unwrap()).unwrap();
+        assert_eq!(back["mcpServers"]["chrome-devtools"], json!({ "command": "/x/codealong", "args": ["browser", "mcp"], "disabled": true, "env": {"A": "1"} }));
+        assert_eq!(put(&with_yours(json!(["browser", "mcp"])), &["mcpServers"]).unwrap(), None, "yours left as they are");
         let out = take(&with).unwrap().unwrap();
         assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), serde_json::from_str::<Value>(yours).unwrap());
         assert_eq!(take(yours).unwrap(), None);

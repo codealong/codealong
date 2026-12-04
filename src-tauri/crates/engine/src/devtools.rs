@@ -57,7 +57,7 @@ pub struct Page {
 }
 
 /// A page as a `## Pages` line has it.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Listed {
     id: i64,
     title: String,
@@ -70,7 +70,9 @@ struct Listed {
 pub struct Driven {
     /// The latest driven first.
     pages: Vec<Page>,
-    /// The page the server acts on, as its last list said.
+    /// The server's pages as its last list had them, and the one it acts on: a call that names a
+    /// page by id has none of its own, so its page is looked up here.
+    listed: Vec<Listed>,
     selected: Option<i64>,
     /// Calls waiting on their results: the request's id as JSON, the tool, its `pageId`.
     calls: Vec<(String, String, Option<i64>)>,
@@ -117,10 +119,10 @@ impl Driven {
             for p in &mut self.pages {
                 (p.id, p.open) = (None, false);
             }
+            self.listed.clear();
             self.selected = None;
         }
-        let listed = block(text, "## Pages");
-        if let Some(listed) = &listed {
+        if let Some(listed) = block(text, "## Pages") {
             self.selected = listed.iter().find(|l| l.selected).map(|l| l.id);
             for p in &mut self.pages {
                 match p.id.and_then(|id| listed.iter().find(|l| l.id == id)) {
@@ -128,8 +130,8 @@ impl Driven {
                     None => (p.id, p.open) = (None, false),
                 }
             }
+            self.listed = listed;
         }
-        let listed = listed.unwrap_or_default();
         for l in block(text, "## Opened pages").unwrap_or_default() {
             self.touch(l.id, Some(&l), None, now);
         }
@@ -152,17 +154,19 @@ impl Driven {
         if let Some(id) = acted {
             self.owed = false;
             let navigated = text.lines().find_map(|l| l.strip_prefix("Page navigated to ")).map(|u| u.trim_end_matches(" within the same document.").trim_end_matches('.'));
-            self.touch(id, listed.iter().find(|l| l.id == id), navigated, now);
+            let listed = self.listed.iter().find(|l| l.id == id).cloned();
+            self.touch(id, listed.as_ref(), navigated, now);
         }
     }
 
-    /// The session drove page `id` now: it goes first.
+    /// The session drove page `id` now: it goes first. A list says what a page it hadn't had
+    /// shows; one it has follows each list as it comes, and its own navigations between them.
     fn touch(&mut self, id: i64, listed: Option<&Listed>, navigated: Option<&str>, now: i64) {
         let mut p = match self.pages.iter().position(|p| p.id == Some(id)) {
             Some(i) => self.pages.remove(i),
             None => Page { id: Some(id), ..Page::default() },
         };
-        if let Some(l) = listed {
+        if let Some(l) = listed.filter(|_| p.url.is_empty()) {
             (p.url, p.title) = (l.url.clone(), l.title.clone());
         }
         if let Some(url) = navigated.filter(|u| *u != p.url) {
@@ -370,6 +374,22 @@ mod tests {
         let mut kept = Kept::default();
         kept.take("1-1", d.pages().to_vec());
         assert_eq!(kept.browser_tabs().iter().map(|t| (t.url.as_str(), t.title.as_str(), t.open)).collect::<Vec<_>>(), [("https://example.org/", "Example Domain", true)]);
+    }
+
+    /// A tab of the user's that the session acts on by its id, after listing them, is on its card
+    /// at once, with the URL the list gave it.
+    #[test]
+    fn a_page_acted_on_by_id_takes_the_last_lists_url() {
+        let mut d = Driven::default();
+        assert!(!call(&mut d, "list_pages", json!({}), "## Pages\n1: Mail (https://mail.example.com/) [selected]\n2: Docs (https://docs.example.com/)", 10));
+        assert!(call(&mut d, "take_snapshot", json!({"pageId":2}), "## Latest page snapshot\nuid=1_0 RootWebArea \"Docs\"", 20));
+        let mut kept = Kept::default();
+        kept.take("1-1", d.pages().to_vec());
+        assert_eq!(kept.browser_tabs().iter().map(|t| (t.url.as_str(), t.title.as_str())).collect::<Vec<_>>(), [("https://docs.example.com/", "Docs")]);
+        // A reconnect forgets the list: its ids are the old server's.
+        call(&mut d, "list_console_messages", json!({"pageId":2}), "Page ids have changed.", 30);
+        call(&mut d, "take_snapshot", json!({"pageId":1}), "## Latest page snapshot", 40);
+        assert_eq!(d.pages()[0].url, "");
     }
 
     #[test]

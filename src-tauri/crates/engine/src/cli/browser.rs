@@ -124,7 +124,9 @@ fn reporter() -> Sender<Vec<Page>> {
 }
 
 /// The server's side: the session the command `pid` runs in, found as `whoami` finds it by the
-/// board as it is, takes `pages`. Answers its key, or none when no session runs it.
+/// board as it is, takes `pages`. Answers its key, or none when no session runs it: a Codex app
+/// thread has no process of its own, and its MCP servers no `CODEALONG_SESSION`, so none is found
+/// for one (docs/guide.md says so).
 pub(crate) fn browser_pages_on(engine: &engine::Handle, pid: u32, var: Option<&str>, instance: &str, pages: Vec<Page>) -> std::result::Result<Option<String>, String> {
     let cfg = crate::config::current().map_err(|e| format!("{e:#}"))?;
     let (board, archived) = engine.snapshot();
