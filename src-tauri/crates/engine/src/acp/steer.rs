@@ -3301,7 +3301,7 @@ while [ ! -f '{gate}' ]; do sleep 0.05; done
         let mut cancelled_ho = Hosted { running: true, turn: Some(cancelled_turn.clone()), ..Default::default() };
         let user_draft = queue::make_as("Draft during adapter cancel".into(), Some(QueueAuthor::User));
         cancelled_ho.steering = Some(SteerClaim::new(user_draft.clone(), Vec::new(), Vec::new()));
-        super::super::finish_turn_fields(&mut cancelled_ho, &cancelled_turn, &Ok(json!({ "stopReason": "cancelled" })), false, Some(1000), None, 1100);
+        super::super::finish_turn_fields(&mut cancelled_ho, &cancelled_turn, &Ok(json!({ "stopReason": "cancelled" })), false, Some(1000), 1100);
         cancelled_ho.running = false;
         cancelled_ho.turn = None;
         assert!(cancelled_ho.error.is_none() && cancelled_ho.cancel_gen == 0);

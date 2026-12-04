@@ -1517,8 +1517,10 @@ impl Reviewer {
         changed |= self.store.prs.len() != before;
         // A round holds a place while one of its sessions works and has written something lately
         // (`SILENT_MS`), is starting, or was cut off partway, to be told to carry on or just told.
-        let mut running = self.busy.len() + self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(|r| round_holds_place(r, board, now, true))).count();
+        let mut running: HashSet<String> = self.busy.iter().cloned().chain(self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(|r| round_holds_place(r, board, now, true))).map(|(k, _)| k.clone())).collect();
         let mut active: HashSet<String> = self.busy.iter().cloned().chain(self.store.prs.iter().filter(|(k, t)| !self.busy.contains(*k) && t.rounds.last().is_some_and(|r| round_holds_place(r, board, now, false))).map(|(k, _)| k.clone())).collect();
+        #[cfg(test)]
+        tests::run_after_slot_count_hook();
         let mut jobs = Vec::new();
         let mut prs: Vec<&PrItem> = board.prs.iter().collect();
         // The longest waiting first.
@@ -1557,6 +1559,7 @@ impl Reviewer {
                     Next::Job(job) => {
                         if matches!(job, Job::CarryOn { .. }) {
                             active.insert(key.clone());
+                            running.insert(key.clone());
                         }
                         self.busy.insert(key);
                         jobs.push(job);
@@ -1596,14 +1599,14 @@ impl Reviewer {
                 continue;
             }
             let again = t.is_some_and(|t| !t.rounds.is_empty());
-            if (again && now - held_since < QUIET_MS) || running >= AT_ONCE {
+            if (again && now - held_since < QUIET_MS) || running.len() >= AT_ONCE {
                 continue;
             }
             let seat = seat_in(cfg, t, board, pr, now);
             if seat_paused(&seat, accounts, groups, home) {
                 continue;
             }
-            running += 1;
+            running.insert(key.clone());
             active.insert(key.clone());
             self.busy.insert(key);
             jobs.push(Job::Review { pr: pr.clone(), since: since_done(t, &head), head, seat, by_hand: false });
@@ -1947,6 +1950,17 @@ mod tests {
     const S: &str = "claude:claude:rev";
     const HEAD: &str = "1111111aaaa";
     const NEXT: &str = "2222222bbbb";
+
+    thread_local! {
+        static AFTER_SLOT_COUNT_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn run_after_slot_count_hook() {
+        let hook = AFTER_SLOT_COUNT_HOOK.with(|slot| slot.borrow_mut().take());
+        if let Some(f) = hook {
+            f();
+        }
+    }
 
     fn pr(n: u64, head: &str) -> PrItem {
         PrItem {
@@ -2298,6 +2312,57 @@ mod tests {
         let capped = r2.due(&b2, &on(), NOW + 61_000);
         assert_eq!(capped.len(), 1, "returning CarryOns inside SHOW_MS must still respect AT_ONCE while #9 works: {capped:?}");
         assert!(matches!(capped[0], Job::CarryOn { .. }));
+    }
+
+    /// PR #503 review #5: If cleanup settles between computing the initial `running`/`active` slot
+    /// sets and running `next()` for a cut-off PR, the returning `CarryOn` must reserve a slot in
+    /// `running` too so a fresh `Job::Review` later in the same pass does not exceed `AT_ONCE`.
+    #[test]
+    fn cleanup_settling_between_slot_count_and_job_selection_honors_at_once() {
+        let acct_blocked = "test-503-settle-mid-pass";
+        let mut r = Reviewer::default();
+        let mut b = board(vec![pr(1, HEAD), pr(2, HEAD)], vec![]);
+        let jobs = r.due(&b, &on(), NOW);
+        assert_eq!(jobs.len(), AT_ONCE);
+        let s1 = "claude:healthy:mid-1";
+        let s2 = format!("claude:{acct_blocked}:mid-2");
+        r.told(&jobs[0], Went::Started(vec![started(AUTO, s1, NOW)]), NOW).unwrap();
+        r.told(&jobs[1], Went::Started(vec![started(AUTO, &s2, NOW)]), NOW).unwrap();
+        // #1 is actively Working; #2 is cut off on a cleanup-blocked account.
+        b.lanes[0].sessions.push(Session {
+            key: s1.into(),
+            account: "healthy".into(),
+            hosted: true,
+            live: true,
+            ..session(Status::Working, NOW + 1_000)
+        });
+        b.lanes[0].sessions.push(Session {
+            key: s2,
+            account: acct_blocked.into(),
+            hosted: true,
+            live: false,
+            cut_off: Some(NOW + 1),
+            ..session(Status::Error, NOW + 1)
+        });
+        // Add a third fresh PR waiting for a slot.
+        b.prs.push(pr(3, HEAD));
+        crate::procs::record_unverifiable_cleanup(acct_blocked);
+
+        // Settle cleanup right AFTER `running`/`active` are computed (both start at 1 for #1) and
+        // BEFORE the loop visits #2 (`CarryOn`) and #3 (`Review`).
+        AFTER_SLOT_COUNT_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                crate::procs::clear_unverifiable_cleanup_for_test(acct_blocked);
+            }));
+        });
+        let due = r.due(&b, &on(), NOW + 60_000);
+        crate::procs::clear_unverifiable_cleanup_for_test(acct_blocked);
+        assert_eq!(
+            due.len(),
+            1,
+            "CarryOn for #2 must consume the remaining AT_ONCE slot so fresh #3 does not also start: {due:?}"
+        );
+        assert!(matches!(&due[0], Job::CarryOn { pr, .. } if pr.number == 2));
     }
 
     /// Each PR goes as its repo's settings say: your table for the repo turns reviews on there

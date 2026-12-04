@@ -27,7 +27,7 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, clear_idle_if_empty_locked, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, resume_unblocked_idle_dispatches, schedule_idle_recheck, IdleAction,
+    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, clear_idle_if_empty_locked, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, let_go, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, resume_unblocked_idle_dispatches, schedule_idle_recheck, IdleAction,
 };
 #[cfg(test)]
 pub(super) use recovered::{
@@ -479,9 +479,9 @@ pub(super) fn hand_over_with(pick: impl Fn(&str) -> bool) -> (Vec<Handed>, Vec<H
     };
     #[cfg(test)]
     run_after_unwritable_snapshot_hook(&skipped_accounts);
-    drain_unwritable_and_orphans(&skipped, &pick, &mut handed);
+    let suppressed = drain_unwritable_and_orphans(&skipped, &pick, &mut handed);
     let sync = super::remember::lock_turn_sync();
-    let recovered = recovered::collect_final_recovered(&sync, &pick, &handed_live, &skipped_accounts, pre_detach_idle);
+    let recovered = recovered::collect_final_recovered(&sync, &pick, &handed_live, &skipped_accounts, pre_detach_idle, &suppressed);
     (handed, recovered)
 }
 
@@ -547,14 +547,15 @@ fn set_after_handover_abort_hook(account: &str, hook: Box<dyn FnOnce() + Send>) 
     AFTER_HANDOVER_ABORT_HOOK.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner()).insert(account.to_string(), hook);
 }
 
-fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) {
+fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> bool, handed: &mut Vec<Handed>) -> HashSet<String> {
     let incomplete_only = || crate::procs::CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: true };
+    let mut suppressed = HashSet::new();
     for ag in skipped {
         let was_writable = ag.client.is_writable() || ag.client.rejected_hand_over();
         // Claim adapter and active-turn ownership BEFORE `abort_within` wakes outstanding RPC
         // waiters with `Failure::Closed`, so a sibling's `run_turn_loop` cannot win `state()`
         // first and drain queued prompts/switches ahead of verified-cut preservation.
-        let claimed = super::claim_for_handover_abort(&ag.account, &ag.client);
+        let claimed = recovered::claim_for_handover_abort(&ag.account, &ag.client);
         let finished = ag.client.is_terminated() || ag.client.abort_within(Duration::from_secs(1));
         #[cfg(test)]
         if let Some(hook) = AFTER_HANDOVER_ABORT_HOOK.get().and_then(|m| m.lock().unwrap_or_else(|e| e.into_inner()).remove(&ag.account)) {
@@ -563,7 +564,7 @@ fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> 
         let cleanup = if finished { None } else { ag.client.disarm_for_handover() };
         let verified = cleanup.is_none() && ag.client.workers_verified();
         if let Some(claimed) = claimed {
-            super::finish_handover_abort(claimed, verified, cleanup.is_none() && was_writable);
+            suppressed.extend(recovered::finish_handover_abort(claimed, verified, cleanup.is_none() && was_writable));
         }
         if let Some(cleanup) = cleanup {
             if cleanup.pid > 1 || !cleanup.escaped_procs.is_empty() || cleanup.incomplete {
@@ -578,6 +579,7 @@ fn drain_unwritable_and_orphans(skipped: &[Arc<Agent>], pick: &impl Fn(&str) -> 
             handed.push(cleanup_only_handed(orphan.label, None, orphan.state));
         }
     }
+    suppressed
 }
 
 pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
@@ -10102,6 +10104,466 @@ done
             assert_eq!(lines.len(), 1, "{tag} prompt must send exactly once after withdrawal: {lines:?}");
             drop(ag);
             super::super::tests::cleanup_session(&acct, &key, &dir);
+        }
+    }
+
+    /// PR #503 review #1: Answering an out-of-turn permission while a switch-only worker is blocked
+    /// must NOT write `TurnMark::Active` for `h.since` to `hosted.json`, so after verified detach
+    /// and disk reload the session is not treated as cut off and its follow-up runs exactly once.
+    #[test]
+    fn pr503_answered_permission_during_blocked_switch_worker_runs_followup_once_after_reload() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-503-perm-during-switch-worker";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-perm-sw");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-perm-sw".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let saw_set = dir.join("saw_set");
+        let set_gate = dir.join("set_gate");
+        let script1 = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+    esac
+done
+"#,
+            saw = saw_set.display(),
+            gate = set_gate.display(),
+            opts = opts.replace('"', r#"\""#),
+        );
+        let ag1 = super::super::tests::stand_in(acct, &script1, &dir);
+        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up after answered switch perm"), Some(super::super::QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-perm-sw".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                since: 1000,
+                note_seq: 1000,
+                pending_model: Some("opus".into()),
+                queue: vec![follow_up],
+                options: serde_json::from_str(opts).unwrap(),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        queue::flush_queued(ag1.clone(), key.clone());
+        super::super::tests::wait_until("switch worker blocked in set_config_option", 5, || {
+            saw_set.exists() && state().sessions[&key].switch_worker
+        });
+
+        // Deliver and answer an out-of-turn permission while the switch worker is blocked.
+        let perm_params = json!({
+            "sessionId": "s-perm-sw",
+            "toolCall": { "toolCallId": "tc-sw-1", "title": "Read file" },
+            "options": [{ "optionId": "allow-1", "kind": "allow_once", "name": "Allow" }]
+        });
+        super::super::permissions::on_permission(acct, &ag1.client, json!(900), &perm_params);
+        super::super::permissions::answer(&key, "tc-sw-1", codealong_peer::api::Answer::Allow).unwrap();
+        let disk_after_answer = super::super::remember::load_remembered_in(&hosted_path, 2000);
+        assert_eq!(disk_after_answer[0].turn, None, "answering permission during switch worker must NOT write TurnMark::Active");
+        assert_eq!(disk_after_answer[0].paused_turn, None);
+
+        // Verified handover detaches the skipped adapter while switch RPC is in flight.
+        let (_handed, recovered) = hand_over_with(|a| a == acct);
+        assert_eq!(recovered.len(), 1);
+        assert!(recovered[0].dispatch_idle_priority);
+        drop(ag1);
+        state().agents.remove(acct);
+        state().sessions.remove(&key);
+
+        // Reload from disk (`into_hosted`): must NOT be marked `cut_off`, and takeover must run the
+        // follow-up prompt exactly once.
+        let cold = super::super::remember::load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        assert_eq!(cold.cut_off, None, "disk reload must not treat switch-worker permission answer as a cut-off turn");
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        let log2 = dir.join("reload.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log2.display(),
+            opts.replace('"', r#"\""#),
+            log2.display(),
+            opts.replace('"', r#"\""#),
+            log2.display(),
+        );
+        let ag2 = super::super::tests::stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        let rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(take_over_recovered_queues_with(rt, false), 1);
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+        super::super::tests::wait_until("follow-up ran once after reload", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log2).is_ok_and(|s| s.contains("Follow-up after answered switch perm"))
+        });
+        let prompts: Vec<String> = std::fs::read_to_string(&log2).unwrap().lines().filter(|l| l.starts_with("PROMPT:")).map(str::to_string).collect();
+        assert_eq!(prompts.len(), 1, "follow-up must run exactly once: {prompts:?}");
+        drop(ag2);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #503 review #2: Starting with `autonomous_busy = false`, a `Working` scan during
+    /// `TearDown::Closing` must set `autonomous_busy = true` while the writable adapter still holds
+    /// the session, so a refused `session/close` keeps the deferred prompt parked until a later `Idle` scan.
+    #[test]
+    fn pr503_working_scan_during_closing_with_autonomous_busy_false_defers_delivery_until_idle() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-503-closing-working-scan";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-close-work");
+        let log = dir.join("close-work.log");
+        let saw_close = dir.join("saw_close");
+        let close_gate = dir.join("close_gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{{\"code\":-32603,\"message\":\"busy\"}}}}"
+            ;;
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_close.display(),
+            gate = close_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let mut h = Hosted {
+            account: acct.into(),
+            id: "s-close-work".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            autonomous_busy: false,
+            autonomous_at: 0,
+            dispatch_idle: true,
+            ..Default::default()
+        };
+        queue::enqueue(&mut h, crate::send::by_codealong("Deferred until idle after refused close"), Some(super::super::QueueAuthor::Codealong));
+        state().sessions.insert(key.clone(), h);
+
+        super::super::release::close_when_idle(&key);
+        super::super::tests::wait_until("session/close in flight", 5, || {
+            saw_close.exists() && state().sessions[&key].teardown == super::super::release::TearDown::Closing
+        });
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        queue::flush_queued_with_lookup(ag.clone(), key.clone(), Some(Box::new(move |_, _| Ok(a_cfg))));
+
+        // Working scan arrives during `TearDown::Closing` while `autonomous_busy` was false.
+        let mut working_sess = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: false,
+            status: crate::model::Status::Working,
+            title: "s-close-work".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut working_sess, 2000, 2000);
+        assert!(state().sessions[&key].autonomous_busy, "Working scan during Closing must record autonomous_busy");
+
+        // Refused close must NOT resume or send the prompt while `autonomous_busy` is true.
+        std::fs::write(&close_gate, "go").unwrap();
+        super::super::tests::wait_until("refused close finished", 5, || !state().sessions[&key].teardown.is_active());
+        std::thread::sleep(Duration::from_millis(80));
+        let log_after_refusal = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            !log_after_refusal.contains("RESUME") && !log_after_refusal.contains("PROMPT"),
+            "refused close after Working scan must keep prompt parked: {log_after_refusal}"
+        );
+
+        // Stale Idle scan (before the Working scan at 2000) must NOT dispatch either.
+        let mut stale_idle = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: false,
+            status: crate::model::Status::Idle,
+            title: "s-close-work".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut stale_idle, 1500, 1500);
+        assert!(state().sessions[&key].autonomous_busy);
+
+        // Fresh Idle scan clears `autonomous_busy` and delivers the deferred prompt once.
+        let mut fresh_idle = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: false,
+            status: crate::model::Status::Idle,
+            title: "s-close-work".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut fresh_idle, 3000, 3000);
+        super::super::tests::wait_until("deferred prompt dispatched on Idle scan", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Deferred until idle after refused close"))
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines[0], "CLOSE");
+        assert_eq!(lines[1], "RESUME");
+        assert!(lines[2].contains("Deferred until idle after refused close"));
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #503 review #3: Across multi-batch post-turn switches (model succeeds in batch 1, effort
+    /// arrives while batch 1 is in flight and starts batch 2), handover interrupting batch 2 must
+    /// retain BOTH the succeeded model target from batch 1 and the in-flight effort target.
+    #[test]
+    fn pr503_post_turn_multi_batch_switch_retains_succeeded_model_on_takeover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-503-post-turn-multi-batch";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-multi-batch");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s-multi-batch".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let opts_opus_high = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]},{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"medium"},{"value":"high"}]}]"#;
+
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt_gate");
+        let saw_model = dir.join("saw_model");
+        let model_gate = dir.join("model_gate");
+        let saw_effort = dir.join("saw_effort");
+        let effort_gate = dir.join("effort_gate");
+        let script1 = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            : > '{saw_p}'
+            while [ ! -f '{gate_p}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*'"value":"opus"'*)
+            : > '{saw_m}'
+            while [ ! -f '{gate_m}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_m}}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*'"value":"high"'*)
+            : > '{saw_e}'
+            while [ ! -f '{gate_e}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_e}}}}}"
+            ;;
+    esac
+done
+"#,
+            saw_p = saw_prompt.display(),
+            gate_p = prompt_gate.display(),
+            saw_m = saw_model.display(),
+            gate_m = model_gate.display(),
+            opts_m = opts_opus.replace('"', r#"\""#),
+            saw_e = saw_effort.display(),
+            gate_e = effort_gate.display(),
+            opts_e = opts_opus_high.replace('"', r#"\""#),
+        );
+        let ag1 = super::super::tests::stand_in(acct, &script1, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-multi-batch".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                options: serde_json::from_str(opts_sonnet).unwrap(),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key, "Turn 1 finishing into two switch batches", None).unwrap();
+        super::super::tests::wait_until("turn 1 prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
+
+        // Queue batch 1 (model = "opus") plus follow-up, then release Turn 1.
+        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up needs opus and high"), Some(super::super::QueueAuthor::Codealong));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.pending_model = Some("opus".into());
+            h.priority_next.push(follow_up.into());
+        }
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("batch 1 model RPC in flight", 5, || saw_model.exists());
+
+        // Queue batch 2 (effort = "high") WHILE batch 1 is in flight, then let batch 1 succeed.
+        state().sessions.get_mut(&key).unwrap().pending_effort = Some("high".into());
+        std::fs::write(&model_gate, "go").unwrap();
+        super::super::tests::wait_until("batch 2 effort RPC in flight", 5, || saw_effort.exists());
+
+        // Handover interrupts batch 2: BOTH "opus" (succeeded in batch 1) and "high" (in batch 2) must carry.
+        let (_handed, recovered) = hand_over_with(|a| a == acct);
+        let rec = recovered.iter().find(|r| r.key == key).expect("multi-batch switch handover must carry recovered queue");
+        assert_eq!(rec.pending_model.as_deref(), Some("opus"), "succeeded batch-1 model must not be wiped by batch 2");
+        assert_eq!(rec.pending_effort.as_deref(), Some("high"), "in-flight batch-2 effort must be carried");
+        drop(ag1);
+        state().agents.remove(acct);
+        state().sessions.remove(&key);
+
+        // Replacement adapter resets options to sonnet/medium on `session/resume`: must re-apply
+        // BOTH "opus" and "high" before sending the follow-up prompt.
+        let log2 = dir.join("multi-batch-repl.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*'"value":"opus"'*) printf 'SET_MODEL\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*'"value":"high"'*) printf 'SET_EFFORT\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log2.display(),
+            opts_sonnet.replace('"', r#"\""#),
+            log2.display(),
+            opts_opus.replace('"', r#"\""#),
+            log2.display(),
+            opts_opus_high.replace('"', r#"\""#),
+            log2.display(),
+        );
+        let ag2 = super::super::tests::stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold2 = super::super::remember::load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(take_over_recovered_queues_with(rt, false), 1);
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+        super::super::tests::wait_until("replacement applied opus + high and sent follow-up", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log2).is_ok_and(|l| l.lines().count() >= 4)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log2).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines[0], "RESUME");
+        assert_eq!(lines[1], "SET_MODEL");
+        assert_eq!(lines[2], "SET_EFFORT");
+        assert!(lines[3].contains("Follow-up needs opus and high"));
+        drop(ag2);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #503 review #6: An out-of-turn form arriving on an idle session of a skipped account
+    /// (either before or after `snapshot_skipped_idle`) must suppress recovery dispatch so
+    /// `collect_final_recovered` never reinstates `pre_detach_idle` after discarding the form.
+    #[test]
+    fn pr503_out_of_turn_form_after_idle_snapshot_suppresses_pre_detach_dispatch() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        for form_after_snapshot in [false, true] {
+            let acct = if form_after_snapshot { "test-503-form-after-snap" } else { "test-503-form-before-snap" };
+            let dir = crate::store::test_dir(acct);
+            let key = super::super::key_of(Harness::Antigravity, acct, "s-form-idle");
+            let sib_key = super::super::key_of(Harness::Antigravity, acct, "s-form-sib");
+            let log = dir.join("takeover.log");
+
+            // Hold a sibling session in `loading > 0` so `hand_over_matching` skips this adapter.
+            let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+            let follow_up = queue::make_as(crate::send::by_codealong("Must NOT run after discarded form"), Some(super::super::QueueAuthor::Codealong));
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s-form-idle".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    running: false,
+                    queue: vec![follow_up],
+                    ..Default::default()
+                },
+            );
+            state().sessions.insert(
+                sib_key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s-form-sib".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: false,
+                    held: false,
+                    loading: 1,
+                    ..Default::default()
+                },
+            );
+            let form_params = json!({
+                "sessionId": "s-form-idle",
+                "toolCallId": "toolu_form_1",
+                "mode": "form",
+                "message": "Pick one.",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "q": { "type": "string", "title": "Choice", "oneOf": [{ "const": "Yes", "title": "Yes" }] }
+                    }
+                }
+            });
+            if form_after_snapshot {
+                let ag_hook = ag1.clone();
+                let params_hook = form_params.clone();
+                AFTER_UNWRITABLE_SNAPSHOT_HOOK
+                    .get_or_init(|| Mutex::new(HashMap::new()))
+                    .lock()
+                    .unwrap()
+                    .insert(
+                        acct.into(),
+                        Box::new(move || {
+                            super::super::permissions::on_form(acct, &ag_hook.client, json!("f-after"), &params_hook);
+                        }),
+                    );
+            } else {
+                super::super::permissions::on_form(acct, &ag1.client, json!("f-before"), &form_params);
+            }
+
+            let (_handed, recovered) = hand_over_with(|a| a == acct);
+            assert!(
+                recovered.iter().all(|r| r.key != key || (r.queue.is_empty() && r.priority_next.is_empty())),
+                "out-of-turn form (after_snapshot={form_after_snapshot}) must suppress pre_detach_idle reinstatement: {recovered:?}"
+            );
+            drop(ag1);
+            state().agents.remove(acct);
+            state().sessions.remove(&sib_key);
+
+            // Take over on a fresh adapter and verify the follow-up is never sent.
+            let script2 = format!(
+                r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+                log.display(),
+                log.display(),
+            );
+            let ag2 = super::super::tests::stand_in(acct, &script2, &dir);
+            *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+            let a_cfg = super::super::tests::test_account(acct, "antigravity");
+            let _ = take_over_recovered_queues_with(recovered, false);
+            let _ = flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone()));
+            std::thread::sleep(Duration::from_millis(80));
+            assert!(!log.exists(), "takeover must leave follow-up unsent after discarded form (after_snapshot={form_after_snapshot})");
+            drop(ag2);
+            super::super::tests::cleanup_session(acct, &key, &dir);
         }
     }
 }
