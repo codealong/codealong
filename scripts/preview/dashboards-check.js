@@ -37,6 +37,14 @@
       check('headline numbers across the dashboard have no head: the tiles say what they are', !head.querySelector('.ca-dash-sec-head'), head.innerHTML.slice(0, 200));
       var floating = head.querySelector('.ca-dash-sec-menu.is-floating');
       check('but keep their menu, a button the keyboard reaches, out of sight until hovered', !!floating && floating.tagName === 'BUTTON' && getComputedStyle(floating).opacity === '0', floating ? floating.outerHTML.slice(0, 200) : 'no menu');
+      // A stale card's body is dimmed with opacity, which puts it in the menu's paint layer: the
+      // menu still takes a click over the tiles then.
+      var hit = function () { var b = floating.getBoundingClientRect(); var at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!at && floating.contains(at); };
+      var fresh = hit();
+      head.classList.add('is-stale');
+      var staleHit = hit();
+      head.classList.remove('is-stale');
+      check('and a click on it reaches it, the card fresh or stale', fresh && staleHit, 'fresh ' + fresh + ', stale ' + staleHit);
       var from = head.querySelector('.ca-dash-sec-foot .ca-dash-sec-by');
       check('its foot says where it’s from and when, and who wrote it on hover', !!from && /GitHub alerts and obligations\.yaml · 3h ago/.test(from.textContent) && /Written by Collect security data/.test(from.title), from ? from.textContent + ' | ' + from.title : 'no foot');
 
