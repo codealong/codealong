@@ -385,10 +385,15 @@ pub fn start() -> Result<Ctx, String> {
 /// snapshot, listed in a file the new build reads (`take_handover`), and its side as a descriptor
 /// sent through a socket (`os::pty::HandOverSocket`): the descriptors are never inheritable, so a
 /// process another thread starts as this one changes gets none, and only the socket's other end is
-/// passed through the exec. Returns only when it couldn't: why.
-pub fn hand_over() -> String {
+/// passed through the exec. `lifelines`: the build takes on the watchers in the ACP adapters'
+/// groups (`Request::HandOver`); for one that doesn't, they're told to go first. Returns only when
+/// it couldn't: why.
+pub fn hand_over(lifelines: bool) -> String {
     let dir = handover_dir();
-    let (agents, recovered_queues) = acp::hand_over();
+    let (mut agents, recovered_queues) = acp::hand_over();
+    if !lifelines {
+        acp::release_lifelines(&mut agents);
+    }
     let mut handed = Handover { version: 1, pid: std::process::id(), terminals: terminals::hand_over(&dir), agents, paused_sessions: acp::hand_over_pauses(), recovered_queues };
     // Room for every terminal's and ACP adapter's descriptors at once, as nothing reads them until
     // the new build does.
@@ -531,7 +536,7 @@ fn take_handover() {
 fn hand_over_from(s: &Status, waits: &mut dyn FnMut(Waiting)) -> Handed {
     // Taken before the ask, since the server lists what it hands over only once asked.
     let asked_at = std::time::SystemTime::now();
-    let Some(Ok(reply)) = server::ask_within(&Request::HandOver, Duration::from_secs(3)) else { return Handed::Not };
+    let Some(Ok(reply)) = server::ask_within(&Request::HandOver { lifelines: true }, Duration::from_secs(3)) else { return Handed::Not };
     if !reply.get("handsOver").and_then(serde_json::Value::as_bool).unwrap_or(false) {
         return Handed::Not;
     }

@@ -5078,13 +5078,15 @@ done
         let handed = super::super::handover::hand_over_matching(|name| name == acct);
         assert_eq!(handed.len(), 1, "live adapter with handed-off steer must hand over cleanly");
         let mut h = handed.into_iter().next().unwrap();
-        let (stdin_fd, stdout_fd) = (h.stdin_fd, h.stdout_fd);
+        let (stdin_fd, stdout_fd, lifeline_fd) = (h.stdin_fd, h.stdout_fd, h.lifeline_fd);
         let json_str = serde_json::to_string(&h).unwrap();
         let mut round_tripped: super::super::handover::Handed = serde_json::from_str(&json_str).unwrap();
         round_tripped.stdin_fd = stdin_fd;
         round_tripped.stdout_fd = stdout_fd;
+        round_tripped.lifeline_fd = lifeline_fd;
         h.stdin_fd = -1;
         h.stdout_fd = -1;
+        h.lifeline_fd = -1;
         drop(h);
         state().sessions.remove(&key);
 
@@ -5692,6 +5694,7 @@ done
         let mut round_tripped: Vec<super::super::handover::Handed> = serde_json::from_str(&wire_json).unwrap();
         round_tripped[0].stdin_fd = handed[0].stdin_fd;
         round_tripped[0].stdout_fd = handed[0].stdout_fd;
+        round_tripped[0].lifeline_fd = handed[0].lifeline_fd;
         std::mem::forget(handed);
         state().sessions.remove(&key);
         let taken = super::super::handover::take_over(round_tripped);
@@ -6182,6 +6185,7 @@ done
         let mut rt1: Vec<super::super::handover::Handed> = serde_json::from_str(&wire1).unwrap();
         rt1[0].stdin_fd = handed1[0].stdin_fd;
         rt1[0].stdout_fd = handed1[0].stdout_fd;
+        rt1[0].lifeline_fd = handed1[0].lifeline_fd;
         std::mem::forget(handed1);
         state().sessions.remove(&key1);
         assert_eq!(super::super::handover::take_over(rt1), 1);
@@ -6232,6 +6236,7 @@ done
         let mut rt2: Vec<super::super::handover::Handed> = serde_json::from_str(&wire2).unwrap();
         rt2[0].stdin_fd = handed2[0].stdin_fd;
         rt2[0].stdout_fd = handed2[0].stdout_fd;
+        rt2[0].lifeline_fd = handed2[0].lifeline_fd;
         std::mem::forget(handed2);
         state().sessions.remove(&key2);
         assert_eq!(super::super::handover::take_over(rt2), 1);
@@ -6455,7 +6460,7 @@ done
         let handed = super::super::handover::hand_over_matching(|name| name == acct);
         assert_eq!(handed.len(), 1);
         let mut h = handed.into_iter().next().unwrap();
-        let (stdin_fd, stdout_fd) = (h.stdin_fd, h.stdout_fd);
+        let (stdin_fd, stdout_fd, lifeline_fd) = (h.stdin_fd, h.stdout_fd, h.lifeline_fd);
         let json_str = serde_json::to_string(&h).unwrap();
 
         // Parent build (`2059c45f3`) reads BOTH `HandedSession.returned` and
@@ -6477,8 +6482,10 @@ done
         let mut round_tripped: super::super::handover::Handed = serde_json::from_value(wire).unwrap();
         round_tripped.stdin_fd = stdin_fd;
         round_tripped.stdout_fd = stdout_fd;
+        round_tripped.lifeline_fd = lifeline_fd;
         h.stdin_fd = -1;
         h.stdout_fd = -1;
+        h.lifeline_fd = -1;
         drop(h);
         state().sessions.remove(&key);
 

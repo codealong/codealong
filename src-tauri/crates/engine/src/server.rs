@@ -56,7 +56,15 @@ pub enum Request {
     /// For an app of a newer build at the server's own path: the server becomes that build in
     /// place, handing its terminals to it (serve.rs `hand_over`), or, with none running, quits as
     /// `Quit` does. The reply says which (`handsOver`) and the pid, which stays the same.
-    HandOver,
+    HandOver {
+        /// The build asking takes on the watchers in the ACP adapters' process groups
+        /// (`os/procs/lifeline.rs`), whose pipes go with the adapters'. A build from before them
+        /// asks without it, and would close the pipes it doesn't know, ending every adapter: the
+        /// watchers are told to go first instead, and the adapters go on unwatched as they did
+        /// then. Once no build from before 2026-12-04 can be handed to, this can be taken as true.
+        #[serde(default)]
+        lifelines: bool,
+    },
     /// Tells the apps connected to the server that opened before `since` to quit, and answers once
     /// they have: for an app that's opening, which takes their place (the last one opened wins,
     /// view.rs `take_over`); with none, every app.
@@ -1416,7 +1424,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
             });
             Reply::ok(std::process::id())
         }
-        Request::HandOver => {
+        Request::HandOver { lifelines } => {
             let hands = crate::terminals::any_running() || crate::acp::any_running();
             // After the reply is on its way, and the apps gone first, as for `Quit`.
             std::thread::spawn(move || {
@@ -1424,7 +1432,7 @@ fn handle_request(ctx: &Ctx, req: serde_json::Result<Request>) -> Reply {
                 crate::views::quit_all(Duration::from_secs(5), None);
                 if hands {
                     eprintln!("Codealong's server becoming the build at its path, its terminals and agents handed over.");
-                    let why = crate::serve::hand_over();
+                    let why = crate::serve::hand_over(lifelines);
                     eprintln!("Codealong's server couldn't become the new build ({why}), so it quits, ending its terminals and agents.");
                     std::process::exit(1);
                 }

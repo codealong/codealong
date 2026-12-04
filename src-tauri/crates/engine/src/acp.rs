@@ -44,7 +44,7 @@ mod steer;
 pub use forms::{accepts_saying, answer_saying, answer_saying_instance_checked, SayingOutcome};
 #[cfg(test)]
 pub use forms::answer_saying_instance;
-pub use handover::{any_running, hand_over, hand_over_pauses, take_over, take_over_pauses, take_over_recovered_queues, Handed, HandedPause, HandedRecoveredQueue};
+pub use handover::{any_running, hand_over, hand_over_pauses, release_lifelines, take_over, take_over_pauses, take_over_recovered_queues, Handed, HandedPause, HandedRecoveredQueue};
 use handover::{retire_all_stale, retire_if_stale, AgentLease};
 pub(crate) use install::package_program;
 #[cfg(test)]

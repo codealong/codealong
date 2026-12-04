@@ -192,7 +192,9 @@ Codealong runs itself (acp.rs), moved from CLAUDE.md's Harness facts; initially 
   that ends the group, SIGTERM then SIGKILL five seconds later, when the server goes without
   handing the adapter over, a crash or SIGKILL included: what the adapter started (its `claude`
   or `codex app-server`, MCP servers, shells) no longer outlives the server. A hand-over passes
-  the watcher's pipe on with the adapter's (serve.rs `acp-life:`). Since 2026-12-04 that SIGTERM
+  the watcher's pipe on with the adapter's (serve.rs `acp-life:`) to a build that says it takes
+  it (`Request::HandOver` `lifelines`); to one from before, which would close it and so end the
+  adapter, the watchers are told to go first. Since 2026-12-04 that SIGTERM
   comes as the adapters' input closes when the server ends; what follows about quitting was seen
   before then, and whether the records still read so isn't checked.
 - When the app quits, each adapter's input closes and codex-acp 1.13.1 interrupts the turns it

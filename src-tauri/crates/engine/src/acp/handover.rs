@@ -204,10 +204,9 @@ pub struct Handed {
     pub stdin_fd: Fd,
     #[serde(skip)]
     pub stdout_fd: Fd,
-    /// The watcher in the adapter's process group that ends it should the server go
-    /// (`os::procs::Lifeline`), the next build's child as the adapter is: 0 for none, as from a
-    /// server before there were watchers.
-    #[serde(default, skip_serializing_if = "is_no_watcher")]
+    /// The watcher in the adapter's group that ends it should the server go (`os::procs::Lifeline`),
+    /// this process's child as the adapter is: 0 for none, as from a build before there were any.
+    #[serde(default)]
     pub watcher: u32,
     /// A copy of the end of the watcher's pipe, which keeps it waiting through the exec (-1 for
     /// none); `take_lifeline` takes it on.
@@ -215,12 +214,19 @@ pub struct Handed {
     pub lifeline_fd: Fd,
 }
 
-fn is_no_watcher(watcher: &u32) -> bool {
-    *watcher == 0
-}
-
 fn no_fd() -> Fd {
     -1
+}
+
+/// Tells each adapter's watcher to go, leaving its group be, for a build that takes none on
+/// (`Request::HandOver`): the adapters go on unwatched there, as before there were watchers.
+pub fn release_lifelines(agents: &mut [Handed]) {
+    for h in agents {
+        if let Some(mut lifeline) = take_lifeline(h) {
+            lifeline.release();
+        }
+        h.watcher = 0;
+    }
 }
 
 /// The watcher that came with `h`'s adapter, its pipe's end taken out of `h`: told to go once the
@@ -233,6 +239,12 @@ fn take_lifeline(h: &mut Handed) -> Option<crate::os::procs::Lifeline> {
 }
 
 impl Handed {
+    /// Whether all that goes with the adapter came: its pipes, and its watcher's where it has one.
+    /// A watcher whose pipe's end didn't come is ending the adapter's group already.
+    fn arrived_whole(&self) -> bool {
+        self.stdin_fd >= 0 && self.stdout_fd >= 0 && (self.watcher <= 1 || self.lifeline_fd >= 0)
+    }
+
     /// Closes what came with the adapter: a watcher whose pipe's end closes so ends the adapter's
     /// group, as nothing here sees it out.
     fn close_fds(&mut self) {
@@ -1519,7 +1531,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
     let mut retiring: Vec<RetiringAdapter> = Vec::new();
     let mut unreattached: Vec<(String, Vec<HandedSession>, crate::procs::ChildTree)> = Vec::new();
     for mut h in handed {
-        if h.stdin_fd < 0 || h.stdout_fd < 0 {
+        if !h.arrived_whole() {
             let snap = snapshot_handed_tree(&h).with_lifeline(take_lifeline(&mut h));
             h.close_fds();
             unreattached.push((h.account, std::mem::take(&mut h.sessions), snap));
@@ -12212,5 +12224,76 @@ done
         assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), vec!["CLOSE"]);
         drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// The adapter's `Handed` as a hand-over makes it, from the client's own (`rpc::Handed`).
+    fn handed_from(account: &str, h: rpc::Handed) -> Handed {
+        Handed {
+            account: account.into(),
+            who: None,
+            packages: None,
+            told: Some(client_capabilities()),
+            pid: h.pid,
+            own_group: h.own_group,
+            escaped_procs: Vec::new(),
+            verification_incomplete: false,
+            caps: Value::Null,
+            next_id: h.next_id,
+            pending_ids: Vec::new(),
+            unread: h.unread,
+            sessions: Vec::new(),
+            stdin_fd: h.stdin_fd,
+            stdout_fd: h.stdout_fd,
+            watcher: h.watcher,
+            lifeline_fd: h.lifeline_fd,
+        }
+    }
+
+    /// The watcher in an adapter's group goes with it only where it's taken on. Handed to a build
+    /// from before there were watchers, which would close the pipe it doesn't know and so end the
+    /// adapter, the watcher is told to go first: nothing of it goes, and the adapter is left be. An
+    /// adapter whose watcher's pipe didn't come is being ended by it, and isn't taken back.
+    #[test]
+    fn an_adapters_watcher_goes_with_it_only_where_its_taken_on() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let dir = crate::store::test_dir("acp-lifeline-hand-over");
+        {
+            let acct = "test-lifeline-older-build";
+            let said = dir.join("older.txt");
+            // What ended `cat`: its input closing, or a SIGTERM to the group (the trap runs once
+            // `cat` has gone, and the script goes on).
+            let ag = fake_adapter(acct, &format!(r#"trap 'echo term >> "{f}"' TERM; cat >/dev/null; echo eof >> "{f}""#, f = said.display()));
+            let pid = ag.client.pid();
+            let mut handed = vec![handed_from(acct, ag.client.hand_over().unwrap())];
+            state().agents.remove(acct);
+            drop(ag);
+            assert!(handed[0].watcher > 1 && handed[0].lifeline_fd >= 0, "a grouped adapter is handed with its watcher");
+            release_lifelines(&mut handed);
+            assert_eq!((handed[0].watcher, handed[0].lifeline_fd), (0, -1), "nothing of the watcher is left to hand over");
+            // The adapter's input closes as the older build would close it: it leaves by itself.
+            handed[0].close_fds();
+            crate::os::pty::reap(pid);
+            let said = std::fs::read_to_string(&said).unwrap_or_default();
+            assert_eq!(said.trim(), "eof", "the adapter left as its input closed, never signalled by its watcher");
+        }
+        {
+            let acct = "test-lifeline-missing-pipe";
+            let ag = fake_adapter(acct, "cat >/dev/null");
+            let pid = ag.client.pid();
+            let mut h = handed_from(acct, ag.client.hand_over().unwrap());
+            state().agents.remove(acct);
+            drop(ag);
+            // The copy of the watcher's pipe didn't come, as one the old build couldn't send:
+            // closed there, so the watcher is ending the adapter's group.
+            // SAFETY: the copy `hand_over` made, which nothing else has.
+            unsafe { crate::os::pty::close(h.lifeline_fd) };
+            h.lifeline_fd = -1;
+            assert_eq!(take_over(vec![h]), 0, "an adapter its watcher is ending isn't taken back");
+            assert!(!state().agents.contains_key(acct));
+            assert!(wait_until(Duration::from_secs(30), || !crate::procs::pid_alive(pid)), "the adapter was ended");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
