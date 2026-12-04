@@ -89,15 +89,16 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
 
 /// Captures verified live descendants of `root_pid` (including any that moved into a different
 /// process group or session via `setpgid`/`setsid`), checking parent-child links against kernel
-/// start keys. Returns `Some(vec![])` when `root_pid` is already a zombie (children already
-/// reparented), and `None` if enumeration fails or truncates while `root_pid` is live.
-pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
+/// start keys. Preserves all observed descendants even if part of the scan fails or truncates,
+/// reporting `complete = false` so callers still kill observed workers while withholding recovery.
+pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
     if root_pid <= 1 || is_zombie(root_pid) {
-        return Some(Vec::new());
+        return super::DescendantScan { procs: Vec::new(), complete: true };
     }
     let Some(root_start) = proc_start_key(root_pid) else {
-        return is_zombie(root_pid).then(Vec::new);
+        return super::DescendantScan { procs: Vec::new(), complete: is_zombie(root_pid) };
     };
+    let mut complete = true;
     let mut seen = std::collections::HashSet::from([root_pid]);
     let mut queue = vec![(root_pid, root_start)];
     let mut out = Vec::new();
@@ -112,17 +113,18 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
             // SAFETY: `proc_listchildpids` writes at most `bytes` into zeroed `buf`.
             let n = unsafe { libc::proc_listchildpids(parent_pid as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, bytes) };
             if n < 0 {
-                if is_zombie(parent_pid) || (parent_pid != root_pid && !super::alive(parent_pid)) {
-                    break Vec::new();
+                if !is_zombie(parent_pid) && (parent_pid == root_pid || super::alive(parent_pid)) {
+                    complete = false;
                 }
-                return None;
+                break Vec::new();
             }
             let full = n > 0 && (buf[cap - 1] != 0 || (n as usize) >= buf.len() * std::mem::size_of::<libc::pid_t>());
             if !full {
                 break buf;
             }
             if cap >= 4096 {
-                return None;
+                complete = false;
+                break buf;
             }
             cap *= 2;
         };
@@ -135,9 +137,20 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
                 continue;
             }
             if out.len() >= 1024 {
-                return None;
+                complete = false;
+                return super::DescendantScan { procs: out, complete };
             }
-            match bsd_info(kid) {
+            // Retry `bsd_info` once if a live non-zombie child briefly failed `proc_pidinfo`, and
+            // feed any successful retry through the exact same parent/start-key validation.
+            let info = bsd_info(kid).or_else(|| {
+                if !is_zombie(kid) && super::alive(kid) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    bsd_info(kid)
+                } else {
+                    None
+                }
+            });
+            match info {
                 Some(info) => {
                     if info.pbi_ppid == parent_pid && proc_start_key(parent_pid) == Some(parent_start) {
                         let kid_start = (info.pbi_start_tvsec as u64).saturating_mul(1_000_000).saturating_add(info.pbi_start_tvusec as u64);
@@ -147,19 +160,13 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
                 }
                 None => {
                     if !is_zombie(kid) && super::alive(kid) {
-                        // A child in `P_WEXIT` (mid-exit teardown on EOF/SIGKILL) briefly fails
-                        // `proc_pidinfo` before becoming zombie/gone; recheck once before treating
-                        // it as a genuinely unreadable live process.
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                        if bsd_info(kid).is_none() && !is_zombie(kid) && super::alive(kid) {
-                            return None;
-                        }
+                        complete = false;
                     }
                 }
             }
         }
     }
-    Some(out)
+    super::DescendantScan { procs: out, complete }
 }
 
 /// A process's parent, from the kernel; None once it's gone.

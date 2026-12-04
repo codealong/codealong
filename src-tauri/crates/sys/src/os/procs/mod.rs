@@ -317,6 +317,14 @@ pub fn signal_verified(proc: VerifiedProc, sig: Signal) -> bool {
     signal_verified_inner(proc, sig)
 }
 
+/// Outcome of scanning a process's live descendants (`snapshot_descendants`), preserving every
+/// readable descendant even when part of the scan could not be verified complete.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DescendantScan {
+    pub procs: Vec<VerifiedProc>,
+    pub complete: bool,
+}
+
 /// Consecutive `ProcStatus::Unknown` checks required before treating an unreadable live PID as
 /// persistently unverifiable (so transient `SIGKILL` teardown states like macOS `P_WEXIT` or
 /// Linux mid-exit procfs reads resolve cleanly to `Gone` on the next poll tick instead of falsely
@@ -365,6 +373,25 @@ impl ProcessTree {
         self.incomplete = true;
     }
 
+    /// Seeds previously captured escaped descendant identities and incomplete state (e.g. carried
+    /// across a server `exec` handover after an `abort()` or `take_over` timeout).
+    pub fn seed_escaped(&mut self, procs: &[(u32, u64)], incomplete: bool) {
+        if incomplete {
+            self.incomplete = true;
+        }
+        for &(pid, start_key) in procs {
+            let vp = VerifiedProc { pid, start_key };
+            if pid > 1 && !self.escaped.iter().any(|(p, _)| *p == vp) {
+                self.escaped.push((vp, 0));
+            }
+        }
+    }
+
+    /// Exports `(own_group, escaped_procs, incomplete)` for carrying pending cleanup across `exec`.
+    pub fn export_state(&self) -> (bool, Vec<(u32, u64)>, bool) {
+        (self.own_group, self.escaped.iter().map(|(p, _)| (p.pid, p.start_key)).collect(), self.incomplete)
+    }
+
     /// Captures verified live descendants once before stdin EOF or killing, confirming direct-child
     /// ownership first so an externally reaped/recycled PID's tree is never enumerated.
     pub fn capture_once(&mut self) {
@@ -398,15 +425,14 @@ impl ProcessTree {
         if is_zombie(self.pid) {
             return;
         }
-        match snapshot_descendants(self.pid) {
-            Some(list) => {
-                for proc in list {
-                    if !self.escaped.iter().any(|(p, _)| *p == proc) {
-                        self.escaped.push((proc, 0));
-                    }
-                }
+        let scan = snapshot_descendants(self.pid);
+        for proc in scan.procs {
+            if !self.escaped.iter().any(|(p, _)| *p == proc) {
+                self.escaped.push((proc, 0));
             }
-            None => self.incomplete = true,
+        }
+        if !scan.complete {
+            self.incomplete = true;
         }
     }
 
@@ -438,12 +464,14 @@ impl ProcessTree {
     }
 
     /// Signals tracked escaped descendants confirmed `SameAlive` (skipping entries currently in
-    /// transient `Unknown` state).
+    /// transient `Unknown` state). Marks verification incomplete if a confirmed live descendant
+    /// cannot be safely signaled (e.g. Linux kernel without `pidfd_open`).
     pub fn kill_escaped(&mut self) -> bool {
         self.prune_escaped();
         let mut ok = true;
         for &(proc, unknown_ticks) in &self.escaped {
             if unknown_ticks == 0 && !signal_verified(proc, Signal::Kill) && verified_status(proc) == ProcStatus::SameAlive {
+                self.incomplete = true;
                 ok = false;
             }
         }
