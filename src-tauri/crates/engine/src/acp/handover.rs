@@ -27,7 +27,7 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, is_idle_dispatch_carried, launch_idle_dispatch, mark_idle_if_blocked, on_cleanup_settled, on_close_finished, register_idle_dispatch, resume_unblocked_idle_dispatches, LaunchSpec,
+    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, dispatch_idle_session, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, is_idle_dispatch_carried, mark_idle_if_blocked, on_cleanup_settled, on_close_finished, resume_unblocked_idle_dispatches,
 };
 #[cfg(test)]
 pub(super) use recovered::{
@@ -403,7 +403,7 @@ fn has_control_in_flight(st: &State, account: &str, ag: &Agent) -> bool {
     }
     let mut prompt_ids: HashSet<u64> = HashSet::new();
     for h in st.sessions.values().filter(|h| h.account == account) {
-        if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.superseded.is_some() || h.permissions.iter().any(|p| p.answering) {
+        if h.teardown.is_active() || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.superseded.is_some() || h.permissions.iter().any(|p| p.answering) {
             return true;
         }
         if h.running {
@@ -661,7 +661,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
             let mut ok = true;
             let mut list = Vec::new();
             for (key, h) in st.sessions.iter().filter(|(_, h)| h.account == account && (h.loaded || h.held)) {
-                if h.deleting || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.superseded.is_some() || h.permissions.iter().any(|p| p.answering) {
+                if h.teardown.is_active() || h.replaying || h.loading > 0 || h.cancelling > 0 || h.steering.is_some() || h.superseded.is_some() || h.permissions.iter().any(|p| p.answering) {
                     ok = false;
                     break;
                 }
@@ -808,7 +808,7 @@ fn account_busy(st: &State, account: &str, ag: &Agent) -> bool {
                 || h.autonomous_busy
                 || !h.permissions.is_empty()
                 || h.loading > 0
-                || h.deleting
+                || h.teardown.is_active()
                 || h.cancelling > 0
                 || h.replaying
                 || h.starting_prompt.is_some()
@@ -1135,10 +1135,11 @@ fn reconcile_unreused_idle_turn(
 }
 
 fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, outcome: crate::procs::CleanupOutcome, notify_ready: bool) -> bool {
+    let notify_override = (!notify_ready).then_some(false);
     let terminated = outcome == crate::procs::CleanupOutcome::Verified;
     let can_keep_idle = outcome != crate::procs::CleanupOutcome::Unverifiable;
     let mut pending: Vec<UnreusedSync> = Vec::new();
-    let mut to_dispatch_idle: Vec<(String, u64, u64)> = Vec::new();
+    let mut to_dispatch_idle: Vec<String> = Vec::new();
     let now = crate::util::now_ms();
     {
         let mut st = state();
@@ -1316,7 +1317,8 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                         || !priority_next.is_empty()
                         || !handed_queue.is_empty()
                         || s.pending_model.is_some()
-                        || s.pending_effort.is_some());
+                        || s.pending_effort.is_some()
+                        || s.after_prompt_switch.is_some());
                 if keep_idle_dispatch {
                     if let Some(sp) = s.starting_prompt {
                         handed_queue.insert(0, sp);
@@ -1352,12 +1354,14 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
             };
             queue::normalize(&mut queue);
             pnext.retain(|p| !queue.iter().any(|q| q.id == p.id));
-            let restored_after_prompt = s.after_prompt_switch.and_then(|mut a| {
-                a.retain_prompts(|id| pnext.iter().any(|m| m.id == id) || queue.iter().any(|m| m.id == id)).then_some(a)
-            });
+            let restored_after_prompt = if unflushed_pause.is_none() && (cut_off.is_some() || restored_dispatch_idle) {
+                recovered::resolve_after_prompt_switch(&pnext, &queue, s.after_prompt_switch, &mut restored_model, &mut restored_effort)
+            } else {
+                None
+            };
             let note_seq = s.note_seq.max(s.since).max(prev_seq).max(unflushed_pause.map_or(0, |(id, _)| id)).max(cut_off.unwrap_or(0));
             if restored_dispatch_idle {
-                to_dispatch_idle.push((s.key.clone(), 0, 0));
+                to_dispatch_idle.push(s.key.clone());
             }
             st.sessions.insert(
                 s.key,
@@ -1367,7 +1371,6 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                     cwd: s.cwd,
                     loaded: false,
                     held: false,
-                    deleting: false,
                     close_after_turn: false,
                     running: false,
                     turn: None,
@@ -1400,8 +1403,8 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
     }
     let changed = !pending.is_empty() || !to_dispatch_idle.is_empty();
     flush_unreused_sync(pending);
-    for (key, cancel_gen, queue_gen) in to_dispatch_idle {
-        recovered::schedule_idle_dispatch(key, account.to_string(), cancel_gen, queue_gen, notify_ready);
+    for key in to_dispatch_idle {
+        recovered::dispatch_idle_session(&key, notify_override, None);
     }
     changed
 }
@@ -1455,7 +1458,6 @@ pub fn take_over_pauses(pauses: Vec<HandedPause>) -> usize {
                     cwd: p.cwd,
                     loaded: false,
                     held: false,
-                    deleting: false,
                     close_after_turn: false,
                     running: false,
                     turn: None,
@@ -1506,6 +1508,7 @@ struct RetiringAdapter {
 }
 
 pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, retire_grace: Duration) -> usize {
+    let notify_override = (!notify_ready).then_some(false);
     let expected_packages = package_stamp();
     let told = client_capabilities();
     let any_pkg_stale = handed.iter().any(|h| h.packages.as_deref().is_some_and(|was| was != expected_packages));
@@ -1688,7 +1691,6 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                                 cwd: s.cwd,
                                 loaded: s.loaded,
                                 held: s.held,
-                                deleting: false,
                                 close_after_turn: false,
                                 running: true,
                                 turn: Some(turn.clone()),
@@ -1765,7 +1767,6 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                                 cwd: s.cwd,
                                 loaded: s.loaded,
                                 held: s.held,
-                                deleting: false,
                                 close_after_turn: false,
                                 running: false,
                                 turn: None,
@@ -1807,7 +1808,6 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             cwd: s.cwd,
                             loaded: s.loaded,
                             held: s.held,
-                            deleting: false,
                             close_after_turn: false,
                             running: false,
                             autonomous_busy: s.autonomous_busy,
@@ -1904,23 +1904,19 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
     for (ag, key, turn, req_id, rx, began, handoff) in deferred_resumes {
         resume_turn(ag, key, turn, req_id, rx, began, handoff);
     }
-    flush_deferred_after_takeover(deferred_flushes, notify_ready);
+    flush_deferred_after_takeover(deferred_flushes, notify_override);
     if taken > 0 || restored_unreused {
         notify(Change::Board);
     }
     taken
 }
 
-fn flush_deferred_after_takeover(deferred_flushes: Vec<(Arc<Agent>, String)>, notify_ready: bool) {
+fn flush_deferred_after_takeover(deferred_flushes: Vec<(Arc<Agent>, String)>, notify_override: Option<bool>) {
     for (ag, key) in deferred_flushes {
-        if recovered::is_cleanup_blocked(&ag.account) {
-            continue;
-        }
-        let info = state().sessions.get(&key).map(|h| (h.loaded, h.cancel_gen, h.queue_gen));
-        match info {
-            Some((true, _, _)) => queue::flush_queued_inner(ag, key, None, notify_ready),
-            Some((false, cg, qg)) => recovered::schedule_idle_dispatch(key, ag.account.clone(), cg, qg, notify_ready),
-            None => {}
+        let acct = ag.account.clone();
+        drop(ag);
+        if !recovered::dispatch_idle_session(&key, notify_override, None) {
+            super::retire_if_stale(&acct);
         }
     }
 }
@@ -5763,7 +5759,6 @@ done
                     returned: Vec::new(),
                     pending_model: None,
                     pending_effort: None,
-                    after_prompt_id: None,
                     after_prompt_model_id: None,
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
@@ -5836,7 +5831,6 @@ done
                     returned: Vec::new(),
                     pending_model: None,
                     pending_effort: None,
-                    after_prompt_id: None,
                     after_prompt_model_id: None,
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
@@ -6325,7 +6319,7 @@ done
                     .insert(
                         acct.into(),
                         Box::new(move || {
-                            state().sessions.get_mut(&key_hook).unwrap().deleting = true;
+                            state().sessions.get_mut(&key_hook).unwrap().teardown = super::super::release::TearDown::Deleting;
                             ag_hook.client.fail_next_abort();
                         }),
                     );
@@ -6377,7 +6371,7 @@ done
                     .get_or_init(|| Mutex::new(HashMap::new()))
                     .lock()
                     .unwrap()
-                    .insert(acct.into(), Box::new(move || { state().sessions.get_mut(&key_hook).unwrap().deleting = true; }));
+                    .insert(acct.into(), Box::new(move || { state().sessions.get_mut(&key_hook).unwrap().teardown = super::super::release::TearDown::Deleting; }));
                 let (handed, _) = hand_over_with(|a| a == acct);
                 assert!(handed.is_empty());
                 assert!(!crate::procs::pid_alive(pid), "reclaimed rejected transfer must be killed and reaped during drain");
@@ -6549,7 +6543,6 @@ done
                     dispatch_idle_priority: true,
                     pending_model: Some("claude-opus-4-6".into()),
                     pending_effort: None,
-                    after_prompt_id: None,
                     after_prompt_model_id: None,
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
@@ -6636,7 +6629,6 @@ done
                     dispatch_idle_priority: true,
                     pending_model: None,
                     pending_effort: None,
-                    after_prompt_id: None,
                     after_prompt_model_id: None,
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
@@ -7083,7 +7075,6 @@ done
                     pending_effort: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
-                    after_prompt_id: None,
                     after_prompt_model_id: None,
                     after_prompt_effort_id: None,
                     turn_switch_err: None,
@@ -8108,7 +8099,7 @@ done
         std::fs::write(&close_gate, "go").unwrap();
         super::super::tests::wait_until("deferred cold prompt resumes after close completes", 5, || {
             !state().sessions[&key].running
-                && !state().sessions[&key].deleting
+                && !state().sessions[&key].teardown.is_active()
                 && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
         });
         let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
@@ -8233,12 +8224,64 @@ done
                 "after_prompt_switch must survive failed reattachment when target prompt A survives"
             );
         }
+        // Part B: if bound prompt `A` was removed while `B` survives, failed reattachment promotes
+        // `A`'s orphaned switches into `pending_model` / `pending_effort` (matching
+        // `apply_recovered_switches`) so `B` gets the same model and effort through either path.
+        state().sessions.remove(&key);
+        let orphan_sess = HandedSession {
+            key: key.clone(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            running: true,
+            autonomous_busy: false,
+            prompt_id: Some(43),
+            since: 6000,
+            note_seq: 6000,
+            permissions: Vec::new(),
+            queue: vec![msg_b.clone()],
+            queued_items: vec![msg_b.clone()],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: false,
+            remembered_file: None,
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+            queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
+            after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
+                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
+                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "high".into() }),
+            ),
+        };
+        assert!(restore_unreused_sessions(acct, vec![orphan_sess], true));
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![msg_b.id.as_str()]);
+            assert_eq!(h.after_prompt_switch, None, "orphaned switch must not rebind to B");
+            assert_eq!(h.pending_model.as_deref(), Some("sonnet"), "orphaned model switch must promote to pending_model before B");
+            assert_eq!(h.pending_effort.as_deref(), Some("high"), "orphaned effort switch must promote to pending_effort before B");
+        }
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 
     #[test]
     fn cleanup_settling_before_init_installs_callback_is_reconciled_by_flush_deferred() {
-        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
         let acct = "test-cleanup-settled-before-init-callback";
         let dir = crate::store::test_dir(acct);
         let hosted_path = dir.join("hosted.json");
@@ -8289,6 +8332,147 @@ done
         super::super::tests::wait_until("reconciled WaitingCleanup prompt runs", 5, || {
             !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Reconciled after pre-init cleanup"))
         });
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn register_pre_init_then_block_cleanup_then_init_then_settle_dispatches_once() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-register-block-cleanup-init-then-settle";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let log = dir.join("reg-block-init-settle.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let msg = queue::make_as(crate::send::by_codealong("Order register->block->init->settle"), Some(queue::QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                remembered: true,
+                remembered_file: Some(hosted_path),
+                ..Default::default()
+            },
+        );
+        let carried = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![msg],
+            dispatch_idle_priority: true,
+            ..Default::default()
+        };
+
+        // 1. Register pre-init (`notify_ready = false`): enters `Waiting`.
+        assert_eq!(take_over_recovered_queues_with(vec![carried], false), 1);
+        assert_eq!(pending_idle_dispatch_keys(|a| a == acct), vec![key.clone()]);
+
+        // 2. Cleanup blocks AFTER registration.
+        crate::procs::record_unverifiable_cleanup(acct);
+        assert!(pending_idle_dispatch_keys(|a| a == acct).is_empty());
+
+        // 3. Init runs while cleanup is blocked: must launch 0 and keep entry `Waiting`.
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, |_, _| Err(anyhow::anyhow!("unexpected lookup"))), 0);
+        assert!(has_active_idle_dispatch(&key));
+        assert!(!log.exists());
+
+        // 4. Cleanup settles: `on_cleanup_settled` advances the `Waiting` entry and delivers the prompt!
+        crate::procs::clear_unverifiable_cleanup_for_test(acct);
+        on_cleanup_settled(acct);
+        super::super::tests::wait_until("prompt delivered after cleanup settlement", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Order register->block->init->settle"))
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn overlapping_init_and_cleanup_settlement_after_cold_dequeue_does_not_double_claim() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-overlap-init-settle-after-dequeue";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let log = dir.join("overlap-dequeue.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+
+        let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path), ..cold });
+        let msg_a = queue::make_as(crate::send::by_codealong("First prompt A"), Some(queue::QueueAuthor::Codealong));
+        let msg_b = queue::make_as(crate::send::by_codealong("Second prompt B"), Some(queue::QueueAuthor::Codealong));
+        let carried = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![msg_a.clone(), msg_b.clone()],
+            priority_next_ids: vec![msg_a.id.clone(), msg_b.id.clone()],
+            dispatch_idle_priority: true,
+            ..Default::default()
+        };
+        assert_eq!(take_over_recovered_queues_with(vec![carried], false), 1);
+
+        let (dequeued_tx, dequeued_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        set_after_cold_idle_dequeue_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                let _ = dequeued_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            })),
+        );
+
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        let a_first = a_cfg.clone();
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_first.clone())), 1);
+        dequeued_rx.recv_timeout(Duration::from_secs(5)).expect("first worker paused right after dequeue");
+        assert_eq!(state().sessions[&key].steering.as_ref().map(|s| s.msg.id.as_str()), Some(msg_a.id.as_str()));
+
+        // Overlapping init AND cleanup settlement scans while worker 1 is paused after dequeuing A
+        // must both see the active `Running` record under the map lock and launch NOTHING!
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 0);
+        assert_eq!(recovered::resume_unblocked_idle_dispatches_with(acct, true), 0);
+        assert_eq!(state().sessions[&key].steering.as_ref().map(|s| s.msg.id.as_str()), Some(msg_a.id.as_str()));
+        assert_eq!(state().sessions[&key].priority_next.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![msg_b.id.as_str()]);
+
+        let _ = release_tx.send(());
+        super::super::tests::wait_until("A and B complete in order without double claim", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "expected RESUME, A, B exactly once: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].contains("First prompt A"));
+        assert!(lines[2].contains("Second prompt B"));
         drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
