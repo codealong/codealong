@@ -27,14 +27,14 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, defer_idle_dispatch_behind_close, dispatch_unloaded_idle, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, is_idle_dispatch_carried, register_active_idle_dispatch, resume_idle_dispatch_after_close,
+    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, is_idle_dispatch_carried, launch_idle_dispatch, on_cleanup_settled, on_close_finished, register_idle_dispatch, LaunchSpec,
 };
 #[cfg(test)]
 pub(super) use recovered::{
-    flush_deferred_idle_dispatches_with, on_cleanup_settled, pending_idle_dispatch_keys, set_after_cold_idle_dequeue_hook, take_over_recovered_queues_with,
+    flush_deferred_idle_dispatches_with, pending_idle_dispatch_keys, set_after_cold_idle_dequeue_hook, take_over_recovered_queues_with,
 };
 
-use super::{client_capabilities, flush_queued, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
+use super::{client_capabilities, hear, note_queue, note_turn, notify, package_stamp, queue, resume_turn, state, stopped, sync_turn, Agent, Change, Claim, HeldPrompt, Hosted, Permission, State, TurnMark, HANDING_OVER};
 use crate::model::{Harness, QueuedMessage};
 use crate::os::procs::Fd;
 use crate::rpc;
@@ -268,18 +268,16 @@ pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) 
                 }
             }
             if let Some(sp_id) = starting_id {
-                let prev_after = h.after_prompt_switch.take();
-                let after_model = h.pending_model.take().or_else(|| prev_after.as_ref().and_then(|a| a.model.clone()));
-                let after_effort = h.pending_effort.take().or_else(|| prev_after.and_then(|a| a.effort));
+                let mut after = h.after_prompt_switch.take().unwrap_or_default();
+                if let Some(m) = h.pending_model.take() {
+                    after.set_model(sp_id.clone(), m);
+                }
+                if let Some(e) = h.pending_effort.take() {
+                    after.set_effort(sp_id, e);
+                }
                 h.pending_model = h.inherited_switch.0.take();
                 h.pending_effort = h.inherited_switch.1.take();
-                if after_model.is_some() || after_effort.is_some() {
-                    h.after_prompt_switch = Some(super::options::AfterPromptSwitch {
-                        prompt_id: sp_id,
-                        model: after_model,
-                        effort: after_effort,
-                    });
-                }
+                h.after_prompt_switch = (!after.is_empty()).then_some(after);
             } else {
                 if h.pending_model.is_none() {
                     h.pending_model = h.inherited_switch.0.take();
@@ -1178,7 +1176,6 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
             let mut error = s.error;
             let mut restored_model = None;
             let mut restored_effort = None;
-            let mut restored_after_prompt = None;
             let mut restored_dispatch_idle = false;
             let (mut queue, mut pnext, cut_off, not_cut_off, unflushed_pause, sync_item) = if let Some((cancel_id, at)) = s.unflushed_pause {
                 if let Some(p) = prev {
@@ -1329,7 +1326,6 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
                     returned.retain(|r| !priority_next.iter().any(|m| m.id == r.id) && !handed_queue.iter().any(|m| m.id == r.id));
                     restored_model = s.pending_model;
                     restored_effort = s.pending_effort;
-                    restored_after_prompt = s.after_prompt_switch;
                     restored_dispatch_idle = true;
                 } else if turn.cut_off.is_none() {
                     let mut all_q = Vec::new();
@@ -1355,8 +1351,11 @@ fn restore_unreused_sessions_with(account: &str, sessions: Vec<HandedSession>, o
             };
             queue::normalize(&mut queue);
             pnext.retain(|p| !queue.iter().any(|q| q.id == p.id));
+            let restored_after_prompt = s.after_prompt_switch.and_then(|mut a| {
+                a.retain_prompts(|id| pnext.iter().any(|m| m.id == id) || queue.iter().any(|m| m.id == id)).then_some(a)
+            });
             let note_seq = s.note_seq.max(s.since).max(prev_seq).max(unflushed_pause.map_or(0, |(id, _)| id)).max(cut_off.unwrap_or(0));
-            if restored_dispatch_idle && !recovered::is_cleanup_blocked(account) {
+            if restored_dispatch_idle {
                 to_dispatch_idle.push((s.key.clone(), 0, 0));
             }
             st.sessions.insert(
@@ -1906,7 +1905,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
     restored_unreused |= finish_retiring_and_unreattached(retiring, unreattached, retire_grace, notify_ready);
     for (ag, key) in deferred_flushes {
         if !recovered::is_cleanup_blocked(&ag.account) {
-            flush_queued(ag, key);
+            queue::flush_queued_inner(ag, key, None, notify_ready);
         }
     }
     if taken > 0 || restored_unreused {
@@ -5745,6 +5744,8 @@ done
                     pending_model: None,
                     pending_effort: None,
                     after_prompt_id: None,
+                    after_prompt_model_id: None,
+                    after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
                     turn_switch_err: None,
@@ -5816,6 +5817,8 @@ done
                     pending_model: None,
                     pending_effort: None,
                     after_prompt_id: None,
+                    after_prompt_model_id: None,
+                    after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
                     turn_switch_err: None,
@@ -6527,6 +6530,8 @@ done
                     pending_model: Some("claude-opus-4-6".into()),
                     pending_effort: None,
                     after_prompt_id: None,
+                    after_prompt_model_id: None,
+                    after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
                     turn_switch_err: None,
@@ -6612,6 +6617,8 @@ done
                     pending_model: None,
                     pending_effort: None,
                     after_prompt_id: None,
+                    after_prompt_model_id: None,
+                    after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
                     turn_switch_err: None,
@@ -7528,6 +7535,294 @@ done
             assert_eq!(h.turn_switch_err, None, "published switch error must not linger in turn_switch_err");
         }
         assert!(!has_active_idle_dispatch(&key), "error-only snapshot has no runnable work to dispatch");
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn recovered_cold_dispatch_completing_lookup_during_session_close_defers_and_resumes_on_close() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-cold-lookup-races-session-close";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let log = dir.join("cold-close.log");
+        let saw_close = dir.join("saw_close");
+        let close_gate = dir.join("close_gate");
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"method":"session/resume"'*)
+            printf 'RESUME\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}"
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_close.display(),
+            gate = close_gate.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {}, "close": {} } });
+        let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        // Session is unloaded (`loaded: false`) so recovered dispatch takes the cold lookup path,
+        // while `held: true` allows a concurrent `close_when_idle` to send `session/close`.
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: true, remembered_file: Some(hosted_path.clone()), ..cold });
+
+        let q_msg = queue::make_as(crate::send::by_codealong("Recovered cold prompt racing close"), Some(queue::QueueAuthor::Codealong));
+        let carried = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![q_msg],
+            dispatch_idle_priority: true,
+            ..Default::default()
+        };
+        assert_eq!(take_over_recovered_queues_with(vec![carried], false), 1);
+
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        let (lookup_entered_tx, lookup_entered_rx) = std::sync::mpsc::channel();
+        let (lookup_release_tx, lookup_release_rx) = std::sync::mpsc::channel();
+        let lookup_release_rx = Mutex::new(lookup_release_rx);
+        assert_eq!(
+            flush_deferred_idle_dispatches_with(
+                |a| a == acct,
+                move |_, _| {
+                    let _ = lookup_entered_tx.send(());
+                    let _ = lookup_release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                    Ok(a_cfg.clone())
+                },
+            ),
+            1
+        );
+        lookup_entered_rx.recv_timeout(Duration::from_secs(5)).expect("cold lookup entered");
+
+        // Start `session/close` while cold lookup is blocked, then let cold lookup FINISH before
+        // `session/close` replies: cold claim must park in `WaitingClose` instead of dropping the entry.
+        super::super::release::close_when_idle(&key);
+        super::super::tests::wait_until("session/close awaiting reply", 5, || {
+            saw_close.exists() && state().sessions[&key].teardown == super::super::release::TearDown::Closing
+        });
+        let _ = lookup_release_tx.send(());
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(has_active_idle_dispatch(&key), "cold claim seeing TearDown::Closing must keep record in WaitingClose");
+
+        std::fs::write(&close_gate, "go").unwrap();
+        super::super::tests::wait_until("deferred cold prompt resumes after close completes", 5, || {
+            !state().sessions[&key].running
+                && !state().sessions[&key].deleting
+                && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines[0], "CLOSE");
+        assert_eq!(lines[1], "RESUME");
+        assert!(lines[2].contains("Recovered cold prompt racing close"));
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn removing_bound_prompt_before_handover_promotes_switch_instead_of_rebinding_to_queue_head() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-removed-bound-prompt-does-not-rebind";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        // Part A: explicit `after_prompt_model_id` pointing to removed prompt `A` while `B` is still
+        // queued must promote `"sonnet"` into `pending_model` (runs before `B`), NOT rebind to `B`.
+        let msg_b = queue::make_as(crate::send::by_codealong("Unrelated prompt B"), Some(queue::QueueAuthor::Codealong));
+        let explicit_missing = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![msg_b.clone()],
+            dispatch_idle_priority: false,
+            after_prompt_model_id: Some("removed-prompt-a".into()),
+            after_prompt_model: Some("sonnet".into()),
+            ..Default::default()
+        };
+        assert_eq!(take_over_recovered_queues_with(vec![explicit_missing], false), 1);
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.after_prompt_switch, None, "switch whose explicitly named prompt was removed must NOT rebind to unrelated B");
+            assert_eq!(h.pending_model.as_deref(), Some("sonnet"), "orphaned explicit after-prompt switch must promote to pending_model");
+        }
+        super::super::tests::cleanup_session(acct, &key, &dir);
+
+        // Part B: legacy snapshot omitting all `after_prompt_*_id` fields still falls back to head `B`.
+        let legacy_no_id = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![msg_b.clone()],
+            dispatch_idle_priority: false,
+            after_prompt_model: Some("sonnet".into()),
+            ..Default::default()
+        };
+        assert_eq!(take_over_recovered_queues_with(vec![legacy_no_id], false), 1);
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(
+                h.after_prompt_switch.as_ref().and_then(|a| a.model_target()),
+                Some((msg_b.id.as_str(), "sonnet")),
+                "legacy snapshot without prompt IDs still infers queue head"
+            );
+            assert_eq!(h.pending_model, None);
+        }
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn failed_reattachment_of_running_turn_preserves_after_prompt_switch_for_surviving_queue() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-failed-reattach-running-preserves-after-prompt";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+
+        let msg_a = queue::make_as(crate::send::by_codealong("Queued A after active turn"), Some(queue::QueueAuthor::Codealong));
+        let msg_b = queue::make_as(crate::send::by_codealong("Queued B after A"), Some(queue::QueueAuthor::Codealong));
+        let sess = HandedSession {
+            key: key.clone(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            loaded: true,
+            held: true,
+            running: true,
+            autonomous_busy: false,
+            prompt_id: Some(42),
+            since: 5000,
+            note_seq: 5000,
+            permissions: Vec::new(),
+            queue: vec![msg_a.clone(), msg_b.clone()],
+            queued_items: vec![msg_a.clone(), msg_b.clone()],
+            priority_next: Vec::new(),
+            priority_next_ids: Vec::new(),
+            starting_prompt: None,
+            returned: Vec::new(),
+            pending_model: None,
+            pending_effort: None,
+            text: String::new(),
+            tool: None,
+            error: None,
+            options: Value::Null,
+            no_model: None,
+            remembered: false,
+            remembered_file: None,
+            cut_off: None,
+            not_cut_off: None,
+            cancelled: false,
+            steer_recovery: None,
+            unflushed_pause: None,
+            queue_dirty: false,
+            pending_turn_mark: None,
+            dispatch_idle: false,
+            turn_switch_err: None,
+            after_prompt_switch: super::super::options::AfterPromptSwitch::from_slots(
+                Some(super::super::options::BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }),
+                None,
+            ),
+        };
+        assert!(restore_unreused_sessions(acct, vec![sess], true));
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.cut_off, Some(5000), "failed reattachment of active turn records cut_off");
+            assert_eq!(h.queue.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec![msg_a.id.as_str(), msg_b.id.as_str()]);
+            assert_eq!(
+                h.after_prompt_switch.as_ref().and_then(|a| a.model_target()),
+                Some((msg_a.id.as_str(), "sonnet")),
+                "after_prompt_switch must survive failed reattachment when target prompt A survives"
+            );
+        }
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    #[test]
+    fn cleanup_settling_before_init_installs_callback_is_reconciled_by_flush_deferred() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-cleanup-settled-before-init-callback";
+        let dir = crate::store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = super::super::key_of(Harness::Antigravity, acct, "s1");
+        super::super::remember::remember_in(
+            &hosted_path,
+            super::super::remember::Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+
+        let mut cmd = std::process::Command::new(crate::procs::posix_tool("sleep"));
+        crate::os::procs::own_group(&mut cmd);
+        cmd.arg("30");
+        let child = cmd.spawn().unwrap();
+        let pid = child.id();
+        std::mem::forget(child);
+
+        let hold = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        let ct = crate::procs::ChildTree::snapshot(pid, true).with_label(acct).with_reap_gate(hold, trace);
+        crate::procs::set_hold_orphan_reaper_for(acct, true);
+        assert_eq!(crate::procs::ChildTree::terminate_all_within(vec![ct], Duration::from_millis(40)), vec![crate::procs::CleanupOutcome::Pending]);
+        assert!(recovered::is_cleanup_blocked(acct));
+
+        let cold = super::super::remember::load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        let msg = queue::make_as(crate::send::by_codealong("Reconciled after pre-init cleanup"), Some(queue::QueueAuthor::Codealong));
+        let carried = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![msg],
+            dispatch_idle_priority: true,
+            ..Default::default()
+        };
+        // Restored before `acp::init` (`notify_ready = false`) while cleanup is pending -> parked in WaitingCleanup.
+        assert_eq!(take_over_recovered_queues_with(vec![carried], false), 1);
+        assert!(pending_idle_dispatch_keys(|a| a == acct).is_empty(), "WaitingCleanup is not yet WaitingInit");
+        assert!(has_active_idle_dispatch(&key), "WaitingCleanup entry stays registered and discoverable");
+
+        // Cleanup settles BEFORE `flush_deferred_idle_dispatches` runs (simulating settlement before
+        // `acp::init` installs `set_on_cleanup_settled`).
+        crate::procs::set_hold_orphan_reaper_for(acct, false);
+        super::super::tests::wait_until("cleanup settles before init", 5, || !recovered::is_cleanup_blocked(acct));
+
+        // Now `flush_deferred_idle_dispatches_with` runs (as `acp::init` does) and reconciles the
+        // unblocked WaitingCleanup entry!
+        let log = dir.join("pre-init-cleanup.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+        super::super::tests::wait_until("reconciled WaitingCleanup prompt runs", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("Reconciled after pre-init cleanup"))
+        });
+        drop(ag);
         super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }

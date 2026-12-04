@@ -28,6 +28,18 @@ use super::{
 use crate::model::Harness;
 use crate::store;
 
+/// Which exclusive teardown operation currently holds `Hosted::deleting == true` so queued idle
+/// dispatches only defer behind a resumable `session/close` (`Closing`), never `session/delete`
+/// (`Deleting`) or `release` (`Releasing`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum TearDown {
+    #[default]
+    None,
+    Closing,
+    Deleting,
+    Releasing,
+}
+
 /// Sends `session/close` for `id`, treating an already-evicted session or an adapter that exited
 /// meanwhile as closed.
 fn send_close(ag: &Agent, id: &str) -> Result<()> {
@@ -84,7 +96,7 @@ pub fn send_live(key: &str, text: &str, author: Option<QueueAuthor>) -> Result<O
             if author == Some(QueueAuthor::Agent) && !h.permissions.is_empty() {
                 return Err(crate::send::WaitsOnItsUser { to: key.to_string(), title: String::new(), agent: true }.into());
             }
-            if h.running {
+            if h.running || h.cancelling > 0 {
                 None
             } else {
                 let was = (h.since, h.error.clone(), h.cut_off, h.not_cut_off);
@@ -173,6 +185,7 @@ pub fn close(key: &str, harness: Harness) -> Result<bool> {
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
             h.deleting = true;
+            h.teardown = TearDown::Closing;
             h.close_after_turn = false;
         }
         (ag, id)
@@ -220,6 +233,7 @@ pub fn close_when_idle(key: &str) {
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
             h.deleting = true;
+            h.teardown = TearDown::Closing;
             h.close_after_turn = false;
         }
         (ag, id)
@@ -234,8 +248,12 @@ pub fn close_when_idle(key: &str) {
     });
     if let Err(e) = spawn {
         eprintln!("codealong: couldn't start close for archived {key}: {e}");
-        set(key, |h| h.deleting = false);
+        set(key, |h| {
+            h.deleting = false;
+            h.teardown = TearDown::None;
+        });
         notify(Change::Board);
+        super::handover::on_close_finished(key);
     }
 }
 
@@ -259,6 +277,7 @@ pub(super) fn claim_close(st: &mut State, key: &str) -> Option<(Arc<Agent>, Stri
     if let Some(h) = st.sessions.get_mut(key) {
         h.loaded = false;
         h.deleting = true;
+        h.teardown = TearDown::Closing;
     }
     Some((ag, id))
 }
@@ -268,21 +287,25 @@ pub(super) fn claim_close(st: &mut State, key: &str) -> Option<(Arc<Agent>, Stri
 /// retry still closes it.
 pub(super) fn finish_close(ag: &Arc<Agent>, key: &str, id: &str) -> Result<()> {
     if let Err(e) = send_close(ag, id) {
-        set(key, |h| h.deleting = false);
+        set(key, |h| {
+            h.deleting = false;
+            h.teardown = TearDown::None;
+        });
         notify(Change::Board);
         retire_if_stale(&ag.account);
-        super::handover::resume_idle_dispatch_after_close(key);
+        super::handover::on_close_finished(key);
         return Err(e);
     }
     set(key, |h| {
         h.loaded = false;
         h.held = false;
         h.deleting = false;
+        h.teardown = TearDown::None;
         h.close_after_turn = false;
     });
     notify(Change::Board);
     retire_if_stale(&ag.account);
-    super::handover::resume_idle_dispatch_after_close(key);
+    super::handover::on_close_finished(key);
     Ok(())
 }
 
@@ -315,6 +338,7 @@ pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
         // closes the session before it archives the thread).
         h.loaded = false;
         h.deleting = true;
+        h.teardown = TearDown::Deleting;
         ag
     };
     let deleted = ag.request("session/delete", json!({ "sessionId": id }), Some(REQUEST_TIMEOUT));
@@ -323,10 +347,12 @@ pub fn delete_held(account: &str, harness: Harness, id: &str) -> Result<bool> {
     let ok = deleted.is_ok();
     set(&key, |h| {
         h.deleting = false;
+        h.teardown = TearDown::None;
         if ok {
             h.held = false;
         }
     });
+    super::handover::clear_active_idle_dispatch(&key);
     notify(Change::Board);
     drop(ag);
     retire_if_stale(account);
@@ -390,6 +416,7 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         if let Some(h) = st.sessions.get_mut(key) {
             h.loaded = false;
             h.deleting = true;
+            h.teardown = TearDown::Releasing;
         }
         (close, account, id, hosted_file)
     };
@@ -398,7 +425,10 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         let closed = send_close(&ag, &id);
         drop(ag);
         if let Err(e) = closed {
-            set(key, |h| h.deleting = false);
+            set(key, |h| {
+                h.deleting = false;
+                h.teardown = TearDown::None;
+            });
             notify(Change::Board);
             retire_if_stale(&account);
             return Err(e);
@@ -411,7 +441,10 @@ pub fn release(key: &str, harness: Harness) -> Result<bool> {
         if let Some(path) = hosted_file {
             if let Err(e) = store::noted(&path, unremember_in(&path, harness, &account, &id)) {
                 drop(_sync);
-                set(key, |h| h.deleting = false);
+                set(key, |h| {
+                    h.deleting = false;
+                    h.teardown = TearDown::None;
+                });
                 notify(Change::Board);
                 retire_if_stale(&account);
                 return Err(e);

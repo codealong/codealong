@@ -32,16 +32,106 @@ pub(super) fn tune(ag: &Agent, id: &str, answer: &Value, model: Option<&str>, ef
     Ok(options)
 }
 
-/// After-prompt model/effort switch restored from handover, bound to the specific recovered
-/// prompt (`prompt_id`) so it activates only when that prompt actually starts (`commit_prompt_started`)
-/// and is never mistaken for a fresh user selection during cold resume or stolen by a racing send.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct AfterPromptSwitch {
+/// A single model or effort switch bound to a specific prompt ID so it activates only when that
+/// prompt actually starts (`commit_prompt_started`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct BoundSwitch {
     pub(super) prompt_id: String,
+    pub(super) value: String,
+}
+
+/// After-prompt model/effort switches restored from handover, with independent prompt bindings per
+/// slot (`model_bound`, `effort_bound`) so a switch queued during prompt X never collides with a
+/// switch bound to a later prompt A. Keeps legacy single-ID fields for deserializing PR #481
+/// handover snapshots.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct AfterPromptSwitch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) model: Option<String>,
+    prompt_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) effort: Option<String>,
+    model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) model_bound: Option<BoundSwitch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) effort_bound: Option<BoundSwitch>,
+}
+
+impl AfterPromptSwitch {
+    pub(super) fn from_slots(model_bound: Option<BoundSwitch>, effort_bound: Option<BoundSwitch>) -> Option<Self> {
+        (model_bound.is_some() || effort_bound.is_some()).then_some(Self {
+            prompt_id: None,
+            model: None,
+            effort: None,
+            model_bound,
+            effort_bound,
+        })
+    }
+
+    pub(super) fn model_target(&self) -> Option<(&str, &str)> {
+        self.model_bound
+            .as_ref()
+            .map(|b| (b.prompt_id.as_str(), b.value.as_str()))
+            .or_else(|| self.prompt_id.as_deref().zip(self.model.as_deref()))
+    }
+
+    pub(super) fn effort_target(&self) -> Option<(&str, &str)> {
+        self.effort_bound
+            .as_ref()
+            .map(|b| (b.prompt_id.as_str(), b.value.as_str()))
+            .or_else(|| self.prompt_id.as_deref().zip(self.effort.as_deref()))
+    }
+
+    pub(super) fn matches_prompt(&self, id: &str) -> bool {
+        self.model_target().is_some_and(|(p, _)| p == id) || self.effort_target().is_some_and(|(p, _)| p == id)
+    }
+
+    pub(super) fn set_model(&mut self, prompt_id: String, value: String) {
+        self.model = None;
+        self.model_bound = Some(BoundSwitch { prompt_id, value });
+    }
+
+    pub(super) fn set_effort(&mut self, prompt_id: String, value: String) {
+        self.effort = None;
+        self.effort_bound = Some(BoundSwitch { prompt_id, value });
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.model_target().is_none() && self.effort_target().is_none()
+    }
+
+    pub(super) fn take_for_prompt(&mut self, id: &str) -> (Option<String>, Option<String>) {
+        let m = self.model_target().filter(|(p, _)| *p == id).map(|(_, v)| v.to_string());
+        if m.is_some() {
+            self.model_bound = None;
+            self.model = None;
+        }
+        let e = self.effort_target().filter(|(p, _)| *p == id).map(|(_, v)| v.to_string());
+        if e.is_some() {
+            self.effort_bound = None;
+            self.effort = None;
+        }
+        if self.model.is_none() && self.effort.is_none() {
+            self.prompt_id = None;
+        }
+        (m, e)
+    }
+
+    pub(super) fn retain_prompts(&mut self, keep: impl Fn(&str) -> bool) -> bool {
+        if self.model_target().is_some_and(|(p, _)| !keep(p)) {
+            self.model_bound = None;
+            self.model = None;
+        }
+        if self.effort_target().is_some_and(|(p, _)| !keep(p)) {
+            self.effort_bound = None;
+            self.effort = None;
+        }
+        if self.model.is_none() && self.effort.is_none() {
+            self.prompt_id = None;
+        }
+        !self.is_empty()
+    }
 }
 
 pub(super) enum ConfigApply {
@@ -187,6 +277,58 @@ pub(super) fn active_model(options: &Value, harness: Harness) -> Option<String> 
     }
 }
 
+fn queue_switch_locked(h: &mut super::Hosted, account_name: &str, harness: Harness, live_loaded: bool, to: Switch) -> Result<Switched> {
+    h.switch_gen = h.switch_gen.wrapping_add(1);
+    match to {
+        Switch::Model(value) => {
+            if h.options.is_array() && !can_set_model(&h.options, value) {
+                bail!("{account_name}'s agent doesn't offer {value}.");
+            }
+            clear_after_prompt_slot(&mut h.after_prompt_switch, true);
+            if live_loaded && active_model(&h.options, harness).as_deref() == Some(value) {
+                h.pending_model = None;
+                return Ok(reconcile_in_flight_slot(&mut h.inherited_switch.0, &mut h.pending_model, h.inherited_applying, value));
+            }
+            if h.inherited_switch.0.as_deref() == Some(value) {
+                h.pending_model = None;
+                return Ok(Switched::Unchanged);
+            }
+            h.pending_model = Some(value.to_string());
+            Ok(Switched::Queued)
+        }
+        Switch::Effort(value) => {
+            let has_pending_model = h.pending_model.is_some() || h.inherited_switch.0.is_some();
+            if h.options.is_array() && !has_pending_model && offered_option(&h.options, "thought_level", value).is_none() {
+                bail!("{account_name}'s agent doesn't offer {value}.");
+            }
+            clear_after_prompt_slot(&mut h.after_prompt_switch, false);
+            if live_loaded && !has_pending_model && current_option(&h.options, "thought_level").as_deref() == Some(value) {
+                h.pending_effort = None;
+                return Ok(reconcile_in_flight_slot(&mut h.inherited_switch.1, &mut h.pending_effort, h.inherited_applying, value));
+            }
+            if h.pending_model.is_none() && h.inherited_switch.1.as_deref() == Some(value) {
+                h.pending_effort = None;
+                return Ok(Switched::Unchanged);
+            }
+            h.pending_effort = Some(value.to_string());
+            Ok(Switched::Queued)
+        }
+    }
+}
+
+fn reconcile_in_flight_slot(inherited: &mut Option<String>, pending: &mut Option<String>, applying: bool, value: &str) -> Switched {
+    if !inherited.as_deref().is_some_and(|cur| cur != value) {
+        return Switched::Unchanged;
+    }
+    if !applying {
+        *inherited = None;
+        Switched::Unchanged
+    } else {
+        *pending = Some(value.to_string());
+        Switched::Queued
+    }
+}
+
 /// Switches a session Codealong runs to a model or an effort level (`send::switch_model`,
 /// `switch_effort`). Between turns the agent switches at once; while a turn runs (including
 /// while it waits on a permission), the switch is queued on the session and applied as soon as
@@ -194,72 +336,20 @@ pub(super) fn active_model(options: &Value, harness: Harness) -> Option<String> 
 pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) -> Result<Switched> {
     in_app()?;
     let harness = Harness::from_config(&a.harness);
-    let queued = {
+    let (queued, start_gen) = {
         let mut st = state();
+        let is_alive = alive(&st, &a.name);
         let h = st.sessions.get_mut(key).ok_or_else(|| anyhow!("Codealong doesn't run that session."))?;
         if h.deleting {
             bail!("It's being archived.");
         }
-        let has_recovery = h.dispatch_idle || super::handover::has_active_idle_dispatch(key);
-        if h.running || has_recovery {
-            let result = match to {
-                Switch::Model(value) => {
-                    if h.options.is_array() && !can_set_model(&h.options, value) {
-                        bail!("{}'s agent doesn't offer {value}.", a.name);
-                    }
-                    clear_after_prompt_slot(&mut h.after_prompt_switch, true);
-                    if active_model(&h.options, harness).as_deref() == Some(value) {
-                        h.pending_model = None;
-                        if h.inherited_switch.0.as_deref().is_some_and(|m| m != value) {
-                            if !h.inherited_applying {
-                                h.inherited_switch.0 = None;
-                                Switched::Unchanged
-                            } else {
-                                h.pending_model = Some(value.to_string());
-                                Switched::Queued
-                            }
-                        } else {
-                            Switched::Unchanged
-                        }
-                    } else if h.inherited_switch.0.as_deref() == Some(value) {
-                        h.pending_model = None;
-                        Switched::Unchanged
-                    } else {
-                        h.pending_model = Some(value.to_string());
-                        Switched::Queued
-                    }
-                }
-                Switch::Effort(value) => {
-                    let has_pending_model = h.pending_model.is_some() || h.inherited_switch.0.is_some();
-                    if h.options.is_array() && !has_pending_model && offered_option(&h.options, "thought_level", value).is_none() {
-                        bail!("{}'s agent doesn't offer {value}.", a.name);
-                    }
-                    clear_after_prompt_slot(&mut h.after_prompt_switch, false);
-                    if !has_pending_model && current_option(&h.options, "thought_level").as_deref() == Some(value) {
-                        h.pending_effort = None;
-                        if h.inherited_switch.1.as_deref().is_some_and(|e| e != value) {
-                            if !h.inherited_applying {
-                                h.inherited_switch.1 = None;
-                                Switched::Unchanged
-                            } else {
-                                h.pending_effort = Some(value.to_string());
-                                Switched::Queued
-                            }
-                        } else {
-                            Switched::Unchanged
-                        }
-                    } else if h.pending_model.is_none() && h.inherited_switch.1.as_deref() == Some(value) {
-                        h.pending_effort = None;
-                        Switched::Unchanged
-                    } else {
-                        h.pending_effort = Some(value.to_string());
-                        Switched::Queued
-                    }
-                }
-            };
-            Some(result)
+        let live_loaded = h.loaded && is_alive;
+        let has_recovery = super::handover::has_active_idle_dispatch(key);
+        if h.running || h.cancelling > 0 || has_recovery {
+            (Some(queue_switch_locked(h, &a.name, harness, live_loaded, to)?), 0)
         } else {
-            None
+            h.switch_gen = h.switch_gen.wrapping_add(1);
+            (None, h.switch_gen)
         }
     };
     if let Some(result) = queued {
@@ -277,8 +367,13 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) ->
             };
             set(key, |h| {
                 (h.options, h.no_model) = (options, None);
-                h.pending_model = None;
-                clear_after_prompt_slot(&mut h.after_prompt_switch, true);
+                if h.switch_gen == start_gen {
+                    h.pending_model = None;
+                    clear_after_prompt_slot(&mut h.after_prompt_switch, true);
+                    if !super::handover::has_idle_work(h) {
+                        h.dispatch_idle = false;
+                    }
+                }
             });
             notify(Change::Board);
             Ok(Switched::Now)
@@ -286,8 +381,13 @@ pub fn switch(a: &AccountCfg, key: &str, to: Switch, fallback: Option<&Path>) ->
         Switch::Effort(value) => {
             set_option(a, key, "thought_level", value, fallback)?;
             set(key, |h| {
-                h.pending_effort = None;
-                clear_after_prompt_slot(&mut h.after_prompt_switch, false);
+                if h.switch_gen == start_gen {
+                    h.pending_effort = None;
+                    clear_after_prompt_slot(&mut h.after_prompt_switch, false);
+                    if !super::handover::has_idle_work(h) {
+                        h.dispatch_idle = false;
+                    }
+                }
             });
             Ok(Switched::Now)
         }
@@ -377,31 +477,39 @@ fn set_option(a: &AccountCfg, key: &str, category: &str, value: &str, fallback: 
 fn clear_after_prompt_slot(slot: &mut Option<AfterPromptSwitch>, is_model: bool) {
     if let Some(a) = slot.as_mut() {
         if is_model {
+            a.model_bound = None;
             a.model = None;
         } else {
+            a.effort_bound = None;
             a.effort = None;
         }
         if a.model.is_none() && a.effort.is_none() {
+            a.prompt_id = None;
+        }
+        if a.is_empty() {
             *slot = None;
         }
     }
 }
 
 /// Clears pre-prompt `inherited_switch` once `session/prompt` commits `TurnMark::Active`, and
-/// activates any `after_prompt_switch` bound to the committed prompt's ID into `pending_model` /
-/// `pending_effort` (leaving any newer live user selection intact).
+/// activates any `after_prompt_switch` slot(s) bound to the committed prompt's ID into
+/// `pending_model` / `pending_effort` (leaving any newer live user selection and any other
+/// prompt's bound slot intact).
 pub(super) fn commit_prompt_started(h: &mut super::Hosted) {
     h.inherited_switch = (None, None);
     h.inherited_applying = false;
-    let starting_id = h.starting_prompt.as_ref().map(|sp| sp.msg.id.as_str());
-    if starting_id.is_some() && h.after_prompt_switch.as_ref().is_some_and(|a| Some(a.prompt_id.as_str()) == starting_id) {
-        if let Some(after) = h.after_prompt_switch.take() {
-            if h.pending_model.is_none() {
-                h.pending_model = after.model;
-            }
-            if h.pending_effort.is_none() {
-                h.pending_effort = after.effort;
-            }
+    let Some(starting_id) = h.starting_prompt.as_ref().map(|sp| sp.msg.id.clone()) else { return };
+    if let Some(after) = h.after_prompt_switch.as_mut() {
+        let (m, e) = after.take_for_prompt(&starting_id);
+        if h.pending_model.is_none() {
+            h.pending_model = m;
+        }
+        if h.pending_effort.is_none() {
+            h.pending_effort = e;
+        }
+        if after.is_empty() {
+            h.after_prompt_switch = None;
         }
     }
 }
@@ -688,7 +796,7 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
     if !turn.stopped() && (h.pending_model.is_some() || h.pending_effort.is_some()) {
         return SwitchWorkerSettle::Continue;
     }
-    if let Some(text) = (!h.deleting && !turn.stopped()).then(|| super::queue::take_next_for(h, None)).flatten() {
+    if let Some(text) = (!h.deleting && h.cancelling == 0 && !turn.stopped()).then(|| super::queue::take_next_for(h, None)).flatten() {
         let carried_err = h.turn_switch_err.take();
         let was_close = h.close_after_turn;
         let next_claim = super::begin(h);
@@ -711,7 +819,7 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
     if let Some(se) = h.turn_switch_err.take() {
         append_err(&mut h.error, se);
     }
-    let close = (h.loading == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn))
+    let close = (h.loading == 0 && h.cancelling == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn))
         .then(|| super::release::claim_close(&mut st, key))
         .flatten();
     drop(st);
@@ -2524,16 +2632,19 @@ done
                 let mut st = state();
                 let h = st.sessions.get_mut(&key).unwrap();
                 h.priority_next = vec![prio_a.clone(), prio_b.clone()];
-                h.after_prompt_switch = Some(AfterPromptSwitch { prompt_id: prio_a.id.clone(), model: Some("sonnet".into()), effort: None });
+                h.after_prompt_switch = AfterPromptSwitch::from_slots(Some(BoundSwitch { prompt_id: prio_a.id.clone(), value: "sonnet".into() }), None);
             }
             drop(ag);
 
             let (handed, _recovered) = handover::hand_over_with(|a| a == acct);
             assert_eq!(handed.len(), 1);
             let raw = serde_json::to_value(&handed).unwrap();
-            assert_eq!(raw[0]["sessions"][0]["after_prompt_switch"]["prompt_id"].as_str(), Some(prio_a.id.as_str()));
+            assert_eq!(raw[0]["sessions"][0]["after_prompt_switch"]["model_bound"]["prompt_id"].as_str(), Some(prio_a.id.as_str()));
             let rt_check: Vec<Handed> = serde_json::from_value(raw).unwrap();
-            assert_eq!(serde_json::to_value(&rt_check).unwrap()[0]["sessions"][0]["after_prompt_switch"]["prompt_id"].as_str(), Some(prio_a.id.as_str()));
+            assert_eq!(
+                serde_json::to_value(&rt_check).unwrap()[0]["sessions"][0]["after_prompt_switch"]["model_bound"]["prompt_id"].as_str(),
+                Some(prio_a.id.as_str())
+            );
             state().sessions.remove(&key);
             take_over(handed);
 
@@ -2592,7 +2703,7 @@ done
             let a_cfg = account(acct, "antigravity");
             assert_eq!(handover::take_over_recovered_queues_with(rt, false), 1);
             assert_eq!(
-                state().sessions[&key].after_prompt_switch.as_ref().map(|a| a.prompt_id.as_str()),
+                state().sessions[&key].after_prompt_switch.as_ref().and_then(|a| a.model_target()).map(|(p, _)| p),
                 Some(prio_a.id.as_str()),
                 "after_prompt_switch must stay bound to A.id, not rebind to X.id"
             );
@@ -2640,7 +2751,7 @@ done
                 loaded: true,
                 held: true,
                 queue: vec![msg_a.clone(), msg_b, msg_c],
-                after_prompt_switch: Some(AfterPromptSwitch { prompt_id: msg_a.id.clone(), model: Some("sonnet".into()), effort: None }),
+                after_prompt_switch: AfterPromptSwitch::from_slots(Some(BoundSwitch { prompt_id: msg_a.id.clone(), value: "sonnet".into() }), None),
                 options: serde_json::from_str(opts).unwrap(),
                 ..Default::default()
             },
@@ -2803,6 +2914,682 @@ done
 
         std::fs::write(&set_gate, "go").unwrap();
         drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn stop_reserves_session_until_cancel_written_so_next_prompt_arrives_after_cancel() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-stop-reserves-until-cancel-written";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("cancel-order.log");
+        let saw_set = dir.join("saw_set");
+        let read_gate = dir.join("read_gate");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+        *'"method":"test/pad"'*)
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+        *'"id":99,'*|*'"id":99}}'*)
+            printf 'PERM_CANCEL\n' >> '{log}'
+            ;;
+        *'"method":"session/cancel"'*)
+            printf 'CANCEL\n' >> '{log}'
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw = saw_set.display(),
+            gate = read_gate.display(),
+            opts = opts.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                autonomous_busy: true,
+                pending_model: Some("opus".into()),
+                permissions: vec![Permission {
+                    rpc: json!(99),
+                    tool_call: "tc1".into(),
+                    label: "Bash".into(),
+                    input: None,
+                    options: vec![],
+                    plan: false,
+                    answering: false,
+                    asked_at: 1000,
+                    form: None,
+                }],
+                options: serde_json::from_str(opts).unwrap(),
+                ..Default::default()
+            },
+        );
+        queue::flush_queued(ag.clone(), key.clone());
+        wait_until("switch worker parked in adapter before read_gate", 5, || saw_set.exists());
+
+        // Hold the adapter's stdin writer lock with a 1 MiB write while `cancel(&key)` tries to
+        // write the permission cancellation + `session/cancel`.
+        let link = ag.client.link();
+        let entered = Arc::new(AtomicBool::new(false));
+        let entered_c = entered.clone();
+        let holder = std::thread::spawn(move || {
+            link.start_request_if("test/pad", json!({ "pad": "x".repeat(1 << 20) }), None, || {
+                entered_c.store(true, Ordering::SeqCst);
+                true
+            })
+        });
+        wait_until("holder occupies stdin writer", 10, || entered.load(Ordering::SeqCst));
+
+        let key_stop = key.clone();
+        let stopper = std::thread::spawn(move || cancel(&key_stop));
+        wait_until("cancel_begin incremented cancelling while cancel_finish waits on stdin", 5, || {
+            state().sessions[&key].cancelling > 0
+        });
+
+        // A successor `send` arriving while Stop is still answering permissions/cancelling must
+        // queue instead of starting a new prompt ahead of `session/cancel`.
+        let a_cfg = account(acct, "antigravity");
+        let sent = send(&a_cfg, &key, "Successor prompt after Stop", None).unwrap();
+        assert!(sent.queued.is_some(), "send while cancelling > 0 must queue behind Stop");
+
+        std::fs::write(&read_gate, "go").unwrap();
+        let _ = holder.join();
+        stopper.join().unwrap().unwrap();
+        wait_until("successor prompt completes after cancel", 5, || {
+            !state().sessions[&key].running
+                && state().sessions[&key].cancelling == 0
+                && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "expected PERM_CANCEL, CANCEL, PROMPT in order: {lines:?}");
+        assert_eq!(lines[0], "PERM_CANCEL");
+        assert_eq!(lines[1], "CANCEL");
+        assert!(lines[2].contains("Successor prompt after Stop"));
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn failed_pause_write_during_carry_on_stop_still_finishes_cancel_and_close_and_keeps_retry() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-failed-pause-write-still-finishes-cancel-close";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        // Make `hosted.json` unwritable by placing a directory at its path.
+        std::fs::create_dir_all(&hosted_path).unwrap();
+
+        let log = dir.join("failed-pause.log");
+        let script = format!(
+            r#"
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"id":77,'*|*'"id":77}}'*) printf 'PERM_CANCEL\n' >> '{log}' ;;
+        *'"method":"session/cancel"'*) printf 'CANCEL\n' >> '{log}' ;;
+        *'"method":"session/close"'*)
+            printf 'CLOSE\n' >> '{log}'
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{}}}}"
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "close": {} } });
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: true,
+                autonomous_busy: true,
+                close_after_turn: true,
+                recovering_cut: Some(1000),
+                turn: Some(Claim::default()),
+                permissions: vec![Permission {
+                    rpc: json!(77),
+                    tool_call: "tc77".into(),
+                    label: "Bash".into(),
+                    input: None,
+                    options: vec![],
+                    plan: false,
+                    answering: false,
+                    asked_at: 1000,
+                    form: None,
+                }],
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+
+        // First `cancel` returns Err because `hosted.json` is unwritable, yet must STILL answer
+        // the permission, send `session/cancel`, run deferred `session/close`, clear `cancelling`
+        // & `deleting`, and retain `unflushed_pause` for retry!
+        assert!(cancel(&key).is_err(), "unwritable hosted.json must report pause write error");
+        wait_until("permission cancel, session/cancel, and session/close all sent", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines, vec!["PERM_CANCEL", "CANCEL", "CLOSE"]);
+        {
+            let h = &state().sessions[&key];
+            assert_eq!(h.cancelling, 0, "cancelling must not leak on failed pause write");
+            assert!(!h.deleting, "deleting must not leak on failed pause write");
+            assert!(!h.held, "deferred close must complete despite failed pause write");
+            assert!(h.permissions.is_empty());
+            assert!(h.unflushed_pause.is_some(), "unflushed_pause must be retained for retry");
+        }
+
+        // Repair `hosted.json` and retry `cancel(&key)` -> flushes the retained pause cleanly!
+        std::fs::remove_dir_all(&hosted_path).unwrap();
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+        cancel(&key).unwrap();
+        assert_eq!(state().sessions[&key].unflushed_pause, None, "retrying Stop after repair clears unflushed_pause");
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn autonomous_chunk_arriving_during_switch_worker_is_cancelled_on_stop() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-autonomous-chunk-during-switch-cancelled";
+        let dir = store::test_dir(acct);
+        let key = key_of(Harness::Antigravity, acct, "s1");
+
+        let log = dir.join("auto-chunk.log");
+        let set_gate = dir.join("set_gate");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"autonomous update"}}}}}}}}'
+            (
+                while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ) &
+            ;;
+        *'"method":"session/cancel"'*)
+            printf 'CANCEL\n' >> '{log}'
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            gate = set_gate.display(),
+            opts = opts.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                autonomous_busy: false,
+                pending_model: Some("opus".into()),
+                options: serde_json::from_str(opts).unwrap(),
+                ..Default::default()
+            },
+        );
+        queue::flush_queued(ag.clone(), key.clone());
+        wait_until("agent_message_chunk during switch worker marks autonomous_busy", 5, || {
+            state().sessions[&key].switch_worker && state().sessions[&key].autonomous_busy
+        });
+
+        cancel(&key).unwrap();
+        wait_until("adapter receives session/cancel for autonomous turn started during switch", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|s| s.contains("CANCEL"))
+        });
+
+        std::fs::write(&set_gate, "go").unwrap();
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn idle_switch_reply_does_not_erase_newer_model_or_effort_queued_during_prompt() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"},{"value":"haiku"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"high"}]}]"#;
+
+        // Part A: Model race (idle `opus` reply must not erase newer queued `haiku`).
+        {
+            let acct = "test-idle-model-reply-keeps-newer-queued";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let log = dir.join("model-race.log");
+            let saw_opus = dir.join("saw_opus");
+            let opus_gate = dir.join("opus_gate");
+            let saw_prompt = dir.join("saw_prompt");
+            let prompt_gate = dir.join("prompt_gate");
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            printf 'SET:%s\n' "$line" >> '{log}'
+            case "$line" in
+                *'"value":"opus"'*)
+                    : > '{saw_op}'
+                    (
+                        while [ ! -f '{op_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                        echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+                    ) &
+                    ;;
+                *)
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+                    ;;
+            esac
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT\n' >> '{log}'
+            : > '{saw_p}'
+            (
+                while [ ! -f '{p_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ) &
+            ;;
+    esac
+done
+"#,
+                log = log.display(),
+                saw_op = saw_opus.display(),
+                op_gate = opus_gate.display(),
+                saw_p = saw_prompt.display(),
+                p_gate = prompt_gate.display(),
+                opts = opts.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts).unwrap(),
+                    ..Default::default()
+                },
+            );
+            let a_cfg = account(acct, "antigravity");
+            let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+            let idle_sw = std::thread::spawn(move || switch(&a_bg, &k_bg, Switch::Model("opus"), None));
+            wait_until("first idle model switch in flight", 5, || saw_opus.exists());
+
+            assert!(send(&a_cfg, &key, "Turn 1", None).unwrap().queued.is_none());
+            wait_until("Turn 1 active", 5, || saw_prompt.exists());
+            assert_eq!(switch(&a_cfg, &key, Switch::Model("haiku"), None).unwrap(), Switched::Queued);
+
+            std::fs::write(&opus_gate, "go").unwrap();
+            assert_eq!(idle_sw.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(state().sessions[&key].pending_model.as_deref(), Some("haiku"), "older idle switch reply must not erase newer queued model");
+
+            std::fs::write(&prompt_gate, "go").unwrap();
+            wait_until("newer haiku model applied after Turn 1", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("\"value\":\"haiku\""))
+            });
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+
+        // Part B: Effort race (idle `high` reply must not erase newer queued `low`).
+        {
+            let acct = "test-idle-effort-reply-keeps-newer-queued";
+            let dir = store::test_dir(acct);
+            let key = key_of(Harness::Antigravity, acct, "s1");
+            let log = dir.join("effort-race.log");
+            let saw_high = dir.join("saw_high");
+            let high_gate = dir.join("high_gate");
+            let saw_prompt = dir.join("saw_prompt");
+            let prompt_gate = dir.join("prompt_gate");
+            let script = format!(
+                r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*)
+            printf 'SET:%s\n' "$line" >> '{log}'
+            case "$line" in
+                *'"value":"high"'*)
+                    : > '{saw_hi}'
+                    (
+                        while [ ! -f '{hi_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                        echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+                    ) &
+                    ;;
+                *)
+                    echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+                    ;;
+            esac
+            ;;
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT\n' >> '{log}'
+            : > '{saw_p}'
+            (
+                while [ ! -f '{p_gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+                echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ) &
+            ;;
+    esac
+done
+"#,
+                log = log.display(),
+                saw_hi = saw_high.display(),
+                hi_gate = high_gate.display(),
+                saw_p = saw_prompt.display(),
+                p_gate = prompt_gate.display(),
+                opts = opts.replace('"', r#"\""#),
+            );
+            let ag = stand_in(acct, &script, &dir);
+            state().sessions.insert(
+                key.clone(),
+                Hosted {
+                    account: acct.into(),
+                    id: "s1".into(),
+                    cwd: dir.to_string_lossy().into_owned(),
+                    loaded: true,
+                    held: true,
+                    options: serde_json::from_str(opts).unwrap(),
+                    ..Default::default()
+                },
+            );
+            let a_cfg = account(acct, "antigravity");
+            let (a_bg, k_bg) = (a_cfg.clone(), key.clone());
+            let idle_sw = std::thread::spawn(move || switch(&a_bg, &k_bg, Switch::Effort("high"), None));
+            wait_until("first idle effort switch in flight", 5, || saw_high.exists());
+
+            assert!(send(&a_cfg, &key, "Turn 1", None).unwrap().queued.is_none());
+            wait_until("Turn 1 active", 5, || saw_prompt.exists());
+            assert_eq!(switch(&a_cfg, &key, Switch::Effort("low"), None).unwrap(), Switched::Queued);
+
+            std::fs::write(&high_gate, "go").unwrap();
+            assert_eq!(idle_sw.join().unwrap().unwrap(), Switched::Now);
+            assert_eq!(state().sessions[&key].pending_effort.as_deref(), Some("low"), "older idle effort reply must not erase newer queued effort");
+
+            std::fs::write(&prompt_gate, "go").unwrap();
+            wait_until("newer low effort applied after Turn 1", 5, || {
+                !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.contains("\"value\":\"low\""))
+            });
+            drop(ag);
+            cleanup(acct, &key, &dir);
+        }
+    }
+
+    #[test]
+    fn explicit_switch_after_failed_lookup_and_account_repair_applies_immediately() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-switch-after-failed-lookup-repair";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+        let carried = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            dispatch_idle_priority: true,
+            pending_model: Some("opus".into()),
+            ..Default::default()
+        };
+        assert_eq!(handover::take_over_recovered_queues_with(vec![carried], false), 1);
+
+        // Account lookup fails -> worker removes itself while leaving `h.dispatch_idle = true`.
+        assert_eq!(
+            handover::flush_deferred_idle_dispatches_with(|a| a == acct, |_, _| Err(anyhow!("account temporarily missing"))),
+            1
+        );
+        wait_until("failed lookup removed worker and kept dispatch_idle", 5, || {
+            !handover::has_active_idle_dispatch(&key) && state().sessions[&key].error.is_some()
+        });
+        assert!(state().sessions[&key].dispatch_idle);
+
+        // User repairs account and switches model -> must apply immediately (`Switched::Now`), NOT
+        // return `Switched::Queued` with nobody left to apply it!
+        let log = dir.join("repaired-switch.log");
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"},{"value":"haiku"}]}]"#;
+        let opts_haiku = r#"[{"id":"model","category":"model","currentValue":"haiku","options":[{"value":"sonnet"},{"value":"opus"},{"value":"haiku"}]}]"#;
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; esac; done"#,
+            opts.replace('"', r#"\""#),
+            log.display(),
+            opts_haiku.replace('"', r#"\""#),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let a_cfg = account(acct, "antigravity");
+        assert_eq!(switch(&a_cfg, &key, Switch::Model("haiku"), None).unwrap(), Switched::Now);
+        assert!(std::fs::read_to_string(&log).unwrap().contains("\"value\":\"haiku\""));
+        assert!(!state().sessions[&key].dispatch_idle);
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn unloaded_cached_non_default_model_reselected_during_lookup_is_queued_and_reapplied() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-unloaded-cached-model-reselected-during-lookup";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+
+        let opts_cached_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_resumed_default = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let log = dir.join("cached-reselect.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            opts_resumed_default.replace('"', r#"\""#),
+            log.display(),
+            opts_cached_opus.replace('"', r#"\""#),
+            log.display(),
+        );
+        let ag = stand_in(acct, &script, &dir);
+        *ag.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        // Unloaded session retains stale cached `currentValue: "opus"` from previous adapter.
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                loaded: false,
+                held: false,
+                options: serde_json::from_str(opts_cached_opus).unwrap(),
+                remembered_file: Some(hosted_path.clone()),
+                ..cold
+            },
+        );
+        let msg = queue::make_as(crate::send::by_codealong("Prompt needing opus"), Some(QueueAuthor::Codealong));
+        let carried = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![msg],
+            dispatch_idle_priority: true,
+            ..Default::default()
+        };
+        assert_eq!(handover::take_over_recovered_queues_with(vec![carried], false), 1);
+
+        let a_cfg = account(acct, "antigravity");
+        let a_lookup = a_cfg.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = std::sync::Mutex::new(release_rx);
+        assert_eq!(
+            handover::flush_deferred_idle_dispatches_with(
+                |a| a == acct,
+                move |_, _| {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                    Ok(a_lookup.clone())
+                },
+            ),
+            1
+        );
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("lookup entered");
+
+        // Selecting cached non-default `"opus"` while unloaded must return `Queued` (not `Unchanged`),
+        // so after `session/resume` resets to default `"sonnet"`, `"opus"` is explicitly re-applied.
+        assert_eq!(switch(&a_cfg, &key, Switch::Model("opus"), None).unwrap(), Switched::Queued);
+
+        let _ = release_tx.send(());
+        wait_until("opus re-applied before prompt after resume", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 3, "expected RESUME, SET opus, PROMPT: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].starts_with("SET:") && lines[1].contains("\"value\":\"opus\""));
+        assert!(lines[2].contains("Prompt needing opus"));
+        drop(ag);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn per_slot_after_prompt_ids_preserve_separate_model_and_effort_boundaries_across_handover() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-per-slot-after-prompt-boundaries";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+
+        let opts = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"opus"},{"value":"sonnet"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"},{"value":"high"}]}]"#;
+        let saw_resume = dir.join("saw_resume");
+        let resume_gate = dir.join("resume_gate");
+        let script1 = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/resume"'*)
+            : > '{saw}'
+            while [ ! -f '{gate}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+    esac
+done
+"#,
+            saw = saw_resume.display(),
+            gate = resume_gate.display(),
+            opts = opts.replace('"', r#"\""#),
+        );
+        let ag1 = stand_in(acct, &script1, &dir);
+        *ag1.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold = load_remembered_in(&hosted_path, 2000)[0].clone().into_hosted(2000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold });
+
+        // `[X, A, B]` where A has a bound model switch -> `"sonnet"`.
+        let prio_x = queue::make_as("Prompt X".into(), Some(QueueAuthor::User));
+        let prio_a = queue::make_as("Prompt A".into(), Some(QueueAuthor::User));
+        let prio_b = queue::make_as("Prompt B".into(), Some(QueueAuthor::User));
+        let carried = HandedRecoveredQueue {
+            key: key.clone(),
+            account: acct.into(),
+            id: "s1".into(),
+            cwd: dir.to_string_lossy().into_owned(),
+            queue: vec![prio_x.clone(), prio_a.clone(), prio_b.clone()],
+            priority_next_ids: vec![prio_x.id.clone(), prio_a.id.clone(), prio_b.id.clone()],
+            dispatch_idle_priority: true,
+            after_prompt_model_id: Some(prio_a.id.clone()),
+            after_prompt_model: Some("sonnet".into()),
+            ..Default::default()
+        };
+        let a_cfg = account(acct, "antigravity");
+        let a_first = a_cfg.clone();
+        assert_eq!(handover::take_over_recovered_queues_with(vec![carried], false), 1);
+        assert_eq!(handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_first.clone())), 1);
+        wait_until("X parked in session/resume", 5, || saw_resume.exists());
+
+        // While X is being picked up, user selects effort `"high"` (must apply after X, BEFORE A!).
+        assert_eq!(switch(&a_cfg, &key, Switch::Effort("high"), None).unwrap(), Switched::Queued);
+
+        // Second handover must preserve BOTH distinct prompt IDs (`A` for model, `X` for effort)!
+        let (_handed2, recovered2) = handover::hand_over_with(|a| a == acct);
+        assert_eq!(recovered2.len(), 1);
+        assert_eq!(recovered2[0].after_prompt_model_id.as_deref(), Some(prio_a.id.as_str()));
+        assert_eq!(recovered2[0].after_prompt_model.as_deref(), Some("sonnet"));
+        assert_eq!(recovered2[0].after_prompt_effort_id.as_deref(), Some(prio_x.id.as_str()));
+        assert_eq!(recovered2[0].after_prompt_effort.as_deref(), Some("high"));
+
+        std::fs::write(&resume_gate, "go").unwrap();
+        ag1.client.abort();
+        wait_until("first pickup exited", 5, || !state().sessions[&key].running && state().sessions[&key].loading == 0);
+        drop(ag1);
+        state().agents.remove(acct);
+
+        // Replacement adapter must execute: RESUME, X, SET high, A, SET sonnet, B!
+        let log2 = dir.join("per-slot.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log2.display(),
+            opts.replace('"', r#"\""#),
+            log2.display(),
+            opts.replace('"', r#"\""#),
+            log2.display(),
+        );
+        let ag2 = stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold2 = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered2).unwrap()).unwrap();
+        assert_eq!(handover::take_over_recovered_queues_with(rt, false), 1);
+        assert_eq!(handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+        wait_until("X, high, A, sonnet, B all complete", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log2).is_ok_and(|s| s.lines().count() >= 6)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log2).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines.len(), 6, "expected RESUME, X, SET high, A, SET sonnet, B: {lines:?}");
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].contains("Prompt X"));
+        assert!(lines[2].starts_with("SET:") && lines[2].contains("\"value\":\"high\""));
+        assert!(lines[3].contains("Prompt A"));
+        assert!(lines[4].starts_with("SET:") && lines[4].contains("\"value\":\"sonnet\""));
+        assert!(lines[5].contains("Prompt B"));
+        drop(ag2);
         cleanup(acct, &key, &dir);
     }
 }
