@@ -296,7 +296,7 @@ export function BotPanel({ bot, schedules, now, onShowSchedule, onEdit, report, 
             <span className="ca-tag">{bot.paused ? 'Paused' : bot.starting ? 'Starting' : 'No session'}</span>
           </div>
           <h3 className="ca-schedinsp-name">
-            {bot.emoji && <SessionEmblem emblem={{ emoji: bot.emoji, name: bot.name }} of={bot.id} size={20} />}
+            {bot.face && <SessionEmblem emblem={bot.face} of={bot.id} size={20} />}
             <span>{bot.name}</span>
           </h3>
           <div className="ca-schedinsp-meta">

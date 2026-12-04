@@ -186,9 +186,11 @@ function emblemOf(key) {
   return { emoji: emoji[0], name: emoji[1] };
 }
 function withEmblems(board) {
-  board.lanes.forEach(function (l) { l.sessions.forEach(function (s) { s.emblem = emblemOf(s.key); }); });
-  // A schedule that starts sessions has one, which they show in place of their own.
-  (board.schedules || []).filter(function (s) { return s.run.to !== 'session' && s.run.to !== 'command'; }).forEach(function (s) {
+  // A bot's sessions wear its face (`withBots`), whatever their own would be (engine/sessions.rs `with_bots`).
+  board.lanes.forEach(function (l) { l.sessions.forEach(function (s) { if (!s.bot) s.emblem = emblemOf(s.key); }); });
+  // A schedule that starts sessions has one, which they show in place of their own; one that
+  // wakes a bot starts none of its own (schedules/mod.rs `asks_emblem`).
+  (board.schedules || []).filter(function (s) { return s.run.to !== 'session' && s.run.to !== 'command' && s.run.to !== 'bot'; }).forEach(function (s) {
     s.emblem = emblemOf(s.id);
     var own = s.runs.map(function (r) { return r.session; }).concat(s.thread);
     board.lanes.forEach(function (l) { l.sessions.forEach(function (x) { if (own.indexOf(x.key) >= 0) x.emblem = s.emblem; }); });
@@ -509,7 +511,9 @@ function withExperiments(board) {
   // obligations, whose session is the made-up Mac's `claude:claude:api-openapi` (else the most
   // recently active session), working, session 14 of it, with two earlier ones and three helpers
   // (one an earlier session of its started); Release captain, with no session, in another
-  // worktree; and the schedules that wake them. `{ paused: true }` pauses the first.
+  // worktree; and the schedules that wake them. `{ paused: true }` pauses the first, and
+  // `{ drawn: true }` has its face drawn (`Bot::drawn`), a picture of scripts/preview/emblems/
+  // (PREVIEW_EMBLEMS=drawn puts them with the kept images).
   if (window.__BOTS__) out = withBots(out, window.__BOTS__);
   // The meeting on offer (meetings.rs `Offer`), and the one counted down to before its offer
   // (`counting_down`), when a check or an init script set them.
@@ -532,7 +536,9 @@ function withBots(out, opts) {
   var day = 24 * hour;
   var key = home.session.key;
   var sec = { id: 'b-sec', slug: 'security', name: 'Security obligations', emoji: '🛡️', n: 14, current: true, paused: !!opts.paused };
-  Object.assign(home.session, { title: sec.name, status: 'working', live: true, statusSince: now - 3 * min, lastActivity: now - 30e3, excerpt: 'Bash · `gh api repos/northwind/api/dependabot/alerts`', quiet: true, asks: false, bot: sec, emblem: { emoji: sec.emoji, name: 'Shield' } });
+  // Its face, as the engine gives it (emblems.rs `Store::of_bot`): its picture once drawn, else its emoji.
+  var secFace = opts.drawn ? { emoji: sec.emoji, picture: 'stamp.png', name: sec.name } : { emoji: sec.emoji, name: sec.name };
+  Object.assign(home.session, { title: sec.name, status: 'working', live: true, statusSince: now - 3 * min, lastActivity: now - 30e3, excerpt: 'Bash · `gh api repos/northwind/api/dependabot/alerts`', quiet: true, asks: false, bot: sec, emblem: secFace });
   window.__BOT_KEY__ = key;
   // Its helpers: the next sessions after it, not its own.
   var others = all.filter(function (x) { return x.session.key !== key; }).sort(function (a, b) { return b.session.lastActivity - a.session.lastActivity; });
@@ -556,13 +562,13 @@ function withBots(out, opts) {
   var notes = '/Users/me/Library/Application Support/Codealong/bots/';
   out.bots = [
     {
-      id: 'b-rel', slug: 'release', name: 'Release captain', emoji: '🚀', prompt: 'You’re Kestrel’s release captain. When a release is tagged, draft its notes from the PRs merged since the last one, and open them as a PR. Never merge or tag a release yourself.',
+      id: 'b-rel', slug: 'release', name: 'Release captain', emoji: '🚀', face: { emoji: '🚀', name: 'Release captain' }, prompt: 'You’re Kestrel’s release captain. When a release is tagged, draft its notes from the PRs merged since the last one, and open them as a PR. Never merge or tag a release yourself.',
       folder: kestrel.path, account: '', freshAfter: '1d', quiet: true, paused: false, may: { send: true, start: true }, createdAt: now - 30 * day, updatedAt: now - 3 * day,
       n: 6, waiting: 0, triggers: ['s-bot-rel'], nextAt: now + 4 * day, past: [{ key: 'claude:claude:rel-6', n: 6, from: now - 3 * day - 8 * hour, to: now - 3 * day, ended: 'done' }], runs: [],
       project: kestrel.project, worktree: kestrel.id, notes: notes + 'b-rel/notes.md', notesAt: now - 3 * day,
     },
     {
-      id: sec.id, slug: sec.slug, name: sec.name, emoji: sec.emoji, prompt: 'You keep Northwind’s security obligations: triage new advisories, keep the main checkouts current, and post the monthly alert counts. Start a helper for each item that needs work, and keep your notes current.',
+      id: sec.id, slug: sec.slug, name: sec.name, emoji: sec.emoji, face: secFace, drawn: opts.drawn ? now - 2 * day : undefined, prompt: 'You keep Northwind’s security obligations: triage new advisories, keep the main checkouts current, and post the monthly alert counts. Start a helper for each item that needs work, and keep your notes current.',
       folder: home.lane.path, account: '', freshAfter: '1d', quiet: true, paused: !!opts.paused, may: { send: true, start: true }, createdAt: now - 21 * day, updatedAt: now - day,
       session: key, n: 14, since: now - 6 * hour, waiting: 0, triggers: ['s-bot-sweep', 's-bot-scan'], nextAt: now + 17 * hour,
       past: [past(13, 30 * hour, 6 * hour, 'stale'), past(12, 50 * hour, 30 * hour, 'fresh')],

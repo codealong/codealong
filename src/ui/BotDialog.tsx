@@ -1,4 +1,5 @@
-// Making a bot, or changing one (bots.ts): its name, the emoji its sessions wear, what it's named by
+// Making a bot, or changing one (bots.ts): its name, its face (the emoji its sessions wear, or a
+// picture an account that draws makes of it, emblems.rs `Store::of_bot`), what it's named by
 // (`bot:<slug>`, made from its name for a new one), where its sessions start, on what and with
 // which standing prompt (AgentPromptBox.tsx, as a schedule's dialog has it), how long a session of
 // it goes on before a new one takes over from its notes, and what it may do. The engine checks
@@ -10,6 +11,7 @@ import { botOp } from '../api';
 import { BOT_PREFIX } from '../bots';
 import { closeBotDialog } from '../botDialog';
 import { tildePath } from '../format';
+import { draws, HARNESS_WORD } from '../harness';
 import { laneBranch, laneGroups } from '../quick';
 import { scheduleLanes } from '../schedules';
 import { useAutoGroupIn, useStartAccounts, useStartGroups } from '../startAccounts';
@@ -18,7 +20,7 @@ import { AgentPromptBox } from './AgentPromptBox';
 import { FieldPicker } from './FieldPicker';
 import type { PickerSection } from './Picker';
 import { chatOption, laneSections } from './pickerOptions';
-import { Button, CheckBox, Dialog, Icon } from './primitives';
+import { Button, CheckBox, Dialog, Icon, Seg, SessionEmblem } from './primitives';
 
 const FRESH: { id: string; label: string }[] = [
   { id: '12h', label: 'Half a day' },
@@ -53,8 +55,8 @@ function Select<T extends string>({ label, value, options, onPick }: { label: st
 
 /** A bot as it's saved, from what the windows have of it. */
 export function botOfItem(b: BotItem): Bot {
-  const { id, slug, name, emoji, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy } = b;
-  return { id, slug, name, emoji, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy };
+  const { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy } = b;
+  return { id, slug, name, emoji, drawn, prompt, folder, account, model, effort, place, freshAfter, quiet, paused, may, createdAt, updatedAt, createdBy };
 }
 
 /** A new bot's draft, starting in `folder`. */
@@ -99,6 +101,15 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => nameRef.current?.focus(), []);
   const slug = slugTouched ? draft.slug : slugOf(draft.name);
+  // Drawn by the account that draws emblems (config.rs `drawing_account`), named by its harness;
+  // a face drawn already stays a choice with none.
+  const drawer = accounts.find((a) => draws(a.harness));
+  const faces = [
+    { id: 'emoji' as const, label: 'Its emoji' },
+    ...(drawer || draft.drawn != null ? [{ id: 'drawn' as const, label: drawer ? `Drawn by ${HARNESS_WORD[drawer.harness]}` : 'Drawn' }] : []),
+  ];
+  const picture = draft.drawn != null && bot?.face?.picture ? bot.face : null;
+  const redrawn = draft.drawn != null && bot?.drawn != null && draft.drawn !== bot.drawn;
 
   const save = () => {
     setBusy(true);
@@ -161,6 +172,23 @@ export function BotDialog({ bot, board, now, folder = '' }: BotDialogProps) {
               />
             </span>
           </label>
+        </div>
+        <div className="ca-field ca-botdlg-face">
+          <span>Face</span>
+          <div className="ca-botdlg-faces">
+            <Seg label="Its face" options={faces} value={draft.drawn != null ? 'drawn' : 'emoji'} onPick={(f) => setDraft({ ...draft, drawn: f === 'drawn' ? (bot?.drawn ?? Date.now()) : null })} />
+            {picture && <SessionEmblem emblem={picture} of={draft.id} size={20} />}
+            {picture && (
+              <Button variant="ghost" size="sm" disabled={redrawn} onClick={() => setDraft({ ...draft, drawn: Date.now() })}>
+                {redrawn ? 'Drawn again once saved' : 'Draw again'}
+              </Button>
+            )}
+          </div>
+          <small>
+            {draft.drawn != null
+              ? `${drawer ? HARNESS_WORD[drawer.harness] : 'An account that draws'} draws it a picture from its name and standing prompt, as Settings › Appearance has emblems drawn, which its sessions show beside their titles. Its emoji shows until the picture is there.`
+              : 'Its sessions show its emoji beside their titles, in place of emblems of their own.'}
+          </small>
         </div>
         <div className="ca-scheddlg-row">
           <FieldPicker

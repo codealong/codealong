@@ -144,7 +144,7 @@ function WakesBot({ bot, sessionOf, onShowSession }: { bot: BotItem | undefined;
       <button type="button" className="ca-sessinsp-kin is-parent" title={`The bot ${bot.name}${home ? ': show its session' : ''}`} disabled={!home} onClick={() => home && onShowSession(home.lane, home.session)}>
         <span className="ca-sessinsp-kin-phrase">Bot</span>
         <Icon name="robot" size={11} />
-        {bot.emoji && <SessionEmblem emblem={{ emoji: bot.emoji, name: bot.name }} of={bot.id} size={12} />}
+        {bot.face && <SessionEmblem emblem={bot.face} of={bot.id} size={12} />}
         <span className="ca-sessinsp-kin-title">{bot.name}</span>
         <span className="ca-sessinsp-kin-age">{stands}</span>
       </button>

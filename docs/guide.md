@@ -5940,8 +5940,14 @@ sessions start in it; under All projects, every one. A bot's row is its session'
 doing and where it works, with the helpers at work for it under it (those waiting on you are under
 Needs you instead); a bot with no session has a row of its own all the same, its glyph a dashed ring,
 saying what wakes it next. New bot, at the end of Sessions' bar, makes one (Bot settings: its emoji,
-its name and what it's named by, where its sessions start and on what, its standing prompt, how long a
-session of it goes on, and what it may do). A bot's session's panel says over its title that it's the
+its name and what it's named by, its face, where its sessions start and on what, its standing prompt,
+how long a session of it goes on, and what it may do). Its face is what its sessions and their helpers
+show beside their titles, in place of emblems of their own: its emoji, or a picture drawn of it (Face:
+Drawn by Codex, or Antigravity on a Mac), which the account that draws session emblems (Settings ›
+Appearance) draws from its name and standing prompt, as it draws those and in the style they're drawn
+in, whatever kind of emblem your sessions get; its emoji shows until the picture is there. Draw again
+asks for another once you save (`codealong bot edit <slug> --drawn` too, `--drawn=no` for its emoji).
+A bot's session's panel says over its title that it's the
 bot's (Bot, `bot:<slug>`, and which of its sessions it is), with chips for its session, the schedules
 that wake it and what it never does, and a switch between its conversation and its Bot face: its
 standing prompt, the schedules that wake it (a click shows one), the start of its notes (Open, Show

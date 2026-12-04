@@ -96,3 +96,9 @@
   font: var(--type-code-caption);
   color: var(--ink-3);
 }
+/* Its face: its emoji or a picture drawn of it, the picture it has and Draw again beside it. */
+.ca-botdlg-faces {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}

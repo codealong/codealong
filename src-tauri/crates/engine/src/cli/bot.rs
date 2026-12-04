@@ -64,6 +64,9 @@ pub(super) struct BotOptions {
     /// An emoji its sessions show beside their titles; empty for none.
     #[arg(long)]
     pub(super) emoji: Option<String>,
+    /// Its face is a picture, drawn from its name and standing prompt by the account that draws emblems (`[emblems]`), its emoji showing until it's there; or not (`=no`). Given to a bot whose face is drawn already, it draws another.
+    #[arg(long, value_name = "YES|NO", num_args = 0..=1, require_equals = true, default_missing_value = "yes", value_parser = yes_no)]
+    pub(super) drawn: Option<bool>,
     /// Its standing prompt: who it is, what it looks after, and how it goes about it.
     #[arg(long, allow_hyphen_values = true)]
     pub(super) prompt: Option<String>,
@@ -318,6 +321,9 @@ fn with_bot_options(c: &mut Client, mut b: Bot, o: BotOptions, adding: bool) -> 
     }
     if let Some(emoji) = o.emoji {
         b.emoji = emoji;
+    }
+    if let Some(drawn) = o.drawn {
+        b.drawn = drawn.then(now_ms);
     }
     if let Some(prompt) = read_text(o.prompt, o.prompt_file)? {
         b.prompt = prompt;

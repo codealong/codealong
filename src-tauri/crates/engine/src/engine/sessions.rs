@@ -107,8 +107,9 @@ impl Engine {
     }
 
     /// Each bot's sessions marked its own (bots.rs `sessions`): the one it keeps going and those it
-    /// had, followed to where they moved, each with the bot's emoji beside its title, which is the
-    /// bot's whatever its harness's emblem would be.
+    /// had, followed to where they moved, each with the bot's face beside its title (its picture or
+    /// its emoji, emblems.rs `Store::of_bot`), as their helpers have, whatever their own emblem
+    /// would be.
     fn with_bots(&self, mut sessions: Vec<Session>) -> Vec<Session> {
         let by = crate::bots::sessions(&self.bots, &self.schedule_runs);
         if by.is_empty() {
@@ -122,11 +123,13 @@ impl Engine {
             let keys: HashSet<&str> = sessions.iter().map(|s| s.key.as_str()).collect();
             by.into_iter().map(|(k, b)| (moves.moved_to(&k, |m| keys.contains(m)).unwrap_or(k), b)).collect()
         };
+        let faces: HashMap<&str, crate::model::Emblem> = self.bots.bots.iter().filter_map(|b| Some((b.id.as_str(), self.emblems.of_bot(b)?))).collect();
         for s in &mut sessions {
+            let parent = s.helper.as_ref().and_then(|h| h.parent.as_deref());
+            if let Some(face) = by.get(parent.unwrap_or(&s.key)).and_then(|b| faces.get(b.id.as_str())) {
+                s.emblem = Some(face.clone());
+            }
             if let Some(b) = by.get(&s.key) {
-                if let Some(emoji) = &b.emoji {
-                    s.emblem = Some(crate::model::Emblem { emoji: Some(emoji.clone()), picture: None, name: b.name.clone() });
-                }
                 s.bot = Some(b.clone());
             }
         }
@@ -688,6 +691,34 @@ mod tests {
         let out = e.apply_origins(vec![sess("h", false)], &store);
         let h = out.iter().find(|s| s.key == "claude:claude:h").unwrap();
         assert_eq!(h.helper.as_ref().and_then(|x| x.parent.as_deref()), Some("claude:claude:old"));
+    }
+
+    /// A bot's sessions, and their helpers, show its face: its picture once it's drawn, else its
+    /// emoji; a bot without one leaves them their own.
+    #[test]
+    fn a_bots_sessions_and_their_helpers_show_its_face() {
+        use super::*;
+        use crate::model::{Emblem, Helper};
+        let (tx, _rx) = channel();
+        let mut e = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let bot = crate::bots::Bot { id: "b-1".into(), slug: "security".into(), name: "Security".into(), emoji: "🛡️".into(), drawn: Some(1), ..crate::bots::Bot::default() };
+        e.bots = crate::bots::File { bots: vec![bot.clone()] };
+        e.schedule_runs.of.insert("b-1".into(), crate::schedules::Track { thread: Some("claude:claude:now".into()), n: 1, ..Default::default() });
+        let own = Emblem { emoji: Some("🦀".into()), picture: None, name: "crab".into() };
+        let sess = |id: &str| Session { emblem: Some(own.clone()), ..Session::new(Harness::Claude, "claude", id) };
+        let helper = Session { helper: Some(Helper { parent: Some("claude:claude:now".into()), ..Default::default() }), ..sess("h") };
+        let faces = |e: &Engine| e.with_bots(vec![sess("now"), helper.clone(), sess("else")]).into_iter().map(|s| (s.key, s.emblem)).collect::<HashMap<_, _>>();
+        let emoji = Some(Emblem { emoji: Some("🛡️".into()), picture: None, name: "Security".into() });
+        let out = faces(&e);
+        assert_eq!(out["claude:claude:now"], emoji, "its emoji until its picture is drawn");
+        assert_eq!(out["claude:claude:h"], emoji);
+        assert_eq!(out["claude:claude:else"], Some(own.clone()));
+        e.emblems.drawn(&crate::emblems::bot_key("b-1"), "shield.png".into(), "shield".into(), 2);
+        let drawn = Some(Emblem { emoji: Some("🛡️".into()), picture: Some("shield.png".into()), name: "Security".into() });
+        assert_eq!(faces(&e)["claude:claude:now"], drawn);
+        assert_eq!(faces(&e)["claude:claude:h"], drawn);
+        e.bots.bots[0] = crate::bots::Bot { emoji: String::new(), drawn: None, ..bot };
+        assert_eq!(faces(&e)["claude:claude:now"], Some(own), "no face: its own");
     }
 
     #[test]
