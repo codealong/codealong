@@ -83,6 +83,9 @@ impl Reader {
         let pinned = look.seen.pinned_ids("claude", &a.name);
         let mut out = Vec::new();
         for key in origins.sessions.keys() {
+            if origins.is_launching_key(key) {
+                continue;
+            }
             let Some(id) = key.strip_prefix(&prefix).filter(|id| !known.contains(id)) else { continue };
             let Some(from) = self.moved_copy(&a.name, origins.origin_of(key)) else { continue };
             let info = TranscriptInfo { session_id: id.to_string(), limit: None, connection_lost: None, api_error: None, signed_out: None, ..from.transcript.1.clone() };

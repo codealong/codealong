@@ -182,16 +182,23 @@ impl HandoverTracker {
         }
     }
 
-    /// Marks `leg_id` as having an active native-archive worker; returns `false` if one is already
-    /// in flight so repeated publishes never spawn duplicate workers.
+    /// Marks `leg_id` as having an active native-archive worker or synchronous archive call;
+    /// returns `false` if one is already in flight so neither publishes nor `Handle::hand_over`
+    /// ever spawn duplicate archive calls for the same durable leg.
     pub(super) fn try_start_archive(&mut self, leg_id: u64) -> bool {
         leg_id != 0 && self.archiving.insert(leg_id)
     }
 
-    pub(super) fn finish_archive(&mut self, leg_id: u64) {
+    /// Releases an archive claim for `leg_id`: on persisted success, clears backoff so completion
+    /// runs immediately; on archive or persistence failure, sets `HANDOVER_RETRY_BACKOFF` so a
+    /// persistent error never hot-loops across consecutive publishes.
+    pub(super) fn finish_archive(&mut self, leg_id: u64, persisted_ok: bool, now: Instant) {
         self.archiving.remove(&leg_id);
-        // Allow immediate completion pass once native archive settles.
-        self.retry_after.remove(&leg_id);
+        if persisted_ok {
+            self.retry_after.remove(&leg_id);
+        } else if leg_id != 0 {
+            self.retry_after.insert(leg_id, now + HANDOVER_RETRY_BACKOFF);
+        }
     }
 
     pub(super) fn should_flush_unpersisted(&self, now: Instant) -> bool {
@@ -203,10 +210,180 @@ impl HandoverTracker {
     }
 }
 
+/// Result of claiming native-archive ownership for a synchronous `Handle::hand_over` call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveClaim {
+    /// Caller owns running `archive_in_harness` (with optional durable `leg_id` to release).
+    Run(Option<u64>),
+    /// Another worker already owns native archiving for this durable leg; skip duplicate archive.
+    AlreadyOwned,
+    /// Native archiving already completed for this durable leg with the recorded outcome.
+    AlreadyArchived(crate::origins::ArchiveState),
+}
+
 impl Engine {
-    /// Transfers all in-engine state (todos, `SeenState`, archive) from `from` to `copy`. Pure
-    /// with respect to global file stores so unit tests can verify handover without touching disk.
-    pub(super) fn hand_over_engine_state(&mut self, lanes: &todos::LaneIndex, from: &str, copy: &str, was_pinned: bool, only_here: bool, now: i64) -> (bool, bool) {
+    /// Claims native-archive ownership for `(from -> copy)` under `self.handovers` so a publish
+    /// between `write_handoff` and `Handle::hand_over` never races with synchronous archiving.
+    pub(super) fn on_claim_handover_archive(&mut self, from: &str, copy: &str) -> ArchiveClaim {
+        let store = crate::origins::current();
+        if let Some((leg_id, state)) = store.latest_leg_archive_state(from, copy) {
+            if !state.is_pending() {
+                ArchiveClaim::AlreadyArchived(state)
+            } else if self.handovers.try_start_archive(leg_id) {
+                ArchiveClaim::Run(Some(leg_id))
+            } else {
+                ArchiveClaim::AlreadyOwned
+            }
+        } else {
+            ArchiveClaim::Run(None)
+        }
+    }
+
+    /// Handles `Msg::HandoverArchiveDone`: releases the archive claim, retains backoff on failure,
+    /// and marks the board dirty only when the archive outcome persisted cleanly.
+    pub(super) fn on_handover_archive_done(&mut self, leg_id: u64, persisted_ok: bool) {
+        self.handovers.finish_archive(leg_id, persisted_ok, Instant::now());
+        if persisted_ok {
+            self.mark_dirty("handover archived");
+        }
+    }
+
+    /// Handles synchronous `Msg::HandOver`: releases any synchronous archive claim, records the
+    /// new leg in `origins`, drains all outstanding `Transferring` legs on that chain in order so
+    /// an earlier failed leg (`A -> B`) never replays after `B -> C` and strands ownership on `B`,
+    /// and publishes once.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn on_hand_over(
+        &mut self,
+        from: &str,
+        copy: &str,
+        claimed_leg: Option<u64>,
+        was_pinned: bool,
+        archive: crate::origins::ArchiveState,
+    ) {
+        let now_inst = Instant::now();
+        if let Some(id) = claimed_leg {
+            self.handovers.finish_archive(id, !archive.is_pending(), now_inst);
+        }
+        let board = self.published.read().map(|p| Arc::clone(&p.board)).unwrap_or_default();
+        let lanes = todos::LaneIndex::of(&board.lanes);
+        // Record the new move leg FIRST (commits escalation verdict and makes the chain head `copy`
+        // visible in `origins.json`), then drain the chain's `Transferring` legs strictly in order.
+        let archived = self.published.read().unwrap_or_else(|e| e.into_inner()).archived.clone();
+        let seen_through = board.session(from).map(|(_, s)| s.last_activity);
+        let from_skips = source_effective_skips(&self.cfg, &board, &archived, from);
+        let escalation = escalates_permissions_with_source(&self.cfg, &board, &archived, from, from_skips, copy);
+        let only_here = archive.effective_only_here(false);
+        let new_leg_id = crate::origins::begin_handover_commit(
+            None,
+            from,
+            copy,
+            seen_through,
+            escalation.to_option(),
+            from_skips,
+            was_pinned,
+            only_here,
+            archive,
+        );
+        let store = crate::origins::current();
+        let pending = store.pending_handovers();
+        let chain_idx = new_leg_id
+            .and_then(|id| pending.iter().find(|h| h.leg_id == id).map(|h| h.chain_idx))
+            .or_else(|| pending.iter().rev().find(|h| h.from == from && h.copy == copy).map(|h| h.chain_idx));
+        if let Some(ci) = chain_idx {
+            let chain_legs: Vec<crate::origins::ResolvedHandover> = pending.into_iter().filter(|h| h.chain_idx == ci).collect();
+            self.drain_pending_handovers(&board, &lanes, &chain_legs, now_inst);
+        } else {
+            // `origins.json` write failed so the move sits in `UNPERSISTED_MOVES`: still transfer
+            // ownership immediately so live state follows `copy` while flush retries in background.
+            let (leg_id, completed) = self.hand_over_leg(&board, &lanes, None, from, copy, copy, was_pinned, only_here, archive, false);
+            self.handovers.record_outcome(leg_id.unwrap_or(0), completed, now_inst);
+        }
+        self.publish_for("handover");
+    }
+
+    /// Drains pending `MovePhase::Transferring` legs grouped by chain in strict chronological
+    /// chain order: stops advancing a chain on the first incomplete or backed-off leg so a later
+    /// hop (`B -> C`) never commits ahead of an earlier failed hop (`A -> B`), and transfers every
+    /// leg's ownership to the chain's active head (`h.effective_target()`) so nothing ever strands
+    /// on an intermediate key.
+    pub(super) fn drain_pending_handovers(
+        &mut self,
+        board: &Board,
+        lanes: &todos::LaneIndex,
+        handovers: &[crate::origins::ResolvedHandover],
+        now_inst: Instant,
+    ) {
+        let mut blocked_chains: HashSet<usize> = HashSet::new();
+        for h in handovers {
+            if blocked_chains.contains(&h.chain_idx) {
+                continue;
+            }
+            if h.leg_id != 0 && !self.handovers.should_retry(h.leg_id, now_inst) {
+                blocked_chains.insert(h.chain_idx);
+                continue;
+            }
+            let existing = (h.leg_id != 0).then_some(h.leg_id);
+            let target = h.effective_target();
+            let (leg_id, completed) = self.hand_over_leg(
+                board,
+                lanes,
+                existing,
+                &h.from,
+                &h.copy,
+                target,
+                h.was_pinned,
+                h.effective_only_here(),
+                h.archive,
+                true,
+            );
+            let track_id = leg_id.unwrap_or(h.leg_id);
+            self.handovers.record_outcome(track_id, completed, now_inst);
+            if !crate::os::in_tests() && h.needs_archive() && self.handovers.try_start_archive(track_id) {
+                let tx = self.tx.clone();
+                let from = h.from.clone();
+                std::thread::spawn(move || {
+                    let persisted_ok = match handle::archive_in_harness(&from, true) {
+                        Ok(None) => {
+                            let ok = crate::origins::mark_handover_archived(track_id, crate::origins::ArchiveState::ArchivedInHarness);
+                            if ok {
+                                let (rtx, _rrx) = channel();
+                                let _ = tx.send(Msg::SetArchived(vec![from], true, HashSet::new(), rtx));
+                            }
+                            ok
+                        }
+                        Ok(Some(_)) => crate::origins::mark_handover_archived(track_id, crate::origins::ArchiveState::OnlyHere),
+                        Err(e) => {
+                            eprintln!("Moved {from}, but couldn't archive it in its harness: {e:#}");
+                            false
+                        }
+                    };
+                    let _ = tx.send(Msg::HandoverArchiveDone { leg_id: track_id, persisted_ok });
+                });
+            }
+            if !completed {
+                blocked_chains.insert(h.chain_idx);
+            }
+        }
+    }
+
+    /// Transfers todos from `from` to `target` under the shared `todos.json` file lock after
+    /// reloading fresh disk state (matching `change_todos`) so an intervening CLI edit made after
+    /// an earlier failed save is never overwritten on retry.
+    pub(super) fn hand_over_todos(&mut self, lanes: &todos::LaneIndex, from: &str, target: &str, now: i64) -> bool {
+        let Ok(_lock) = self.lock_todos() else { return false };
+        self.reload_todos();
+        if self.todos_unreadable {
+            return false;
+        }
+        let todos_changed = self.apply_todo_handover(lanes, from, target, now);
+        if todos_changed || self.trouble(Trouble::Todos).is_some() {
+            self.save_todos();
+        }
+        !self.todos_unreadable && self.trouble(Trouble::Todos).is_none()
+    }
+
+    fn apply_todo_handover(&mut self, lanes: &todos::LaneIndex, from: &str, target: &str, now: i64) -> bool {
         let mut todos_changed = false;
         let matching: Vec<(String, bool)> = self
             .todos
@@ -217,14 +394,22 @@ impl Engine {
             .collect();
         for (id, is_primary) in matching {
             let op = if is_primary {
-                todos::TodoOp::Primary { id, session: Some(copy.to_string()) }
+                todos::TodoOp::Primary { id, session: Some(target.to_string()) }
             } else {
-                todos::TodoOp::Link { id, worktree: None, session: Some(copy.to_string()), linked: true }
+                todos::TodoOp::Link { id, worktree: None, session: Some(target.to_string()), linked: true }
             };
             if self.todos.apply(op, lanes, now).unwrap_or(false) {
                 todos_changed = true;
             }
         }
+        todos_changed
+    }
+
+    /// Transfers all in-engine state (todos, `SeenState`, archive) from `from` to `copy`. Pure
+    /// with respect to global file stores so unit tests can verify handover without touching disk.
+    #[cfg(test)]
+    pub(super) fn hand_over_engine_state(&mut self, lanes: &todos::LaneIndex, from: &str, copy: &str, was_pinned: bool, only_here: bool, now: i64) -> (bool, bool) {
+        let todos_changed = self.apply_todo_handover(lanes, from, copy, now);
         let _ = self.seen.hand_over(from, copy, was_pinned, now);
         self.seen.set_archived(from, true, now, only_here);
         // Close the old session's ACP worker when idle (or as soon as its turn ends), matching
@@ -233,67 +418,101 @@ impl Engine {
         (todos_changed, true)
     }
 
-    /// Single authoritative handover for both synchronous moves (`Handle::hand_over`) and async /
-    /// recovered moves (`finish_pending_handover`): moves every session-keyed store from `from`
-    /// to `copy`, records or updates the move leg (`existing_leg_id` in place on replay), and
-    /// transitions the leg to `MovePhase::Committed` only once EVERY ownership store (`todos`,
-    /// `state`, `side`, `boards`, `schedules`) has persisted cleanly and `needs_archive` is false.
-    /// Returns `(leg_id, completed)`.
+    /// Evaluates `(from_skips, escalation)` for a leg handover: when replaying an existing
+    /// `leg_id`, preserves the leg's recorded departure `from_skips` and respects `hop_eligible`
+    /// revisit guards so a later revisit to `from` or `copy` with different permissions can never
+    /// retroactively clear an earlier hop.
+    fn leg_permission_verdict(
+        &self,
+        board: &Board,
+        archived: &crate::archived::ArchivedIndex,
+        existing_leg_id: Option<u64>,
+        from: &str,
+        copy: &str,
+    ) -> (Option<bool>, Escalation) {
+        if let Some(id) = existing_leg_id {
+            let store = crate::origins::current();
+            if let Some((recorded_from_skips, from_revisited, to_revisited)) = store.leg_escalation_context(id) {
+                let from_skips = recorded_from_skips.or_else(|| {
+                    (!from_revisited).then(|| source_effective_skips(&self.cfg, board, archived, from)).flatten()
+                });
+                let escalation = if from_skips == Some(true) {
+                    Escalation::Safe
+                } else if to_revisited {
+                    Escalation::Unknown
+                } else {
+                    escalates_permissions_with_source(&self.cfg, board, archived, from, from_skips, copy)
+                };
+                return (from_skips, escalation);
+            }
+        }
+        let from_skips = source_effective_skips(&self.cfg, board, archived, from);
+        let escalation = escalates_permissions_with_source(&self.cfg, board, archived, from, from_skips, copy);
+        (from_skips, escalation)
+    }
+
+    /// Single authoritative handover for one move leg `(from -> copy)` whose ownership targets the
+    /// chain's active head `target` (`target == copy` in normal order, or the chain's latest head
+    /// if a subsequent leg already landed): moves every session-keyed store, updates `existing_leg_id`
+    /// in place when replaying, and transitions the leg to `MovePhase::Committed` only once EVERY
+    /// ownership store (`todos`, `state`, `side`, `boards`, `schedules`) persisted cleanly and
+    /// `archive` is settled. Returns `(leg_id, completed)`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn hand_over_session(
+    pub(super) fn hand_over_leg(
         &mut self,
         board: &Board,
         lanes: &todos::LaneIndex,
         existing_leg_id: Option<u64>,
         from: &str,
         copy: &str,
+        target: &str,
         was_pinned: bool,
         only_here: bool,
-        needs_archive: bool,
+        archive: crate::origins::ArchiveState,
+        commit_leg: bool,
     ) -> (Option<u64>, bool) {
         if from.is_empty() || copy.is_empty() || from == copy {
             return (existing_leg_id, true);
         }
         let now = now_ms();
-        let seen_through = board.session(from).map(|(_, s)| s.last_activity);
-        let archived = self.published.read().unwrap_or_else(|e| e.into_inner()).archived.clone();
-        let from_skips = source_effective_skips(&self.cfg, board, &archived, from);
-        let escalation = escalates_permissions_with_source(&self.cfg, board, &archived, from, from_skips, copy);
-        let leg_id = crate::origins::begin_handover_commit(
-            existing_leg_id,
-            from,
-            copy,
-            seen_through,
-            escalation.to_option(),
-            from_skips,
-            was_pinned,
-            only_here,
-            needs_archive,
-        );
-        let (todos_changed, state_changed) = self.hand_over_engine_state(lanes, from, copy, was_pinned, only_here, now);
-        // Retry saves whenever the transfer changed state OR an earlier save failed (`Trouble::Todos`
-        // / `Trouble::State`), because on replay the in-memory transfer already ran (`changed == false`).
-        if todos_changed || self.trouble(Trouble::Todos).is_some() {
-            self.save_todos();
-        }
-        if state_changed || self.trouble(Trouble::State).is_some() {
-            self.save_state();
-        }
+        let effective_only_here = archive.effective_only_here(only_here);
+        let leg_id = if commit_leg {
+            let seen_through = board.session(from).map(|(_, s)| s.last_activity);
+            let archived = self.published.read().unwrap_or_else(|e| e.into_inner()).archived.clone();
+            let (from_skips, escalation) = self.leg_permission_verdict(board, &archived, existing_leg_id, from, copy);
+            crate::origins::begin_handover_commit(
+                existing_leg_id,
+                from,
+                copy,
+                seen_through,
+                escalation.to_option(),
+                from_skips,
+                was_pinned,
+                effective_only_here,
+                archive,
+            )
+        } else {
+            existing_leg_id
+        };
+        let todos_ok = self.hand_over_todos(lanes, from, target, now);
+        let _ = self.seen.hand_over(from, target, was_pinned, now);
+        self.seen.set_archived(from, true, now, effective_only_here);
+        crate::acp::close_when_idle(from);
+        self.save_state();
         // Terminals must follow before any close of `from`.
-        crate::terminals::follow(from, copy);
-        let side_ok = crate::side::follow(from, copy).is_ok();
-        let boards_ok = crate::boards::follow(from, copy).is_ok();
+        crate::terminals::follow(from, target);
+        let side_ok = crate::side::follow(from, target).is_ok();
+        let boards_ok = crate::boards::follow(from, target).is_ok();
         crate::outbox::reconcile_moves();
-        let schedules_ok = match crate::schedules::runner::copy_takes_place(board, from, copy) {
+        let schedules_ok = match crate::schedules::runner::copy_takes_place(board, from, target) {
             Ok(()) => true,
             Err(e) => {
-                eprintln!("Moved {from}, but couldn't send its schedules' runs to {copy}: {e:#}");
+                eprintln!("Moved {from}, but couldn't send its schedules' runs to {target}: {e:#}");
                 false
             }
         };
-        let todos_ok = !self.todos_unreadable && self.trouble(Trouble::Todos).is_none();
         let state_ok = !self.state_unreadable && self.trouble(Trouble::State).is_none();
-        let completed = todos_ok && state_ok && side_ok && boards_ok && schedules_ok && !needs_archive;
+        let completed = todos_ok && state_ok && side_ok && boards_ok && schedules_ok && !archive.is_pending();
         if completed {
             crate::origins::complete_handover(from, copy, leg_id);
         }
@@ -369,8 +588,8 @@ mod tests {
         let todos_ok_when_unreadable = !unreadable_engine.todos_unreadable && unreadable_engine.trouble(Trouble::Todos).is_none();
         assert!(!todos_ok_when_unreadable, "unreadable todos.json must never pass handover completion even when todos_changed is false");
 
-        // Finding 4 (PR #507): `HandoverTracker` enforces one-shot archive worker spawning and
-        // backoff between retries when another store keeps failing.
+        // Finding 4 (PR #507) & Finding 13 (PR #512): `HandoverTracker` enforces one-shot archive
+        // worker spawning and retains backoff when an archive or persistence attempt fails.
         let mut tracker = HandoverTracker::default();
         let t0 = Instant::now();
         assert!(tracker.try_start_archive(42));
@@ -378,9 +597,144 @@ mod tests {
         tracker.note_pending(42, t0);
         assert!(!tracker.should_retry(42, t0 + Duration::from_secs(1)), "must back off before HANDOVER_RETRY_BACKOFF");
         assert!(tracker.should_retry(42, t0 + HANDOVER_RETRY_BACKOFF));
-        tracker.finish_archive(42);
-        assert!(tracker.should_retry(42, t0 + Duration::from_millis(10)), "finishing archive permits immediate completion pass");
+        tracker.finish_archive(42, false, t0);
+        assert!(!tracker.should_retry(42, t0 + Duration::from_millis(10)), "failed archive or persistence must retain backoff");
+        assert!(tracker.should_retry(42, t0 + HANDOVER_RETRY_BACKOFF));
+        assert!(tracker.try_start_archive(42));
+        tracker.finish_archive(42, true, t0);
+        assert!(tracker.should_retry(42, t0 + Duration::from_millis(10)), "persisted archive permits immediate completion pass");
         tracker.note_completed(42);
+    }
+
+    #[test]
+    fn ordered_chain_handover_archive_outcomes_revisit_verdict_and_todo_reload() {
+        // 1. Overarching chain-ordered handover + Finding 8 (archive visibility):
+        // Suppose `A -> B` failed while `A` had a pin & todo, and then `B -> C` landed on the
+        // same chain (`head = C`). Draining `A -> B` and `B -> C` in chain order moves A's pin,
+        // todo, and cards directly onto `C` (never stranding on dead intermediate `B`), archives
+        // `A` and `B` with their recorded `only_here` visibility, and leaves `C` pinned & active!
+        let (tx, _rx) = channel();
+        let mut engine = Engine::new(Box::new(|_| {}), tx, Arc::default());
+        let a = "claude:one:chain-a";
+        let b = "codex:two:chain-b";
+        let c = "claude:three:chain-c";
+        let now = 1_800_000_000_000;
+        engine.seen.set_pinned(vec![a.into()]);
+        let todo: crate::todos::Todo = serde_json::from_value(serde_json::json!({
+            "id": "t-chain",
+            "project": "Northwind",
+            "title": "Follow chain",
+            "sessions": [a],
+            "primary": { "session": a, "since": now - 1_000 }
+        }))
+        .unwrap();
+        engine.todos.todos.push(todo);
+
+        let mut store = crate::origins::Store::default();
+        let (_, ab_id) = store.record_move_phase(a, b, now - 2_000, None, crate::origins::MovePhase::transferring(true, true, crate::origins::ArchiveState::Pending, false));
+        let ab_id = ab_id.unwrap();
+        let (_, bc_id) = store.record_move_phase(b, c, now - 1_000, None, crate::origins::MovePhase::transferring(false, false, crate::origins::ArchiveState::Pending, false));
+        let bc_id = bc_id.unwrap();
+        // Native archive finishes for `A -> B` (`ArchivedInHarness` -> clears `only_here` to false!)
+        // and for `B -> C` (`OnlyHere` -> sets `only_here` to true even though known-ID started false!).
+        assert!(store.mark_handover_archived_leg(ab_id, crate::origins::ArchiveState::ArchivedInHarness));
+        assert!(store.mark_handover_archived_leg(bc_id, crate::origins::ArchiveState::OnlyHere));
+        let pending = store.pending_handovers();
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].chain_idx, pending[1].chain_idx);
+        assert_eq!(pending[0].effective_target(), c, "lagging A -> B must target current chain head C");
+        assert!(!pending[0].effective_only_here(), "ArchivedInHarness must clear only_here on next pass");
+        assert!(pending[1].effective_only_here(), "OnlyHere must set only_here even when known-ID started false");
+
+        // Apply ordered chain transfers to engine state and a temp `boards.json`!
+        let bdir = crate::store::test_dir("handover-chain-boards");
+        let bpath = bdir.join("boards.json");
+        std::fs::write(
+            &bpath,
+            serde_json::to_string(&serde_json::json!({
+                "boards": [{ "id": "b1", "name": "Sprint", "project": "Northwind", "added": [format!("session:{a}")], "order": [format!("session:{a}")] }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let lanes = todos::LaneIndex::of(&[]);
+        for h in &pending {
+            let target = h.effective_target();
+            let _ = engine.hand_over_engine_state(&lanes, &h.from, target, h.was_pinned, h.effective_only_here(), now);
+            crate::boards::follow_in(&bpath, &h.from, target).unwrap();
+        }
+        assert_eq!(engine.seen.pinned, vec![c], "pin must land on final chain head C");
+        assert_eq!(engine.todos.todos[0].primary.as_ref().map(|p| p.session.as_str()), Some(c));
+        assert_eq!(engine.seen.archived.iter().find(|x| x.key == a).map(|x| x.only_here), Some(false), "A archived in harness");
+        assert_eq!(engine.seen.archived.iter().find(|x| x.key == b).map(|x| x.only_here), Some(true), "B archived only_here");
+        assert!(engine.seen.archived_at(c).is_none(), "C remains active unarchived head");
+        let boards_after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&bpath).unwrap()).unwrap();
+        assert_eq!(boards_after["boards"][0]["added"], serde_json::json!([format!("session:{c}")]), "card must land on final chain head C, never stranded on B");
+        let _ = std::fs::remove_dir_all(&bdir);
+
+        // 2. Finding 4 (PR #512): Replaying exact leg `A -> B` (`from_skips = Some(false)`) after
+        // `A` was later revisited (`A -> B -> A`) with bypass enabled (`Skips`) preserves the
+        // recorded `from_skips = Some(false)` and does NOT retroactively mark the old hop `Safe`!
+        let mut revisit_store = crate::origins::Store::default();
+        let (_, rev_ab_id) = revisit_store.record_move_with_source_phase(
+            None,
+            a,
+            b,
+            now - 2_000,
+            None,
+            None,
+            Some(false),
+            crate::origins::MovePhase::transferring(false, false, crate::origins::ArchiveState::Pending, false),
+        );
+        let rev_ab_id = rev_ab_id.unwrap();
+        revisit_store.record_move_with(b, a, now - 1_000, None, Some(false));
+        let (rec_from_skips, from_revisited, to_revisited) = revisit_store.leg_escalation_context(rev_ab_id).unwrap();
+        assert_eq!(rec_from_skips, Some(false));
+        assert!(from_revisited && !to_revisited);
+        let a_now_bypass = Session {
+            mode: Some(SessionMode { kind: ModeKind::Skips, label: "Bypass".into(), detail: String::new(), id: "bypass".into(), expected: false }),
+            ..Session::new(Harness::Claude, "one", "chain-a")
+        };
+        let b_bypass = Session {
+            mode: Some(SessionMode { kind: ModeKind::Skips, label: "Bypass".into(), detail: String::new(), id: "bypass".into(), expected: false }),
+            ..Session::new(Harness::Codex, "two", "chain-b")
+        };
+        let revisit_board = Board { lanes: vec![crate::fixtures::lane("/r", vec![a_now_bypass, b_bypass])], ..Board::default() };
+        assert_eq!(
+            escalates_permissions_with_source(&Config::default(), &revisit_board, &crate::archived::ArchivedIndex::default(), a, rec_from_skips, b),
+            Escalation::Escalates,
+            "replaying exact leg A -> B must use recorded from_skips=false even after A revisited with bypass"
+        );
+
+        // 3. Finding 9 (PR #512): Single archive claim prevents `Handle::hand_over` from running a
+        // duplicate archive call when a publish recovery worker already owns `leg_id`.
+        assert!(engine.handovers.try_start_archive(ab_id));
+        assert!(!engine.handovers.try_start_archive(ab_id), "concurrent sync hand_over must see leg already owned");
+
+        // 4. Finding 6 (PR #512): Applying todo handover against a freshly reloaded disk store
+        // preserves an intervening CLI edit made between initial failure and retry!
+        let tdir = crate::store::test_dir("handover-todos-reload");
+        let tpath = tdir.join("todos.json");
+        let initial_todo = serde_json::json!({
+            "todos": [{ "id": "t-1", "project": "Northwind", "title": "Original", "sessions": [a], "primary": { "session": a, "since": now - 5_000 } }]
+        });
+        std::fs::write(&tpath, serde_json::to_string(&initial_todo).unwrap()).unwrap();
+        // Simulate an intervening CLI edit adding `t-cli` on disk before retry reloads.
+        let cli_edited = serde_json::json!({
+            "todos": [
+                { "id": "t-1", "project": "Northwind", "title": "Original", "sessions": [a], "primary": { "session": a, "since": now - 5_000 } },
+                { "id": "t-cli", "project": "Northwind", "title": "Added by CLI", "sessions": [] }
+            ]
+        });
+        std::fs::write(&tpath, serde_json::to_string(&cli_edited).unwrap()).unwrap();
+        let reloaded: TodoStore = crate::store::read(&tpath, "todos").unwrap().unwrap();
+        engine.todos = reloaded;
+        assert!(engine.apply_todo_handover(&lanes, a, c, now));
+        crate::store::save(&tpath, &engine.todos).unwrap();
+        let final_todos: TodoStore = crate::store::read(&tpath, "todos").unwrap().unwrap();
+        assert!(final_todos.todos.iter().any(|t| t.id == "t-cli"), "intervening CLI edit must survive todo handover retry");
+        assert_eq!(final_todos.todos.iter().find(|t| t.id == "t-1").unwrap().primary.as_ref().map(|p| p.session.as_str()), Some(c));
+        let _ = std::fs::remove_dir_all(&tdir);
     }
 
     #[test]
@@ -537,6 +891,17 @@ mod tests {
                 escalates_permissions(&cfg, &agy_board, &empty_archived, &a.key, &agy_hosted_missing_opt.key),
                 Escalation::Unknown,
                 "unloaded remembered Antigravity session with always-proceed must NOT classify as Safe before load"
+            );
+        });
+        // Finding 14 (PR #512): Unloaded hosted Antigravity session whose account settings have
+        // `default_mode_skips == Some(false)` AND confirmed `Asks` mode MUST classify as `Safe`
+        // (not defer as `Unknown`!).
+        std::fs::write(agy_cli.join("settings.json"), r#"{"toolPermission":"request-review"}"#).unwrap();
+        crate::acp::with_unloaded_hosted_for_test("agy-auto", &agy_hosted_missing_opt.key, || {
+            assert_eq!(
+                escalates_permissions(&cfg, &agy_board, &empty_archived, &a.key, &agy_hosted_missing_opt.key),
+                Escalation::Safe,
+                "unloaded Antigravity session with affirmative default_mode_skips=false and Asks mode must classify Safe"
             );
         });
         let _ = std::fs::remove_dir_all(&agy_dir);

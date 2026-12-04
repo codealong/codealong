@@ -54,6 +54,9 @@ pub(super) enum AsideAnswer {
     Waits,
     /// The hosted adapter exited before delivery; do not reload or start a turn on a stopped session.
     Stopped,
+    /// The session is still live with the same open question, but a concurrent turn or file/origins
+    /// change invalidated the pre-write guard before commit; keep held and retry.
+    Retry,
     /// Delivered into the live session via steering or a follow-up send on its settled turn.
     Delivered(String),
     /// Delivery may already have occurred (unconfirmed steer or failed `hosted.json` rollback):
@@ -67,55 +70,44 @@ pub(super) enum AsideAnswer {
     },
 }
 
-/// Lightweight file metadata stamp `(len, mtime_ms)` captured outside the RPC writer lock so
-/// pre-write guards never walk session directories or reparse full rollouts while holding it.
-fn file_stamp(path: &std::path::Path) -> Option<(u64, i64)> {
-    let meta = std::fs::metadata(path).ok()?;
-    let mtime = crate::util::mtime_ms(path).unwrap_or(0);
-    Some((meta.len(), mtime))
+/// Combined pre-validation snapshot of `origins.json` (in-process `moves_revision` + on-disk
+/// metadata/inode/tail) and the session's rollout file identity. Captured BEFORE `revalidate_aside`,
+/// verified unchanged AFTER `revalidate_aside`, and re-checked inside the RPC writer / `TURN_SYNC`
+/// lock: any rollout change (replacement `AgentMessage`, `user_message`, truncation, same-length
+/// rewrite) or external `origins.json` replacement aborts cleanly so outer revalidation runs with
+/// Codex's real rollout parser instead of heuristic string checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AsideGuardSnapshot {
+    origins: crate::origins::SnapshotStamp,
+    record: Option<(u64, u128, Option<(u64, u64)>, u64)>,
+    has_record_path: bool,
 }
 
-/// Fast pre-write check executed under the RPC writer lock or `TURN_SYNC`:
-/// - `origins::moves_revision() == expected_rev` (single atomic load, zero `origins.json` I/O)
-/// - Fast path: `stat(path) == expected_stamp` (microseconds, zero reads)
-/// - Delta path: if the rollout grew slightly since validation, inspects ONLY the newly appended
-///   bytes and aborts if a new aside question or turn-completion event appeared.
-fn aside_write_guard_ok(expected_rev: u64, path: Option<&std::path::Path>, expected_stamp: Option<(u64, i64)>) -> bool {
-    if crate::origins::moves_revision() != expected_rev {
+fn capture_aside_guard(origins_path: &std::path::Path, record_path: Option<&std::path::Path>) -> AsideGuardSnapshot {
+    AsideGuardSnapshot {
+        origins: crate::origins::snapshot_stamp_at(origins_path),
+        record: record_path.and_then(crate::util::file_stamp),
+        has_record_path: record_path.is_some(),
+    }
+}
+
+fn aside_guard_still_valid(
+    expected: AsideGuardSnapshot,
+    origins_path: &std::path::Path,
+    record_path: Option<&std::path::Path>,
+) -> bool {
+    if expected.has_record_path && expected.record.is_none() {
         return false;
     }
-    let (Some(path), Some((old_len, old_mtime))) = (path, expected_stamp) else {
-        return true;
-    };
-    let Some((new_len, new_mtime)) = file_stamp(path) else {
-        return false;
-    };
-    if new_len == old_len && new_mtime == old_mtime {
-        return true;
-    }
-    if new_len < old_len {
-        return false;
-    }
-    let delta = new_len - old_len;
-    // Cap delta read under the writer lock; a huge burst aborts cleanly so outer revalidation runs.
-    if delta > 64 * 1024 {
-        return false;
-    }
-    let Some(text) = crate::util::read_range(path, old_len, new_len) else {
-        return false;
-    };
-    !text.contains("request_user_input")
-        && !text.contains("ask_user_question")
-        && !text.contains("task_complete")
-        && !text.contains("turn_aborted")
+    capture_aside_guard(origins_path, record_path) == expected
 }
 
 /// Answers an async aside question (`id`) with a message from a side conversation or held outbox
 /// entry (`formatted` carries its sender byline for both `acp::steer_aside_if` and the live-only
-/// `acp::send_live_if` fallback when the live turn has already settled), revalidating the aside
-/// question ID, blocking pending state, live adapter status, and `check_exact` INSIDE
-/// `send::at_the_box(key)` and validating a lightweight revision + file-stamp guard at the RPC
-/// writer and `TURN_SYNC` commit boundaries without walking directories or reparsing rollouts.
+/// `acp::send_live_if` fallback when the live turn has already settled), capturing a combined
+/// `origins` + rollout snapshot BEFORE revalidation inside `send::at_the_box(key)`, confirming it
+/// stayed unchanged AFTER revalidation, and verifying that exact snapshot at the RPC writer and
+/// `TURN_SYNC` commit boundaries.
 pub(super) fn answer_saying(
     engine: &Handle,
     key: &str,
@@ -128,6 +120,7 @@ pub(super) fn answer_saying(
     let board = engine.board();
     let (session, account) = harness::find(&board, &cfg, key).map_err(words)?;
     let record_path = harness::adapter(session.harness).aside_record_path(&harness::Ctx { account: &account }, session);
+    let origins_path = crate::origins::path();
     let check_aside = || {
         let b = engine.board();
         let Ok((s, acct)) = harness::find(&b, &cfg, key) else { return Some(Err(anyhow::anyhow!("That session isn't on the board any more."))) };
@@ -139,14 +132,8 @@ pub(super) fn answer_saying(
         let (b, archived) = engine.snapshot();
         crate::engine::escalates_permissions(&cfg, &b, &archived, from, copy)
     };
-    let guard_snap = std::cell::Cell::new((crate::origins::moves_revision(), record_path.as_deref().and_then(file_stamp)));
-    let refresh_guard = || {
-        guard_snap.set((crate::origins::moves_revision(), record_path.as_deref().and_then(file_stamp)));
-    };
-    let pre_write = || {
-        let (rev, stamp) = guard_snap.get();
-        aside_write_guard_ok(rev, record_path.as_deref(), stamp)
-    };
+    let capture = || capture_aside_guard(&origins_path, record_path.as_deref());
+    let still_valid = |snap: AsideGuardSnapshot| aside_guard_still_valid(snap, &origins_path, record_path.as_deref());
     answer_saying_with(
         &has_blocking,
         &check_aside,
@@ -154,13 +141,15 @@ pub(super) fn answer_saying(
         formatted,
         check_exact,
         &escalates,
+        &capture,
+        &still_valid,
         |f| send::at_the_box(key, f),
-        |text| {
-            refresh_guard();
+        |text, snap| {
+            let pre_write = || still_valid(snap);
             acp::steer_aside_if(key, text, &pre_write)
         },
-        |text| {
-            refresh_guard();
+        |text, snap| {
+            let pre_write = || still_valid(snap);
             acp::send_live_if(&account, key, text, acp::QueueAuthor::from_sender(sender), &pre_write)
         },
     )
@@ -203,17 +192,47 @@ fn revalidate_aside(
     classify_aside_delivery(check_exact().map(|()| None), escalates)
 }
 
+/// Captures a guard snapshot BEFORE running `revalidate_aside` and verifies it STILL matches
+/// AFTER `revalidate_aside` returns: if a rollout update or move raced with validation, retries
+/// once so we never adopt a post-validation state as the accepted baseline, returning `Retry` if
+/// the record is still moving.
+fn validate_with_snapshot<S: Copy>(
+    has_blocking_pending: &dyn Fn() -> bool,
+    check_aside: &dyn Fn() -> Option<anyhow::Result<String>>,
+    is_live: &dyn Fn() -> bool,
+    check_exact: &dyn Fn() -> anyhow::Result<()>,
+    escalates: &dyn Fn(&str, &str) -> crate::engine::Escalation,
+    capture_snap: &dyn Fn() -> S,
+    snap_valid: &dyn Fn(S) -> bool,
+) -> Result<Result<S, AsideAnswer>, String> {
+    for _ in 0..2 {
+        let snap = capture_snap();
+        if let Some(early) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
+            return Ok(Err(early));
+        }
+        if snap_valid(snap) {
+            return Ok(Ok(snap));
+        }
+    }
+    if let Some(after) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
+        return Ok(Err(after));
+    }
+    Ok(Err(AsideAnswer::Retry))
+}
+
 #[allow(clippy::too_many_arguments)]
-fn answer_saying_with(
+fn answer_saying_with<S: Copy>(
     has_blocking_pending: &dyn Fn() -> bool,
     check_aside: &dyn Fn() -> Option<anyhow::Result<String>>,
     is_live: &dyn Fn() -> bool,
     formatted: &str,
     check_exact: &dyn Fn() -> anyhow::Result<()>,
     escalates: &dyn Fn(&str, &str) -> crate::engine::Escalation,
+    capture_snap: &dyn Fn() -> S,
+    snap_valid: &dyn Fn(S) -> bool,
     with_box: impl Fn(&mut dyn FnMut() -> Result<AsideAnswer, String>) -> Result<AsideAnswer, String>,
-    mut steer: impl FnMut(&str) -> anyhow::Result<Option<send::Sent>>,
-    mut send_live: impl FnMut(&str) -> anyhow::Result<Option<send::Sent>>,
+    mut steer: impl FnMut(&str, S) -> anyhow::Result<Option<send::Sent>>,
+    mut send_live: impl FnMut(&str, S) -> anyhow::Result<Option<send::Sent>>,
 ) -> Result<AsideAnswer, String> {
     // Fast pre-check before contending on the session's input box.
     if let Some(early) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
@@ -221,26 +240,30 @@ fn answer_saying_with(
     }
     let expanded = crate::attachments::expand(formatted, crate::attachments::Style::Path);
     with_box(&mut || {
-        // Revalidate question ID, blocking prompt, liveness, and move leg INSIDE `at_the_box`
-        // right before committing steer AND again before `send_live` if steer returns `None`.
-        if let Some(early) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
-            return Ok(early);
-        }
-        if let Some(outcome) = classify_aside_delivery(steer(&expanded), escalates)? {
+        // Capture snapshot BEFORE validation and verify AFTER validation so steer and send_live
+        // never baseline a question or move that arrived mid-validation.
+        let snap = match validate_with_snapshot(has_blocking_pending, check_aside, is_live, check_exact, escalates, capture_snap, snap_valid)? {
+            Ok(s) => s,
+            Err(early) => return Ok(early),
+        };
+        if let Some(outcome) = classify_aside_delivery(steer(&expanded, snap), escalates)? {
             return Ok(outcome);
         }
-        if let Some(early) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
-            return Ok(early);
-        }
-        match classify_aside_delivery(send_live(&expanded), escalates)? {
+        let snap = match validate_with_snapshot(has_blocking_pending, check_aside, is_live, check_exact, escalates, capture_snap, snap_valid)? {
+            Ok(s) => s,
+            Err(early) => return Ok(early),
+        };
+        match classify_aside_delivery(send_live(&expanded, snap), escalates)? {
             Some(outcome) => Ok(outcome),
             None => {
-                // `send_live_if` may have aborted under `TURN_SYNC` because a newer question or
-                // move arrived (or another turn began): classify the actual current state cleanly.
+                // `send_live_if` aborted under `TURN_SYNC` because a newer question/move arrived,
+                // the adapter exited, a turn started, or the pre-write snapshot changed. Revalidate
+                // to classify terminal states (`Stale`/`Moved`/`Stopped`), else return `Retry`
+                // while the session is still live with the same open question.
                 if let Some(after) = revalidate_aside(has_blocking_pending, check_aside, is_live, check_exact, escalates)? {
                     return Ok(after);
                 }
-                Ok(AsideAnswer::Stopped)
+                Ok(AsideAnswer::Retry)
             }
         }
     })
@@ -266,12 +289,14 @@ mod tests {
             "Answer for A",
             &ok_check,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| {
+            |_, _| {
                 steered = true;
                 Ok(Some(send::sent("Steered.".into())))
             },
-            |_| {
+            |_, _| {
                 sent = true;
                 Ok(Some(send::sent("Sent.".into())))
             },
@@ -290,12 +315,14 @@ mod tests {
             "Answer for A",
             &ok_check,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| {
+            |_, _| {
                 steered = true;
                 Ok(Some(send::sent("Steered.".into())))
             },
-            |_| {
+            |_, _| {
                 sent = true;
                 Ok(Some(send::sent("Sent.".into())))
             },
@@ -320,12 +347,14 @@ mod tests {
             "Answer for A",
             &ok_check,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| {
+            |_, _| {
                 steered = true;
                 Ok(None)
             },
-            |_| {
+            |_, _| {
                 sent = true;
                 Ok(Some(send::sent("Reloaded!".into())))
             },
@@ -335,20 +364,45 @@ mod tests {
         assert!(!steered && !sent, "exited hosted adapter must not be reloaded or sent to");
 
         // Case 2: hosted adapter exits BETWEEN initial `is_live` check and `send_live` fallback
-        // (`steer` returns `None`, `send_live` sees no writable loaded adapter and returns `None`).
+        // (`is_live` flips to false, so post-call revalidation returns `AsideAnswer::Stopped`).
+        let live_flag = std::sync::atomic::AtomicBool::new(true);
         let exited_mid_fallback = answer_saying_with(
+            &|| false,
+            &|| Some(Ok("decline".into())),
+            &|| live_flag.load(std::sync::atomic::Ordering::SeqCst),
+            "Answer for A",
+            &ok_check,
+            &unknown_esc,
+            &|| (),
+            &|_| true,
+            direct,
+            |_, _| Ok(None),
+            |_, _| {
+                live_flag.store(false, std::sync::atomic::Ordering::SeqCst);
+                Ok(None)
+            },
+        )
+        .unwrap();
+        assert_eq!(exited_mid_fallback, AsideAnswer::Stopped);
+
+        // Case 2b (Finding 16, PR #512): `send_live` aborts (e.g. busy turn or guard invalidation)
+        // while the session IS STILL LIVE with the same open question -> returns `AsideAnswer::Retry`
+        // (keeping held mail retryable instead of telling the user the session stopped!).
+        let still_live_busy = answer_saying_with(
             &|| false,
             &|| Some(Ok("decline".into())),
             &|| true,
             "Answer for A",
             &ok_check,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| Ok(None),
-            |_| Ok(None),
+            |_, _| Ok(None),
+            |_, _| Ok(None),
         )
         .unwrap();
-        assert_eq!(exited_mid_fallback, AsideAnswer::Stopped);
+        assert_eq!(still_live_busy, AsideAnswer::Retry, "live session with busy/aborted send_live must return Retry, not Stopped");
 
         // Case 3: hosted adapter is still live, turn just settled (`steer` returns `None`) -> sends.
         let mut sent_text = None;
@@ -359,9 +413,11 @@ mod tests {
             "Answer for A",
             &ok_check,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| Ok(None),
-            |text| {
+            |_, _| Ok(None),
+            |text, _| {
                 sent_text = Some(text.to_string());
                 Ok(Some(send::sent("Delivered on settled turn.".into())))
             },
@@ -386,9 +442,11 @@ mod tests {
             "Answer",
             &ok_check,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| Ok(Some(send::Sent { uncertain: true, ..send::sent("Steer timed out after write; check the session.".into()) })),
-            |_| {
+            |_, _| Ok(Some(send::Sent { uncertain: true, ..send::sent("Steer timed out after write; check the session.".into()) })),
+            |_, _| {
                 fallback_called = true;
                 Ok(Some(send::sent("Fallback".into())))
             },
@@ -409,9 +467,11 @@ mod tests {
             "Answer",
             &ok_check,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| Ok(None),
-            |_| Err(anyhow::Error::new(send::WaitsOnItsUser { to: "codex:c:1".into(), title: "Fix".into(), agent: true })),
+            |_, _| Ok(None),
+            |_, _| Err(anyhow::Error::new(send::WaitsOnItsUser { to: "codex:c:1".into(), title: "Fix".into(), agent: true })),
         )
         .unwrap();
         assert_eq!(waits, AsideAnswer::Waits);
@@ -425,9 +485,11 @@ mod tests {
             "Answer",
             &ok_check,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| Ok(None),
-            |_| Err(anyhow::Error::new(send::DeliveryUncertain("hosted.json rollback failed".into()))),
+            |_, _| Ok(None),
+            |_, _| Err(anyhow::Error::new(send::DeliveryUncertain("hosted.json rollback failed".into()))),
         )
         .unwrap();
         assert_eq!(
@@ -460,12 +522,14 @@ mod tests {
             "Held answer",
             &moved_err,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| {
+            |_, _| {
                 steered = true;
                 Ok(Some(send::sent("Steered".into())))
             },
-            |_| {
+            |_, _| {
                 sent = true;
                 Ok(Some(send::sent("Sent".into())))
             },
@@ -494,9 +558,11 @@ mod tests {
             "Held answer",
             &check_on_third,
             &unknown_esc,
+            &|| (),
+            &|_| true,
             direct,
-            |_| Ok(None),
-            |_| {
+            |_, _| Ok(None),
+            |_, _| {
                 sent = true;
                 Ok(Some(send::sent("Sent".into())))
             },
@@ -550,12 +616,14 @@ mod tests {
                 "Answer for A",
                 &|| Ok(()),
                 &|_, _| crate::engine::Escalation::Unknown,
+                &|| (),
+                &|_| true,
                 |f| send::at_the_box(key, f),
-                |_| {
+                |_, _| {
                     st_w.store(true, std::sync::atomic::Ordering::SeqCst);
                     Ok(Some(send::sent("Steered onto B!".into())))
                 },
-                |_| {
+                |_, _| {
                     sn_w.store(true, std::sync::atomic::Ordering::SeqCst);
                     Ok(Some(send::sent("Sent onto B!".into())))
                 },
@@ -573,53 +641,49 @@ mod tests {
         assert!(!steered_atomic.load(std::sync::atomic::Ordering::SeqCst), "must not steer stale answer onto q-B");
         assert!(!sent_atomic.load(std::sync::atomic::Ordering::SeqCst), "must not send_live stale answer onto q-B");
 
-        // Finding 12 (PR #504): Question replaced AFTER in-box validation passes and right BEFORE
-        // the steer RPC write executes -> `steer_aside_if`'s pre-write guard aborts before wire
-        // write (`Ok(None)`), and `answer_saying_with` immediately revalidates and returns `Stale`
-        // without calling `send_live`!
-        let active_q2 = std::sync::Arc::new(std::sync::Mutex::new("q-A".to_string()));
-        let mut wire_wrote = false;
-        let mut live_sent = false;
-        let q2_check = active_q2.clone();
-        let check_aside2 = || {
-            if *q2_check.lock().unwrap() == "q-A" {
-                Some(Ok("decline".into()))
-            } else {
-                Some(Err(anyhow::anyhow!("It isn't asking that any more.")))
-            }
-        };
-        let q2_steer = active_q2.clone();
-        let prewrite_outcome = answer_saying_with(
+        // Finding 3 (PR #512): Question B arrives BETWEEN `revalidate_aside` returning Ok and
+        // `steer` starting -> because the snapshot was captured BEFORE `revalidate_aside` and
+        // re-verified AFTER it, `validate_with_snapshot` rejects the stale baseline instead of
+        // re-sampling question B as the accepted baseline!
+        let gen = std::sync::atomic::AtomicU64::new(1);
+        let q_mid = std::sync::Mutex::new("q-A".to_string());
+        let check_calls = std::sync::atomic::AtomicUsize::new(0);
+        let mut mid_steered = false;
+        let mid_outcome = answer_saying_with(
             &|| false,
-            &check_aside2,
+            &|| {
+                let n = check_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let cur = q_mid.lock().unwrap().clone();
+                if n == 1 {
+                    // Mutate rollout/question AFTER check_aside reads q-A (during validation)
+                    *q_mid.lock().unwrap() = "q-B".into();
+                    gen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                if cur == "q-A" {
+                    Some(Ok("decline".into()))
+                } else {
+                    Some(Err(anyhow::anyhow!("It isn't asking that any more.")))
+                }
+            },
             &|| true,
             "Answer for A",
             &|| Ok(()),
             &|_, _| crate::engine::Escalation::Unknown,
+            &|| gen.load(std::sync::atomic::Ordering::SeqCst),
+            &|expected| gen.load(std::sync::atomic::Ordering::SeqCst) == expected,
             |f| f(),
-            |_text| {
-                // Simulate harness replacing `q-A` with `q-B` while preparing attachments / waiting
-                // for the RPC writer lock, BEFORE `wanted` runs under the RPC writer lock.
-                *q2_steer.lock().unwrap() = "q-B".into();
-                let pre_write_ok = check_aside2().is_some_and(|r| r.is_ok());
-                if !pre_write_ok {
-                    return Ok(None);
-                }
-                wire_wrote = true;
+            |_, _| {
+                mid_steered = true;
                 Ok(Some(send::sent("Steered onto B!".into())))
             },
-            |_| {
-                live_sent = true;
-                Ok(Some(send::sent("Sent onto B!".into())))
-            },
+            |_, _| Ok(None),
         )
         .unwrap();
-        assert_eq!(prewrite_outcome, AsideAnswer::Stale);
-        assert!(!wire_wrote && !live_sent, "pre-write question replacement must abort before wire write and skip send_live");
+        assert_eq!(mid_outcome, AsideAnswer::Stale, "mutation between validation and steer must NOT be baselined");
+        assert!(!mid_steered);
 
         // Finding 14 (PR #507): Question replaced while `send_live_if` waited on `TURN_SYNC` ->
-        // `send_live` aborts (`Ok(None)`), and `answer_saying_with` revalidates and returns `Stale`
-        // (NOT `Stopped`) without committing A's answer as ordinary text!
+        // `send_live` aborts (`Ok(None)`), and `answer_saying_with` revalidates and returns `Stale`!
         let active_q3 = std::sync::Arc::new(std::sync::Mutex::new("q-A".to_string()));
         let q3_check = active_q3.clone();
         let check_aside3 = || {
@@ -637,10 +701,11 @@ mod tests {
             "Answer for A",
             &|| Ok(()),
             &|_, _| crate::engine::Escalation::Unknown,
+            &|| (),
+            &|_| true,
             |f| f(),
-            |_| Ok(None),
-            |_| {
-                // Simulate question B replacing question A while `send_live_if` waited on `TURN_SYNC`.
+            |_, _| Ok(None),
+            |_, _| {
                 *q3_live.lock().unwrap() = "q-B".into();
                 Ok(None)
             },
@@ -648,28 +713,55 @@ mod tests {
         .unwrap();
         assert_eq!(live_wait_outcome, AsideAnswer::Stale, "question replacement during send_live TURN_SYNC wait must return Stale");
 
-        // Finding 15 (PR #507): Lightweight `aside_write_guard_ok` validates revision + rollout
-        // file stamp/delta without walking directories or reparsing the rollout.
+        // Findings 2, 3, 11 (PR #512): `aside_guard_still_valid` rejects BOTH real Codex rollout
+        // fixtures (`item_completed` async `AgentMessage` replacement AND `user_message` answer),
+        // same-length in-place rewrites, missing rollout stamps, AND external `origins.json` writes!
         let dir = crate::store::test_dir("aside-write-guard");
+        let origins_file = dir.join("origins.json");
+        std::fs::write(&origins_file, "{}").unwrap();
         let rollout = dir.join("rollout.jsonl");
-        std::fs::write(&rollout, "{\"type\":\"event_msg\",\"payload\":{\"type\":\"request_user_input\",\"id\":\"q-A\"}}\n").unwrap();
-        let rev = crate::origins::moves_revision();
-        let stamp = file_stamp(&rollout);
-        assert!(aside_write_guard_ok(rev, Some(&rollout), stamp), "unchanged rev and file stamp must pass fast path");
-        assert!(!aside_write_guard_ok(rev.wrapping_add(1), Some(&rollout), stamp), "changed origins revision must abort without disk I/O");
-        // Harmless streaming append passes; appended new question aborts.
+        let q1_line = r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","delivery":"async","id":"item-1","questions":[{"title":"Ship?"}]}}}"#;
+        std::fs::write(&rollout, format!("{q1_line}\n")).unwrap();
+        let snap = capture_aside_guard(&origins_file, Some(&rollout));
+        assert!(aside_guard_still_valid(snap, &origins_file, Some(&rollout)), "unchanged origins + rollout must pass");
+
+        // Missing rollout path stamp MUST invalidate the guard.
+        let missing = dir.join("missing.jsonl");
+        let missing_snap = capture_aside_guard(&origins_file, Some(&missing));
+        assert!(!aside_guard_still_valid(missing_snap, &origins_file, Some(&missing)), "missing rollout stamp must invalidate guard");
+
+        // External process replacing `origins.json` (without bumping `MOVES_REVISION`) MUST invalidate.
+        crate::store::save(&origins_file, &crate::origins::Store::default()).unwrap();
+        assert!(!aside_guard_still_valid(snap, &origins_file, Some(&rollout)), "external origins.json replacement must invalidate guard");
+
+        // Re-baseline, then append real Codex replacement question (`item_completed` async `AgentMessage`).
+        let snap2 = capture_aside_guard(&origins_file, Some(&rollout));
         {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
-            writeln!(f, "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"agent_message\",\"message\":\"thinking\"}}}}").unwrap();
+            writeln!(f, r#"{{"type":"event_msg","payload":{{"type":"item_completed","item":{{"type":"AgentMessage","delivery":"async","id":"item-2","questions":[{{"title":"Which env?"}}]}}}}}}"#).unwrap();
         }
-        assert!(aside_write_guard_ok(rev, Some(&rollout), stamp), "harmless streaming append should not spuriously abort");
+        assert!(!aside_guard_still_valid(snap2, &origins_file, Some(&rollout)), "Codex item_completed async AgentMessage replacement must abort pre-write");
+
+        // Re-baseline, then append ordinary `user_message` clearing the open question.
+        let snap3 = capture_aside_guard(&origins_file, Some(&rollout));
         {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
-            writeln!(f, "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"request_user_input\",\"id\":\"q-B\"}}}}").unwrap();
+            writeln!(f, r#"{{"type":"event_msg","payload":{{"type":"user_message","message":"Use staging"}}}}"#).unwrap();
         }
-        assert!(!aside_write_guard_ok(rev, Some(&rollout), stamp), "new aside question appended to rollout must abort pre-write");
+        assert!(!aside_guard_still_valid(snap3, &origins_file, Some(&rollout)), "ordinary user_message clearing question must abort pre-write");
+
+        // Re-baseline, then overwrite in place with the EXACT SAME byte length (different content).
+        let snap4 = capture_aside_guard(&origins_file, Some(&rollout));
+        let cur_bytes = std::fs::read(&rollout).unwrap();
+        let mut same_len = cur_bytes.clone();
+        if let Some(pos) = same_len.windows(7).position(|w| w == b"staging") {
+            same_len[pos..pos + 7].copy_from_slice(b"prod-us");
+        }
+        assert_eq!(same_len.len(), cur_bytes.len());
+        std::fs::write(&rollout, &same_len).unwrap();
+        assert!(!aside_guard_still_valid(snap4, &origins_file, Some(&rollout)), "same-length in-place rewrite must invalidate guard");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

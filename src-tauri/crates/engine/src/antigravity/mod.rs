@@ -1274,10 +1274,9 @@ impl crate::harness::Adapter for Antigravity {
                 Some((true, Some(m))) if m == "default" => return acp::default_mode_skips(&ctx.account.home_path()),
                 Some((true, _)) => {}
                 Some((false, _)) => {
-                    return match acp::default_mode_skips(&ctx.account.home_path()) {
-                        Some(false) => self.effective_skips_permissions_without_account(session),
-                        _ => None,
-                    };
+                    if acp::default_mode_skips(&ctx.account.home_path()) != Some(false) {
+                        return None;
+                    }
                 }
                 None if mode.id == "default" => return acp::default_mode_skips(&ctx.account.home_path()),
                 None => {}

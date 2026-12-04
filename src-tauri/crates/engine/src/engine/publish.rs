@@ -104,42 +104,8 @@ impl Engine {
         }
         let lanes = todos::LaneIndex::of(&board.lanes);
         let (changed, handovers) = origins::resolve_pending_handovers(&origins::candidates(board, &store.pending), &lanes, now_ms());
-        for h in handovers {
-            self.finish_pending_handover(board, &lanes, &h, now_inst);
-        }
+        self.drain_pending_handovers(board, &lanes, &handovers, now_inst);
         flushed || reconciled_launching || changed
-    }
-
-    /// Completes ownership handover for any confirmed move whose `MovePhase::Transferring` leg has
-    /// not yet finished transferring todos, state, terminals, side conversations, boards, and
-    /// schedules, resuming the exact `h.leg_id` with per-leg retry backoff and one-shot native
-    /// harness archiving.
-    fn finish_pending_handover(&mut self, board: &Board, lanes: &todos::LaneIndex, h: &origins::ResolvedHandover, now_inst: Instant) {
-        if h.leg_id != 0 && !self.handovers.should_retry(h.leg_id, now_inst) {
-            return;
-        }
-        let existing = (h.leg_id != 0).then_some(h.leg_id);
-        let (leg_id, completed) = self.hand_over_session(board, lanes, existing, &h.from, &h.copy, h.was_pinned, h.only_here, h.needs_archive);
-        let track_id = leg_id.unwrap_or(h.leg_id);
-        self.handovers.record_outcome(track_id, completed, now_inst);
-        if !crate::os::in_tests() && h.needs_archive && self.handovers.try_start_archive(track_id) {
-            let tx = self.tx.clone();
-            let from = h.from.clone();
-            std::thread::spawn(move || {
-                match handle::archive_in_harness(&from, true) {
-                    Ok(None) => {
-                        origins::mark_handover_archived(track_id);
-                        let (rtx, _rrx) = channel();
-                        let _ = tx.send(Msg::SetArchived(vec![from], true, HashSet::new(), rtx));
-                    }
-                    Ok(Some(_)) => {
-                        origins::mark_handover_archived(track_id);
-                    }
-                    Err(e) => eprintln!("Moved {from}, but couldn't archive it in its harness: {e:#}"),
-                }
-                let _ = tx.send(Msg::HandoverArchiveDone(track_id));
-            });
-        }
     }
 
     pub(super) fn compose(&self) -> Board {

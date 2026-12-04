@@ -602,15 +602,28 @@ impl Handle {
     /// Kanban/Canvas cards, held outbox messages, terminals, and schedules to `copy`, records
     /// the move leg, and archives `from` on one board publish (`engine/handover.rs`).
     pub fn hand_over(&self, from: &str, copy: &str) -> Result<Option<i64>> {
-        let (only_here, needs_archive) = match self.archive_in_harness(from, true) {
-            Ok(kept) => (kept.is_some(), false),
-            Err(e) => {
-                eprintln!("Moved {from}, but couldn't archive it in its harness: {e:#}");
-                (true, true)
+        let (ctx, crx) = channel();
+        if self.tx.send(Msg::ClaimHandoverArchive { from: from.to_string(), copy: copy.to_string(), reply: ctx }).is_err() {
+            bail!("Codealong's engine stopped.");
+        }
+        let claim = crx.recv_timeout(SHOWN_WAIT).unwrap_or(handover::ArchiveClaim::Run(None));
+        let (claimed_leg, archive) = match claim {
+            handover::ArchiveClaim::Run(leg_id) => {
+                let archive = match self.archive_in_harness(from, true) {
+                    Ok(None) => crate::origins::ArchiveState::ArchivedInHarness,
+                    Ok(Some(_)) => crate::origins::ArchiveState::OnlyHere,
+                    Err(e) => {
+                        eprintln!("Moved {from}, but couldn't archive it in its harness: {e:#}");
+                        crate::origins::ArchiveState::Pending
+                    }
+                };
+                (leg_id, archive)
             }
+            handover::ArchiveClaim::AlreadyOwned => (None, crate::origins::ArchiveState::Pending),
+            handover::ArchiveClaim::AlreadyArchived(state) => (None, state),
         };
         let (tx, rx) = channel();
-        if self.tx.send(Msg::HandOver { from: from.to_string(), copy: copy.to_string(), was_pinned: false, only_here, needs_archive, reply: tx }).is_err() {
+        if self.tx.send(Msg::HandOver { from: from.to_string(), copy: copy.to_string(), claimed_leg, was_pinned: false, archive, reply: tx }).is_err() {
             bail!("Codealong's engine stopped.");
         }
         Ok(rx.recv_timeout(SHOWN_WAIT).ok())

@@ -308,11 +308,21 @@ fn read() -> Result<BoardsFile> {
 }
 
 fn read_in(p: &Path) -> Result<BoardsFile> {
+    read_in_with(p, false)
+}
+
+fn read_in_with(p: &Path, strict_canvases: bool) -> Result<BoardsFile> {
     if let Some(file) = store::read::<BoardsFile>(p, "boards")? {
         return Ok(with_review_split(without_own_boards(file)));
     }
-    // A canvas file that doesn't read gives no boards, and is left as it is.
-    Ok(with_review_split(without_own_boards(from_canvases(&store::text(&canvases_path()).ok().flatten().unwrap_or_default()))))
+    let canvas_p = p.parent().map(|d| d.join("canvas.json")).unwrap_or_else(canvases_path);
+    let text = if strict_canvases {
+        store::text(&canvas_p)?.unwrap_or_default()
+    } else {
+        // A canvas file that doesn't read gives no boards, and is left as it is.
+        store::text(&canvas_p).ok().flatten().unwrap_or_default()
+    };
+    Ok(with_review_split(without_own_boards(from_canvases(&text))))
 }
 
 /// Until 2026-10-22 every project had a board of its own, `p:<project>`, that held everything in
@@ -405,8 +415,12 @@ fn change<R>(f: impl FnOnce(&mut BoardsFile) -> Result<(bool, R)>) -> Result<R> 
 }
 
 fn change_in<R>(p: &Path, f: impl FnOnce(&mut BoardsFile) -> Result<(bool, R)>) -> Result<R> {
+    change_in_with(p, false, f)
+}
+
+fn change_in_with<R>(p: &Path, strict_canvases: bool, f: impl FnOnce(&mut BoardsFile) -> Result<(bool, R)>) -> Result<R> {
     let _lock = store::lock(p)?;
-    let mut file = read_in(p)?;
+    let mut file = read_in_with(p, strict_canvases)?;
     let (changed, out) = f(&mut file)?;
     if changed {
         file.version = VERSION;
@@ -464,10 +478,10 @@ pub fn follow(from: &str, copy: &str) -> Result<()> {
 }
 
 pub(crate) fn follow_in(path: &Path, from: &str, copy: &str) -> Result<()> {
-    if from.is_empty() || copy.is_empty() || from == copy || !path.exists() {
+    if from.is_empty() || copy.is_empty() || from == copy {
         return Ok(());
     }
-    if let Err(e) = change_in(path, |file| Ok((follow_file(file, from, copy), ()))) {
+    if let Err(e) = change_in_with(path, true, |file| Ok((follow_file(file, from, copy), ()))) {
         eprintln!("Couldn't update boards for moved session {from} -> {copy}: {e:#}");
         return Err(e);
     }
@@ -1136,5 +1150,29 @@ mod tests {
         let after: BoardsFile = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(after.boards[0].added, vec!["session:codex:codex:b"]);
         let _ = std::fs::remove_dir_all(&dir);
+
+        // Finding 15 (PR #512): Legacy layout with ONLY `canvas.json` (no `boards.json` yet)
+        // must still migrate and re-key the moved session card into `boards.json`!
+        let legacy_dir = crate::store::test_dir("boards-follow-legacy-canvas");
+        let legacy_boards = legacy_dir.join("boards.json");
+        let legacy_canvas = legacy_dir.join("canvas.json");
+        let canvas_doc = json!({
+            "canvases": {
+                "Northwind": {
+                    "items": [
+                        { "kind": "ref", "id": "session:claude:one:a", "ref": "session", "key": "claude:one:a", "kept": true, "x": 10, "y": 20 }
+                    ],
+                    "hidden": ["session:claude:one:a"]
+                }
+            }
+        });
+        std::fs::write(&legacy_canvas, serde_json::to_string(&canvas_doc).unwrap()).unwrap();
+        assert!(!legacy_boards.exists());
+        follow_in(&legacy_boards, "claude:one:a", "codex:codex:b").unwrap();
+        let migrated: BoardsFile = serde_json::from_str(&std::fs::read_to_string(&legacy_boards).unwrap()).unwrap();
+        assert_eq!(migrated.boards.len(), 1);
+        assert_eq!(migrated.boards[0].removed, vec!["session:codex:codex:b"]);
+        assert_eq!(migrated.boards[0].canvas["items"][0]["key"], "codex:codex:b");
+        let _ = std::fs::remove_dir_all(&legacy_dir);
     }
 }

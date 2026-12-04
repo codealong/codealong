@@ -1013,44 +1013,6 @@ fn parse_permission_line(line: &str) -> Option<(Value, Option<String>)> {
     }
 }
 
-/// Scans backwards from `end` down to byte 0 in 1 MiB chunks for the newest permission-bearing
-/// rollout record, propagating I/O errors so incomplete reads never fall back to a stale board mode.
-fn scan_permission_before(path: &Path, end: u64) -> std::io::Result<Option<(Value, Option<String>)>> {
-    use std::io::{Read, Seek, SeekFrom};
-    const CHUNK: u64 = 1024 * 1024;
-    let mut f = std::fs::File::open(path)?;
-    let mut hi = end;
-    let mut carry: Vec<u8> = Vec::new();
-    while hi > 0 {
-        let lo = hi.saturating_sub(CHUNK);
-        let mut buf = Vec::with_capacity((hi - lo) as usize + carry.len());
-        f.seek(SeekFrom::Start(lo))?;
-        (&mut f).take(hi - lo).read_to_end(&mut buf)?;
-        buf.extend_from_slice(&carry);
-        let whole_from = if lo == 0 {
-            carry.clear();
-            0
-        } else {
-            match buf.iter().position(|&b| b == b'\n') {
-                Some(nl) => {
-                    carry = buf[..nl].to_vec();
-                    nl + 1
-                }
-                None => {
-                    carry = buf;
-                    hi = lo;
-                    continue;
-                }
-            }
-        };
-        if let Some(hit) = String::from_utf8_lossy(&buf[whole_from..]).lines().rev().find_map(parse_permission_line) {
-            return Ok(Some(hit));
-        }
-        hi = lo;
-    }
-    Ok(None)
-}
-
 pub fn effective_skips_permissions(path: &Path, max: u64) -> PermissionVerdict {
     let tail = match crate::util::read_last(path, max) {
         Ok(t) => t,
@@ -1061,10 +1023,20 @@ pub fn effective_skips_permissions(path: &Path, max: u64) -> PermissionVerdict {
     let found = if let Some(hit) = hit {
         Some(hit)
     } else if tail.start > 0 {
-        match scan_permission_before(path, tail.start) {
-            Ok(found) => found,
-            Err(_) => return PermissionVerdict::Unknown,
+        let mut earlier = None;
+        if crate::util::try_scan_lines_back(path, 0, tail.start, |line| {
+            if let Some(parsed) = parse_permission_line(line) {
+                earlier = Some(parsed);
+                true
+            } else {
+                false
+            }
+        })
+        .is_err()
+        {
+            return PermissionVerdict::Unknown;
         }
+        earlier
     } else {
         None
     };
@@ -2525,6 +2497,10 @@ mod tests {
             PermissionVerdict::Unknown,
             "I/O read error on non-missing rollout path must return Unknown instead of Missing"
         );
+        // Finding 17 (PR #512): `util::try_scan_lines_back` rejects a short read when the file
+        // shrunk below `end` instead of silently succeeding with fewer bytes.
+        let short_err = crate::util::try_scan_lines_back(&p5, 0, p5.metadata().unwrap().len() + 1024, |_| false);
+        assert!(short_err.is_err(), "try_scan_lines_back must return Err when file shrunk below end");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
