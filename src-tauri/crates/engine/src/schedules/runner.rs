@@ -97,10 +97,9 @@ pub enum Job {
     Quiet { keys: Vec<String> },
     /// Name a session its start made, now that it has somewhere to keep it (`run_name`).
     Name { key: String, name: String },
-    /// Mark done the session an orchestrator kept going, as Mark as done does: it was turned off
-    /// (`off`, which drops what waited for it too), or another session has taken its place. Noted
-    /// once it's done, or once it couldn't be, with why, in its runs.
-    Retire { id: String, key: String, off: bool },
+    /// Mark done the session a bot kept going, as Mark as done does, now that another has taken
+    /// its place. Noted once it's done, or once it couldn't be, with why, in its runs.
+    Retire { id: String, key: String },
 }
 
 impl Job {
@@ -172,8 +171,6 @@ pub enum Note {
     /// another machine, however that reached here: its times go on from then, and its watch
     /// starts again from a first look.
     Resumed { id: String, at: i64 },
-    /// A turned-off orchestrator keeps no session and nothing waiting for one (`Job::Retire`).
-    Retired { id: String },
     /// A command-only schedule has no session to deliver queued prompts to (`To::Command`); tied to
     /// the full queued payload and schedule revision so an append or edit back to a session isn't
     /// dropped.
@@ -352,12 +349,12 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
                 if s.quiet {
                     quiet.push(key.clone());
                 }
-                // An orchestrator's session that took over (started afresh, or a day on) retires
-                // the one it took over from, now that it's here (`retire` does it for one whose
-                // key came with its start).
+                // A bot's session that took over (started afresh, or a day on) retires the one it
+                // took over from, now that it's here (`retire` does it for one whose key came with
+                // its start).
                 if hands_over(s) {
                     if let Some(old) = runs.of.get(&s.id).and_then(|t| target(board, s, Some(t))).filter(|old| *old != key) {
-                        jobs.push(Job::Retire { id: s.id.clone(), key: old, off: false });
+                        jobs.push(Job::Retire { id: s.id.clone(), key: old });
                     }
                 }
                 // A start for a schedule that sends to a session is one in place of its session,
@@ -399,21 +396,10 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
             continue;
         }
         let asked: Vec<&Fired> = runs.fired.iter().filter(|f| f.schedule == s.id).collect();
-        // A turned-off orchestrator keeps watch over nothing: its session is marked done, and what
-        // waited for it or was asked of it is dropped, so nothing starts another until it's
-        // started again (`Op::Orchestrate` resumes it and asks for its first look).
+        // A turned-off orchestrator keeps watch over nothing: what was asked of it is dropped, so
+        // it doesn't look until it's started again (`Op::Orchestrate` resumes it and asks for its
+        // first look). Its bot keeps its session.
         if s.orchestrates.is_some() && (s.paused || s.finished_at.is_some()) {
-            if let Some(t) = track {
-                match target(board, s, Some(t)) {
-                    Some(key) => jobs.push(Job::Retire { id: s.id.clone(), key, off: true }),
-                    // A session just started that the board doesn't list yet is waited for: it'd
-                    // go on unseen as no one's.
-                    None if t.thread.as_ref().is_some_and(|k| board.session(k).is_none()) && t.thread_since.is_some_and(|at| now - at < PENDING_MS) => {}
-                    // Archived, or gone: nothing to mark done, only what's noted of it.
-                    None if t.thread.is_some() || t.queued.is_some() => notes.push(Note::Retired { id: s.id.clone() }),
-                    None => {}
-                }
-            }
             if !asked.is_empty() {
                 notes.push(Note::Dropped { fired: asked.iter().map(|f| f.id.clone()).collect() });
             }
@@ -524,9 +510,7 @@ pub fn plan_in(file: &File, runs: &Runs, board: &Board, busy: &HashSet<String>, 
                 }
             }
             When::Event { .. } => {
-                // While a session that takes over is starting, what happens waits for it: planned
-                // now, it'd be claimed as seen (`claim`) and then skipped, and never reach it.
-                if !first_here || (s.orchestrates.is_some() && starting(board, s, track)) {
+                if !first_here {
                     continue;
                 }
                 let theirs = if line.is_some() { machines::their_seen(&board.machines, &s.id) } else { HashSet::new() };
@@ -586,9 +570,9 @@ fn asked_words(s: &Schedule, fresh: &[&&Fired]) -> (String, String) {
 }
 
 /// Whether a schedule's session is handed over to the one that takes its place, the one before
-/// marked done once the new one has shown: an orchestrator's, and a bot's.
+/// marked done once the new one has shown: a bot's.
 fn hands_over(s: &Schedule) -> bool {
-    s.orchestrates.is_some() || s.bot.is_some()
+    s.bot.is_some()
 }
 
 /// Takes in your other machines' copies of the schedules you share (machines.rs `merged`), and the
@@ -851,11 +835,6 @@ fn apply_with(runs: &mut Runs, note: &Note, current: Option<&File>) {
         }
         Note::Dropped { fired } => runs.fired.retain(|f| !fired.contains(&f.id)),
         Note::Resumed { id, at } => resumed(runs.of.entry(id.clone()).or_default(), *at),
-        Note::Retired { id } => {
-            if let Some(t) = runs.of.get_mut(id) {
-                (t.thread, t.thread_since, t.queued) = (None, None, None);
-            }
-        }
         Note::ClearQueue { id, queued, updated_at } => {
             if let Some(file) = current {
                 if !file.schedules.iter().any(|s| s.id == *id && s.run.to == To::Command && s.updated_at == *updated_at) {
@@ -947,9 +926,9 @@ pub fn run(engine: &Handle, job: Job) {
                 eprintln!("codealong: couldn't name a schedule's session: {e:#}");
             }
         }
-        Job::Retire { id, key, off } => {
+        Job::Retire { id, key } => {
             let failed = mark_done(engine, &key).err();
-            let noted = change_runs(|r| retired(r, &id, &key, off, failed));
+            let noted = change_runs(|r| retired(r, &id, &key, failed));
             if let Err(e) = noted {
                 eprintln!("codealong: couldn't note schedule {id}'s retired session: {e:#}");
             }
@@ -957,24 +936,20 @@ pub fn run(engine: &Handle, job: Job) {
     }
 }
 
-/// Marks an orchestrator's session done as Mark as done does (it closes where Codealong can close
-/// it, and is marked seen and archived), when it's turned off or another takes its place.
+/// Marks a bot's session done as Mark as done does (it closes where Codealong can close it, and is
+/// marked seen and archived), once another has taken its place.
 fn mark_done(engine: &Handle, key: &str) -> std::result::Result<(), String> {
     let done = codealong_peer::api::params::Done { stop: true, archive: true, ..Default::default() };
     crate::actions::local(engine, &crate::actions::From::Here, codealong_peer::api::SESSION_DONE, key, done).map(|_| ())
 }
 
 /// Notes what came of marking `key` done: the thread lets go of it (only of it: one that took its
-/// place stays), and for one turned off, what waited for it goes too. One that couldn't be marked
-/// done is let go of all the same, so nothing tries again every few seconds: it's left a session
-/// of yours, and its runs say why.
-fn retired(runs: &mut Runs, id: &str, key: &str, off: bool, failed: Option<String>) {
+/// place stays). One that couldn't be marked done is let go of all the same, so nothing tries
+/// again every few seconds: it's left a session of yours, and its runs say why.
+fn retired(runs: &mut Runs, id: &str, key: &str, failed: Option<String>) {
     let t = runs.of.entry(id.to_string()).or_default();
     if t.thread.as_deref() == Some(key) {
         (t.thread, t.thread_since) = (None, None);
-    }
-    if off {
-        t.queued = None;
     }
     if let Some(why) = failed {
         note_run(t, RunRecord { at: now_ms(), why: "Its session".into(), outcome: Outcome::Failed, said: format!("Its session couldn't be marked done, so it's left a session of yours: {why}"), session: Some(key.to_string()), ..RunRecord::default() });
@@ -1369,7 +1344,7 @@ fn step_in(board: &Board, cfg: &crate::config::Config, s: &Schedule, track: &Tra
     let key = match s.run.to {
         To::New => None,
         To::Thread => match target(board, s, Some(track)) {
-            // A session kept going (a bot's, an orchestrator's, a thread's) that has gone on long
+            // A session kept going (a bot's, a thread's) that has gone on long
             // enough is taken over from once its turn has ended: while it's at work or waiting on
             // you, the run waits for it, so nothing it asked you is put away unanswered and no turn
             // is cut short.
@@ -1577,8 +1552,8 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
         return skipped(&cause, format!("It has run {} times today, its most.", s.per_day.unwrap_or_default()));
     }
     // One session kept going whose first start hasn't shown yet, or one started in place of a
-    // session that's gone: another would be a second one. An orchestrator keeps the session it had
-    // while one that takes over is starting (`thread_after`), and waits for that one all the same.
+    // session that's gone: another would be a second one. A bot keeps the session it had while one
+    // that takes over is starting (`thread_after`), and waits for that one all the same.
     if starting(&board, s, track) {
         return skipped(&cause, "Its session is still starting.");
     }
@@ -1633,10 +1608,9 @@ fn fire_in(engine: &Handle, s: &Schedule, track: &Track, cfg: &crate::config::Co
     })
 }
 
-/// An orchestrator's session started afresh (`Run::fresh_after`) takes the place of the one
-/// before, which is archived: its notes carry what that one knew, and nothing else would take the
-/// old one off your lists, where it would show as a session of yours once the new one is its
-/// orchestrator's.
+/// A bot's session started afresh (`Run::fresh_after`) takes the place of the one before, which is
+/// archived: its notes carry what that one knew, and nothing else would take the old one off your
+/// lists, where it would show as a session of yours once the new one is its bot's.
 pub(crate) fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &mut RunRecord) {
     let Some(before) = before.filter(|_| hands_over(s) && rec.outcome == Outcome::Started) else { return };
     if rec.session.as_deref().is_some_and(|k| k != before) {
@@ -1647,15 +1621,15 @@ pub(crate) fn retire(engine: &Handle, s: &Schedule, before: Option<&str>, rec: &
 }
 
 /// Whether a schedule that keeps a session going has one starting that hasn't shown: its first,
-/// one in place of a session that's gone, or an orchestrator's that takes over from the one it
-/// still has (`thread_after`). A run then would start another.
+/// one in place of a session that's gone, or a bot's that takes over from the one it still has
+/// (`thread_after`). A run then would start another.
 pub(crate) fn starting(board: &Board, s: &Schedule, track: &Track) -> bool {
     matches!(s.run.to, To::Thread | To::Session) && (hands_over(s) || target(board, s, Some(track)).is_none()) && track.runs.iter().any(|r| r.pending.is_some())
 }
 
-/// What a run does to the session a schedule keeps going: the one it went to, or for an
-/// orchestrator whose start failed, or whose session its harness names later (`Note::Shown`),
-/// nothing yet, so the one it had stays its own until one has taken over.
+/// What a run does to the session a schedule keeps going: the one it went to, or for a bot whose
+/// start failed, or whose session its harness names later (`Note::Shown`), nothing yet, so the one
+/// it had stays its own until one has taken over.
 pub(crate) fn thread_after(s: &Schedule, to: &Option<String>) -> Option<Option<String>> {
     match s.run.to {
         To::New | To::Command | To::Bot => None,
@@ -1870,56 +1844,25 @@ mod tests {
         Schedule { id: id.into(), name: format!("Schedule {id}"), when, run: Run { prompt: "Look".into(), ..Run::default() }, ..Schedule::default() }
     }
 
-    /// An orchestrator from before they woke a bot, keeping a session of its own, as one of another
-    /// Mac's build from then is, and as one here is until the server adopts it (orchestrate.rs
-    /// `adopt`).
-    fn kept_orchestrator(scope: orchestrate::Orchestrates) -> Schedule {
-        let s = orchestrate::schedule(scope, "");
-        Schedule { run: Run { to: To::Thread, prompt: s.run.prompt.clone(), fresh_after: orchestrate::FRESH_AFTER.into(), ..Run::default() }, quiet: true, ..s }
+    /// A bot's thread schedule (bots/mod.rs `schedule`), which hands its session over.
+    fn bots() -> Schedule {
+        Schedule { id: "b".into(), bot: Some("security".into()), run: Run { to: To::Thread, fresh_after: "1d".into(), ..Run::default() }, ..Schedule::default() }
     }
 
     #[test]
-    fn a_turned_off_orchestrator_marks_its_session_done_and_runs_nothing_that_waited() {
+    fn a_turned_off_orchestrator_runs_nothing_that_was_asked_of_it() {
         let z = Fake::utc();
         let now = ms(&z, 2026, 10, 20, 9, 0);
-        let o = Schedule { id: "o".into(), paused: true, ..kept_orchestrator(orchestrate::Orchestrates::default()) };
-        let s = crate::model::Session { status: crate::model::Status::Idle, ..crate::model::Session::new(crate::model::Harness::Claude, "claude", "t") };
-        let b = Board { lanes: vec![crate::model::Lane { sessions: vec![s], ..crate::model::Lane::new("/c", "Elsewhere", "") }], ..board() };
-        let track = Track { thread: Some("claude:claude:t".into()), queued: Some(Queued { at: now - 1000, why: vec!["run for a PR".into()], ..Queued::default() }), ..armed(now - 5000) };
-        let runs = Runs { of: [("o".to_string(), track)].into(), fired: vec![Fired { id: "f".into(), schedule: "o".into(), by_hand: true, ..Fired::default() }] };
-        let (jobs, notes) = plan(&File { schedules: vec![o], ..File::default() }, &runs, &b, &HashSet::new(), now, &z);
-        assert_eq!(jobs, vec![Job::Retire { id: "o".into(), key: "claude:claude:t".into(), off: true }]);
-        assert!(notes.contains(&Note::Dropped { fired: vec!["f".into()] }), "Run now on one that's off runs nothing");
-        let mut after = runs.clone();
-        notes.iter().for_each(|n| apply(&mut after, n));
-        // Let go of once it's marked done, or once it couldn't be, with why.
-        retired(&mut after, "o", "claude:claude:t", true, Some("its terminal wouldn't close".into()));
-        let t = &after.of["o"];
-        assert!(t.thread.is_none() && t.queued.is_none());
-        assert!(t.runs.last().is_some_and(|r| r.outcome == Outcome::Failed && r.said.contains("wouldn't close")));
-        // Once that's noted, nothing more is done.
-        let (jobs, _) = plan(&File { schedules: vec![Schedule { id: "o".into(), paused: true, ..kept_orchestrator(orchestrate::Orchestrates::default()) }], ..File::default() }, &after, &b, &HashSet::new(), now, &z);
-        assert!(jobs.is_empty());
+        let o = Schedule { id: "o".into(), paused: true, ..orchestrate::schedule(orchestrate::Orchestrates::default(), "b-o") };
+        let runs = Runs { of: [("o".to_string(), armed(now - 5000))].into(), fired: vec![Fired { id: "f".into(), schedule: "o".into(), by_hand: true, ..Fired::default() }] };
+        let (jobs, notes) = plan(&File { schedules: vec![o], ..File::default() }, &runs, &board(), &HashSet::new(), now, &z);
+        assert!(jobs.is_empty(), "{jobs:?}");
+        assert_eq!(notes, vec![Note::Dropped { fired: vec!["f".into()] }], "Look now on one that's off looks at nothing");
     }
 
     #[test]
-    fn a_turned_off_orchestrators_session_not_on_the_board_yet_is_waited_for() {
-        let z = Fake::utc();
-        let now = ms(&z, 2026, 10, 20, 9, 0);
-        let o = Schedule { id: "o".into(), paused: true, ..kept_orchestrator(orchestrate::Orchestrates::default()) };
-        let file = File { schedules: vec![o], ..File::default() };
-        let fresh = Track { thread: Some("claude:claude:t".into()), thread_since: Some(now - 1000), ..armed(now - 5000) };
-        let (jobs, notes) = plan(&file, &Runs { of: [("o".to_string(), fresh.clone())].into(), ..Runs::default() }, &board(), &HashSet::new(), now, &z);
-        assert!(jobs.is_empty() && notes.is_empty());
-        // Long gone, it's only let go of.
-        let gone = Track { thread_since: Some(now - PENDING_MS - 1), ..fresh };
-        let (_, notes) = plan(&file, &Runs { of: [("o".to_string(), gone)].into(), ..Runs::default() }, &board(), &HashSet::new(), now, &z);
-        assert_eq!(notes, vec![Note::Retired { id: "o".into() }]);
-    }
-
-    #[test]
-    fn an_orchestrator_with_a_session_starting_to_take_over_waits_for_it() {
-        let o = kept_orchestrator(orchestrate::Orchestrates::default());
+    fn a_bot_with_a_session_starting_to_take_over_waits_for_it() {
+        let o = bots();
         let s = crate::model::Session::new(crate::model::Harness::Claude, "claude", "old");
         let b = Board { lanes: vec![crate::model::Lane { sessions: vec![s], ..crate::model::Lane::new("/c", "Elsewhere", "") }], ..board() };
         let pending = RunRecord { pending: Some(Pending { lane: "/c".into(), account: "claude".into(), at: 1 }), outcome: Outcome::Started, ..RunRecord::default() };
@@ -1932,41 +1875,27 @@ mod tests {
     }
 
     #[test]
-    fn what_happens_while_a_session_starts_to_take_over_waits_for_it() {
-        let z = Fake::utc();
-        let now = ms(&z, 2026, 10, 20, 9, 0);
-        let o = Schedule { id: "o".into(), ..kept_orchestrator(orchestrate::Orchestrates::of(Some("Web"))) };
-        let file = File { schedules: vec![o], ..File::default() };
-        let asks = crate::model::Session { status: crate::model::Status::Needs, status_since: Some(now - 1000), ..crate::model::Session::new(crate::model::Harness::Claude, "claude", "asks") };
-        let old = crate::model::Session::new(crate::model::Harness::Claude, "claude", "old");
-        let b = Board { lanes: vec![crate::model::Lane { sessions: vec![asks], origin: crate::model::Origin::Main, ..crate::model::Lane::new("/w", "Web", "web") }, crate::model::Lane { sessions: vec![old], ..crate::model::Lane::new("/c", "Elsewhere", "") }], ..board() };
-        let pending = RunRecord { at: now - 2000, pending: Some(Pending { lane: "/c".into(), account: "claude".into(), at: now - 2000 }), outcome: Outcome::Started, ..RunRecord::default() };
-        let track = Track { thread: Some("claude:claude:old".into()), runs: vec![pending], ..armed(now - 5000) };
-        let (jobs, notes) = plan(&file, &Runs { of: [("o".to_string(), track.clone())].into(), ..Runs::default() }, &b, &HashSet::new(), now, &z);
-        assert!(jobs.is_empty() && notes.is_empty(), "nothing planned, nothing claimed: {jobs:?} {notes:?}");
-        // Once the session that takes over has shown, it's run for.
-        let (jobs, _) = plan(&file, &Runs { of: [("o".to_string(), Track { runs: Vec::new(), ..track })].into(), ..Runs::default() }, &b, &HashSet::new(), now, &z);
-        assert!(matches!(&jobs[..], [Job::Fire { cause, .. }] if cause.found.iter().any(|f| f.id.starts_with("waits:claude:claude:asks:"))), "{jobs:?}");
-    }
-
-    #[test]
-    fn an_orchestrator_keeps_its_session_until_another_takes_over() {
-        let o = kept_orchestrator(orchestrate::Orchestrates::default());
+    fn a_bot_keeps_its_session_until_another_takes_over() {
+        let o = bots();
         assert_eq!(thread_after(&o, &None), None, "a failed or later-named start leaves the one it had");
         assert_eq!(thread_after(&o, &Some("k".into())), Some(Some("k".into())));
         let plain = Schedule { run: Run { to: To::Thread, ..Run::default() }, ..Schedule::default() };
         assert_eq!(thread_after(&plain, &None), Some(None));
-        // Its retirement lets go only of the one it retired.
+        // Its retirement lets go only of the one it retired, and one it couldn't mark done is let
+        // go of all the same, its runs saying why.
         let mut runs = Runs { of: [("o".to_string(), Track { thread: Some("new".into()), ..Track::default() })].into(), ..Runs::default() };
-        retired(&mut runs, "o", "old", false, None);
+        retired(&mut runs, "o", "old", None);
         assert_eq!(runs.of["o"].thread.as_deref(), Some("new"));
+        retired(&mut runs, "o", "new", Some("its terminal wouldn't close".into()));
+        let t = &runs.of["o"];
+        assert!(t.thread.is_none() && t.runs.last().is_some_and(|r| r.outcome == Outcome::Failed && r.said.contains("wouldn't close")));
     }
 
     #[test]
     fn a_fresh_run_says_so() {
         let z = Fake::utc();
         let now = ms(&z, 2026, 10, 20, 9, 0);
-        let o = Schedule { id: "o".into(), ..kept_orchestrator(orchestrate::Orchestrates::default()) };
+        let o = Schedule { id: "o".into(), when: When::Fired, run: Run { to: To::Thread, ..Run::default() }, ..Schedule::default() };
         let runs = Runs { of: [("o".to_string(), armed(now - 5000))].into(), fired: vec![Fired { id: "f".into(), schedule: "o".into(), by_hand: true, fresh: true, ..Fired::default() }] };
         let (jobs, _) = plan(&File { schedules: vec![o], ..File::default() }, &runs, &board(), &HashSet::new(), now, &z);
         assert!(matches!(&jobs[..], [Job::Fire { cause, .. }] if cause.fresh && cause.by_hand), "{jobs:?}");
@@ -1976,7 +1905,7 @@ mod tests {
     fn an_orchestrator_runs_for_what_needs_a_look_in_its_project_once() {
         let z = Fake::utc();
         let now = ms(&z, 2026, 10, 20, 9, 0);
-        let o = Schedule { id: "o".into(), ..kept_orchestrator(orchestrate::Orchestrates::of(Some("Web"))) };
+        let o = Schedule { id: "o".into(), ..orchestrate::schedule(orchestrate::Orchestrates::of(Some("Web")), "b-o") };
         let asks = |id: &str| crate::model::Session { status: crate::model::Status::Needs, status_since: Some(now - 1000), title: id.into(), ..crate::model::Session::new(crate::model::Harness::Claude, "claude", id) };
         // Main checkouts, where two agents at once aren't news.
         let lane = |project: &str, path: &str, sessions| crate::model::Lane { sessions, origin: crate::model::Origin::Main, ..crate::model::Lane::new(path, project, "web") };

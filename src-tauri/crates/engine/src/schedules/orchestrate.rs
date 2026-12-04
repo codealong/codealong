@@ -517,16 +517,6 @@ fn shared(lane: &Lane, now: i64) -> Option<Found> {
     Some(Found { id: format!("{SHARED}{}:{}", lane.id, keys.join(",")), title: format!("{} work in {} at once", titles.join(" and "), lane.callsign), text: lane.path.clone(), ..Found::default() })
 }
 
-/// Whose runs keep an orchestrator's session (`Track::thread`): its bot's, or its own, one from
-/// before they were bots.
-fn keeper(s: &Schedule) -> &str {
-    if s.run.to == To::Bot {
-        &s.run.bot
-    } else {
-        &s.id
-    }
-}
-
 /// Each orchestrator's session by its key, as its bot's runs have it (`Track::thread`), with when
 /// it last looked: for the engine to mark its session before reading and composing it
 /// (engine/sessions.rs `with_orchestrators`), so what Jev reads and the board works out from it go
@@ -535,7 +525,7 @@ pub fn sessions(file: &File, runs: &Runs) -> std::collections::HashMap<String, c
     let mut out = std::collections::HashMap::new();
     for s in &file.schedules {
         let Some(scope) = &s.orchestrates else { continue };
-        let Some(key) = runs.of.get(keeper(s)).and_then(|t| t.thread.clone()) else { continue };
+        let Some(key) = runs.of.get(&s.run.bot).and_then(|t| t.thread.clone()) else { continue };
         let looked_at = runs.of.get(&s.id).and_then(|t| looked_at(t.runs.iter()));
         out.insert(key, crate::model::Orchestrator { schedule: s.id.clone(), project: scope.project.clone(), paused: s.paused, looked_at });
     }
@@ -553,11 +543,7 @@ fn looked_at<'a>(runs: impl Iterator<Item = &'a RunRecord>) -> Option<i64> {
 pub fn mark(lanes: &mut [Lane], items: &[Item], bots: &[crate::bots::Item]) {
     for i in items {
         let Some(scope) = &i.schedule.orchestrates else { continue };
-        let key = match i.schedule.run.to {
-            To::Bot => bots.iter().find(|b| b.bot.id == i.schedule.run.bot).and_then(|b| b.session.as_ref()),
-            _ => i.thread.as_ref(),
-        };
-        let Some(key) = key else { continue };
+        let Some(key) = bots.iter().find(|b| b.bot.id == i.schedule.run.bot).and_then(|b| b.session.as_ref()) else { continue };
         let looked_at = looked_at(i.runs.iter());
         for s in lanes.iter_mut().flat_map(|l| l.sessions.iter_mut()).filter(|s| &s.key == key) {
             s.orchestrator = Some(crate::model::Orchestrator { schedule: i.schedule.id.clone(), project: scope.project.clone(), paused: i.schedule.paused, looked_at });
@@ -749,7 +735,7 @@ mod tests {
     fn its_session_is_known_from_its_runs_before_the_board_is() {
         let file = File { schedules: vec![orch("web", Some("Web")), orch("plain", None)], ..File::default() };
         let ran = |at: i64, outcome: Outcome| RunRecord { at, outcome, ..RunRecord::default() };
-        // Its session is its bot's (`keeper`), and when it looked its own runs say.
+        // Its session is its bot's, and when it looked its own runs say.
         let runs = Runs {
             of: [("b-web".to_string(), Track { thread: Some("claude:claude:t".into()), ..Track::default() }), ("web".to_string(), Track { runs: vec![ran(10, Outcome::Sent), ran(20, Outcome::Skipped)], ..Track::default() })].into(),
             ..Runs::default()
