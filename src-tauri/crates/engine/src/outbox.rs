@@ -100,13 +100,14 @@ pub struct Held {
     /// restart all agree on which move occurrence this message crossed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leg_id: Option<u64>,
-    /// Legacy vector-index `leg` from earlier `held-messages.json` files: migrated once against a
-    /// checked `origins` read (`migrate_legacy_with`) and never serialized back.
-    #[serde(default, rename = "leg", skip_serializing)]
+    /// Legacy vector-index `leg` from earlier `held-messages.json` files: kept serialized while
+    /// migration is deferred (e.g. `origins.json` unreadable at startup or ambiguous shifted index)
+    /// and cleared once migrated to durable `leg_id`.
+    #[serde(default, rename = "leg", skip_serializing_if = "Option::is_none")]
     pub(crate) legacy_leg: Option<usize>,
-    /// Legacy `deferredTo` field from earlier `held-messages.json` files: migrated once against a
-    /// checked `origins` read (`migrate_legacy_with`) and never serialized back.
-    #[serde(default, rename = "deferredTo", skip_serializing)]
+    /// Legacy `deferredTo` field from earlier `held-messages.json` files: kept serialized while
+    /// migration is deferred and cleared once migrated to durable `leg_id`.
+    #[serde(default, rename = "deferredTo", skip_serializing_if = "Option::is_none")]
     pub(crate) legacy_deferred_to: Option<String>,
 }
 
@@ -115,6 +116,11 @@ fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
 }
 
 impl Held {
+    /// True when this entry still carries legacy move anchors (`leg` / `deferredTo`) that have not
+    /// been unambiguously resolved to a durable `leg_id` yet.
+    fn is_legacy_unmigrated(&self) -> bool {
+        self.leg_id.is_none() && (self.legacy_leg.is_some() || self.legacy_deferred_to.is_some())
+    }
     /// The sender it goes as (always the original sending identity, never rewritten on move).
     pub(crate) fn sender(&self) -> Sender {
         match self.by {
@@ -319,29 +325,54 @@ impl Outbox {
     }
 
     /// Migrates any legacy `held-messages.json` entries (lacking durable `leg_id`, or carrying
-    /// legacy `leg`/`deferredTo`) against a checked `origins` snapshot. Returns whether any entry
-    /// changed.
+    /// legacy `leg`/`deferredTo`) against a checked `origins` snapshot. Entries whose legacy
+    /// vector index no longer matches `h.to` (e.g. after recovery prepended a leg) keep their
+    /// legacy anchor and stay conservatively deferred rather than advancing to `current_leg_id`.
+    /// Returns whether any entry changed.
     pub fn migrate_legacy_with(&mut self, origins: &Origins) -> bool {
         if !self.needs_migration {
             return false;
         }
         let mut changed = false;
         for h in &mut self.held {
-            let legacy_dest = h.legacy_deferred_to.take();
-            let legacy_idx = h.legacy_leg.take();
-            if h.leg_id.is_none() {
-                let id = match (legacy_dest.as_deref(), legacy_idx) {
-                    (Some(dest), _) => origins.leg_id_before_target(&h.to, dest).unwrap_or(0),
-                    (None, Some(idx)) => origins.leg_id_at_index(&h.to, idx).unwrap_or_else(|| origins.current_leg_id(&h.to)),
-                    (None, None) => origins.current_leg_id(&h.to),
-                };
-                h.leg_id = Some(id);
-                changed = true;
-            } else if legacy_dest.is_some() || legacy_idx.is_some() {
-                changed = true;
+            if h.leg_id.is_some() {
+                if h.legacy_deferred_to.take().is_some() || h.legacy_leg.take().is_some() {
+                    changed = true;
+                }
+                continue;
+            }
+            match (h.legacy_deferred_to.as_deref(), h.legacy_leg) {
+                (Some(dest), _) => {
+                    if let Some(id) = origins.leg_id_before_target(&h.to, dest) {
+                        h.leg_id = Some(id);
+                        h.legacy_deferred_to = None;
+                        h.legacy_leg = None;
+                        changed = true;
+                    } else if let Some(cur) = origins.current_leg_id_checked(&h.to) {
+                        if cur > 0 {
+                            h.leg_id = Some(0);
+                            h.legacy_deferred_to = None;
+                            h.legacy_leg = None;
+                            changed = true;
+                        }
+                    }
+                }
+                (None, Some(idx)) => {
+                    if let Some(id) = origins.leg_id_at_index(&h.to, idx) {
+                        h.leg_id = Some(id);
+                        h.legacy_leg = None;
+                        changed = true;
+                    }
+                }
+                (None, None) => {
+                    if let Some(id) = origins.current_leg_id_checked(&h.to) {
+                        h.leg_id = Some(id);
+                        changed = true;
+                    }
+                }
             }
         }
-        self.needs_migration = false;
+        self.needs_migration = self.held.iter().any(|h| h.leg_id.is_none() || h.legacy_leg.is_some() || h.legacy_deferred_to.is_some());
         changed
     }
 
@@ -368,7 +399,7 @@ impl Outbox {
         match origins.moves_from(&h.to, check_leg) {
             MoveResolution::Stayed | MoveResolution::Provisional => {
                 if h.leg_id.is_none() {
-                    h.leg_id = Some(origins.current_leg_id(&h.to));
+                    h.leg_id = origins.current_leg_id_checked(&h.to);
                 }
             }
             MoveResolution::StaleSnapshot => {}
@@ -382,8 +413,12 @@ impl Outbox {
                     }
                 }
                 _ => {
-                    h.to = target;
-                    h.leg_id = Some(target_leg_id);
+                    if let Some(tl) = target_leg_id {
+                        h.to = target;
+                        h.leg_id = Some(tl);
+                    } else if h.leg_id.is_none() {
+                        h.leg_id = Some(0);
+                    }
                 }
             },
         }
@@ -418,9 +453,14 @@ impl Outbox {
     /// acquisition leg) or `self.held[i].leg`. Single canonical move rule shared by `reconcile_with`,
     /// `due_with`, `went_with`, and `finish_claim_as_with`.
     fn reconcile_entry(&mut self, origins: &Origins, i: usize, leg_override: Option<u64>, fallback: Option<(&str, &str, Escalation)>, now: i64) -> Reconcile {
+        if leg_override.is_none() && (self.held[i].is_legacy_unmigrated() || (self.needs_migration && self.held[i].leg_id.is_none())) {
+            return Reconcile::Deferred;
+        }
         let effective_leg = leg_override.or(self.held[i].leg_id);
-        let resolution = match origins.moves_from(&self.held[i].to, effective_leg) {
-            MoveResolution::Moved { target, target_leg_id, escalates } => Some((target, Some(target_leg_id), Escalation::from_option(escalates))),
+        let (resolution, requires_durable_leg) = match origins.moves_from(&self.held[i].to, effective_leg) {
+            MoveResolution::Moved { target, target_leg_id, escalates } => {
+                (Some((target, target_leg_id, Escalation::from_option(escalates))), true)
+            }
             MoveResolution::Provisional | MoveResolution::StaleSnapshot => {
                 // Provisional move not yet committed, or stale snapshot behind this entry's leg:
                 // keep the entry untouched and block dispatch until history settles.
@@ -429,7 +469,7 @@ impl Outbox {
                 }
                 return Reconcile::Deferred;
             }
-            MoveResolution::Stayed => fallback.map(|(_, copy, esc)| (copy.to_string(), None, esc)),
+            MoveResolution::Stayed => (fallback.map(|(_, copy, esc)| (copy.to_string(), None, esc)), false),
         };
         let Some((target, target_leg_id, esc)) = resolution else {
             return Reconcile::Stayed;
@@ -448,6 +488,12 @@ impl Outbox {
                 Reconcile::Deferred
             }
             _ => {
+                if requires_durable_leg && target_leg_id.is_none() {
+                    if let Some(leg_id) = effective_leg {
+                        self.held[i].leg_id = Some(leg_id);
+                    }
+                    return Reconcile::Deferred;
+                }
                 let h = &mut self.held[i];
                 h.to = target;
                 if let Some(tl) = target_leg_id {
@@ -524,7 +570,10 @@ impl Outbox {
             }
             // Skip any unmigrated entry or any entry that crossed an unresolved / provisional /
             // un-reconciled move leg.
-            if self.needs_migration || !matches!(origins.moves_from(&h.to, h.leg_id), MoveResolution::Stayed) {
+            if h.is_legacy_unmigrated()
+                || (self.needs_migration && h.leg_id.is_none())
+                || !matches!(origins.moves_from(&h.to, h.leg_id), MoveResolution::Stayed)
+            {
                 blocked.insert(&h.to);
                 continue;
             }
@@ -737,7 +786,10 @@ impl Outbox {
             }
             Reconcile::Stayed => {}
         }
-        let leg_id = self.held[i].leg_id.unwrap_or_else(|| origins.current_leg_id(&self.held[i].to));
+        let Some(leg_id) = self.held[i].leg_id.or_else(|| origins.current_leg_id_checked(&self.held[i].to)) else {
+            self.phases.remove(id);
+            return Prepared::Deferred { recipient: self.held[i].to.clone() };
+        };
         self.held[i].leg_id = Some(leg_id);
         self.held[i].attempted = true;
         self.phases.insert(id.to_string(), DeliveryPhase::Claimed { leg_id });
@@ -761,7 +813,7 @@ impl Outbox {
         if self.reconcile_entry(origins, i, None, None, now) != Reconcile::Stayed {
             return None;
         }
-        let leg_id = self.held[i].leg_id.unwrap_or_else(|| origins.current_leg_id(&self.held[i].to));
+        let leg_id = self.held[i].leg_id.or_else(|| origins.current_leg_id_checked(&self.held[i].to))?;
         self.held[i].leg_id = Some(leg_id);
         self.held[i].attempted = true;
         let out = self.held[i].clone();
@@ -1126,7 +1178,12 @@ fn initial_hold_leg_id(before_origins: std::result::Result<&Origins, &anyhow::Er
             quoted(title)
         )
     })?;
-    Ok(before.current_leg_id(to))
+    before.current_leg_id_checked(to).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{} is waiting on its user to answer a prompt, and its latest session move hasn't persisted yet, so nothing was sent.",
+            quoted(title)
+        )
+    })
 }
 
 /// Whether the sender is a session that Codealong can tell if a held message is dropped (`By::Agent`
@@ -2184,28 +2241,56 @@ mod tests {
         assert!(!migrated.reconcile_with(&origins, NOW + 25));
         assert!(migrated.due_with(&origins, &idle, NOW + 25).is_empty(), "migrated deferred entry must NOT release after A -> B -> A");
 
-        // Finding 10: startup with unreadable `origins.json` (`origins: None`) for legacy
-        // `to: B, deferredTo: C` in `A -> B -> C` MUST preserve `deferredTo` and defer migration
-        // until origins recovers (NEVER writing `(B, 0)` and discarding `deferredTo`!).
+        // Finding 2 (PR #504): Saving `held-messages.json` while `origins` is unavailable (e.g.
+        // when a sibling `attempted` entry is dropped or another entry is discarded) MUST preserve
+        // `leg` and `deferredTo` on disk across a second restart!
         let mut abc_origins = Origins::default();
         abc_origins.record_move_with(TO, mid_b, NOW + 5, None, Some(false));
         abc_origins.record_move_with(mid_b, final_c, NOW + 10, None, Some(false));
         let b_id = abc_origins.chains[0].legs[1].id;
         let c_id = abc_origins.chains[0].legs[2].id;
-        let bc_legacy_json = format!(
-            r#"[{{"id":"legacy-bc","to":"{mid_b}","title":"Fix B","by":"agent","from":"{FROM}","text":"deferred from B to C","at":{NOW},"deferredTo":"{final_c}"}}]"#
+        let bc_with_attempted = format!(
+            r#"[{{"id":"legacy-bc","to":"{mid_b}","title":"Fix B","by":"agent","from":"{FROM}","text":"deferred from B to C","at":{NOW},"deferredTo":"{final_c}"}},{{"id":"legacy-leg-0","to":"{TO}","title":"Fix A","by":"agent","from":"{FROM}","text":"at leg 0","at":{NOW},"leg":0}},{{"id":"was-attempted","to":"{TO}","title":"Fix A","by":"agent","from":"{FROM}","text":"mid-flight","at":{NOW},"attempted":true}}]"#
         );
-        let parsed_bc: Vec<Held> = serde_json::from_str(&bc_legacy_json).unwrap();
-        let mut deferred_mig = Outbox::new_at_checked(None, parsed_bc, NOW + 15);
+        let parsed_bc: Vec<Held> = serde_json::from_str(&bc_with_attempted).unwrap();
+        let deferred_mig = Outbox::new_at_checked(None, parsed_bc, NOW + 15);
         assert!(deferred_mig.needs_migration);
-        assert_eq!(deferred_mig.held[0].leg_id, None, "must not fabricate leg_id while origins is unreadable");
-        assert_eq!(deferred_mig.held[0].legacy_deferred_to.as_deref(), Some(final_c), "must preserve legacy deferredTo until origins recovers");
-        // Once origins recovers, migration maps `(B, deferredTo: C)` to B's durable `b_id` and
-        // reconciliation safely advances it to `(C, c_id)`!
-        assert!(deferred_mig.reconcile_with(&abc_origins, NOW + 20));
-        assert!(!deferred_mig.needs_migration);
-        assert_eq!((deferred_mig.held[0].to.as_str(), deferred_mig.held[0].leg_id), (final_c, Some(c_id)));
+        // Serialize back to JSON (simulating saving `held-messages.json` after dropping `attempted`)
+        // and reload a SECOND time while `origins` is STILL unavailable.
+        let saved_json = serde_json::to_string(&deferred_mig.held).unwrap();
+        assert!(saved_json.contains("\"deferredTo\""), "save during deferred migration must preserve deferredTo: {saved_json}");
+        assert!(saved_json.contains("\"leg\":0"), "save during deferred migration must preserve leg: {saved_json}");
+        let reloaded_parsed: Vec<Held> = serde_json::from_str(&saved_json).unwrap();
+        let mut second_reload = Outbox::new_at_checked(None, reloaded_parsed, NOW + 16);
+        assert!(second_reload.needs_migration);
+        let leg0_entry = second_reload.held.iter().find(|h| h.id == "legacy-leg-0").unwrap();
+        assert_eq!((leg0_entry.leg_id, leg0_entry.legacy_leg), (None, Some(0)));
+        let bc_entry = second_reload.held.iter().find(|h| h.id == "legacy-bc").unwrap();
+        assert_eq!((bc_entry.leg_id, bc_entry.legacy_deferred_to.as_deref()), (None, Some(final_c)));
+        // Once origins recovers (`A -> B (Safe) -> C (Safe)`), both migrate cleanly and clear legacy fields!
+        assert!(second_reload.reconcile_with(&abc_origins, NOW + 20));
+        assert!(!second_reload.needs_migration);
+        let bc_after = second_reload.held.iter().find(|h| h.id == "legacy-bc").unwrap();
+        assert_eq!((bc_after.to.as_str(), bc_after.leg_id, &bc_after.legacy_deferred_to), (final_c, Some(c_id), &None));
         assert_ne!(b_id, 0);
+
+        // Finding 3 (PR #504): If recovery prepended `X` to `B -> A (escalates=true) -> B (safe)`,
+        // legacy `(B, leg: 0)` no longer matches `legs[0] == X`! Migration MUST NOT silently fall
+        // back to `current_leg_id(B)` and skip the intervening escalation — it preserves `legacy_leg`
+        // and defers delivery conservatively!
+        let mut shifted_origins = Origins::default();
+        shifted_origins.record_move_with("claude:zero:x", mid_b, NOW + 1, None, Some(false));
+        shifted_origins.record_move_with(mid_b, TO, NOW + 5, None, Some(true));
+        shifted_origins.record_move_with(TO, mid_b, NOW + 10, None, Some(false));
+        let shifted_json = format!(
+            r#"[{{"id":"shifted-b","to":"{mid_b}","title":"Fix B","by":"agent","from":"{FROM}","text":"pre-escalation","at":{NOW},"leg":0}}]"#
+        );
+        let shifted_parsed: Vec<Held> = serde_json::from_str(&shifted_json).unwrap();
+        let mut shifted_out = Outbox::new_at_with(&shifted_origins, shifted_parsed, NOW + 20);
+        assert_eq!(shifted_out.held[0].leg_id, None, "mismatched legacy index must NOT advance to current_leg_id");
+        assert_eq!(shifted_out.held[0].legacy_leg, Some(0), "must preserve unresolved legacy anchor");
+        assert!(shifted_out.due_with(&shifted_origins, &idle, NOW + 25).is_empty(), "unresolved legacy index must defer delivery");
+        assert!(shifted_out.claim_with(&shifted_origins, mid_b, "shifted-b", NOW + 25).is_none());
 
         // Without any move, a restored legacy entry migrates to `Some(0)` so it deduplicates and
         // shares `MOST` with newly enqueued `Some(0)` entries.
@@ -2255,45 +2340,33 @@ mod tests {
         assert_eq!(delivered, vec![("first@1800000000000".to_string(), safe_copy.to_string())], "second message must NOT jump ahead of failed first message after safe retarget");
         assert!(store.lock().unwrap().phases.is_empty());
 
-        // Case 2 (Finding 12): `first` ITSELF is advanced safely from `TO` to `safe_copy` inside
-        // `mark_attempted_with` (not delivered in this batch), and then `reconcile_with` advances
-        // `second` to `safe_copy` before `second`'s preparation -> `second` MUST NOT jump ahead
-        // of the undelivered `first`!
+        // Case 2 (Finding 13): `first2` starts at `TO` and `second2` is ALREADY addressed directly
+        // to `safe_copy`. Both are selected by `due_with`, then `TO -> safe_copy` (safe) happens
+        // before `first2` prepares: `mark_attempted_with` advances `first2` to `safe_copy` as
+        // `Prepared::Deferred { recipient: safe_copy }` without delivering it, so `stopped.insert(recipient)`
+        // MUST keep `second2` (addressed to `safe_copy`, NOT `TO`) from jumping ahead of `first2`!
         let mut origins2 = Origins::default();
         let mut out2 = Outbox::default();
         assert_eq!(out2.hold_with(&origins2, held("first2", NOW)), Holding::Held);
-        assert_eq!(out2.hold_with(&origins2, held("second2", NOW + 1)), Holding::Held);
+        assert_eq!(out2.hold_with(&origins2, Held { to: safe_copy.into(), ..held("second2", NOW + 1) }), Holding::Held);
         let due2 = out2.due_with(&origins2, &idle, NOW + 100);
         assert_eq!(due2.len(), 2);
         origins2.record_move_with(TO, safe_copy, NOW + 110, None, Some(false));
         let store2 = Mutex::new(out2);
         let mut delivered2 = Vec::new();
-        let first_saved = AtomicBool::new(false);
         let sent_any2 = send_due_with(
             &store2,
             due2,
-            || {
-                // After `first2` advances in `mark_attempted_with` and saves, simulate a concurrent
-                // `reconcile_moves()` advancing `second2` to `safe_copy` before `second2` prepares.
-                if first_saved.load(Ordering::SeqCst) {
-                    if let Ok(mut g) = store2.try_lock() {
-                        g.reconcile_with(&origins2, NOW + 115);
-                    }
-                }
-                Ok(origins2.clone())
-            },
+            || Ok(origins2.clone()),
             || NOW + 120,
-            |_| {
-                first_saved.store(true, Ordering::SeqCst);
-                Ok(())
-            },
+            |_| Ok(()),
             |h, _| {
                 delivered2.push((h.id.clone(), h.to.clone()));
                 Went::Sent
             },
         );
         assert!(!sent_any2);
-        assert!(delivered2.is_empty(), "second2 must NOT send to safe_copy ahead of advanced-but-undelivered first2: {delivered2:?}");
+        assert!(delivered2.is_empty(), "second2 at safe_copy must NOT jump ahead of first2 advanced to safe_copy: {delivered2:?}");
         assert!(store2.lock().unwrap().phases.is_empty());
     }
 

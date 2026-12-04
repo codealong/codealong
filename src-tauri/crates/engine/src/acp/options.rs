@@ -1317,6 +1317,12 @@ pub(super) fn current_option(options: &Value, category: &str) -> Option<String> 
     o.get("currentValue")?.as_str().filter(|v| !v.is_empty()).map(String::from)
 }
 
+/// Live ACP `"mode"` config option currently reported by `key`'s hosted worker (the exact same
+/// mode evidence passed to `Adapter::acp_auto_allows`).
+pub fn current_mode(key: &str) -> Option<String> {
+    state().sessions.get(key).and_then(|h| current_option(&h.options, "mode"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};

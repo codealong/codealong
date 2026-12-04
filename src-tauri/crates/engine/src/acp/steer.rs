@@ -755,6 +755,26 @@ fn send_steer_guarded(
     files: &Path,
     guard: Option<RollbackGuard>,
 ) -> SteerWire {
+    send_steer_guarded_if(ag, key, session_id, text, orig_turn, orig_prompt_id, orig_cancel_gen, steer_id, use_prompt_required, timeout, images, files, guard, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_steer_guarded_if(
+    ag: &Arc<Agent>,
+    key: &str,
+    session_id: &str,
+    text: &str,
+    orig_turn: &Option<Claim>,
+    orig_prompt_id: Option<u64>,
+    orig_cancel_gen: u64,
+    steer_id: Option<&str>,
+    use_prompt_required: bool,
+    timeout: Duration,
+    images: &Path,
+    files: &Path,
+    guard: Option<RollbackGuard>,
+    pre_write: Option<&dyn Fn() -> bool>,
+) -> SteerWire {
     let prompt = prompt_blocks_in(text, ag.can("image"), images, files);
     let params = if use_prompt_required {
         json!({
@@ -771,6 +791,9 @@ fn send_steer_guarded(
     let deadline = Instant::now() + timeout;
     let wanted = || {
         if HANDING_OVER.load(Ordering::SeqCst) {
+            return false;
+        }
+        if !pre_write.is_none_or(|f| f()) {
             return false;
         }
         if let Some(pid) = orig_prompt_id {
@@ -877,6 +900,20 @@ fn send_steer_guarded(
 }
 
 fn steer_direct(key: &str, text: &str, author: Option<QueueAuthor>, require_prompt_required: bool, timeout: Duration, images: &Path, files: &Path) -> Result<Option<crate::send::Sent>> {
+    steer_direct_if(key, text, author, require_prompt_required, timeout, images, files, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn steer_direct_if(
+    key: &str,
+    text: &str,
+    author: Option<QueueAuthor>,
+    require_prompt_required: bool,
+    timeout: Duration,
+    images: &Path,
+    files: &Path,
+    pre_write: Option<&dyn Fn() -> bool>,
+) -> Result<Option<crate::send::Sent>> {
     check_not_handing_over()?;
     enum Ready {
         Extension(AgentLease, String, Option<Claim>, Option<u64>, u64, bool),
@@ -913,7 +950,7 @@ fn steer_direct(key: &str, text: &str, author: Option<QueueAuthor>, require_prom
     match ready {
         Ready::Extension(ag, id, orig_turn, orig_prompt_id, orig_cancel_gen, use_prompt_required) => {
             let account = ag.account.clone();
-            let wire = send_steer_guarded(&ag.0, key, &id, text, &orig_turn, orig_prompt_id, orig_cancel_gen, None, use_prompt_required, timeout, images, files, None);
+            let wire = send_steer_guarded_if(&ag.0, key, &id, text, &orig_turn, orig_prompt_id, orig_cancel_gen, None, use_prompt_required, timeout, images, files, None, pre_write);
             if matches!(wire, SteerWire::Outcome(SteerOutcome::StartedNewTurn, _)) {
                 set(key, mark_autonomous);
             }
@@ -935,7 +972,7 @@ fn steer_direct(key: &str, text: &str, author: Option<QueueAuthor>, require_prom
                 })),
             }
         }
-        Ready::Prompt(prep) => match finish_prompt_steer_as(key, text, author, prep, None, timeout, images, files)? {
+        Ready::Prompt(prep) => match finish_prompt_steer_as(key, text, author, prep, None, timeout, images, files, pre_write)? {
             PromptSteerResult::Steered(s) => Ok(Some(crate::send::sent(s.message))),
             PromptSteerResult::FallbackToSend => Ok(None),
             PromptSteerResult::Uncertain(msg) => Ok(Some(crate::send::Sent { uncertain: true, ..crate::send::sent(msg) })),
@@ -956,6 +993,13 @@ pub fn steer(key: &str, text: &str) -> Result<Option<String>> {
 /// confirmed delivery.
 pub fn steer_aside(key: &str, text: &str) -> Result<Option<crate::send::Sent>> {
     steer_direct(key, text, None, false, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir())
+}
+
+/// Like `steer_aside`, also running `pre_write` right before the RPC wire write (after attachment
+/// preparation and under the RPC writer lock) so an async aside question replaced mid-turn aborts
+/// cleanly before any bytes go on the pipe. `pre_write` must not acquire `acp::state()`.
+pub fn steer_aside_if(key: &str, text: &str, pre_write: &dyn Fn() -> bool) -> Result<Option<crate::send::Sent>> {
+    steer_direct_if(key, text, None, false, REQUEST_TIMEOUT, &crate::attachments::images_dir(), &crate::attachments::files_dir(), Some(pre_write))
 }
 
 /// Puts `text` into the turn a hosted session is taking (Send now from the reply box, `send.rs`),
@@ -2003,6 +2047,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(heard(&dir).len(), 1);
+        cleanup(acct, &key, &dir);
+    }
+
+    #[test]
+    fn steer_aside_if_pre_write_guard_aborts_before_rpc_wire_write() {
+        let acct = "test-steer-aside-prewrite";
+        let dir = store::test_dir(acct);
+        let script = r#"while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done"#;
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let key = key_of(Harness::Codex, acct, "s1");
+        let ag = stand_in(acct, script, &dir);
+        *ag.caps.lock().unwrap() = claude_steer_caps();
+        {
+            let mut st = state();
+            st.sessions.insert(
+                key.clone(),
+                Hosted { account: acct.into(), id: "s1".into(), cwd: dir.to_string_lossy().into_owned(), loaded: true, running: true, ..Default::default() },
+            );
+        }
+        let guard_calls = std::sync::atomic::AtomicUsize::new(0);
+        let res = steer_direct_if(
+            &key,
+            "Answer for replaced question A",
+            None,
+            false,
+            Duration::from_secs(2),
+            &dir,
+            &dir,
+            Some(&|| {
+                guard_calls.fetch_add(1, Ordering::SeqCst);
+                false
+            }),
+        )
+        .unwrap();
+        assert!(res.is_none(), "false pre_write guard must abort steering before wire write");
+        assert_eq!(guard_calls.load(Ordering::SeqCst), 1, "pre_write guard must run under the RPC writer lock");
+        assert!(heard(&dir).is_empty(), "aborted steer must send zero bytes to the adapter pipe");
         cleanup(acct, &key, &dir);
     }
 
@@ -6609,7 +6690,7 @@ done
         let _qc = send(&a, &key, "Queued C", None).unwrap().queued.unwrap();
         let key_bg = key.clone();
         let dir_bg = dir.clone();
-        let t = std::thread::spawn(move || finish_prompt_steer_as(&key_bg, "Direct B", Some(QueueAuthor::User), prep, None, REQUEST_TIMEOUT, &dir_bg, &dir_bg));
+        let t = std::thread::spawn(move || finish_prompt_steer_as(&key_bg, "Direct B", Some(QueueAuthor::User), prep, None, REQUEST_TIMEOUT, &dir_bg, &dir_bg, None));
         wait_until("adapter saw direct B", 10, || saw_steer.exists());
 
         cancel(&key).unwrap();

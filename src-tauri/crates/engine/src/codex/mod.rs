@@ -795,8 +795,10 @@ impl crate::harness::Adapter for Codex {
 
     fn effective_skips_permissions(&self, ctx: &crate::harness::Ctx, s: &crate::model::Session) -> Option<bool> {
         if let Ok(path) = record(self, ctx, s) {
-            if let Some(verdict) = rollout::effective_skips_permissions(&path, MODE_TAIL) {
-                return Some(verdict);
+            match rollout::effective_skips_permissions(&path, MODE_TAIL) {
+                rollout::PermissionVerdict::Known(verdict) => return Some(verdict),
+                rollout::PermissionVerdict::Unknown => return None,
+                rollout::PermissionVerdict::Missing => {}
             }
         }
         self.effective_skips_permissions_without_account(s)

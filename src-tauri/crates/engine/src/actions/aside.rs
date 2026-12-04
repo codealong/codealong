@@ -94,6 +94,9 @@ pub(super) fn answer_saying(
         let (b, archived) = engine.snapshot();
         crate::engine::escalates_permissions(&cfg, &b, &archived, from, copy)
     };
+    let still_asking = || {
+        check_aside().is_some_and(|r| r.is_ok()) && check_exact().is_ok()
+    };
     answer_saying_with(
         &has_blocking,
         &check_aside,
@@ -102,7 +105,7 @@ pub(super) fn answer_saying(
         check_exact,
         &escalates,
         |f| send::at_the_box(key, f),
-        |text| acp::steer_aside(key, text),
+        |text| acp::steer_aside_if(key, text, &still_asking),
         |text| acp::send_live(&account, key, text, acp::QueueAuthor::from_sender(sender)),
     )
 }
@@ -506,5 +509,49 @@ mod tests {
         assert_eq!(outcome, AsideAnswer::Stale, "replacing question while waiting on input box must return Stale");
         assert!(!steered_atomic.load(std::sync::atomic::Ordering::SeqCst), "must not steer stale answer onto q-B");
         assert!(!sent_atomic.load(std::sync::atomic::Ordering::SeqCst), "must not send_live stale answer onto q-B");
+
+        // Finding 12 (PR #504): Question replaced AFTER in-box validation passes and right BEFORE
+        // the steer RPC write executes -> `steer_aside_if`'s pre-write guard aborts before wire
+        // write (`Ok(None)`), and `answer_saying_with` immediately revalidates and returns `Stale`
+        // without calling `send_live`!
+        let active_q2 = std::sync::Arc::new(std::sync::Mutex::new("q-A".to_string()));
+        let mut wire_wrote = false;
+        let mut live_sent = false;
+        let q2_check = active_q2.clone();
+        let check_aside2 = || {
+            if *q2_check.lock().unwrap() == "q-A" {
+                Some(Ok("decline".into()))
+            } else {
+                Some(Err(anyhow::anyhow!("It isn't asking that any more.")))
+            }
+        };
+        let q2_steer = active_q2.clone();
+        let prewrite_outcome = answer_saying_with(
+            &|| false,
+            &check_aside2,
+            &|| true,
+            "Answer for A",
+            &|| Ok(()),
+            &|_, _| crate::engine::Escalation::Unknown,
+            |f| f(),
+            |_text| {
+                // Simulate harness replacing `q-A` with `q-B` while preparing attachments / waiting
+                // for the RPC writer lock, BEFORE `wanted` runs under the RPC writer lock.
+                *q2_steer.lock().unwrap() = "q-B".into();
+                let pre_write_ok = check_aside2().is_some_and(|r| r.is_ok());
+                if !pre_write_ok {
+                    return Ok(None);
+                }
+                wire_wrote = true;
+                Ok(Some(send::sent("Steered onto B!".into())))
+            },
+            |_| {
+                live_sent = true;
+                Ok(Some(send::sent("Sent onto B!".into())))
+            },
+        )
+        .unwrap();
+        assert_eq!(prewrite_outcome, AsideAnswer::Stale);
+        assert!(!wire_wrote && !live_sent, "pre-write question replacement must abort before wire write and skip send_live");
     }
 }

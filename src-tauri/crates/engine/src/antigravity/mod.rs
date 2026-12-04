@@ -1263,10 +1263,19 @@ impl crate::harness::Adapter for Antigravity {
         if mode.kind == crate::model::ModeKind::Skips {
             return Some(true);
         }
-        // Hosted Antigravity displays ACP `default` mode as `ModeKind::Asks`, yet `acp::auto_allows`
-        // auto-approves tool calls in that same mode when `settings.json` sets `toolPermission:
-        // "always-proceed"`. Use the exact same settings rule here.
-        if session.hosted && (mode.id == "default" || mode.kind == crate::model::ModeKind::Asks) {
+        // Hosted Antigravity auto-allows in `acp::auto_allows` ONLY when the confirmed ACP mode
+        // option equals `"default"` (never when no ACP mode option was supplied and `ModeKind::Asks`
+        // came from the session record). Use the exact same confirmed ACP mode evidence here.
+        let acp_default = if session.hosted {
+            if crate::acp::hosts(&session.key) {
+                crate::acp::current_mode(&session.key).as_deref() == Some("default")
+            } else {
+                mode.id == "default"
+            }
+        } else {
+            false
+        };
+        if acp_default {
             return acp::default_mode_skips(&ctx.account.home_path());
         }
         self.effective_skips_permissions_without_account(session)
@@ -1276,7 +1285,16 @@ impl crate::harness::Adapter for Antigravity {
         if mode.kind == crate::model::ModeKind::Skips {
             return Some(true);
         }
-        if session.hosted && (mode.id == "default" || mode.kind == crate::model::ModeKind::Asks) {
+        let acp_default = if session.hosted {
+            if crate::acp::hosts(&session.key) {
+                crate::acp::current_mode(&session.key).as_deref() == Some("default")
+            } else {
+                mode.id == "default"
+            }
+        } else {
+            false
+        };
+        if acp_default {
             return None;
         }
         match mode.kind {

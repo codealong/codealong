@@ -1663,7 +1663,7 @@ pub(in crate::acp) fn finish_prompt_steer(
     images: &Path,
     files: &Path,
 ) -> Result<PromptSteerResult> {
-    finish_prompt_steer_as(key, text, Some(QueueAuthor::User), prep, queued, timeout, images, files)
+    finish_prompt_steer_as(key, text, Some(QueueAuthor::User), prep, queued, timeout, images, files, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1676,6 +1676,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
     timeout: Duration,
     images: &Path,
     files: &Path,
+    pre_write: Option<&dyn Fn() -> bool>,
 ) -> Result<PromptSteerResult> {
     struct RetireOnDrop(String);
     impl Drop for RetireOnDrop {
@@ -1707,7 +1708,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
         Rejected,
         Ready(Option<super::super::remember::QueueWrite>),
     }
-    let preflight_ok = {
+    let preflight_ok = if !pre_write.is_none_or(|f| f()) { false } else {
         let sync = lock_turn_sync();
         let preflight = {
             let mut st = state();
@@ -1774,7 +1775,7 @@ pub(in crate::acp) fn finish_prompt_steer_as(
                 handle.on_reader_answer(outcome);
             }),
             || {
-            if HANDING_OVER.load(Ordering::SeqCst) || !prep.ag.client.pending_ids().contains(&prep.prev_prompt_id) {
+            if HANDING_OVER.load(Ordering::SeqCst) || !pre_write.is_none_or(|f| f()) || !prep.ag.client.pending_ids().contains(&prep.prev_prompt_id) {
                 return false;
             }
             let st = state();
