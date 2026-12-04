@@ -223,7 +223,8 @@ fn unflushed_queues() -> &'static Mutex<HashMap<String, super::handover::HandedR
     UNFLUSHED_QUEUES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub(super) fn record_unflushed_queue(q: super::handover::HandedRecoveredQueue) {
+pub(super) fn record_unflushed_queue(mut q: super::handover::HandedRecoveredQueue) {
+    q.queue_dirty = true;
     unflushed_queues().lock().unwrap_or_else(|e| e.into_inner()).insert(q.key.clone(), q);
 }
 
@@ -256,6 +257,7 @@ pub(super) fn pending_turn_mark(key: &str) -> Option<(i64, TurnMark)> {
 /// after-prompt model/effort switches, and any attempted switch failure note (`turn_switch_err`).
 pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -> Option<super::handover::HandedRecoveredQueue> {
     let existing_mark = pending_turn_mark(key);
+    let queue_dirty = has_unflushed_queue(key);
     let st = state();
     st.sessions.get(key).map(|h| {
         let has_pickup_prompt = h.phase() == super::Phase::PromptTurn && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
@@ -360,9 +362,11 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     fallback_model: None,
                     fallback_effort: None,
                     turn_switch_err: None,
+                    queue_dirty: false,
                 }
             }
         };
+        q.queue_dirty = queue_dirty | h.unflushed_queue;
         q.after_prompt_model_id = after_model_id;
         q.after_prompt_effort_id = after_effort_id;
         q.after_prompt_model = after_model;

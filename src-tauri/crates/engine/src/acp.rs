@@ -1328,12 +1328,16 @@ impl Drop for Loading<'_> {
         let (deferred, account, maybe_dispatch) = {
             let mut st = state();
             let account = st.sessions.get(self.key).map(|h| h.account.clone());
-            let (close, dispatch) = st.sessions.get_mut(self.key).map_or((false, false), |h| {
+            let idle = st.sessions.get_mut(self.key).is_some_and(|h| {
                 h.loading = h.loading.saturating_sub(1);
-                let idle = h.loading == 0 && !h.running && h.permissions.is_empty() && h.cancelling == 0 && !h.teardown.is_active();
-                if idle && std::mem::take(&mut h.close_after_turn) { (true, false) } else { (false, self.dispatch_on_drop && idle && h.idle_switch_target == (None, None) && handover::has_idle_work(h)) }
+                release::deferred_close_ready(h, 0)
             });
-            (if close { release::claim_close(&mut st, self.key) } else { None }, account, dispatch)
+            let deferred = if idle { release::claim_deferred_close(&mut st, self.key, 0) } else { None };
+            let dispatch = deferred.is_none()
+                && self.dispatch_on_drop
+                && idle
+                && st.sessions.get(self.key).is_some_and(|h| h.idle_switch_target == (None, None) && handover::has_idle_work(h));
+            (deferred, account, dispatch)
         };
         if let Some((ag, id)) = deferred {
             if let Err(e) = release::finish_close(&ag, self.key, &id) { eprintln!("codealong: couldn't close {} after pickup: {e:#}", self.key); }
@@ -1694,8 +1698,7 @@ fn run_turn_loop(ag: Arc<Agent>, key: String, mut entry: Option<TurnStart>) {
                 } else {
                     h.set_phase(Phase::Idle);
                     (h.turn, h.since, h.inherited_switch, h.succeeded_switch) = (None, now, (None, None), (None, None));
-                    let should_close = h.cancelling == 0 && !h.autonomous_busy && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn);
-                    let close = if should_close { release::claim_close(&mut st, &key) } else { None };
+                    let close = release::claim_deferred_close(&mut st, &key, 0);
                     let dispatch = handover::defer_blocked_turn_followup(&mut st, &key, promo_blocked);
                     (None, close, dispatch)
                 };
@@ -1786,8 +1789,8 @@ fn cancel_finish(key: &str, asked: Option<CancelAsked>, deferred_close: Option<(
     drop(_cancelling);
     let (close, maybe_dispatch) = {
         let mut st = state();
-        let ready = st.sessions.get(key).is_some_and(|h| !h.running && h.loading == 0 && h.permissions.is_empty() && h.cancelling == 0 && !h.teardown.is_active());
-        let close = deferred_close.or_else(|| if ready && st.sessions.get_mut(key).is_some_and(|h| std::mem::take(&mut h.close_after_turn)) { release::claim_close(&mut st, key) } else { None });
+        let ready = st.sessions.get(key).is_some_and(|h| release::deferred_close_ready(h, 0));
+        let close = deferred_close.or_else(|| release::claim_deferred_close(&mut st, key, 0));
         let maybe_dispatch = close.is_none() && ready && st.sessions.get(key).is_some_and(handover::has_idle_work);
         (close, maybe_dispatch)
     };
@@ -1828,8 +1831,7 @@ fn cancel_begin(st: &mut State, key: &str, handing_over: bool) -> Result<(Option
         h.autonomous_busy = false;
         h.set_phase(Phase::Idle);
         (h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.succeeded_switch, h.after_prompt_switch, h.inherited_applying, h.turn_switch_err, h.dispatch_idle, h.since) = (None, None, None, None, (None, None), (None, None), None, false, None, false, at);
-        let should_close = asked.is_none() && h.loading == 0 && h.permissions.is_empty() && std::mem::take(&mut h.close_after_turn);
-        let deferred_close = if should_close { release::claim_close(st, key) } else { None };
+        let deferred_close = if asked.is_none() { release::claim_deferred_close(st, key, 0) } else { None };
         return Ok((asked, queue_changed, Some((cancel_id, TurnMark::Paused(at), stopped_cut.is_some())), deferred_close));
     }
     if !h.running && h.permissions.is_empty() {
@@ -1946,7 +1948,7 @@ pub fn overlay_at(s: &mut Session, seen_at: i64, scan_started: i64) {
                 h.cut_off_shown = Some(shown);
             }
         }
-        let close_pending = became_idle && h.close_after_turn && h.permissions.is_empty() && !h.running;
+        let close_pending = became_idle && h.close_after_turn && release::deferred_close_ready(h, 0);
         became_idle.then_some((account, close_pending))
     };
     if let Some((account, close_pending)) = retire_account {
