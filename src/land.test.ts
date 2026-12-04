@@ -904,7 +904,10 @@ case "$1 $2" in
     echo "$n" >"$f/n"; echo "$n" >"$f/pr"; echo "$6" >"$f/head"
     echo "https://github.com/acme/northwind/pull/$n"
     ;;
-  "pr ready") ;;
+  "pr ready") touch "$f/readied" ;;
+  "pr view")
+    if [ -f "$f/is_draft" ] && [ ! -f "$f/readied" ]; then echo true; else echo false; fi
+    ;;
   "run list") echo "completed success 101 https://github.com/acme/northwind/actions/runs/101" ;;
   "api graphql")
     all="$*"
@@ -955,6 +958,21 @@ if [ "$1" = pr ] && [ "$2" = show ]; then
         echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"sent":"claude:claude:me"}}'
       fi
       ;;
+    pending_note)
+      # Real project::back_note while delivery is pending: must NOT bypass the gate!
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"note":"It goes to the PR'\''s primary session once that runs here and doesn'\''t wait on you."}}'
+      ;;
+    round2_underway)
+      # Round 2 already started on the fix commit: must NOT block a second time!
+      echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":2,"sent":"claude:claude:me"}}'
+      ;;
+    draft_then_changes)
+      if [ ! -f "$f/readied" ] || [ "$n" = 1 ]; then
+        echo '{}'
+      else
+        echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"request-changes","rounds":1,"sent":"claude:claude:me"}}'
+      fi
+      ;;
     approve)
       echo '{"autoReview":{"stage":"kept","head":"'"$head"'","suggests":"approve","rounds":1}}'
       ;;
@@ -969,7 +987,7 @@ step chmod +x "$tmp/bin/codealong"
 export FAKE="$tmp" PATH="$tmp/bin:$PATH" CODEALONG_LAND_POLL=0 CODEALONG_LAND_SEND_WAIT=0
 
 # 1. Code PR with request-changes stops BEFORE queueing (exit 4, 0 enqueues), then a follow-up fix
-#    commit on the same PR queues immediately without blocking a second time.
+#    commit on the same PR queues immediately even when round 2 is already running on the new head.
 step git worktree add -q "$tmp/feat" -b feat origin/main
 step cd "$tmp/feat"
 echo "export const x = 2;" >src/app.ts
@@ -982,13 +1000,52 @@ scripts/land.sh >"$tmp/out" 2>&1
 rc=$?
 echo "request-changes: rc=$rc enqueues=$(cat "$tmp/enqueues" 2>/dev/null || echo 0) msg=$(grep -c 'wasn.t queued yet' "$tmp/out")"
 
-# Commit fix on the same branch: rev_head still points at commit 1 (rounds: 1), so land.sh queues directly.
+# Commit fix on the same branch: even with round 2 already on the new head, land.sh queues directly.
 echo "export const x = 3;" >src/app.ts
 step git add -A
 step git commit -q -m "feat: fix review"
+git rev-parse HEAD >"$tmp/rev_head"
+echo round2_underway >"$tmp/mode"
+echo 0 >"$tmp/show_n"
 scripts/land.sh >"$tmp/out" 2>&1
 rc=$?
 echo "after-fix: rc=$rc enqueues=$(cat "$tmp/enqueues" 2>/dev/null || echo 0) landed=$(grep -c '^Landed:' "$tmp/out")"
+
+# 1b. Pending-delivery back_note ("It goes to the PR's primary session...") must NOT bypass the gate.
+step git worktree add -q "$tmp/pending" -b pending origin/main
+step cd "$tmp/pending"
+echo "export const p = 1;" >src/p.ts
+step git add -A
+step git commit -q -m "pending: one"
+git rev-parse HEAD >"$tmp/rev_head"
+echo pending_note >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+before_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+after_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+echo "pending-note: rc=$rc delta_enqueues=$((after_eq - before_eq)) msg=$(grep -c 'wasn.t queued yet' "$tmp/out")"
+rm -f "$tmp/pr"
+
+# 1c. Existing draft PR is marked ready BEFORE wait_review, then stops on request-changes with 0 enqueues.
+step git worktree add -q "$tmp/draftpr" -b draftpr origin/main
+step cd "$tmp/draftpr"
+echo "export const d = 1;" >src/d.ts
+step git add -A
+step git commit -q -m "draft: one"
+step git push -q origin HEAD:refs/heads/draftpr
+echo 77 >"$tmp/pr"; echo draftpr >"$tmp/head"
+touch "$tmp/is_draft"
+rm -f "$tmp/readied"
+git rev-parse HEAD >"$tmp/rev_head"
+echo draft_then_changes >"$tmp/mode"
+echo 0 >"$tmp/show_n"
+before_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+scripts/land.sh >"$tmp/out" 2>&1
+rc=$?
+after_eq="$(cat "$tmp/enqueues" 2>/dev/null || echo 0)"
+echo "draft-pr: rc=$rc readied=$([ -f "$tmp/readied" ] && echo 1 || echo 0) delta_enqueues=$((after_eq - before_eq))"
+rm -f "$tmp/pr" "$tmp/is_draft" "$tmp/readied"
 
 # 2. Code PR with approve queues and lands in one run.
 step git worktree add -q "$tmp/clean" -b clean origin/main
@@ -1033,6 +1090,8 @@ test('land.sh waits for code PR review before queueing and stops on request-chan
   expect(went.out.trim().split('\n')).toEqual([
     'request-changes: rc=4 enqueues=0 msg=1',
     'after-fix: rc=0 enqueues=1 landed=1',
+    'pending-note: rc=4 delta_enqueues=0 msg=1',
+    'draft-pr: rc=4 readied=1 delta_enqueues=0',
     'approve: rc=0 landed=1',
     'capped: rc=0 landed=1 noted=1',
     'reviewed-by: rc=0 landed=1 shows=0',

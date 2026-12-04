@@ -363,29 +363,35 @@ pub(super) fn in_draft(body: &str, pr_key_: &str, head: &str, round: i64, by_han
     }
 }
 
-/// Stable SHA-256 fingerprint of a PR's actual patch content, ignoring rebase-volatile metadata
-/// (`index` blob hashes, `@@` hunk line numbers, and unchanged context lines). Used to skip
-/// redundant re-reviews when a branch is only rebased onto a newer base commit.
-pub fn diff_fingerprint(diff: &str) -> String {
+/// Stable SHA-256 fingerprint of a complete text PR diff, ignoring only rebase-volatile metadata
+/// (`index` blob hashes and the numeric line ranges inside `@@ ... @@` hunk headers) while
+/// keeping hunk function context, surrounding context lines, and all added/removed lines.
+/// Returns `None` when the diff is empty or contains binary changes so callers never skip a
+/// review on an ambiguous or partial diff.
+pub fn diff_fingerprint(diff: &str) -> Option<String> {
     use sha2::{Digest, Sha256};
+    if diff.trim().is_empty() {
+        return None;
+    }
     let mut hasher = Sha256::new();
     for line in diff.lines() {
-        let keep = line.starts_with("diff --git ")
-            || line.starts_with("--- ")
-            || line.starts_with("+++ ")
-            || line.starts_with("rename from ")
-            || line.starts_with("rename to ")
-            || line.starts_with("new file mode ")
-            || line.starts_with("deleted file mode ")
-            || line.starts_with("Binary files ")
-            || line.starts_with('+')
-            || line.starts_with('-');
-        if keep {
-            hasher.update(line.as_bytes());
-            hasher.update(b"\n");
+        if line.starts_with("Binary files ") || line == "GIT binary patch" {
+            return None;
         }
+        if line.starts_with("index ") {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("@@") {
+            let ctx = rest.split_once("@@").map_or("", |(_, tail)| tail);
+            hasher.update(b"@@");
+            hasher.update(ctx.as_bytes());
+            hasher.update(b"\n");
+            continue;
+        }
+        hasher.update(line.as_bytes());
+        hasher.update(b"\n");
     }
-    hasher.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()
+    Some(hasher.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(test)]
@@ -398,7 +404,7 @@ mod tests {
 diff --git a/src/foo.rs b/src/foo.rs
 index 1111111..2222222 100644
 --- a/src/foo.rs
-+++ b/src/foo.rs
++++ a/src/foo.rs
 @@ -10,4 +10,5 @@ fn work() {
      let a = 1;
 +    let b = 2;
@@ -409,26 +415,45 @@ index 1111111..2222222 100644
 diff --git a/src/foo.rs b/src/foo.rs
 index 3333333..4444444 100644
 --- a/src/foo.rs
-+++ b/src/foo.rs
++++ a/src/foo.rs
 @@ -42,4 +42,5 @@ fn work() {
-     let a = 100;
+     let a = 1;
 +    let b = 2;
-     let c = 300;
+     let c = 3;
  }
 ";
         let edited = "\
 diff --git a/src/foo.rs b/src/foo.rs
 index 3333333..5555555 100644
 --- a/src/foo.rs
-+++ b/src/foo.rs
++++ a/src/foo.rs
 @@ -42,4 +42,5 @@ fn work() {
-     let a = 100;
+     let a = 1;
 +    let b = 3;
-     let c = 300;
+     let c = 3;
  }
 ";
-        assert_eq!(diff_fingerprint(before), diff_fingerprint(rebased), "pure rebase must match");
+        let relocated = "\
+diff --git a/src/foo.rs b/src/foo.rs
+index 3333333..6666666 100644
+--- a/src/foo.rs
++++ a/src/foo.rs
+@@ -80,4 +80,5 @@ fn other_work() {
+     let a = 1;
++    let b = 2;
+     let c = 3;
+ }
+";
+        let binary = "\
+diff --git a/img.png b/img.png
+index 1111111..2222222 100644
+Binary files a/img.png and b/img.png differ
+";
+        assert_eq!(diff_fingerprint(before), diff_fingerprint(rebased), "pure rebase line shift must match");
+        assert!(diff_fingerprint(before).is_some());
         assert_ne!(diff_fingerprint(before), diff_fingerprint(edited), "real line change must differ");
+        assert_ne!(diff_fingerprint(before), diff_fingerprint(relocated), "relocated edit into another function must differ");
+        assert_eq!(diff_fingerprint(binary), None, "binary diffs must not be fingerprinted");
+        assert_eq!(diff_fingerprint("   \n"), None, "empty diffs must not be fingerprinted");
     }
 }
-

@@ -119,14 +119,9 @@ pub(super) fn note_origin(store: &mut Store, key: &str, lanes: &[Lane], pr: &PrI
     true
 }
 
-/// Whether `session` has reached `max_rounds` consecutive automatic review handbacks across PRs
-/// of `repo_slug` within `CHAIN_WINDOW_MS` (0 = unlimited). Any newer clean/approved automatic
-/// round on a PR whose `Tracked::origin` is `session` resets the streak, so reusing a session for
-/// unrelated PRs stays unaffected while multi-PR `fix-review` chains stop mechanically.
-pub(super) fn session_send_capped(store: &Store, repo_slug: &str, session: &str, max_rounds: u32, now: i64) -> bool {
-    if max_rounds == 0 {
-        return false;
-    }
+/// How many consecutive automatic review handbacks `session` has received across PRs of
+/// `repo_slug` within `CHAIN_WINDOW_MS` since its latest clean/approved automatic round.
+pub(super) fn session_send_streak(store: &Store, repo_slug: &str, session: &str, now: i64) -> usize {
     let prefix = format!("{}#", repo_slug.to_ascii_lowercase());
     let mut events: Vec<(i64, bool)> = Vec::new();
     for (k, t) in &store.prs {
@@ -152,20 +147,48 @@ pub(super) fn session_send_capped(store: &Store, repo_slug: &str, session: &str,
     }
     // Newest first; a Clean event breaks ties before a Send at the exact same timestamp.
     events.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let streak = events.iter().take_while(|(_, is_send)| *is_send).count();
-    streak >= max_rounds as usize
+    events.iter().take_while(|(_, is_send)| *is_send).count()
 }
 
-/// Suppresses `Job::Send` when `session_send_capped` holds, annotating the round so it stays kept
-/// in the Reviews tab for manual Send without waking the session again.
-pub(super) fn cap_send_if_needed(store: &mut Store, pr: &PrItem, head: &str, session: &str, max_rounds: u32, now: i64) -> bool {
-    if !session_send_capped(store, &pr.repo_slug, session, max_rounds, now) {
-        return false;
+/// Whether `session` has reached `max_rounds` consecutive automatic review handbacks across PRs
+/// of `repo_slug` within `CHAIN_WINDOW_MS` (0 = unlimited).
+#[cfg(test)]
+pub(super) fn session_send_capped(store: &Store, repo_slug: &str, session: &str, max_rounds: u32, now: i64) -> bool {
+    max_rounds > 0 && session_send_streak(store, repo_slug, session, now) >= max_rounds as usize
+}
+
+/// Outcome of checking the per-session handback cap before emitting `Job::Send`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SendGate {
+    /// Under the cap: proceed with `Job::Send` and count it as in-flight for this scheduler pass.
+    Allow,
+    /// Already reached `max_rounds` completed sends: suppress and annotate the round.
+    Capped,
+    /// Completed sends + sends already queued in this tick would exceed `max_rounds`: defer until
+    /// the in-flight send settles without prematurely annotating the round.
+    Defer,
+}
+
+/// Enforces `max_rounds` across PRs of the same repo and session, including sends already queued
+/// earlier in the same `due_with` pass (`pending_sends`).
+pub(super) fn check_send_cap(store: &mut Store, pr: &PrItem, head: &str, session: &str, max_rounds: u32, now: i64, pending_sends: &mut HashMap<(String, String), usize>) -> SendGate {
+    if max_rounds == 0 {
+        return SendGate::Allow;
     }
-    if let Some(r) = store.prs.get_mut(&pr_key(&pr.key)).and_then(|t| t.rounds.iter_mut().rev().find(|r| r.head == head)) {
-        r.note = Some(session_cap_note(max_rounds));
+    let streak = session_send_streak(store, &pr.repo_slug, session, now);
+    if streak >= max_rounds as usize {
+        if let Some(r) = store.prs.get_mut(&pr_key(&pr.key)).and_then(|t| t.rounds.iter_mut().rev().find(|r| r.head == head)) {
+            r.note = Some(session_cap_note(max_rounds));
+        }
+        return SendGate::Capped;
     }
-    true
+    let key = (pr.repo_slug.to_ascii_lowercase(), session.to_string());
+    let in_flight = pending_sends.get(&key).copied().unwrap_or(0);
+    if streak + in_flight >= max_rounds as usize {
+        return SendGate::Defer;
+    }
+    *pending_sends.entry(key).or_default() += 1;
+    SendGate::Allow
 }
 
 /// The note kept on an own-PR round when its review isn't handed back automatically.
@@ -257,13 +280,18 @@ pub(super) fn recover_merged(cfg: &ReviewsCfg, lanes: &[Lane], machines: &Machin
 }
 
 /// Whether automatic own-PR review rounds for a PR have hit `max_rounds` (0 = unlimited).
-/// Counts completed automatic rounds (`!by_hand`); manual `Review with…` rounds always bypass
-/// this cap and don't count against it.
+/// Counts completed automatic rounds (`!by_hand`), excluding skipped pure-rebase rounds so a
+/// rebase never consumes a real review slot. Manual `Review with…` rounds always bypass this cap.
 pub(super) fn round_capped(t: Option<&Tracked>, max_rounds: u32) -> bool {
     if max_rounds == 0 {
         return false;
     }
-    let done = t.map_or(0, |t| t.rounds.iter().filter(|r| !r.by_hand && claim_state(r.stage, false) == ClaimState::Done).count());
+    let done = t.map_or(0, |t| {
+        t.rounds
+            .iter()
+            .filter(|r| !r.by_hand && claim_state(r.stage, false) == ClaimState::Done && !(r.stage == ReviewStage::Skipped && r.note.as_deref() == Some(super::UNCHANGED_DIFF)))
+            .count()
+    });
     done >= max_rounds as usize
 }
 

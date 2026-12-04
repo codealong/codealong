@@ -408,20 +408,40 @@ link_pull_request() {
   codealong pr link "$1" --session me >/dev/null 2>&1 || true
 }
 
+# Whether a kept own-PR review's `note` (with empty `sent`) means automatic handback is
+# permanently paused or off, as opposed to `project::back_note`'s pending-delivery message
+# ("It goes to the PR's primary session once that runs here…").
+handback_paused() {
+  [ -z "$1" ] && [ -n "$2" ] || return 1
+  case "$2" in
+    "It goes to "* | "It goes back to "*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
 # Waits for Codealong's automatic own-PR review of `$head` before entering main's merge queue, so
 # blocking findings are fixed on the same PR before burning a CI run or spawning a follow-up PR.
 # Skipped for non-code changes, when --reviewed-by / --no-review / --no-wait is passed, when
 # CODEALONG_LAND_NO_REVIEW=1, when `codealong` isn't running or doesn't auto-review this PR, or
-# when the PR already completed a review round on an earlier commit (at most one pre-queue gate
-# per PR). Fails open on timeout so a stuck reviewer never blocks landing.
+# when this PR already completed its first review gate (at most one pre-queue gate per PR).
+# Fails open on timeout so a stuck reviewer never blocks landing.
 wait_review() {
-  local number="$1" plan_words
+  local number="$1" plan_words prev_num prev_head
   [ -z "$reviewed" ] && [ -z "$unreviewed" ] && [ "$no_wait" = 0 ] && [ "${CODEALONG_LAND_NO_REVIEW:-0}" = 0 ] || return 0
   command -v codealong >/dev/null 2>&1 || return 0
   command -v python3 >/dev/null 2>&1 || return 0
   changed "$head" "$main_at" || return 0
   plan_words="$(plan_of <"$list")" || return 0
   case " $plan_words " in *" code "*) ;; *) return 0 ;; esac
+
+  # Already stopped on request-changes for an earlier commit on this same PR: the author pushed a
+  # fix commit, so queue directly without blocking a second time even if round 2 is already running.
+  if [ -f "$reviewed_note" ]; then
+    read -r prev_num prev_head <"$reviewed_note"
+    if [ "$prev_num" = "$number" ] && [ -n "$prev_head" ] && [ "$prev_head" != "$head" ]; then
+      return 0
+    fi
+  fi
 
   local began=$SECONDS start_wait="${CODEALONG_LAND_REVIEW_START:-90}" max_wait="${CODEALONG_LAND_REVIEW_WAIT:-900}"
   local said=0 out status parsed kind stage rhead suggests rounds sent_to note send_wait
@@ -466,11 +486,22 @@ print(sep.join([
     IFS=$'\x1f' read -r kind stage rhead suggests rounds sent_to note <<EOF
 $parsed
 EOF
-    # PR is listed on the board without autoReview: own-PR automatic review is off for it.
-    [ "$kind" = ok ] || return 0
-    # Already completed at least one review round on an earlier commit (author addressed round 1
-    # and pushed a follow-up commit): queue immediately rather than blocking a second time.
-    if [ "$rhead" != "$head" ] && [ "${rounds:-0}" -ge 1 ] && [ "$stage" != queued ] && [ "$stage" != reviewing ]; then
+    # PR is listed on the board without autoReview: wait briefly if we just marked a draft ready
+    # and Codealong hasn't observed the transition yet; otherwise own-PR review is off.
+    if [ "$kind" != ok ]; then
+      if [ "${was_draft:-0}" = 1 ] && [ $((SECONDS - began)) -lt "$start_wait" ]; then
+        if [ "$said" = 0 ]; then
+          echo "Pull request #$number ($pr_url): waiting for agent review before queueing…"
+          said=1
+        fi
+        pause
+        continue
+      fi
+      return 0
+    fi
+    # Already past the first review round (round 2+ underway/done on the fix commit, or round 1
+    # finished on an earlier commit): queue immediately rather than blocking a second time.
+    if [ "${rounds:-0}" -ge 2 ] || { [ "$rhead" != "$head" ] && [ "${rounds:-0}" -ge 1 ] && [ "$stage" != queued ] && [ "$stage" != reviewing ]; }; then
       return 0
     fi
     if [ "$rhead" != "$head" ] || [ "$stage" = queued ] || [ "$stage" = reviewing ]; then
@@ -486,8 +517,8 @@ EOF
       continue
     fi
     if [ "$stage" = kept ] && [ "$suggests" = request-changes ]; then
-      # If Codealong paused automatic handback (e.g. session cap hit), don't block landing.
-      if [ -z "$sent_to" ] && [ -n "$note" ]; then
+      # If Codealong permanently paused or disabled automatic handback, don't block landing.
+      if handback_paused "$sent_to" "$note"; then
         echo "Pull request #$number: $note Proceeding to queue."
         return 0
       fi
@@ -511,13 +542,14 @@ except Exception:
           IFS=$'\x1f' read -r sent_to note <<EOF
 $parsed
 EOF
-          [ -z "$sent_to" ] && [ -z "$note" ] || break
+          [ -n "$sent_to" ] || handback_paused "$sent_to" "$note" && break
         done
-        if [ -z "$sent_to" ] && [ -n "$note" ]; then
+        if handback_paused "$sent_to" "$note"; then
           echo "Pull request #$number: $note Proceeding to queue."
           return 0
         fi
       fi
+      echo "$number $head" >"$reviewed_note" 2>/dev/null || true
       echo "Agent review requested changes on pull request #$number ($pr_url) at $(short "$head"), so it wasn't queued yet." >&2
       echo "Fix what holds up on this branch, commit, and run scripts/land.sh again (or pass --reviewed-by \"<agent>\" if nothing holds up)." >&2
       exit 4
@@ -970,7 +1002,7 @@ see_through() {
   fi
   where="$(caught_up "$head" "$main_at")" || at_main=0
   # Landed, and seen to be: the note of it has done its work.
-  rm -f "$sent"
+  rm -f "$sent" "$reviewed_note"
   echo "Landed: $(short "$landed") is in origin/main. $where"
   echo "Checked on GitHub: $pr_url."
   if [ -n "$reviewed" ]; then
@@ -1079,6 +1111,7 @@ main() {
   name="$(printf %s "$branch" | git hash-object --stdin)" || die "Couldn't name this branch's notes."
   turn="$notes/$name.turn"
   sent="$notes/$name.sent"
+  reviewed_note="$notes/$name.reviewed"
   # Started by the land.sh from before 2026-11-20, as main's own copy after its rebase: that
   # one's turn was the whole repository's, kept for as long as this process lives, which is now
   # the queue's wait. Let go, or every landing still made with that script waits behind this.
@@ -1168,10 +1201,17 @@ main() {
   queue="$(gh api graphql -F owner="${repo%%/*}" -F name="${repo#*/}" -f query='query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { mergeQueue(branch: "main") { id } } }' --jq '.data.repository.mergeQueue.id // empty' 2>"$log")" || { cat "$log" >&2; die "Couldn't ask GitHub for main's merge queue."; }
   [ -n "$queue" ] || die "main has no merge queue on $repo, so nothing would check this before it merged: docs/development.md, *Keeping main working*, says how it's set up."
 
+  local was_draft=0
   number="$(pull_request)" || exit 1
   if [ -n "$number" ]; then
     pr_url="https://github.com/$repo/pull/$number"
     may_take "$number"
+    # Mark an existing draft ready BEFORE wait_review so Codealong's own-PR review (which skips
+    # drafts by default) observes it ready before we evaluate the gate.
+    if [ "$(gh pr view "$number" --json isDraft --jq '.isDraft // false' 2>/dev/null)" = true ]; then
+      gh pr ready "$number" >/dev/null 2>&1 || true
+      was_draft=1
+    fi
   fi
   still_here "$head" || die "This checkout moved or changed before the branch was pushed: look at what's here now, and run scripts/land.sh again."
   push_branch

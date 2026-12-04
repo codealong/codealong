@@ -1814,7 +1814,7 @@ and "didn't finish" when one did, why on hover, and isn't tried again for that c
 review the agent wrote when only posting failed, takes the review from a session that went on
 after its round gave up on it, and otherwise reviews the PR again as Review with… does on the
 reviewer Settings names, in its session for the PR while that can go on (after an error, in a new
-one, on another account where one can). Two run at once at most;
+one, on another account where one can). Four run at once at most;
 a session waiting on you holds no place, nor does one that has written nothing for twenty minutes,
 which goes on all the same (a reviewer at a prompt Codealong can't read, say, or at a long
 command). A reviewer waiting on you to allow a web search is allowed by Codealong itself, since a
@@ -1897,7 +1897,10 @@ round's is. With Triage updates with a helper first on (see *Nudging a PR's prim
 read-only side conversation of the session first checks the review's findings against the branch
 and what the session already decided, and the session gets only what holds up, or nothing. A PR of
 yours is reviewed by itself two rounds at most (`[reviews.own] max_rounds`, `0` for no limit, in
-config.toml only); Review with… still reviews it, and isn't counted. The Reviews
+config.toml only), and the same limit caps consecutive automatic handbacks across pull requests in
+one session for a repo until a clean approval resets the streak — paused reviews stay kept in the
+Reviews tab for you to send by hand. Pure rebases whose diff didn't change skip re-review without
+consuming a round; Review with… still reviews it, and isn't counted. The Reviews
 tab says where each review went or why it hasn't, and Send hands the latest to the session by hand
 while it runs here, whatever `send` says. While `send` is on, the reviewer's own
 messages to that session (an answer to what it asked about the review, say) aren't held for you to
