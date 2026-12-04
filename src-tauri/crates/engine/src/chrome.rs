@@ -116,6 +116,15 @@ pub fn profiles_of(browser: Browser) -> Vec<Profile> {
     std::fs::read_to_string(browser.data_dir().join("Local State")).map(|t| parse_for(&t, browser)).unwrap_or_default()
 }
 
+/// Profile folders Chrome currently records as active (`profile.last_active_profiles` in
+/// `Local State`), or `None` when `Local State` isn't present or has no list.
+pub fn active_profiles_in(root: &std::path::Path) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(root.join("Local State")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let arr = v.pointer("/profile/last_active_profiles")?.as_array()?;
+    Some(arr.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+}
+
 /// Chrome's profiles in its picker's order; none when Chrome isn't set up here.
 pub fn profiles() -> Vec<Profile> {
     profiles_of(Browser::Chrome)
@@ -248,6 +257,18 @@ pub fn open(url: &str, profile: &Profile) -> Result<()> {
     opened.map_err(|e| anyhow!("Couldn't open {url} in {}'s {} profile: {e}", profile.browser.word(), profile.name))
 }
 
+/// Opens a browser window for `profile` without navigating to a URL, keeping it in the background
+/// on macOS (`open -g -n`) so an automated wake-up doesn't steal focus from the user.
+pub fn open_profile_background(profile: &Profile) -> Result<()> {
+    let dir = format!("--profile-directory={}", profile.dir);
+    let opened = match os::current() {
+        Os::MacOs => os::open::launch_background(App::Id(profile.browser.bundle_id()), true, &[&dir], Duration::from_secs(10)),
+        Os::Linux => linux_command(profile.browser).and_then(|cmd| os::open::start_detached(cmd, &[&dir], Duration::from_secs(10))),
+        Os::Windows => os::open::start_detached(&windows_command(profile.browser), &[&dir], Duration::from_secs(10)),
+    };
+    opened.map_err(|e| anyhow!("Couldn't open {}'s {} profile: {e}", profile.browser.word(), profile.name))
+}
+
 /// Opens a web page in `browser`, in whichever profile it opens pages in.
 pub fn open_page_in(url: &str, browser: Browser) -> Result<()> {
     let opened = match os::current() {
@@ -376,5 +397,24 @@ mod tests {
         assert!(played.log.is_empty(), "must not spawn `aside` CLI on Linux: {:?}", played.log);
         assert!(played.got.0.contains("Couldn't open https://example.com in Aside"));
         assert!(played.got.1.contains("Couldn't open https://example.com in Aside's Work profile"));
+    }
+
+    #[test]
+    fn reads_active_profiles_and_opens_profile_in_background() {
+        let root = crate::fixtures::scratch("chrome-active-profiles");
+        std::fs::write(
+            root.join("Local State"),
+            r#"{"profile":{"last_active_profiles":["Profile 12","Profile 14"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(active_profiles_in(&root), Some(vec!["Profile 12".into(), "Profile 14".into()]));
+
+        let work = Profile { id: "Work".into(), name: "Work".into(), dir: "Profile 12".into(), email: None, browser: Browser::Chrome };
+        let played = crate::launch::stage::play(Default::default(), |_| Ok(String::new()), || {
+            os::as_if(Os::MacOs, || open_profile_background(&work))
+        });
+        played.got.unwrap();
+        assert_eq!(played.log.len(), 1);
+        assert!(played.log[0].contains("-g") && played.log[0].contains("-n") && played.log[0].contains("--profile-directory=Profile 12"), "{:?}", played.log);
     }
 }

@@ -64,9 +64,24 @@ pub fn in_app(app: App, target: Option<&str>, timeout: Duration) -> Result<()> {
 /// An app started with `args`, as a copy of its own when `new_copy` (a running app only takes
 /// arguments as a new copy starts: Chrome's hands them to the one running, and quits).
 pub fn launch(app: App, new_copy: bool, args: &[&str], timeout: Duration) -> Result<()> {
+    launch_opts(app, new_copy, false, args, timeout)
+}
+
+/// Like [`launch`], but without bringing the app to the foreground (`open -g` on macOS).
+pub fn launch_background(app: App, new_copy: bool, args: &[&str], timeout: Duration) -> Result<()> {
+    launch_opts(app, new_copy, true, args, timeout)
+}
+
+fn launch_opts(app: App, new_copy: bool, background: bool, args: &[&str], timeout: Duration) -> Result<()> {
     match super::current() {
         Os::MacOs => {
-            let mut all: Vec<&str> = if new_copy { vec!["-n"] } else { Vec::new() };
+            let mut all: Vec<&str> = Vec::new();
+            if background {
+                all.push("-g");
+            }
+            if new_copy {
+                all.push("-n");
+            }
             all.extend(app.args());
             all.push("--args");
             all.extend_from_slice(args);
@@ -143,6 +158,7 @@ mod tests {
             in_app(App::Named("Cursor"), Some("/r"), t).unwrap();
             in_app(App::Id("com.google.Chrome"), None, t).unwrap();
             launch(App::Id("com.google.Chrome"), true, &["--profile-directory=Default", "https://a.test"], t).unwrap();
+            launch_background(App::Id("com.google.Chrome"), true, &["--profile-directory=Profile 12"], t).unwrap();
             launch(App::Named("Ghostty.app"), true, &["--x"], t).unwrap();
         });
         let linux = as_if(Os::Linux, || {
@@ -168,6 +184,7 @@ mod tests {
                 r#"/usr/bin/open ["-a", "Cursor", "/r"] 10s"#,
                 r#"/usr/bin/open ["-b", "com.google.Chrome"] 10s"#,
                 r#"/usr/bin/open ["-n", "-b", "com.google.Chrome", "--args", "--profile-directory=Default", "https://a.test"] 10s"#,
+                r#"/usr/bin/open ["-g", "-n", "-b", "com.google.Chrome", "--args", "--profile-directory=Profile 12"] 10s"#,
                 r#"/usr/bin/open ["-n", "-a", "Ghostty.app", "--args", "--x"] 10s"#,
                 r#"xdg-open ["https://a.test"] 10s"#,
                 r#"xdg-open ["/r"] 10s"#,

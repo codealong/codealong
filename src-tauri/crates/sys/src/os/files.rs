@@ -223,3 +223,50 @@ pub fn write_fifo(path: &Path, data: &[u8]) -> std::io::Result<()> {
         Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "named pipes aren't used for terminal runners on Windows"))
     }
 }
+
+/// Read-only probe for whether another process currently holds a POSIX write lock (or Windows
+/// exclusive handle, as Chromium's LevelDB `LOCK` files take) on `path`. Returns `None` when
+/// `path` doesn't exist or cannot be probed; never acquires or modifies any lock.
+pub fn write_locked(path: &Path) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        let f = OpenOptions::new().read(true).open(path).ok()?;
+        // SAFETY: `flock` is a plain C struct passed to `fcntl(F_GETLK)`, which only inspects
+        // kernel lock state on `f`'s file descriptor without acquiring or modifying any lock.
+        let mut fl: libc::flock = unsafe { std::mem::zeroed() };
+        fl.l_type = libc::F_WRLCK as _;
+        fl.l_whence = libc::SEEK_SET as _;
+        fl.l_start = 0;
+        fl.l_len = 0;
+        let rc = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_GETLK, &mut fl) };
+        (rc == 0).then_some(i64::from(fl.l_type) != i64::from(libc::F_UNLCK))
+    }
+    #[cfg(windows)]
+    {
+        match OpenOptions::new().read(true).open(path) {
+            Ok(_) => Some(false),
+            Err(e) if e.raw_os_error() == Some(32) => Some(true), // ERROR_SHARING_VIOLATION
+            Err(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_locked_distinguishes_missing_and_unlocked_files() {
+        let dir = std::env::temp_dir().join(format!("codealong-os-files-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let missing = dir.join("missing.lock");
+        let _ = std::fs::remove_file(&missing);
+        assert_eq!(write_locked(&missing), None);
+
+        let unlocked = dir.join("unlocked.lock");
+        std::fs::write(&unlocked, b"").unwrap();
+        assert_eq!(write_locked(&unlocked), Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
