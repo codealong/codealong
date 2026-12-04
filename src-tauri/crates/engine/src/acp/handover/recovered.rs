@@ -190,45 +190,51 @@ fn run_after_cold_idle_dequeue_hook(key: &str) {
     }
 }
 
-/// Accounts whose unreattached adapter cleanup in `take_over` did not verify termination (`ok == false`),
-/// so separately carried idle queues do not spawn a replacement adapter while the old worker may
-/// still be alive.
-static CLEANUP_BLOCKED_ACCOUNTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-
-fn cleanup_blocked_accounts() -> &'static Mutex<HashSet<String>> {
-    CLEANUP_BLOCKED_ACCOUNTS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-pub(super) fn set_cleanup_blocked(account: &str, ok: bool) {
-    let mut set = cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner());
-    if ok {
-        set.remove(account);
-    } else {
-        set.insert(account.to_string());
-    }
-}
-
 pub(super) fn is_cleanup_blocked(account: &str) -> bool {
-    crate::procs::has_pending_orphan_for(account) || cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner()).contains(account)
+    crate::procs::is_cleanup_blocked(account)
 }
 
-pub(super) fn has_any_cleanup_blocked() -> bool {
-    !cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+/// Resumes any idle sessions on `account` whose queued prompts or model/effort switches were held
+/// back with `dispatch_idle == true` while a verifiable `ChildTree` cleanup was pending in the
+/// background orphan reaper, once that cleanup finishes verified and no other obligation remains.
+pub(super) fn resume_unblocked_idle_dispatches(account: &str) {
+    resume_unblocked_idle_dispatches_with(account, crate::acp::NOTIFY.get().is_some());
 }
 
-pub(super) fn take_cleanup_blocked(pick: &impl Fn(&str) -> bool) -> Vec<String> {
-    let mut set = cleanup_blocked_accounts().lock().unwrap_or_else(|e| e.into_inner());
-    let matched: Vec<String> = set.iter().filter(|a| pick(a)).cloned().collect();
-    for a in &matched {
-        set.remove(a);
+pub(super) fn resume_unblocked_idle_dispatches_with(account: &str, notify_ready: bool) -> usize {
+    if is_cleanup_blocked(account) || super::is_handing_over_account(account) {
+        return 0;
     }
-    matched
+    let already_active: HashSet<String> = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+    let ready: Vec<(String, u64, u64)> = {
+        let st = state();
+        st.sessions
+            .iter()
+            .filter(|(k, h)| {
+                h.account == account
+                    && !already_active.contains(*k)
+                    && !h.running
+                    && !h.autonomous_busy
+                    && h.dispatch_idle
+                    && h.cut_off.is_none()
+                    && h.unflushed_pause.is_none()
+                    && has_idle_work(h)
+            })
+            .map(|(k, h)| (k.clone(), h.cancel_gen, h.queue_gen))
+            .collect()
+    };
+    let n = ready.len();
+    for (key, cancel_gen, queue_gen) in ready {
+        schedule_idle_dispatch(key, account.to_string(), cancel_gen, queue_gen, notify_ready);
+    }
+    n
 }
 
-/// Captures idle queued work / switches on unwritable skipped accounts BEFORE detaching them so
-/// `let_go` does not discard queued non-user prompts or pending switches prior to handover.
-pub(super) fn snapshot_unwritable_idle(sync: &remember::SyncGuard, unwritable: &HashSet<String>, handed_live: &HashSet<String>) -> Vec<HandedRecoveredQueue> {
-    if unwritable.is_empty() {
+/// Captures idle queued work / switches on every skipped account BEFORE draining unwritable
+/// adapters so `let_go` does not discard queued non-user prompts or pending switches even if a
+/// skipped adapter becomes unwritable after this snapshot.
+pub(super) fn snapshot_skipped_idle(sync: &remember::SyncGuard, skipped_accounts: &HashSet<String>, handed_live: &HashSet<String>) -> Vec<HandedRecoveredQueue> {
+    if skipped_accounts.is_empty() {
         return Vec::new();
     }
     let idle_keys: Vec<String> = {
@@ -236,7 +242,7 @@ pub(super) fn snapshot_unwritable_idle(sync: &remember::SyncGuard, unwritable: &
         st.sessions
             .iter()
             .filter(|(k, h)| {
-                unwritable.contains(&h.account)
+                skipped_accounts.contains(&h.account)
                     && !handed_live.contains(*k)
                     && !h.autonomous_busy
                     && ((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h)) || super::has_uncommitted_pickup(h))
@@ -303,8 +309,11 @@ pub(super) fn collect_final_recovered(
 }
 
 /// Runs any idle priority/follow-up dispatches deferred during `serve::start` until `acp::init`
-/// installed `NOTIFY`, keeping each entry active until its worker claims the prompt.
+/// installed `NOTIFY`, keeping each entry active until its worker claims the prompt. Also
+/// registers the background orphan-reaper settlement hook so pending verifiable cleanups resume
+/// held idle work as soon as they finish verified.
 pub(in crate::acp) fn flush_deferred_idle_dispatches() {
+    crate::procs::set_on_cleanup_settled(super::on_cleanup_settled);
     let ready: Vec<(String, String, u64, u64)> = {
         let mut map = active_idle_dispatches().lock().unwrap_or_else(|e| e.into_inner());
         map.iter_mut()

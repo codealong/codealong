@@ -536,7 +536,12 @@ impl ProcessTree {
         }
         let mut ok = true;
         if self.own_group {
-            if signal_group(self.pid, Signal::Kill).is_err() && group_alive(self.pid) {
+            // macOS returns `EPERM` from `kill(-pgid, SIGKILL)` and `kill(-pgid, 0)` when only a
+            // zombie leader remains in `pgid`; treat that as an error only when the leader is
+            // still alive or another non-zombie group member may remain.
+            if signal_group(self.pid, Signal::Kill).is_err()
+                && ((!is_zombie(self.pid) && group_alive(self.pid)) || other_group_members(self.pid, self.pid) != Some(false))
+            {
                 ok = false;
             }
         }

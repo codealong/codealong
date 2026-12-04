@@ -277,6 +277,8 @@ impl Owner {
 pub struct Handed {
     pub pid: u32,
     pub own_group: bool,
+    pub escaped_procs: Vec<(u32, u64)>,
+    pub verification_incomplete: bool,
     pub stdin_fd: Fd,
     pub stdout_fd: Fd,
     pub next_id: u64,
@@ -993,12 +995,12 @@ impl Client {
         drop(stdin_guard);
         drop(stdout);
         self.ending.store(true, Ordering::SeqCst);
-        let own_group = {
+        let cleanup = {
             let mut owner = lock(&self.child);
+            let cleanup = owner.export_cleanup_state(self.pid, &self.workers_verified);
             self.handed_out.store(true, Ordering::SeqCst);
-            let owned = owner.owns_group(self.pid);
             *owner = Owner::HandedOut;
-            owned
+            cleanup
         };
         {
             let mut slot = lock(&self.hand_over_slot.state);
@@ -1008,7 +1010,37 @@ impl Client {
         let next_id = self.next.load(Ordering::SeqCst);
         let mut pending_ids: Vec<u64> = lock(&self.waiting).as_ref().map(|w| w.keys().copied().collect()).unwrap_or_default();
         pending_ids.sort_unstable();
-        Some(Handed { pid: self.pid, own_group, stdin_fd, stdout_fd, next_id, pending_ids, unread })
+        Some(Handed {
+            pid: cleanup.pid,
+            own_group: cleanup.own_group,
+            escaped_procs: cleanup.escaped_procs,
+            verification_incomplete: cleanup.incomplete,
+            stdin_fd,
+            stdout_fd,
+            next_id,
+            pending_ids,
+            unread,
+        })
+    }
+
+    /// Reclaims process-tree ownership when a caller rejects an already-transferred `Handed`
+    /// (before closing the transferred pipe descriptors), capturing live descendants while the
+    /// pipes are still open and restoring `Owner::Handed` so subsequent abort, disarm, or `Drop`
+    /// still owns and verifies the tree instead of seeing `Owner::HandedOut`.
+    pub fn reclaim_rejected_hand_over(&self, state: procs::CleanupState) {
+        let mut tree = procs::ProcessTree::new(state.pid, state.own_group);
+        tree.seed_escaped(&state.escaped_procs, state.incomplete);
+        if state.pid > 1 {
+            tree.capture_once();
+        } else if !state.escaped_procs.is_empty() || state.incomplete {
+            tree.drop_leader();
+        }
+        if !tree.workers_verified() {
+            self.workers_verified.store(false, Ordering::SeqCst);
+        }
+        let mut owner = lock(&self.child);
+        *owner = Owner::Handed(tree);
+        self.handed_out.store(false, Ordering::SeqCst);
     }
 
     /// Stops this client's stdout reader permanently ahead of `exec` for a skipped adapter that is

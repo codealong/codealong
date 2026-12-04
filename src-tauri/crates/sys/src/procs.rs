@@ -796,8 +796,21 @@ fn drive_raw_with(mut cmd: Command, program: &str, input: Option<&[u8]>, timeout
 
 pub use crate::os::procs::CleanupState;
 
+/// Outcome of retiring or force-terminating one `ChildTree`:
+/// - `Verified`: confirmed exited, reaped, and all group/descendant workers verified gone.
+/// - `Pending`: still terminating/reaping in the background orphan reaper (`CleanupTracker.pending`).
+/// - `Unverifiable`: exited or lost leader ownership without full worker verification, recorded in
+///   `CleanupTracker.unverifiable` so dispatch stays gated without losing which tree caused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CleanupOutcome {
+    Verified,
+    Pending,
+    Unverifiable,
+}
+
 /// Pending background-reaper state exported when a server upgrades (`exec`) while an orphan
-/// `ChildTree` cleanup is still running (`take_pending_orphan_reapers`).
+/// `ChildTree` cleanup is still running or an unverifiable-exit obligation remains
+/// (`take_pending_orphan_reapers`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OrphanCleanup {
     pub label: String,
@@ -877,43 +890,49 @@ impl ChildTree {
     }
 
     /// Polls once during graceful stdin-EOF disposal, refreshing newly spawned live descendants
-    /// while the child is still running. Returns `Some(verified)` once exited and reaped with no
-    /// retained escaped workers remaining, or `None` while still retiring (keeping any tree with
-    /// retained escaped workers alive for forced cleanup or orphan-reaper transfer).
-    pub fn poll_graceful(&mut self) -> Option<bool> {
+    /// while the child is still running. Returns `Some(outcome)` once exited and reaped with no
+    /// retained escaped workers remaining (recording `Unverifiable` in `CleanupTracker` if labeled),
+    /// or `None` while still retiring (keeping any tree with retained escaped workers alive for
+    /// forced cleanup or orphan-reaper transfer).
+    pub fn poll_graceful(&mut self) -> Option<CleanupOutcome> {
         let pid = self.tree.pid();
-        if pid == 0 {
+        let outcome = if pid == 0 {
             self.tree.prune_escaped();
-            return (!self.tree.has_retained_escaped()).then(|| !self.tree.is_incomplete());
-        }
-        if !self.is_child {
+            (!self.tree.has_retained_escaped()).then(|| if self.tree.is_incomplete() { CleanupOutcome::Unverifiable } else { CleanupOutcome::Verified })
+        } else if !self.is_child {
             self.tree.drop_leader();
             self.tree.prune_escaped();
-            return (!self.tree.has_retained_escaped()).then_some(false);
-        }
-        self.tree.capture_refresh();
-        if self.tree.pid() == 0 {
-            self.tree.prune_escaped();
-            return (!self.tree.has_retained_escaped()).then_some(false);
-        }
-        match crate::os::procs::peek_child(pid) {
-            crate::os::procs::ChildState::NotChild => {
-                self.tree.drop_leader();
+            (!self.tree.has_retained_escaped()).then_some(CleanupOutcome::Unverifiable)
+        } else {
+            self.tree.capture_refresh();
+            if self.tree.pid() == 0 {
                 self.tree.prune_escaped();
-                (!self.tree.has_retained_escaped()).then_some(false)
-            }
-            crate::os::procs::ChildState::Running => {
-                self.tree.prune_escaped();
-                None
-            }
-            crate::os::procs::ChildState::Exited => {
-                if self.tree.try_reap_tree(|| crate::os::procs::try_reap(pid)) {
-                    Some(self.tree.workers_verified())
-                } else {
-                    None
+                (!self.tree.has_retained_escaped()).then_some(CleanupOutcome::Unverifiable)
+            } else {
+                match crate::os::procs::peek_child(pid) {
+                    crate::os::procs::ChildState::NotChild => {
+                        self.tree.drop_leader();
+                        self.tree.prune_escaped();
+                        (!self.tree.has_retained_escaped()).then_some(CleanupOutcome::Unverifiable)
+                    }
+                    crate::os::procs::ChildState::Running => {
+                        self.tree.prune_escaped();
+                        None
+                    }
+                    crate::os::procs::ChildState::Exited => {
+                        if self.tree.try_reap_tree(|| crate::os::procs::try_reap(pid)) {
+                            Some(if self.tree.workers_verified() { CleanupOutcome::Verified } else { CleanupOutcome::Unverifiable })
+                        } else {
+                            None
+                        }
+                    }
                 }
             }
+        };
+        if outcome == Some(CleanupOutcome::Unverifiable) && !self.label.is_empty() {
+            record_unverifiable_cleanup(&self.label);
         }
+        outcome
     }
 
     /// Waits up to `grace` after the caller closed stdin so an idle child can run EOF cleanup
@@ -921,8 +940,8 @@ impl ChildTree {
     pub fn retire_gracefully(mut self, grace: Duration) -> bool {
         let until = Instant::now() + grace;
         while Instant::now() < until {
-            if let Some(verified) = self.poll_graceful() {
-                return verified;
+            if let Some(outcome) = self.poll_graceful() {
+                return outcome == CleanupOutcome::Verified;
             }
             std::thread::sleep(Duration::from_millis(15));
         }
@@ -938,44 +957,65 @@ impl ChildTree {
     }
 
     pub fn terminate_within(self, timeout: Duration) -> bool {
-        Self::terminate_all_within(vec![self], timeout)[0]
+        Self::terminate_all_within(vec![self], timeout)[0] == CleanupOutcome::Verified
+    }
+
+    fn finish_unowned(mut self) -> CleanupOutcome {
+        self.tree.drop_leader();
+        let _ = self.tree.kill_escaped();
+        if self.tree.has_retained_escaped() {
+            enqueue_orphan_reaper(self.label, self.tree);
+            CleanupOutcome::Pending
+        } else {
+            record_unverifiable_cleanup(&self.label);
+            CleanupOutcome::Unverifiable
+        }
+    }
+
+    fn finish_pidless(self) -> CleanupOutcome {
+        if self.tree.is_incomplete() {
+            record_unverifiable_cleanup(&self.label);
+            CleanupOutcome::Unverifiable
+        } else {
+            CleanupOutcome::Verified
+        }
+    }
+
+    fn finish_reaped(self, kill_ok: bool) -> CleanupOutcome {
+        if self.tree.workers_verified() && kill_ok {
+            CleanupOutcome::Verified
+        } else {
+            record_unverifiable_cleanup(&self.label);
+            CleanupOutcome::Unverifiable
+        }
     }
 
     /// Force-kills every `ChildTree` in `trees` up front and polls all of them together against
     /// ONE shared `timeout` deadline so multiple stuck survivors never add serial waits. Any trees
     /// still alive at the deadline (or escaped-only cleanups with retained entries) are enqueued
-    /// into the shared orphan reaper with `false` in the returned per-tree verification vector.
-    pub fn terminate_all_within(trees: Vec<Self>, timeout: Duration) -> Vec<bool> {
+    /// into the shared orphan reaper as `CleanupOutcome::Pending`; trees that finish without full
+    /// verification record `CleanupOutcome::Unverifiable` in `CleanupTracker`.
+    pub fn terminate_all_within(trees: Vec<Self>, timeout: Duration) -> Vec<CleanupOutcome> {
         struct Pending {
             idx: usize,
             ct: ChildTree,
             kill_ok: bool,
         }
-        let mut results = vec![false; trees.len()];
+        let mut results = vec![CleanupOutcome::Unverifiable; trees.len()];
         let mut pending: Vec<Pending> = Vec::with_capacity(trees.len());
         for (idx, mut ct) in trees.into_iter().enumerate() {
             let pid = ct.tree.pid();
             if pid == 0 && !ct.tree.has_retained_escaped() {
-                results[idx] = !ct.tree.is_incomplete();
+                results[idx] = ct.finish_pidless();
                 continue;
             }
             if !ct.is_child || pid == 0 {
-                ct.tree.drop_leader();
-                let _ = ct.tree.kill_escaped();
-                if ct.tree.has_retained_escaped() {
-                    enqueue_orphan_reaper(ct.label, ct.tree);
-                }
-                results[idx] = false;
+                results[idx] = ct.finish_unowned();
                 continue;
             }
             ct.tree.capture_refresh();
-            if crate::os::procs::peek_child(pid) == crate::os::procs::ChildState::NotChild {
-                ct.tree.drop_leader();
-                let _ = ct.tree.kill_escaped();
-                if ct.tree.has_retained_escaped() {
-                    enqueue_orphan_reaper(ct.label, ct.tree);
-                }
-                results[idx] = false;
+            if ct.tree.pid() == 0 || crate::os::procs::peek_child(pid) == crate::os::procs::ChildState::NotChild {
+                results[idx] = ct.finish_unowned();
                 continue;
             }
             let kill_ok = ct.tree.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok() || !pid_alive(pid) || crate::os::procs::is_zombie(pid));
@@ -999,18 +1039,13 @@ impl ChildTree {
                 }
                 let pid = pending[i].ct.tree.pid();
                 if crate::os::procs::peek_child(pid) == crate::os::procs::ChildState::NotChild {
-                    let mut p = pending.swap_remove(i);
-                    p.ct.tree.drop_leader();
-                    let _ = p.ct.tree.kill_escaped();
-                    if p.ct.tree.has_retained_escaped() {
-                        enqueue_orphan_reaper(p.ct.label, p.ct.tree);
-                    }
-                    results[p.idx] = false;
+                    let p = pending.swap_remove(i);
+                    results[p.idx] = p.ct.finish_unowned();
                     continue;
                 }
                 if pending[i].ct.tree.try_reap_tree(|| crate::os::procs::try_reap(pid)) {
                     let p = pending.swap_remove(i);
-                    results[p.idx] = p.ct.tree.workers_verified() && p.kill_ok;
+                    results[p.idx] = p.ct.finish_reaped(p.kill_ok);
                     continue;
                 }
                 i += 1;
@@ -1030,89 +1065,165 @@ impl ChildTree {
                 trace.lock().unwrap_or_else(|e| e.into_inner()).push(format!("timeout:{}", p.ct.label));
             }
             enqueue_orphan_reaper(p.ct.label, p.ct.tree);
-            results[p.idx] = false;
+            results[p.idx] = CleanupOutcome::Pending;
         }
         results
     }
 }
 
-fn orphan_reapers() -> &'static std::sync::Mutex<Vec<(String, crate::os::procs::ProcessTree)>> {
-    static QUEUE: std::sync::OnceLock<std::sync::Mutex<Vec<(String, crate::os::procs::ProcessTree)>>> = std::sync::OnceLock::new();
-    QUEUE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+struct CleanupTracker {
+    /// Process trees currently being killed/reaped in the background (`CleanupOutcome::Pending`).
+    pending: Vec<(String, crate::os::procs::ProcessTree)>,
+    /// Labels whose tree exited/relinquished without full worker verification (`CleanupOutcome::Unverifiable`).
+    unverifiable: std::collections::HashSet<String>,
 }
 
-#[cfg(any(test, feature = "in-tests"))]
-static HOLD_ORPHAN_REAPER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn cleanup_tracker() -> &'static std::sync::Mutex<CleanupTracker> {
+    static TRACKER: std::sync::OnceLock<std::sync::Mutex<CleanupTracker>> = std::sync::OnceLock::new();
+    TRACKER.get_or_init(|| std::sync::Mutex::new(CleanupTracker { pending: Vec::new(), unverifiable: std::collections::HashSet::new() }))
+}
+
+static ON_CLEANUP_SETTLED: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>> = std::sync::OnceLock::new();
+
+/// Registers a callback invoked whenever a background orphan reaper confirms a `Pending` tree
+/// exited cleanly (`workers_verified() == true`) and no other cleanup obligation remains for its
+/// label.
+pub fn set_on_cleanup_settled(cb: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = ON_CLEANUP_SETTLED.set(Box::new(cb));
+}
+
+/// Records an unverifiable-exit obligation for `label` (e.g. an ungrouped adapter or dropped
+/// `NotChild` leader whose workers could not be verified gone).
+pub fn record_unverifiable_cleanup(label: &str) {
+    if !label.is_empty() {
+        cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner()).unverifiable.insert(label.to_string());
+    }
+}
 
 #[cfg(any(test, feature = "in-tests"))]
 #[doc(hidden)]
-pub fn set_hold_orphan_reaper(hold: bool) {
-    HOLD_ORPHAN_REAPER.store(hold, std::sync::atomic::Ordering::SeqCst);
+pub fn clear_unverifiable_cleanup_for_test(label: &str) {
+    cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner()).unverifiable.remove(label);
 }
 
-/// Whether any timed-out `ChildTree` cleanup is still queued or actively reaping in the background
-/// (used by server handover so consecutive upgrades do not treat the server as idle and drop
-/// pending worker cleanup).
+#[cfg(any(test, feature = "in-tests"))]
+fn held_orphan_labels() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static HELD: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    HELD.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+#[cfg(any(test, feature = "in-tests"))]
+#[doc(hidden)]
+pub fn set_hold_orphan_reaper_for(label: &str, hold: bool) {
+    let mut set = held_orphan_labels().lock().unwrap_or_else(|e| e.into_inner());
+    if hold {
+        set.insert(label.to_string());
+    } else {
+        set.remove(label);
+    }
+}
+
+/// Whether any timed-out `ChildTree` cleanup is still pending in the background reaper or any
+/// unverifiable-exit obligation remains (used by server handover so consecutive upgrades do not
+/// treat the server as idle and drop cleanup ownership).
 pub fn has_pending_orphan_reapers() -> bool {
-    !orphan_reapers().lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    let t = cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner());
+    !t.pending.is_empty() || !t.unverifiable.is_empty()
 }
 
 /// Whether a timed-out `ChildTree` cleanup for `label` (e.g. an ACP account) is still pending in
 /// the background orphan reaper.
 pub fn has_pending_orphan_for(label: &str) -> bool {
-    orphan_reapers().lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(l, _)| l == label)
+    cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner()).pending.iter().any(|(l, _)| l == label)
 }
 
-/// Drains pending background `ChildTree` cleanups matching `pick(label)` so a server `exec`
-/// handover can carry their PIDs, process groups, and captured escaped descendant identities to
-/// the next server without losing ownership.
+/// Whether automatic idle dispatch for `label` is currently gated by either a pending `ChildTree`
+/// cleanup or an unverifiable-exit obligation for `label`.
+pub fn is_cleanup_blocked(label: &str) -> bool {
+    let t = cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner());
+    t.pending.iter().any(|(l, _)| l == label) || t.unverifiable.contains(label)
+}
+
+/// Drains pending background `ChildTree` cleanups and unverifiable-exit obligations matching
+/// `pick(label)` atomically so a server `exec` handover carries each tree's own PID/group/escaped/
+/// verification state without turning a verifiable timeout into a permanent incomplete marker.
 pub fn take_pending_orphan_reapers(pick: impl Fn(&str) -> bool) -> Vec<OrphanCleanup> {
-    let mut queue = orphan_reapers().lock().unwrap_or_else(|e| e.into_inner());
+    let mut t = cleanup_tracker().lock().unwrap_or_else(|e| e.into_inner());
     let mut taken = Vec::new();
     let mut i = 0;
-    while i < queue.len() {
-        if pick(&queue[i].0) {
-            let (label, tree) = queue.swap_remove(i);
+    while i < t.pending.len() {
+        if pick(&t.pending[i].0) {
+            let (label, tree) = t.pending.swap_remove(i);
             let state = tree.export_state();
             taken.push(OrphanCleanup { label, state });
         } else {
             i += 1;
         }
     }
+    let unverified: Vec<String> = t.unverifiable.iter().filter(|l| pick(l)).cloned().collect();
+    for label in unverified {
+        t.unverifiable.remove(&label);
+        if !taken.iter().any(|o| o.label == label && o.state.incomplete) {
+            taken.push(OrphanCleanup {
+                label,
+                state: CleanupState { pid: 0, own_group: false, escaped_procs: Vec::new(), incomplete: true },
+            });
+        }
+    }
     taken
 }
 
 /// Keeps timed-out `ChildTree`s in a shared retryable reaper queue so spawning at most one thread
-/// covers all lingering children, queued and currently reaping entries stay visible to
-/// `has_pending_orphan_reapers` / `take_pending_orphan_reapers`, and a transient thread-spawn
-/// failure retains ownership for retry.
+/// covers all lingering children, transitions each finished tree atomically into either verified
+/// completion (triggering `ON_CLEANUP_SETTLED`) or `unverifiable`, and retains ownership for retry
+/// on a transient thread-spawn failure.
 fn enqueue_orphan_reaper(label: String, tree: crate::os::procs::ProcessTree) {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let queue = orphan_reapers();
-    queue.lock().unwrap_or_else(|e| e.into_inner()).push((label, tree));
+    let tracker = cleanup_tracker();
+    tracker.lock().unwrap_or_else(|e| e.into_inner()).pending.push((label, tree));
     if RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     if std::thread::Builder::new()
         .name("child-tree-reaper".into())
         .spawn(move || loop {
-            #[cfg(any(test, feature = "in-tests"))]
-            if HOLD_ORPHAN_REAPER.load(std::sync::atomic::Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(15));
-                continue;
-            }
-            let empty = {
-                let mut pending = queue.lock().unwrap_or_else(|e| e.into_inner());
-                pending.retain_mut(|(_, t)| {
-                    let pid = t.pid();
-                    let _ = t.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok());
-                    !t.try_reap_tree(|| crate::os::procs::try_reap(pid))
-                });
-                pending.is_empty()
+            let (empty, settled) = {
+                let mut t = tracker.lock().unwrap_or_else(|e| e.into_inner());
+                let mut settled = Vec::new();
+                let mut i = 0;
+                while i < t.pending.len() {
+                    #[cfg(any(test, feature = "in-tests"))]
+                    if held_orphan_labels().lock().unwrap_or_else(|e| e.into_inner()).contains(&t.pending[i].0) {
+                        i += 1;
+                        continue;
+                    }
+                    let pid = t.pending[i].1.pid();
+                    let _ = t.pending[i].1.kill_tree(|| crate::os::procs::signal(pid, crate::os::procs::Signal::Kill).is_ok());
+                    if t.pending[i].1.try_reap_tree(|| crate::os::procs::try_reap(pid)) {
+                        let (label, tree) = t.pending.swap_remove(i);
+                        if !label.is_empty() {
+                            if tree.workers_verified() {
+                                settled.push(label);
+                            } else {
+                                t.unverifiable.insert(label);
+                            }
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                (t.pending.is_empty(), settled)
             };
+            for label in settled {
+                if !is_cleanup_blocked(&label) {
+                    if let Some(cb) = ON_CLEANUP_SETTLED.get() {
+                        cb(&label);
+                    }
+                }
+            }
             if empty {
                 RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
-                if queue.lock().unwrap_or_else(|e| e.into_inner()).is_empty() || RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                if tracker.lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty() || RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
                     return;
                 }
                 continue;
