@@ -28,7 +28,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 
 use super::remember::{commit_turn_start, lock_turn_sync, note_queue_locked, note_turn_locked, queue_write_for, queue_write_for_opts, queue_write_with_starting, write_queue, QueueWrite, SyncGuard, TurnMark};
-use super::{apply_queued_switch, begin, notify, release, run_turn_as, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
+use super::{notify, release, state, Agent, Change, Claim, Hosted, State, HANDING_OVER};
 use crate::harness::Unqueued;
 use crate::model::{QueuedMessage, Session};
 use crate::util::now_ms;
@@ -279,7 +279,7 @@ fn prepare_enqueue_entry(
     entry: HeldPrompt,
     handing_over: bool,
     omit_steering: bool,
-) -> Result<(i64, u64, QueuedMessage, Vec<HeldPrompt>, Option<String>, Option<QueueWrite>)> {
+) -> Result<(i64, u64, QueuedMessage, bool, Vec<HeldPrompt>, Option<String>, Option<QueueWrite>)> {
     if handing_over {
         bail!("Codealong is updating its server.");
     }
@@ -290,12 +290,21 @@ fn prepare_enqueue_entry(
     if h.adopting {
         bail!("It's still being picked up in Codealong: send again in a moment.");
     }
+    let preserve_priority = omit_steering && h.steering.as_ref().is_some_and(|s| s.msg.id == entry.id && s.priority);
     let supersedes_steering = !omit_steering
         && review_pr_key(&entry).is_some_and(|pr| h.steering.as_ref().is_some_and(|sc| review_pr_key(&sc.msg).as_deref() == Some(pr.as_str())));
-    let mut next_queue = h.queue.clone();
-    let (msg, replaced_id) = enqueue_entry_into(&mut next_queue, entry);
-    let write = queue_write_for_opts(key, h, Some(&next_queue), None, None, omit_steering || supersedes_steering);
-    Ok((h.since, h.queue_gen, msg, next_queue, replaced_id, write))
+    let (msg, replaced_id, next_list, write) = if preserve_priority {
+        let mut next_priority = h.priority_next.clone();
+        let (msg, replaced_id) = enqueue_entry_into(&mut next_priority, entry);
+        let write = queue_write_for_opts(key, h, None, Some(&next_priority), None, true);
+        (msg, replaced_id, next_priority, write)
+    } else {
+        let mut next_queue = h.queue.clone();
+        let (msg, replaced_id) = enqueue_entry_into(&mut next_queue, entry);
+        let write = queue_write_for_opts(key, h, Some(&next_queue), None, None, omit_steering || supersedes_steering);
+        (msg, replaced_id, next_queue, write)
+    };
+    Ok((h.since, h.queue_gen, msg, preserve_priority, next_list, replaced_id, write))
 }
 
 /// Validates and prepares an enqueue against a running session under `st`, refusing while a
@@ -309,15 +318,16 @@ pub(super) fn prepare_enqueue(
     author: Option<QueueAuthor>,
     handing_over: bool,
 ) -> Result<(i64, u64, QueuedMessage, Vec<HeldPrompt>, Option<QueueWrite>)> {
-    let (since, gen, msg, next_queue, _, write) = prepare_enqueue_entry(st, key, make_as(text, author), handing_over, false)?;
+    let (since, gen, msg, _, next_queue, _, write) = prepare_enqueue_entry(st, key, make_as(text, author), handing_over, false)?;
     Ok((since, gen, msg, next_queue, write))
 }
 
 /// Persists `text` (or an already-held `HeldPrompt` being transferred from `h.steering`) to
-/// `hosted.json` under `sync` before committing it to `Hosted::queue`, so the turn loop cannot pop
-/// or send an unpersisted item and a write error leaves live state untouched. When `held` is
-/// `Some`, preserves its original ID and clears `h.steering` atomically in the same checked write
-/// and commit lock so a crash can never leave two runnable copies on disk.
+/// `hosted.json` under `sync` before committing it to `Hosted::queue` (or `Hosted::priority_next`
+/// when `held` came from a priority idle dispatch), so the turn loop cannot pop or send an
+/// unpersisted item and a write error leaves live state untouched. When `held` is `Some`,
+/// preserves its original ID and clears `h.steering` atomically in the same checked write and
+/// commit lock so a crash can never leave two runnable copies on disk.
 /// Verifies `queue_gen` and `turn_id` on commit so a concurrent Stop/exit drain can never be
 /// overwritten with stale queued items. Returns `Ok(None)` if the session is no longer running
 /// or its queue changed underneath the write (caller retries against live state).
@@ -325,7 +335,7 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
     let entry = held.cloned().unwrap_or_else(|| make_as(text, author));
     let new_pr_key = review_pr_key(&entry);
     let clear_steering = held.is_some();
-    let (turn_id, expected_gen, msg, next_queue, replaced_id, write) = {
+    let (turn_id, expected_gen, msg, preserve_priority, next_list, replaced_id, write) = {
         let mut st = state();
         let Some(h) = st.sessions.get_mut(key) else {
             bail!("Codealong doesn't run that session.");
@@ -362,7 +372,11 @@ pub(super) fn enqueue_running(sync: &SyncGuard, key: &str, text: String, author:
         }
         if h.running && h.since == turn_id && h.queue_gen == expected_gen && !h.deleting && !h.adopting {
             h.close_after_turn = false;
-            h.queue = next_queue;
+            if preserve_priority {
+                h.priority_next = next_list;
+            } else {
+                h.queue = next_list;
+            }
             h.queue_gen = h.queue_gen.wrapping_add(1);
             if clear_steering {
                 super::steer::flush_steering_returned(h, None);
@@ -673,7 +687,7 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
                             }
                         }
                         let _ = return_on_error(h);
-                        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.since) = (false, None, None, None, None, now_ms());
+                        (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.since) = (false, None, None, None, None, (None, None), (None, None), false, false, None, now_ms());
                         let should_close = std::mem::take(&mut h.close_after_turn);
                         let close = if should_close { release::claim_close(&mut st, key) } else { None };
                         (close, Some(account))
@@ -694,10 +708,29 @@ pub(super) fn mark_starting_in_flight(key: &str, turn: &Claim, began: Option<i64
                 return Err(e);
             }
         } else {
-            super::set(key, |h| h.unflushed_pause = None);
+            super::set(key, |h| {
+                h.unflushed_pause = None;
+                if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+                    h.inherited_switch = (None, None);
+                    h.inherited_applying = false;
+                }
+            });
         }
     } else if let Some(b) = began {
         note_turn_locked(&sync, key, b, TurnMark::Active);
+        super::set(key, |h| {
+            if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+                h.inherited_switch = (None, None);
+                h.inherited_applying = false;
+            }
+        });
+    } else {
+        super::set(key, |h| {
+            if h.turn.as_ref().is_some_and(|t| t.is(turn)) {
+                h.inherited_switch = (None, None);
+                h.inherited_applying = false;
+            }
+        });
     }
     super::handover::clear_active_idle_dispatch_for_turn(key, turn);
     Ok(())
@@ -1161,68 +1194,33 @@ pub fn ack_returned(key: &str, ids: &[String]) -> Result<()> {
 }
 
 /// Flushes queued model/effort switches and prompts for an idle session handed over right as its
-/// previous turn finished (`acp/handover.rs`). Keeps the claimed prompt in `h.starting_prompt`
-/// (and on disk in `hosted.json`) until `run_turn_loop` actually writes `session/prompt`.
+/// previous turn finished (`acp/handover.rs`), claiming the session under the same single-owner
+/// `begin_switch_worker` + `run_switch_worker_loop` contract as unloaded switch-only recovery so
+/// concurrent `send` / `options::switch` calls serialize cleanly behind pending switches.
 pub(super) fn flush_queued(ag: Arc<Agent>, key: String) {
     std::thread::spawn(move || {
-        let pending = {
-            let st = state();
-            st.sessions
-                .get(&key)
-                .filter(|h| !h.running && (h.pending_model.is_some() || h.pending_effort.is_some()))
-                .map(|h| (h.id.clone(), h.pending_model.clone(), h.pending_effort.clone(), h.options.clone()))
-        };
-        let switch_err = pending.and_then(|(id, model, effort, options)| apply_queued_switch(&ag, &key, &id, model, effort, options));
-        let next = {
+        let claimed = {
             let _sync = lock_turn_sync();
-            super::handover::clear_active_idle_dispatch(&key);
             let mut st = state();
-            let Some(h) = st.sessions.get_mut(&key) else { return };
-            if !h.running {
-                if let Some(text) = take_next_for(h, None) {
-                    h.dispatch_idle = false;
-                    let turn = begin(h);
-                    h.turn_switch_err = switch_err;
-                    if let Some(sp) = h.starting_prompt.as_mut() {
-                        sp.claim = Some(turn.clone());
-                    }
-                    Some((text, turn))
-                } else {
-                    if !super::handover::has_idle_work(h) {
-                        h.dispatch_idle = false;
-                    }
-                    if let Some(se) = switch_err {
-                        match h.error.as_mut() {
-                            Some(e) => {
-                                e.push(' ');
-                                e.push_str(&se);
-                            }
-                            None => h.error = Some(se),
-                        }
-                    }
-                    None
-                }
-            } else {
-                if let Some(se) = switch_err {
-                    match h.error.as_mut() {
-                        Some(e) => {
-                            e.push(' ');
-                            e.push_str(&se);
-                        }
-                        None => h.error = Some(se),
-                    }
-                }
-                None
-            }
+            st.sessions
+                .get_mut(&key)
+                .filter(|h| !h.running && !h.deleting && (h.pending_model.is_some() || h.pending_effort.is_some() || !h.priority_next.is_empty() || !h.queue.is_empty()))
+                .map(|h| {
+                    let turn = super::options::begin_switch_worker(h);
+                    (h.id.clone(), turn)
+                })
         };
-        notify(Change::Board);
-        if let Some((text, turn)) = next {
-            run_turn_as(ag, key, text, None, turn);
-        } else {
+        let Some((id, turn)) = claimed else {
+            super::handover::clear_active_idle_dispatch(&key);
             let account = ag.account.clone();
             drop(ag);
             super::retire_if_stale(&account);
-        }
+            return;
+        };
+        super::handover::attach_idle_dispatch_turn(&key, &turn);
+        let lease = ag.lease();
+        drop(ag);
+        super::options::run_switch_worker_loop(lease, &key, &id, turn, None);
     });
 }
 

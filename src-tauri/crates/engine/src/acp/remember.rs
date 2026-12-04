@@ -252,14 +252,23 @@ pub(super) fn pending_turn_mark(key: &str) -> Option<(i64, TurnMark)> {
 }
 
 /// Builds a live `HandedRecoveredQueue` snapshot with `dispatch_idle_priority = true` for `key`
-/// under `TURN_SYNC`, preserving any existing pending `TurnMark` and any queued model/effort
-/// switches (`pending_model` / `pending_effort`).
+/// under `TURN_SYNC`, preserving any existing pending `TurnMark`, separate before-prompt vs
+/// after-prompt model/effort switches, and any attempted switch failure note (`turn_switch_err`).
 pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -> Option<super::handover::HandedRecoveredQueue> {
     let existing_mark = pending_turn_mark(key);
     let st = state();
     st.sessions.get(key).map(|h| {
-        let model = h.pending_model.clone().or_else(|| h.inherited_switch.0.clone());
-        let effort = h.pending_effort.clone().or_else(|| h.inherited_switch.1.clone());
+        let has_pickup_prompt = h.running && !h.switch_worker && h.starting_prompt.as_ref().is_some_and(|s| !s.in_flight);
+        let (model, effort, after_model, after_effort) = if has_pickup_prompt {
+            (h.inherited_switch.0.clone(), h.inherited_switch.1.clone(), h.pending_model.clone(), h.pending_effort.clone())
+        } else {
+            (
+                h.pending_model.clone().or_else(|| h.inherited_switch.0.clone()),
+                h.pending_effort.clone().or_else(|| h.inherited_switch.1.clone()),
+                (!h.running).then(|| h.after_prompt_switch.0.clone()).flatten(),
+                (!h.running).then(|| h.after_prompt_switch.1.clone()).flatten(),
+            )
+        };
         let mut q = match queue_write_for(key, h, None, None) {
             Some(w) => super::handover::HandedRecoveredQueue::from_queue_write(
                 key,
@@ -318,9 +327,15 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     dispatch_idle_priority: true,
                     pending_model: model,
                     pending_effort: effort,
+                    after_prompt_model: None,
+                    after_prompt_effort: None,
+                    turn_switch_err: None,
                 }
             }
         };
+        q.after_prompt_model = after_model;
+        q.after_prompt_effort = after_effort;
+        q.turn_switch_err = h.turn_switch_err.clone();
         q.dispatch_idle_priority = true;
         q
     })

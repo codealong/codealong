@@ -17,7 +17,7 @@ use crate::model::QueuedMessage;
 /// or queue persistence write couldn't flush to `hosted.json` before handover finished. Built from
 /// `queue_write_for` so `starting_prompt`, live `h.steering`, and parked `h.steer_recovery` drafts
 /// are preserved identically to what `hosted.json` would have held.
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct HandedRecoveredQueue {
     pub(in crate::acp) key: String,
     pub(in crate::acp) account: String,
@@ -41,6 +41,12 @@ pub struct HandedRecoveredQueue {
     pub(in crate::acp) pending_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) pending_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::acp) after_prompt_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::acp) after_prompt_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::acp) turn_switch_err: Option<String>,
 }
 
 impl HandedRecoveredQueue {
@@ -73,6 +79,9 @@ impl HandedRecoveredQueue {
             dispatch_idle_priority: false,
             pending_model,
             pending_effort,
+            after_prompt_model: None,
+            after_prompt_effort: None,
+            turn_switch_err: None,
         }
     }
 }
@@ -283,6 +292,15 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                 }
                 if r.pending_effort.is_some() {
                     entry.pending_effort = r.pending_effort.clone();
+                }
+                if r.after_prompt_model.is_some() {
+                    entry.after_prompt_switch.0 = r.after_prompt_model.clone();
+                }
+                if r.after_prompt_effort.is_some() {
+                    entry.after_prompt_switch.1 = r.after_prompt_effort.clone();
+                }
+                if r.turn_switch_err.is_some() {
+                    entry.turn_switch_err = r.turn_switch_err.clone();
                 }
                 let latest = entry.note_seq.max(entry.cut_off.unwrap_or(0));
                 let has_pause = entry.cut_off.is_none() && (entry.not_cut_off.is_some() || entry.unflushed_pause.is_some());
@@ -528,8 +546,7 @@ fn dispatch_recovered_idle_with_lookup(
                                 return None;
                             }
                         }
-                        let turn = crate::acp::begin(h);
-                        h.dispatch_idle = false;
+                        let turn = crate::acp::options::begin_switch_worker(h);
                         if !already_loaded {
                             if !is_alive {
                                 (h.loaded, h.held) = (false, false);
