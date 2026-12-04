@@ -248,8 +248,9 @@ links macOS opens with it) is in `tauri.md`.
 - Not yet checked by hand (2026-11-09): a session popped out of the main window's panel (kept.rs
   `pop_session`) in the real app: where its window opens beside the main window, or over its
   panel's side when there's no room (`beside`, `SESSION_SIZE`), that it takes the keyboard in its
-  box, that Put it back here and its Main window close it, and that the main window's panel
-  follows (`session-windows`). The preview shows the pages and the commands they send
+  box, that the main window's panel stays as-is with its pop-out button active (`session-windows`),
+  that Main window brings the session forward in the main window while leaving the pop-out open,
+  and that × or ⌘W closes it. The preview shows the pages and the commands they send
   (`session-window-check.js`).
 - Not yet checked by hand (2026-10-07): a side conversation popped out (kept.rs `pop_side`) in
   the real app: where its window opens beside the main window, the peek, the notch and the
