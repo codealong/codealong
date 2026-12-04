@@ -474,8 +474,12 @@ export function Peek({ kept = false, side = false }: { kept?: boolean; side?: bo
 
   /** What the peek does for its session's actions (SessionCard.tsx has the rest): whatever takes
    *  the session off the bar puts the peek away. A kept session stays open when Main window brings
-   *  the main window forward on it (close it with × or ⌘W). */
-  const can: WindowCan = { report, open: host.open, reveal: () => host.showSession(lane, session), rename: () => setRenameAsked(session.key), left: away, moving: (copy) => moveFollow.start(session.key, copy) } satisfies CanIn<'peek'>;
+   *  the main window forward on it (close it with × or ⌘W). For a kept, Codealong-hosted session,
+   *  Show in main window is the header's only way to focus the main window, so route it through
+   *  `host.showSession` directly rather than `open_from_bar` (which also marks the turn seen). */
+  const openTarget = (l: Lane, target: string) =>
+    kept && session.hosted && target === session.openTarget ? host.showSession(l, session) : host.open(l, target);
+  const can: WindowCan = { report, open: openTarget, reveal: () => host.showSession(lane, session), rename: () => setRenameAsked(session.key), left: away, moving: (copy) => moveFollow.start(session.key, copy) } satisfies CanIn<'peek'>;
   /** A session it came from, or that came of it, takes the peek's place; from a kept session it
    *  shows in Codealong, and the kept one stays. Its menu is its own. */
   const showKin = (l: Lane, s: Session) => (kept ? host.showSession(l, s) : void peekOpen(s.key, null, engaged).catch((e: unknown) => report.error(errorText(e))));
