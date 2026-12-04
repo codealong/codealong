@@ -1084,6 +1084,13 @@ impl Client {
         self.rejected_hand_over.load(Ordering::SeqCst)
     }
 
+    /// Whether `hand_over()` has already transferred this client's pipe descriptors out to a
+    /// pending `Handed` snapshot (so its closed stdin reflects an active descriptor transfer,
+    /// not a dead adapter).
+    pub fn is_handed_out(&self) -> bool {
+        self.handed_out.load(Ordering::SeqCst)
+    }
+
     /// Stops this client's stdout reader permanently ahead of `exec` for a skipped adapter that is
     /// NOT being handed over, ensuring no new replies can be accepted after this call returns while
     /// preserving any already-dispatched replies for rollback draining. Once armed (`StopRequested`),

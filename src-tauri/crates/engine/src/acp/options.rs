@@ -950,6 +950,7 @@ fn clear_after_prompt_slot(slot: &mut Option<AfterPromptSwitch>, is_model: bool)
 /// prompt's bound slot intact).
 pub(super) fn commit_prompt_started(h: &mut super::Hosted) {
     h.inherited_switch = (None, None);
+    h.succeeded_switch = (None, None);
     h.inherited_applying = false;
     let Some(starting_id) = h.starting_prompt.as_ref().map(|sp| sp.msg.id.clone()) else { return };
     if let Some(after) = h.after_prompt_switch.as_mut() {
@@ -971,11 +972,10 @@ pub(super) fn commit_prompt_started(h: &mut super::Hosted) {
 /// calls `begin(h)`).
 pub(super) fn begin_switch_worker(h: &mut super::Hosted) -> super::Claim {
     let turn = super::Claim::default();
-    h.running = true;
+    h.set_phase(super::Phase::SwitchWorker);
     h.turn = Some(turn.clone());
     h.prompt_id = None;
     h.dispatch_idle = false;
-    h.switch_worker = true;
     turn
 }
 
@@ -1004,6 +1004,44 @@ pub(super) fn take_pending_switch(
     Some((model, effort, prev_inherited, h.options.clone()))
 }
 
+fn apply_fallback_slots(
+    ag: &Agent,
+    key: &str,
+    id: &str,
+    gate: &SwitchGate<'_>,
+    mut options: Value,
+    mut last_seq: u64,
+    failed_model: Option<&str>,
+    fallback_model: Option<&str>,
+    failed_effort: Option<&str>,
+    fallback_effort: Option<&str>,
+) -> Option<(Value, u64)> {
+    let harness = super::release::harness_of(key).unwrap_or(Harness::Claude);
+    if let Some(fb) = fallback_model.filter(|fb| failed_model.is_some_and(|m| m != *fb) && active_model(&options, harness).as_deref() != Some(*fb)) {
+        match set_model_for(ag, key, id, options.clone(), fb, gate) {
+            Ok(ModelApply::Applied(next, seq) | ModelApply::PartialBase(next, seq)) => {
+                options = next;
+                last_seq = last_seq.max(seq);
+            }
+            Ok(ModelApply::Stale) => return None,
+            Ok(ModelApply::NotOffered) | Err(_) => {}
+        }
+    }
+    if let Some(fb) = fallback_effort.filter(|fb| failed_effort.is_some_and(|e| e != *fb) && current_option(&options, "thought_level").as_deref() != Some(*fb)) {
+        if let Some(config_id) = offered_option(&options, "thought_level", fb) {
+            match set_config_for(ag, key, id, options.clone(), &config_id, fb, gate, SwitchSlotKind::Effort) {
+                Ok(ConfigApply::Applied(next, seq)) => {
+                    options = next;
+                    last_seq = last_seq.max(seq);
+                }
+                Ok(ConfigApply::Stale) => return None,
+                Err(_) => {}
+            }
+        }
+    }
+    Some((options, last_seq))
+}
+
 /// Applies one batch of queued model/effort switches for `key` while `h.running` is still true,
 /// guarding each adapter write on `turn` ownership at dispatch and updating `h.options` only if
 /// `turn` still owns `key`. Never erases newly queued `h.pending_model` / `h.pending_effort`.
@@ -1018,7 +1056,12 @@ pub(super) fn apply_queued_switch(
     prev_inherited: (Option<String>, Option<String>),
     mut options: Value,
 ) -> (Option<String>, bool, bool) {
-    let owner = state().sessions.get(key).map(|h| Arc::clone(&h.config_owner.0)).unwrap_or_default();
+    let (owner, saved_fallback) = state()
+        .sessions
+        .get(key)
+        .map(|h| (Arc::clone(&h.config_owner.0), h.succeeded_switch.clone()))
+        .unwrap_or_default();
+    let fallback = (saved_fallback.0.or(prev_inherited.0), saved_fallback.1.or(prev_inherited.1));
     let gate = SwitchGate::Turn(turn, &owner);
     let mut failed = Vec::new();
     let mut model_ok = model.is_some();
@@ -1066,6 +1109,23 @@ pub(super) fn apply_queued_switch(
             failed.push(format!("its agent doesn't offer {e} effort"));
         }
     }
+    if !failed.is_empty() {
+        let Some((next_opts, next_seq)) = apply_fallback_slots(
+            ag,
+            key,
+            id,
+            &gate,
+            options,
+            last_seq,
+            (!model_ok).then_some(model.as_deref()).flatten(),
+            fallback.0.as_deref(),
+            (!effort_ok).then_some(effort.as_deref()).flatten(),
+            fallback.1.as_deref(),
+        ) else {
+            return (None, false, false);
+        };
+        (options, last_seq) = (next_opts, next_seq);
+    }
     let err = (!failed.is_empty()).then(|| format!("Queued switch failed: {}.", failed.join("; ")));
     set(key, |h| {
         if !Arc::ptr_eq(&h.config_owner.0, &owner) || !h.turn.as_ref().is_some_and(|t| t.is(turn)) {
@@ -1077,11 +1137,15 @@ pub(super) fn apply_queued_switch(
         }
         h.no_model = h.no_model.take().filter(|_| !failed.is_empty());
         h.inherited_applying = false;
-        if model.is_some() && !model_ok {
-            h.inherited_switch.0 = prev_inherited.0;
+        if model_ok {
+            h.succeeded_switch.0 = model.clone();
+        } else if model.is_some() {
+            h.inherited_switch.0 = fallback.0;
         }
-        if effort.is_some() && !effort_ok {
-            h.inherited_switch.1 = prev_inherited.1;
+        if effort_ok {
+            h.succeeded_switch.1 = effort.clone();
+        } else if effort.is_some() {
+            h.inherited_switch.1 = fallback.1;
         }
         if let Some(se) = err.as_ref() {
             append_err(&mut h.turn_switch_err, se.clone());
@@ -1194,11 +1258,13 @@ pub(super) fn apply_inherited_before_prompt(ag: &Agent, key: &str, id: &str, tur
                 if h.pending_model.as_deref().is_some_and(|m| active_model(&h.options, harness).as_deref() == Some(m)) {
                     h.pending_model = None;
                     h.inherited_switch.0 = None;
+                    h.succeeded_switch.0 = None;
                 }
                 let has_model = h.pending_model.is_some() || h.inherited_switch.0.is_some();
                 if !has_model && h.pending_effort.as_deref().is_some_and(|e| current_option(&h.options, "thought_level").as_deref() == Some(e)) {
                     h.pending_effort = None;
                     h.inherited_switch.1 = None;
+                    h.succeeded_switch.1 = None;
                 }
                 if h.inherited_switch.0.is_none() && h.inherited_switch.1.is_none() {
                     return None;
@@ -1248,7 +1314,8 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
         }
         let mut st = state();
         if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
-            (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_switch, h.inherited_applying, h.turn_switch_err) = (false, None, None, false, (None, None), false, None);
+            h.set_phase(super::Phase::Idle);
+            (h.turn, h.prompt_id, h.inherited_switch, h.succeeded_switch, h.inherited_applying, h.turn_switch_err) = (None, None, (None, None), (None, None), false, None);
         }
         return SwitchWorkerSettle::Carried;
     }
@@ -1272,7 +1339,7 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
         let carried_err = h.turn_switch_err.take();
         let was_close = h.close_after_turn;
         let next_claim = super::begin(h);
-        (h.switch_worker, h.dispatch_idle, h.turn_switch_err, h.close_after_turn) = (false, false, carried_err, was_close);
+        (h.dispatch_idle, h.turn_switch_err, h.close_after_turn) = (false, carried_err, was_close);
         if let Some(sp) = h.starting_prompt.as_mut() {
             sp.claim = Some(next_claim.clone());
         }
@@ -1288,7 +1355,8 @@ fn settle_switch_worker_locked(key: &str, turn: &super::Claim, expected_gens: Op
         return SwitchWorkerSettle::Promote(text, next_claim);
     }
     let park_remaining = !turn.stopped() && !h.teardown.is_active() && h.cut_off.is_none() && h.unflushed_pause.is_none() && super::handover::has_idle_work(h);
-    (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_switch, h.inherited_applying, h.dispatch_idle) = (false, None, None, false, (None, None), false, park_remaining);
+    h.set_phase(super::Phase::Idle);
+    (h.turn, h.prompt_id, h.inherited_switch, h.succeeded_switch, h.inherited_applying, h.dispatch_idle) = (None, None, (None, None), (None, None), false, park_remaining);
     if let Some(se) = h.turn_switch_err.take() {
         append_err(&mut h.error, se);
     }
@@ -1385,7 +1453,8 @@ pub(super) fn apply_recovered_switch_only(
         }
         let mut st = state();
         if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) {
-            (h.running, h.turn, h.prompt_id, h.switch_worker, h.inherited_applying) = (false, None, None, false, false);
+            h.set_phase(super::Phase::Idle);
+            (h.turn, h.prompt_id, h.inherited_applying) = (None, None, false);
             if in_progress {
                 h.dispatch_idle = true;
             }
@@ -1445,7 +1514,8 @@ pub(super) fn apply_recovered_switch_only(
             let deferred_close = {
                 let mut st = state();
                 if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(&turn))) {
-                    (h.running, h.turn, h.prompt_id, h.switch_worker, h.pending_model, h.pending_effort, h.dispatch_idle) = (false, None, None, false, None, None, false);
+                    h.set_phase(super::Phase::Idle);
+                    (h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.succeeded_switch, h.dispatch_idle) = (None, None, None, None, (None, None), false);
                     let _ = super::queue::return_on_error(h);
                     let msg = format!("Couldn't apply queued switch after restart: {e:#}");
                     match h.error.as_mut() {
@@ -2812,6 +2882,193 @@ done
         cleanup(acct, &key, &dir);
     }
 
+    /// PR #506 review #4: Two batches changing the same model slot (sonnet -> opus succeeds, then
+    /// opus -> titan is interrupted by handover). When the replacement resets to sonnet on resume
+    /// and refuses titan, it must restore opus (last successful selection) before sending the follow-up
+    /// while still surfacing the titan failure.
+    #[test]
+    fn pr506_two_batches_same_model_option_fallback_restores_last_succeeded_model() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-506-same-slot-fallback";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+
+        let opts_all_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"},{"value":"titan"}]}]"#;
+        let opts_all_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"},{"value":"titan"}]}]"#;
+        let opts_repl_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_repl_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+
+        let saw_opus = dir.join("saw_opus");
+        let opus_gate = dir.join("opus_gate");
+        let saw_titan = dir.join("saw_titan");
+        let titan_gate = dir.join("titan_gate");
+        let script1 = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/set_config_option"'*'"value":"opus"'*)
+            : > '{saw_o}'
+            while [ ! -f '{gate_o}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_o}}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*'"value":"titan"'*)
+            : > '{saw_t}'
+            while [ ! -f '{gate_t}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts_o}}}}}"
+            ;;
+    esac
+done
+"#,
+            saw_o = saw_opus.display(),
+            gate_o = opus_gate.display(),
+            opts_o = opts_all_opus.replace('"', r#"\""#),
+            saw_t = saw_titan.display(),
+            gate_t = titan_gate.display(),
+        );
+        let ag1 = stand_in(acct, &script1, &dir);
+        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up expects opus fallback"), Some(QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                pending_model: Some("opus".into()),
+                queue: vec![follow_up],
+                options: serde_json::from_str(opts_all_sonnet).unwrap(),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        queue::flush_queued(ag1.clone(), key.clone());
+        wait_until("batch 1 opus in flight", 5, || saw_opus.exists());
+        // Queue second model switch ("titan") while batch 1 ("opus") is in flight, then let opus succeed.
+        state().sessions.get_mut(&key).unwrap().pending_model = Some("titan".into());
+        std::fs::write(&opus_gate, "go").unwrap();
+        wait_until("batch 2 titan in flight", 5, || saw_titan.exists());
+
+        // Handover interrupts batch 2: must carry pending_model = titan AND fallback_model = opus.
+        let (_handed, recovered) = handover::hand_over_with(|a| a == acct);
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].pending_model.as_deref(), Some("titan"));
+        assert_eq!(recovered[0].fallback_model.as_deref(), Some("opus"), "last succeeded selection must be carried alongside newer model request");
+        drop(ag1);
+        state().agents.remove(acct);
+        state().sessions.remove(&key);
+
+        // Replacement adapter resets to sonnet on resume and does NOT offer titan: must apply opus fallback.
+        let log2 = dir.join("same-slot-repl.log");
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/set_config_option"'*) printf 'SET:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{}}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log2.display(),
+            opts_repl_sonnet.replace('"', r#"\""#),
+            log2.display(),
+            opts_repl_opus.replace('"', r#"\""#),
+            log2.display(),
+        );
+        let ag2 = stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let cold2 = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let a_cfg = account(acct, "antigravity");
+        let rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(handover::take_over_recovered_queues_with(rt, false), 1);
+        assert_eq!(handover::flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 1);
+        wait_until("replacement applied opus fallback and ran follow-up", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log2).is_ok_and(|s| s.lines().count() >= 3)
+        });
+        let lines: Vec<String> = std::fs::read_to_string(&log2).unwrap().lines().map(str::to_string).collect();
+        assert_eq!(lines[0], "RESUME");
+        assert!(lines[1].starts_with("SET:") && lines[1].contains("\"value\":\"opus\""), "must restore opus fallback: {lines:?}");
+        assert!(lines[2].contains("Follow-up expects opus fallback"));
+        assert!(
+            state().sessions[&key].error.as_deref().is_some_and(|e| e.contains("titan")),
+            "failed second selection error must still surface: {:?}",
+            state().sessions[&key].error
+        );
+        drop(ag2);
+        cleanup(acct, &key, &dir);
+    }
+
+    /// PR #506 review #5: When an autonomous switch worker's ONLY selection fails and there is NO
+    /// queued prompt, verified detach retains `turn_switch_err` and `collect_final_recovered` must
+    /// emit an error-only snapshot so takeover displays the failure without launching a prompt.
+    #[test]
+    fn pr506_autonomous_switch_worker_error_only_without_prompt_emits_recovery_snapshot() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-506-auto-sw-err-only";
+        let dir = store::test_dir(acct);
+        let hosted_path = dir.join("hosted.json");
+        let key = key_of(Harness::Antigravity, acct, "s1");
+        remember_in(&hosted_path, Remembered::new(Harness::Antigravity, acct.into(), "s1".into(), dir.to_string_lossy().into_owned())).unwrap();
+
+        let opts = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"}]},{"id":"thought_level","category":"thought_level","currentValue":"medium","options":[{"value":"medium"}]}]"#;
+        let ag1 = stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s1".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                autonomous_busy: true,
+                autonomous_at: 1000,
+                pending_effort: Some("bogus".into()),
+                options: serde_json::from_str(opts).unwrap(),
+                remembered: true,
+                remembered_file: Some(hosted_path.clone()),
+                ..Default::default()
+            },
+        );
+        let (parked_tx, parked_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        set_before_switch_worker_idle_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                let _ = parked_tx.send(());
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+            })),
+        );
+        queue::flush_queued(ag1.clone(), key.clone());
+        parked_rx.recv_timeout(Duration::from_secs(5)).expect("parked after bogus effort failed");
+
+        let (_handed, recovered) = handover::hand_over_with(|a| a == acct);
+        assert_eq!(recovered.len(), 1, "error-only autonomous switch worker must emit a recovery snapshot: {recovered:?}");
+        assert!(
+            recovered[0].turn_switch_err.as_deref().is_some_and(|e| e.contains("bogus")),
+            "error-only snapshot must carry turn_switch_err: {:?}",
+            recovered[0].turn_switch_err
+        );
+        assert!(!recovered[0].dispatch_idle_priority, "error-only snapshot must NOT arm idle dispatch");
+        assert!(recovered[0].queue.is_empty() && recovered[0].priority_next.is_empty());
+
+        let _ = release_tx.send(());
+        wait_until("old error-only switch worker exits", 5, || !state().sessions[&key].running);
+        drop(ag1);
+        state().agents.remove(acct);
+        state().sessions.remove(&key);
+
+        let cold2 = load_remembered_in(&hosted_path, 3000)[0].clone().into_hosted(3000);
+        state().sessions.insert(key.clone(), Hosted { loaded: false, held: false, remembered_file: Some(hosted_path.clone()), ..cold2 });
+        let rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(handover::take_over_recovered_queues_with(rt, false), 1);
+        assert!(
+            state().sessions[&key].error.as_deref().is_some_and(|e| e.contains("bogus")),
+            "takeover must surface error-only switch failure in h.error: {:?}",
+            state().sessions[&key].error
+        );
+        assert!(!state().sessions[&key].dispatch_idle);
+        cleanup(acct, &key, &dir);
+    }
+
     #[test]
     fn new_model_with_same_effort_queued_during_apply_is_not_erased() {
         let _ = super::super::NOTIFY.set(Box::new(|_| {}));
@@ -3771,7 +4028,7 @@ done
         );
         queue::flush_queued(ag.clone(), key.clone());
         wait_until("agent_message_chunk during switch worker marks autonomous_busy", 5, || {
-            state().sessions[&key].switch_worker && state().sessions[&key].autonomous_busy
+            state().sessions[&key].is_switch_worker() && state().sessions[&key].autonomous_busy
         });
 
         cancel(&key).unwrap();
@@ -4878,7 +5135,7 @@ done
 
         queue::flush_queued(ag.clone(), key.clone());
         wait_until("switch worker reached opus RPC", 5, || saw_opus.exists());
-        assert!(state().sessions[&key].running && state().sessions[&key].switch_worker);
+        assert!(state().sessions[&key].running && state().sessions[&key].is_switch_worker());
 
         // Answer out-of-turn permission while the switch worker is still holding the RPC open.
         super::super::permissions::answer(&key, "tc-55", codealong_peer::api::Answer::Allow).unwrap();

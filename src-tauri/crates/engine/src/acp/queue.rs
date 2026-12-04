@@ -749,7 +749,8 @@ fn rollback_failed_turn_start(
             }
             let returned_any = return_on_error(h);
             let rollback_mark = recovered_cut.is_none().then(|| began.or(Some(active_began)).map(|b| (b, TurnMark::Done))).flatten();
-            (h.running, h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.after_prompt_switch, h.inherited_applying, h.switch_worker, h.turn_switch_err, h.since) = (false, None, None, None, None, (None, None), None, false, false, None, now_ms());
+            h.set_phase(super::Phase::Idle);
+            (h.turn, h.prompt_id, h.pending_model, h.pending_effort, h.inherited_switch, h.succeeded_switch, h.after_prompt_switch, h.inherited_applying, h.turn_switch_err, h.since) = (None, None, None, None, (None, None), (None, None), None, false, None, now_ms());
             let should_close = std::mem::take(&mut h.close_after_turn);
             let close = if should_close { release::claim_close(&mut st, key) } else { None };
             (close, Some(account), rollback_mark, returned_any)

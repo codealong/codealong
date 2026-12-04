@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::merge_returned;
 use crate::acp::options::{AfterPromptSwitch, BoundSwitch};
 use crate::acp::release::TearDown;
-use crate::acp::{current, notify, queue, remember, state, steer, Activity, Agent, Change, Claim, HeldPrompt, Hosted, State, TurnMark};
+use crate::acp::{current, notify, queue, remember, state, steer, Agent, Change, Claim, HeldPrompt, Hosted, Phase, State, TurnMark};
 use crate::model::QueuedMessage;
 use crate::rpc;
 use crate::util::now_ms;
@@ -55,6 +55,10 @@ pub struct HandedRecoveredQueue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) after_prompt_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::acp) fallback_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::acp) fallback_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::acp) turn_switch_err: Option<String>,
 }
 
@@ -92,6 +96,8 @@ impl HandedRecoveredQueue {
             after_prompt_effort_id: None,
             after_prompt_model: None,
             after_prompt_effort: None,
+            fallback_model: None,
+            fallback_effort: None,
             turn_switch_err: None,
         }
     }
@@ -589,24 +595,86 @@ pub(super) fn resume_unblocked_idle_dispatches_with(account: &str, notify_ready:
     n
 }
 
-/// Captures a session's activity kind, active turn claim, and autonomous flag atomically under
+/// Handles a pickup failure in `send_or_carry_on` that occurred because a server handover started
+/// or already captured this idle dispatch: when handover has not captured it yet, restores the
+/// unwritten `starting_prompt` and `inherited_switch` back into idle state with `dispatch_idle`
+/// set so `hand_over_with` captures them intact; when already captured, clears the old turn cleanly
+/// without returning or dropping the carried prompt. Returns `true` if handled.
+pub(in crate::acp) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) -> bool {
+    let captured = is_idle_dispatch_carried(key);
+    let in_progress = !captured && super::is_handing_over_account(account);
+    if !captured && !in_progress {
+        return false;
+    }
+    let _sync = remember::lock_turn_sync();
+    if captured {
+        clear_active_idle_dispatch_for_turn(key, turn);
+    }
+    let mut st = state();
+    if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
+        h.set_phase(Phase::Idle);
+        (h.turn, h.prompt_id, h.inherited_applying) = (None, None, false);
+        if in_progress {
+            let starting_id = h.starting_prompt.as_ref().filter(|s| !s.in_flight).map(|s| s.msg.id.clone());
+            if let Some(sp) = h.starting_prompt.take().filter(|s| !s.in_flight) {
+                if sp.priority {
+                    h.priority_next.insert(0, sp.msg);
+                } else {
+                    h.queue.insert(0, sp.msg);
+                }
+            }
+            if let Some(sp_id) = starting_id {
+                let mut after = h.after_prompt_switch.take().unwrap_or_default();
+                if let Some(m) = h.pending_model.take() {
+                    after.set_model(sp_id.clone(), m);
+                }
+                if let Some(e) = h.pending_effort.take() {
+                    after.set_effort(sp_id, e);
+                }
+                h.pending_model = h.inherited_switch.0.take();
+                h.pending_effort = h.inherited_switch.1.take();
+                h.after_prompt_switch = (!after.is_empty()).then_some(after);
+            } else {
+                if h.pending_model.is_none() {
+                    h.pending_model = h.inherited_switch.0.take();
+                }
+                if h.pending_effort.is_none() {
+                    h.pending_effort = h.inherited_switch.1.take();
+                }
+            }
+            h.dispatch_idle = true;
+        } else {
+            (h.starting_prompt, h.inherited_switch, h.succeeded_switch, h.after_prompt_switch) = (None, (None, None), (None, None), None);
+        }
+    }
+    true
+}
+
+/// Captures a session's explicit phase, active turn claim, and autonomous flag atomically under
 /// `state()` so detach, persistence, and handover recovery agree on one record.
 pub(super) struct DetachClaim {
     key: String,
     turn: Option<Claim>,
     was_autonomous: bool,
-    activity: Activity,
+    phase: Phase,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DetachDisposition {
+    Preserve,
+    FallbackToPreDetach,
+    Suppress,
 }
 
 struct DetachOutcome {
     key: String,
     mark: Option<(i64, TurnMark)>,
     queue_changed: bool,
-    suppress_recovery: bool,
+    disposition: DetachDisposition,
 }
 
 fn claim_detach(key: String, h: &mut Hosted) -> DetachClaim {
-    DetachClaim { key, turn: h.turn.take(), was_autonomous: h.autonomous_busy, activity: h.activity() }
+    DetachClaim { key, turn: h.turn.take(), was_autonomous: h.autonomous_busy, phase: h.phase() }
 }
 
 /// Claims adapter and session detach records under `state()` before aborting a skipped adapter
@@ -627,8 +695,9 @@ pub(super) fn claim_for_handover_abort(account: &str, link: &rpc::Link) -> Optio
 }
 
 /// Completes detaching `claimed` sessions after a skipped adapter aborts during handover,
-/// persisting turn/queue changes and returning keys whose pre-detach idle snapshots must be
-/// suppressed (e.g. an unanswered permission/form was discarded or a recovery block was recorded).
+/// persisting turn/queue changes and returning keys whose runnable recovery must be suppressed
+/// across both post-detach and pre-detach snapshots (e.g. an unanswered permission/form was
+/// discarded or a recovery block was recorded).
 pub(super) fn finish_handover_abort(claimed: Vec<DetachClaim>, verified: bool, preserve_cut_queue: bool) -> HashSet<String> {
     let mut suppressed = HashSet::new();
     let detached: Vec<_> = {
@@ -637,7 +706,7 @@ pub(super) fn finish_handover_abort(claimed: Vec<DetachClaim>, verified: bool, p
             .into_iter()
             .filter_map(|c| st.sessions.get_mut(&c.key).map(|h| let_go_session_with_turn(h, c, verified, preserve_cut_queue)))
             .map(|o| {
-                if o.suppress_recovery {
+                if o.disposition == DetachDisposition::Suppress {
                     suppressed.insert(o.key.clone());
                 }
                 (o.key, o.mark, o.queue_changed)
@@ -691,32 +760,34 @@ fn detach_running_turn(h: &mut Hosted, turn: Claim, waiting: bool, verified: boo
 
 fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, preserve_cut_queue: bool) -> DetachOutcome {
     let was_autonomous = claim.was_autonomous || h.autonomous_busy;
-    let activity = if claim.activity == Activity::Idle { h.activity() } else { claim.activity };
+    let phase = if claim.phase == Phase::Idle { h.phase() } else { claim.phase };
     (h.loaded, h.held, h.close_after_turn, h.autonomous_busy, h.autonomous_at) = (false, false, false, false, 0);
     let waiting = !h.permissions.is_empty();
     let (mut stopped_before_send, mut mark, mut keep_cut_queue) = (false, None, false);
     let mut queue_changed = h.unflushed_queue | remember::has_unflushed_queue(&claim.key) | steer::flush_steer_recovery(h);
-    let timed_out_steer_id = match activity {
-        Activity::PromptTurn => {
+    let timed_out_steer_id = match phase {
+        Phase::PromptTurn | Phase::PostTurnSwitch => {
             let (now, mut suppress_err) = (now_ms(), false);
             if let Some(turn) = claim.turn {
                 clear_active_idle_dispatch_for_turn(&claim.key, &turn);
                 (stopped_before_send, mark, keep_cut_queue, suppress_err) = detach_running_turn(h, turn, waiting, verified, preserve_cut_queue, now);
             }
             let timed_out = h.superseded.take().and_then(|s| s.timed_out_steer_id());
-            (h.prompt_id, h.running, h.since) = (None, false, now);
+            h.set_phase(Phase::Idle);
+            (h.prompt_id, h.since) = (None, now);
             if !suppress_err {
                 h.error = Some("Its agent stopped.".into());
             }
             timed_out
         }
-        Activity::SwitchWorker | Activity::Idle => {
-            if activity == Activity::SwitchWorker {
+        Phase::SwitchWorker | Phase::Idle => {
+            if phase == Phase::SwitchWorker {
                 if let Some(t) = claim.turn {
                     clear_active_idle_dispatch_for_turn(&claim.key, &t);
                     t.stop();
                 }
-                (h.prompt_id, h.running) = (None, false);
+                h.set_phase(Phase::Idle);
+                h.prompt_id = None;
             }
             let not_blocked = h.unflushed_pause.is_none() && (h.cut_off.is_some() || h.not_cut_off.is_none());
             if !verified && (h.cut_off.is_some() || was_autonomous) {
@@ -732,6 +803,13 @@ fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, 
     h.permission_owners.clear();
     h.sync_prompt_blocked();
     let keep_work = keep_cut_queue || (!h.running && !was_autonomous && !waiting && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_waiting_idle_dispatch(&claim.key));
+    let disposition = if keep_work {
+        DetachDisposition::Preserve
+    } else if waiting || h.unflushed_pause.is_some() || h.cut_off.is_some() || h.not_cut_off.is_some() || was_autonomous {
+        DetachDisposition::Suppress
+    } else {
+        DetachDisposition::FallbackToPreDetach
+    };
     if !keep_work && stopped_before_send {
         queue_changed |= queue::return_all(h).0;
     } else {
@@ -740,21 +818,29 @@ fn let_go_session_with_turn(h: &mut Hosted, claim: DetachClaim, verified: bool, 
         }
         queue_changed |= if keep_work { !h.queue.is_empty() || !h.priority_next.is_empty() } else { queue::return_waiting(h).0 };
     }
+    if phase != Phase::PromptTurn && disposition == DetachDisposition::Suppress {
+        if let Some(sc) = h.steering.take_if(|s| !s.written && !s.superseded) {
+            queue::return_from(&mut h.returned, vec![sc.msg]);
+            merge_returned(&mut h.returned, sc.deferred_returned);
+            h.queue_gen = h.queue_gen.wrapping_add(1);
+            queue_changed = true;
+        }
+    }
     if let Some(steer_id) = timed_out_steer_id {
         queue_changed |= steer::flush_matching_steering(h, steer_id.as_deref(), None);
     }
     let (inh_m, inh_e) = std::mem::take(&mut h.inherited_switch);
-    (h.inherited_applying, h.switch_worker, h.idle_switch_target) = (false, false, (None, None));
+    (h.inherited_applying, h.idle_switch_target) = (false, (None, None));
     if keep_work {
         (h.pending_model, h.pending_effort) = (h.pending_model.take().or(inh_m), h.pending_effort.take().or(inh_e));
         if keep_cut_queue && h.cut_off.is_none() && has_idle_work(h) {
             h.dispatch_idle = true;
         }
     } else {
-        (h.pending_model, h.pending_effort, h.after_prompt_switch, h.turn_switch_err) = (None, None, None, None);
+        h.dispatch_idle = false;
+        (h.pending_model, h.pending_effort, h.succeeded_switch, h.after_prompt_switch, h.turn_switch_err) = (None, None, (None, None), None, None);
     }
-    let suppress_recovery = waiting || h.unflushed_pause.is_some() || h.cut_off.is_some() || h.not_cut_off.is_some() || (was_autonomous && !keep_work);
-    DetachOutcome { key: claim.key, mark, queue_changed, suppress_recovery }
+    DetachOutcome { key: claim.key, mark, queue_changed, disposition }
 }
 
 /// Captures idle queued work / switches on every skipped account BEFORE draining unwritable
@@ -801,10 +887,12 @@ pub(super) fn collect_final_recovered(
             .filter(|(k, h)| {
                 pick(&h.account)
                     && !handed_live.contains(*k)
+                    && !suppressed.contains(*k)
                     && !h.autonomous_busy
                     && h.permissions.is_empty()
                     && (((!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && has_idle_work(h))
                         && (h.dispatch_idle || skipped_accounts.contains(&h.account) || active_idle.get(*k).is_some_and(|&cg| h.cancel_gen == cg)))
+                        || (!h.running && h.cut_off.is_none() && h.unflushed_pause.is_none() && h.turn_switch_err.is_some())
                         || super::has_uncommitted_pickup(h)
                         || has_cut_switches(h))
             })
@@ -825,6 +913,24 @@ pub(super) fn collect_final_recovered(
             upsert(&mut recovered, snap);
         }
     }
+    let suppressed_drafts: Vec<HandedRecoveredQueue> = {
+        let st = state();
+        suppressed
+            .iter()
+            .filter(|k| !handed_live.contains(*k) && !recovered.iter().any(|q| &q.key == *k))
+            .filter_map(|k| st.sessions.get(k).filter(|h| pick(&h.account) && !h.returned.is_empty()).map(|h| HandedRecoveredQueue {
+                key: k.clone(),
+                account: h.account.clone(),
+                id: h.id.clone(),
+                cwd: h.cwd.clone(),
+                returned: h.returned.clone(),
+                ..Default::default()
+            }))
+            .collect()
+    };
+    for snap in suppressed_drafts {
+        upsert(&mut recovered, snap);
+    }
     let blocked_keys: HashSet<String> = {
         let st = state();
         pre_detach_idle
@@ -832,7 +938,9 @@ pub(super) fn collect_final_recovered(
             .filter(|snap| {
                 suppressed.contains(&snap.key)
                     || post_detach_live.contains(&snap.key)
-                    || st.sessions.get(&snap.key).is_some_and(|h| h.unflushed_pause.is_some() || h.cut_off.is_some() || h.not_cut_off.is_some())
+                    || st.sessions.get(&snap.key).is_some_and(|h| {
+                        !h.permissions.is_empty() || h.autonomous_busy || h.unflushed_pause.is_some() || h.cut_off.is_some() || h.not_cut_off.is_some()
+                    })
             })
             .map(|snap| snap.key.clone())
             .collect()
@@ -987,6 +1095,12 @@ fn apply_recovered_switches(entry: &mut Hosted, r: &HandedRecoveredQueue) {
     if r.pending_effort.is_some() {
         entry.pending_effort = r.pending_effort.clone();
     }
+    if r.fallback_model.is_some() {
+        entry.succeeded_switch.0 = r.fallback_model.clone();
+    }
+    if r.fallback_effort.is_some() {
+        entry.succeeded_switch.1 = r.fallback_effort.clone();
+    }
     let (model_bound, promote_model) = resolve_after_slot(entry, r.after_prompt_model_id.as_deref(), r.after_prompt_model.as_deref());
     let (effort_bound, promote_effort) = resolve_after_slot(entry, r.after_prompt_effort_id.as_deref(), r.after_prompt_effort.as_deref());
     if let Some(m) = promote_model {
@@ -1092,7 +1206,7 @@ pub(in crate::acp) fn take_over_recovered_queues_with(recovered: Vec<HandedRecov
                     queue::return_from(&mut entry.returned, all_q);
                     entry.queue.clear();
                     entry.priority_next.clear();
-                    (entry.pending_model, entry.pending_effort, entry.after_prompt_switch, entry.turn_switch_err) = (None, None, None, None);
+                    (entry.pending_model, entry.pending_effort, entry.succeeded_switch, entry.after_prompt_switch, entry.turn_switch_err) = (None, None, (None, None), None, None);
                     if let Some((cid, at)) = entry.unflushed_pause {
                         disk_turn_mark = Some((cid, TurnMark::Paused(at)));
                         flush_unflushed_pause = Some((cid, at));

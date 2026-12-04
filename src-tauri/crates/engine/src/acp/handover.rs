@@ -27,7 +27,7 @@ use serde_json::Value;
 mod recovered;
 pub use recovered::{take_over_recovered_queues, HandedRecoveredQueue};
 pub(super) use recovered::{
-    attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, clear_idle_if_empty_locked, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, let_go, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, resume_unblocked_idle_dispatches, schedule_idle_recheck, IdleAction,
+    abort_pickup_for_handover, attach_idle_dispatch_turn, check_send_allowed, clear_active_idle_dispatch, clear_active_idle_dispatch_for_turn, clear_active_idle_dispatch_if, clear_idle_if_empty_locked, defer_blocked_turn_followup, dispatch_idle_session, execute_idle_action, flush_deferred_idle_dispatches, has_active_idle_dispatch, has_idle_work, has_uncommitted_pickup, has_waiting_idle_dispatch, is_idle_dispatch_carried, let_go, on_cleanup_settled, on_close_finished, park_waiting_idle_dispatch_locked, resume_unblocked_idle_dispatches, schedule_idle_recheck, IdleAction,
 };
 #[cfg(test)]
 pub(super) use recovered::{
@@ -66,6 +66,8 @@ struct HandedSession {
     running: bool,
     #[serde(default)]
     autonomous_busy: bool,
+    #[serde(default)]
+    autonomous_at: i64,
     prompt_id: Option<u64>,
     since: i64,
     #[serde(default)]
@@ -238,60 +240,6 @@ pub struct HandedPause {
     #[serde(default)]
     not_cut_off: Option<i64>,
     unflushed_pause: (i64, i64),
-}
-
-/// Handles a pickup failure in `send_or_carry_on` that occurred because a server handover started
-/// or already captured this idle dispatch: when handover has not captured it yet, restores the
-/// unwritten `starting_prompt` and `inherited_switch` back into idle state with `dispatch_idle`
-/// set so `hand_over_with` captures them intact; when already captured, clears the old turn cleanly
-/// without returning or dropping the carried prompt. Returns `true` if handled.
-pub(super) fn abort_pickup_for_handover(key: &str, account: &str, turn: &Claim) -> bool {
-    let captured = is_idle_dispatch_carried(key);
-    let in_progress = !captured && is_handing_over_account(account);
-    if !captured && !in_progress {
-        return false;
-    }
-    let _sync = super::remember::lock_turn_sync();
-    if captured {
-        clear_active_idle_dispatch_for_turn(key, turn);
-    }
-    let mut st = state();
-    if let Some(h) = st.sessions.get_mut(key).filter(|h| h.turn.as_ref().is_some_and(|t| t.is(turn))) {
-        (h.running, h.turn, h.prompt_id, h.inherited_applying, h.switch_worker) = (false, None, None, false, false);
-        if in_progress {
-            let starting_id = h.starting_prompt.as_ref().filter(|s| !s.in_flight).map(|s| s.msg.id.clone());
-            if let Some(sp) = h.starting_prompt.take().filter(|s| !s.in_flight) {
-                if sp.priority {
-                    h.priority_next.insert(0, sp.msg);
-                } else {
-                    h.queue.insert(0, sp.msg);
-                }
-            }
-            if let Some(sp_id) = starting_id {
-                let mut after = h.after_prompt_switch.take().unwrap_or_default();
-                if let Some(m) = h.pending_model.take() {
-                    after.set_model(sp_id.clone(), m);
-                }
-                if let Some(e) = h.pending_effort.take() {
-                    after.set_effort(sp_id, e);
-                }
-                h.pending_model = h.inherited_switch.0.take();
-                h.pending_effort = h.inherited_switch.1.take();
-                h.after_prompt_switch = (!after.is_empty()).then_some(after);
-            } else {
-                if h.pending_model.is_none() {
-                    h.pending_model = h.inherited_switch.0.take();
-                }
-                if h.pending_effort.is_none() {
-                    h.pending_effort = h.inherited_switch.1.take();
-                }
-            }
-            h.dispatch_idle = true;
-        } else {
-            (h.starting_prompt, h.inherited_switch, h.after_prompt_switch) = (None, (None, None), None);
-        }
-    }
-    true
 }
 
 /// Whether any ACP adapter process is currently running and alive, or any session holds an
@@ -710,6 +658,7 @@ pub(super) fn hand_over_matching(pick: impl Fn(&str) -> bool) -> Vec<Handed> {
                     held: h.held,
                     running: h.running,
                     autonomous_busy: h.autonomous_busy,
+                    autonomous_at: h.autonomous_at,
                     prompt_id: h.prompt_id,
                     since: h.since,
                     note_seq: h.note_seq,
@@ -1702,6 +1651,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                             held: s.held,
                             close_after_turn: false,
                             running: true,
+                            phase: super::Phase::PromptTurn,
                             turn: Some(turn.clone()),
                             prompt_id: Some(req_id),
                             steer_recovery,
@@ -1819,6 +1769,7 @@ pub(super) fn take_over_with_grace(handed: Vec<Handed>, notify_ready: bool, reti
                         close_after_turn: false,
                         running: false,
                         autonomous_busy: s.autonomous_busy,
+                        autonomous_at: s.autonomous_at,
                         turn: None,
                         prompt_id: None,
                         since: s.since,
@@ -2945,6 +2896,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
             note_seq: 1000,
@@ -3273,6 +3225,7 @@ done
             held: false,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 2500,
             note_seq: 2501,
@@ -3567,6 +3520,7 @@ done
                 held: true,
                 running: true,
                 autonomous_busy: false,
+                autonomous_at: 0,
                 prompt_id: Some(1),
                 since: 1000,
                 note_seq: 1000,
@@ -3649,6 +3603,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(9),
             since: 1500,
             note_seq: 1500,
@@ -3737,6 +3692,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 2500,
             note_seq: 2501,
@@ -3796,6 +3752,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
             note_seq: 1500,
@@ -3875,6 +3832,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
             note_seq: 1000,
@@ -3928,6 +3886,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
             note_seq: 1000,
@@ -4013,6 +3972,7 @@ done
                 held: true,
                 running: false,
                 autonomous_busy: false,
+                autonomous_at: 0,
                 prompt_id: None,
                 since: 2000,
                 note_seq: 2000,
@@ -4064,6 +4024,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 2500,
             note_seq: 2501,
@@ -4118,6 +4079,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 2500,
             note_seq: 2501,
@@ -4173,6 +4135,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 1000,
             note_seq: 1000,
@@ -4297,6 +4260,7 @@ done
                     held: true,
                     running: true,
                     autonomous_busy: false,
+                    autonomous_at: 0,
                     prompt_id: Some(1),
                     since: 1000,
                     note_seq: 1000,
@@ -4359,6 +4323,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(1),
             since: 1000,
             note_seq: 1000,
@@ -4443,6 +4408,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(7),
             since: 1000,
             note_seq: 1000,
@@ -4505,6 +4471,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 2000,
             note_seq: 2000,
@@ -4568,6 +4535,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(11),
             since: 1800,
             note_seq: 1800,
@@ -4682,6 +4650,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 1000,
             note_seq: 1000,
@@ -4803,6 +4772,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(12),
             since: 1500,
             note_seq: 1500,
@@ -4880,6 +4850,7 @@ done
                 held: true,
                 running: true,
                 autonomous_busy: false,
+                autonomous_at: 0,
                 prompt_id: Some(1),
                 since: 1000,
                 note_seq: 1000,
@@ -5026,6 +4997,7 @@ done
                         held: true,
                         running: true,
                         autonomous_busy: false,
+                        autonomous_at: 0,
                         prompt_id: Some(1),
                         since: 1000,
                         note_seq: 1000,
@@ -5148,6 +5120,7 @@ done
                         held: true,
                         running: true,
                         autonomous_busy: false,
+                        autonomous_at: 0,
                         prompt_id: Some(1),
                         since: 2000,
                         note_seq: 2000,
@@ -5778,6 +5751,8 @@ done
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
+                    fallback_model: None,
+                    fallback_effort: None,
                     turn_switch_err: None,
                     clear_turn_began: None,
                     pending_turn_mark: None,
@@ -5850,6 +5825,8 @@ done
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
+                    fallback_model: None,
+                    fallback_effort: None,
                     turn_switch_err: None,
                     clear_turn_began: None,
                     pending_turn_mark: None,
@@ -6477,6 +6454,7 @@ done
                         held: true,
                         running: false,
                         autonomous_busy: false,
+                        autonomous_at: 0,
                         prompt_id: None,
                         since: 1000,
                         note_seq: 1000,
@@ -6562,6 +6540,8 @@ done
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
+                    fallback_model: None,
+                    fallback_effort: None,
                     turn_switch_err: None,
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], false), 1);
@@ -6648,6 +6628,8 @@ done
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
+                    fallback_model: None,
+                    fallback_effort: None,
                     turn_switch_err: None,
                 };
                 assert_eq!(take_over_recovered_queues_with(vec![rec], true), 1);
@@ -6906,6 +6888,7 @@ done
                         held: true,
                         running: true,
                         autonomous_busy: false,
+                        autonomous_at: 0,
                         prompt_id: Some(1),
                         since: 1000,
                         note_seq: 1000,
@@ -7002,6 +6985,7 @@ done
                     held: true,
                     running: false,
                     autonomous_busy: false,
+                    autonomous_at: 0,
                     prompt_id: None,
                     since: 1000,
                     note_seq: 1000,
@@ -7090,6 +7074,8 @@ done
                     pending_effort: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
+                    fallback_model: None,
+                    fallback_effort: None,
                     after_prompt_model_id: None,
                     after_prompt_effort_id: None,
                     turn_switch_err: None,
@@ -7197,6 +7183,7 @@ done
                 held: true,
                 running: true,
                 autonomous_busy: false,
+                autonomous_at: 0,
                 prompt_id: Some(7),
                 since: 1000,
                 note_seq: 1000,
@@ -7419,6 +7406,7 @@ done
                 held: true,
                 running: false,
                 autonomous_busy: false,
+                autonomous_at: 0,
                 prompt_id: None,
                 since: 1000,
                 note_seq: 1000,
@@ -7599,6 +7587,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 1000,
             note_seq: 1000,
@@ -7660,6 +7649,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 1000,
             note_seq: 1000,
@@ -7718,6 +7708,7 @@ done
             held: true,
             running: false,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: None,
             since: 1000,
             note_seq: 2000,
@@ -8198,6 +8189,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(42),
             since: 5000,
             note_seq: 5000,
@@ -8254,6 +8246,7 @@ done
             held: true,
             running: true,
             autonomous_busy: false,
+            autonomous_at: 0,
             prompt_id: Some(43),
             since: 6000,
             note_seq: 6000,
@@ -8970,6 +8963,7 @@ done
                 held: true,
                 running: false,
                 autonomous_busy: true,
+                autonomous_at: 0,
                 prompt_id: None,
                 since: 1000,
                 note_seq: 1000,
@@ -9611,7 +9605,7 @@ done
                 },
             );
             queue::flush_queued(ag.clone(), key.clone());
-            super::super::tests::wait_until("switch RPC in flight on autonomous session", 5, || saw_set.exists() && state().sessions[&key].switch_worker);
+            super::super::tests::wait_until("switch RPC in flight on autonomous session", 5, || saw_set.exists() && state().sessions[&key].is_switch_worker());
 
             let (handed, recovered) = hand_over_with(|a| a == acct);
             assert!(handed.is_empty());
@@ -9662,7 +9656,7 @@ done
                 },
             );
             queue::flush_queued(ag.clone(), key.clone());
-            super::super::tests::wait_until("switch RPC in flight on ungrouped autonomous session", 5, || saw_set.exists() && state().sessions[&key].switch_worker);
+            super::super::tests::wait_until("switch RPC in flight on ungrouped autonomous session", 5, || saw_set.exists() && state().sessions[&key].is_switch_worker());
 
             let _ = hand_over_with(|a| a == acct);
             assert!(state().sessions[&key].not_cut_off.is_some(), "unverified autonomous switch worker must record not_cut_off");
@@ -10171,7 +10165,7 @@ done
         );
         queue::flush_queued(ag1.clone(), key.clone());
         super::super::tests::wait_until("switch worker blocked in set_config_option", 5, || {
-            saw_set.exists() && state().sessions[&key].switch_worker
+            saw_set.exists() && state().sessions[&key].is_switch_worker()
         });
 
         // Deliver and answer an out-of-turn permission while the switch worker is blocked.
@@ -10618,5 +10612,418 @@ done
         drop(ag);
         state().sessions.remove(&key2);
         super::super::tests::cleanup_session(acct, &key1, &dir);
+    }
+
+    /// PR #506 review #1: A `Working` scan arriving after `Client::hand_over()` has transferred
+    /// stdin (before `hand_over_matching` snapshots `autonomous_busy` into `HandedSession`) must
+    /// NOT clear `autonomous_busy`; after `take_over`, queued prompt delivery waits for a fresh `Idle` scan.
+    #[test]
+    fn pr506_working_scan_during_descriptor_transfer_preserves_autonomous_busy_until_idle() {
+        if !crate::os::procs::supports_pipe_handover() {
+            return;
+        }
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-506-descriptor-transfer-auto";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-desc-auto");
+        let log = dir.join("desc-auto.log");
+        let script = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        let follow_up = queue::make_as(crate::send::by_codealong("Wait for idle after live handover"), Some(super::super::QueueAuthor::Codealong));
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-desc-auto".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                running: false,
+                autonomous_busy: true,
+                autonomous_at: 1000,
+                queue: vec![follow_up],
+                ..Default::default()
+            },
+        );
+
+        let key_hook = key.clone();
+        BEFORE_VALIDATE_HANDED_HOOK
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap()
+            .insert(
+                acct.into(),
+                Box::new(move || {
+                    // `ag.client.hand_over()` has already discarded stdin (`!is_writable()`).
+                    let mut working = crate::model::Session {
+                        account: acct.into(),
+                        hosted: true,
+                        live: false,
+                        status: crate::model::Status::Working,
+                        title: "s-desc-auto".into(),
+                        ..crate::fixtures::session(&key_hook)
+                    };
+                    super::super::overlay_at(&mut working, 2000, 2000);
+                }),
+            );
+
+        let (handed, _recovered) = hand_over_with(|a| a == acct);
+        assert_eq!(handed.len(), 1);
+        assert_eq!(handed[0].sessions.len(), 1);
+        assert!(handed[0].sessions[0].autonomous_busy, "Working scan during descriptor transfer must preserve autonomous_busy");
+        assert_eq!(handed[0].sessions[0].autonomous_at, 2000);
+
+        state().sessions.remove(&key);
+        state().agents.remove(acct);
+        assert_eq!(take_over_with_grace(handed, true, Duration::from_secs(5)), 1);
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!log.exists(), "queued prompt must NOT dispatch immediately after take_over while autonomous_busy");
+
+        // Stale Idle scan (before 2000) must keep it parked.
+        let mut stale_idle = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: true,
+            status: crate::model::Status::Idle,
+            title: "s-desc-auto".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut stale_idle, 1500, 1500);
+        assert!(state().sessions[&key].autonomous_busy);
+        assert!(!log.exists());
+
+        // Fresh Idle scan clears `autonomous_busy` and dispatches the queued prompt once.
+        let mut fresh_idle = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: true,
+            status: crate::model::Status::Idle,
+            title: "s-desc-auto".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut fresh_idle, 3000, 3000);
+        super::super::tests::wait_until("prompt dispatched on fresh Idle scan", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Wait for idle after live handover"))
+        });
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #506 review #2: A form arriving during post-turn `session/set_config_option` (`Phase::PostTurnSwitch`)
+    /// must NOT be cleared by `finish_turn_fields` and must block promoting the next queued prompt
+    /// while remaining answerable.
+    #[test]
+    fn pr506_form_during_post_turn_switch_stays_answerable_and_blocks_prompt_promotion() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-506-form-post-turn-switch";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-post-form");
+        let log = dir.join("post-form.log");
+        let saw_prompt = dir.join("saw_prompt");
+        let prompt_gate = dir.join("prompt_gate");
+        let saw_set = dir.join("saw_set");
+        let set_gate = dir.join("set_gate");
+        let opts_sonnet = r#"[{"id":"model","category":"model","currentValue":"sonnet","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let opts_opus = r#"[{"id":"model","category":"model","currentValue":"opus","options":[{"value":"sonnet"},{"value":"opus"}]}]"#;
+        let script = format!(
+            r#"
+parent=$$
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p')
+    case "$line" in
+        *'"method":"session/prompt"'*)
+            printf 'PROMPT:%s\n' "$line" >> '{log}'
+            : > '{saw_p}'
+            if [ ! -f '{gate_p}' ]; then
+                while [ ! -f '{gate_p}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            fi
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}"
+            ;;
+        *'"method":"session/set_config_option"'*)
+            : > '{saw_s}'
+            while [ ! -f '{gate_s}' ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+            echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":{opts}}}}}"
+            ;;
+        *'"id":"f-post-turn"'*)
+            printf 'FORM_REPLY:%s\n' "$line" >> '{log}'
+            ;;
+    esac
+done
+"#,
+            log = log.display(),
+            saw_p = saw_prompt.display(),
+            gate_p = prompt_gate.display(),
+            saw_s = saw_set.display(),
+            gate_s = set_gate.display(),
+            opts = opts_opus.replace('"', r#"\""#),
+        );
+        let ag = super::super::tests::stand_in(acct, &script, &dir);
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-post-form".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: true,
+                held: true,
+                options: serde_json::from_str(opts_sonnet).unwrap(),
+                ..Default::default()
+            },
+        );
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        super::super::send(&a_cfg, &key, "Turn 1 before post-turn switch", None).unwrap();
+        super::super::tests::wait_until("turn 1 prompt in flight", 5, || saw_prompt.exists() && state().sessions[&key].prompt_id.is_some());
+
+        let follow_up = queue::make_as(crate::send::by_codealong("Follow-up blocked by post-turn form"), Some(super::super::QueueAuthor::Codealong));
+        {
+            let mut st = state();
+            let h = st.sessions.get_mut(&key).unwrap();
+            h.pending_model = Some("opus".into());
+            h.queue.push(follow_up);
+        }
+        std::fs::write(&prompt_gate, "go").unwrap();
+        super::super::tests::wait_until("post-turn switch RPC in flight", 5, || {
+            saw_set.exists() && state().sessions[&key].phase() == super::super::Phase::PostTurnSwitch
+        });
+
+        // Out-of-turn form arrives during `Phase::PostTurnSwitch`.
+        let form_params = json!({
+            "sessionId": "s-post-form",
+            "toolCallId": "toolu_post_1",
+            "mode": "form",
+            "message": "Confirm step.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q": { "type": "string", "title": "Proceed", "oneOf": [{ "const": "Yes", "title": "Yes" }] }
+                }
+            }
+        });
+        super::super::permissions::on_form(acct, &ag.client, json!("f-post-turn"), &form_params);
+        std::fs::write(&set_gate, "go").unwrap();
+        super::super::tests::wait_until("post-turn switch settled to idle with form preserved", 5, || !state().sessions[&key].running);
+        std::thread::sleep(Duration::from_millis(60));
+
+        assert_eq!(state().sessions[&key].permissions.len(), 1, "post-turn form must NOT be cleared by finish_turn_fields");
+        let after_switch_log = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            !after_switch_log.contains("Follow-up blocked by post-turn form"),
+            "queued follow-up must NOT promote while post-turn form is unanswered: {after_switch_log}"
+        );
+
+        // Answering the form succeeds and delivers the reply, then an Idle scan releases the follow-up.
+        let form_id = super::super::permissions::pending(&key).expect("post-turn form must remain pending").id;
+        super::super::permissions::answer_form(&key, &form_id, &json!({ "Proceed": ["Yes"] })).unwrap();
+        super::super::tests::wait_until("form reply written", 5, || {
+            std::fs::read_to_string(&log).is_ok_and(|l| l.contains("FORM_REPLY:"))
+        });
+        assert!(state().sessions[&key].autonomous_busy);
+
+        let now = crate::util::now_ms() + 10_000;
+        let mut idle_sess = crate::model::Session {
+            account: acct.into(),
+            hosted: true,
+            live: true,
+            status: crate::model::Status::Idle,
+            title: "s-post-form".into(),
+            ..crate::fixtures::session(&key)
+        };
+        super::super::overlay_at(&mut idle_sess, now, now);
+        super::super::tests::wait_until("follow-up ran after form answered and idle", 5, || {
+            !state().sessions[&key].running && std::fs::read_to_string(&log).is_ok_and(|l| l.contains("Follow-up blocked by post-turn form"))
+        });
+        drop(ag);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #506 review #3: A cold switch worker awaiting `session/resume` (`loaded == false, held == false`)
+    /// is omitted by `claim_for_handover_abort`; if an out-of-turn form arrives after `snapshot_skipped_idle`,
+    /// `collect_final_recovered`'s `blocked_keys` must see `!h.permissions.is_empty()` and suppress reinstatement.
+    #[test]
+    fn pr506_form_during_cold_switch_resume_suppresses_pre_detach_snapshot() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-506-cold-resume-form";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-cold-sw");
+        let log = dir.join("cold-sw.log");
+
+        let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        let follow_up = queue::make_as(crate::send::by_codealong("Must NOT reinstate after resume form"), Some(super::super::QueueAuthor::Codealong));
+        let turn = Claim::default();
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-cold-sw".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                loading: 1,
+                running: true,
+                phase: super::super::Phase::SwitchWorker,
+                turn: Some(turn),
+                pending_model: Some("opus".into()),
+                queue: vec![follow_up],
+                ..Default::default()
+            },
+        );
+        let form_params = json!({
+            "sessionId": "s-cold-sw",
+            "toolCallId": "toolu_resume_1",
+            "mode": "form",
+            "message": "Need answer during resume.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q": { "type": "string", "title": "Confirm", "oneOf": [{ "const": "Yes", "title": "Yes" }] }
+                }
+            }
+        });
+        let ag_hook = ag1.clone();
+        AFTER_UNWRITABLE_SNAPSHOT_HOOK
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap()
+            .insert(
+                acct.into(),
+                Box::new(move || {
+                    super::super::permissions::on_form(acct, &ag_hook.client, json!("f-cold-resume"), &form_params);
+                }),
+            );
+
+        let (_handed, recovered) = hand_over_with(|a| a == acct);
+        assert!(
+            recovered.iter().all(|r| r.key != key || (r.queue.is_empty() && r.priority_next.is_empty() && r.pending_model.is_none())),
+            "form arriving during cold resume must suppress pre_detach_idle reinstatement: {recovered:?}"
+        );
+        drop(ag1);
+        state().agents.remove(acct);
+        state().sessions.remove(&key);
+
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            log.display(),
+        );
+        let ag2 = super::super::tests::stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        let _ = take_over_recovered_queues_with(recovered, false);
+        let _ = flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone()));
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!log.exists(), "takeover must NOT dispatch work after form during cold resume");
+        drop(ag2);
+        super::super::tests::cleanup_session(acct, &key, &dir);
+    }
+
+    /// PR #506 review #6: If a cold dispatcher dequeues a user prompt into `h.steering` on a
+    /// still-held session right before a form arrives and handover detaches it, detach must
+    /// suppress post-detach dispatch too and preserve the user's text as a returned draft.
+    #[test]
+    fn pr506_cold_dequeue_steering_before_form_suppresses_dispatch_and_preserves_user_draft() {
+        let _ = super::super::NOTIFY.set(Box::new(|_| {}));
+        let acct = "test-506-cold-steer-form";
+        let dir = crate::store::test_dir(acct);
+        let key = super::super::key_of(Harness::Antigravity, acct, "s-cold-steer");
+        let sib_key = super::super::key_of(Harness::Antigravity, acct, "s-cold-steer-sib");
+        let log = dir.join("cold-steer.log");
+
+        let ag1 = super::super::tests::stand_in(acct, "while IFS= read -r _; do :; done", &dir);
+        let user_msg = queue::make("User draft text saved across form detach".into());
+        state().sessions.insert(
+            key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-cold-steer".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: true,
+                running: false,
+                dispatch_idle: true,
+                queue: vec![user_msg],
+                ..Default::default()
+            },
+        );
+        state().sessions.insert(
+            sib_key.clone(),
+            Hosted {
+                account: acct.into(),
+                id: "s-cold-steer-sib".into(),
+                cwd: dir.to_string_lossy().into_owned(),
+                loaded: false,
+                held: false,
+                loading: 1,
+                ..Default::default()
+            },
+        );
+
+        let form_params = json!({
+            "sessionId": "s-cold-steer",
+            "toolCallId": "toolu_steer_form",
+            "mode": "form",
+            "message": "Form interrupts cold steer.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "q": { "type": "string", "title": "Choice", "oneOf": [{ "const": "Yes", "title": "Yes" }] }
+                }
+            }
+        });
+        let (dequeued_tx, dequeued_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let ag_hook = ag1.clone();
+        set_after_cold_idle_dequeue_hook(
+            key.clone(),
+            Some(Box::new(move || {
+                super::super::permissions::on_form(acct, &ag_hook.client, json!("f-cold-steer"), &form_params);
+                let _ = dequeued_tx.send(());
+                let _ = done_rx.recv_timeout(Duration::from_secs(5));
+            })),
+        );
+
+        let a_cfg = super::super::tests::test_account(acct, "antigravity");
+        let a_lookup = a_cfg.clone();
+        assert!(dispatch_idle_session(&key, Some(true), Some(Box::new(move |_, _| Ok(a_lookup.clone())))));
+        dequeued_rx.recv_timeout(Duration::from_secs(5)).expect("cold worker dequeued into h.steering and form arrived");
+
+        let (_handed, recovered) = hand_over_with(|a| a == acct);
+        let _ = done_tx.send(());
+        drop(ag1);
+        state().agents.remove(acct);
+        state().sessions.remove(&sib_key);
+
+        let rec = recovered.iter().find(|r| r.key == key).expect("suppressed user draft must be preserved in non-dispatching snapshot");
+        assert!(rec.queue.is_empty() && rec.priority_next.is_empty(), "suppressed steering prompt must NOT remain runnable: {rec:?}");
+        assert!(!rec.dispatch_idle_priority, "draft-only snapshot must NOT arm dispatch_idle_priority");
+        assert!(
+            rec.returned.iter().any(|m| m.text == "User draft text saved across form detach"),
+            "user draft must be preserved in returned: {:?}",
+            rec.returned
+        );
+
+        // Take over on a fresh adapter: must NOT dispatch any prompt, and must restore the user draft.
+        state().sessions.remove(&key);
+        let script2 = format!(
+            r#"while IFS= read -r line; do id=$(printf '%s' "$line" | sed -n 's/^{{"id":\([0-9]*\),.*/\1/p'); case "$line" in *'"method":"session/resume"'*) printf 'RESUME\n' >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"configOptions\":[]}}}}";; *'"method":"session/prompt"'*) printf 'PROMPT:%s\n' "$line" >> '{}'; echo "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{{\"stopReason\":\"end_turn\"}}}}";; esac; done"#,
+            log.display(),
+            log.display(),
+        );
+        let ag2 = super::super::tests::stand_in(acct, &script2, &dir);
+        *ag2.caps.lock().unwrap() = json!({ "sessionCapabilities": { "resume": {} } });
+        let rt: Vec<HandedRecoveredQueue> = serde_json::from_str(&serde_json::to_string(&recovered).unwrap()).unwrap();
+        assert_eq!(take_over_recovered_queues_with(rt, false), 1);
+        assert_eq!(flush_deferred_idle_dispatches_with(|a| a == acct, move |_, _| Ok(a_cfg.clone())), 0);
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!log.exists(), "takeover must NOT send prompt after suppressed cold-dequeue form");
+        assert!(
+            state().sessions[&key].returned.iter().any(|m| m.text == "User draft text saved across form detach"),
+            "takeover must restore user text as returned draft"
+        );
+        drop(ag2);
+        super::super::tests::cleanup_session(acct, &key, &dir);
     }
 }

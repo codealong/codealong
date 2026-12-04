@@ -357,6 +357,8 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
                     after_prompt_effort_id: None,
                     after_prompt_model: None,
                     after_prompt_effort: None,
+                    fallback_model: None,
+                    fallback_effort: None,
                     turn_switch_err: None,
                 }
             }
@@ -365,8 +367,10 @@ pub(super) fn snapshot_live_idle_dispatch_locked(_sync: &SyncGuard, key: &str) -
         q.after_prompt_effort_id = after_effort_id;
         q.after_prompt_model = after_model;
         q.after_prompt_effort = after_effort;
+        q.fallback_model = h.succeeded_switch.0.clone().filter(|m| q.pending_model.as_deref() != Some(m.as_str()));
+        q.fallback_effort = h.succeeded_switch.1.clone().filter(|e| q.pending_effort.as_deref() != Some(e.as_str()));
         q.turn_switch_err = h.turn_switch_err.clone();
-        q.dispatch_idle_priority = h.cut_off.is_none();
+        q.dispatch_idle_priority = h.cut_off.is_none() && (super::handover::has_idle_work(h) || super::handover::has_uncommitted_pickup(h));
         q.pending_turn_mark = q.pending_turn_mark.or_else(|| h.cut_off.map(|b| (b, TurnMark::Active)));
         q
     })
