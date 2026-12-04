@@ -69,7 +69,9 @@ fn read_stat(pid: u32) -> StatRead {
 }
 
 /// Checks `proc` from a single `/proc/<pid>/stat` read so start ticks and zombie state are read
-/// atomically without confusing a vanished process for an unreadable live one.
+/// atomically without confusing a vanished process for an unreadable live one. Under Linux
+/// `hidepid=2`, a live process whose credentials changed returns `ENOENT`, so `StatRead::Gone`
+/// checks `alive(proc.pid)` before confirming `Gone`.
 pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcStatus {
     match read_stat(proc.pid) {
         StatRead::Ok(s) => {
@@ -79,7 +81,13 @@ pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcSta
                 super::ProcStatus::Gone
             }
         }
-        StatRead::Gone => super::ProcStatus::Gone,
+        StatRead::Gone => {
+            if super::alive(proc.pid) {
+                super::ProcStatus::Unknown
+            } else {
+                super::ProcStatus::Gone
+            }
+        }
         StatRead::Unreadable => {
             if super::alive(proc.pid) && !is_zombie(proc.pid) {
                 super::ProcStatus::Unknown
@@ -122,14 +130,11 @@ pub fn proc_start_key(pid: u32) -> Option<u64> {
 
 /// Sends `sig` to `proc` via Linux `pidfd_open` + `pidfd_send_signal`, verifying `proc_start_key`
 /// while holding the open pidfd so PID reuse cannot occur between identity verification and signal
-/// delivery. Falls back to verified `kill` only when the kernel lacks `pidfd_open` (`ENOSYS`).
+/// delivery. Never falls back to unpinned numeric-PID `kill` if `pidfd_open` is unavailable.
 pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signal) -> bool {
     // SAFETY: `pidfd_open` takes a pid and flags (0) and returns an owned fd or -1.
     let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, proc.pid as libc::c_long, 0 as libc::c_long) } as libc::c_int;
     if pidfd < 0 {
-        if std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOSYS) {
-            return proc_start_key(proc.pid) == Some(proc.start_key) && super::signal(proc.pid, sig).is_ok();
-        }
         return false;
     }
     let ok = if proc_start_key(proc.pid) == Some(proc.start_key) {
@@ -145,7 +150,9 @@ pub(crate) fn signal_verified_inner(proc: super::VerifiedProc, sig: super::Signa
 }
 
 /// Whether any non-zombie process other than `exclude` currently belongs to process group `pgid`.
-/// Returns `None` if `/proc` cannot be enumerated completely or a live entry is unreadable.
+/// Uses `getpgid` to rule out unreadable unrelated processes under `hidepid=1`, returning `None`
+/// only when `/proc` cannot be enumerated or an unreadable live process cannot be ruled out of
+/// `pgid`.
 pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
     if pgid <= 1 {
         return Some(false);
@@ -164,7 +171,12 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
                 }
             }
             StatRead::Gone => {}
-            StatRead::Unreadable => return None,
+            StatRead::Unreadable => match super::group_of(pid) {
+                Some(g) if g != pgid => {}
+                Some(_) => return Some(true),
+                None if !super::alive(pid) => {}
+                None => return None,
+            },
         }
     }
     Some(false)
@@ -172,32 +184,44 @@ pub fn other_group_members(pgid: u32, exclude: u32) -> Option<bool> {
 
 /// Captures verified live descendants of `root_pid` (including any that moved into a different
 /// process group or session via `setpgid`/`setsid`), checking parent-child links against monotonic
-/// kernel start ticks. Returns `Some(vec![])` when `root_pid` is already a zombie, and `None` if
-/// `/proc` enumeration fails, encounters an unreadable live entry, truncates, or `root_pid`
-/// vanished mid-scan.
-pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
+/// kernel start ticks. Preserves all readable descendants even when `/proc` encounters an
+/// unreadable entry or truncation, setting `complete = false` so callers still kill observed
+/// workers while withholding automatic recovery.
+pub fn snapshot_descendants(root_pid: u32) -> super::DescendantScan {
     if root_pid <= 1 || is_zombie(root_pid) {
-        return Some(Vec::new());
+        return super::DescendantScan { procs: Vec::new(), complete: true };
     }
     let Some(root_start) = proc_start_key(root_pid) else {
-        return is_zombie(root_pid).then(Vec::new);
+        return super::DescendantScan { procs: Vec::new(), complete: is_zombie(root_pid) };
     };
-    let entries = std::fs::read_dir("/proc").ok()?;
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return super::DescendantScan { procs: Vec::new(), complete: false };
+    };
+    let mut complete = true;
     let mut by_ppid: HashMap<u32, Vec<(u32, u64, bool)>> = HashMap::new();
     for entry in entries {
-        let entry = entry.ok()?;
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
         let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
         match read_stat(pid) {
             StatRead::Ok(s) => by_ppid.entry(s.ppid).or_default().push((pid, s.start_ticks, s.zombie)),
             StatRead::Gone => {}
-            StatRead::Unreadable => return None,
+            StatRead::Unreadable => {
+                // Keep scanning so readable descendants are still returned; mark incomplete only
+                // if the unreadable entry is still live (not a process that vanished mid-read).
+                if super::alive(pid) {
+                    complete = false;
+                }
+            }
         }
     }
     // Verify `root_pid` still refers to the same process instance (either running or un-reaped
     // zombie); a leader that turned zombie mid-scan is normal on EOF/crash and its children seen
     // in `by_ppid` remain valid.
     if proc_start_key(root_pid) != Some(root_start) {
-        return None;
+        complete = false;
     }
     let mut seen = std::collections::HashSet::from([root_pid]);
     let mut queue = vec![(root_pid, root_start)];
@@ -212,7 +236,8 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
                     continue;
                 }
                 if out.len() >= 1024 {
-                    return None;
+                    complete = false;
+                    return super::DescendantScan { procs: out, complete };
                 }
                 if !zombie {
                     out.push(super::VerifiedProc { pid: kid, start_key: kid_start });
@@ -221,7 +246,7 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
             }
         }
     }
-    Some(out)
+    super::DescendantScan { procs: out, complete }
 }
 
 pub fn parent_pid(pid: u32) -> Option<u32> {

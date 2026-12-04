@@ -177,25 +177,26 @@ pub unsafe fn pipe_from_handed(fd: super::Fd) -> std::io::Result<std::fs::File> 
 
 /// Checks whether direct child `pid` has exited WITHOUT reaping it (`WNOWAIT`), so on POSIX its
 /// PID and PGID remain kernel-pinned until we explicitly reap it after all group members exit.
+/// Retries `EINTR` and returns `NotChild` on any unexpected `waitid` error so ownership is never
+/// assumed without positive kernel confirmation.
 pub fn peek_child(pid: u32) -> super::ChildState {
     if pid == 0 {
         return super::ChildState::NotChild;
     }
-    // SAFETY: zeroed `siginfo_t` passed to `waitid` with `WEXITED | WNOHANG | WNOWAIT`.
-    unsafe {
-        let mut info: libc::siginfo_t = std::mem::zeroed();
-        let r = libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT);
+    loop {
+        // SAFETY: zeroed `siginfo_t` passed to `waitid` with `WEXITED | WNOHANG | WNOWAIT`.
+        let (r, signo) = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let r = libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT);
+            (r, info.si_signo)
+        };
         if r == 0 {
-            if info.si_signo != 0 {
-                super::ChildState::Exited
-            } else {
-                super::ChildState::Running
-            }
-        } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD) {
-            super::ChildState::NotChild
-        } else {
-            super::ChildState::Running
+            return if signo != 0 { super::ChildState::Exited } else { super::ChildState::Running };
         }
+        if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        return super::ChildState::NotChild;
     }
 }
 
@@ -297,6 +298,11 @@ impl Group {
     /// Whether descendant and group verification stayed complete.
     pub fn workers_verified(&self) -> bool {
         self.tree.workers_verified()
+    }
+
+    /// Exports `(own_group, escaped_procs, incomplete)` for carrying pending cleanup across `exec`.
+    pub fn export_state(&self) -> (bool, Vec<(u32, u64)>, bool) {
+        self.tree.export_state()
     }
 
     /// Kills `child`, every process in its pinned process group, and every verified descendant.

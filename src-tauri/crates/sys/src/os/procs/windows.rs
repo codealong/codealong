@@ -156,9 +156,10 @@ pub fn proc_start_key(pid: u32) -> Option<u64> {
     Some(ticks(created))
 }
 
-/// Non-reaping child state on Windows (no zombie concept; alive => Running, gone => Exited).
+/// Non-reaping direct-child state on Windows: positively verifies `parent_pid(pid)` matches this
+/// process before reporting `Running` so unrelated live PIDs are never treated as owned children.
 pub fn peek_child(pid: u32) -> super::ChildState {
-    if pid == 0 {
+    if pid == 0 || parent_pid(pid) != Some(std::process::id()) {
         super::ChildState::NotChild
     } else if alive(pid) {
         super::ChildState::Running
@@ -173,8 +174,8 @@ pub fn other_group_members(_pgid: u32, _exclude: u32) -> Option<bool> {
 }
 
 /// Windows uses Job Objects (`Group`) rather than POSIX descendant walks across `exec`.
-pub fn snapshot_descendants(_root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
-    Some(Vec::new())
+pub fn snapshot_descendants(_root_pid: u32) -> super::DescendantScan {
+    super::DescendantScan { procs: Vec::new(), complete: true }
 }
 
 /// Its parent, when that's still the process that started it: Windows keeps the parent's pid
@@ -747,6 +748,11 @@ impl Group {
     /// Job Object membership is kernel-enforced and complete on Windows.
     pub fn workers_verified(&self) -> bool {
         true
+    }
+
+    /// Windows does not hand pipes across `exec`; export matches `Group`'s POSIX signature.
+    pub fn export_state(&self) -> (bool, Vec<(u32, u64)>, bool) {
+        (true, Vec::new(), false)
     }
 
     /// Terminates every process in the job object.

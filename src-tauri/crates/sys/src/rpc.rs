@@ -139,6 +139,22 @@ impl Owner {
         }
     }
 
+    fn export_cleanup_state(&self, pid: u32, workers_verified: &AtomicBool) -> (bool, Vec<(u32, u64)>, bool) {
+        let verified = workers_verified.load(Ordering::SeqCst);
+        match self {
+            Owner::Child { group: Some(g), .. } | Owner::GroupOnly(g) => {
+                let (own, escaped, inc) = g.export_state();
+                (own, escaped, inc || !verified)
+            }
+            Owner::Child { group: None, .. } => (owns_group(pid), Vec::new(), true),
+            Owner::Handed(tree) => {
+                let (own, escaped, inc) = tree.export_state();
+                (own, escaped, inc || !verified)
+            }
+            Owner::HandedOut => (false, Vec::new(), !verified),
+        }
+    }
+
     fn capture_descendants(&mut self, workers_verified: &AtomicBool) {
         match self {
             Owner::Child { group: Some(g), .. } => {
@@ -483,6 +499,8 @@ pub struct Link {
     hand_over_resumes: std::sync::atomic::AtomicUsize,
     #[cfg(any(test, feature = "in-tests"))]
     fail_next_abort: AtomicBool,
+    #[cfg(any(test, feature = "in-tests"))]
+    hold_reaper: AtomicBool,
 }
 
 /// A child process and the way to it. Dropping it kills the process and reaps it (unless handed
@@ -755,6 +773,8 @@ impl Client {
             hand_over_resumes: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(any(test, feature = "in-tests"))]
             fail_next_abort: AtomicBool::new(false),
+            #[cfg(any(test, feature = "in-tests"))]
+            hold_reaper: AtomicBool::new(false),
         });
         // Ends when stderr does, which the reader below waits for.
         let said = stderr.map(|stderr| {
@@ -862,6 +882,8 @@ impl Client {
             hand_over_resumes: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(any(test, feature = "in-tests"))]
             fail_next_abort: AtomicBool::new(false),
+            #[cfg(any(test, feature = "in-tests"))]
+            hold_reaper: AtomicBool::new(false),
         });
         spawn_reader(link.clone(), stdout, unread, None, on);
         Ok((Client { link }, receivers))
@@ -1140,19 +1162,21 @@ impl Link {
     }
 
     /// Atomically transfers ownership of an unterminated child out of this process so a server
-    /// `exec` handover can carry pending cleanup across upgrades without racing a local reaper.
-    /// Returns `Some(own_group)` when transferred, or `None` if termination already completed.
-    pub fn disarm_for_handover(&self) -> Option<bool> {
+    /// `exec` handover can carry pending cleanup (including captured escaped descendant identities
+    /// and incomplete-verification state) across upgrades without racing a local reaper.
+    /// Returns `Some((own_group, escaped_procs, incomplete))` when transferred, or `None` if
+    /// termination already completed.
+    pub fn disarm_for_handover(&self) -> Option<(bool, Vec<(u32, u64)>, bool)> {
         let mut child = lock(&self.child);
         if self.terminated.load(Ordering::SeqCst) {
             return None;
         }
-        let own_group = child.owns_group(self.pid);
+        let state = child.export_cleanup_state(self.pid, &self.workers_verified);
         self.handed_out.store(true, Ordering::SeqCst);
         self.ending.store(true, Ordering::SeqCst);
         self.stdin.close();
         *child = Owner::HandedOut;
-        Some(own_group)
+        Some(state)
     }
 
     /// Ensures a single background reaper owns finishing termination after an `abort()` timeout
@@ -1168,6 +1192,11 @@ impl Link {
         }
         let spawned = std::thread::Builder::new().name("rpc-reaper".into()).spawn(move || {
             loop {
+                #[cfg(any(test, feature = "in-tests"))]
+                if link.hold_reaper.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(15));
+                    continue;
+                }
                 let mut child = lock(&link.child);
                 if link.handed_out.load(Ordering::SeqCst) {
                     return;
@@ -1196,6 +1225,12 @@ impl Link {
     #[doc(hidden)]
     pub fn fail_next_abort(&self) {
         self.fail_next_abort.store(true, Ordering::SeqCst);
+    }
+
+    #[cfg(any(test, feature = "in-tests"))]
+    #[doc(hidden)]
+    pub fn set_hold_reaper(&self, hold: bool) {
+        self.hold_reaper.store(hold, Ordering::SeqCst);
     }
 
     /// Immediately kills an unusable transport (e.g. broken stdin or early stdout EOF while the
