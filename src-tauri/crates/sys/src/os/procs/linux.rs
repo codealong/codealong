@@ -56,12 +56,37 @@ enum StatRead {
 
 fn read_stat(pid: u32) -> StatRead {
     match std::fs::read(format!("/proc/{pid}/stat")) {
+        // procfs can return 0 bytes when a process exits between `open` and `read`.
+        Ok(bytes) if bytes.is_empty() => StatRead::Gone,
         Ok(bytes) => match parse_stat_bytes(&bytes) {
             Some(s) => StatRead::Ok(s),
+            None if !super::alive(pid) => StatRead::Gone,
             None => StatRead::Unreadable,
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) => StatRead::Gone,
         Err(_) => StatRead::Unreadable,
+    }
+}
+
+/// Checks `proc` from a single `/proc/<pid>/stat` read so start ticks and zombie state are read
+/// atomically without confusing a vanished process for an unreadable live one.
+pub(crate) fn verified_status_inner(proc: super::VerifiedProc) -> super::ProcStatus {
+    match read_stat(proc.pid) {
+        StatRead::Ok(s) => {
+            if s.start_ticks == proc.start_key && !s.zombie {
+                super::ProcStatus::SameAlive
+            } else {
+                super::ProcStatus::Gone
+            }
+        }
+        StatRead::Gone => super::ProcStatus::Gone,
+        StatRead::Unreadable => {
+            if super::alive(proc.pid) && !is_zombie(proc.pid) {
+                super::ProcStatus::Unknown
+            } else {
+                super::ProcStatus::Gone
+            }
+        }
     }
 }
 
@@ -168,7 +193,10 @@ pub fn snapshot_descendants(root_pid: u32) -> Option<Vec<super::VerifiedProc>> {
             StatRead::Unreadable => return None,
         }
     }
-    if proc_start_key(root_pid) != Some(root_start) || is_zombie(root_pid) {
+    // Verify `root_pid` still refers to the same process instance (either running or un-reaped
+    // zombie); a leader that turned zombie mid-scan is normal on EOF/crash and its children seen
+    // in `by_ppid` remain valid.
+    if proc_start_key(root_pid) != Some(root_start) {
         return None;
     }
     let mut seen = std::collections::HashSet::from([root_pid]);
