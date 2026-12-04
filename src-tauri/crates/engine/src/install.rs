@@ -1097,6 +1097,7 @@ mod tests {
         assert!(shipped_version().is_some_and(|v| v.contains('+')));
         let hooks: Value = serde_json::from_str(&std::fs::read_to_string(src.join("plugin/hooks/hooks.json")).unwrap()).unwrap();
         assert!(hooks["hooks"]["PermissionRequest"].is_array());
+        assert!(hooks["hooks"]["PreToolUse"].is_array());
     }
 
     /// Against Claude Code itself, in a throwaway account folder set up as a hand install leaves

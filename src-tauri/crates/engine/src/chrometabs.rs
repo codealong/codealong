@@ -550,6 +550,177 @@ fn pick_extension_device(mut dbs: Vec<(Option<std::time::SystemTime>, Option<Bri
     }
 }
 
+/// Kernel lock state of Claude in Chrome's LevelDB `LOCK` files inside one Chrome profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExtensionLockState {
+    /// At least one Claude in Chrome extension `LOCK` file is currently held by Chrome.
+    Held,
+    /// At least one extension `LOCK` file exists, and none are held.
+    Unlocked,
+    /// No Claude in Chrome extension `LOCK` file exists in this profile yet.
+    Absent,
+}
+
+fn profile_extension_lock_state_with(root: &Path, dir: &str, probe: &impl Fn(&Path) -> Option<bool>) -> ExtensionLockState {
+    let mut saw_any = false;
+    for ext in EXTENSIONS {
+        let lock = root.join(dir).join("Local Extension Settings").join(ext).join("LOCK");
+        match probe(&lock) {
+            Some(true) => return ExtensionLockState::Held,
+            Some(false) => saw_any = true,
+            None => {}
+        }
+    }
+    if saw_any { ExtensionLockState::Unlocked } else { ExtensionLockState::Absent }
+}
+
+fn profile_ready_with(root: &Path, dir: &str, probe: &impl Fn(&Path) -> Option<bool>) -> bool {
+    let active = chrome::active_profiles_in(root);
+    let in_active = active.as_ref().is_some_and(|list| list.iter().any(|p| p == dir));
+    match profile_extension_lock_state_with(root, dir, probe) {
+        ExtensionLockState::Held => active.is_none() || in_active,
+        ExtensionLockState::Unlocked => false,
+        ExtensionLockState::Absent => in_active,
+    }
+}
+
+fn chrome_ready_stamp_path(profile_dir: &str) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    let hash = data_encoding::HEXLOWER.encode(&Sha256::digest(profile_dir.as_bytes()));
+    crate::config::support_dir().join("chrome-ready").join(format!("{}.stamp", &hash[..16]))
+}
+
+const CHROME_OPEN_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(20);
+const CHROME_OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const CHROME_OPEN_ACTIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const CHROME_OPEN_POLL: std::time::Duration = std::time::Duration::from_millis(150);
+const CHROME_BRIDGE_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
+const CHROME_ACTIVE_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Returns the configured `chrome_profile` for the account whose `home_path()` matches `home`.
+fn profile_for_home<'a>(cfg: &'a crate::config::Config, home: &Path) -> Option<&'a str> {
+    let same = |a: &Path| a == home || dunce::canonicalize(a).ok().zip(dunce::canonicalize(home).ok()).is_some_and(|(x, y)| x == y);
+    cfg.accounts
+        .iter()
+        .find(|a| !a.disabled && same(&a.home_path()))
+        .and_then(|a| a.chrome_profile.as_deref())
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+}
+
+/// Ensures the Chrome profile configured for the account at `home` (`CLAUDE_CONFIG_DIR` or
+/// `~/.claude`) has an open window (in the background), used by the `PreToolUse` hook before a
+/// Claude in Chrome tool runs.
+pub fn ensure_chrome_profile_for_home(home: &Path) -> bool {
+    let Ok(cfg) = crate::config::current() else { return false };
+    let Some(profile) = profile_for_home(&cfg, home) else { return false };
+    ensure_chrome_profile_open(profile)
+}
+
+/// Ensures the Chrome profile named by `wanted` (from an account's `chrome_profile`) has an open
+/// window so Claude in Chrome's extension is loaded before a `mcp__claude-in-chrome__*` tool runs.
+/// Fast-paths in <1 ms when already open; otherwise opens the profile in the background with a
+/// per-profile lock and cooldown, waiting briefly for Chrome to load the extension and connect.
+/// Returns `true` when it launched Chrome, `false` when already ready, skipped, or cooled down.
+pub fn ensure_chrome_profile_open(wanted: &str) -> bool {
+    let Ok(profile) = chrome::resolve(wanted) else { return false };
+    if profile.browser != chrome::Browser::Chrome {
+        return false;
+    }
+    let root = chrome::data_dir();
+    let stamp = chrome_ready_stamp_path(&profile.dir);
+    ensure_chrome_profile_open_with(
+        &root,
+        &profile,
+        &stamp,
+        CHROME_OPEN_COOLDOWN,
+        CHROME_OPEN_WAIT,
+        CHROME_OPEN_POLL,
+        CHROME_BRIDGE_SETTLE,
+        std::time::SystemTime::now,
+        crate::os::files::write_locked,
+        chrome::open_profile_background,
+        std::thread::sleep,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ensure_chrome_profile_open_with(
+    root: &Path,
+    profile: &chrome::Profile,
+    stamp_path: &Path,
+    cooldown: std::time::Duration,
+    wait_timeout: std::time::Duration,
+    poll_interval: std::time::Duration,
+    bridge_settle: std::time::Duration,
+    now: impl Fn() -> std::time::SystemTime,
+    probe: impl Fn(&Path) -> Option<bool>,
+    mut open: impl FnMut(&chrome::Profile) -> Result<()>,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> bool {
+    if profile.browser != chrome::Browser::Chrome {
+        return false;
+    }
+    if profile_ready_with(root, &profile.dir, &probe) {
+        return false;
+    }
+    let _lock = match crate::store::lock(stamp_path) {
+        Ok(l) => l,
+        Err(_) => return false,
+    };
+    if profile_ready_with(root, &profile.dir, &probe) {
+        return false;
+    }
+    if let Ok(mtime) = std::fs::metadata(stamp_path).and_then(|m| m.modified()) {
+        if now().duration_since(mtime).is_ok_and(|age| age < cooldown) {
+            return false;
+        }
+    }
+    let initial_lock = profile_extension_lock_state_with(root, &profile.dir, &probe);
+    if let Err(e) = open(profile) {
+        eprintln!("Couldn't open Chrome profile {} for Claude in Chrome: {e:#}", profile.name);
+        return false;
+    }
+    let _ = std::fs::write(stamp_path, b"1");
+
+    let poll = poll_interval.max(std::time::Duration::from_millis(1));
+    if initial_lock == ExtensionLockState::Held {
+        // Profile was already loaded in memory, just missing from `last_active_profiles`.
+        let budget = wait_timeout.min(CHROME_OPEN_ACTIVE_WAIT);
+        let mut waited = std::time::Duration::ZERO;
+        while waited < budget {
+            if chrome::active_profiles_in(root).is_some_and(|list| list.iter().any(|p| p == &profile.dir)) {
+                break;
+            }
+            sleep(poll);
+            waited += poll;
+        }
+        let settle = bridge_settle.min(CHROME_ACTIVE_SETTLE);
+        if !settle.is_zero() {
+            sleep(settle);
+        }
+    } else {
+        let mut waited = std::time::Duration::ZERO;
+        let mut ready = false;
+        while waited < wait_timeout {
+            let state = profile_extension_lock_state_with(root, &profile.dir, &probe);
+            if state == ExtensionLockState::Held
+                || (initial_lock == ExtensionLockState::Absent
+                    && chrome::active_profiles_in(root).is_some_and(|list| list.iter().any(|p| p == &profile.dir)))
+            {
+                ready = true;
+                break;
+            }
+            sleep(poll);
+            waited += poll;
+        }
+        if ready && !bridge_settle.is_zero() {
+            sleep(bridge_settle);
+        }
+    }
+    true
+}
+
 fn parse_json_str(b: &[u8]) -> Option<String> {
     let s = std::str::from_utf8(b).ok()?.trim();
     if let Ok(Value::String(decoded)) = serde_json::from_str::<Value>(s) {
@@ -1355,5 +1526,181 @@ pub(crate) mod tests {
         hit_url.got.unwrap();
         assert_eq!(hit_url.log.len(), 1);
         assert!(hit_url.log[0].starts_with("script#") && hit_url.log[0].contains("http://localhost:5173/welcome"));
+    }
+
+    #[test]
+    fn ensure_chrome_profile_open_fast_paths_launches_settles_and_respects_cooldown() {
+        use std::cell::{Cell, RefCell};
+        use std::time::{Duration, SystemTime};
+
+        let root = crate::fixtures::scratch("chrometabs-ensure-open");
+        let ext_dir = root.join("Profile 12").join("Local Extension Settings").join(EXTENSIONS[0]);
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        std::fs::write(ext_dir.join("LOCK"), b"").unwrap();
+        let stamp = root.join("stamp.flag");
+        let profile = chrome::Profile {
+            id: "Work".into(),
+            name: "Work".into(),
+            dir: "Profile 12".into(),
+            email: None,
+            browser: chrome::Browser::Chrome,
+        };
+        let t0 = SystemTime::now();
+        let write_state = |active: &[&str]| {
+            let list: Vec<String> = active.iter().map(|s| format!("\"{s}\"")).collect();
+            std::fs::write(root.join("Local State"), format!(r#"{{"profile":{{"last_active_profiles":[{}]}}}}"#, list.join(","))).unwrap();
+        };
+
+        // 1. Already open (LOCK held + in last_active_profiles): fast-paths without opening or sleeping.
+        write_state(&["Profile 12", "Profile 14"]);
+        let opened = Cell::new(0usize);
+        let sleeps = RefCell::new(Vec::new());
+        let did = ensure_chrome_profile_open_with(
+            &root,
+            &profile,
+            &stamp,
+            Duration::from_secs(20),
+            Duration::from_millis(500),
+            Duration::from_millis(50),
+            Duration::from_millis(150),
+            || t0,
+            |p| p.exists().then_some(true),
+            |_| {
+                opened.set(opened.get() + 1);
+                Ok(())
+            },
+            |d| sleeps.borrow_mut().push(d),
+        );
+        assert!(!did);
+        assert_eq!(opened.get(), 0);
+        assert!(sleeps.borrow().is_empty());
+
+        // 2. Closed (not in last_active_profiles, LOCK unlocked): opens in background, polls until
+        // LOCK becomes held on the 2nd check, then sleeps bridge_settle and records cooldown.
+        write_state(&["Profile 14"]);
+        let locked = Cell::new(false);
+        let polls = Cell::new(0usize);
+        let did = ensure_chrome_profile_open_with(
+            &root,
+            &profile,
+            &stamp,
+            Duration::from_secs(20),
+            Duration::from_millis(500),
+            Duration::from_millis(50),
+            Duration::from_millis(150),
+            || t0,
+            |p| p.exists().then_some(locked.get()),
+            |_| {
+                opened.set(opened.get() + 1);
+                Ok(())
+            },
+            |d| {
+                sleeps.borrow_mut().push(d);
+                polls.set(polls.get() + 1);
+                if polls.get() == 2 {
+                    locked.set(true);
+                }
+            },
+        );
+        assert!(did);
+        assert_eq!(opened.get(), 1);
+        assert_eq!(*sleeps.borrow(), vec![Duration::from_millis(50), Duration::from_millis(50), Duration::from_millis(150)]);
+        assert!(stamp.is_file());
+
+        // 3. Second call within cooldown skips launching even if still unlocked.
+        sleeps.borrow_mut().clear();
+        let did_cool = ensure_chrome_profile_open_with(
+            &root,
+            &profile,
+            &stamp,
+            Duration::from_secs(20),
+            Duration::from_millis(500),
+            Duration::from_millis(50),
+            Duration::from_millis(150),
+            || SystemTime::now(),
+            |p| p.exists().then_some(false),
+            |_| {
+                opened.set(opened.get() + 1);
+                Ok(())
+            },
+            |d| sleeps.borrow_mut().push(d),
+        );
+        assert!(!did_cool);
+        assert_eq!(opened.get(), 1);
+        assert!(sleeps.borrow().is_empty());
+
+        // 4. Launch failure does not write a cooldown stamp, allowing a retry.
+        let stamp_fail = root.join("stamp-fail.flag");
+        let did_err = ensure_chrome_profile_open_with(
+            &root,
+            &profile,
+            &stamp_fail,
+            Duration::from_secs(20),
+            Duration::from_millis(500),
+            Duration::from_millis(50),
+            Duration::from_millis(150),
+            || t0,
+            |p| p.exists().then_some(false),
+            |_| Err(anyhow!("boom")),
+            |_| {},
+        );
+        assert!(!did_err);
+        assert!(!stamp_fail.exists());
+
+        // 5. Non-Chrome profiles (Aside) are ignored.
+        let aside = chrome::Profile { browser: chrome::Browser::Aside, ..profile.clone() };
+        let did_aside = ensure_chrome_profile_open_with(
+            &root,
+            &aside,
+            &stamp_fail,
+            Duration::from_secs(20),
+            Duration::from_millis(500),
+            Duration::from_millis(50),
+            Duration::from_millis(150),
+            || t0,
+            |_| Some(false),
+            |_| {
+                opened.set(opened.get() + 1);
+                Ok(())
+            },
+            |_| {},
+        );
+        assert!(!did_aside);
+        assert_eq!(opened.get(), 1);
+
+        // 6. Account home lookup resolves enabled accounts' chrome_profile and ignores disabled ones.
+        let mut cfg = crate::config::Config::default();
+        let home_a = root.join("claude-a");
+        let home_b = root.join("claude-b");
+        std::fs::create_dir_all(&home_a).unwrap();
+        std::fs::create_dir_all(&home_b).unwrap();
+        cfg.accounts.push(crate::config::AccountCfg {
+            name: "a".into(),
+            harness: "claude".into(),
+            home: home_a.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: false,
+            chrome_profile: Some("Work".into()),
+        });
+        cfg.accounts.push(crate::config::AccountCfg {
+            name: "b".into(),
+            harness: "claude".into(),
+            home: home_b.to_string_lossy().into_owned(),
+            command: None,
+            start: None,
+            acp: None,
+            monthly: None,
+            per_token: false,
+            usage_cap: None,
+            disabled: true,
+            chrome_profile: Some("Personal".into()),
+        });
+        assert_eq!(profile_for_home(&cfg, &home_a), Some("Work"));
+        assert_eq!(profile_for_home(&cfg, &home_b), None);
     }
 }

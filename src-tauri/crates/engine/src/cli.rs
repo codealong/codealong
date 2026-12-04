@@ -422,8 +422,10 @@ enum SessionCmd {
     /// hands Claude Code's permission request to the app, to be answered from Codealong as well
     /// as the prompt, and prints the answer for Claude Code. It prints nothing, and exits 0,
     /// when the app isn't running or nobody answers there. `message-display` hands the app a
-    /// batch of a reply as Claude Code shows it, and prints nothing. `codex-permission-request`
-    /// notes Codex's approval request for the app, and prints nothing.
+    /// batch of a reply as Claude Code shows it, and prints nothing. `chrome-ready` ensures the
+    /// account's configured Chrome profile has an open window (in the background) before a Claude
+    /// in Chrome tool runs. `codex-permission-request` notes Codex's approval request for the
+    /// app, and prints nothing.
     #[command(hide = true)]
     Hook { event: String },
 }
@@ -1124,11 +1126,21 @@ pub fn reference_text() -> String {
 /// (`codex-permission-request`, codex/hook.rs). Whatever goes wrong it prints nothing, so the
 /// harness's own prompt stays the way to answer.
 fn session_hook(event: &str) {
-    if !matches!(event, "permission-request" | "message-display" | "codex-permission-request") {
+    if !matches!(event, "permission-request" | "message-display" | "codex-permission-request" | "chrome-ready") {
         return;
     }
     let mut input = String::new();
-    if std::io::stdin().take(16 << 20).read_to_string(&mut input).is_err() {
+    let read_ok = std::io::stdin().take(16 << 20).read_to_string(&mut input).is_ok();
+    // The session's account folder, from the environment Claude Code gives its hooks.
+    let home = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| crate::util::home().join(".claude"));
+    if event == "chrome-ready" {
+        crate::chrometabs::ensure_chrome_profile_for_home(&home);
+        return;
+    }
+    if !read_ok {
         return;
     }
     let Ok(hook) = serde_json::from_str::<Value>(&input) else { return };
@@ -1137,8 +1149,6 @@ fn session_hook(event: &str) {
         crate::codex::note_permission_request(&hook);
         return;
     }
-    // The session's account folder, from the environment Claude Code gives its hooks.
-    let home = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| crate::util::home().join(".claude"));
     // A reply's batch goes to the app as it is: the hook runs without Claude Code waiting on it,
     // and with no app up there's nobody to show it to (claude/live.rs).
     if event == "message-display" {
@@ -1319,6 +1329,8 @@ mod tests {
         assert!(matches!(cli.cmd, Cmd::Session { cmd: SessionCmd::Hook { ref event } } if event == "permission-request"));
         let cli = Cli::try_parse_from(["codealong", "session", "hook", "message-display"]).unwrap();
         assert!(matches!(cli.cmd, Cmd::Session { cmd: SessionCmd::Hook { ref event } } if event == "message-display"));
+        let cli = Cli::try_parse_from(["codealong", "session", "hook", "chrome-ready"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::Session { cmd: SessionCmd::Hook { ref event } } if event == "chrome-ready"));
         assert!(is_cli(&["codealong".into(), "session".into(), "hook".into()]));
         let cli = Cli::try_parse_from(["codealong", "todo", "move", "t-1", "--after", "t-2"]).unwrap();
         let Cmd::Todo { cmd: TodoCmd::Move(m) } = cli.cmd else { panic!() };
